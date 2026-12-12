@@ -1838,7 +1838,8 @@ def test_a_plain_build_with_load_is_still_refused_under_buildx_builder(tmp_path)
     steps = ("      - run: |\n          docker build --load -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n"
              "        env:\n          BUILDX_BUILDER: builder\n")
     found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps)))
-    assert any("env BUILDX_BUILDER is a Docker, Compose, Buildx or BuildKit setting" in reason for reason in found), found
+    assert any("env BUILDX_BUILDER has the prefix of Docker, Compose, Buildx and BuildKit settings" in reason
+               for reason in found), found
 
 
 # BuildKit splits a Dockerfile only at a newline: a form feed, file separator
@@ -2361,7 +2362,8 @@ def test_buildx_builder_refusal_names_what_it_saw(tmp_path):
     steps = ("      - run: |\n          docker build -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n"
              "        env:\n          BUILDX_BUILDER: builder\n")
     found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps)))
-    assert any("env BUILDX_BUILDER is a Docker, Compose, Buildx or BuildKit setting" in reason for reason in found), found
+    assert any("env BUILDX_BUILDER has the prefix of Docker, Compose, Buildx and BuildKit settings" in reason
+               for reason in found), found
 
 
 # YAML nested past Python's recursion limit is a finding, never a crash.
@@ -2427,7 +2429,7 @@ V1 = "`docker-compose` (Compose v1)"
 MOVES = "changes directory in a step that runs docker"
 BY_WORD = "names a command by a word this guard cannot read, in a step that runs docker"
 LATER = "changes what the step's later lines do"
-SETTING = "names a Docker, Compose, Buildx or BuildKit setting"
+SETTING = "has the prefix of Docker, Compose, Buildx and BuildKit settings"
 COMPOSE_WORD = "where compose reads its own options and subcommand"
 DEEP = "nest deeper than this guard reads"
 TAG = "its tag can move"
@@ -2517,8 +2519,10 @@ PROBES_REFUSED = [
     pytest.param('bash', 'ls | while read d; do docker build -f x.df .; cd sub; done', NOT_FLAT, id='p2-65'),
     pytest.param('bash', 'f() ( docker build -f x.df . )\ncd sub\nf', NOT_FLAT, id='p2-66'),
     pytest.param('bash', 'f() if true; then docker build -f x.df .; fi\ncd sub\nf', NOT_FLAT, id='p2-67'),
-    pytest.param('bash', "trap 'cd sub' DEBUG\ndocker build -f x.df .", MOVES, id='p2-68'),
-    pytest.param('bash', "set +e\ntrap 'cd sub' ERR\nfalse\ndocker build -f x.df .", MOVES, id='p2-69'),
+    # A trap in a step that runs docker is refused for what it is: it runs
+    # its text (here a `cd`) between the step's lines.
+    pytest.param('bash', "trap 'cd sub' DEBUG\ndocker build -f x.df .", LATER, id='p2-68'),
+    pytest.param('bash', "set +e\ntrap 'cd sub' ERR\nfalse\ndocker build -f x.df .", LATER, id='p2-69'),
     pytest.param('bash', "g() { :; }\ntrap 'cd sub' RETURN\ng\ndocker build -f x.df .", NOT_FLAT, id='p2-70'),
     pytest.param('bash', "f() {\n  trap 'docker build -t app:prep -f ops/ok.df ops' EXIT\n}\nf\ndocker run --rm app:prep true", NOT_FLAT, id='p2-71'),
     pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nf() {\n  trap b EXIT\n}\nf\ndocker run --rm app:prep true', NOT_FLAT, id='p2-72'),
@@ -2608,7 +2612,7 @@ PROBES_REFUSED = [
     pytest.param('bash', "f() {\n  bash <<'EOF2'\ndocker compose -f ops/compose-bad1.yml pull\nEOF2\n}\nf\n", STRAY, id='myverify-162'),
     pytest.param('bash', 'c() { command shift; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull\n', NOT_FLAT, id='myverify-163'),
     pytest.param('bash', 'c() { docker compose -f ops/compose-bad1.yml --profile "$1" pull; }\nc\n', NOT_FLAT, id='myverify-164'),
-    pytest.param('bash', "trap 'cd sub' DEBUG\ndocker build -f x.df .\n", MOVES, id='myverify-165'),
+    pytest.param('bash', "trap 'cd sub' DEBUG\ndocker build -f x.df .\n", LATER, id='myverify-165'),
     pytest.param('bash', 'for i in 1 2; do\n  docker build -f x.df .\n  command cd sub\ndone\n', NOT_FLAT, id='myverify-166'),
     pytest.param('bash', 'docker compose -f ops/compose-bad1.yml pull\n', TAG, id='myverify-167'),
     pytest.param('bash', 'c() { set -x; docker compose -f ops/compose-good.yml "$@"; }\nc pull\n', NOT_FLAT, id='myverify-168'),
@@ -2622,7 +2626,7 @@ PROBES_REFUSED = [
     pytest.param('bash', 't() { docker tag python:3.12-slim@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa app:prep; }\ndocker run --rm app:prep true', NOT_FLAT, id='regress-176'),
     pytest.param('bash', 'f() ( docker build -f x.df . )\ncd sub\nf', NOT_FLAT, id='regress-177'),
     pytest.param('bash', 'for d in a b; do\n  docker build -f x.df .\n  command cd sub\ndone', NOT_FLAT, id='regress-178'),
-    pytest.param('bash', "trap 'cd sub' DEBUG\ndocker build -f x.df .", MOVES, id='regress-179'),
+    pytest.param('bash', "trap 'cd sub' DEBUG\ndocker build -f x.df .", LATER, id='regress-179'),
     pytest.param('bash', "f() {\n  trap 'docker build -t app:prep -f ops/ok.df ops' EXIT\n}\nf\ndocker run --rm app:prep true", NOT_FLAT, id='regress-180'),
     pytest.param('bash', "export X='a #'; export BUILDX_BUILDER=mybuilder\ndocker build -t app:prep -f ops/ok.df ops\ndocker run --rm app:prep true", SETTING, id='regress-181'),
     pytest.param('bash', 'go() { cd sub; }\ndocker build -f x.df .\ngo', NOT_FLAT, id='regress-182'),
@@ -2763,7 +2767,6 @@ def test_a_stray_docker_word_is_refused_in_any_step(tmp_path, shell, script, why
 @pytest.mark.parametrize(("shell", "script", "why"), [
     ("bash", f"cd ops\n{RUN}", MOVES),
     ("bash", f"{RUN}\ncd ops", MOVES),
-    ("bash", f"echo cd\n{RUN}", MOVES),
     ("bash", f"pushd ops\n{RUN}", MOVES),
     ("bash", f"popd\n{RUN}", MOVES),
     ("bash", f"git -C . status; chdir ops\n{RUN}", MOVES),
@@ -2778,7 +2781,7 @@ def test_a_stray_docker_word_is_refused_in_any_step(tmp_path, shell, script, why
     ("bash", f"set +e\n{RUN}", LATER),
     ("bash", f"set +eu\n{RUN}", LATER),
     ("bash", f"set +o errexit\n{RUN}", LATER),
-    ("bash", f"shopt -u -o errexit\n{RUN}", LATER),
+    ("bash", f"shopt -u -o errexit\n{RUN}", "`shopt` is not a command this guard recognises"),
     ("bash", f"eval true\n{RUN}", LATER),
     ("bash", f"trap 'set +e' DEBUG\n{RUN}", LATER),
 ])
@@ -2848,7 +2851,7 @@ def test_a_compose_word_this_guard_cannot_read_is_refused_or_taken_as_pulling(tm
     ("bash", "BUILDX_BUILDER=b docker build -t app:prep -f ops/ok.df ops"),
     ("bash", "declare -x BUILDKIT_HOST=tcp://example.com"),
     ("bash", "read -r DOCKER_CONTEXT < ctx"),
-    ("bash", "echo $docker_config"),
+    ("bash", "echo $DOCKER_CONFIG"),
     ("pwsh", "$env:DOCKER_CONTEXT = 'other'"),
     ("pwsh", '"COMPOSE_PROFILES=x" | Out-File -FilePath $env:GITHUB_ENV -Append'),
     ("bash", "docker compose -f ops/compose-good.yml build --build-arg BUILDKIT_SYNTAX=docker/dockerfile:1"),
@@ -2866,7 +2869,8 @@ def test_a_docker_setting_in_an_env_block_is_refused(tmp_path, name, level):
     steps = f"      - run: {RUN}\n" + (f"        env:\n          {name}: x\n" if level == "step" else "")
     job = "jobs:\n  build:\n    runs-on: ubuntu-latest\n" + (f"    env:\n      {name}: x\n" if level == "job" else "")
     root = make_root(tmp_path, "", jobs=(env if level == "workflow" else "") + job + "    steps:\n" + steps)
-    assert any(f"env {name} is a Docker, Compose, Buildx or BuildKit setting" in reason for reason in reasons(root))
+    assert any(f"env {name} has the prefix of Docker, Compose, Buildx and BuildKit settings" in reason
+               for reason in reasons(root))
 
 
 def test_the_tracked_workflows_name_no_docker_setting():
@@ -2954,3 +2958,259 @@ def test_a_docker_command_in_a_step_that_is_not_flat_is_not_read(tmp_path):
     # unpinned image adds no finding of its own.
     assert shell_reasons(tmp_path, "bash", "if true; then\n  docker run --rm postgres:18 true\nfi") == [
         f"`docker` runs in a step that is not flat (it holds `if` on script line 1), {pins.SHAPE}"]
+
+
+# --- Round 7: each class the round-6 review found, closed as a class --------
+#
+# Class 1: a word the shell may turn into other or several words (a variable,
+# a glob, a brace or tilde expansion, a PowerShell splat) is never read as the
+# literal it looks like.
+R7_FILES = {
+    **BUILD_FILES,
+    "ops/arg.df": f"ARG BASE={PINNED}\nFROM ${{BASE}}\n",
+    "ops/compose-built.yml": "services:\n  app:\n    image: app:prep\n",
+    "ops/compose-platform.yml": "services:\n  app:\n    image: app:prep\n    platform: linux/arm64\n",
+    "ops/compose-args-key.yml": "services:\n  app:\n    build:\n      context: .\n      dockerfile: arg.df\n"
+                                "      args:\n        - ${NAME}=ubuntu:latest\n    image: app:local\n",
+    "rust/daemon/docker_probe.py": "print('probe')\n",
+    "ops/compose-good.yml": f"services:\n  db:\n    image: {PINNED}\n",
+}
+BUILT_PREP = "docker build -t app:prep -f ops/ok.df ops\n"
+UNREAD_ARG = "passes a build argument whose name this guard cannot read"
+
+
+def r7_reasons(tmp_path, shell: str, script: str, runs_on: str = "ubuntu-latest", env: str = "") -> list[str]:
+    step = f"      - shell: {shell}\n" + env + f"        run: |\n{textwrap.indent(script, '          ')}\n"
+    jobs = f"jobs:\n  build:\n    runs-on: {runs_on}\n    steps:\n" + step
+    return reasons(make_root(tmp_path, "", R7_FILES, jobs=jobs))
+
+
+@pytest.mark.parametrize(("shell", "script", "env", "why"), [
+    # A build argument's name decides whether it chooses a base image or the
+    # frontend: a name this guard cannot read is refused, whatever it holds.
+    ("bash", 'docker build --build-arg "$NAME=ubuntu:latest" -f ops/arg.df ops',
+     "        env:\n          NAME: BASE\n", UNREAD_ARG),
+    ("bash", 'docker build --build-arg "$ARG" -f ops/arg.df ops',
+     "        env:\n          ARG: BASE=ubuntu:latest\n", UNREAD_ARG),
+    ("bash", 'docker build --build-arg "$ARG" -f ops/ok.df ops', "", UNREAD_ARG),
+    ("bash", "docker build --build-arg=$ARG -f ops/ok.df ops", "", "may become several words"),
+    # PowerShell splats an array into several words, as bash splits $X.
+    ("pwsh", BUILT_PREP + "$a = '--pull', 'always'\ndocker compose -f ops/compose-built.yml up @a", "", UNREAD),
+    ("pwsh", BUILT_PREP + "docker compose -f ops/compose-built.yml up @args", "", UNREAD),
+    # Brace expansion and globs make words this guard cannot list.
+    ("bash", BUILT_PREP + "docker compose -f ops/compose-built.yml up {--pull=always,--wait}", "", UNREAD),
+    ("bash", BUILT_PREP + "docker run {--pull=always,--rm} app:prep true", "", "may become several words"),
+    ("bash", "docker compose -f ops/compose-goo?.yml up -d", "", "cannot read"),
+    ("bash", "docker run --rm ~/image true", "", "may become several words"),
+    # A driver option this guard cannot read may name the image.
+    ("bash", 'docker buildx create --driver-opt "$OPT"', "", "a --driver-opt this guard cannot read"),
+    ("bash", f"docker buildx create --driver-opt image={PINNED},image=moby/buildkit:latest", "",
+     "a --driver-opt this guard cannot read"),
+    ("bash", f"docker buildx create --driver-opt '\"image=moby/buildkit:latest\",network=host'", "",
+     "a --driver-opt this guard cannot read"),
+    # `docker run --mount type=image` mounts an image's files.
+    ("bash", f"docker run --rm --mount type=image,source=moby/buildkit:latest,target=/x {PINNED} true", "",
+     "mounts an image"),
+    ("bash", f"docker run --rm --mount TYPE=Image,source=moby/buildkit:latest,target=/x {PINNED} true", "",
+     "mounts an image"),
+    ("bash", f'docker run --rm --mount "$M" {PINNED} true', "", "a --mount this guard cannot read"),
+    # PowerShell's stop-parsing token passes the rest of the line unread.
+    ("pwsh", f"docker run --% --rm {PINNED} true", "", NOT_FLAT),
+])
+def test_a_word_the_shell_may_rewrite_is_not_read_as_its_literal(tmp_path, shell, script, env, why):
+    found = r7_reasons(tmp_path, shell, script, env=env)
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("with_", [
+    "context: ops\n          file: ops/arg.df\n          build-args: ${{ env.ARGS }}\n",
+    "context: ops\n          file: ops/arg.df\n          build-args: |\n            ${{ env.NAME }}=ubuntu:latest\n",
+    "context: ops\n          file: ops/ok.df\n          build-args: |\n            $NAME=x\n",
+])
+def test_build_push_action_refuses_a_build_argument_name_it_cannot_read(tmp_path, with_):
+    step = f"      - uses: docker/build-push-action@{SHA} # v6\n        with:\n          {with_}"
+    found = reasons(make_root(tmp_path, "", R7_FILES, jobs=image_job("", step)))
+    assert any(UNREAD_ARG in reason for reason in found), found
+
+
+def test_a_compose_build_argument_name_it_cannot_read_is_refused(tmp_path):
+    found = run_reasons(tmp_path, "docker compose -f ops/compose-args-key.yml up", R7_FILES)
+    assert any(UNREAD_ARG in reason for reason in found), found
+
+
+@pytest.mark.parametrize(("shell", "script"), [
+    ("bash", 'docker compose -p "w3j-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f ops/compose-good.yml up -d'),
+    ("bash", 'docker build -t app:prep -f ops/ok.df --build-arg GIT_SHA="$GITHUB_SHA" --build-arg GIT_DIRTY=false ops'),
+    ("bash", f'IMAGE={PINNED}\ndocker run --rm "$IMAGE" true'),
+    ("bash", f"docker run --rm {PINNED} ls *.txt ~ {{a,b}}"),  # the container's own arguments
+    ("bash", f"docker buildx create --driver-opt image={PINNED},network=host"),
+    ("bash", f"docker run --rm --mount type=bind,source=/tmp,target=/x {PINNED} true"),
+    ("pwsh", f"docker run --rm {PINNED} true"),
+    ("bash", "ls ~/ *.txt"),
+])
+def test_a_word_the_shell_keeps_whole_still_passes(tmp_path, shell, script):
+    assert r7_reasons(tmp_path, shell, script) == []
+
+
+# Class 2: a build is credited only to commands that run when it succeeded,
+# and an image a registry-first command names is fetched, built or not.
+def r7_job(steps: str) -> str:
+    return "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n" + textwrap.indent(steps, "      ")
+
+
+@pytest.mark.parametrize(("steps", "why"), [
+    (f"- continue-on-error: true\n  run: {BUILT_PREP}- run: docker run --rm app:prep true\n",
+     "no earlier step of this job built and loaded `app:prep`"),
+    (f"- continue-on-error: ${{{{ github.event_name == 'push' }}}}\n  run: {BUILT_PREP}"
+     "- run: docker run --rm app:prep true\n", "no earlier step of this job built and loaded `app:prep`"),
+    (f"- run: {BUILT_PREP}- if: always()\n  run: docker run --rm app:prep true\n",
+     "no earlier step of this job built and loaded `app:prep`"),
+    (f"- run: {BUILT_PREP}- if: ${{{{ !cancelled() }}}}\n  run: docker run --rm app:prep true\n",
+     "no earlier step of this job built and loaded `app:prep`"),
+    (f"- run: {BUILT_PREP}- if: Failure()\n  run: docker run --rm app:prep true\n",
+     "no earlier step of this job built and loaded `app:prep`"),
+    (f"- run: |\n    trap 'exit 0' ERR\n    {BUILT_PREP}- run: docker run --rm app:prep true\n", LATER),
+    (f"- run: |\n    trap 'exit 0' EXIT\n    {BUILT_PREP}    docker run --rm app:prep true\n", LATER),
+    (f"- run: {BUILT_PREP}- run: docker buildx imagetools create -t example.com/x:1 app:prep\n",
+     "fetches it from a registry even though an earlier step built it"),
+    (f"- run: {BUILT_PREP}- run: docker buildx create --driver-opt image=app:prep\n",
+     "fetches it from a registry even though an earlier step built it"),
+    (f"- run: {BUILT_PREP}- run: docker run --rm --platform linux/arm64 app:prep true\n",
+     "fetches it from a registry even though an earlier step built it"),
+    (f"- run: {BUILT_PREP}- run: docker compose -f ops/compose-platform.yml up -d\n",
+     "fetches it from a registry even though an earlier step built it"),
+])
+def test_a_build_is_credited_only_where_it_succeeded_and_only_to_a_local_use(tmp_path, steps, why):
+    found = reasons(make_root(tmp_path, "", R7_FILES, jobs=r7_job(steps)))
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("steps", [
+    f"- continue-on-error: false\n  run: {BUILT_PREP}- run: docker run --rm app:prep true\n",
+    f"- run: {BUILT_PREP}- if: steps.build.outcome == 'success'\n  run: docker run --rm app:prep true\n",
+    f"- if: always()\n  run: |\n    {BUILT_PREP}    docker run --rm app:prep true\n",
+    f"- continue-on-error: true\n  run: |\n    {BUILT_PREP}    docker run --rm app:prep true\n",
+    f"- run: {BUILT_PREP}- run: docker compose -f ops/compose-built.yml up -d\n",
+    f"- run: {BUILT_PREP}- if: always()\n  run: docker compose -f ops/compose-built.yml logs\n",
+])
+def test_a_build_keeps_its_credit_where_a_failure_would_stop_the_use(tmp_path, steps):
+    assert reasons(make_root(tmp_path, "", R7_FILES, jobs=r7_job(steps))) == []
+
+
+# Class 3: a Dockerfile is read as BuildKit (v0.35.2) reads it: the syntax
+# directive's first word, builder flags with their quotes and escapes taken
+# out, mount specs as CSV with lower-cased keys, and a stage's own ARGs.
+@pytest.mark.parametrize(("text", "why"), [
+    ("# syntax=docker/dockerfile:1 --frontend-arg\nFROM scratch\n", "`# syntax=` frontend `docker/dockerfile:1`"),
+    ("#syntax = docker/dockerfile:1   \nFROM scratch\n", "`# syntax=` frontend `docker/dockerfile:1`"),
+    ("# SYNTAX=docker/dockerfile:1\nFROM scratch\n", "`# syntax=` frontend"),
+    (f"FROM {PINNED}\nRUN --mount=type=bind,FROM=ubuntu:latest,target=/x true\n", "a `RUN --mount` source"),
+    (f"FROM {PINNED}\nRUN --mount=type=bind,\"from=ubuntu:latest\",target=/x true\n", "a `RUN --mount` source"),
+    (f"FROM {PINNED}\nRUN --mount=\"type=bind,from=ubuntu:latest,target=/x\" true\n", "a `RUN --mount` source"),
+    (f"FROM {PINNED}\nRUN --mo\\unt=type=bind,from=ubuntu:latest,target=/x true\n", "a `RUN --mount` source"),
+    (f"FROM {PINNED}\nCOPY --fr\\om=ubuntu:latest /a /b\n", "`COPY --from=` `ubuntu:latest`"),
+    (f"FROM {PINNED}\nCOPY \"--from=ubuntu:latest\" /a /b\n", None),  # a quoted first word is no flag
+    # An open quote runs to the end of the line, as BuildKit reads it.
+    (f"FROM {PINNED}\nRUN --mount=type=bind,from=a\"b,target=/x true\n", "a `RUN --mount` source `ab`"),
+    (f"FROM {PINNED}\nRUN --mount=type=bind,from=a\\\"b,target=/x true\n", "a `RUN --mount` this guard cannot read"),
+    (f"FROM \"--platform=linux/amd64\" {PINNED}\n", "not a FROM this guard reads"),
+    (f"FROM --plat\\form=linux/amd64 ubuntu:latest\n", "its tag can move"),
+    (f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE=ubuntu:latest\nCOPY --from=${{BASE}} /a /b\n",
+     "ARG BASE's default `ubuntu:latest`"),
+    (f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE=ubuntu:latest\nRUN --mount=from=$BASE,target=/x true\n",
+     "ARG BASE's default `ubuntu:latest`"),
+])
+def test_a_dockerfile_is_read_as_buildkit_reads_it(text, why):
+    found = dockerfile_reasons(text)
+    if why is None:
+        assert found == [], found
+    else:
+        assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("text", [
+    f"# syntax=docker/dockerfile:1.7@sha256:{DIGEST} --frontend-arg\nFROM {PINNED}\n",
+    f"  # syntax=docker/dockerfile:1\nFROM {PINNED}\n",  # not at column 0: a comment
+    f"# check=error=true\n# note=x\n# syntax=docker/dockerfile:1\nFROM {PINNED}\n",  # after an unknown key
+    f"FROM {PINNED} AS base\nRUN --mount=type=bind,\"from=base\",target=/x true\n",
+    f"FROM {PINNED}\nRUN --mount=type=cache,target=/root/.cache,sharing=locked true\n",
+    f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE\nCOPY --from=${{BASE}} /a /b\n",
+])
+def test_a_dockerfile_buildkit_reads_as_pinned_passes(text):
+    assert dockerfile_reasons(text) == []
+
+
+# Class 4: a docker command in text a nested shell runs is refused, however
+# its name is spelt, since the inner shell takes the quotes and escapes out.
+NESTED = "in text a nested shell runs"
+
+
+@pytest.mark.parametrize(("shell", "script"), [
+    ("bash", "bash -c 'dock\\er run ubuntu:latest true'"),
+    ("bash", "bash -c 'd\"\"ocker run ubuntu:latest true'"),
+    ("bash", "eval 'd\"\"ocker run ubuntu:latest true'"),
+    ("bash", "bash <<'EOF'\nd\"\"ocker run ubuntu:latest true\nEOF"),
+    ("bash", "pwsh -Command 'dock`er run ubuntu:latest true'"),
+    ("bash", "trap 'dock\\er run ubuntu:latest true' EXIT"),
+    ("pwsh", "bash -c 'dock\\er run ubuntu:latest true'"),
+    ("bash", "bash -c 'echo x > dock\\er'"),
+])
+def test_a_docker_command_a_nested_shell_runs_is_refused_however_spelt(tmp_path, shell, script):
+    found = r7_reasons(tmp_path, shell, script)
+    assert any(NESTED in reason for reason in found), found
+
+
+# Class 5: a refusal states its true cause, and a legitimate step passes.
+@pytest.mark.parametrize(("shell", "script"), [
+    ("bash", "python rust/daemon/docker_probe.py"),
+    ("bash", 'compose_args=x\necho "$compose_args"'),
+    ("bash", 'echo "docker is ready"\ncd ops\nls'),
+    ("bash", f"echo cd\n{RUN}"),
+    ("bash", f"{RUN}\nls source\necho trap eval"),
+    ("bash", "docker --version"),
+    ("bash", "docker -v"),
+    ("bash", "echo $docker_config"),
+])
+def test_a_legitimate_step_is_not_refused_for_a_cause_it_does_not_have(tmp_path, shell, script):
+    assert r7_reasons(tmp_path, shell, script) == []
+
+
+@pytest.mark.parametrize(("shell", "script", "runs_on"), [
+    ("pwsh", "$env:docker_host = 'tcp://example.com:2375'", "windows-latest"),
+    ("bash", "export docker_host=tcp://example.com:2375", "windows-latest"),
+    ("pwsh", "Set-Item env:\\DOCKER_HOST tcp://example.com:2375", "ubuntu-latest"),
+    ("bash", "export DOCKER_HOST=tcp://example.com:2375", "ubuntu-latest"),
+])
+def test_a_docker_setting_is_refused_in_the_case_its_runner_reads(tmp_path, shell, script, runs_on):
+    found = r7_reasons(tmp_path, shell, script, runs_on=runs_on)
+    assert any(SETTING in reason for reason in found), found
+
+
+@pytest.mark.parametrize(("shell", "script"), [
+    ("bash", f"{RUN}\ncd ops"),
+    ("bash", f"{RUN}\ncommand cd ops"),
+    ("bash", f"{RUN}\nsource ops/env.sh"),
+    ("bash", f"{RUN}\nset +o errexit"),
+    ("pwsh", f"{RUN}\nSet-Location ops"),
+])
+def test_a_step_that_runs_docker_still_refuses_what_moves_or_changes_its_lines(tmp_path, shell, script):
+    found = r7_reasons(tmp_path, shell, script)
+    assert any(MOVES in reason or LATER in reason for reason in found), found
+
+
+# A build argument chooses the image a Dockerfile builds from wherever
+# BuildKit reads that argument as a source: an escaped `--from` flag or a
+# mount's `from` key, as much as a FROM line.
+@pytest.mark.parametrize("dockerfile", [
+    f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE\nCOPY --fr\\om=${{BASE}} /a /b\n",
+    f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE\nRUN --mount=type=bind,FROM=$BASE,target=/x true\n",
+])
+def test_a_build_argument_a_flag_or_mount_reads_is_judged(tmp_path, dockerfile):
+    files = {**R7_FILES, "ops/flag.df": dockerfile}
+    found = run_reasons(tmp_path, "docker build --build-arg BASE=ubuntu:latest -f ops/flag.df ops", files)
+    assert any("chooses the image ARG BASE builds from" in reason for reason in found), found
+
+
+def test_docker_build_names_more_than_one_dockerfile_is_refused(tmp_path):
+    found = run_reasons(tmp_path, "docker build -f ops/ok.df -f ops/base.df ops", R7_FILES)
+    assert any("names more than one Dockerfile" in reason for reason in found), found

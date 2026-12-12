@@ -22,13 +22,15 @@ action tag, an unpinned ``pip install``, an unchecked download) is pinned:
   installers is never complete;
 - every container image a tracked Dockerfile builds from, a job starts
   (``services:``, each an image or a mapping, and ``container:``, read
-  past a ``docker://`` as the runner reads them), a ``docker run``, ``compose`` or
-  ``buildx`` command starts or reads, or ``setup-buildx-action`` runs its
-  build in, is named ``<repository>:<tag>@sha256:<index digest>``, is an
-  image this repository publishes, or was built and loaded by an earlier
-  step of the same job; in a Dockerfile also ``scratch``, an earlier stage,
-  or a build argument whose default is one of those or a tag
-  ``LOCAL_IMAGES`` lists. A build (``docker build``, a compose ``build:``,
+  past a ``docker://`` as the runner reads them), a ``docker run``,
+  ``compose`` or ``buildx`` command this guard reads starts or reads, or
+  ``setup-buildx-action`` runs its build in, is named
+  ``<repository>:<tag>@sha256:<index digest>``, is an image this repository
+  publishes, or was built and loaded by an earlier command whose failure
+  would have stopped the job first (the rules below, and the accepted gaps
+  after them); in a Dockerfile also ``scratch``, an earlier stage, or a
+  build argument whose default is one of those or a tag ``LOCAL_IMAGES``
+  lists. A build (``docker build``, a compose ``build:``,
   ``docker/build-push-action``) is read from its Dockerfile in the checkout,
   whatever the file is called, with the build arguments it passes; one this
   guard cannot read (standard input, a remote or Git context, an inline
@@ -45,42 +47,91 @@ redirection or a line continuation, and no command starts with a keyword
 ``trap`` and the rest of ``COMPOUND_WORDS``): the scanner records every
 construct it meets (a function definition, a subshell, a substitution,
 ``&&``, ``||``, ``&``, a here-document or here-string, a PowerShell script
-block, ``@( )`` or call operator), and any it records outside
+block, ``@( )``, call operator or ``--%``), and any it records outside
 ``FLAT_OPERATORS`` makes the step not flat. A docker command is read when
 ``docker`` is the first word of a command of such a step, after only
-``NAME=value`` words. Every other ``docker`` or ``docker-compose``, in any
-step, is refused: the lexed text of each command, here-document and
-redirection target is split at whitespace and the shell's punctuation, and
-each piece is compared by its basename, so a docker command in a function,
-loop, condition, trap, substitution, wrapper (``sudo``, ``env``,
-``command``), ``eval`` or ``sh -c`` text, or plain text, is refused, but for
+``NAME=value`` words; ``docker buildx imagetools inspect``, written
+literally, pulls nothing and is read wherever it stands. Every other
+``docker`` or ``docker-compose`` in text a bash or PowerShell step runs is
+refused: the lexed text of each command, here-document and redirection
+target is split at whitespace and the shell's punctuation, and each piece
+is compared by its basename, so one in a function, loop, condition,
+substitution, wrapper (``sudo``, ``env``, ``command``) or plain text is
+refused. Text a
+nested shell runs (``bash -c``, ``eval``, a trap, a here-document fed to a
+shell, ``pwsh -Command``) is lexed again as that shell lexes it and every
+``docker`` its words name is refused, so quotes and escapes inside the name
+(``dock\\er``, ``d""ocker``) do not hide it. Two kinds of word are exempt:
 the arguments of an ``echo`` or ``printf`` (PowerShell's ``Write-Host`` or
-``Write-Output``) that is a whole line of a flat step, with no pipe or
-redirection. ``docker buildx imagetools inspect``, written literally, pulls
-nothing and is read wherever it stands, and within a docker command it reads
-the words its docker reader reads itself (``buildx create``'s ``--driver
-docker``, a build's ``--build-arg``) are not stray. In a step that runs docker, a directory change anywhere
-in it (``DIRECTORY_CHANGES``), a command named by a word this guard cannot
-read, and ``source``, ``.``, ``eval``, ``set +e`` or any ``errexit`` are
-refused. A build is credited to later commands only where its failure
-stops the step: a command of a flat bash or sh step outside a pipeline
-(GitHub runs both with ``-e``), and in PowerShell only the step's last
-command (GitHub checks only the last exit code). A name beginning
-``DOCKER_``, ``COMPOSE_``, ``BUILDX_`` or ``BUILDKIT_``, in any case, named
-in a step's text (but for a read build's ``--build-arg``) or set as an
-``env:`` key, is refused unless ``DOCKER_SETTINGS_ALLOWED`` lists it.
+``Write-Output``) that is a whole line of a flat step with no pipe or
+redirection, and the words a read docker command's reader reads itself
+(``buildx create``'s ``--driver docker``, a build's ``--build-arg``).
+
+A step runs docker when it names ``docker`` outside such a printed line. In
+it, a line whose command, or the command a wrapper on it runs, changes
+directory (``DIRECTORY_CHANGES``), runs ``source``, ``.``, ``eval`` or
+``trap``, or turns ``errexit`` off with ``set``, is refused, as is a
+command named by a word this guard cannot read. A build is credited to
+later commands only where its failure stops the job first: a command of a
+flat bash or sh step outside a pipeline (GitHub runs both with ``-e``), and
+in PowerShell only the step's last command (GitHub checks only the last
+exit code); it reaches later steps only when its own step is not
+``continue-on-error`` (any value but a literal ``false``), and never a step
+whose ``if:`` calls ``always()``, ``failure()`` or ``cancelled()``, which
+may run after the build failed. Commands that fetch their image from a
+registry first are not credited with a build, among them ``--pull always``
+and compose's ``pull`` and pull policies, ``docker run --platform`` and a
+compose service with ``platform:`` (the image built may be for another
+platform), ``buildx imagetools create``, and ``buildx create``'s
+``--driver-opt image=`` (its docker-container driver pulls first and falls
+back to a local image only when the pull fails, buildx v0.39.1).
+
+A name with the prefix ``DOCKER_``, ``COMPOSE_``, ``BUILDX_`` or
+``BUILDKIT_`` in a step's text (but for a read build's ``--build-arg``), in
+text a nested shell runs, or as an ``env:`` key, is refused unless
+``DOCKER_SETTINGS_ALLOWED`` lists it. In step text it counts in upper case
+on a runner that is only Linux or macOS, where Docker reads only upper-case
+names, and in any case on one that may be Windows; an ``env:`` key counts
+in any case. A name inside a longer one, joined to a ``.`` or ``-``, or a
+path component (but for a PowerShell ``env:`` drive), is another name. A
+``shell: python`` step and a service container's ``env:`` are not read for
+it: the first cannot run docker (``subprocess`` is refused), and the second
+is that container's own environment.
+
+In a docker command, a word the shell rewrites before docker sees it (a
+variable or substitution, a ``${{ }}`` expression, a glob, a brace or tilde
+expansion, a PowerShell splat) is never read as the literal it looks like,
+and a command named by one is refused in any step. Where docker reads its
+options, one the shell may split or expand is refused, since it may become
+several words, options among them; one the shell keeps whole is accepted as
+the value of an option that cannot choose an image (``-e``, ``--name``, a
+compose project name, a build argument the Dockerfile does not build from),
+counts as pulling where it decides a pull (``--pull``), must resolve where
+it names an image to start, a file or a context (a variable assigned once
+from a literal, a path under ``$GITHUB_WORKSPACE/``) or is refused, and
+where it names an image to remove or retag ends every build's credit. A
+build argument's name must be literal wherever a build is read
+(``--build-arg``, ``build-push-action``'s ``build-args``, a compose
+``args:`` entry), since the name decides whether it chooses an image; a
+``--driver-opt`` or
+``docker run --mount`` this guard cannot read is refused, and so is
+``--mount type=image``. Where compose reads its own options and subcommand,
+such a word (or a value of one that may split into several words) is
+refused, since it may name another compose file, and one among a
+subcommand's options counts every service as pulled; and a function named
+after a command this guard reads is refused, since a line could run either.
+
+A Dockerfile is read as BuildKit v0.35.2 reads it
+(``frontend/dockerfile/parser``): parser directives only at the top, each a
+``#`` in the first column and a known key; the ``# syntax=`` frontend as the
+value's first word; builder flags (``--from=``, ``--mount=``,
+``--platform=``) with their quotes and escapes taken out and their names
+matched exactly; a mount spec as one CSV record with lower-cased keys (one
+this guard cannot read as CSV is refused); and a stage's own ``ARG``
+default as the value its ``COPY --from`` and mount sources expand.
+
 Commands other than docker are read where they stand, a function's body
 where it is defined and a nested shell's text where it is passed.
-
-One rule covers the words of a docker command it cannot read: where a word
-this guard cannot read (a variable, ``"$@"``, an expression) decides whether
-an image is pulled or which file is read, it refuses, or takes the case
-where the image is pulled. So such a word where compose reads its own
-options and subcommand (or a value of one that may split into several
-words) is refused, since it may name another compose file, and one among a
-subcommand's options counts every service as pulled; a removal of images it
-cannot read ends every build's credit; and a function named after a command
-this guard reads is refused, since a line could run either.
 
 The guard reads the parsed workflow (each job's and step's ``uses:`` and
 each ``run:`` script, split into commands the way its shell splits them)
@@ -114,7 +165,10 @@ exist only to defeat a parser are named gaps, not refused:
 - code an expansion runs from a value the step's text does not hold (bash
   arithmetic or ``${x@P}`` on a variable whose ``env:`` value holds a
   substitution), since the guard reads an ``env:`` block for the names it
-  sets, not for code in its values.
+  sets, not for code in its values;
+- a command name built from pieces at run time (``d=dock; "${d}er" run``)
+  in a step that names no docker, where ``VARIABLE_PROGRAMS`` and
+  ``VARIABLE_COMMANDS`` still bound what a variable-named command may be.
 
 Its boundary is the workflow text. Accepted gaps, each outside what it
 reads:
@@ -142,10 +196,15 @@ reads:
   compose merges several files' settings for one service (each file is
   judged on its own; build contexts resolve from the project directory, as
   compose resolves them), a build step an ``if:`` skips (its tag still
-  counts as built for the job's later steps), a line of a flat step after
-  an early ``exit`` (read as if it runs), a Docker setting named outside the
-  workflow text (a composite action's caller, the runner's configuration)
-  or written to ``$GITHUB_ENV`` under a name built at run time, a command
+  counts as built for the job's later steps, since the guard does not
+  evaluate conditions, and the ordinary form gives the use the build's
+  condition), a line of a flat step after an early ``exit`` (read as if it
+  runs), a Docker setting named outside the
+  workflow text (a composite action's caller, the runner's configuration, a
+  compose env file: ``.env`` in the project directory or ``--env-file``)
+  or written to ``$GITHUB_ENV`` under a name built at run time, or set in a
+  configuration file a step writes (``~/.docker/config.json``,
+  ``buildkitd.toml``), which the file-a-step-writes gap above covers, a command
   named by a word this guard cannot read in a step that runs no docker
   (``VARIABLE_PROGRAMS`` and ``VARIABLE_COMMANDS`` still bound what it may
   be), which platforms a pinned index covers, and the runner's own Docker
@@ -468,6 +527,12 @@ class Script:
     step: str = ""
     runs_on: str = ""
     env: dict = field(default_factory=dict)  # the step's own env: (name -> value as written)
+    # The step goes on after a failure (continue-on-error other than a
+    # literal false), so a build in it may have failed while later steps run.
+    fallible: bool = False
+    # The step's if: runs it after an earlier step failed (always(),
+    # failure() or cancelled(), which drop the implicit success()).
+    after_failure: bool = False
 
 
 @dataclass
@@ -481,6 +546,11 @@ def _environment_keys(*nodes) -> list[yaml.ScalarNode]:
             for key, _ in node.value if isinstance(key, yaml.ScalarNode)]
 
 
+# The status functions that let a step run after an earlier one failed;
+# GitHub reads function names in any case.
+STATUS_FUNCTION = re.compile(r"(?i)\b(?:always|failure|cancelled)\s*\(")
+
+
 def _steps(steps_node, job_id: str, shell: str | None, directory: str, runs_on: str, uses: list, scripts: list,
            environment: list):
     for index, step_node in enumerate(steps_node.value if isinstance(steps_node, yaml.SequenceNode) else [], 1):
@@ -491,8 +561,12 @@ def _steps(steps_node, job_id: str, shell: str | None, directory: str, runs_on: 
         if isinstance(step.get("run"), yaml.ScalarNode):
             name = _scalar(step.get("name")) or _scalar(step.get("id")) or f"step {index}"
             env = {key: _scalar(value) for key, value in _mapping(step.get("env")).items()}
+            tolerant = step.get("continue-on-error")
+            fallible = tolerant is not None and (_scalar(tolerant) or "").strip().lower() != "false"
+            after_failure = bool(STATUS_FUNCTION.search(_text(step.get("if"))))
             scripts.append(Script(step["run"].value, step["run"], _scalar(step.get("shell")) or shell,
-                                  _scalar(step.get("working-directory")) or directory, job_id, name, runs_on, env))
+                                  _scalar(step.get("working-directory")) or directory, job_id, name, runs_on, env,
+                                  fallible, after_failure))
 
 
 def merge_keys(node) -> list[yaml.ScalarNode]:
@@ -621,6 +695,10 @@ class Word:
     dynamic: bool = False  # holds a $variable, a substitution or a ${{ }} expression
     quoted: bool = False  # starts with a quoted part, so PowerShell reads it as a string, not a command name
     split: bool = False  # holds an expansion outside quotes, which the shell may split into several words
+    # holds unquoted text the shell rewrites before the command sees it: a
+    # glob (`*`, `?`, `[...]`), a brace expansion (`{a,b}`, `{1..3}`), a
+    # leading `~`, or PowerShell's splat (`@name`)
+    expands: bool = False
 
 
 @dataclass
@@ -667,6 +745,8 @@ class _Scanner:
         self.expanding = False  # reading only the substitutions of text the shell expands
         self.functions: set[str] = set()
         self.split = False  # the word being read holds an expansion outside quotes
+        self.bare: list[str] = []  # the word's unquoted, unescaped characters, in order
+        self.bare_first = False  # the word's first character is unquoted and unescaped
         self.quoting = 0  # inside a double-quoted string
         self.redirected = False  # the command being read has a redirection
         # Every operator, keyword and construct met, with the script line of
@@ -688,11 +768,14 @@ class _Scanner:
             self.marks.setdefault(name, line)
 
     # words and commands
-    def add(self, text: str, dynamic: bool = False, quoted: bool = False):
+    def add(self, text: str, dynamic: bool = False, quoted: bool = False, bare: bool = False):
         if not self.active and not self.words:
             self.command_line = self.line
         if not self.active:
             self.quoted = quoted
+            self.bare_first = bare
+        if bare:
+            self.bare.append(text)
         self.buffer.append(text)
         self.active = True
         self.dynamic = self.dynamic or dynamic
@@ -703,15 +786,30 @@ class _Scanner:
         put each ${{ }} expression's value into it."""
         self.add(text.replace(EXPRESSION_MARK, "${{ }}"), EXPRESSION_MARK in text, True)
 
+    def expands(self) -> bool:
+        """Whether the shell rewrites the word being read: a glob, a brace
+        expansion or a leading tilde in its unquoted text, or a splat."""
+        bare = "".join(self.bare)
+        if self.bare_first and bare.startswith("~"):
+            return True
+        if self.dialect == "pwsh" and self.bare_first and re.match(r"@[A-Za-z_?]", bare):
+            return True
+        if re.search(r"[*?]|\[[^\]]+\]", bare):
+            return True
+        return self.dialect == "bash" and bool(re.search(r"\{[^{}]*(?:,|\.\.)[^{}]*\}", bare))
+
     def end_word(self):
         if self.active:
-            word = Word("".join(self.buffer), self.dynamic, self.quoted, self.split)
+            word = Word("".join(self.buffer), self.dynamic, self.quoted, self.split, self.expands())
+            if self.dialect == "pwsh" and word.text == "--%" and not word.quoted:
+                self.mark("the stop-parsing token `--%`")  # passes the rest of the line unread
             if self.redirect_next:
                 self.redirects.append(word.text)
                 self.redirect_next = False
             else:
                 self.words.append(word)
         self.buffer, self.active, self.dynamic, self.quoted, self.split = [], False, False, False, False
+        self.bare, self.bare_first = [], False
 
     def end_command(self, piped: bool = False):
         """End the command; ``piped`` when a pipe follows it."""
@@ -870,7 +968,7 @@ class _Scanner:
             elif c in "<>":
                 self.redirect()
             else:
-                self.add(c)
+                self.add(c, bare=True)
                 self.i += 1
 
     def bash_double_quote(self):
@@ -1127,7 +1225,7 @@ class _Scanner:
             elif c in "<>":
                 self.redirect()
             else:
-                self.add(c)
+                self.add(c, bare=True)
                 self.i += 1
 
     def pwsh_single_quote(self):
@@ -1289,7 +1387,7 @@ GLOBAL_OPTIONS = {
     "git": ({"-C"}, {"--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs", "--no-replace-objects"},
             {("-c", "credential.helper=")}),
     "cargo": ({"--color"}, {"-q", "--quiet", "-v", "-vv", "--verbose", "--locked", "--offline", "--frozen"}, set()),
-    "docker": ({"--log-level", "-l"}, {"-D", "--debug"}, set()),
+    "docker": ({"--log-level", "-l"}, {"-D", "--debug", "--version", "-v"}, set()),
     "rustup": (set(), {"-q", "--quiet", "-v", "--verbose"}, set()),
     "npm": (set(), {"--silent", "-s", "--no-audit", "--no-fund"}, set()),
     "gh": (set(), set(), set()),
@@ -1690,7 +1788,7 @@ def _checkout_path(word: Word) -> bool:
     """A literal path to a file of the checkout (a script or a program a job
     built), which this guard does not follow."""
     text = word.text.replace("\\", "/")
-    if word.dynamic or not text or text.startswith(("-", "/", "~")) or re.match(r"[A-Za-z]:", text):
+    if word.dynamic or word.expands or not text or text.startswith(("-", "/", "~")) or re.match(r"[A-Za-z]:", text):
         return False
     normal = posixpath.normpath(text)
     return normal != ".." and not normal.startswith("../") and text not in ("-",)
@@ -1768,12 +1866,17 @@ class _Read:
     docker: set = field(default_factory=set)  # id() of the commands whose docker command this guard reads
     credited: set = field(default_factory=set)  # id() of those whose build, when it succeeds, is credited
     crediting: bool = False  # the docker command being read is one whose build is credited
+    any_case: bool = True  # the step may run on Windows, whose environment names ignore case
 
 
 def _read_commands(text: str, dialect: str, directory: str, root: Path, read: _Read, offset: int = 0,
-                   scanned: tuple | None = None):
+                   scanned: tuple | None = None, nested: bool = False):
     """Read each command of a script where it stands; ``scanned`` is the
-    script's (commands, functions) when check_script has split it already."""
+    script's (commands, functions) when check_script has split it already.
+    ``nested`` text is what a shell the script starts runs (`bash -c`,
+    `eval`, a here-document fed to a shell, a trap): this guard reads no
+    docker command there, and refuses every `docker` its lexed words name,
+    however the outer text spelt it, and every Docker setting."""
     if scanned is None:
         try:
             scanned = scan_functions(text, dialect)
@@ -1784,6 +1887,16 @@ def _read_commands(text: str, dialect: str, directory: str, root: Path, read: _R
             return
     commands, functions = scanned
     read.functions |= functions
+    for command in commands if nested else []:
+        texts = [text for _, text in _texts(command)]
+        piece = next((piece for text in texts for piece in _pieces(text) if piece in DOCKER_PIECES), None)
+        if piece is not None:
+            read.findings.append((offset + command.line, f"`{piece}` appears in text a nested shell runs, {SHAPE}",
+                                  FLAT_FIX))
+        named = next((name for text in texts for name in docker_settings(text, read.any_case)), None)
+        if named is not None:
+            read.findings.append((offset + command.line, f"`{named}` {SETTING_PREFIX}",
+                                  "leave it unset, or rename it"))
     # Compared as the shell matches a call: PowerShell's `function Docker` or
     # `function global:docker` hides `docker`, and `pip3.11()` hides pip.
     for function in sorted(name for name in functions if _reads_itself(_function_key(name, dialect))):
@@ -1893,6 +2006,11 @@ def _read_one(command: Command, line: int, directory: str, root: Path, read: _Re
             return
         if not command.call and (first.quoted or first.dynamic or PWSH_EXPRESSION_START.match(first.text)):
             return  # an expression: a value, a comparison or an assignment's right side, not a command
+    if first.expands:
+        read.findings.append((line, f"`{first.text}` names a command by a word the shell rewrites (a glob, a brace or "
+                                    "tilde expansion, a splat), so this guard cannot tell what runs",
+                              "name the command literally"))
+        return
     if first.dynamic:
         _variable_command(command, words, line, directory, root, read)
         return
@@ -1921,7 +2039,7 @@ def _read_one(command: Command, line: int, directory: str, root: Path, read: _Re
     nested = _nested(name, arguments, command, read)
     if nested is not None:
         if isinstance(nested, tuple) and len(nested) == 2 and nested[0] in ("bash", "pwsh"):
-            _read_commands(nested[1], nested[0], directory, root, read, line)
+            _read_commands(nested[1], nested[0], directory, root, read, line, nested=True)
         elif nested:
             read.findings.append((line, nested, "run it as a step command of its own"))
         return
@@ -2064,7 +2182,7 @@ def _nested(name: str, arguments: list[Word], command: Command, read: _Read):
     def literal(dialect: str, words: list[Word]):
         # A script built from a variable or a substitution is only known when
         # it runs, so it is refused, never guessed.
-        if any(word.dynamic for word in words):
+        if any(word.dynamic or word.expands for word in words):
             return f"the {name} script here is built from a variable or substitution, which this guard cannot read"
         return (dialect, " ".join(word.text for word in words))
 
@@ -2418,19 +2536,64 @@ PWSH_PROVIDER = re.compile(r"(?i)^(?:global|script|local|private|function|alias|
 INSPECT = ["buildx", "imagetools", "inspect"]
 # The commands whose arguments are only printed, as a whole plain line.
 PRINT_LINES = {"bash": frozenset({"echo", "printf"}), "pwsh": frozenset({"write-host", "write-output"})}
-# Commands that change what the later lines of the same shell do.
-CHANGES_LATER_LINES = frozenset({"source", "eval"})
+# Commands that change what the later lines of the same shell do, or what a
+# failure there does (a trap runs its text on an error or at exit).
+CHANGES_LATER_LINES = frozenset({"source", "eval", "trap"})
 ERREXIT_OFF = re.compile(r"\+[a-z]*e[a-z]*")
 NAMED_BY_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.S)
-DOCKER_SETTING = re.compile(r"(?i)(?<![A-Za-z0-9_])(?:DOCKER|COMPOSE|BUILDX|BUILDKIT)_[A-Za-z0-9_]*")
+# A name with the prefix of a Docker, Compose, Buildx or BuildKit setting.
+# Every name those programs read is upper case letters, digits and `_`, so a
+# name joined to a `.` or `-`, or a path component (after `/` or `\`, but for
+# a PowerShell drive's `env:\`), is another name.
+DOCKER_SETTING = re.compile(r"(?i)(?<![A-Za-z0-9_.-])(?:DOCKER|COMPOSE|BUILDX|BUILDKIT)_[A-Za-z0-9_]*(?![.-])")
 # Docker, Compose, Buildx and BuildKit settings a workflow may name, each with
 # why it cannot change which image a docker command runs. Every other name
 # with one of those prefixes is refused wherever a workflow names it.
 DOCKER_SETTINGS_ALLOWED: dict[str, str] = {}
+
+
+def docker_settings(text: str, any_case: bool) -> list[str]:
+    """The names in ``text`` that may set a Docker, Compose, Buildx or
+    BuildKit setting: in upper case only, unless ``any_case`` (a runner that
+    may be Windows, whose environment names ignore case). A name after an
+    escape letter (`\\nDOCKER_HOST=` in printf) is still one."""
+    names = []
+    for match in re.finditer(r"(?i)(?:DOCKER|COMPOSE|BUILDX|BUILDKIT)_[A-Za-z0-9_]*", text):
+        start, name = match.start(), match[0]
+        before = text[start - 1] if start else ""
+        escaped = start >= 2 and text[start - 2] == "\\" and before.isalpha()
+        if before and (re.match(r"[A-Za-z0-9_.-]", before) and not escaped):
+            continue
+        if before in ("/", "\\") and not text[:start - 1].endswith(":"):
+            continue  # a path component, not a setting
+        if text[match.end():match.end() + 1] in (".", "-") or (not any_case and not name.isupper()):
+            continue
+        if name.upper() not in DOCKER_SETTINGS_ALLOWED:
+            names.append(name)
+    return names
 FLAT_FIX = ("run each docker command as a plain line of a flat step: commands joined only by newlines, `;` or `|`, "
             "with no function, loop, condition, `&&` or `||`, subshell, substitution, here-document, wrapper or "
             "eval; put a condition in the step's `if:`")
 SHAPE = "a shape this guard does not read"
+
+
+SETTING_PREFIX = ("has the prefix of Docker, Compose, Buildx and BuildKit settings, so it may set one that changes "
+                  "which image a docker command runs")
+
+
+def _heads(words: list[Word], dialect: str) -> list[tuple[str, list[Word]]]:
+    """(name, arguments) of the command a line runs, then of each command a
+    wrapper there runs (`command cd`, `sudo -E env X=1 cd`); in bash a
+    quoted name is still the command's."""
+    heads = []
+    while words and not words[0].dynamic and not words[0].expands and (dialect == "bash" or not words[0].quoted):
+        name = "." if words[0].text == "." else _basename(words[0].text)
+        heads.append((name, words[1:]))
+        start = _wrapped(name, words[1:]) if name in WRAPPER_OPTIONS else None
+        if not isinstance(start, int):
+            break
+        words = words[1 + start:]
+    return heads
 
 
 def _pieces(text: str) -> list[str]:
@@ -2457,7 +2620,16 @@ def _docker_shape(scanner: _Scanner, dialect: str, read: _Read):
     flat = not off
     pieces = {id(command): [(index, piece) for index, text in _texts(command) for piece in _pieces(text)]
               for command in commands}
-    docker_step = any(piece in DOCKER_PIECES for found in pieces.values() for _, piece in found)
+    # A whole plain line of a flat step that only prints its arguments: what
+    # it names is text, not a command.
+    printed = {id(command) for command in commands
+               if flat and not command.nested and not command.piped and not command.pipes_out
+               and not command.redirected and command.heredoc is None and command.words
+               and not command.words[0].dynamic and not command.words[0].quoted
+               and (command.words[0].text if dialect == "bash" else command.words[0].text.lower())
+               in PRINT_LINES[dialect]}
+    docker_step = any(piece in DOCKER_PIECES for command in commands if id(command) not in printed
+                      for _, piece in pieces[id(command)])
     lines = [command for command in commands if not command.nested]
     for command in commands:
         words, line = command.words, command.line
@@ -2490,10 +2662,7 @@ def _docker_shape(scanner: _Scanner, dialect: str, read: _Read):
                 if flat and not command.piped and not command.pipes_out \
                         and (dialect == "bash" or command is lines[-1]):
                     read.credited.add(id(command))
-        first = words[0] if words else None
-        if flat and not command.nested and not command.piped and not command.pipes_out and not command.redirected \
-                and command.heredoc is None and first is not None and not first.dynamic and not first.quoted \
-                and (first.text if dialect == "bash" else first.text.lower()) in PRINT_LINES[dialect]:
+        if id(command) in printed:
             accounted.update(range(len(words)))  # text only printed
         stray = next(((index, piece) for index, piece in pieces[id(command)]
                       if piece in DOCKER_PIECES and index not in accounted), None)
@@ -2510,32 +2679,32 @@ def _docker_shape(scanner: _Scanner, dialect: str, read: _Read):
             else:
                 read.findings.append((line, f"`{piece}` appears here other than as the first word of a plain command "
                                             f"of a flat step, {SHAPE}", FLAT_FIX + ", or reword text that only names it"))
-        for match in (match for index, text in _texts(command) if index not in build_arguments
-                      for match in DOCKER_SETTING.finditer(text)):
-            if match[0].upper() not in DOCKER_SETTINGS_ALLOWED:
-                read.findings.append((line, f"`{match[0]}` names a Docker, Compose, Buildx or BuildKit setting, which "
-                                            "can change which image a docker command runs",
-                                      "leave it unset; a setting this guard reads, or knows cannot change which image "
-                                      "runs, joins DOCKER_SETTINGS_ALLOWED in rust/ci/workflow_pins.py with its "
-                                      "reason"))
-                break
-        if not docker_step:
+        named = next((name for index, text in _texts(command) if index not in build_arguments
+                      for name in docker_settings(text, read.any_case)), None)
+        if named is not None:
+            read.findings.append((line, f"`{named}` {SETTING_PREFIX}" + (" (in any case, since this step may run on "
+                                                                         "Windows, whose environment names ignore "
+                                                                         "case)" if not named.isupper() else ""),
+                                  "leave it unset, or rename it; a setting this guard reads, or knows cannot change "
+                                  "which image runs, joins DOCKER_SETTINGS_ALLOWED in rust/ci/workflow_pins.py with "
+                                  "its reason"))
+        if not docker_step or id(command) in printed:
             continue
-        found = [piece for _, piece in pieces[id(command)]]
-        moving = next((piece for piece in found if piece in DIRECTORY_CHANGES), None)
-        if moving is not None:
-            read.findings.append((line, f"`{moving}` changes directory in a step that runs docker, which moves every "
-                                        "relative path after it", "set the step's working-directory instead"))
         _, rest = _strip(words)
-        if rest and rest[0].dynamic:
+        if rest and (rest[0].dynamic or rest[0].expands):
             read.findings.append((line, f"`{rest[0].text}` names a command by a word this guard cannot read, in a "
                                         "step that runs docker",
                                   "name the command literally, or move it to a step that does not run docker"))
-        later = next((piece for piece in found if piece in CHANGES_LATER_LINES), None)
-        if later is None and rest and not rest[0].dynamic and not rest[0].quoted and rest[0].text == ".":
-            later = "."
-        if later is None and ("errexit" in found or any(piece == "set" and ERREXIT_OFF.fullmatch(after)
-                                                         for piece, after in zip(found, found[1:]))):
+        heads = _heads(rest, dialect)
+        moving = next((head for head, _ in heads if head in DIRECTORY_CHANGES), None)
+        if moving is not None:
+            read.findings.append((line, f"`{moving}` changes directory in a step that runs docker, which moves every "
+                                        "relative path after it", "set the step's working-directory instead"))
+        later = next((head for head, _ in heads if head in CHANGES_LATER_LINES or head == "."), None)
+        if later is None and any(head == "set" and any(ERREXIT_OFF.fullmatch(word.text)
+                                                       or (word.text == "+o" and after.text == "errexit")
+                                                       for word, after in zip(arguments, [*arguments[1:], Word("")]))
+                                 for head, arguments in heads):
             later = "set +e"
         if later is not None:
             read.findings.append((line, f"`{later}` in a step that runs docker changes what the step's later lines do",
@@ -2546,8 +2715,7 @@ def check_docker_settings(keys: list[yaml.ScalarNode], file: str) -> list[Findin
     """An env: key naming a Docker, Compose, Buildx or BuildKit setting that
     DOCKER_SETTINGS_ALLOWED does not list."""
     return [Finding(file, key.start_mark.line + 1,
-                    f"env {key.value} is a Docker, Compose, Buildx or BuildKit setting, which can change which image "
-                    "a docker command runs",
+                    f"env {key.value} {SETTING_PREFIX} (env keys are matched in any case)",
                     "remove it; a setting this guard reads, or knows cannot change which image runs, joins "
                     "DOCKER_SETTINGS_ALLOWED in rust/ci/workflow_pins.py with its reason")
             for key in keys if DOCKER_SETTING.fullmatch(key.value) and key.value.upper() not in DOCKER_SETTINGS_ALLOWED]
@@ -2569,7 +2737,9 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
                         "import only modules PYTHON_IMPORTS lists, or run a checked-in script")] if why else []
     findings = []
     for number, dialect in enumerate(dialects):
-        read = _Read(text=script.text, dialect=dialect)
+        runs_on = script.runs_on.lower()
+        read = _Read(text=script.text, dialect=dialect,
+                     any_case="windows" in runs_on or not re.search(r"ubuntu|macos|linux", runs_on))
         try:
             scanner = scan_step(script.text, dialect)
         except ScanError:
@@ -2601,25 +2771,37 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
             elif used is not None:
                 used.add(key)
         job_built = built if built is not None and number == 0 else set(built or ())
+        # What this step's commands may use: an earlier step's build only when
+        # this step cannot run after a failure; what it builds itself, since
+        # a failed build stops the step. Its builds reach later steps only
+        # when a failure would fail the step.
+        step_built = set() if script.after_failure else set(job_built)
         for line, kind, image, where in read.images:
             if kind == "built":
-                job_built.add(local_image(image))
+                step_built.add(local_image(image))
+                if not script.fallible:
+                    job_built.add(local_image(image))
                 continue
             if kind == "removed":
+                step_built.discard(local_image(image))
                 job_built.discard(local_image(image))
                 continue
             if kind == "removed-all":
+                step_built.clear()
                 job_built.clear()
                 continue
             if kind == "retag":
                 source, target = image
-                if local_image(source) in job_built or image_refusal(source) is None:
-                    job_built.add(local_image(target))
+                if local_image(source) in step_built or image_refusal(source) is None:
+                    step_built.add(local_image(target))
+                    if not script.fallible:
+                        job_built.add(local_image(target))
                 else:
+                    step_built.discard(local_image(target))
                     job_built.discard(local_image(target))
                 continue
             findings.extend(_script_image_finding(file, _physical_line(script, source_lines, line, ""), where, image,
-                                                  kind, job_built))
+                                                  kind, step_built))
         if installs is not None and number == 0:
             for line, environment, files in read.installs:
                 installs.append(PipInstall(environment, files, not any(f in ACCEPTED_GAP_FILES for f in files),
@@ -3087,6 +3269,84 @@ def _shell_words(text: str) -> list[str]:
     return words + ([current] if current else [])
 
 
+def _csv_fields(text: str) -> list[str] | None:
+    """``text`` split as one CSV record, as Go's encoding/csv reads it
+    without lazy quotes (BuildKit's mount specs, docker's --mount): a field
+    that starts with a quote runs to its closing quote, `""` inside is one
+    quote; None for a quote anywhere else, which Go refuses."""
+    fields, index = [], 0
+    while True:
+        if text.startswith('"', index):
+            value, index = [], index + 1
+            while True:
+                end = text.find('"', index)
+                if end < 0:
+                    return None
+                value.append(text[index:end])
+                if text.startswith('""', end):
+                    value.append('"')
+                    index = end + 2
+                    continue
+                index = end + 1
+                break
+            fields.append("".join(value))
+            if index == len(text):
+                return fields
+            if text[index] != ",":
+                return None
+            index += 1
+            continue
+        end = text.find(",", index)
+        field = text[index:] if end < 0 else text[index:end]
+        if '"' in field:
+            return None
+        fields.append(field)
+        if end < 0:
+            return fields
+        index = end + 1
+
+
+def _builder_flags(rest: str) -> tuple[list[str], str]:
+    """(the builder flags, the rest of the line) of a Dockerfile
+    instruction's arguments, as BuildKit's extractBuilderFlags reads them
+    (v0.35.2, frontend/dockerfile/parser/split_command.go): leading words
+    that start with `--`, each with its quotes and `\\` escapes taken out
+    (an open quote runs to the end of the line); `--` alone ends them."""
+    words, index, length = [], 0, len(rest)
+    while True:
+        while index < length and rest[index].isspace():
+            index += 1
+        if index >= length:
+            return words, ""
+        if not rest.startswith("--", index):
+            return words, rest[index:]
+        word, quote, blank = [], None, False
+        while index < length:
+            character = rest[index]
+            if quote is None and character.isspace():
+                break
+            if quote is None and character in "'\"":
+                quote, blank = character, True
+            elif quote is not None and character == quote:
+                quote = None
+            elif character == "\\":
+                if index + 1 < length:
+                    index += 1
+                    word.append(rest[index])
+            else:
+                word.append(character)
+            index += 1
+        text = "".join(word)
+        if text == "--":
+            return words, rest[index:]
+        if text or blank:
+            words.append(text)
+
+
+# BuildKit's directive pattern; Go's \\s is ASCII whitespace only.
+DIRECTIVE = re.compile(r"([a-zA-Z][a-zA-Z0-9]*)[\t\n\f\r ]*=[\t\n\f\r ]*(.+?)[\t\n\f\r ]*")
+
+
 def _dockerfile_lines(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str, str]]]:
     """(instructions as (line, text) with continuations joined and comments
     dropped, parser directives as (line, key, value))."""
@@ -3094,14 +3354,18 @@ def _dockerfile_lines(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
     # BuildKit splits only at a newline (and drops a carriage return before
     # it): a form feed or Unicode line separator is part of its line.
     lines = [line.removesuffix("\r") for line in text.removeprefix("\ufeff").split("\n")]
-    # BuildKit drops a first `#!` line before it reads parser directives.
+    # BuildKit drops a first `#!` line before it reads parser directives, and
+    # reads them as its DirectiveParser does (v0.35.2,
+    # frontend/dockerfile/parser/directives.go): a line that starts with `#`
+    # at its first column, then `key=value` with a known key; any other line
+    # ends the directives.
     index, in_header = (1 if lines[0].startswith("#!") else 0), True
     while index < len(lines):
         raw = lines[index]
         stripped = raw.strip()
         if in_header:
-            match = re.fullmatch(r"#\s*([A-Za-z]+)\s*=\s*(\S*)\s*", stripped)
-            if match:
+            match = DIRECTIVE.fullmatch(raw[1:].lstrip()) if raw.startswith("#") else None
+            if match and match[1].lower() in ("syntax", "escape", "check"):
                 directives.append((index + 1, match[1].lower(), match[2]))
                 index += 1
                 continue
@@ -3154,11 +3418,16 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
     instructions, directives = _dockerfile_lines(text)
     for line, key, value in directives:
         if key == "syntax":
-            findings += _image_finding(file, line, "the `# syntax=` frontend", value)
+            # BuildKit takes the frontend from the value's first word, up to
+            # a space; the rest is passed to the frontend.
+            findings += _image_finding(file, line, "the `# syntax=` frontend", value.split(" ", 1)[0])
         elif key != "check":
             findings.append(Finding(file, line, f"the parser directive `# {key}=` is one this guard does not read",
                                     "drop it (an `escape=` directive changes how every line is read)"))
     global_args: dict[str, str | None] = {}
+    # A stage's own ARGs: `ARG NAME=default` there sets the value its COPY
+    # --from and mount sources expand, and `ARG NAME` takes the global one.
+    stage_args: dict[str, str | None] = {}
     aliases: set[str] = set()
     stages = 0
     seen_from = False
@@ -3170,6 +3439,16 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
         if lowered in aliases or (not stage and ref.isdigit() and int(ref) < stages):
             return
         variable = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", ref)
+        if variable and not stage and variable[1] in stage_args:
+            name, value = variable[1], stage_args[variable[1]]
+            if value is None:
+                findings.append(Finding(file, line, f"{where} `{ref}`: ARG {name} has no default, so the image "
+                                                    "comes from whoever runs the build",
+                                        f"give ARG {name} a default pinned by digest, or one of LOCAL_IMAGES"))
+            elif image_refusal(value) is not None and value not in LOCAL_IMAGES and value.lower() not in aliases:
+                findings.append(Finding(file, line, f"{where} `{ref}`: ARG {name}'s default `{value}`: "
+                                                    f"{image_refusal(value)}", REFRESH))
+            return
         if variable:
             name = variable[1]
             if name not in global_args:
@@ -3190,6 +3469,7 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
         keyword, _, rest = instruction.partition(" ")
         keyword = keyword.upper()
         words = rest.split()
+        flags, arguments = _builder_flags(rest)
         if instruction.startswith("\0heredoc-word "):
             findings.append(Finding(file, line, f"`{instruction.split(' ', 1)[1]}` starts like a heredoc this guard "
                                                 "cannot read as one, so it cannot tell which lines are its body",
@@ -3203,17 +3483,21 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
             findings.append(Finding(file, line, f"`{instruction.split(' ', 1)[0]}` is not a Dockerfile instruction "
                                                 "this guard knows, so it cannot tell what the line builds from",
                                     "fix the instruction's spelling"))
-        elif keyword == "ARG" and not seen_from:
+        elif keyword == "ARG":
             for word in words:
                 name, equals, default = word.partition("=")
-                global_args[name] = default.strip("\"'") if equals else None
+                if not seen_from:
+                    global_args[name] = default.strip("\"'") if equals else None
+                else:
+                    stage_args[name] = default.strip("\"'") if equals else global_args.get(name)
         elif keyword == "FROM":
             seen_from = True
-            while words and words[0].startswith("--"):
-                if not words[0].startswith("--platform="):
-                    findings.append(Finding(file, line, f"`FROM {words[0]}` is an option this guard does not read",
+            stage_args = {}
+            for flag in flags:
+                if flag.partition("=")[0] != "--platform":
+                    findings.append(Finding(file, line, f"`FROM {flag}` is an option this guard does not read",
                                             "use only --platform="))
-                words.pop(0)
+            words = arguments.split()
             if len(words) not in (1, 3) or (len(words) == 3 and words[1].upper() != "AS"):
                 findings.append(Finding(file, line, f"`FROM {rest}` is not a FROM this guard reads",
                                         "write FROM [--platform=...] <image> [AS <name>]"))
@@ -3223,19 +3507,23 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
                 aliases.add(words[2].lower())
             stages += 1
         elif keyword in ("COPY", "ADD"):
-            for word in words:
-                if word.startswith("--from="):
-                    source(line, f"`{keyword} --from=`", word.split("=", 1)[1], False)
+            # BuildKit matches a flag's name exactly; its value is the rest.
+            for flag in flags:
+                if flag.startswith("--from="):
+                    source(line, f"`{keyword} --from=`", flag.split("=", 1)[1], False)
         elif keyword == "RUN":
-            flags = []
-            for word in words:
-                if not word.startswith("--"):
-                    break
-                flags.append(word)
             for mount in [flag.split("=", 1)[1] for flag in flags if flag.startswith("--mount=")]:
-                options = dict(option.partition("=")[::2] for option in mount.split(","))
-                if "from" in options:
-                    source(line, "a `RUN --mount` source", options["from"], False)
+                # A mount spec is one CSV record whose keys BuildKit
+                # lower-cases (instructions/commands_runmount.go).
+                fields = _csv_fields(mount)
+                if fields is None:
+                    findings.append(Finding(file, line, f"`RUN --mount={mount}` is a `RUN --mount` this guard cannot "
+                                                        "read as BuildKit's CSV, so it cannot tell which image it "
+                                                        "mounts", "write the mount without quotes inside a field"))
+                    continue
+                for key, _, value in (field.partition("=") for field in fields):
+                    if key.lower() == "from":
+                        source(line, "a `RUN --mount` source", value, False)
         elif keyword == "ONBUILD":
             findings.append(Finding(file, line, "ONBUILD runs an instruction in a later build this guard does not "
                                                 "read", "write the instruction in the Dockerfile that needs it"))
@@ -3246,12 +3534,18 @@ def dockerfile_base_args(text: str) -> set[str]:
     """The build arguments a Dockerfile's FROM, COPY --from or mount source
     names: a `--build-arg` for one of them chooses an image."""
     instructions, _ = _dockerfile_lines(text)
-    names = set()
+    refs = []
     for _, instruction in instructions:
-        for ref in re.findall(r"(?:^FROM\s+(?:--\S+\s+)*|--from=|[=,]from=)(\$\{?[A-Za-z_]\w*\}?)", instruction,
-                              re.IGNORECASE):
-            names.add(ref.strip("${}"))
-    return names
+        keyword, _, rest = instruction.partition(" ")
+        flags, arguments = _builder_flags(rest)
+        if keyword.upper() == "FROM":
+            refs += arguments.split()[:1]
+        refs += [flag.split("=", 1)[1] for flag in flags if flag.startswith("--from=")]
+        for flag in flags:
+            if flag.startswith("--mount="):
+                refs += [value for key, _, value in (field.partition("=") for field in _csv_fields(flag[8:]) or [])
+                         if key.lower() == "from"]
+    return {match[1] for ref in refs if (match := re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", ref))}
 
 
 def checkout_path(text: str, dynamic: bool, directory: str = ".") -> str | None:
@@ -3281,7 +3575,12 @@ def build_refusals(dockerfile: str, arguments: dict[str, str | None], where: str
     text, unreadable = read_checkout_text(path, dockerfile)
     if unreadable:
         return [(f"{where}: {unreadable[0]}", unreadable[1])]
-    refusals = _frontend_refusals(arguments, where)
+    # A build argument's name decides whether it chooses a base image or the
+    # frontend, so a name this guard cannot read is refused whatever it holds.
+    refusals = [(f"{where} passes a build argument whose name this guard cannot read (`{name}`), and its name "
+                 "decides whether it chooses an image the build runs", "name each build argument literally")
+                for name in arguments if not name or re.search(r"[$`\x01]|@\(|<\(", name)]
+    refusals += _frontend_refusals(arguments, where)
     found = check_dockerfile(text, dockerfile)
     if found:
         return refusals + [(f"{where} builds from {dockerfile}:{found[0].line}, which this guard refuses: "
@@ -3471,6 +3770,18 @@ BUILDX_READ_ONLY = {"version", "ls", "inspect", "use", "rm", "stop", "du", "prun
 IMAGE_READ_ONLY = {"ls", "inspect", "rm", "prune", "tag", "history"}
 
 
+SEVERAL_WORDS = ("is a word the shell may split or expand (an unquoted variable or substitution, a glob, a brace or "
+                 "tilde expansion, a PowerShell splat), so it may become several words, options among them, where "
+                 "docker reads its options")
+SEVERAL_WORDS_FIX = "quote it, or write it literally"
+
+
+def _unread(word: Word) -> Word:
+    """A word the shell rewrites (expands) is no more readable than a
+    variable: the docker readers take it as dynamic and split."""
+    return Word(word.text, True, word.quoted, True, True) if word.expands else word
+
+
 def _options(arguments: list[Word], values: set, flags: set, command: str, interspersed: bool = True):
     """(positional words, {option: [values]}) or (reason, fix) for an option
     this guard does not read; without ``interspersed`` the first positional
@@ -3482,6 +3793,10 @@ def _options(arguments: list[Word], values: set, flags: set, command: str, inter
         if positional and not interspersed:
             positional.extend(arguments[index:])
             break
+        # An expression where the image or context stands is refused by its
+        # reader, which names it.
+        if word.split and not ("${{" in text and not text.startswith("-")):
+            return (f"`{command} ... {text}`: `{text}` {SEVERAL_WORDS}", SEVERAL_WORDS_FIX)
         if text == "--":
             positional.extend(arguments[index + 1:])
             break
@@ -3492,6 +3807,9 @@ def _options(arguments: list[Word], values: set, flags: set, command: str, inter
                     options.setdefault(name, []).append(Word(value, word.dynamic, word.quoted))
                     index += 1
                 elif index + 1 < len(arguments):
+                    if arguments[index + 1].split:
+                        return (f"`{command} {name} {arguments[index + 1].text}`: `{arguments[index + 1].text}` "
+                                f"{SEVERAL_WORDS}", SEVERAL_WORDS_FIX)
                     options.setdefault(name, []).append(arguments[index + 1])
                     index += 2
                 else:
@@ -3558,6 +3876,7 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         else:
             read.images.append((line, kind, ref, where))
 
+    rest = [_unread(word) for word in rest]
     sub = program.split(" ", 1)[1]
     loads = True  # a plain `docker build` loads what it builds; `buildx build` only with --load
     if sub == "image":
@@ -3598,8 +3917,10 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
             positional, _ = parsed
             if not positional:
                 refuse("`docker buildx imagetools create` names no source image", "name the source image")
+            # imagetools reads its sources from a registry, never from the
+            # engine's images, so a tag an earlier step built is fetched too.
             for word in positional:  # the sources; -t names where the copy goes
-                starts(word, "`docker buildx imagetools create` copies")
+                starts(word, "`docker buildx imagetools create` copies", "pulls")
             return
         elif name == "create":
             parsed = _options(rest, {"--driver", "--driver-opt", "--name", "--buildkitd-flags", "--platform",
@@ -3611,13 +3932,25 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
             _, options = parsed
             if [word.text for word in options.get("--driver", [])] == ["docker"]:
                 return
+            # buildx reads --driver-opt as CSV; a quote, a word this guard
+            # cannot read or a second image= could name another image.
+            unread = next((word.text for word in options.get("--driver-opt", [])
+                           if word.dynamic or '"' in word.text), None)
             images = [option.split("=", 1)[1] for word in options.get("--driver-opt", [])
                       for option in word.text.split(",") if option.startswith("image=")]
+            if unread is not None or len(images) > 1:
+                refuse(f"`docker buildx create` passes a --driver-opt this guard cannot read "
+                       f"(`{unread if unread is not None else ', '.join(images)}`), which may name the BuildKit "
+                       "image it starts", "pass one --driver-opt image=<repository>:<tag>@sha256:<digest>, literally")
+                return
             if not images:
                 refuse("`docker buildx create` starts buildx's default BuildKit image, which a tag chooses",
                        "pass --driver-opt image=<repository>:<tag>@sha256:<digest>")
+            # The docker-container driver pulls its image first and falls back
+            # to a local one only when the pull fails (buildx v0.39.1,
+            # driver/docker-container/driver.go), so a build does not stand in.
             for image in images:
-                read.images.append((line, "uses", image, "the BuildKit image `docker buildx create` starts"))
+                read.images.append((line, "pulls", image, "the BuildKit image `docker buildx create` starts"))
             return
         elif name in BUILDX_READ_ONLY:
             return
@@ -3668,6 +4001,8 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         arguments = {}
         for word in options.get("--build-arg", []):
             name, equals, value = word.text.partition("=")
+            # A dynamic name shows as `$...` in its text, and build_refusals
+            # refuses a name it cannot read.
             arguments[name] = value if equals and not word.dynamic else None
         for reason, fix in build_refusals(dockerfile, arguments, "`docker build`", root):
             refuse(reason, fix)
@@ -3694,8 +4029,22 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         if not positional:
             refuse(f"`docker {sub}` names no image", "name the image")
             return
-        # `--pull always` fetches the name from a registry even when a step built it.
-        pulls = any(word.text != "never" and word.text != "missing" for word in options.get("--pull", []))
+        for word in options.get("--mount", []):
+            fields = None if word.dynamic else _csv_fields(word.text)
+            if fields is None:
+                refuse(f"`docker run --mount {word.text}` is a --mount this guard cannot read, and a mount can name "
+                       "an image", "write the mount literally, without quotes")
+                return
+            if any(key.strip().lower() == "type" and value.strip().lower() == "image"
+                   for key, _, value in (field.partition("=") for field in fields)):
+                refuse(f"`docker run --mount {word.text}` mounts an image's files, which this guard does not read "
+                       "as an image it starts", "copy the files in a build, or mount a directory instead")
+                return
+        # `--pull always` fetches the name from a registry even when a step
+        # built it, and so may `--platform`, when the image built is for
+        # another platform.
+        pulls = any(word.text != "never" and word.text != "missing" for word in options.get("--pull", [])) \
+            or "--platform" in options
         starts(positional[0], f"`docker {sub}` starts", "pulls" if pulls else "uses")
         return
     if sub == "compose":
@@ -3941,6 +4290,8 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
                 kind = "pulls"
             elif buildable and ("--build" in after or effective in ("build", "never")):
                 continue
+            elif body.get("platform") is not None:
+                kind = "pulls"  # compose fetches the image when the one present is for another platform
             else:
                 kind = "uses"
             if image is None:
@@ -3987,7 +4338,7 @@ def _compose_build(build, base: str, where: str, root: Path) -> list[tuple[str, 
         arguments = dict(entry.partition("=")[::2] if "=" in str(entry) else (str(entry), None)
                          for entry in arguments)
     read = {str(key): (None if value is None or "$" in str(value) else str(value))
-            for key, value in (arguments.items() if isinstance(arguments, dict) else [])}
+            for key, value in (arguments.items() if isinstance(arguments, dict) else [])}  # names: build_refusals
     return refusals + build_refusals(posixpath.normpath(posixpath.join(context_path, dockerfile)), read, where, root)
 
 
