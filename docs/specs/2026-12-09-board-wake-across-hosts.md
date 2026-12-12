@@ -1211,7 +1211,9 @@ the same recipient covers it:
 mail rang after its park. Its `rung_since_park` query today takes every
 wake whose decision is `rung` (`store.rs`), so it would count T3 rings and
 block a turn that this design allows, giving one ring two turns. It is
-narrowed to listener rings (`route` unset or `listener`). For a row whose
+narrowed to listener rings (`route` unset or `listener`). (#2393 later
+narrowed it again to rings whose message is not both read and
+acknowledged.) For a row whose
 `ring_mode` is `t3`, an explicit predicate runs first, for parked and
 unparked rows alike, over unacknowledged, unexpired mail with a T3 ring.
 The gate call carries the turn's sequence and the marker's tag, read
@@ -1574,8 +1576,9 @@ update` (the conductor's ruling under the maintainer's delegation of
   the result's existing `warning` field carries one line from the table
   below.
 - Today the daemon fills `warning` only when a plain status clears a park
-  (`rust/daemon/src/board/store.rs`; since #2393 a plain status keeps a
-  live park and says so in `park_kept`, so it never fills `warning`). An update that sends park fields
+  (`rust/daemon/src/board/store.rs`; since #2393 that is only a `done`
+  park, and a plain status over any other live park keeps it and says so
+  in `park_kept`). An update that sends park fields
   never takes that branch, so the two never meet. An explicit
   `park_reason: null` clears the park through the park-field branch and
   gets no line, because no park is set.
@@ -2027,8 +2030,9 @@ Each test is watched RED before its fix. Near-miss cases are marked
     (near-miss each): a non-T3 row's result, a `nested_session` or
     `duplicate_route` row's, an Antigravity row's (`host_kind = t3`, no
     `codex` key, no `ring`), and an update with `park_reason: null`, which
-    clears the park and gets no line. A plain status over a standing park
-    returns no line (since #2393 it keeps the park and says so in
+    clears the park and gets no line. A plain status that clears a park
+    still returns only today's cleared-park warning (since #2393 only a
+    `done` park; over any other it keeps the park and says so in
     `park_kept`).
 
 ### Phase 2a: T3 rings

@@ -370,7 +370,12 @@ async fn host_identity_through_dispatch() {
         .await;
     assert!(kept.get("warning").is_none(), "{kept}");
     assert!(kept.get("cleared_park").is_none(), "{kept}");
-    assert!(kept["park_kept"].as_str().is_some_and(|l| l.contains("stands")), "{kept}");
+    assert!(
+        kept["park_kept"]
+            .as_str()
+            .is_some_and(|l| l.contains("stands")),
+        "{kept}"
+    );
 
     // The route lock serialises admission: while another transaction holds
     // a route's lock, an attach naming that route waits for it, so two

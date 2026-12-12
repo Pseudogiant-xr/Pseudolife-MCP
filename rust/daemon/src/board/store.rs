@@ -29,11 +29,24 @@ pub const PARK_REASONS: [&str; 6] = [
     "needs_resource",
     "waiting_peer",
 ];
+/// What an update result says when a status without park fields cleared a
+/// standing `done` park (`PARK_CLEARED_WARNING` in Python's storage): a done
+/// session that reports progress is working again (#2393).
+pub fn park_cleared_warning(reason: &str) -> String {
+    format!(
+        "This status cleared your park ({reason}): a status without park fields means \
+         you are working again. To stay parked, send park_reason (and park_needs, \
+         park_clear_by, park_resume) with the status; cleared_park holds what it had."
+    )
+}
 /// What an update result says in `park_kept` when a status without park
-/// fields left a standing park in place (#2393): a status alone never ends
-/// a park, so a routine status line is one short call.
+/// fields left a standing park other than `done` in place (#2393), so a
+/// routine status line while waiting is one short call.
 pub fn park_kept_line(reason: &str) -> String {
-    format!("Your park ({reason}) stands; send park_reason \"\" to clear it.")
+    format!(
+        "Your park ({reason}) stands. If what you waited for came, send park_reason \
+         \"\" to clear it or park again."
+    )
 }
 /// What a T3 Claude session's park result says (spec 2026-12-09 board
 /// wake, §4.8a, phase 1): T3 Code's idle release ends the Stop-hook listener.
@@ -1258,6 +1271,7 @@ impl Store {
         };
         let has = |fields: &[(String, Value)], k: &str| fields.iter().any(|(key, _)| key == k);
         let park_update = PARK_FIELDS.iter().any(|k| has(&fields, k));
+        let mut warning = None;
         let mut kept = None;
         let mut host_line = None;
         let tx = client.transaction().await?;
@@ -1344,16 +1358,29 @@ impl Store {
                 }
             }
         } else if has(&fields, "status") && recorded {
-            if parked {
+            let reason = row.park_reason.as_deref().unwrap_or_default();
+            if parked && reason != "done" {
                 // A status alone keeps a standing park, its set time and
-                // expiry untouched (#2393): only park_reason null, a new
-                // park or the expiry ends one.
-                kept = Some(park_kept_line(
-                    row.park_reason.as_deref().unwrap_or_default(),
-                ));
+                // expiry untouched (#2393): a session waiting on something
+                // reports progress without leaving the wait. Only
+                // park_reason null, a new park or the expiry ends it.
+                kept = Some(park_kept_line(reason));
             } else {
-                // A lapsed park no longer stands: tidy its record away.
+                // A lapsed park no longer stands, and a done park says
+                // nothing is left, so a status after it means work resumed.
                 cleared(&mut fields);
+                if parked {
+                    // The park is gone once this commits: return it, so
+                    // re-parking is one call that resends these fields.
+                    let park = json!({
+                        "park_reason": opt_str(row.park_reason.as_deref()),
+                        "park_needs": row.park_needs,
+                        "park_clear_by": row.park_clear_by,
+                        "park_resume": row.park_resume,
+                        "park_expires": opt_f64(row.park_expires),
+                    });
+                    warning = Some((park_cleared_warning(reason), park));
+                }
             }
         }
         if let Some(slot) = fields.iter_mut().find(|(k, _)| k == "children") {
@@ -1437,9 +1464,15 @@ impl Store {
             .authenticate(&tx, principal, agent_id, credential)
             .await?;
         super::db::commit(tx).await?;
+        if let (Some((warning, park)), Some(map)) = (warning, out.as_object_mut()) {
+            map.insert("warning".into(), json!(warning));
+            map.insert("cleared_park".into(), park);
+        }
         if let (Some(line), Some(map)) = (kept, out.as_object_mut()) {
             map.insert("park_kept".into(), json!(line));
         }
+        // A park field branch never clears a park by status, so the two
+        // warnings never meet.
         if let (Some(line), Some(map)) = (host_line, out.as_object_mut()) {
             map.insert("warning".into(), json!(line));
         }
@@ -2229,8 +2262,8 @@ impl Store {
                          ON m.message_id=w.message_id AND m.recipient_agent_id=w.recipient_agent_id \
                          WHERE w.recipient_agent_id=$1 AND w.decision='rung' \
                          AND coalesce(w.route,'listener')='listener' \
-                         AND (m.message_id IS NULL OR m.first_read_at IS NULL \
-                         OR m.acknowledged_at IS NULL)) delivered WHERE delivered_at>$2",
+                         AND (m.first_read_at IS NULL OR m.acknowledged_at IS NULL)) \
+                         delivered WHERE delivered_at>$2",
                         &[&agent_id, &since],
                     )
                     .await?
@@ -2242,7 +2275,8 @@ impl Store {
                 // by a receive (first_read_at) and acknowledged (#2393), so
                 // one `receive ack=true` ends the turn with the park kept; a
                 // blind ack of unread mail does not, and a ring with no
-                // message row still blocks until a new park.
+                // message row (its joined first_read_at is null) still
+                // blocks until a new park.
                 if let Some(latest) = latest
                     && park.park_set_at.is_none_or(|s| s <= latest)
                 {

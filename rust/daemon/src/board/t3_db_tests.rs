@@ -2121,7 +2121,8 @@ async fn t3_a_ring_whose_originator_left_is_unattended() {
 /// then keeps the park, its set time and expiry untouched. Near-misses: a
 /// receive without ack, a blind ack of mail never returned, a ring whose
 /// message row is gone and a second ring each keep the block; a lapsed
-/// park is cleared by a status, and park_reason null ends a live one.
+/// park is cleared by a status, park_reason null ends a live one, and a
+/// status after a done park clears it.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --t3-rings"]
 async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
@@ -2144,11 +2145,26 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
         &[&l],
     )
     .await;
-    let park = |row: &tokio_postgres::Row| -> (Option<String>, String, Option<f64>, Option<f64>) {
-        (row.get(0), row.get(1), row.get(2), row.get(3))
+    type Park = (
+        Option<String>,
+        String,
+        String,
+        String,
+        Option<f64>,
+        Option<f64>,
+    );
+    let park = |row: &tokio_postgres::Row| -> Park {
+        (
+            row.get(0),
+            row.get(1),
+            row.get(2),
+            row.get(3),
+            row.get(4),
+            row.get(5),
+        )
     };
-    let park_sql = "SELECT park_reason,park_needs,park_set_at,park_expires \
-                    FROM coordination_agents WHERE agent_id=$1";
+    let park_sql = "SELECT park_reason,park_needs,park_clear_by,park_resume,park_set_at,\
+                    park_expires FROM coordination_agents WHERE agent_id=$1";
     let held = park(&f.rows(park_sql, &[&l]).await[0]);
     let since = crate::board::store::now();
     let gate = |since: f64| f.gate(&l, '2', None, None, Some(since));
@@ -2195,7 +2211,12 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
     // A status alone keeps the park, says so, and moves neither its set
     // time nor its expiry; the gate still allows.
     let status = f
-        .call("update", json!({"status": "reviewing the reply"}), &lh, "alice")
+        .call(
+            "update",
+            json!({"status": "reviewing the reply"}),
+            &lh,
+            "alice",
+        )
         .await;
     assert!(
         status["park_kept"]
@@ -2226,8 +2247,13 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
     )
     .await;
     assert_eq!(gate(since).await, blocked);
-    f.call("update", json!({"park_needs": "a second review"}), &lh, "alice")
-        .await;
+    f.call(
+        "update",
+        json!({"park_needs": "a second review"}),
+        &lh,
+        "alice",
+    )
+    .await;
     assert_eq!(gate(since).await, parked);
 
     // park_reason null ends a live park; a status over a lapsed one tidies
@@ -2252,5 +2278,21 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
         .call("update", json!({"status": "back at it"}), &lh, "alice")
         .await;
     assert!(lapsed.get("park_kept").is_none(), "{lapsed}");
+    assert!(lapsed.get("cleared_park").is_none(), "{lapsed}");
     assert_eq!(lapsed["park_reason"], Value::Null, "{lapsed}");
+
+    // A done park says nothing is left, so a status after it means work
+    // resumed: it clears the park and returns what it had, as before.
+    f.call("update", json!({"park_reason": "done"}), &lh, "alice")
+        .await;
+    let resumed = f
+        .call("update", json!({"status": "new work"}), &lh, "alice")
+        .await;
+    assert!(resumed.get("park_kept").is_none(), "{resumed}");
+    assert_eq!(
+        resumed["cleared_park"]["park_reason"],
+        json!("done"),
+        "{resumed}"
+    );
+    assert_eq!(resumed["park_reason"], Value::Null, "{resumed}");
 }
