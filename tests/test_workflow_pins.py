@@ -1122,8 +1122,6 @@ IMAGE_COMPOSE = {
     "docker compose -f ops/compose.yml up --build --wait",
     "docker compose -f ops/compose-bad.yml down",
     "docker compose -p x -f ops/compose-bad.yml logs",
-    'docker build -t app:local -f ops/Dockerfile ops\n'
-    'compose() {\n  docker compose -p x -f ops/compose.yml -f "$RUNNER_TEMP/extra.yml" "$@"\n}\ncompose up',
     f"docker build --build-arg BASE={PINNED} --build-arg GIT_SHA=\"$GITHUB_SHA\" -f ops/Dockerfile.base ops",
     "docker build --progress=plain -f ops/Dockerfile.base -t app:prep .",
     f"docker buildx create --driver-opt image=moby/buildkit:v0.35.2@sha256:{DIGEST} --use",
@@ -1393,8 +1391,9 @@ BUILD_FILES = {
     ("docker build -f ops/base.df ops", "builds from ops/base.df:1"),
     ("docker build -t probe -f ops/base.df ops\ndocker run --rm probe true", "builds from ops/base.df:1"),
     ("docker build -f ops/missing.Dockerfile ops", "a Dockerfile the checkout does not have"),
-    ("docker build -t probe - <<'EOF'\nFROM ubuntu:latest\nEOF", "standard input"),
-    ("docker build -t probe -f - ops <<'EOF'\nFROM ubuntu:latest\nEOF", "standard input"),
+    ("docker build -t probe - < ops/base.df", "standard input"),
+    ("docker build -t probe -f - ops < ops/base.df", "standard input"),
+    ("docker build -t probe - <<'EOF'\nFROM ubuntu:latest\nEOF", "runs in a step that is not flat"),
     ("docker build https://github.com/example/repo.git#main", "a remote context"),
     ('docker build -f "$OTHER/ops/ok.df" ops', "cannot read"),
     ('docker build -f "$GITHUB_WORKSPACE/ops/base.df" ops', "builds from ops/base.df:1"),
@@ -1430,7 +1429,6 @@ def test_a_build_is_trusted_only_when_this_guard_read_its_dockerfile(tmp_path, s
     "docker build -t app:prep ops\ndocker run --rm app:prep true",  # ops/Dockerfile, read by default
     "docker compose -f ops/compose-build-ok.yml up --build --wait",
     "docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml up --wait",
-    'docker compose -f ops/compose.yml -f "$RUNNER_TEMP/overlay.yml" up --build -d',  # a step-written overlay: a named gap
     "docker buildx imagetools inspect python:3.12",  # reads metadata, starts nothing
     f"docker buildx imagetools create -t example.com/mirror/python:3.12 {PINNED}",
 ])
@@ -1737,13 +1735,25 @@ def test_a_docker_path_after_a_directory_change_is_refused_with_its_cause(tmp_pa
 
 
 @pytest.mark.parametrize(("script", "extra"), [
-    ("docker build -t app:prep -f ops/ok.df ops\ncd ops\ndocker run --rm app:prep true", ""),
-    ('cd ops\ndocker build -t app:prep -f "$GITHUB_WORKSPACE/ops/ok.df" .\ndocker run --rm app:prep true', ""),
-    ('cd ops\ndocker compose -f "$GITHUB_WORKSPACE/compose.yml" up -d', ""),
     ("docker build -t app:prep -f ok.df .\ndocker run --rm app:prep true", "  working-directory: ops\n"),
+    ('docker build -t app:prep -f "$GITHUB_WORKSPACE/ops/ok.df" ops\ndocker run --rm app:prep true',
+     "  working-directory: sub\n"),
 ])
 def test_a_docker_path_this_guard_can_place_passes(tmp_path, script, extra):
     assert run_reasons(tmp_path, script, CD_FILES, extra) == []
+
+
+# A directory change in a step that runs docker is refused wherever it stands,
+# even where every path after it is absolute: the step's working-directory
+# says the same thing without one.
+@pytest.mark.parametrize("script", [
+    "docker build -t app:prep -f ops/ok.df ops\ncd ops\ndocker run --rm app:prep true",
+    'cd ops\ndocker build -t app:prep -f "$GITHUB_WORKSPACE/ops/ok.df" .\ndocker run --rm app:prep true',
+    'cd ops\ndocker compose -f "$GITHUB_WORKSPACE/compose.yml" up -d',
+])
+def test_a_directory_change_in_a_step_that_runs_docker_is_refused(tmp_path, script):
+    found = run_reasons(tmp_path, script, CD_FILES)
+    assert any("changes directory in a step that runs docker" in reason for reason in found), found
 
 
 # Every file the guard opens is read before its shape or encoding is used: a
@@ -1822,10 +1832,13 @@ def test_a_plain_build_sent_to_another_builder_is_refused(tmp_path, steps, why):
     assert any(why in reason for reason in found), found
 
 
-def test_a_plain_build_with_load_may_run_under_buildx_builder(tmp_path):
+# BUILDX_BUILDER is refused even with --load: the builder it names may run a
+# BuildKit image a tag chooses.
+def test_a_plain_build_with_load_is_still_refused_under_buildx_builder(tmp_path):
     steps = ("      - run: |\n          docker build --load -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n"
              "        env:\n          BUILDX_BUILDER: builder\n")
-    assert reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps))) == []
+    found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps)))
+    assert any("env BUILDX_BUILDER is a Docker, Compose, Buildx or BuildKit setting" in reason for reason in found), found
 
 
 # BuildKit splits a Dockerfile only at a newline: a form feed, file separator
@@ -1956,22 +1969,24 @@ def test_compose_forms_that_build_their_image_pass(tmp_path, script):
     assert run_reasons(tmp_path, script, files) == []
 
 
-# A wrapper that changes directory moves every relative path after it.
+# A wrapper that changes directory moves every relative path of pip after it;
+# a wrapper before docker, whatever it does, is refused.
+def test_a_wrapper_that_changes_directory_moves_the_paths_after_it(tmp_path):
+    found = run_reasons(tmp_path, "env -C sub pip install --require-hashes -r req.txt", CD_FILES)
+    assert any("follows a directory change" in reason for reason in found), found
+
+
 @pytest.mark.parametrize("script", [
     "env -C sub docker build -t example/app:1 -f x.df .\ndocker run --rm example/app:1 true",
     "env --chdir=sub docker build -f x.df .",
     "sudo -D sub docker build -f x.df .",
     "sudo --chdir sub docker compose -f compose.yml up -d",
-    "env -C sub pip install --require-hashes -r req.txt",
+    "env FOO=1 docker build -t app:prep -f ops/ok.df ops",
+    "sudo -E docker run --rm app:prep true",
 ])
-def test_a_wrapper_that_changes_directory_moves_the_paths_after_it(tmp_path, script):
+def test_a_wrapper_before_docker_is_refused(tmp_path, script):
     found = run_reasons(tmp_path, script, CD_FILES)
-    assert any("follows a directory change" in reason for reason in found), found
-
-
-def test_a_wrapper_that_keeps_the_directory_keeps_its_paths(tmp_path):
-    script = "env FOO=1 docker build -t app:prep -f ops/ok.df ops\nsudo -E docker run --rm app:prep true"
-    assert run_reasons(tmp_path, script, CD_FILES) == []
+    assert any("other than as the first word of a plain command of a flat step" in reason for reason in found), found
 
 
 # A line continuation joins the lines with nothing between them, as BuildKit
@@ -2099,8 +2114,9 @@ def test_write_refuses_one_repository_named_twice_under_two_spellings(tmp_path, 
 # --- review round 5 ---------------------------------------------------------------
 #
 # One rule: where this guard cannot read a word that decides whether an image is
-# pulled or which file is read (a variable, "$@", a function's body, a loop), it
-# refuses, or takes the pulling or the moved case.
+# pulled or which file is read (a variable, "$@"), it refuses, or takes the
+# pulling case; a docker command in a function, a loop or a trap is refused
+# (see "where a docker command may stand" below).
 
 BUILT_APP = "docker build -t app:local -f ops/ok.df ops\n"
 HELPER = 'compose() {\n  docker compose -f ops/compose-build-string.yml "$@"\n}\n'
@@ -2119,23 +2135,25 @@ ROUND5 = {
 }
 
 
-# A function's "$@" is read from each call; a word this guard cannot read where
-# compose reads its subcommand or options makes every service count as pulled.
+# A helper function around compose is refused; a word this guard cannot read
+# where compose reads its subcommand or options is refused, and one in a
+# subcommand's options makes every service count as pulled.
 @pytest.mark.parametrize(("script", "why"), [
-    (BUILT_APP + HELPER + "compose up --pull always -d", "fetches it from a registry even though an earlier step"),
-    (BUILT_APP + HELPER + "compose pull", "fetches it from a registry even though an earlier step"),
-    (BUILT_APP + HELPER + "compose run --pull always --rm app true", "fetches it from a registry even though"),
-    ('m() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\nm up -d', "`postgres:18`"),
-    # A function that calls a function that calls compose.
+    (BUILT_APP + HELPER + "compose up --pull always -d", "runs in a step that is not flat"),
+    (BUILT_APP + HELPER + "compose pull", "runs in a step that is not flat"),
+    (BUILT_APP + HELPER + "compose run --pull always --rm app true", "runs in a step that is not flat"),
+    ('m() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\nm up -d', "runs in a step that is not flat"),
     ('inner() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\nouter() {\n  inner "$@"\n}\nouter up -d',
-     "`postgres:18`"),
-    ('m() { docker compose -f ops/compose-mixed.yml "$1" -d; }\nm up', "`postgres:18`"),
-    (BUILT_APP + "SUB=pull\ndocker compose -f ops/compose-build-string.yml $SUB", UNREAD),
+     "runs in a step that is not flat"),
+    ('m() { docker compose -f ops/compose-mixed.yml "$1" -d; }\nm up', "runs in a step that is not flat"),
+    (BUILT_APP + "SUB=pull\ndocker compose -f ops/compose-build-string.yml $SUB",
+     "where compose reads its own options and subcommand"),
     (BUILT_APP + "FLAGS='--pull always'\ndocker compose -f ops/compose-build-string.yml up $FLAGS -d", UNREAD),
     (BUILT_APP + 'docker compose -f ops/compose-build-string.yml run "$SERVICE" true', UNREAD),
-    (BUILT_APP + 'docker compose -f ops/compose-build-string.yml "$@"', UNREAD),
-    # A helper whose positional words this guard cannot follow keeps them unread.
-    (BUILT_APP + 'c() {\n  shift\n  docker compose -f ops/compose-build-string.yml "$@"\n}\nc x up -d', UNREAD),
+    (BUILT_APP + 'docker compose -f ops/compose-build-string.yml "$@"',
+     "where compose reads its own options and subcommand"),
+    (BUILT_APP + 'c() {\n  shift\n  docker compose -f ops/compose-build-string.yml "$@"\n}\nc x up -d',
+     "runs in a step that is not flat"),
     ("docker compose -f ops/compose-mixed.yml frob", "is not a subcommand this guard reads"),
 ])
 def test_a_word_that_decides_what_compose_pulls_is_read_or_taken_as_pulling(tmp_path, script, why):
@@ -2144,8 +2162,9 @@ def test_a_word_that_decides_what_compose_pulls_is_read_or_taken_as_pulling(tmp_
 
 
 @pytest.mark.parametrize("script", [
-    BUILT_APP + HELPER + "compose up --no-build --wait\ncompose logs\ncompose down --volumes",
-    BUILT_APP + HELPER + "compose run --rm --no-deps app true",
+    BUILT_APP + "docker compose -f ops/compose-build-string.yml up --no-build --wait\n"
+    "docker compose -f ops/compose-build-string.yml logs\ndocker compose -f ops/compose-build-string.yml down --volumes",
+    BUILT_APP + "docker compose -f ops/compose-build-string.yml run --rm --no-deps app true",
     # Words after `run`'s service are the container's own.
     BUILT_APP + 'docker compose -f ops/compose-build-string.yml run --rm app "$@"',
     BUILT_APP + 'docker compose -f ops/compose-build-string.yml logs "$SERVICE"',
@@ -2160,8 +2179,8 @@ def test_compose_forms_this_guard_reads_whole_pass(tmp_path, script):
     assert run_reasons(tmp_path, script, ROUND5) == []
 
 
-# A directory change is followed in the order the shell runs it: a loop's next
-# pass, a function called after a cd, and an exit handler.
+# A docker command in a loop, a function or an exit handler is refused, and so
+# is a directory change in its step, wherever the shell would run either.
 @pytest.mark.parametrize(("script", "shell"), [
     ("for d in a b; do\n  docker build -t example/app:1 -f x.df .\n  cd sub\ndone", "bash"),
     ("while true; do\n  docker build -f x.df .\n  cd sub\ndone", "bash"),
@@ -2172,45 +2191,30 @@ def test_compose_forms_this_guard_reads_whole_pass(tmp_path, script):
     ("foreach ($d in 'a', 'b') { docker build -f x.df .; cd sub }", "pwsh"),
     ("Get-ChildItem | ForEach-Object { docker build -f x.df .; Set-Location sub }", "pwsh"),
 ])
-def test_a_directory_change_is_followed_in_the_order_the_shell_runs_it(tmp_path, script, shell):
+def test_a_docker_command_in_a_loop_function_or_handler_is_refused_with_its_directory_change(tmp_path, script,
+                                                                                               shell):
     found = run_reasons(tmp_path, script, CD_FILES, f"  shell: {shell}\n")
-    assert any("follows a directory change" in reason for reason in found), found
+    assert any("runs in a step that is not flat" in reason for reason in found), found
+    assert any("changes directory in a step that runs docker" in reason for reason in found), found
 
 
+# A docker command in a function is refused however the function is named,
+# called or left uncalled.
 @pytest.mark.parametrize(("script", "shell"), [
     ("for d in a b; do\n  docker build -f x.df .\ndone\ncd sub", "bash"),
-    ("b() {\n  docker build -t example/app:1 -f x.df .\n}\nb\ncd sub", "bash"),
+    ("b() {\n  docker build -t app:prep -f ops/ok.df ops\n}\ndocker run --rm app:prep true", "bash"),
+    ("docker run --rm app:prep true\nb() {\n  docker build -t app:prep -f ops/ok.df ops\n}\nb", "bash"),
+    ('unused() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\n', "bash"),
+    ("Echo() {\n  docker compose -f ops/compose-mixed.yml pull\n}\nEcho", "bash"),
+    ("function global:B { docker compose -f ops/compose-mixed.yml pull }\nB", "pwsh"),
+    ("function B { docker compose -f ops/compose-mixed.yml pull }\nb", "pwsh"),
     ("function B { docker build -f x.df . }\nB", "pwsh"),
+    ("b() { docker build -t app:prep -f ops/ok.df ops; }\nb\ndocker run --rm app:prep true", "bash"),
+    ("build_app() { docker build -t app:prep -f ops/ok.df ops; }\nbuild_app\ndocker run --rm app:prep true", "bash"),
 ])
-def test_a_directory_change_after_the_build_keeps_its_paths(tmp_path, script, shell):
-    assert run_reasons(tmp_path, script, CD_FILES, f"  shell: {shell}\n") == []
-
-
-# A build inside a function counts where the function runs, not where it is
-# defined.
-@pytest.mark.parametrize(("script", "why"), [
-    ("b() {\n  docker build -t app:prep -f ops/ok.df ops\n}\ndocker run --rm app:prep true",
-     "no earlier step of this job built and loaded `app:prep`"),
-    ("docker run --rm app:prep true\nb() {\n  docker build -t app:prep -f ops/ok.df ops\n}\nb",
-     "no earlier step of this job built and loaded `app:prep`"),
-])
-def test_a_build_in_a_function_counts_only_where_it_is_called(tmp_path, script, why):
-    found = run_reasons(tmp_path, script, BUILD_FILES)
-    assert any(why in reason for reason in found), found
-
-
-# A function is matched by the word that names it (PowerShell's without case
-# or a scope), and one no call this guard reads reaches is judged where it is
-# defined, crediting none of its builds.
-@pytest.mark.parametrize(("script", "shell", "why"), [
-    ('unused() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\n', "bash", "`postgres:18`"),
-    ("Echo() {\n  docker compose -f ops/compose-mixed.yml pull\n}\nEcho", "bash", "`postgres:18`"),
-    ("function global:B { docker compose -f ops/compose-mixed.yml pull }\nB", "pwsh", "`postgres:18`"),
-    ("function B { docker compose -f ops/compose-mixed.yml pull }\nb", "pwsh", "`postgres:18`"),
-])
-def test_a_function_is_judged_however_it_is_named_or_reached(tmp_path, script, shell, why):
-    found = run_reasons(tmp_path, script, COMPOSE_ROUND4, f"  shell: {shell}\n")
-    assert any(why in reason for reason in found), found
+def test_a_docker_command_in_a_function_or_loop_is_refused(tmp_path, script, shell):
+    found = run_reasons(tmp_path, script, {**CD_FILES, **COMPOSE_ROUND4}, f"  shell: {shell}\n")
+    assert any("runs in a step that is not flat" in reason for reason in found), found
 
 
 def test_a_bash_function_does_not_stand_for_a_command_spelt_in_another_case(tmp_path):
@@ -2227,11 +2231,6 @@ def test_an_uncalled_function_credits_no_build(tmp_path):
             "      - run: docker run --rm app:prep true\n")
     found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=jobs))
     assert any("no earlier step of this job built and loaded `app:prep`" in reason for reason in found), found
-
-
-def test_a_build_in_a_called_function_is_credited(tmp_path):
-    script = "b() {\n  docker build -t app:prep -f ops/ok.df ops\n}\nb\ndocker run --rm app:prep true"
-    assert run_reasons(tmp_path, script, BUILD_FILES) == []
 
 
 # A function named after a command this guard reads hides which of the two a
@@ -2253,11 +2252,6 @@ SHADOWED = "which hides the command this guard reads under that name"
 def test_a_function_named_after_a_command_the_guard_reads_is_refused(tmp_path, script, shell):
     found = run_reasons(tmp_path, script, BUILD_FILES, f"  shell: {shell}\n")
     assert any(SHADOWED in reason for reason in found), found
-
-
-def test_a_helper_with_a_name_of_its_own_is_read_through(tmp_path):
-    script = "build_app() { docker build -t app:prep -f ops/ok.df ops; }\nbuild_app\ndocker run --rm app:prep true"
-    assert run_reasons(tmp_path, script, BUILD_FILES) == []
 
 
 # Build credit follows the name Docker stores, under every spelling of it.
@@ -2367,8 +2361,7 @@ def test_buildx_builder_refusal_names_what_it_saw(tmp_path):
     steps = ("      - run: |\n          docker build -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n"
              "        env:\n          BUILDX_BUILDER: builder\n")
     found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps)))
-    assert any("names BUILDX_BUILDER outside a comment" in reason for reason in found), found
-    assert not any("which this file sets" in reason for reason in found), found
+    assert any("env BUILDX_BUILDER is a Docker, Compose, Buildx or BuildKit setting" in reason for reason in found), found
 
 
 # YAML nested past Python's recursion limit is a finding, never a crash.
@@ -2420,3 +2413,501 @@ def test_write_image_reads_its_target_under_any_docker_hub_spelling(tmp_path):
                              ("docker.io/library/debian", "trixie"): (DIGEST_C, INDEX)})
     assert pins.write_images(upstream, {"docker.io/library/debian": "trixie"}, False, root, out=io.StringIO()) == 2
     assert (root / "ops/Dockerfile.a").read_text() == f"FROM debian:trixie@sha256:{DIGEST_C}\n"
+
+
+# --- review round 5: where a docker command may stand ---------------------------------
+#
+# The guard reads a docker command only as a plain line of a flat step (commands
+# joined by newlines, `;` or `|`), and refuses every other `docker` without
+# working out what the shell would do with it.
+
+NOT_FLAT = "runs in a step that is not flat"
+STRAY = "other than as the first word of a plain command of a flat step"
+V1 = "`docker-compose` (Compose v1)"
+MOVES = "changes directory in a step that runs docker"
+BY_WORD = "names a command by a word this guard cannot read, in a step that runs docker"
+LATER = "changes what the step's later lines do"
+SETTING = "names a Docker, Compose, Buildx or BuildKit setting"
+COMPOSE_WORD = "where compose reads its own options and subcommand"
+DEEP = "nest deeper than this guard reads"
+TAG = "its tag can move"
+RUN = f"docker run --rm {PINNED} true"
+
+PROBE_FILES = {
+    **CD_FILES,
+    **ROUND5,
+    "ops/compose-bad1.yml": "services:\n  db:\n    image: postgres:18\n",
+    "ops/compose-good.yml": f"services:\n  db:\n    image: {PINNED}\n",
+    "sub/ops/compose-bad1.yml": f"services:\n  db:\n    image: {PINNED}\n",
+}
+
+
+def shell_reasons(tmp_path, shell: str, script: str, files: dict | None = None) -> list[str]:
+    files = PROBE_FILES if files is None else files
+    if shell == "jobs":
+        return reasons(make_root(tmp_path, "", files, jobs=script))
+    return reasons(make_root(tmp_path, f"- shell: {shell}\n  run: |\n{textwrap.indent(script, '    ')}\n", files))
+
+
+# Every reproducer of the round-5 reviews (the reviewer's probes, the
+# conductor's checks and the regressions they found), each refused with the
+# message that names its cause.
+PROBES_REFUSED = [
+    pytest.param('bash', 'docker run --rm postgres:18 true', TAG, id='p0-0'),
+    pytest.param('bash', 'docker compose -f ops/compose-bad1.yml up -d', TAG, id='p0-1'),
+    pytest.param('bash', 'f() { docker build -t app:prep -f ops/ok.df ops; }\nf() { echo hi; }\nf\ndocker run --rm app:prep true', NOT_FLAT, id='p1-4'),
+    pytest.param('bash', 'f() { echo hi; }\nf\nf() { docker run --rm postgres:18 true; }', NOT_FLAT, id='p1-5'),
+    pytest.param('bash', 'f || true\nf() { docker build -t app:prep -f ops/ok.df ops; }\ndocker run --rm app:prep true', NOT_FLAT, id='p1-6'),
+    pytest.param('bash', 'if false; then\n  f() { docker build -t app:prep -f ops/ok.df ops; }\nelse\n  f() { echo; }\nfi\nf\ndocker run --rm app:prep true', NOT_FLAT, id='p1-7'),
+    pytest.param('bash', '( f() { docker build -t app:prep -f ops/ok.df ops; } )\nf || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-8'),
+    pytest.param('bash', 'f() ( docker build -t app:prep -f ops/ok.df ops )\ndocker run --rm app:prep true', NOT_FLAT, id='p1-9'),
+    pytest.param('bash', 'f() if true; then docker build -t app:prep -f ops/ok.df ops; fi\ndocker run --rm app:prep true', NOT_FLAT, id='p1-10'),
+    pytest.param('bash', 'outer() {\n  inner() { docker build -t app:prep -f ops/ok.df ops; }\n}\ninner || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-11'),
+    pytest.param('bash', 'outer() {\n  inner() { docker run --rm postgres:18 true; }\n}\nouter\ninner', NOT_FLAT, id='p1-12'),
+    pytest.param('bash', 'function f () {\n  docker run --rm postgres:18 true\n}\nf', NOT_FLAT, id='p1-13'),
+    pytest.param('bash', 'f()\n{\n  docker run --rm postgres:18 true\n}\nf', NOT_FLAT, id='p1-14'),
+    pytest.param('bash', 'a() { b; docker run --rm postgres:18 true; }\nb() { a; }\na', NOT_FLAT, id='p1-17'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\ncommand b || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-18'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nenv b || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-19'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nsudo b || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-20'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nnohup b || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-21'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\ntimeout 5 b || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-22'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nnice b || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-23'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nexec b || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-24'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\ntime b || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-25'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\neval b\ndocker run --rm app:prep true', NOT_FLAT, id='p1-26'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nfn=b\n"$fn"\ndocker run --rm app:prep true', NOT_FLAT, id='p1-27'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nbash -c b || true\ndocker run --rm app:prep true', NOT_FLAT, id='p1-28'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\necho x | xargs b\ndocker run --rm app:prep true', NOT_FLAT, id='p1-29'),
+    pytest.param('bash', 'c() { shift; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull', NOT_FLAT, id='p1-30'),
+    pytest.param('bash', 'c() { command shift; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull', NOT_FLAT, id='p1-31'),
+    pytest.param('bash', 'c() { time shift; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull', NOT_FLAT, id='p1-32'),
+    pytest.param('bash', 'c() { eval shift; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull', NOT_FLAT, id='p1-33'),
+    pytest.param('bash', 'c() { if true; then shift; fi; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull', NOT_FLAT, id='p1-34'),
+    pytest.param('bash', 'c() { true && shift; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull', NOT_FLAT, id='p1-35'),
+    pytest.param('bash', 'c() { command set -- pull; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs', NOT_FLAT, id='p1-36'),
+    pytest.param('bash', 'c() { eval \'set -- pull\'; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs', NOT_FLAT, id='p1-37'),
+    pytest.param('bash', 'c() { command shift; docker compose -f ops/compose-bad1.yml "$1"; }\nc logs pull', NOT_FLAT, id='p1-38'),
+    pytest.param('bash', 'c() { { shift; }; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull', NOT_FLAT, id='p1-39'),
+    pytest.param('bash', 'c() { (( 1 )) && shift; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull', NOT_FLAT, id='p1-40'),
+    pytest.param('bash', 'c() { docker compose -f ops/compose-bad1.yml $*; }\nc pull', NOT_FLAT, id='p1-41'),
+    pytest.param('bash', 'c() { docker compose -f ops/compose-bad1.yml "${1}"; }\nc pull', NOT_FLAT, id='p1-42'),
+    pytest.param('bash', 'c() { docker compose -f ops/compose-bad1.yml "${@:2}"; }\nc logs pull', NOT_FLAT, id='p1-43'),
+    pytest.param('bash', 'c() { docker compose -f ops/compose-bad1.yml "${1:-pull}"; }\nc', NOT_FLAT, id='p1-44'),
+    pytest.param('bash', 'i() { docker compose -f ops/compose-bad1.yml "$@"; }\no() { i "$@"; }\np() { o "$@"; }\np pull', NOT_FLAT, id='p1-45'),
+    pytest.param('bash', 'set -- pull\ndocker compose -f ops/compose-bad1.yml "$@"', COMPOSE_WORD, id='p1-46'),
+    pytest.param('bash', 'c() { docker compose -f ops/compose-bad1.yml "$@"; }\nset -- pull\nc "$@"', NOT_FLAT, id='p1-47'),
+    pytest.param('bash', 'docker build -t app:local -f ops/ok.df ops\nc() { set -x; docker compose -f ops/compose-build-string.yml "$@"; }\nc up --build -d', NOT_FLAT, id='p1-48'),
+    pytest.param('bash', 'docker build -t app:local -f ops/ok.df ops\nc() {\n  set -euo pipefail\n  docker compose -f ops/compose-build-string.yml "$@"\n}\nc up -d', NOT_FLAT, id='p1-49'),
+    pytest.param('bash', 'c() { docker compose -f ops/compose-bad1.yml "$1" "$2"; }\nc logs', NOT_FLAT, id='p1-50'),
+    pytest.param('bash', 'f() {\n  for d in a b; do\n    docker build -f x.df .\n    cd sub\n  done\n}\nf', NOT_FLAT, id='p2-51'),
+    pytest.param('bash', 'f() {\n  while true; do\n    docker build -f x.df .\n    cd sub\n  done\n}\nf', NOT_FLAT, id='p2-52'),
+    pytest.param('bash', 'for d in a b; do\n  docker build -f x.df .\n  command cd sub\ndone', NOT_FLAT, id='p2-53'),
+    pytest.param('bash', 'for d in a b; do\n  docker build -f x.df .\n  builtin cd sub\ndone', NOT_FLAT, id='p2-54'),
+    pytest.param('bash', 'for d in a b; do\n  docker build -f x.df .\n  eval cd sub\ndone', NOT_FLAT, id='p2-55'),
+    pytest.param('bash', 'for d in a b; do\n  docker build -f x.df .\n  time cd sub\ndone', NOT_FLAT, id='p2-56'),
+    pytest.param('bash', 'for d in a b; do\n  docker build -f x.df . && cd sub\ndone', NOT_FLAT, id='p2-57'),
+    pytest.param('bash', 'for d in a b; do\n  docker build -f x.df .\n  pushd sub\ndone', NOT_FLAT, id='p2-58'),
+    pytest.param('bash', 'cd sub\ncd -\nfor d in a b; do\n  docker build -f x.df .\ndone', NOT_FLAT, id='p2-59'),
+    pytest.param('bash', 'until false; do\n  docker build -f x.df .\n  cd sub\ndone', NOT_FLAT, id='p2-60'),
+    pytest.param('bash', 'select d in a b; do\n  docker build -f x.df .\n  cd sub\ndone', NOT_FLAT, id='p2-61'),
+    pytest.param('bash', 'for ((i=0;i<2;i++)); do\n  docker build -f x.df .\n  cd sub\ndone', NOT_FLAT, id='p2-62'),
+    pytest.param('bash', 'for d in a b; { docker build -f x.df .; cd sub; }', NOT_FLAT, id='p2-63'),
+    pytest.param('bash', 'for d in a b; do docker build -f x.df .; cd sub; done', NOT_FLAT, id='p2-64'),
+    pytest.param('bash', 'ls | while read d; do docker build -f x.df .; cd sub; done', NOT_FLAT, id='p2-65'),
+    pytest.param('bash', 'f() ( docker build -f x.df . )\ncd sub\nf', NOT_FLAT, id='p2-66'),
+    pytest.param('bash', 'f() if true; then docker build -f x.df .; fi\ncd sub\nf', NOT_FLAT, id='p2-67'),
+    pytest.param('bash', "trap 'cd sub' DEBUG\ndocker build -f x.df .", MOVES, id='p2-68'),
+    pytest.param('bash', "set +e\ntrap 'cd sub' ERR\nfalse\ndocker build -f x.df .", MOVES, id='p2-69'),
+    pytest.param('bash', "g() { :; }\ntrap 'cd sub' RETURN\ng\ndocker build -f x.df .", NOT_FLAT, id='p2-70'),
+    pytest.param('bash', "f() {\n  trap 'docker build -t app:prep -f ops/ok.df ops' EXIT\n}\nf\ndocker run --rm app:prep true", NOT_FLAT, id='p2-71'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nf() {\n  trap b EXIT\n}\nf\ndocker run --rm app:prep true', NOT_FLAT, id='p2-72'),
+    pytest.param('bash', "trap 'docker run --rm postgres:18 true' EXIT\ntrap - EXIT", STRAY, id='p2-73'),
+    pytest.param('bash', "trap 'docker run --rm postgres:18 true' INT", STRAY, id='p2-74'),
+    pytest.param('bash', 'cleanup() {\n  docker build -f x.df .\n}\ntrap cleanup EXIT\ncd sub', NOT_FLAT, id='p2-75'),
+    pytest.param('bash', 'go() { cd sub; }\ndocker build -f x.df .', NOT_FLAT, id='p2-76'),
+    pytest.param('bash', 'go() { cd sub; }\ndocker build -f x.df .\ngo', NOT_FLAT, id='p2-77'),
+    pytest.param('pwsh', 'function Go { Set-Location sub }\ndocker build -f x.df .\nGo', NOT_FLAT, id='p2-78'),
+    pytest.param('jobs', 'jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          t() { docker tag python:3.12-slim@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa app:prep; }\n      - run: docker run --rm app:prep true\n', NOT_FLAT, id='p2-79'),
+    pytest.param('jobs', 'jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          t() { docker image tag python:3.12-slim@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa app:prep; }\n      - run: docker run --rm app:prep true\n', NOT_FLAT, id='p2-80'),
+    pytest.param('bash', 't() { docker tag python:3.12-slim@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa app:prep; }\ndocker run --rm app:prep true', NOT_FLAT, id='p2-81'),
+    pytest.param('bash', 't() { docker tag python:3.12-slim@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa app:prep; }\nt() { :; }\nt\ndocker run --rm app:prep true', NOT_FLAT, id='p2-82'),
+    pytest.param('pwsh', 'filter F { docker compose -f ops/compose-bad1.yml pull }\nF', NOT_FLAT, id='p3-83'),
+    pytest.param('pwsh', 'function script:Foo { docker compose -f ops/compose-bad1.yml pull }\nfoo', NOT_FLAT, id='p3-84'),
+    pytest.param('pwsh', 'function private:Foo { docker compose -f ops/compose-bad1.yml pull }\nFOO', NOT_FLAT, id='p3-85'),
+    pytest.param('pwsh', 'function F($x) { docker build -f x.df . }\ncd sub\nF 1', NOT_FLAT, id='p3-86'),
+    pytest.param('pwsh', 'function F { param($a) docker compose -f ops/compose-bad1.yml $a }\nF pull', NOT_FLAT, id='p3-87'),
+    pytest.param('pwsh', 'function F { docker compose -f ops/compose-bad1.yml pull }\n& F', NOT_FLAT, id='p3-88'),
+    pytest.param('pwsh', 'function F { docker build -f x.df . }\ncd sub\n. F', NOT_FLAT, id='p3-89'),
+    pytest.param('pwsh', '& { docker compose -f ops/compose-bad1.yml pull }', NOT_FLAT, id='p3-90'),
+    pytest.param('pwsh', "Invoke-Expression 'docker compose -f ops/compose-bad1.yml pull'", STRAY, id='p3-91'),
+    pytest.param('pwsh', 'Set-Alias d docker\nd compose -f ops/compose-bad1.yml pull', STRAY, id='p3-92'),
+    pytest.param('pwsh', 'Set-Alias -Name ls -Value docker\nls compose -f ops/compose-bad1.yml pull', STRAY, id='p3-93'),
+    pytest.param('pwsh', 'New-Alias ls docker\nls compose -f ops/compose-bad1.yml pull', STRAY, id='p3-94'),
+    pytest.param('pwsh', "@('a','b').ForEach({ docker build -f x.df .; Set-Location sub })", NOT_FLAT, id='p3-95'),
+    pytest.param('pwsh', '1..2 | % { docker build -f x.df .; Set-Location sub }', NOT_FLAT, id='p3-96'),
+    pytest.param('pwsh', 'do { docker build -f x.df .; cd sub } while ($false)', NOT_FLAT, id='p3-97'),
+    pytest.param('pwsh', 'while ($true) { docker build -f x.df .; Push-Location sub; break }', NOT_FLAT, id='p3-98'),
+    pytest.param('pwsh', 'for ($i=0; $i -lt 2; $i++) { docker build -f x.df .; sl sub }', NOT_FLAT, id='p3-99'),
+    pytest.param('pwsh', 'function O { function I { docker compose -f ops/compose-bad1.yml pull } }\nO\nI', NOT_FLAT, id='p3-100'),
+    pytest.param('pwsh', 'function F { docker build -t app:prep -f ops/ok.df ops }\nfunction F { Write-Host hi }\nF\ndocker run --rm app:prep true', NOT_FLAT, id='p3-101'),
+    pytest.param('pwsh', 'function F { docker compose -f ops/compose-bad1.yml pull }', NOT_FLAT, id='p3-102'),
+    pytest.param('pwsh', '${function:F} = { docker compose -f ops/compose-bad1.yml pull }\nF', NOT_FLAT, id='p3-103'),
+    pytest.param('pwsh', 'function docker.exe { }\ndocker run --rm postgres:18 true', NOT_FLAT, id='p3-104'),
+    pytest.param('pwsh', "trap { docker compose -f ops/compose-bad1.yml pull }\nthrow 'x'", NOT_FLAT, id='p3-105'),
+    pytest.param('bash', "shopt -s expand_aliases\nalias ls='docker compose -f ops/compose-bad1.yml pull'\nls", STRAY, id='p3-106'),
+    pytest.param('bash', "bash <<'EOF'\ndocker compose -f ops/compose-bad1.yml pull\nEOF", STRAY, id='p3-107'),
+    pytest.param('bash', "bash -s <<'EOF'\ndocker compose -f ops/compose-bad1.yml pull\nEOF", STRAY, id='p3-108'),
+    pytest.param('bash', "f() { sh -c 'docker compose -f ops/compose-bad1.yml pull'; }\nf", STRAY, id='p3-109'),
+    pytest.param('bash', 'f() { bash -c \'docker compose -f ops/compose-bad1.yml "$@"\' _ "$@"; }\nf pull', STRAY, id='p3-110'),
+    pytest.param('bash', 'f() { eval "docker compose -f ops/compose-bad1.yml $1"; }\nf pull', STRAY, id='p3-111'),
+    pytest.param('bash', 'if true; then docker compose -f ops/compose-bad1.yml pull; fi', NOT_FLAT, id='p3-112'),
+    pytest.param('bash', 'case x in x) docker compose -f ops/compose-bad1.yml pull ;; esac', NOT_FLAT, id='p3-113'),
+    pytest.param('bash', 'false || docker compose -f ops/compose-bad1.yml pull | cat', NOT_FLAT, id='p3-114'),
+    pytest.param('bash', 'f() { docker compose -f ops/compose-bad1.yml "$@"; }\ncase x in x) f logs ;; y) f pull ;; esac', NOT_FLAT, id='p3-115'),
+    pytest.param('bash', 'f() { docker compose -f ops/compose-bad1.yml "$@"; }\nx=$(f pull)', NOT_FLAT, id='p3-116'),
+    pytest.param('bash', 'f() { docker compose -f ops/compose-bad1.yml "$@"; }\necho | f pull', NOT_FLAT, id='p3-117'),
+    pytest.param('bash', "docker build -t app:local -f ops/ok.df ops\nFLAGS='--pull always'\ndocker compose -f ops/compose-build-string.yml up -w $FLAGS -d", UNREAD, id='p3-118'),
+    pytest.param('bash', "docker build -t app:local -f ops/ok.df ops\nFLAGS='--pull always'\ndocker compose -f ops/compose-build-string.yml up --watch $FLAGS -d", UNREAD, id='p3-119'),
+    pytest.param('bash', 'docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml run -t $X app true', UNREAD, id='p3-120'),
+    pytest.param('bash', 'docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml up -d "$SVC"', UNREAD, id='p3-121'),
+    pytest.param('bash', 'docker compose -f ops/compose-good.yml $G up -d', COMPOSE_WORD, id='p3-122'),
+    pytest.param('bash', 'docker compose -f ops/compose-bad1.yml pull --policy "$P"', UNREAD, id='p3-126'),
+    pytest.param('bash', 'docker-compose -f ops/compose-bad1.yml pull', V1, id='p3-127'),
+    pytest.param('bash', "f() {\n  bash <<'EOF'\ndocker compose -f ops/compose-bad1.yml pull\nEOF\n}\nf", STRAY, id='p5-128'),
+    pytest.param('bash', "f() {\n  bash <<'EOF'\ndocker compose -f ops/compose-bad1.yml pull\nEOF\n}", STRAY, id='p5-129'),
+    pytest.param('bash', "bash <<'EOF'\ndocker compose -f ops/compose-bad1.yml pull\nEOF", STRAY, id='p5-130'),
+    pytest.param('bash', "f() {\n  bash <<'EOF'\ndocker build -f x.df .\nEOF\n}\ncd sub\nf", STRAY, id='p5-131'),
+    pytest.param('bash', "docker build -t app:local -f ops/ok.df ops\nc() { docker compose -f ops/compose-build-string.yml up $1 -d; }\nc '--pull always'", NOT_FLAT, id='p5-132'),
+    pytest.param('bash', "c() { docker compose -f ops/compose-bad1.yml $1; }\nc 'pull'", NOT_FLAT, id='p5-133'),
+    pytest.param('bash', "c() { docker compose -f ops/compose-bad1.yml $1; }\nc 'logs --x'", NOT_FLAT, id='p5-134'),
+    pytest.param('bash', "docker build -t app:local -f ops/ok.df ops\nc() { docker compose -f ops/compose-build-string.yml $1 -d; }\nc 'up --pull always'", NOT_FLAT, id='p5-135'),
+    pytest.param('bash', "docker build -t app:local -f ops/ok.df ops\nc() { docker compose -f ops/compose-build-string.yml $@; }\nc up '--pull always' -d", NOT_FLAT, id='p5-136'),
+    pytest.param('bash', "docker build -t app:local -f ops/ok.df ops\nc() { docker compose -f ops/compose-build-string.yml $*; }\nc up '--pull always' -d", NOT_FLAT, id='p5-137'),
+    pytest.param('bash', "c() { docker run --rm $1 true; }\nc '--pull=never postgres:18'", NOT_FLAT, id='p5-138'),
+    pytest.param('bash', "c() { docker run --rm $1; }\nc 'python:3.12-slim@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa sh'", NOT_FLAT, id='p5-139'),
+    pytest.param('bash', 'Docker() { echo hi; }\nDocker run --rm postgres:18 true', NOT_FLAT, id='p5-140'),
+    pytest.param('bash', 'DOCKER run --rm postgres:18 true', TAG, id='p5-141'),
+    pytest.param('bash', 'Docker run --rm postgres:18 true', TAG, id='p5-142'),
+    pytest.param('bash', 'docker.exe run --rm postgres:18 true', TAG, id='p5-143'),
+    pytest.param('bash', 'Docker() { docker "$@"; }\nDocker run --rm postgres:18 true', NOT_FLAT, id='p5-144'),
+    pytest.param('bash', 'docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml $G up -d', COMPOSE_WORD, id='p5-145'),
+    pytest.param('bash', 'docker compose -f ops/compose-bad1.yml --profile "$P" up -d', TAG, id='p5-146'),
+    pytest.param('bash', '}\n}\ndocker run --rm postgres:18 true', NOT_FLAT, id='p5-150'),
+    pytest.param('bash', 'done\ndocker run --rm postgres:18 true', NOT_FLAT, id='p5-151'),
+    pytest.param('bash', "{ " * 200 + "docker run --rm postgres:18 true; " + "}; " * 200, NOT_FLAT, id='p5-152'),
+    pytest.param('bash', "".join(f"f{n}() {{ " for n in range(50)) + "docker run --rm postgres:18 true; " + "}; " * 50, NOT_FLAT, id='p5-153'),
+    pytest.param('bash', "for a in 1; do " * 100 + "docker build -f x.df .; cd sub; " + "done; " * 100, NOT_FLAT, id='p5-154'),
+    pytest.param('pwsh', "& { " * 200 + "docker run --rm postgres:18 true" + " }" * 200, NOT_FLAT, id='p5-155'),
+    pytest.param('bash', "x=" + "$(echo " * 400 + "hi" + ")" * 400, DEEP, id='p6-156'),
+    pytest.param('bash', "".join(f"f{n}() {{ f{n + 1}; }}\n" for n in range(30)) + "f30() { docker run --rm postgres:18 true; }\nf0", NOT_FLAT, id='p6-157'),
+    pytest.param('bash', "bash -c 'docker run --rm postgres:18 true'", STRAY, id='p6-158'),
+    pytest.param('bash', 'b() { docker build -t app:prep -f ops/ok.df ops; }\nouter() { b; }\ndocker run --rm app:prep true', NOT_FLAT, id='p6-159'),
+    pytest.param('bash', "export X='a #'; export BUILDX_BUILDER=mybuilder\ndocker build -t app:prep -f ops/ok.df ops\ndocker run --rm app:prep true", SETTING, id='p6-160'),
+    pytest.param('pwsh', 'function Helper { docker build -t app:prep -f ops/ok.df ops }\nhelper\ndocker run --rm app:prep true', NOT_FLAT, id='p6-161'),
+    pytest.param('bash', "f() {\n  bash <<'EOF2'\ndocker compose -f ops/compose-bad1.yml pull\nEOF2\n}\nf\n", STRAY, id='myverify-162'),
+    pytest.param('bash', 'c() { command shift; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull\n', NOT_FLAT, id='myverify-163'),
+    pytest.param('bash', 'c() { docker compose -f ops/compose-bad1.yml --profile "$1" pull; }\nc\n', NOT_FLAT, id='myverify-164'),
+    pytest.param('bash', "trap 'cd sub' DEBUG\ndocker build -f x.df .\n", MOVES, id='myverify-165'),
+    pytest.param('bash', 'for i in 1 2; do\n  docker build -f x.df .\n  command cd sub\ndone\n', NOT_FLAT, id='myverify-166'),
+    pytest.param('bash', 'docker compose -f ops/compose-bad1.yml pull\n', TAG, id='myverify-167'),
+    pytest.param('bash', 'c() { set -x; docker compose -f ops/compose-good.yml "$@"; }\nc pull\n', NOT_FLAT, id='myverify-168'),
+    pytest.param('bash', 'c() { docker compose -f ops/compose-good.yml "$@"; }\nc pull\n', NOT_FLAT, id='myverify-169'),
+    pytest.param('bash', "f() {\n  bash <<'EOF'\ndocker compose -f ops/compose-bad1.yml pull\nEOF\n}\nf", STRAY, id='regress-170'),
+    pytest.param('bash', "f() {\n  bash <<'EOF'\ndocker compose -f ops/compose-bad1.yml pull\nEOF\n}", STRAY, id='regress-171'),
+    pytest.param('bash', 'c() { command shift; docker compose -f ops/compose-bad1.yml "$@"; }\nc logs pull', NOT_FLAT, id='regress-172'),
+    pytest.param('bash', "docker build -t app:local -f ops/ok.df ops\nc() { docker compose -f ops/compose-build-string.yml up $1 -d; }\nc '--pull always'", NOT_FLAT, id='regress-173'),
+    pytest.param('bash', "docker build -t app:local -f ops/ok.df ops\nFLAGS='--pull always'\ndocker compose -f ops/compose-build-string.yml up -w $FLAGS -d", UNREAD, id='regress-174'),
+    pytest.param('bash', 'f() { docker build -t app:prep -f ops/ok.df ops; }\nf() { echo hi; }\nf\ndocker run --rm app:prep true', NOT_FLAT, id='regress-175'),
+    pytest.param('bash', 't() { docker tag python:3.12-slim@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa app:prep; }\ndocker run --rm app:prep true', NOT_FLAT, id='regress-176'),
+    pytest.param('bash', 'f() ( docker build -f x.df . )\ncd sub\nf', NOT_FLAT, id='regress-177'),
+    pytest.param('bash', 'for d in a b; do\n  docker build -f x.df .\n  command cd sub\ndone', NOT_FLAT, id='regress-178'),
+    pytest.param('bash', "trap 'cd sub' DEBUG\ndocker build -f x.df .", MOVES, id='regress-179'),
+    pytest.param('bash', "f() {\n  trap 'docker build -t app:prep -f ops/ok.df ops' EXIT\n}\nf\ndocker run --rm app:prep true", NOT_FLAT, id='regress-180'),
+    pytest.param('bash', "export X='a #'; export BUILDX_BUILDER=mybuilder\ndocker build -t app:prep -f ops/ok.df ops\ndocker run --rm app:prep true", SETTING, id='regress-181'),
+    pytest.param('bash', 'go() { cd sub; }\ndocker build -f x.df .\ngo', NOT_FLAT, id='regress-182'),
+    pytest.param('bash', 'docker build -t app:local -f ops/ok.df ops\nc() { set -x; docker compose -f ops/compose-build-string.yml "$@"; }\nc up --build -d', NOT_FLAT, id='regress-183'),
+    pytest.param('bash', 'c() { docker compose -f ops/compose-bad1.yml --profile "$1" pull; }\nc', NOT_FLAT, id='regress2-185'),
+    pytest.param('bash', 'for d in a b; do\n  docker build -f x.df .\n  (cd sub && ls)\ndone', NOT_FLAT, id='regress2-186'),
+]
+PROBES_PASSING = [
+    pytest.param('bash', 'docker compose -f ops/compose-good.yml up -d', id='p0-2'),
+    pytest.param('bash', 'docker run --rm python:3.12-slim@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa true', id='p0-3'),
+    pytest.param('bash', 'f() { f; }\nf', id='p1-15'),
+    pytest.param('bash', 'docker compose -f ops/compose-good.yml --profile "$P" up -d', id='p3-123'),
+    pytest.param('bash', 'docker compose -f ops/compose-bad1.yml start', id='p3-124'),
+    pytest.param('bash', 'docker compose -f ops/compose-good.yml up --pull=$P -d', id='p3-125'),
+    pytest.param('bash', '', id='p5-147'),
+    pytest.param('bash', '# a\n# b\n', id='p5-148'),
+    pytest.param('bash', '{ }\n', id='p5-149'),
+    pytest.param('bash', 'f() { f; }\nf', id='regress-184'),
+]
+
+
+@pytest.mark.parametrize(("shell", "script", "why"), PROBES_REFUSED)
+def test_every_review_reproducer_is_refused_with_its_cause(tmp_path, shell, script, why):
+    found = shell_reasons(tmp_path, shell, script)
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize(("shell", "script"), PROBES_PASSING)
+def test_review_probes_that_run_no_unread_docker_pass(tmp_path, shell, script):
+    assert shell_reasons(tmp_path, shell, script) == []
+
+
+# The round-4 reproducers in the shapes this guard now reads or refuses.
+@pytest.mark.parametrize(("script", "why"), [
+    (BUILT_APP + HELPER + "compose up --no-build --wait --pull always", NOT_FLAT),
+    (BUILT_APP + HELPER + "compose pull", NOT_FLAT),
+    (BUILT_APP + "SUB=pull\ndocker compose -f ops/compose-build-string.yml $SUB", COMPOSE_WORD),
+    (BUILT_APP + "FLAGS='--pull always'\ndocker compose -f ops/compose-build-string.yml up $FLAGS -d", UNREAD),
+    ("for i in 1 2; do\n  docker build -t e/app:1 -f x.df .\n  cd sub\ndone", NOT_FLAT),
+    ("g() { docker build -t e/app:1 -f x.df .; }\ncd sub\ng", NOT_FLAT),
+    ("g() { docker build -t e/app:1 -f x.df .; }\ncd sub\ng", MOVES),
+])
+def test_every_round_4_reproducer_is_refused_with_its_cause(tmp_path, script, why):
+    found = shell_reasons(tmp_path, "bash", script)
+    assert any(why in reason for reason in found), found
+
+
+# One row per construct that makes a step not flat: the refusal names it.
+@pytest.mark.parametrize(("shell", "script", "construct"), [
+    ("bash", f"{RUN} && true", "`&&`"),
+    ("bash", f"{RUN} || true", "`||`"),
+    ("bash", f"{RUN} &", "`&`"),
+    ("bash", f"{RUN} |& cat", "`|&`"),
+    ("bash", f"( {RUN} )", "a subshell `( )`"),
+    ("bash", f"x=$(true)\n{RUN}", "a substitution"),
+    ("bash", f"x=`true`\n{RUN}", "a substitution"),
+    ("bash", f'x="${{y:-$(true)}}"\n{RUN}', "a substitution"),
+    ("bash", f"cat <(true)\n{RUN}", "a process substitution"),
+    ("bash", f"cat <<'EOF'\nx\nEOF\n{RUN}", "a here-document"),
+    ("bash", f"cat <<< x\n{RUN}", "a here-string"),
+    ("bash", f"f()\n{{\n  true\n}}\n{RUN}", "a function definition"),
+    ("bash", f"function f {{\n  true\n}}\n{RUN}", "`function`"),
+    ("bash", f"{{ true; }}\n{RUN}", "`{`"),
+    ("bash", f"if true\nthen\n  true\nfi\n{RUN}", "`if`"),
+    ("bash", f"while false\ndo\n  true\ndone\n{RUN}", "`while`"),
+    ("bash", f"until true\ndo\n  true\ndone\n{RUN}", "`until`"),
+    ("bash", f"for x in a\ndo\n  true\ndone\n{RUN}", "`for`"),
+    ("bash", f"select x in a\ndo\n  break\ndone\n{RUN}", "`select`"),
+    ("bash", f"case x in\n  x) true ;;\nesac\n{RUN}", "`case`"),
+    ("bash", f"! true\n{RUN}", "`!`"),
+    ("bash", f"time true\n{RUN}", "`time`"),
+    ("bash", f"coproc true\n{RUN}", "`coproc`"),
+    ("bash", f"done\n{RUN}", "`done`"),
+    ("pwsh", f"& git --version\n{RUN}", "the call operator `&`"),
+    ("pwsh", f". ./x.ps1\n{RUN}", "dot-sourcing `.`"),
+    ("pwsh", f"$x = @(1)\n{RUN}", "an array subexpression `@( )`"),
+    ("pwsh", f"$x = $(1)\n{RUN}", "a substitution"),
+    ("pwsh", f"(Get-Date)\n{RUN}", "parentheses `( )`"),
+    ("pwsh", f"{{ 1 }}\n{RUN}", "a script block `{ }`"),
+    ("pwsh", f"git --version && git --version\n{RUN}", "`&&`"),
+    ("pwsh", f"git --version || git --version\n{RUN}", "`||`"),
+    ("pwsh", f"$x = @'\ntext\n'@\n{RUN}", "a here-string"),
+    ("pwsh", f"if ($true) {{ 1 }}\n{RUN}", "`if`"),
+    ("pwsh", f"foreach ($x in 1) {{ 1 }}\n{RUN}", "`foreach`"),
+    ("pwsh", f"function F {{ 1 }}\n{RUN}", "`function`"),
+    ("pwsh", f"trap {{ 1 }}\n{RUN}", "`trap`"),
+    ("pwsh", f"switch (1) {{ 1 {{ 1 }} }}\n{RUN}", "`switch`"),
+    ("pwsh", f"try {{ 1 }} catch {{ 1 }}\n{RUN}", "`try`"),
+])
+def test_a_docker_command_in_a_step_that_is_not_flat_is_refused_naming_the_construct(tmp_path, shell, script,
+                                                                                       construct):
+    found = shell_reasons(tmp_path, shell, script)
+    assert any(NOT_FLAT in reason and f"it holds {construct} on script line" in reason for reason in found), found
+
+
+# A `docker` anywhere but the first word of a read command, in any step.
+@pytest.mark.parametrize(("shell", "script", "why"), [
+    ("bash", "eval docker pull postgres:18", STRAY),
+    ("bash", "sudo docker run --rm postgres:18 true", STRAY),
+    ("bash", "command docker run --rm postgres:18 true", STRAY),
+    ("bash", "env X=1 docker run --rm postgres:18 true", STRAY),
+    ("bash", "D=docker\n$D run --rm postgres:18 true", STRAY),
+    ("bash", "x=$(docker run --rm postgres:18 true)", NOT_FLAT),
+    ("bash", f"docker run --rm {PINNED} docker pull postgres:18", STRAY),
+    ("bash", f"docker run --rm --entrypoint=docker {PINNED} pull postgres:18", STRAY),
+    ("bash", "\"docker\" run --rm postgres:18 true", STRAY),
+    ("bash", "d\\ocker run --rm postgres:18 true\nalias d=docker", STRAY),
+    ("bash", "/usr/bin/sudo /usr/bin/docker run --rm postgres:18 true", STRAY),
+    ("bash", "docker-compose -f ops/compose-good.yml up -d", V1),
+    ("pwsh", "& docker run --rm postgres:18 true", NOT_FLAT),
+    ("pwsh", "${function:docker} = { 1 }", STRAY),
+    ("pwsh", "Set-Alias -Name d -Value C:\\tools\\Docker.EXE", STRAY),
+    # Text that can reach a shell stays refused, the plain-line exemption's near-misses.
+    ("bash", 'echo "docker pull postgres:18" | bash', STRAY),
+    ("bash", 'echo "docker pull postgres:18" > run.sh', STRAY),
+    ("bash", 'echo "docker pull postgres:18" >> "$GITHUB_ENV"', STRAY),
+    ("bash", "x=$(echo docker)", STRAY),
+    ("bash", 'echo "docker" && true', STRAY),
+    ("bash", 'if true; then echo "docker"; fi', STRAY),
+    ("bash", "{ echo docker; }", STRAY),
+    ("bash", "f() { echo docker; }", STRAY),
+    ("bash", "printf '%s' docker | sh", STRAY),
+    ("bash", "cat <<'EOF'\ndocker pull postgres:18\nEOF", STRAY),
+    ("bash", "X=1 echo docker", STRAY),
+    ("bash", "builtin echo docker", STRAY),
+    ("pwsh", "Write-Host docker | Out-File run.ps1", STRAY),
+    ("pwsh", "Write-Output docker > run.ps1", STRAY),
+    ("pwsh", "Write-Error docker", STRAY),
+    ("pwsh", "echo docker", STRAY),
+])
+def test_a_stray_docker_word_is_refused_in_any_step(tmp_path, shell, script, why):
+    found = shell_reasons(tmp_path, shell, script)
+    assert any(why in reason for reason in found), found
+
+
+# In a step that runs docker: a directory change anywhere, a command named by a
+# word this guard cannot read, and what changes how later lines run.
+@pytest.mark.parametrize(("shell", "script", "why"), [
+    ("bash", f"cd ops\n{RUN}", MOVES),
+    ("bash", f"{RUN}\ncd ops", MOVES),
+    ("bash", f"echo cd\n{RUN}", MOVES),
+    ("bash", f"pushd ops\n{RUN}", MOVES),
+    ("bash", f"popd\n{RUN}", MOVES),
+    ("bash", f"git -C . status; chdir ops\n{RUN}", MOVES),
+    ("pwsh", f"Set-Location ops\n{RUN}", MOVES),
+    ("pwsh", f"sl ops\n{RUN}", MOVES),
+    ("pwsh", f"Push-Location ops\n{RUN}", MOVES),
+    ("pwsh", f"Pop-Location\n{RUN}", MOVES),
+    ("bash", f'"$tool" --version\n{RUN}', BY_WORD),
+    ("bash", f"${{tool}} --version\n{RUN}", BY_WORD),
+    ("bash", f"source ops/env.sh\n{RUN}", LATER),
+    ("bash", f". ops/env.sh\n{RUN}", LATER),
+    ("bash", f"set +e\n{RUN}", LATER),
+    ("bash", f"set +eu\n{RUN}", LATER),
+    ("bash", f"set +o errexit\n{RUN}", LATER),
+    ("bash", f"shopt -u -o errexit\n{RUN}", LATER),
+    ("bash", f"eval true\n{RUN}", LATER),
+    ("bash", f"trap 'set +e' DEBUG\n{RUN}", LATER),
+])
+def test_a_step_that_runs_docker_keeps_its_directory_command_names_and_exit_checks(tmp_path, shell, script, why):
+    found = shell_reasons(tmp_path, shell, script)
+    assert any(why in reason for reason in found), found
+
+
+# Flat forms, and the near-misses of each rule, that pass.
+@pytest.mark.parametrize(("shell", "script"), [
+    ("bash", RUN),
+    ("bash", f"{RUN}; {RUN}"),
+    ("bash", f"{RUN} | grep -q x"),
+    ("bash", f"{RUN} > out.log 2>&1"),
+    ("bash", f"docker run --rm \\\n  {PINNED} \\\n  true"),
+    ("bash", f"X=1 Y=2 {RUN}"),
+    ("bash", f"# docker pull postgres:18\n{RUN}  # docker pull postgres:18"),
+    ("bash", 'echo "building the docker image"'),
+    ("bash", "printf '%s\\n' 'docker build done'"),
+    ("bash", f'echo "docker next"\n{RUN}'),
+    ("pwsh", 'Write-Host "building the docker image"'),
+    ("pwsh", "write-output 'the docker build'"),
+    ("pwsh", RUN),
+    ("pwsh", f"docker.exe run --rm {PINNED} true"),
+    # `imagetools inspect` pulls nothing and is read wherever it stands.
+    ("bash", f'for tag in a b; do\n  if ! d=$(docker buildx imagetools inspect "{PINNED}"); then exit 1; fi\ndone'),
+    ("bash", "docker buildx create --driver docker --name local"),
+    ("bash", "docker buildx create --driver=docker --name local"),
+    # Steps that run no docker keep master's reading of functions, loops and cd.
+    ("bash", "f() { git status; }\nfor x in a b; do\n  cd ops\n  f\ndone"),
+    ("bash", "cd ops\nls\nx=$(git rev-parse HEAD) && echo \"$x\""),
+    ("bash", "set +e\nsource ops/env.sh 2>/dev/null || true"),
+    ("bash", "BUILD_SOURCE=ci\necho test_docker_names $BUILD_SOURCE"),
+    # compose's words this guard can read.
+    ("bash", 'docker compose -p "w3j-ci-${GITHUB_RUN_ID}" -f ops/compose-good.yml up -d'),
+    ("bash", 'docker compose --project-name="$P" -f ops/compose-good.yml up -d'),
+    ("bash", 'docker compose -f ops/compose-good.yml --profile "$P" up -d'),
+    ("bash", "docker compose -f ops/compose-good.yml up --pull=$P -d"),
+])
+def test_a_flat_step_and_the_near_misses_of_each_rule_pass(tmp_path, shell, script):
+    assert shell_reasons(tmp_path, shell, script) == []
+
+
+# A word this guard cannot read where compose reads its options or subcommand
+# may name another compose file: refused. One after the subcommand may only
+# pull: each service counts as pulled.
+@pytest.mark.parametrize(("script", "why"), [
+    ("docker compose -f ops/compose-good.yml $G up -d", COMPOSE_WORD),
+    ('docker compose -f ops/compose-good.yml "$SUB"', COMPOSE_WORD),
+    ("docker compose $F up -d", COMPOSE_WORD),
+    ("docker compose -p $P -f ops/compose-good.yml up -d", COMPOSE_WORD),
+    ("docker compose --project-name=$P -f ops/compose-good.yml up -d", COMPOSE_WORD),
+    ('docker compose -f ops/compose-good.yml -f "$RUNNER_TEMP/extra.yml" up -d',
+     "names a compose file by a path this guard cannot read"),
+    (BUILT_APP + "docker compose -f ops/compose-build-string.yml up -d \"$SVC\"", UNREAD),
+    (BUILT_APP + "docker compose -f ops/compose-build-string.yml up --wait-timeout \"$T\" -d", UNREAD),
+])
+def test_a_compose_word_this_guard_cannot_read_is_refused_or_taken_as_pulling(tmp_path, script, why):
+    found = shell_reasons(tmp_path, "bash", script)
+    assert any(why in reason for reason in found), found
+
+
+# Docker, Compose, Buildx and BuildKit settings, wherever a workflow names one.
+@pytest.mark.parametrize(("shell", "script"), [
+    ("bash", "export DOCKER_HOST=tcp://example.com:2375"),
+    ("bash", 'echo "COMPOSE_FILE=other.yml" >> "$GITHUB_ENV"'),
+    ("bash", "BUILDX_BUILDER=b docker build -t app:prep -f ops/ok.df ops"),
+    ("bash", "declare -x BUILDKIT_HOST=tcp://example.com"),
+    ("bash", "read -r DOCKER_CONTEXT < ctx"),
+    ("bash", "echo $docker_config"),
+    ("pwsh", "$env:DOCKER_CONTEXT = 'other'"),
+    ("pwsh", '"COMPOSE_PROFILES=x" | Out-File -FilePath $env:GITHUB_ENV -Append'),
+    ("bash", "docker compose -f ops/compose-good.yml build --build-arg BUILDKIT_SYNTAX=docker/dockerfile:1"),
+])
+def test_a_docker_setting_named_in_a_step_is_refused(tmp_path, shell, script):
+    found = shell_reasons(tmp_path, shell, script)
+    assert any(SETTING in reason for reason in found), found
+
+
+@pytest.mark.parametrize("name", ["DOCKER_HOST", "COMPOSE_FILE", "BUILDX_BUILDER", "BUILDKIT_PROGRESS",
+                                  "docker_config"])
+@pytest.mark.parametrize("level", ["workflow", "job", "step"])
+def test_a_docker_setting_in_an_env_block_is_refused(tmp_path, name, level):
+    env = f"env:\n  {name}: x\n"
+    steps = f"      - run: {RUN}\n" + (f"        env:\n          {name}: x\n" if level == "step" else "")
+    job = "jobs:\n  build:\n    runs-on: ubuntu-latest\n" + (f"    env:\n      {name}: x\n" if level == "job" else "")
+    root = make_root(tmp_path, "", jobs=(env if level == "workflow" else "") + job + "    steps:\n" + steps)
+    assert any(f"env {name} is a Docker, Compose, Buildx or BuildKit setting" in reason for reason in reasons(root))
+
+
+def test_the_tracked_workflows_name_no_docker_setting():
+    assert pins.DOCKER_SETTINGS_ALLOWED == {}
+
+
+# A build is credited only where a failed build stops the step: bash runs with
+# -e, a pipeline hides a failure, and PowerShell checks only the last command.
+def build_then_run(shell: str, build_step: str) -> str:
+    return ("jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+            f"      - shell: {shell}\n        run: |\n{textwrap.indent(build_step, '          ')}\n"
+            "      - run: docker run --rm app:prep true\n")
+
+
+BUILD = "docker build -t app:prep -f ops/ok.df ops"
+
+
+@pytest.mark.parametrize(("shell", "build_step"), [
+    ("bash", f"{BUILD} | tee build.log"),
+    ("bash", f"echo start | {BUILD}"),
+    ("pwsh", f"{BUILD}\nWrite-Host built"),
+    ("pwsh", f"{BUILD}; Write-Host built"),
+])
+def test_a_build_whose_failure_the_step_may_not_see_is_not_credited(tmp_path, shell, build_step):
+    found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=build_then_run(shell, build_step)))
+    assert any("no earlier step of this job built and loaded `app:prep`" in reason for reason in found), found
+
+
+@pytest.mark.parametrize(("shell", "build_step"), [
+    ("bash", BUILD),
+    ("bash", f"{BUILD}\necho built"),
+    ("bash", f"{BUILD} > build.log 2>&1; echo built"),
+    ("sh", f"{BUILD}\necho built"),
+    ("pwsh", BUILD),
+    ("pwsh", f"Write-Host start\n{BUILD}"),
+])
+def test_a_build_whose_failure_stops_the_step_is_credited(tmp_path, shell, build_step):
+    assert reasons(make_root(tmp_path, "", BUILD_FILES, jobs=build_then_run(shell, build_step))) == []
+
+
+def test_substitutions_nested_past_the_recursion_limit_are_a_finding():
+    script = pins.Script("x=" + "$(echo " * 2000 + "hi" + ")" * 2000, None, "bash", ".")
+    with pytest.raises(pins.ScanError, match="nest deeper than this guard reads"):
+        pins.scan_step(script.text, "bash")

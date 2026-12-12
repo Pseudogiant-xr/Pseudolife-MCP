@@ -1547,6 +1547,34 @@ def test_image_job_proves_cached_models_without_network_and_retains_result():
     assert upload["with"]["if-no-files-found"] == "error"
 
 
+# The compose project the prove step starts is shown, taken down and its model
+# cache handed back on every run, in steps of their own after it, because a
+# docker command is read only as a plain line of a flat step (no trap).
+def test_image_job_cleans_up_its_compose_project_on_every_run():
+    steps = workflow()["jobs"]["daemon-image"]["steps"]
+    names = [step.get("name") for step in steps]
+    provision = names.index("Prove offline health and authenticated CPU query inference")
+    proof = names.index("Prove network-disabled model reads after a cold restart")
+    compose = ('docker compose -p "w3j-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f ops/docker-compose.rust.yml '
+               "-f rust/ci/compose-model-cache.yml")
+    cleanup = {
+        "Show the daemon's compose logs": f"{compose} logs",
+        "Remove the daemon's compose project": f"{compose} down --volumes",
+        "Hand the model cache back to the runner": 'sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/daemon-models"',
+    }
+    for name, run in cleanup.items():
+        step = steps[names.index(name)]
+        assert provision < names.index(name) < proof, name
+        assert step["if"] == "always() && steps.image-inputs.outputs.needed == 'true'", name
+        assert step["run"].strip() == run, name
+    assert steps[names.index("Show the daemon's compose logs")].get("continue-on-error") is True
+    for name in ("Show the daemon's compose logs", "Remove the daemon's compose project"):
+        assert steps[names.index(name)]["env"] == steps[provision]["env"], name
+    prove = steps[provision]["run"]
+    assert "trap" not in prove and "compose()" not in prove and "<<" not in prove
+    assert prove.count(compose) == 3
+
+
 # The image job's steps that build no image from this tree (the contract
 # tests may still start stock containers when Docker works): they run on
 # every event, ordinary pull requests included, because they run nowhere else.

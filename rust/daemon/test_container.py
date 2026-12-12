@@ -126,7 +126,7 @@ class ContainerTests(unittest.TestCase):
                      "rust/shim/src/main.rs", "rust/shim/Cargo.toml",
                      "rust/shared/pg_runtime.rs",
                      "ops/Dockerfile.daemon-rust", "ops/docker-compose.rust.yml",
-                     "ops/provision-daemon-models.sh",
+                     "ops/provision-daemon-models.sh", "rust/ci/compose-model-cache.yml",
                      ".github/workflows/rust.yml", "plugin/hooks/session-start.sh",
                      "frontend/dist/index.html", "frontend/dist/vendor/README.md"):
             with self.subTest(path=path):
@@ -272,7 +272,10 @@ class ContainerTests(unittest.TestCase):
             "\n  daemon-image:", 1)[1].split("\n  parity:", 1)[0]
         self.assertRegex(job, r"uses: actions/cache@[0-9a-f]{40} # v4\n")
         self.assertIn("hashFiles('rust/daemon/src/model_provision.rs')", job)
-        self.assertIn("device: ${W3J_MODELS_CACHE}", job)
+        # The job binds the cache through a tracked compose file it names.
+        self.assertIn("-f rust/ci/compose-model-cache.yml", job)
+        cache = (ROOT / "rust/ci/compose-model-cache.yml").read_text(encoding="utf-8")
+        self.assertIn("device: ${W3J_MODELS_CACHE}", cache)
         self.assertLess(job.index("run --rm --no-deps rust-daemon pseudolife-daemon provision models"),
                         job.index("up --no-build --wait --wait-timeout 180"))
 
