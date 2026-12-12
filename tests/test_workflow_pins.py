@@ -2213,6 +2213,13 @@ def test_a_function_is_judged_however_it_is_named_or_reached(tmp_path, script, s
     assert any(why in reason for reason in found), found
 
 
+def test_a_bash_function_does_not_stand_for_a_command_spelt_in_another_case(tmp_path):
+    # Bash matches a function by its exact name: `helper` here runs a program,
+    # not the `Helper` function, so it is judged as the command it is.
+    found = run_reasons(tmp_path, "Helper() { :; }\nHelper\nhelper", BUILD_FILES)
+    assert any("`helper` is not a command this guard recognises" in reason for reason in found), found
+
+
 def test_an_uncalled_function_credits_no_build(tmp_path):
     script = "b() {\n  docker build -t app:prep -f ops/ok.df ops\n}\n"
     jobs = ("jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
