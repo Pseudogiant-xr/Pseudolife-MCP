@@ -253,6 +253,86 @@ def test_overlay_has_no_route_out_and_no_live_credentials():
     assert any(v.endswith(":/models:ro") for v in daemon["volumes"])
 
 
+# A pull refused by the registry or the network on the way, which a few
+# seconds may clear; any other refusal, a missing tag above all, fails at once
+# (#2341). A copy of rust/daemon/test_container.py's rule, whose tests hold one
+# sample for each form; the test below keeps the two copies equal.
+PULL_TRANSIENT = re.compile(
+    r"\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b"
+    r"|i/o timeout|TLS handshake timeout|connection timed out|connection reset by peer|connection refused"
+    r"|Client\.Timeout exceeded|context deadline exceeded|unexpected EOF|\": EOF\s*$|server sent GOAWAY"
+    r"|temporary failure in name resolution|server misbehaving", re.IGNORECASE | re.MULTILINE)
+PULL_BACKOFF = (5, 10, 20)  # seconds before each retry: four attempts within 35 s
+
+
+def test_the_pull_rule_is_test_containers_own():
+    """The pattern, its flags and the waits equal test_container.py's, read
+    from its source (importing it would ask the Docker engine at import)."""
+    import ast
+    tree = ast.parse((REPO / "rust/daemon/test_container.py").read_text(encoding="utf-8"))
+    theirs = {node.targets[0].id: node.value for node in tree.body
+              if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
+    rule = theirs["PULL_TRANSIENT"]
+    assert ast.literal_eval(rule.args[0]) == PULL_TRANSIENT.pattern
+    assert ast.unparse(rule.args[1]) == "re.IGNORECASE | re.MULTILINE"
+    assert PULL_TRANSIENT.flags & (re.IGNORECASE | re.MULTILINE) == re.IGNORECASE | re.MULTILINE
+    assert ast.literal_eval(theirs["PULL_BACKOFF"]) == PULL_BACKOFF
+
+
+def _pull(image: str, docker=("docker",), sleep=time.sleep) -> subprocess.CompletedProcess:
+    """`docker pull -q image`, retried only while the registry or network
+    refuses it; returns the last attempt's result."""
+    for wait in (*PULL_BACKOFF, None):
+        result = subprocess.run([*docker, "pull", "-q", image], capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=600)
+        if result.returncode == 0 or wait is None or not PULL_TRANSIENT.search(result.stderr):
+            return result
+        sleep(wait)
+
+
+# A stand-in for `docker`: records each call and answers with the next of its
+# planned (exit code, stderr) outcomes, repeating the last.
+FAKE_DOCKER = """
+import json, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+plan = json.loads(state.read_text(encoding="utf-8"))
+plan["calls"].append(sys.argv[2:])
+code, stderr = plan["outcomes"][min(len(plan["calls"]), len(plan["outcomes"])) - 1]
+state.write_text(json.dumps(plan), encoding="utf-8")
+sys.stderr.write(stderr)
+sys.exit(code)
+"""
+# The refusal the disposable-image job failed on (#2341).
+OUTAGE = ('Error response from daemon: unknown: failed to resolve reference "docker.io/library/python:3.12-slim-bookworm": '
+          'failed to authorize: failed to fetch oauth token: unexpected status from POST request to '
+          'https://auth.docker.io/token: 504 Gateway Timeout\n')
+MISSING_TAG = ("Error response from daemon: manifest for example/no-such-image:latest not found: "
+               "manifest unknown: manifest unknown\n")
+
+
+@pytest.mark.parametrize("outcomes,code,calls,slept", [
+    ([(1, OUTAGE), (0, "")], 0, 2, [5]),        # a registry outage is retried until the pull succeeds
+    ([(1, OUTAGE)], 1, 4, [5, 10, 20]),         # one that outlasts the retries fails with its cause
+    ([(1, MISSING_TAG), (0, "")], 1, 1, []),    # a missing tag fails at once
+    ([(1, "Error response from daemon: toomanyrequests: You have reached your pull rate limit.\n"), (0, "")],
+     1, 1, []),                                 # a refusal waiting does not clear fails at once
+], ids=["outage-then-success", "outage-outlasts", "missing-tag", "rate-limit"])
+def test_the_throwaway_image_pull_retries_only_a_registry_or_network_refusal(tmp_path, outcomes, code, calls, slept):
+    script, state = tmp_path / "docker.py", tmp_path / "state.json"
+    script.write_text(FAKE_DOCKER, encoding="utf-8")
+    state.write_text(json.dumps({"outcomes": outcomes, "calls": []}), encoding="utf-8")
+    waits = []
+    result = _pull("pgvector/pgvector:0.8.7-pg18-bookworm", docker=(sys.executable, str(script), str(state)),
+                   sleep=waits.append)
+    assert result.returncode == code, result.stderr
+    assert json.loads(state.read_text(encoding="utf-8"))["calls"] == [
+        ["pull", "-q", "pgvector/pgvector:0.8.7-pg18-bookworm"]] * calls
+    assert waits == slept
+    if code:
+        assert outcomes[0][1] in result.stderr
+
+
 def _engine() -> bool:
     """A Linux engine (a Windows runner's engine runs Windows containers)."""
     try:
@@ -271,6 +351,11 @@ def throwaway_pg():
                                   "switched to Linux containers) and rerun; this case needs a "
                                   "throwaway PostgreSQL it can administer")
     image = os.environ.get("PSEUDOLIFE_MIRROR_TEST_PG_IMAGE", "pgvector/pgvector:0.8.7-pg18-bookworm")
+    # `docker run` would pull a missing image itself, without a retry (#2341);
+    # an image already here, a locally built one included, is used as it is.
+    if subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=60).returncode:
+        pulled = _pull(image)
+        assert pulled.returncode == 0, f"docker pull {image} failed: {pulled.stderr}"
     name = f"plmirtest-{uuid.uuid4().hex[:10]}"
     subprocess.run(["docker", "network", "create", "--internal", name], check=True, capture_output=True)
     cid = subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "--network", name,
