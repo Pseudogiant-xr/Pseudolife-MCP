@@ -477,11 +477,38 @@ async fn episode_rows_counts_live_rows_idle_or_not() {
     let attached = f.attach(&gh, "alice", 'd', None).await;
     f.detach(&gh, "alice", &attached, 'd').await;
     let (_elsewhere, _) = register("alice", "another session", "another-episode").await;
+    // #2390 final review: an attached twin (a session's adapter row) and a
+    // twin in another project count too; the hold asks with no project.
+    let (_attached_twin, ah) = register("alice", "attached twin", EPISODE).await;
+    f.attach(&ah, "alice", 'a', None).await;
+    let elsewhere = f
+        .call(
+            "register",
+            json!({"label": "other-project twin", "episode": EPISODE,
+                   "project": "another-project", "capabilities": {}}),
+            &HashMap::new(),
+            "alice",
+        )
+        .await;
+    assert!(elsewhere["agent_id"].is_string(), "{elsewhere}");
+    let lifecycles: Vec<String> = f
+        .sql(
+            "SELECT lifecycle FROM coordination_agents WHERE episode=$1 ORDER BY lifecycle",
+            EPISODE,
+        )
+        .await
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert!(
+        lifecycles.iter().any(|l| l == "attached"),
+        "no twin is attached: {lifecycles:?}"
+    );
 
     let listed = f
         .call("agents", json!({"episode": EPISODE}), &hh, "alice")
         .await;
-    assert_eq!(listed["episode_rows"], json!(3), "{listed}");
+    assert_eq!(listed["episode_rows"], json!(5), "{listed}");
     assert!(
         !listed["agents"]
             .as_array()
