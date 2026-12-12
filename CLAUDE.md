@@ -461,8 +461,9 @@ prove are yours.
 - **Under a conductor, the opener owns its pull request to a clean review:**
   it hands over only when a fresh reviewer subagent over the whole diff at the
   final head reports nothing blocking, every fix round included and each fix
-  round's commits also given the Codex second review, because most findings
-  after a first review sit in the fix's own code.
+  round's commits also given the Codex second review (for a Codex-owned PR,
+  the one fresh review above serves as both), because most findings after a
+  first review sit in the fix's own code.
 - **A finding blocks only when** it breaks something the change must keep
   true, leaves an acceptance point unmet, makes a public statement false or
   lacks required evidence; anything else is a note or a new issue, for every
