@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "daemon-image",
+  "before": "a8cb2b02f923763f",
+  "fingerprint": "c1f27f5b10920b5d",
+  "reason": "the daemon image builds from bases named by tag and the digests those tags already named, and the model proof starts the same pgvector image by digest, so the job builds and pulls what it did"
+}

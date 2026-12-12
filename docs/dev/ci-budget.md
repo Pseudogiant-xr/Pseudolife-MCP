@@ -193,3 +193,36 @@ PyPI resolve to now; `write --action owner/repo@<tag>`, `write
 committed or pushed. A moved requirement can need another dependency
 version, which the hash-checked install refuses until it is pinned too, so
 the jobs that install the file show whether the closure is complete.
+
+Container images are pinned the same way, by tag and the digest of the
+tag's multi-platform index (`<repository>:<tag>@sha256:<digest>`): each
+base a tracked Dockerfile builds from, each image a job's `services:` or
+`container:` starts, each image a `docker run`, `compose` or `buildx`
+command starts, and the BuildKit image `docker/setup-buildx-action` runs the
+release builds in (its `driver-opts`). The guard also accepts an image this
+repository publishes, one an earlier step of the same job built, and in a
+Dockerfile `scratch`, an earlier stage, or a build argument whose default
+is one of those or a local tag `LOCAL_IMAGES` lists.
+`tests/test_image_supply_chain_pins.py` scans the tracked tree for the
+third-party repositories it lists, so an image named inside a test's code
+carries its digest too, and one `repository:tag` names one digest
+everywhere. A pinned build no longer follows its base tags, so the pins
+move only when someone moves them:
+
+```bash
+python rust/ci/workflow_pins.py report                     # every image pin beside what its tag names now; exit 1 when one moved
+python rust/ci/workflow_pins.py write --refresh-images     # every pin to the digest its own tag names now
+python rust/ci/workflow_pins.py write --image <repository>:<tag>   # every pin of one repository to that tag
+python rust/ci/workflow_pins.py check                      # offline: the guard over the rewritten files
+```
+
+`report` asks each registry by an anonymous HEAD request, which is not a
+pull and spends no credential; `write` resolves every digest, and refuses
+one that names a single platform's manifest rather than an index, before it
+writes any file, then prints each change. A moved PostgreSQL base
+still meets the release workflow's collation check
+(`rust/ci/pg_image_identity.py` against `ops/pg-image-identity.json`), which
+refuses a PostgreSQL image whose OS release, C or ICU library or major
+differs from the published one. The OS packages a Dockerfile upgrades at
+build time (`apt-get upgrade` in `ops/Dockerfile.pg` and the daemon image's
+final stage) still come from the distribution on the day of the build.

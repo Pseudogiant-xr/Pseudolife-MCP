@@ -971,3 +971,380 @@ def test_check_and_report_change_nothing(tmp_path, monkeypatch):
 def test_write_with_nothing_to_do_is_refused(tmp_path):
     with pytest.raises(SystemExit):
         pins.main(["write"], upstream=FakeUpstream(), root=tmp_path)
+
+
+# --- container images ----------------------------------------------------------
+#
+# Synthetic pins are built from DIGEST at run time, so no line of this file is
+# a pin `report` or `write --refresh-images` would read.
+
+PINNED = f"python:3.12-slim@sha256:{DIGEST}"
+PINNED_B = f"debian:trixie-slim@sha256:{DIGEST_B}"
+OWN = "ghcr.io/pseudogiant-xr/pseudolife-daemon:0.23.0"
+
+
+def dockerfile_reasons(text: str) -> list[str]:
+    return [finding.reason for finding in pins.check_dockerfile(textwrap.dedent(text), "Dockerfile")]
+
+
+@pytest.mark.parametrize("text", [
+    f"FROM {PINNED}\n",
+    f"FROM {PINNED} AS builder\nFROM scratch\nCOPY --from=builder /a /a\n",
+    f"FROM --platform=$BUILDPLATFORM {PINNED} AS build\nFROM build\nCOPY --from=0 /a /a\n",
+    f"FROM {PINNED} as Fetch\nFROM {PINNED_B}\nCOPY --from=fetch /a /a\nRUN --mount=type=cache,target=/c true\n",
+    f"FROM docker.io/library/{PINNED}\n",
+    f"FROM {OWN}\n",
+    f"# syntax=docker/dockerfile:1.7@sha256:{DIGEST}\nFROM {PINNED}\n",
+    f"# a comment\n# syntax=docker/dockerfile:1\nFROM {PINNED}\n",  # a directive after a comment is a comment
+    f"ARG BASE={PINNED}\nFROM ${{BASE}}\n",
+    f"ARG BASE={PINNED}\nFROM $BASE AS base\nRUN --mount=type=bind,from=base,target=/b true\n",
+    # The mirror-runner's form: this repository's own image and a local build.
+    f"ARG PYTHON_IMAGE={OWN}\nARG RUST_IMAGE=pseudolife-daemon-rust:checkout\nFROM ${{RUST_IMAGE}} AS rust\n"
+    "FROM ${PYTHON_IMAGE}\nCOPY --from=rust /a /a\n",
+    f"FROM {PINNED}\nRUN echo FROM debian && \\\n    echo done\n",
+    f"from {PINNED}\ncopy --from=0 /a /a\n",
+])
+def test_a_dockerfile_that_names_only_pinned_or_local_images_passes(text):
+    assert dockerfile_reasons(text) == []
+
+
+@pytest.mark.parametrize(("text", "why"), [
+    ("FROM python:3.12-slim\n", "its tag can move"),
+    ("FROM debian\n", "its tag can move"),
+    (f"FROM python@sha256:{DIGEST}\n", "without the tag"),
+    (f"FROM python:3.12@sha256:{DIGEST[:12]}\n", "without the tag"),
+    (f"FROM {PINNED}\nCOPY --from=python:3.12 /a /a\n", "`COPY --from=` `python:3.12`"),
+    (f"FROM {PINNED}\nADD --from=alpine:3 /a /a\n", "`ADD --from=`"),
+    (f"FROM {PINNED}\nRUN --mount=type=bind,from=alpine:3,target=/a true\n", "a `RUN --mount` source"),
+    ("ARG BASE=python:3.12\nFROM ${BASE}\n", "ARG BASE's default"),
+    ("ARG BASE\nFROM ${BASE}\n", "has no default"),
+    ("FROM ${BASE}\n", "declared before no FROM"),
+    (f"FROM {PINNED}\nARG LATE={PINNED}\nFROM ${{LATE}}\n", "declared before no FROM"),
+    (f"ARG TAG=3.12\nFROM python:${{TAG}}@sha256:{DIGEST}\n", "a variable names it"),
+    ("# syntax=docker/dockerfile:1\nFROM scratch\n", "`# syntax=` frontend"),
+    ("# escape=`\nFROM scratch\n", "`# escape=`"),
+    (f"FROM --pull=always {PINNED}\n", "an option this guard does not read"),
+    (f"FROM {PINNED} AS a b\n", "not a FROM this guard reads"),
+    (f"FROM {PINNED}\nONBUILD RUN true\n", "ONBUILD"),
+    (f"FROM {PINNED}\nFROM \\\n  python:3.12\n", "its tag can move"),
+])
+def test_a_dockerfile_image_this_guard_does_not_recognise_as_pinned_is_refused(text, why):
+    found = dockerfile_reasons(text)
+    assert any(why in reason for reason in found), found
+
+
+def test_every_tracked_dockerfile_is_read_except_a_dated_record(tmp_path):
+    root = make_root(tmp_path, "", {"ops/Dockerfile.app": "FROM python:3.12\n",
+                                    "ops/app.Containerfile": "FROM debian:trixie\n",
+                                    "ops/Dockerfile.ok": f"FROM {PINNED}\n",
+                                    "ops/notes.md": "FROM python:3.12 is not a Dockerfile line here\n"})
+    found = pins.check_dockerfiles(root)
+    assert {(finding.file, "its tag can move" in finding.reason) for finding in found
+            if "DOCKERFILE_RECORDS" not in finding.reason} == {("ops/Dockerfile.app", True),
+                                                               ("ops/app.Containerfile", True)}
+    # The real record is not in this temporary tree, so it is reported stale.
+    assert any("DOCKERFILE_RECORDS lists" in finding.reason for finding in found)
+
+
+def test_every_real_dockerfile_passes_and_the_dated_record_is_still_in_the_tree():
+    assert pins.check_dockerfiles() == []
+    for path in pins.DOCKERFILE_RECORDS:
+        assert (pins.ROOT / path).is_file(), path
+
+
+def image_job(body: str, steps: str = "      - run: echo hi\n") -> str:
+    return "jobs:\n  build:\n    runs-on: ubuntu-latest\n" + body + "    steps:\n" + steps
+
+
+@pytest.mark.parametrize(("body", "refused"), [
+    (f"    services:\n      postgres:\n        image: {PINNED}\n", False),
+    (f"    container: {PINNED}\n", False),
+    (f"    container:\n      image: {OWN}\n", False),
+    ("    services:\n      postgres:\n        image: pgvector/pgvector:pg18\n", True),
+    ("    container: python:3.12\n", True),
+    ("    container:\n      image: python:3.12\n", True),
+    ("    container:\n      image: ${{ matrix.image }}\n", True),
+    (f"    services:\n      postgres:\n        image: postgres@sha256:{DIGEST}\n", True),
+])
+def test_a_job_container_or_service_names_its_image_by_tag_and_digest(tmp_path, body, refused):
+    found = reasons(make_root(tmp_path, "", jobs=image_job(body)))
+    assert bool(found) == refused, found
+
+
+BUILDX = f"docker/setup-buildx-action@{SHA} # v3"
+QEMU = f"docker/setup-qemu-action@{SHA} # v3"
+
+
+@pytest.mark.parametrize(("step", "refused"), [
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: image=moby/buildkit:buildx-stable-1@sha256:{DIGEST}\n",
+     False),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: |\n            network=host\n"
+     f"            image=moby/buildkit:v0.35.2@sha256:{DIGEST}\n", False),
+    (f"      - uses: {BUILDX}\n        with:\n          driver: docker\n", False),
+    (f"      - uses: {BUILDX}\n", True),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: network=host\n", True),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: image=moby/buildkit:buildx-stable-1\n", True),
+    (f"      - uses: {QEMU}\n", True),
+    (f"      - uses: {QEMU}\n        with:\n          image: tonistiigi/binfmt@sha256:{DIGEST}\n", True),
+    (f"      - uses: {QEMU}\n        with:\n          image: tonistiigi/binfmt:qemu-v9@sha256:{DIGEST}\n", False),
+])
+def test_an_action_that_starts_an_image_is_given_one_pinned_by_digest(tmp_path, step, refused):
+    found = reasons(make_root(tmp_path, "", jobs=image_job("", step)))
+    assert bool(found) == refused, found
+
+
+IMAGE_COMPOSE = {
+    "ops/compose.yml": f"services:\n  db:\n    image: {PINNED}\n  app:\n    build: .\n    image: app:local\n",
+    "ops/compose-bad.yml": "services:\n  db:\n    image: postgres:18\n",
+    "ops/compose-var.yml": "services:\n  db:\n    image: ${DB_IMAGE:-postgres:18}\n",
+    "ops/Dockerfile.base": f"ARG BASE={PINNED}\nFROM ${{BASE}}\n",
+}
+
+
+@pytest.mark.parametrize("script", [
+    f"docker run --rm {PINNED} python -V",
+    f"docker run --rm --init --network none --user 1:1 --cap-drop ALL --env HOME=/ --entrypoint pg_dump {PINNED} --version",
+    "docker build -t app:prep -f ops/Dockerfile.base ops\ndocker run --rm app:prep --help",
+    f"docker run --rm {OWN} version",
+    'docker run --rm "ghcr.io/${OWNER_LC}/pseudolife-pg:18-${VERSION}" true',
+    f'image="{PINNED}"\ndocker run --rm "$image" true',
+    "docker compose -f ops/compose.yml up --wait",
+    "docker compose -f ops/compose-bad.yml down",
+    "docker compose -p x -f ops/compose-bad.yml logs",
+    'compose() {\n  docker compose -p x -f ops/compose.yml -f "$RUNNER_TEMP/extra.yml" "$@"\n}\ncompose up',
+    f"docker build --build-arg BASE={PINNED} --build-arg GIT_SHA=\"$GITHUB_SHA\" -f ops/Dockerfile.base ops",
+    "docker build --progress=plain -f ops/Dockerfile.base -t app:prep .",
+    f"docker buildx create --driver-opt image=moby/buildkit:v0.35.2@sha256:{DIGEST} --use",
+    "docker buildx create --driver docker",
+    'docker buildx imagetools inspect "ghcr.io/${OWNER_LC}/pseudolife-daemon-rust:${VERSION}"',
+    'docker buildx imagetools create -t "ghcr.io/${OWNER_LC}/pseudolife-pg:18" "ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"',
+    "docker image ls",
+    "docker images",
+    "docker ps -a",
+])
+def test_a_docker_command_that_starts_only_pinned_local_or_own_images_passes(tmp_path, script):
+    assert reasons(make_root(tmp_path, f"- run: |\n{textwrap.indent(script, '    ')}\n", IMAGE_COMPOSE)) == []
+
+
+@pytest.mark.parametrize(("script", "why"), [
+    ("docker run --rm python:3.12 python -V", "its tag can move"),
+    ("docker run --rm --privileged python:3.12 true", "an option this guard does not read"),
+    ('docker run --rm "$IMAGE" true', "cannot resolve"),
+    ('image="python:3.12"\ndocker run --rm "$image" true', "its tag can move"),
+    ("docker run --rm app:prep true", "its tag can move"),  # nothing built it
+    ("docker run --rm ${{ matrix.image }} true", "expression"),
+    ("docker image pull python:3.12", "FETCHES does not list"),
+    ("docker compose -f ops/compose-bad.yml up", "its tag can move"),
+    ("docker compose -f ops/compose-bad.yml run --rm db true", "its tag can move"),
+    ("docker compose -f ops/compose-var.yml up", "a variable names it"),
+    ("docker compose up", "does not name"),
+    ("docker compose -f ops/missing.yml up", "a file the checkout does not have"),
+    ("docker compose --context x -f ops/compose.yml up", "an option this guard does not read"),
+    ("docker build --build-arg BASE=python:3.12 -f ops/Dockerfile.base ops", "chooses the image ARG BASE"),
+    ('docker build --build-arg BASE="$X" -f ops/Dockerfile.base ops', "chooses the image ARG BASE"),
+    ("docker build --cache-from=type=registry,ref=x -f ops/Dockerfile.base ops", "an option this guard does not read"),
+    ('docker build -t "$TAG" ops', "a name this guard cannot read"),
+    ("docker buildx create --use", "default BuildKit image"),
+    ("docker buildx create --driver-opt image=moby/buildkit:latest", "its tag can move"),
+    ("docker buildx imagetools inspect python:3.12", "its tag can move"),
+    ("docker buildx bake", "not a subcommand this guard reads"),
+    ("docker image push x", "not a subcommand this guard reads"),
+])
+def test_a_docker_command_that_starts_an_image_this_guard_does_not_recognise_is_refused(tmp_path, script, why):
+    found = reasons(make_root(tmp_path, f"- run: |\n{textwrap.indent(script, '    ')}\n", IMAGE_COMPOSE))
+    assert any(why in reason for reason in found), found
+
+
+def test_an_image_built_in_an_earlier_step_of_the_job_may_run_and_one_from_another_job_may_not(tmp_path):
+    jobs = ("jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: docker build -t app:prep -f ops/Dockerfile.base ops\n"
+            "      - run: docker run --rm app:prep true\n"
+            "  other:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: docker run --rm app:prep true\n")
+    found = findings(make_root(tmp_path, "", IMAGE_COMPOSE, jobs=jobs))
+    assert [(finding.line, "its tag can move" in finding.reason) for finding in found] == [(11, True)], found
+
+
+def test_an_image_run_before_the_step_that_builds_it_is_refused(tmp_path):
+    script = "docker run --rm app:prep true\ndocker build -t app:prep -f ops/Dockerfile.base ops"
+    found = reasons(make_root(tmp_path, f"- run: |\n{textwrap.indent(script, '    ')}\n", IMAGE_COMPOSE))
+    assert any("its tag can move" in reason for reason in found), found
+
+
+# --- image pins: report and write (no network) ------------------------------------
+
+class FakeRegistry(FakeUpstream):
+    def __init__(self, images=None, **kwargs):
+        super().__init__(**kwargs)
+        self.images, self.image_calls = images or {}, []
+
+    def image_digest(self, name, tag):
+        self.image_calls.append((name, tag))
+        return self.images[(name, tag)]
+
+
+INDEX = "application/vnd.oci.image.index.v1+json"
+LIST = "application/vnd.docker.distribution.manifest.list.v2+json"
+SINGLE = "application/vnd.oci.image.manifest.v1+json"
+DIGEST_C = "c" * 64
+
+
+def image_root(tmp_path) -> Path:
+    root = make_root(tmp_path, "", {
+        "ops/Dockerfile.a": f"FROM {PINNED} AS a\nFROM {PINNED_B}\n",
+        "ops/compose.yml": f"services:\n  db:\n    image: {PINNED}\n",
+        "notes.md": "no pin here: python:3.12-slim\n",
+    }, jobs=image_job("", f"      - uses: {BUILDX}\n        with:\n          driver-opts: "
+                          f"image=moby/buildkit:buildx-stable-1@sha256:{DIGEST}\n"))
+    # CRLF on every platform, to show a rewrite keeps a file's line endings.
+    (root / "ops/Dockerfile.a").write_bytes(f"FROM {PINNED} AS a\r\nFROM {PINNED_B}\r\n".encode())
+    return root
+
+
+def test_image_pins_lists_every_tag_and_digest_reference_in_the_tree(tmp_path):
+    root = image_root(tmp_path)
+    found = sorted((pin.file, pin.line, pin.name, pin.tag, pin.digest) for pin in pins.image_pins(root))
+    assert found == [
+        (".github/workflows/ci.yml", 8, "moby/buildkit", "buildx-stable-1", DIGEST),
+        ("ops/Dockerfile.a", 1, "python", "3.12-slim", DIGEST),
+        ("ops/Dockerfile.a", 2, "debian", "trixie-slim", DIGEST_B),
+        ("ops/compose.yml", 3, "python", "3.12-slim", DIGEST),
+    ]
+
+
+def test_image_pins_skip_the_guards_own_tests(tmp_path):
+    root = make_root(tmp_path, "", {"tests/test_workflow_pins.py": f"X = '{PINNED}'\n",
+                                    "tests/test_image_supply_chain_pins.py": f"X = '{PINNED}'\n",
+                                    "tests/test_other.py": f"X = '{PINNED}'\n"})
+    assert [pin.file for pin in pins.image_pins(root)] == ["tests/test_other.py"]
+
+
+def test_report_shows_every_image_pin_beside_what_its_tag_names_now(tmp_path):
+    root = image_root(tmp_path)
+    upstream = FakeRegistry({("python", "3.12-slim"): (DIGEST, INDEX), ("debian", "trixie-slim"): (DIGEST_C, LIST),
+                             ("moby/buildkit", "buildx-stable-1"): (DIGEST, SINGLE)},
+                            refs={("docker/setup-buildx-action", "v3"): SHA})
+    out = io.StringIO()
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    assert pins.report(upstream, root, out) == 1
+    lines = [line for line in out.getvalue().splitlines() if line.startswith("image")]
+    assert len(lines) == 4, lines
+    assert any("ops/Dockerfile.a:1  python:3.12-slim" in line and line.endswith("same") for line in lines), lines
+    assert any("ops/Dockerfile.a:2  debian:trixie-slim" in line and f"MOVED to sha256:{DIGEST_C}" in line
+               for line in lines), lines
+    assert any("moby/buildkit:buildx-stable-1" in line and "NOT A MULTI-PLATFORM INDEX" in line for line in lines)
+    assert sorted(upstream.image_calls) == [("debian", "trixie-slim"), ("moby/buildkit", "buildx-stable-1"),
+                                            ("python", "3.12-slim")]  # each tag resolved once
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+
+
+def test_report_is_quiet_when_every_image_tag_still_names_its_pin(tmp_path):
+    root = make_root(tmp_path, "", {"ops/Dockerfile.a": f"FROM {PINNED}\n"})
+    assert pins.report(FakeRegistry({("python", "3.12-slim"): (DIGEST, INDEX)}), root, io.StringIO()) == 0
+
+
+def test_refresh_images_moves_every_pin_whose_tag_moved_and_keeps_the_rest(tmp_path):
+    root = image_root(tmp_path)
+    upstream = FakeRegistry({("python", "3.12-slim"): (DIGEST_C, INDEX), ("debian", "trixie-slim"): (DIGEST_B, INDEX),
+                             ("moby/buildkit", "buildx-stable-1"): (DIGEST, LIST)})
+    out = io.StringIO()
+    assert pins.write_images(upstream, {}, True, root, out) == 2
+    raw = (root / "ops/Dockerfile.a").read_bytes()
+    assert raw == f"FROM python:3.12-slim@sha256:{DIGEST_C} AS a\r\nFROM {PINNED_B}\r\n".encode()
+    assert (root / "ops/compose.yml").read_text(encoding="utf-8") == (
+        f"services:\n  db:\n    image: python:3.12-slim@sha256:{DIGEST_C}\n")
+    printed = out.getvalue().splitlines()
+    assert printed == [f"ops/Dockerfile.a:1: {PINNED} -> python:3.12-slim@sha256:{DIGEST_C}",
+                       f"ops/compose.yml:3: {PINNED} -> python:3.12-slim@sha256:{DIGEST_C}"]
+    assert pins.write_images(upstream, {}, True, root, io.StringIO()) == 0  # idempotent
+
+
+def test_write_image_moves_one_repository_to_a_new_tag(tmp_path):
+    root = image_root(tmp_path)
+    upstream = FakeRegistry({("python", "3.13-slim"): (DIGEST_C, INDEX)})
+    assert pins.write_images(upstream, {"python": "3.13-slim"}, False, root, io.StringIO()) == 2
+    assert f"python:3.13-slim@sha256:{DIGEST_C}" in (root / "ops/compose.yml").read_text(encoding="utf-8")
+    assert PINNED_B.encode() in (root / "ops/Dockerfile.a").read_bytes()
+    assert upstream.image_calls == [("python", "3.13-slim")]
+
+
+@pytest.mark.parametrize(("targets", "images", "error"), [
+    ({}, {("python", "3.12-slim"): (DIGEST_C, INDEX), ("debian", "trixie-slim"): (DIGEST_C, SINGLE),
+          ("moby/buildkit", "buildx-stable-1"): (DIGEST_C, INDEX)}, "not a multi-platform index"),
+    ({}, {("python", "3.12-slim"): (DIGEST_C, INDEX), ("moby/buildkit", "buildx-stable-1"): (DIGEST_C, INDEX)},
+     KeyError),
+    ({"rust": "1.95-trixie"}, {("rust", "1.95-trixie"): (DIGEST_C, INDEX)}, "no pin of rust"),
+])
+def test_a_write_that_cannot_resolve_every_image_writes_nothing(tmp_path, targets, images, error):
+    root = image_root(tmp_path)
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    out = io.StringIO()
+    if isinstance(error, str):
+        with pytest.raises(RuntimeError, match=error):
+            pins.write_images(FakeRegistry(images), targets, not targets, root, out)
+    else:
+        with pytest.raises(error):
+            pins.write_images(FakeRegistry(images), targets, not targets, root, out)
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+    assert out.getvalue() == ""
+
+
+def test_main_write_takes_image_and_refresh_images(tmp_path, capsys):
+    root = image_root(tmp_path)
+    upstream = FakeRegistry({("python", "3.13-slim"): (DIGEST_C, INDEX)})
+    assert pins.main(["write", "--image", "python:3.13-slim"], upstream=upstream, root=root) == 0
+    assert "2 change(s) written; nothing was committed" in capsys.readouterr().out
+    for bad in ("python", f"python:3.13@sha256:{DIGEST}", "python:"):
+        with pytest.raises(SystemExit):
+            pins.main(["write", "--image", bad], upstream=upstream, root=root)
+
+
+def test_image_digest_asks_the_registry_by_head_anonymously(monkeypatch):
+    requests = []
+
+    class Response:
+        def __init__(self, headers, body=b""):
+            self.headers, self.body = headers, body
+
+        def read(self):
+            return self.body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def urlopen(request, timeout=None):
+        headers = dict(request.header_items())
+        requests.append((request.get_method(), request.full_url, headers))
+        if request.full_url.startswith("https://auth.docker.io/token"):
+            return Response({}, b'{"token": "anonymous-token"}')
+        if "Authorization" not in headers:
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {
+                "WWW-Authenticate": 'Bearer realm="https://auth.docker.io/token",service="registry.docker.io",'
+                                    'scope="repository:library/python:pull"'}, None)
+        return Response({"Docker-Content-Digest": f"sha256:{DIGEST}", "Content-Type": INDEX})
+
+    monkeypatch.setenv("GITHUB_TOKEN", "must-not-be-sent")
+    monkeypatch.setenv("GH_TOKEN", "must-not-be-sent")
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    assert pins.Upstream().image_digest("python", "3.12-slim") == (DIGEST, INDEX)
+    assert [(method, url.split("?")[0]) for method, url, _ in requests] == [
+        ("HEAD", "https://registry-1.docker.io/v2/library/python/manifests/3.12-slim"),
+        ("GET", "https://auth.docker.io/token"),
+        ("HEAD", "https://registry-1.docker.io/v2/library/python/manifests/3.12-slim")]
+    assert "scope=repository%3Alibrary%2Fpython%3Apull" in requests[1][1]
+    assert all("must-not-be-sent" not in str(headers) for _, _, headers in requests)
+    assert "Authorization" not in requests[1][2]
+    assert requests[2][2]["Authorization"] == "Bearer anonymous-token"
+
+
+@pytest.mark.parametrize(("name", "url"), [
+    ("python", "https://registry-1.docker.io/v2/library/python/manifests/t"),
+    ("pgvector/pgvector", "https://registry-1.docker.io/v2/pgvector/pgvector/manifests/t"),
+    ("docker.io/library/debian", "https://registry-1.docker.io/v2/library/debian/manifests/t"),
+    ("ghcr.io/ggml-org/llama.cpp", "https://ghcr.io/v2/ggml-org/llama.cpp/manifests/t"),
+])
+def test_image_manifest_urls(name, url):
+    assert pins.manifest_url(name, "t") == url

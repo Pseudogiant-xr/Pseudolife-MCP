@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "220e2cc9ed058839",
+  "fingerprint": "29826f776446ea30",
+  "reason": "the PostgreSQL service image is now named by tag and the digest that tag already named, so the job pulls the same image"
+}
