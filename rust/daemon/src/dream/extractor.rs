@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
+use super::members_hint::{HintSlot, members_hint};
 use super::prompts;
 use crate::config::DreamConfig;
 use crate::pyjson;
@@ -1681,6 +1682,7 @@ impl Compat {
         texts: &[String],
         vocab: &[String],
         known_facts: Option<&[(String, String, String)]>,
+        members: &[HintSlot],
     ) -> Option<String> {
         let texts: Vec<&str> = texts
             .iter()
@@ -1691,10 +1693,11 @@ impl Compat {
             return None;
         }
         let system = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             self.system_prompt,
             vocab_hint(vocab),
-            facts_hint(known_facts)
+            facts_hint(known_facts),
+            members_hint(members)
         );
         Some(self.body(&system, &numbered(&texts)))
     }
@@ -1859,8 +1862,9 @@ impl Compat {
         texts: &[String],
         vocab: &[String],
         known_facts: Option<&[(String, String, String)]>,
+        members: &[HintSlot],
     ) -> Result<Vec<Extracted>, ExtractFailure> {
-        let Some(body) = self.extract_body(texts, vocab, known_facts) else {
+        let Some(body) = self.extract_body(texts, vocab, known_facts, members) else {
             return Ok(Vec::new());
         };
         let n = texts.iter().filter(|t| !t.is_empty()).count();
@@ -2503,10 +2507,11 @@ impl Extractor {
         texts: &[String],
         vocab: &[String],
         known_facts: Option<&[(String, String, String)]>,
+        members: &[HintSlot],
     ) -> Result<Vec<Extracted>, ExtractFailure> {
         match self {
             Extractor::NoOp => Ok(Vec::new()),
-            Extractor::Compat(c) => c.extract(texts, vocab, known_facts).await,
+            Extractor::Compat(c) => c.extract(texts, vocab, known_facts, members).await,
         }
     }
 }
@@ -3433,17 +3438,34 @@ mod tests {
             ),
             ("u".to_string(), "a".to_string(), "v\u{e9}".to_string()),
         ];
+        let members = [
+            HintSlot {
+                entity: "user".into(),
+                attribute: "bikes owned".into(),
+                members: vec!["gravel bike".into(), "caf\u{e9} racer".into()],
+                total: 2,
+            },
+            HintSlot {
+                entity: "user".into(),
+                attribute: "board games".into(),
+                members: vec!["Catan".into()],
+                total: 47,
+            },
+        ];
         let relations = vec![
             ("depends-on".to_string(), "src needs dst".to_string()),
             ("uses".to_string(), "src makes use of dst".to_string()),
         ];
         let cases = g["bodies"].as_array().unwrap();
-        assert_eq!(cases.len(), 8);
+        assert_eq!(cases.len(), 9);
         for case in cases {
             let ex = ctor(case["ctor"].as_str().unwrap(), "http://127.0.0.1:1/v1");
             let body = match case["method"].as_str().unwrap() {
-                "extract" => ex.extract_body(&texts, &vocab, Some(&known)),
-                "extract_no_hints" => ex.extract_body(&texts, &[], None),
+                "extract" => ex.extract_body(&texts, &vocab, Some(&known), &[]),
+                "extract_no_hints" => ex.extract_body(&texts, &[], None, &[]),
+                // #2352 step 3: the members hint after the vocab and facts
+                // hints, one slot whole and one partial.
+                "extract_members" => ex.extract_body(&texts, &vocab, Some(&known), &members),
                 "events" => ex.events_body(&texts),
                 _ => ex.relations_body(&texts, &relations),
             };
@@ -3456,7 +3478,7 @@ mod tests {
             );
         }
         let ex = ctor("plain", "http://h");
-        assert_eq!(ex.extract_body(&[String::new()], &[], None), None);
+        assert_eq!(ex.extract_body(&[String::new()], &[], None, &[]), None);
     }
 
     /// One fixed reply per connection, as the oracle's endpoint answered.
@@ -3522,7 +3544,7 @@ mod tests {
             let ex = ctor("primary", &base);
             let got: Result<Vec<Value>, ExtractFailure> = match case["method"].as_str().unwrap() {
                 "extract" => ex
-                    .extract(&notes, &[], None)
+                    .extract(&notes, &[], None, &[])
                     .await
                     .map(|v| v.iter().map(Extracted::to_json).collect()),
                 "events" => ex
@@ -3615,7 +3637,7 @@ mod tests {
     async fn classify_at(base: &str) -> Result<Vec<Extracted>, (String, String)> {
         let notes: Vec<String> = ["n1", "n2", "n3"].map(String::from).to_vec();
         ctor("primary", base)
-            .extract(&notes, &[], None)
+            .extract(&notes, &[], None, &[])
             .await
             .map_err(|e| {
                 let (r, e) = classify_failure(&e);
@@ -3785,7 +3807,7 @@ mod tests {
             "{debug}"
         );
         let notes = vec!["n1".to_string()];
-        let err = ex.extract(&notes, &[], None).await.unwrap_err();
+        let err = ex.extract(&notes, &[], None, &[]).await.unwrap_err();
         let shown = format!(
             "{err:?} {}",
             match &err {
@@ -4217,7 +4239,7 @@ mod tests {
         let cause_at = |base: String| async move {
             let notes: Vec<String> = ["n1"].map(String::from).to_vec();
             let e = ctor("primary", &base)
-                .extract(&notes, &[], None)
+                .extract(&notes, &[], None, &[])
                 .await
                 .expect_err("the call fails");
             failure_cause(&e)
