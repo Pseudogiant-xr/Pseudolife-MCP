@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "scope",
+  "before": "690678d14e188358",
+  "fingerprint": "b433f14bc8ee4ec1",
+  "reason": "Each action is pinned to the full commit sha its tag resolved to on 12 December 2026 (read from the GitHub API), so the job runs the same action code. Nothing else in the job changes, so its cost holds."
+}

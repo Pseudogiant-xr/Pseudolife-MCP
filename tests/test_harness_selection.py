@@ -785,18 +785,19 @@ def test_a_working_directory_that_is_not_text_refuses_by_name(tree):
 SHA = "11d5960a326750d5838078e36cf38b85af677262"
 
 
-# The tags the actions were pinned from stay readable, so a controller with
-# this reader also gates a head from before the pins.
 @pytest.mark.parametrize("uses", [f"actions/checkout@{SHA}", f"Swatinem/rust-cache@{SHA}",
-                                  "actions/checkout@v4", "Swatinem/rust-cache@v2", "dtolnay/rust-toolchain@stable"])
-def test_a_setup_action_pinned_by_full_sha_or_its_old_tag_is_classified(tree, uses):
+                                  f"dtolnay/rust-toolchain@{SHA}"])
+def test_a_setup_action_pinned_by_full_sha_is_classified(tree, uses):
     value = yaml.safe_load(tree[selection.WORKFLOW])
     value["jobs"]["parity-checks"]["steps"].insert(0, {"uses": uses})
     tree[selection.WORKFLOW] = yaml.safe_dump(value)
     assert recipe(tree).commands
 
 
-@pytest.mark.parametrize("uses", ["actions/checkout@v5", "actions/checkout@main", "actions/checkout@11d5960",
+# The tags these actions used before the pins are refused too: every head
+# built on master pins them, and the tree-wide guard refuses a tag.
+@pytest.mark.parametrize("uses", ["actions/checkout@v4", "Swatinem/rust-cache@v2", "dtolnay/rust-toolchain@stable",
+                                  "actions/checkout@v5", "actions/checkout@main", "actions/checkout@11d5960",
                                   f"actions/checkout@{SHA.upper()}", "actions/checkout@" + "g" * 40,
                                   f"actions/checkout-extra@{SHA}", f"someone/checkout@{SHA}", "actions/checkout"])
 def test_a_setup_action_by_tag_short_sha_or_another_name_stays_unclassified(tree, uses):

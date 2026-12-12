@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "codeql.yml",
+  "job": "analyze",
+  "before": "c6ee1dcf849c7ed3",
+  "fingerprint": "d5d95baaa8592f21",
+  "reason": "Each action is pinned to the full commit sha its tag resolved to on 12 December 2026 (read from the GitHub API), so the job runs the same action code. Nothing else in the job changes, so its cost holds."
+}

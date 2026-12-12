@@ -176,3 +176,20 @@ at 80% has used most of the margin. The same frozen-inclusive tests ran
 Platinum 8573C (run 45747873168, #2012). `rust/ci/ci_headroom.py` reads
 every attempt of every job once a day; step-level `timeout-minutes` are
 not checked.
+
+## Pinned actions and packages
+
+Every action a workflow uses is pinned to a full commit sha with its tag
+in a trailing comment, and the packages CI installs from
+`rust/ci/requirements-*.txt` carry a hash for every file, except the three
+exact-pinned files `rust/ci/workflow_pins.py` lists as accepted gaps
+(`requirements-tests.txt`, `-harness.txt`, `-evals.txt`), installed in a pip
+command of their own. `tests/test_workflow_pins.py` runs that module's
+guard, offline, in the `guards` job. To move a pin, `python
+rust/ci/workflow_pins.py report` prints each pin beside what its tag and
+PyPI resolve to now; `write --action owner/repo@<tag>`, `write
+--refresh-actions`, `write --requirement <name>==<version>` and `write
+--hash-file <file>` rewrite the files and print each change, and nothing is
+committed or pushed. A moved requirement can need another dependency
+version, which the hash-checked install refuses until it is pinned too, so
+the jobs that install the file show whether the closure is complete.

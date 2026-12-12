@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_budget import Evaluator, condition_text, load, truthy  # noqa: E402
+from workflow_pins import uses_action  # noqa: E402
 
 REPOSITORY = "Pseudogiant-xr/Pseudolife-MCP"
 
@@ -63,7 +64,7 @@ def test_the_analyses_keep_default_setups_languages_build_mode_and_categories():
     job = load("codeql.yml")["jobs"]["analyze"]
     assert job["strategy"]["matrix"]["language"] == ["actions", "javascript-typescript", "python", "rust"]
     init, analyze = (step for step in job["steps"] if "codeql-action" in step.get("uses", ""))
-    assert init["uses"] == "github/codeql-action/init@v4" and analyze["uses"] == "github/codeql-action/analyze@v4"
+    assert uses_action(init, "github/codeql-action/init") and uses_action(analyze, "github/codeql-action/analyze")
     assert init["with"]["languages"] == "${{ matrix.language }}"
     assert init["with"]["build-mode"] == "none"
     # The config's paths-ignore drops test-only files (.github/codeql/test-only-paths.json;

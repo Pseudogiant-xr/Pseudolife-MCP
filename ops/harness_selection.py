@@ -22,19 +22,13 @@ NATIVE_PROGRAMS = frozenset({
     "rust/daemon/harness/gen_graph_unicode.py",
 })
 PARITY_JOBS = ("parity-checks", "parity-selfhosted")
-# Setup actions run no test. One pinned by a full commit sha is read by its
-# name. The tags these actions were referenced by before the pins are read
-# too, so a controller with this file gates a head from before or after the
-# pins; a later change drops them once the pins are on master.
+# Setup actions run no test. Each is read by its name when it is pinned by a
+# full commit sha, as rust/ci/workflow_pins.py requires of every action; a
+# tag, branch or short sha stays unclassified.
 SETUP_ACTIONS = frozenset({
     "actions/checkout", "actions/setup-python", "actions/cache",
     "actions/upload-artifact", "actions/download-artifact",
     "dtolnay/rust-toolchain", "Swatinem/rust-cache",
-})
-SETUP_ACTION_TAGS = frozenset({
-    "actions/checkout@v4", "actions/setup-python@v5", "actions/cache@v4",
-    "actions/upload-artifact@v4", "actions/download-artifact@v4",
-    "dtolnay/rust-toolchain@stable", "Swatinem/rust-cache@v2",
 })
 PINNED_ACTION = re.compile(r"(?P<action>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@[0-9a-f]{40}")
 # These are routing, generation, build, image-lane or manual-stress entry
@@ -320,7 +314,7 @@ def _audit_jobs(workflow):
             if "uses" in step:
                 uses = step["uses"] if isinstance(step["uses"], str) else ""
                 pinned = PINNED_ACTION.fullmatch(uses)
-                setup = uses in SETUP_ACTION_TAGS or bool(pinned and pinned["action"] in SETUP_ACTIONS)
+                setup = bool(pinned and pinned["action"] in SETUP_ACTIONS)
                 if not setup or "run" in step:
                     raise SelectionError(f"{where}, line 1: unclassified uses step {step['uses']!r}")
                 if not isinstance(step.get("with", {}), dict):

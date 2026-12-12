@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 import ci_budget
+from workflow_pins import uses_action
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -236,5 +237,5 @@ def test_planner_runs_reviewed_base_code_not_the_batch_merge_ref(event, ref, hea
     # self-hosted choice: the reader comes from the base (or pushed master).
     planner = yaml.safe_load(PATH.read_text())["jobs"]["parity-pool"]
     checkout = planner["steps"][0]
-    assert checkout["uses"] == "actions/checkout@v4"
+    assert uses_action(checkout, "actions/checkout")
     assert evaluate(checkout["with"]["ref"], context(event=event, ref=ref, head=head)) == revision
