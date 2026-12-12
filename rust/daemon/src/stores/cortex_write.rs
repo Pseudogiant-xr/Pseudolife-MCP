@@ -1046,13 +1046,14 @@ impl CortexStore {
     }
 
     /// Removes `tokens` (the forgotten entries' `entry:<id>`) from the
-    /// record at each index, so a record a forget keeps names no entry that
-    /// no longer exists; each touched slot is marked dirty.
+    /// record at each index, of any status, so no record names an entry
+    /// that no longer exists; each touched slot is marked dirty.
     pub fn strip_tokens(&mut self, records: &[usize], tokens: &[String]) {
+        let tokens: std::collections::HashSet<&str> = tokens.iter().map(String::as_str).collect();
         for &i in records {
             let r = &mut self.records[i];
             let before = r.provenance.len();
-            r.provenance.retain(|p| !tokens.contains(p));
+            r.provenance.retain(|p| !tokens.contains(p.as_str()));
             if r.provenance.len() != before {
                 let key = r.key.clone();
                 self.dirty_slots.insert(key);

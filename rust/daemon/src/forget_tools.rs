@@ -248,9 +248,10 @@ pub(crate) async fn delete(
         out["facts_retired_count"] = json!(facts_retired.len());
         out["facts_retired"] = json!(facts_retired.iter().take(20).collect::<Vec<_>>());
     }
-    // Facts recorded before records named their sources are never retired
-    // by a forget (#2377): the ones it touched are named instead, with the
-    // calls that remove them by hand; absent when none.
+    // Facts whose sources are not fully known (recorded before records
+    // named their sources, or merged with something of unknown source) are
+    // never retired by a forget (#2377): the ones it touched are named
+    // instead, with the calls that remove them by hand; absent when none.
     if !kept_unattributed.is_empty() {
         out["facts_kept_unattributed_count"] = json!(kept_unattributed.len());
         out["facts_kept_unattributed"] =
@@ -262,9 +263,9 @@ pub(crate) async fn delete(
 
 /// The hint beside `facts_kept_unattributed`: the calls that remove such a
 /// fact by hand.
-pub(crate) const KEPT_UNATTRIBUTED_HINT: &str = "These facts were recorded before \
-    Pseudolife tracked which note supplied a fact, so forgetting a note never retires \
-    them, and some may not come from the forgotten note at all. To remove one: \
+pub(crate) const KEPT_UNATTRIBUTED_HINT: &str = "Pseudolife does not know every note \
+    that supplied these facts, so forgetting a note never retires them, and some may not \
+    come from the forgotten note at all. To remove one: \
     memory_set_remove(entity, attribute, member) for a list member, or \
     memory_fact_set(entity, attribute, value) to replace a single value (history kept), \
     or memory_forget(scope=\"fact\", entity, attribute) to delete that slot with its \
@@ -390,8 +391,10 @@ pub(crate) struct RecordId {
 pub(crate) struct Plan {
     /// Each retiring record, with the forgotten entry its reason names.
     pub retire: Vec<(RecordId, i64)>,
-    /// Records kept that name a forgotten entry: the token is removed.
-    pub strip: Vec<RecordId>,
+    /// Every record that names a forgotten entry, of any status (kept,
+    /// retiring, or history a rollback could restore): the token is
+    /// removed, so no record names an entry that no longer exists.
+    pub strip: Vec<usize>,
     /// The forgotten entries' `entry:<id>` tokens.
     pub tokens: Vec<String>,
     /// `{entity, attribute, value}` of each retiring record, for the answer.
@@ -430,8 +433,10 @@ fn record_id(s: &crate::stores::cortex::CortexStore, i: usize) -> RecordId {
 /// digests this forget retires): each current or contested record with a
 /// known source set follows the token rule (`stores::sources::verdict`);
 /// each of unknown source is kept, and named when the forget touched it.
-/// `live(id)` answers whether an entry outside `forgotten` still exists
-/// unsuperseded.
+/// Every record naming a forgotten entry loses that token, history
+/// included, since a rollback or a contender's re-park can make a
+/// superseded or removed record current again. `live(id)` answers whether
+/// an entry outside `forgotten` still exists unsuperseded.
 pub(crate) fn plan_retirement(
     s: &crate::stores::cortex::CortexStore,
     forgotten: &BTreeSet<i64>,
@@ -443,43 +448,29 @@ pub(crate) fn plan_retirement(
         tokens: forgotten_tokens(forgotten),
         ..Plan::default()
     };
-    let whole_slot = crate::mutants::active("mcp-forget-retire-whole-slot");
     for (i, r) in s.records.iter().enumerate() {
+        if names_any(&r.provenance, forgotten) {
+            plan.strip.push(i);
+        }
         if !matches!(r.status.as_str(), "current" | "contested") {
             continue;
         }
         let mut old = false;
-        let retire = if whole_slot {
-            // The behaviour before #2377: every current record of a slot
-            // whose only live traces are forgotten.
-            (r.status == "current")
-                .then(|| {
-                    ctx.traced_only
-                        .get(&(r.key.0.clone(), r.key.1.clone()))
-                        .copied()
-                })
-                .flatten()
-        } else {
-            match verdict(&r.provenance, forgotten, &live) {
-                Verdict::Retire(source) => Some(source),
-                Verdict::Keep => None,
-                Verdict::Old => {
-                    old = true;
-                    None
-                }
+        let retire = match verdict(&r.provenance, forgotten, &live) {
+            Verdict::Retire(source) => Some(source),
+            Verdict::Keep => None,
+            Verdict::Old => {
+                old = true;
+                None
             }
         };
         let name = || json!({"entity": r.entity, "attribute": r.attribute, "value": r.value});
         if old && old_record_touched(r, forgotten, ctx) {
             plan.kept_unattributed.push(name());
         }
-        match retire {
-            Some(source) => {
-                plan.retire.push((record_id(s, i), source));
-                plan.named.push(name());
-            }
-            None if names_any(&r.provenance, forgotten) => plan.strip.push(record_id(s, i)),
-            None => {}
+        if let Some(source) = retire {
+            plan.retire.push((record_id(s, i), source));
+            plan.named.push(name());
         }
     }
     plan
@@ -737,23 +728,10 @@ async fn forget_entries(
     // the lessons the cascade retired.
     if !crate::mutants::active("mcp-forget-cortex-stale") {
         ready.cortex.write(|c| {
-            if crate::mutants::active("mcp-forget-resident-slot-sweep") {
-                // The resident half sweeps whole slots, as before #2377.
-                let slots: BTreeSet<(String, String, i64)> = plan
-                    .retire
-                    .iter()
-                    .map(|(r, s)| (r.entity_norm.clone(), r.attribute_norm.clone(), *s))
-                    .collect();
-                for (e, a, s) in slots {
-                    c.retire_unsupported(&e, &a, s, now);
-                }
-            } else {
-                let retire: Vec<(usize, i64)> =
-                    plan.retire.iter().map(|(r, s)| (r.index, *s)).collect();
-                c.retire_records(&retire, now);
-            }
-            let strip: Vec<usize> = plan.strip.iter().map(|r| r.index).collect();
-            c.strip_tokens(&strip, &plan.tokens);
+            let retire: Vec<(usize, i64)> =
+                plan.retire.iter().map(|(r, s)| (r.index, *s)).collect();
+            c.retire_records(&retire, now);
+            c.strip_tokens(&plan.strip, &plan.tokens);
         });
     }
     {
@@ -877,20 +855,15 @@ async fn forget_entry_ids(
                     }
                 }
             }
-            for r in &plan.strip {
+            // Every row naming a forgotten entry loses its token, whatever
+            // its status, rows the resident cortex no longer holds included:
+            // the PostgreSQL half of `Plan::strip`. `facts.provenance` has
+            // no index, so this reads the whole table once per forget.
+            if !plan.tokens.is_empty() {
                 c.execute(
-                    &format!(
-                        "UPDATE facts SET provenance = provenance - $6::text[] \
-                         WHERE {WHERE_RECORD}"
-                    ),
-                    &[
-                        &r.entity_norm,
-                        &r.attribute_norm,
-                        &r.kind,
-                        &r.status,
-                        &r.value_norm,
-                        &plan.tokens,
-                    ],
+                    "UPDATE facts SET provenance = provenance - $1::text[] \
+                     WHERE provenance ?| $1::text[]",
+                    &[&plan.tokens],
                 )
                 .await?;
             }
@@ -1343,7 +1316,7 @@ mod tests {
     }
 
     fn stripped(p: &Plan) -> Vec<usize> {
-        p.strip.iter().map(|r| r.index).collect()
+        p.strip.clone()
     }
 
     /// The slot cascade's context: the test slot traced only by entry 1.
@@ -1367,8 +1340,9 @@ mod tests {
         for ctx in [OldContext::default(), traced_only()] {
             let plan = plan_retirement(&s, &ids(&[1]), |_| true, &ctx);
             assert_eq!(retired(&plan), [(0, 1)]);
-            // Kept records that named the forgotten entry lose its token.
-            assert_eq!(stripped(&plan), [3, 4]);
+            // Every record that named the forgotten entry loses its
+            // token, the retiring one included.
+            assert_eq!(stripped(&plan), [0, 3, 4]);
             assert_eq!(plan.tokens, ["entry:1"]);
             assert_eq!(plan.named.len(), 1);
             assert_eq!(plan.named[0]["value"], "Wingspan");
@@ -1377,6 +1351,21 @@ mod tests {
         // M4's other half: the second source no longer live retires Root.
         let plan = plan_retirement(&s, &ids(&[1]), |e| e != 2, &Default::default());
         assert_eq!(retired(&plan), [(0, 1), (3, 1)]);
+    }
+
+    #[test]
+    fn history_naming_a_forgotten_entry_loses_its_token_and_is_never_retired() {
+        // A rollback or a contender's re-park can make these current again,
+        // so none may keep naming an entry that no longer exists.
+        let s = store(&[
+            ("scalar", "superseded", "Root", &["entry:1"]),
+            ("member", "removed", "Azul", &["entry:1", "entry:2"]),
+            ("scalar", "retired", "Catan", &["entry:1"]),
+            ("scalar", "superseded", "Splendor", &["entry:2"]),
+        ]);
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
+        assert_eq!(stripped(&plan), [0, 1, 2]);
+        assert!(retired(&plan).is_empty() && plan.kept_unattributed.is_empty());
     }
 
     #[test]

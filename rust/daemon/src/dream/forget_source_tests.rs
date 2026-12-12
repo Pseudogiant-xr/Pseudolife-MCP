@@ -176,10 +176,93 @@ async fn fact_set(
         .unwrap()
 }
 
+/// `memory_forget` of `note` by its text; afterwards no record names it.
 async fn forget(svc: &Arc<Service>, ready: &Arc<Ready>, note: &str) -> Value {
+    let ids: std::collections::BTreeSet<i64> = ready
+        .bank
+        .read()
+        .expect("bank lock")
+        .entries
+        .iter()
+        .filter(|e| e.text == note)
+        .map(|e| e.id)
+        .collect();
+    assert!(!ids.is_empty(), "no entry holds {note:?}");
     let mut f = Map::new();
     f.insert("text".into(), json!(note));
-    crate::forget_tools::delete(svc, ready, &f).await.unwrap()
+    let out = crate::forget_tools::delete(svc, ready, &f).await.unwrap();
+    names_no_forgotten_entry(ready, &ids).await;
+    out
+}
+
+/// The class the conductor's review named: after a forget, no record of
+/// any status (history a rollback could restore included) names a
+/// forgotten entry, in the resident cortex, in PostgreSQL or in a fresh
+/// hydration.
+async fn names_no_forgotten_entry(ready: &Ready, forgotten: &std::collections::BTreeSet<i64>) {
+    fn check(
+        s: &crate::stores::cortex::CortexStore,
+        half: &str,
+        forgotten: &std::collections::BTreeSet<i64>,
+    ) {
+        for r in &s.records {
+            assert!(!names_any(&r.provenance, forgotten), "{half}: {r:?}");
+        }
+    }
+    check(&ready.cortex.snapshot(), "resident", forgotten);
+    check(&rehydrated(ready).await, "hydrated", forgotten);
+    let tokens = crate::stores::sources::forgotten_tokens(forgotten);
+    let rows: i64 = crate::txn::with_client(ready.storage.client(), |c| {
+        let tokens = &tokens;
+        async move {
+            c.query_one(
+                "SELECT COUNT(*) FROM facts WHERE provenance ?| $1::text[]",
+                &[tokens],
+            )
+            .await
+        }
+    })
+    .await
+    .unwrap()
+    .get(0);
+    assert_eq!(rows, 0, "PostgreSQL rows name {tokens:?}");
+}
+
+/// The `(value, status)` of every record of a slot in either half, any
+/// status, sorted: what a forget kept as history.
+async fn every_record(
+    ready: &Ready,
+    attribute: &str,
+) -> (Vec<(String, String)>, Vec<(String, String)>) {
+    let key = crate::stores::cortex::slot_key("user", attribute);
+    let mut resident: Vec<(String, String)> = ready
+        .cortex
+        .snapshot()
+        .records
+        .iter()
+        .filter(|r| r.key == key)
+        .map(|r| (r.value.clone(), r.status.clone()))
+        .collect();
+    resident.sort();
+    let rows = crate::txn::with_client(ready.storage.client(), |c| {
+        let key = &key;
+        async move {
+            c.query(
+                "SELECT value, status FROM facts WHERE entity_norm = $1 AND attribute_norm = $2",
+                &[&key.0, &key.1],
+            )
+            .await
+        }
+    })
+    .await
+    .unwrap();
+    let mut stored: Vec<(String, String)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+    stored.sort();
+    (resident, stored)
+}
+
+fn pair(value: &str, status: &str) -> (String, String) {
+    (value.into(), status.into())
 }
 
 /// Reshapes the bank as a build before #2377 left it: every record loses
@@ -272,6 +355,12 @@ async fn a_member_two_notes_supplied_outlives_forgetting_one() {
     // The L2 ruling: a forget that touched no record of unknown source
     // answers as before.
     names_nothing_kept(&out);
+    // Nothing is deleted: the retired member stays, as a row and as a
+    // resident record.
+    let (resident_all, stored_all) = every_record(&ready, "board games").await;
+    let both = [pair("Root", "current"), pair("Wingspan", "retired")];
+    assert_eq!(resident_all, both);
+    assert_eq!(stored_all, both);
 
     let out = forget(&svc, &ready, b_note).await;
     assert_eq!(resident(&ready, "user", "board games"), [], "{out}");
@@ -336,9 +425,26 @@ async fn both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration(
         );
     }
     assert_eq!(out["facts_retired_count"], 2, "{out}");
+    // The retired contender left the contender index and stays as a
+    // retired record in both halves.
+    let slot = crate::stores::cortex::slot_key("user", "favourite game");
+    assert!(
+        ready
+            .cortex
+            .snapshot()
+            .contested
+            .get(&slot)
+            .is_none_or(Vec::is_empty),
+        "the contender index still holds the retired contender"
+    );
+    let (resident_all, stored_all) = every_record(&ready, "favourite game").await;
+    let both = [pair("Azul", "current"), pair("Wingspan", "retired")];
+    assert_eq!(resident_all, both, "{out}");
+    assert_eq!(stored_all, both, "{out}");
 
     crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     let fresh = rehydrated(&ready).await;
+    assert!(fresh.contested.get(&slot).is_none_or(Vec::is_empty));
     for (attribute, want) in [
         ("board games", &games[..]),
         ("favourite game", &favourite[..]),
@@ -807,6 +913,491 @@ async fn a_rollback_restores_the_sources_a_value_had() {
             stored(&ready, "user", attribute).await,
             [want],
             "{attribute}: {rolled}"
+        );
+    }
+}
+
+/// Rolls back the newest committed dream run.
+async fn roll_back(svc: &Arc<Service>, ready: &Arc<Ready>) -> Value {
+    crate::dream::rollback::rollback(svc, ready, &caller(), "fixture", None)
+        .await
+        .unwrap()
+}
+
+/// The conductor's sequence, replaced-scalar route: note A supplies a
+/// value, a run from note B replaces it, A is forgotten (the value it
+/// supplied is history by then) and the run is rolled back. The value
+/// comes back naming no deleted note: with no source left it is unknown,
+/// so the next forget that touches its slot names it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_after_a_forget_brings_back_a_replaced_value_naming_no_deleted_note() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Root was the game of the month.";
+    let b_note = "Splendor is the game of the month now.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    dream(
+        &svc,
+        &ready,
+        a_note,
+        a,
+        &[scalar("game of the month", "Root", 0.5)],
+    )
+    .await;
+    dream(
+        &svc,
+        &ready,
+        b_note,
+        b,
+        &[scalar("game of the month", "Splendor", 0.9)],
+    )
+    .await;
+    assert_eq!(
+        resident(&ready, "user", "game of the month"),
+        [live("Splendor", "current", known(&[b], false))]
+    );
+
+    let out = forget(&svc, &ready, a_note).await;
+    names_nothing_kept(&out);
+    let rolled = roll_back(&svc, &ready).await;
+    let want = [live("Root", "current", Attribution::Unknown)];
+    assert_eq!(
+        resident(&ready, "user", "game of the month"),
+        want,
+        "{rolled}"
+    );
+    assert_eq!(
+        stored(&ready, "user", "game of the month").await,
+        want,
+        "{rolled}"
+    );
+    names_no_forgotten_entry(&ready, &[a].into()).await;
+
+    let out = forget(&svc, &ready, b_note).await;
+    assert_eq!(named_kept(&out), ["user/game of the month/Root"], "{out}");
+}
+
+/// The same through the member-remove replay: a member note A supplied,
+/// removed by a run from note B, comes back after A is forgotten and the
+/// run is rolled back, naming no deleted note.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_after_a_forget_brings_back_a_removed_member_naming_no_deleted_note() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Bought Root at the weekend.";
+    let b_note = "Sold Root on Sunday.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    dream(&svc, &ready, a_note, a, &[add("board games", "Root")]).await;
+    dream(
+        &svc,
+        &ready,
+        b_note,
+        b,
+        &[(claim("user", "board games", "Root", Some("remove")), 0.9)],
+    )
+    .await;
+    assert_eq!(resident(&ready, "user", "board games"), []);
+
+    forget(&svc, &ready, a_note).await;
+    let rolled = roll_back(&svc, &ready).await;
+    let want = [live("Root", "current", Attribution::Unknown)];
+    assert_eq!(resident(&ready, "user", "board games"), want, "{rolled}");
+    assert_eq!(
+        stored(&ready, "user", "board games").await,
+        want,
+        "{rolled}"
+    );
+    names_no_forgotten_entry(&ready, &[a].into()).await;
+}
+
+/// The same through a settled contender's re-park: a contender note A
+/// supplied, settled when a run from note B made its value current, is
+/// parked again by the rollback, naming no deleted note.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_after_a_forget_re_parks_a_settled_contender_naming_no_deleted_note() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Catan might be my favourite game.";
+    let b_note = "Catan is definitely my favourite game.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    fact_set(&svc, &ready, "favourite game", "Azul", "agent", 0.9).await;
+    let user_claim = |confidence: f64| {
+        let mut c = claim("user", "favourite game", "Catan", None);
+        c.origin = "user".into();
+        (c, confidence)
+    };
+    dream(&svc, &ready, a_note, a, &[user_claim(0.7)]).await;
+    assert_eq!(
+        resident(&ready, "user", "favourite game"),
+        [
+            live("Azul", "current", hand()),
+            live("Catan", "contested", known(&[a], false)),
+        ]
+    );
+    dream(&svc, &ready, b_note, b, &[user_claim(0.99)]).await;
+    assert_eq!(
+        resident(&ready, "user", "favourite game"),
+        [live("Catan", "current", known(&[a, b], false))]
+    );
+
+    forget(&svc, &ready, a_note).await;
+    let rolled = roll_back(&svc, &ready).await;
+    let want = [
+        live("Azul", "current", hand()),
+        live("Catan", "contested", Attribution::Unknown),
+    ];
+    assert_eq!(resident(&ready, "user", "favourite game"), want, "{rolled}");
+    assert_eq!(
+        stored(&ready, "user", "favourite game").await,
+        want,
+        "{rolled}"
+    );
+    names_no_forgotten_entry(&ready, &[a].into()).await;
+}
+
+/// One call of an MCP tool, as the daemon serves it.
+async fn mcp(svc: &Arc<Service>, tool: &str, args: Value) -> Value {
+    let app = test_app(svc);
+    let ident = crate::mcp::dispatch::CallIdentity {
+        principal: "default".into(),
+        writer: "fixture".into(),
+        header_session: None,
+        transport_session: None,
+        headers: Default::default(),
+    };
+    crate::mcp::dispatch::registry()[tool](
+        &app,
+        crate::mcp::dispatch::ToolCall {
+            args: args.as_object().unwrap(),
+            ident: &ident,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{tool}: {e:?}"))
+}
+
+/// The daemon's app over the fixture service, with a board of its own
+/// (the fixture keeps none alive, and the service holds it weakly).
+fn test_app(svc: &Arc<Service>) -> Arc<crate::http::App> {
+    let principals = Arc::new(crate::auth::PrincipalStore::new());
+    let board = Arc::new(crate::board::Board::new(
+        svc.config.coordination.clone(),
+        fixture_dsn(),
+        svc.clone(),
+        principals.clone(),
+    ));
+    svc.install(&board);
+    Arc::new(crate::http::App::new(
+        svc.clone(),
+        crate::auth::EnvTokens::from_lookup(&|_| None),
+        principals,
+        None,
+        board,
+    ))
+}
+
+/// One Console write, through the daemon's HTTP handler.
+async fn post(svc: &Arc<Service>, path: &str, body: Value) -> Value {
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("host", "127.0.0.1:8765")
+        .header("origin", "http://127.0.0.1:8765")
+        .header("content-type", "application/json")
+        .body(axum::body::Body::from(body.to_string()))
+        .unwrap();
+    let response = crate::http::handle(axum::extract::State(test_app(svc)), request).await;
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(status, 200, "{path}: {}", String::from_utf8_lossy(&bytes));
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+/// The review's item 2, the Console's fact route: a hand confirm of a
+/// value only a note supplied marks it `hand`, so forgetting the note
+/// keeps it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_console_confirm_keeps_a_dreamed_value_through_a_forget() {
+    let (svc, ready) = fixture_service().await;
+    let note = "My favourite game these days is Wingspan.";
+    let a = store_note(&svc, &ready, &caller(), note).await;
+    dream(
+        &svc,
+        &ready,
+        note,
+        a,
+        &[scalar("favourite game", "Wingspan", 0.9)],
+    )
+    .await;
+    let out = post(
+        &svc,
+        "/api/facts/set",
+        json!({"entity": "user", "attribute": "favourite game", "value": "Wingspan"}),
+    )
+    .await;
+    assert_eq!(out["action"], "confirmed", "{out}");
+
+    let out = forget(&svc, &ready, note).await;
+    let want = [live("Wingspan", "current", hand())];
+    assert_eq!(resident(&ready, "user", "favourite game"), want, "{out}");
+    assert_eq!(
+        stored(&ready, "user", "favourite game").await,
+        want,
+        "{out}"
+    );
+}
+
+/// Item 2, the Console's resolve route: accepting a contender only a note
+/// supplied marks it `hand`, so forgetting the note keeps it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_console_accept_keeps_a_dreamed_contender_through_a_forget() {
+    let (svc, ready) = fixture_service().await;
+    let note = "My favourite game these days is Wingspan.";
+    let a = store_note(&svc, &ready, &caller(), note).await;
+    fact_set(&svc, &ready, "favourite game", "Azul", "user", 0.95).await;
+    dream(
+        &svc,
+        &ready,
+        note,
+        a,
+        &[scalar("favourite game", "Wingspan", 0.9)],
+    )
+    .await;
+    assert_eq!(
+        resident(&ready, "user", "favourite game"),
+        [
+            live("Azul", "current", hand()),
+            live("Wingspan", "contested", known(&[a], false)),
+        ]
+    );
+    let out = post(
+        &svc,
+        "/api/facts/resolve",
+        json!({"entity": "user", "attribute": "favourite game", "accept": true}),
+    )
+    .await;
+    assert_eq!(out["resolved"], true, "{out}");
+
+    let out = forget(&svc, &ready, note).await;
+    let want = [live("Wingspan", "current", hand())];
+    assert_eq!(resident(&ready, "user", "favourite game"), want, "{out}");
+    assert_eq!(
+        stored(&ready, "user", "favourite game").await,
+        want,
+        "{out}"
+    );
+}
+
+/// Item 2, `memory_set_add` as the MCP binding passes it: a hand confirm
+/// of a member only a note supplied, and (through
+/// `confirm_scalar_by_member`, which a number-led single value takes, since
+/// an add never converts it to a list) of a single value only a note
+/// supplied, each keep it through forgetting the note. No REST route adds
+/// a member.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_hand_set_add_keeps_a_dreamed_member_or_value_through_a_forget() {
+    let (svc, ready) = fixture_service().await;
+    let note = "Bought Wingspan; we own 12 games now.";
+    let a = store_note(&svc, &ready, &caller(), note).await;
+    dream(
+        &svc,
+        &ready,
+        note,
+        a,
+        &[
+            add("board games", "Wingspan"),
+            scalar("games owned", "12 games", 0.9),
+        ],
+    )
+    .await;
+    for (attribute, value) in [("board games", "Wingspan"), ("games owned", "12 games")] {
+        let out = mcp(
+            &svc,
+            "memory_set_add",
+            json!({"entity": "user", "attribute": attribute, "member": value}),
+        )
+        .await;
+        assert_eq!(
+            attribution(
+                &ready
+                    .cortex
+                    .snapshot()
+                    .records
+                    .iter()
+                    .find(|r| r.value == value && r.status == "current")
+                    .expect("still current")
+                    .provenance
+            ),
+            known(&[a], true),
+            "{attribute}: {out}"
+        );
+    }
+    // The number-led value stayed a single value: the add confirmed it in
+    // place rather than turning the slot into a list.
+    assert!(
+        ready
+            .cortex
+            .snapshot()
+            .records
+            .iter()
+            .any(|r| r.value == "12 games" && r.status == "current" && r.kind != "member"),
+        "the single value became a list member"
+    );
+
+    let out = forget(&svc, &ready, note).await;
+    for (attribute, value) in [("board games", "Wingspan"), ("games owned", "12 games")] {
+        let want = [live(value, "current", hand())];
+        assert_eq!(resident(&ready, "user", attribute), want, "{out}");
+        assert_eq!(stored(&ready, "user", attribute).await, want, "{out}");
+    }
+}
+
+/// Item 2, a hand write that lands on an existing contender (it parks
+/// behind the current value and confirms the contender): the contender
+/// gains `hand`, so forgetting the note that alone supplied it keeps it
+/// parked.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_hand_confirm_of_a_contender_keeps_it_through_a_forget() {
+    let (svc, ready) = fixture_service().await;
+    let note = "My favourite game these days is Wingspan.";
+    let a = store_note(&svc, &ready, &caller(), note).await;
+    fact_set(&svc, &ready, "favourite game", "Azul", "user", 0.95).await;
+    dream(
+        &svc,
+        &ready,
+        note,
+        a,
+        &[scalar("favourite game", "Wingspan", 0.9)],
+    )
+    .await;
+    let out = mcp(
+        &svc,
+        "memory_fact_set",
+        json!({"entity": "user", "attribute": "favourite game", "value": "Wingspan",
+               "origin": "agent", "confidence": 0.5}),
+    )
+    .await;
+    let want = [
+        live("Azul", "current", hand()),
+        live("Wingspan", "contested", known(&[a], true)),
+    ];
+    assert_eq!(resident(&ready, "user", "favourite game"), want, "{out}");
+
+    let out = forget(&svc, &ready, note).await;
+    let want = [
+        live("Azul", "current", hand()),
+        live("Wingspan", "contested", hand()),
+    ];
+    assert_eq!(resident(&ready, "user", "favourite game"), want, "{out}");
+    assert_eq!(
+        stored(&ready, "user", "favourite game").await,
+        want,
+        "{out}"
+    );
+}
+
+/// Item 2, store-time promotion: a stored note whose derived slot repeats
+/// a value only another note supplied confirms it as a deliberate write,
+/// so forgetting that other note keeps it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_promoted_confirm_keeps_a_dreamed_value_through_a_forget() {
+    let (svc, ready) = super::fixture_service_with(|c| c.memory.cortex_auto_promote = true).await;
+    let promoted = "I have a cat named Jacque";
+    let slot = crate::slots::extract_slots(promoted, None)
+        .into_iter()
+        .next()
+        .expect("the text derives a slot");
+    let value = if slot.polarity == "-" {
+        format!("NOT {}", slot.value)
+    } else {
+        slot.value.clone()
+    };
+    let note = "Our cat is called Jacque.";
+    let a = store_note(&svc, &ready, &caller(), note).await;
+    dream(
+        &svc,
+        &ready,
+        note,
+        a,
+        &[(claim(&slot.entity, &slot.attribute, &value, None), 0.9)],
+    )
+    .await;
+    store_note(&svc, &ready, &caller(), promoted).await;
+    let sources = |ready: &Ready| {
+        let key = crate::stores::cortex::slot_key(&slot.entity, &slot.attribute);
+        ready
+            .cortex
+            .snapshot()
+            .records
+            .iter()
+            .filter(|r| r.key == key && r.status == "current")
+            .map(|r| attribution(&r.provenance))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sources(&ready), [known(&[a], true)]);
+
+    let out = forget(&svc, &ready, note).await;
+    assert_eq!(sources(&ready), [hand()], "{out}");
+}
+
+/// The conductor's question: a fact whose only note was later compacted
+/// (superseded by a correction) and then a digest of its session, and the
+/// compacted text and the digest forgotten. Neither names the fact's note
+/// (no claim is ever drawn from a digest, and compaction re-points no
+/// trace), so the fact is neither retired nor named, as before #2377.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn forgetting_what_a_note_was_compacted_into_leaves_its_facts_alone() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let note = "Bought Wingspan at the weekend.";
+    let a = store_note(&svc, &ready, &caller, note).await;
+    dream(&svc, &ready, note, a, &[add("board games", "Wingspan")]).await;
+    let compacted = "Weekend purchases: one new board game.";
+    let mut args = Map::new();
+    args.insert("new_text".into(), json!(compacted));
+    args.insert("entry_id".into(), json!(a));
+    let out = crate::correction_tools::supersede(&ready, &svc.config.memory, &caller, &args)
+        .await
+        .unwrap();
+    let digest = "Session digest: a weekend of board games.";
+    let mut args = Map::new();
+    args.insert("text".into(), json!(digest));
+    args.insert("source".into(), json!("digest"));
+    crate::store::memory_store(&svc, &ready, &svc.config.memory, &caller, "fixture", &args)
+        .await
+        .unwrap();
+    let want = [live("Wingspan", "current", known(&[a], false))];
+    assert_eq!(resident(&ready, "user", "board games"), want, "{out}");
+
+    // The digest first: forgetting the compacted text alone would retire
+    // its session's digest with it.
+    for text in [digest, compacted] {
+        let out = forget(&svc, &ready, text).await;
+        assert!(out.get("facts_retired").is_none(), "{text}: {out}");
+        names_nothing_kept(&out);
+        assert_eq!(
+            resident(&ready, "user", "board games"),
+            want,
+            "{text}: {out}"
+        );
+        assert_eq!(
+            stored(&ready, "user", "board games").await,
+            want,
+            "{text}: {out}"
         );
     }
 }

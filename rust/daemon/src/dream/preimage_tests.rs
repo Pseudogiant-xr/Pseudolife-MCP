@@ -28,6 +28,11 @@ fn fixture_dsn() -> String {
 }
 
 async fn fixture_service() -> (Arc<Service>, Arc<Ready>) {
+    fixture_service_with(|_| {}).await
+}
+
+/// [`fixture_service`] with `tweak` applied to its configuration last.
+async fn fixture_service_with(tweak: impl FnOnce(&mut Config)) -> (Arc<Service>, Arc<Ready>) {
     let dsn = fixture_dsn();
     let model =
         PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
@@ -37,6 +42,7 @@ async fn fixture_service() -> (Arc<Service>, Arc<Ready>) {
     // interleave test holds, and quarantine routing reads the slot early.
     config.memory.cortex.dream_slot_match_threshold = 0.0;
     config.dream.quarantine_low_trust = false;
+    tweak(&mut config);
     let service = Arc::new(Service::new(
         config,
         DaemonEnv::from_env(&|_| None).unwrap(),
