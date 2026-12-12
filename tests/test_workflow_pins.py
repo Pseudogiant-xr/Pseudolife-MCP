@@ -699,6 +699,146 @@ def test_a_write_that_fails_part_way_writes_nothing(tmp_path):
     assert {name: (root / f"rust/ci/requirements-{name}.txt").read_bytes() for name in ("a", "b")} == before
 
 
+# --- constructs that run text, variables, and redirecting settings -----------
+#
+# A construct that runs text no workflow here needs is refused outright; a
+# variable resolves only when every use of its name is the one assignment or
+# a plain read; a setting that redirects a fetch or changes the certificates
+# it trusts is refused wherever it is set.
+
+EVIL_PYTHON = "C:/evil/python.exe"  # ends in python.exe, so only the resolver can refuse it
+PY = "$py = Join-Path $env:RUNNER_TEMP 'venv/bin/python'\n"
+
+
+@pytest.mark.parametrize(("command", "shell", "why"), [
+    # text run as PowerShell, read from a pipe or an argument
+    ("'pip install requests' | iex", "pwsh", "`iex` runs text as PowerShell"),
+    ("iex -Command 'pip install requests'", "pwsh", "`iex` runs text as PowerShell"),
+    ("Invoke-Expression 'Write-Host ok'", "pwsh", "`invoke-expression` runs text as PowerShell"),
+    # input appended to a command
+    ("echo rust/ci/requirements-x.txt | xargs pip install -r", None, "`xargs` adds the words it reads"),
+    ("echo https://example.com/x.git | xargs git fetch", None, "`xargs` adds the words it reads"),
+    ("printf '%s\\n' a b | xargs -I{} echo {}", None, "`xargs` adds the words it reads"),
+    ("pseudolife-mcp lease check full-suite -- pip install requests", None, "runs the command after `--`"),
+    # a variable written in a form other than the one plain assignment
+    (PY + f"${{py}} = '{EVIL_PYTHON}'\n& $py --version", "pwsh", "${py}"),
+    (PY + f"${{script:py}} = '{EVIL_PYTHON}'\n& $py --version", "pwsh", "${script:py}"),
+    (PY + f"$script:py = '{EVIL_PYTHON}'\n& $py --version", "pwsh", "$script:py"),
+    (PY + f"Write-Output '{EVIL_PYTHON}' -OutVariable +py\n& $py --version", "pwsh", "`+py`"),
+    (PY + f"Write-Output '{EVIL_PYTHON}' -ov py\n& $py --version", "pwsh", "`py`"),
+    (PY + f"Write-Output '{EVIL_PYTHON}' -OutVariable:py\n& $py --version", "pwsh", "`-OutVariable:py`"),
+    (PY + "[void][int]::TryParse('1', [ref]$py)\n& $py --version", "pwsh", "writes or scopes $py"),
+    (PY + f"Set-Variable -Name py -Value '{EVIL_PYTHON}'\n& $py --version", "pwsh", "`py`"),
+    (PY + f"if ($IsWindows) {{ $py = '{EVIL_PYTHON}' }}\n& $py --version", "pwsh", "assigned 2 times"),
+    (PY + "$py += '3'\n& $py --version", "pwsh", "assigned"),
+    ("$py = Join-Path $env:RUNNER_TEMP 'venv/bin/python'; & $py --version", "pwsh", "not on a line of its own"),
+])
+def test_a_construct_that_runs_text_or_rewrites_a_variable_is_refused(tmp_path, command, shell, why):
+    found = reasons(make_root(tmp_path, shell_step(command, shell), GAP_FILES))
+    assert any(why in reason for reason in found), (command, found)
+
+
+IMAGES = ("release.yml", "images", "Check the pg image keeps the banks' collation libraries")
+CANDIDATE = 'candidate="ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"\n'
+
+
+@pytest.mark.parametrize("command", [
+    CANDIDATE + "export candidate=example.com/x\ndocker pull \"$candidate\"",
+    CANDIDATE + "declare candidate=example.com/x\ndocker pull \"$candidate\"",
+    CANDIDATE + "read -r candidate <<< example.com/x\ndocker pull \"$candidate\"",
+    CANDIDATE + "readonly candidate=example.com/x\ndocker pull \"$candidate\"",
+    CANDIDATE + "local candidate=example.com/x\ndocker pull \"$candidate\"",
+    CANDIDATE + "printf -v candidate '%s' example.com/x\ndocker pull \"$candidate\"",
+    CANDIDATE + "mapfile -t candidate < images.txt\ndocker pull \"$candidate\"",
+    CANDIDATE + ": \"${candidate:=example.com/x}\"\ndocker pull \"$candidate\"",
+    CANDIDATE + "unset candidate\ndocker pull \"$candidate\"",
+    CANDIDATE + "for candidate in example.com/x; do :; done\ndocker pull \"$candidate\"",
+    CANDIDATE + "candidate=example.com/x true\ndocker pull \"$candidate\"",
+])
+def test_a_fetch_source_written_in_any_other_form_is_unresolved(tmp_path, command):
+    found = reasons(fetch_root(tmp_path, *IMAGES, command), IMAGES[0])
+    assert any("candidate" in reason and "docker pull" in reason for reason in found), (command, found)
+
+
+def test_the_live_fetch_sources_and_variable_commands_still_resolve(tmp_path):
+    live = (CANDIDATE + 'previous="ghcr.io/${OWNER_LC}/pseudolife-pg:18"\ndocker pull "$candidate"\n'
+            'docker pull "$previous"\npython3 rust/ci/pg_image_identity.py check "$candidate" "$previous"')
+    assert findings(fetch_root(tmp_path / "images", *IMAGES, live), IMAGES[0]) == []
+    runtime = ("$runtime = Join-Path $env:RUNNER_TEMP 'pr-precheck-runtime'\n"
+               "python -m venv --system-site-packages $runtime\n"
+               "$python = Join-Path $runtime $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })\n"
+               "& $python -m pip install --no-compile -r rust/ci/requirements-tests.txt\n"
+               "\"python=$python\" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append\n")
+    assert findings(make_root(tmp_path / "runtime", shell_step(runtime, "pwsh"), GAP_FILES)) == []
+    binary = ("$binary = Join-Path $env:GITHUB_WORKSPACE ('rust/target/debug/pseudolife-stdio' + "
+              "$(if ($IsWindows) { '.exe' } else { '' }))\n& $binary version\n"
+              "\"PSEUDOLIFE_NATIVE_TEST_BINARY=$binary\" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append\n")
+    assert findings(make_root(tmp_path / "binary", shell_step(binary, "pwsh"), GAP_FILES)) == []
+    lease = "$lease = 'full-suite'\n$report = pseudolife-mcp lease check --json $lease\n"
+    assert findings(make_root(tmp_path / "lease", shell_step(lease, "pwsh"), GAP_FILES)) == []
+
+
+def test_a_keyed_variable_command_the_script_reassigns_is_refused(tmp_path):
+    jobs = ("jobs:\n  rust:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Replay touched PR goldens\n"
+            "        shell: pwsh\n        env:\n          PRECHECK_PYTHON: ${{ steps.precheck_runtime.outputs.python }}\n"
+            f"        run: |\n          {{write}}\n"
+            "          & $env:PRECHECK_PYTHON rust/ci/pr_precheck_run.py --only goldens\n")
+    for write in (f"$env:PRECHECK_PYTHON = '{EVIL_PYTHON}'", f"Set-Item env:PRECHECK_PYTHON '{EVIL_PYTHON}'",
+                  f"${{env:PRECHECK_PYTHON}} = '{EVIL_PYTHON}'"):
+        root = make_root(tmp_path / str(len(write)), "", jobs=jobs.replace("{write}", write), name="rust.yml")
+        found = reasons(root, "rust.yml")
+        assert any("PRECHECK_PYTHON" in reason for reason in found), (write, found)
+
+
+REDIRECTING = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "ALL_PROXY", "all_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
+               "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0",
+               "GIT_CONFIG_VALUE_0", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_PARAMETERS",
+               "GIT_SSL_CAINFO", "GIT_SSL_NO_VERIFY", "GIT_PROXY_COMMAND", "GIT_SSH_COMMAND",
+               "NODE_TLS_REJECT_UNAUTHORIZED", "npm_config_registry", "CARGO_HTTP_CAINFO",
+               "CARGO_REGISTRIES_X_INDEX"]
+
+
+@pytest.mark.parametrize("name", REDIRECTING)
+@pytest.mark.parametrize("form", [
+    ("export {name}=x", None),
+    ("{name}=x git status", None),
+    ("env {name}=x git status", None),
+    ('echo "{name}=x" >> "$GITHUB_ENV"', None),
+    ("$env:{name} = 'x'", "pwsh"),
+    ("\"{name}=x\" | Out-File -FilePath $env:GITHUB_ENV -Append", "pwsh"),
+])
+def test_a_setting_that_redirects_a_fetch_is_refused_wherever_a_script_sets_it(tmp_path, name, form):
+    command, shell = form
+    found = reasons(make_root(tmp_path, shell_step(command.format(name=name), shell), GAP_FILES))
+    assert any("redirect" in reason for reason in found), (name, command, found)
+
+
+@pytest.mark.parametrize("level", ["workflow", "job", "step", "container"])
+def test_a_setting_that_redirects_a_fetch_is_refused_in_any_env_block(tmp_path, level):
+    env = "env:\n  HTTPS_PROXY: http://proxy.example:3128\n"
+    step = "- run: echo hi\n" + (textwrap.indent(env, "  ") if level == "step" else "")
+    jobs = ("jobs:\n  build:\n    runs-on: ubuntu-latest\n"
+            + (textwrap.indent(env, "    ") if level == "job" else "")
+            + ("    container:\n      image: python:3.12\n" + textwrap.indent(env, "      ") if level == "container"
+               else "")
+            + "    steps:\n" + textwrap.indent(step, "      "))
+    if level == "workflow":
+        jobs = env + jobs
+    found = reasons(make_root(tmp_path, "", jobs=jobs))
+    assert any("redirect" in reason for reason in found), (level, found)
+
+
+@pytest.mark.parametrize(("command", "shell"), [
+    ("GIT_TERMINAL_PROMPT=0 git status", None),
+    ("export NO_PROXY=localhost", None),
+    ("grep -n HTTPS_PROXY docs/dev/ci-budget.md", None),
+    ('echo "${HOME}"', None),
+    ("python -m venv --system-site-packages venv", None),
+])
+def test_the_near_misses_of_redirecting_settings_pass(tmp_path, command, shell):
+    assert findings(make_root(tmp_path, shell_step(command, shell), GAP_FILES)) == [], command
+
+
 # --- the pin script (no network) ---------------------------------------------
 
 class FakeUpstream(pins.Upstream):

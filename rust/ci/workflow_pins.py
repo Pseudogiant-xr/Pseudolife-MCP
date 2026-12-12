@@ -27,9 +27,29 @@ and refuses what it does not recognise as pinned: a shell or interpreter
 whose script it cannot read (from a pipe, stdin, a variable or a file
 outside the checkout), an option before a subcommand it does not know, a
 ${{ }} expression used as a command or inside a script it would run, a
-PowerShell type or member not on its lists, a YAML merge key, a custom
-``shell:``, and a script it cannot split. ``tests/test_workflow_pins.py``
-runs it in the ``guards`` job, offline.
+PowerShell type or member not on its lists, a variable whose name the
+script uses other than in one plain assignment and plain reads, a setting
+that redirects a fetch (``REDIRECTING_SETTINGS``), a YAML merge key, a
+custom ``shell:``, and a script it cannot split. A construct that runs text
+and that no workflow here uses (``TEXT_RUNNERS``: ``iex``, ``xargs``; the
+command after a lease check's ``--``) is refused outright; one with a live
+use is keyed to its step, as ``FETCHES`` and ``VARIABLE_COMMANDS`` are.
+``tests/test_workflow_pins.py`` runs it in the ``guards`` job, offline.
+
+The ``guards`` job runs the guard from the pull request's own tree, so a
+change meant to evade it can edit it in the same diff; review stops that.
+The guard stops an ordinary edit drifting to unpinned code: every plain
+idiom (a command behind a wrapper or a pass-through, text handed to an
+interpreter, any ordinary assignment syntax) is read or refused. Forms that
+exist only to defeat a parser are named gaps, not refused:
+
+- a name built from pieces (``printf 'PIP_%s=...' INDEX_URL >>
+  "$GITHUB_ENV"``);
+- attribute reach inside inline Python (``shutil.os.system``,
+  ``sys.modules['os']``, ``__builtins__.exec``), while a plain ``import
+  os`` or ``import subprocess``, ``exec()`` and ``urllib`` stay refused;
+- an abbreviated or quoted spelling of an option that runs a program
+  (``tar --use-compress-prog=...``, ``sort --compress-prog=...``).
 
 Its boundary is the workflow text. Accepted gaps, each outside what it
 reads:
@@ -307,6 +327,15 @@ PIP_READ_ONLY = {"list", "show", "freeze", "check", "help", "inspect", "debug"}
 PIP_ENVIRONMENT_ALLOWED = {"DISABLE_PIP_VERSION_CHECK", "NO_INPUT", "NO_COLOR", "PROGRESS_BAR", "ROOT_USER_ACTION",
                            "NO_CACHE_DIR"}
 PIP_ENVIRONMENT = re.compile(r"(?<![A-Za-z0-9])PIP_(?P<name>[A-Z0-9_]+)")
+# Settings that redirect where git, curl, pip, npm or cargo fetch from, or
+# change which certificates they trust (a proxy with its own CA can alter
+# the unhashed gap installs). No workflow here sets one, so each is refused,
+# in any case, wherever it is set; a step that came to need one would be
+# keyed to its step, as FETCHES is.
+REDIRECTING_SETTINGS = re.compile(
+    r"(?:HTTPS?|ALL|FTP)_PROXY|SSL_CERT_(?:FILE|DIR)|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS"
+    r"|NODE_TLS_REJECT_UNAUTHORIZED|GIT_CONFIG(?:_\w+)?|GIT_SSL_\w+|GIT_PROXY_\w+|GIT_SSH(?:_COMMAND)?"
+    r"|NPM_CONFIG_\w+|CARGO_HTTP_\w+|CARGO_REGISTR(?:Y|IES)_\w+", re.I)
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
 EXPRESSION_MARK = "\x01"
 
@@ -1119,9 +1148,17 @@ WRAPPER_OPTIONS = {
                                                           "--"}),
     "exec": ({"-a"}, {"-c", "-l", "--"}),
     "command": (set(), {"-p", "--"}),
-    "xargs": ({"-I", "-n", "-P", "-d", "-L", "-s", "-a", "-E", "--max-args", "--max-procs", "--delimiter",
-               "--arg-file", "--replace", "--max-lines", "--max-chars", "--eof"},
-              {"-0", "--null", "-r", "--no-run-if-empty", "-t", "--verbose", "-x", "--exit", "--"}),
+}
+# Commands that run text, or add words to a command, at run time. No
+# workflow here uses one, so each is refused outright; a step that came to
+# need one would be keyed to its file, job and step, as FETCHES and
+# VARIABLE_COMMANDS are.
+TEXT_RUNNERS = {
+    "iex": ("`iex` runs text as PowerShell, which this guard does not read", "run the commands directly"),
+    "invoke-expression": ("`invoke-expression` runs text as PowerShell, which this guard does not read",
+                          "run the commands directly"),
+    "xargs": ("`xargs` adds the words it reads to the command it runs, so this guard cannot tell what runs",
+              "loop over the values in the shell (`for x in ...; do ...; done`)"),
 }
 DIRECTORY_CHANGES = {"cd", "pushd", "popd", "set-location", "sl", "push-location", "pop-location", "chdir"}
 # Python modules `python -m` may run: pip (checked as pip), the standard
@@ -1563,7 +1600,7 @@ def _recognised() -> set[str]:
     """Every command name the guard has a rule for."""
     return (PLAIN_COMMANDS | PRINTERS | BLOCK_RUNNERS | DIRECTORY_CHANGES | set(WRAPPER_OPTIONS)
             | set(GLOBAL_OPTIONS) | DOWNLOADERS | POSIX_SHELLS | POWERSHELLS
-            | {"pip", "pip3", "python", "python3", "py", "source", ".", "eval", "trap", "iex", "invoke-expression"})
+            | set(TEXT_RUNNERS) | {"pip", "pip3", "python", "python3", "py", "source", ".", "eval", "trap"})
 
 
 PIP_SETTING = re.compile(r"(?i)(?:^|[\s;'\"(]|env:)PIP_(?P<name>[A-Z0-9_]+)\s*=|(?i:env:)PIP_(?P<variable>[A-Z0-9_]+)")
@@ -1582,7 +1619,28 @@ def _pip_settings(texts: list[str]) -> str | None:
     return None
 
 
+SETTING = re.compile(r"(?i)(?:^|[\s;'\"(]|env:)(?P<name>[A-Z_][A-Z0-9_]*)\s*=|(?i:env:)(?P<variable>[A-Z_]\w*)")
+
+
+def _redirecting(texts: list[str]) -> tuple[str, str] | None:
+    """(the text, the setting) where a text sets, or names as $env:, a
+    setting REDIRECTING_SETTINGS lists."""
+    for text in texts:
+        for match in SETTING.finditer(text):
+            name = match["name"] or match["variable"]
+            if REDIRECTING_SETTINGS.fullmatch(name):
+                return text, name
+    return None
+
+
 def _read_one(command: Command, line: int, directory: str, root: Path, read: _Read, dialect: str):
+    redirect = _redirecting([word.text for word in command.words])
+    if redirect is not None:
+        read.findings.append((line, f"`{redirect[0][:60]}` sets or reads {redirect[1]}, a setting that can redirect where "
+                                    "a fetch or an install reads from, or which certificates it trusts",
+                              "leave it unset; no workflow here needs it, and a step that did would need a rule "
+                              "in rust/ci/workflow_pins.py keyed to that step"))
+        return
     setting = _pip_settings([*(word.text for word in command.words), *command.redirects])
     if setting is not None:
         read.findings.append((line, f"`{setting[:60]}` sets or names pip configuration, which can point an install "
@@ -1630,6 +1688,9 @@ def _read_one(command: Command, line: int, directory: str, root: Path, read: _Re
     arguments = words[1:]
     if name in read.functions:
         return  # a function the script defines, read where it is defined
+    if name in TEXT_RUNNERS:
+        read.findings.append((line, *TEXT_RUNNERS[name]))
+        return
     if name in PRINTERS or name in PLAIN_COMMANDS:
         runs = [word.text for word in arguments if not word.quoted and RUNS_A_PROGRAM.match(word.text)
                 or (name == "tar" and re.fullmatch(r"-[A-Za-z]*[IF][A-Za-z]*", word.text))]
@@ -1668,6 +1729,12 @@ def _read_one(command: Command, line: int, directory: str, root: Path, read: _Re
         program, rest, refusal = _program(name, arguments)
         if refusal:
             read.findings.append((line, *refusal))
+            return
+        if program == "pseudolife-mcp lease" and any(word.text == "--" for word in rest):
+            read.findings.append((line, "`pseudolife-mcp lease ... --` runs the command after `--`, which this guard "
+                                        "does not read",
+                                  "check the lease alone (`pseudolife-mcp lease check --json <lease>`) and run the "
+                                  "command on a line of its own"))
             return
         why = _fetch(program, rest) if program else None
         if why:
@@ -1862,8 +1929,6 @@ def _nested(name: str, arguments: list[Word], command: Command, read: _Read):
         if not texts or texts[0] in ("-", "-p", "-l", "") or texts[0].startswith("-"):
             return "" if not arguments or not arguments[0].dynamic else literal("bash", arguments[:1])
         return literal("bash", arguments[:1])
-    if name in ("iex", "invoke-expression"):
-        return literal("pwsh", arguments)
     return None
 
 
@@ -1875,23 +1940,79 @@ def _resolve_pwsh(text: str, name: str, before: int, depth: int = 0) -> set[str]
     other variables assigned the same way. A reason when it cannot."""
     if depth > 4:
         return f"${name} is built from too many variables"
-    variable = rf"\$(?:(?:script|global|local|private):)?{re.escape(name)}\b"
-    writes = re.compile(rf"(?im){variable}\s*(?:[-+*/%]?=)(?!=)|\[ref\]\s*{variable}|\(\s*{variable}\s+in\b"
-                        rf"|-(?:Variable|OutVariable|ov|ErrorVariable|ev|PipelineVariable|pv|WarningVariable|wv"
-                        rf"|InformationVariable|iv)\s*:?\s*['\"]?{re.escape(name)}\b"
-                        rf"|(?:Set|New|Remove|Clear)-Variable\b[^\n]*\b{re.escape(name)}\b")
-    found = list(writes.finditer(text))
-    if len(found) != 1:
-        return f"${name} is assigned {len(found)} times in this script, so its value at the call is not known"
-    match = found[0]
+    other, assignments = _other_use(text, name, "pwsh")
+    if other:
+        return other
+    if len(assignments) != 1:
+        return f"${name} is assigned {len(assignments)} times in this script, so its value at the call is not known"
     lines = text.splitlines()
-    number = text.count("\n", 0, match.start())
+    number = text.count("\n", 0, assignments[0])
+    assignment = re.fullmatch(rf"\s*\${re.escape(name)}\s*=\s*(?P<value>.+?)\s*", lines[number], re.I)
+    if not assignment or ";" in assignment["value"]:
+        return f"the assignment of ${name} is not on a line of its own"
     if number >= before:
         return f"${name} is assigned after it is called"
-    assignment = re.fullmatch(rf"\s*\${re.escape(name)}\s*=\s*(?P<value>.+?)\s*", lines[number])
-    if not assignment:
-        return f"${name} is not assigned on a line of its own"
     return _pwsh_value(assignment["value"], text, number, depth)
+
+
+ASSIGNING = re.compile(r"\s*[-+*/%]?=(?!=)|\+\+|--")  # $x = / += / -= ..., $x++, $x--
+
+
+def _other_use(text: str, name: str, dialect: str, environment: bool = False) -> tuple[str | None, list[int]]:
+    """(why variable ``name`` cannot be resolved, the offsets of its plain
+    assignments). Every use of the name in the script must be a plain
+    assignment (``name=value`` starting a bash command, ``$name = ...`` in
+    PowerShell) or a plain read (``$name``, ``${name}``; for an environment
+    variable, ``$env:name`` read only); any other use (``${name:=...}``,
+    ``$script:name``, ``[ref]$name``, ``export name=...``, ``read name``,
+    ``-OutVariable +name``, ``Set-Variable name``) can change it unseen."""
+    flags = re.I if dialect == "pwsh" else 0
+    escaped = re.escape(name)
+    rule = "which can change it where this guard does not look"
+    assignments: list[int] = []
+    if environment:
+        for match in re.finditer(rf"(?<!\w){escaped}(?!\w)", text, re.I):
+            before = text[:match.start()]
+            if not re.search(r"(?<![\w{])\$env:$", before, re.I) or ASSIGNING.match(text, match.end()):
+                start = before.rfind("\n") + 1
+                return f"`{text[start:match.end()].strip()[-60:]}` uses {name} other than as a plain read, {rule}", []
+        return None, []
+    for match in re.finditer(rf"\$(?P<brace>\{{)?(?:(?P<scope>[A-Za-z_]\w*):)?{escaped}(?!\w)", text, flags):
+        scope = (match["scope"] or "").lower()
+        if scope == "env" and not match["brace"]:
+            continue  # $env:name is another variable
+        end = match.end()
+        form = match[0]
+        if match["brace"]:
+            if not text.startswith("}", end):
+                return f"`{form}{text[end:end + 12]}` uses ${name} in a form this guard does not read, {rule}", []
+            form, end = form + "}", end + 1
+        if scope or re.search(r"\[ref\]\s*$", text[:match.start()], re.I):
+            return f"`{form}` writes or scopes ${name}, {rule}", []
+        if dialect == "pwsh" and ASSIGNING.match(text, end):
+            if match["brace"]:
+                return f"`{form}` assigns ${name} in a form this guard does not read, {rule}", []
+            assignments.append(match.start())
+    try:
+        commands, _ = scan_functions(text, dialect)
+    except ScanError as error:
+        return f"this script cannot be split into commands ({error})", []
+    for command in commands:
+        leading, words = _strip(command.words)
+        if dialect == "bash":
+            for assignment in leading:
+                if assignment.split("=", 1)[0] == name:
+                    if words:
+                        return f"`{assignment[:60]}` sets {name} for one command only, {rule}", []
+                    position = text.find(assignment)
+                    assignments.append(position if position >= 0 else 0)
+        for word in words[1:]:
+            bare = (re.fullmatch(rf"{escaped}(?:\[.*\])?\+?=.*", word.text, re.S) and not word.quoted
+                    if dialect == "bash" else False) \
+                or re.fullmatch(rf"(?:-\w+:)?\+?{escaped}", word.text, flags)
+            if bare:
+                return f"`{word.text[:60]}` names {name} in a command, {rule}", []
+    return None, assignments
 
 
 _PWSH_TOKEN = re.compile(r"\s*(?:(?P<single>'(?:[^']|'')*')|(?P<double>\"[^\"$`]*\")|(?P<root>\$env:(?:GITHUB_WORKSPACE|"
@@ -2077,7 +2198,12 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
             key = (file, script.job, script.step, variable)
             expected = VARIABLE_COMMANDS.get(key)
             name = variable.split(":", 1)[1]
-            if expected is None or script.env.get(name) != expected:
+            other, _ = _other_use(script.text, name, "pwsh", environment=True)
+            if other:
+                findings.append(Finding(file, _physical_line(script, source_lines, line, ""),
+                                        f"`{variable}` names the command to run: {other}",
+                                        "set it only in the step's env:, and read it only as a plain $env: read"))
+            elif expected is None or script.env.get(name) != expected:
                 findings.append(Finding(file, _physical_line(script, source_lines, line, ""),
                                         f"`{variable}` names the command to run, and VARIABLE_COMMANDS does not list "
                                         f"it for job {script.job!r}, step {script.step!r} with the env value it has",
@@ -2159,6 +2285,9 @@ def _sources(command: str, arguments: list[Word], read: _Read, line: int) -> lis
     match = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", positional.text)
     if not match:
         return [positional.text]  # matched as written: the regex decides
+    other, _ = _other_use(read.text, match[1], read.dialect)
+    if other:
+        return f"`{positional.text}`: {other}"
     writes = [entry for entry in read.variables if entry[1] == match[1]]
     if len(writes) != 1 or writes[0][2] is None or writes[0][0] >= line:
         return f"`{positional.text}` is not assigned once from a literal before this {command}"
@@ -2201,9 +2330,16 @@ def _check_fetch(script: Script, file: str, where: int, command: str, arguments:
 
 def check_environment(keys: list[yaml.ScalarNode], file: str) -> list[Finding]:
     """An env: key that configures pip (in any case: Windows reads
-    pip_index_url as PIP_INDEX_URL)."""
+    pip_index_url as PIP_INDEX_URL) or that REDIRECTING_SETTINGS lists."""
     findings = []
     for key in keys:
+        if REDIRECTING_SETTINGS.fullmatch(key.value):
+            findings.append(Finding(file, key.start_mark.line + 1,
+                                    f"env {key.value} can redirect where a fetch or an install reads from, or which "
+                                    "certificates it trusts, for every command it reaches",
+                                    "remove it; no workflow here needs it, and a step that did would need a rule in "
+                                    "rust/ci/workflow_pins.py keyed to that step"))
+            continue
         match = re.fullmatch(r"(?i)PIP_(?P<name>[A-Z0-9_]+)", key.value)
         if match and match["name"].upper() not in PIP_ENVIRONMENT_ALLOWED:
             findings.append(Finding(file, key.start_mark.line + 1,
