@@ -1984,6 +1984,9 @@ def test_this_machines_own_leftover_record_stops_the_run_only_while_a_hold_runs_
             began = time.monotonic()
             while time.monotonic() - began < 1.5:
                 assert not mirror.admitted(0.01)
+            # The hold writes its record once its process starts, which a
+            # loaded runner can delay past any fixed wait (#2344).
+            assert fake_lease.wait_for(lambda: fake_lease.calls("hold"))
             assert len(fake_lease.calls("hold")) == 1
             assert mirror._hold is not None and mirror._hold.poll() is None
             assert mirror.blocked_by() is None  # no holder: `fail` does not refuse it
@@ -2016,6 +2019,8 @@ def test_a_hold_beaten_to_this_machines_lease_lock_waits_for_the_winner(fake_lea
         assert suite_lock._try_lock(handle)  # the winner's lease lock
         fake_lease.show(FREE_BOARD)
         assert not mirror.admitted(0.01)  # free: this run's hold starts and waits
+        # Its record comes once the hold's process starts (#2344).
+        assert fake_lease.wait_for(lambda: fake_lease.calls("hold"))
         assert len(fake_lease.calls("hold")) == 1
         fake_lease.show({"available": True, "queued": 0, "holder": {
             "label": "lease-hold@0123456789ab", "name": "",
