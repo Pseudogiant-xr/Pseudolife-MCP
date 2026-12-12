@@ -7341,11 +7341,13 @@ line 1 the id the hooks take the process's shim to have registered under,
 line 2 the session they last wrote the record for. `/clear` and `/resume`
 can move the id a tool shell inherits away from the one its own board row
 carries, and another process may hold a row under the id it moved to; a
-move the hooks proved keeps the shim's id on line 1, so the lines differ
-and nobody is skipped, as without the plugin. The record is not proof
-after a session start or switch whose record the hooks wrote without proof
+move the hooks proved carries line 1 forward unchanged, so after a move
+away the lines differ and nobody is skipped, as without the plugin. The
+record is not proof when its line 1 came from a session start or switch
+whose record the hooks wrote without proof, and it stays unproven through
+every later carry of that line
 ([#2399](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2399)):
-they then write the new session's id on both lines although the shim may
+such a write puts the new session's id on both lines although the shim may
 have registered under another, so while a second live process runs that
 session id, its row is skipped and not told. The Stop hook's park gate and
 `wait-mail` read the same record and share that gap.

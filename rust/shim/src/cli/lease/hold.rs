@@ -81,12 +81,13 @@ fn park_field<'a>(agent: &'a Value, field: &str) -> &'a Value {
 /// episode, fixed for the shim's life), line 2 the hash of the session they
 /// last wrote the record for. `/clear` and `/resume` move the id a tool
 /// shell inherits away from the shim's, and another live process may hold a
-/// row under the id moved to; a move the hooks proved keeps the shim's id on
-/// line 1, so the lines differ. No record (no plugin, another host) proves
-/// nothing. Equal lines are not proof after a session start or switch whose
-/// record the hooks wrote without proof: they then write the new session's
-/// id on both lines although the shim may have registered under another
-/// (the #2390 residual, see `launcher`).
+/// row under the id moved to; a move the hooks proved carries line 1
+/// forward, so after a move away the lines differ. No record (no plugin,
+/// another host) proves nothing. Equal lines are not proof when line 1 came
+/// from a session start or switch whose record the hooks wrote without
+/// proof, through every later carry of it: such a write puts the new
+/// session's id on both lines although the shim may have registered under
+/// another (the #2390 residual, see `launcher`).
 fn own_claude_session(id: &str, lookup: &impl Fn(&str) -> Option<String>) -> bool {
     let Some(pid) = lookup("CLAUDE_PID")
         .filter(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
