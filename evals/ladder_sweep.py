@@ -10,7 +10,8 @@ from time import perf_counter
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from evals.ladder_corpus import DISTRACTORS, NO_MERGE, PAIRS, TOP_K, UNANSWERABLE, approx_tokens, value_present
+from evals.ladder_corpus import (DISTRACTORS, NO_MERGE, PAIRS, SET_PROBES, TOP_K, UNANSWERABLE, approx_tokens,
+                                 value_present)
 from evals.ladder_pair_compare import clears_ladder
 from evals.retained_artifacts import fingerprint, read_json, record
 from evals.retained_daemon import (
@@ -74,7 +75,7 @@ def run_rung(open_bank, config, extractor):
         elapsed = round(perf_counter() - started, 3)
         contexts, query_ms = read_contexts(bank, cortex=True)
     return {"status": "ok", "contexts": contexts, "consolidation": tally, "extract_seconds": elapsed,
-            "query_ms": query_ms, **measure(contexts)}
+            "query_ms": query_ms, **measure(contexts), "set_probe": set_probes(open_bank, config, extractor)}
 
 
 def abstention(open_bank, extractor, options):
@@ -114,8 +115,97 @@ def supersession(open_bank, extractor, options):
     return rows
 
 
+# The probe reads the whole bank's current records, so a member written under a
+# drifted slot key is still found and listed. A probe bank holds a few dozen
+# records; a listing the daemon truncated would hide members, so it stops the run.
+FACTS_LIMIT = 500
+SET_METRICS = ("members_lost", "duplicate_members", "stale_members", "details_lost")
+
+
+def instrument_inputs():
+    """What the instrument fingerprints: the scalar corpus and, apart from it, the set probes."""
+    return {"corpus_sha256": fingerprint(PAIRS + DISTRACTORS), "set_probes_sha256": fingerprint(SET_PROBES)}
+
+
+def member_key(value):
+    """The store's own member normalisation (`norm_value`: strip, then casefold), and nothing more."""
+    return value.strip().casefold()
+
+
+def score_set_probe(probe, records):
+    """Score one probe's bank after its dream from the current cortex records it serves.
+
+    Only records of kind "member" are members. A member matches a gold item when its
+    normalised value equals one of the item's forms; there is no fuzzy matching.
+    """
+    owner = {member_key(form): index for index, item in enumerate(probe["items"])
+             for form in item["forms"]}
+    matched = [[] for _ in probe["items"]]
+    unmapped = []
+    for record in records:
+        if record.get("kind") != "member":
+            continue
+        index = owner.get(member_key(record["value"]))
+        if index is None:
+            unmapped.append({key: record[key] for key in ("entity", "attribute", "value")})
+        else:
+            matched[index].append(record["value"])
+    items = list(zip(probe["items"], matched, strict=True))
+    lost = [item["item"] for item, values in items if item["expect"] == "kept" and not values]
+    stale = [item["item"] for item, values in items if item["expect"] == "removed" and values]
+    duplicates = [{"item": item["item"], "members": values} for item, values in items if len(values) > 1]
+    detail = probe.get("detail")
+    retrievable = None if detail is None else any(
+        value_present(record.get(field) or "", form)
+        for record in records for field in ("entity", "value") for form in detail["forms"])
+    return {"members_lost": len(lost), "lost_items": lost,
+            "duplicate_members": len(duplicates), "duplicates": duplicates,
+            "stale_members": len(stale), "stale_items": stale,
+            "unmapped": unmapped, "detail_retrievable": retrievable}
+
+
+def set_measure(results):
+    """Totals over every probe; unmapped members are listed by probe for a person to judge."""
+    return {"members_lost": sum(r["members_lost"] for r in results),
+            "duplicate_members": sum(r["duplicate_members"] for r in results),
+            "stale_members": sum(r["stale_members"] for r in results),
+            "details_lost": sum(r["detail_retrievable"] is False for r in results),
+            "unmapped": [{"probe": r["name"], **row} for r in results for row in r["unmapped"]],
+            "probes": results}
+
+
+def current_records(bank):
+    listing = bank.get("/api/facts", limit=FACTS_LIMIT)
+    if listing.get("truncated") is not False or not isinstance(listing.get("entries"), list):
+        raise BenchError("the bank's fact listing was truncated or malformed; the set probe cannot "
+                         "see every member")
+    return listing["entries"]
+
+
+def run_set_probe(bank, probe):
+    key = {"entity": probe["entity"], "attribute": probe["attribute"]}
+    for value in probe["seed"]:
+        bank.tool("memory_set_add", **key, member=value)
+    record = bank.tool("memory_fact_get", **key, verbose=True).get("record") or {}
+    if sorted(m.get("value") for m in record.get("members", [])) != sorted(probe["seed"]):
+        raise BenchError(f"the Rust bank did not admit the {probe['name']} seed members exactly")
+    ingest(bank, probe["notes"])
+    tally = drain_dream(bank.tool, stored=len(probe["notes"]))
+    return {"name": probe["name"], "case": probe["case"], "consolidation": tally,
+            **score_set_probe(probe, current_records(bank))}
+
+
+def set_probes(open_bank, config, extractor):
+    """Each probe in its own bank: seed the listed members, then dream the notes in one batch."""
+    results = []
+    for probe in SET_PROBES:
+        with open_bank(config, extractor) as bank:
+            results.append(run_set_probe(bank, probe))
+    return set_measure(results)
+
+
 def same_quality(cells):
-    keys = ("contexts", "consolidation", "gold_recoverable", "stale_leak", "tokens_per_query")
+    keys = ("contexts", "consolidation", "gold_recoverable", "stale_leak", "tokens_per_query", "set_probe")
     return all(all(first[key] == second[key] for key in keys) for first, second in zip(cells, cells[1:]))
 
 
@@ -140,6 +230,7 @@ def report(paths):
         failures[name] = clears_ladder(row, metrics)
         cells = row.get("replicates", [row])
         results.append({"rung": name, **{key: row[key] for key in metrics}, "failed": failures[name],
+                        "set_probe": {key: row.get("set_probe", {}).get(key) for key in SET_METRICS},
                         "quarantined_per_cell": [cell.get("consolidation", {}).get("quarantined", 0)
                                                  for cell in cells]})
     return {"instrument": instrument, "control_sha256": control["control_sha256"],
@@ -183,8 +274,8 @@ def main(argv=None):
             raise BenchError("replicates apply only to model rungs")
         setup = daemon_setup(args, output_is_file=True)
         control_config = bench_config(floor=0.3)
-        instrument = {"policy": POLICY, "daemon": setup.provenance(),
-                      "corpus_sha256": fingerprint(PAIRS + DISTRACTORS), "control_config": control_config}
+        instrument = {"policy": POLICY, "daemon": setup.provenance(), **instrument_inputs(),
+                      "control_config": control_config}
         if args.rung == CONTROL_NAME:
             with setup.bank(control_config) as bank:
                 ingest(bank, CORPUS)

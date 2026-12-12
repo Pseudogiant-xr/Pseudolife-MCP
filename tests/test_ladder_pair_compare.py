@@ -38,12 +38,18 @@ NAIVE = {"rung": "naive-rag", "kind": "naive", "gold_recoverable": 0.7,
 TALLY = {"pulled": 26, "claims": 16, "inserted": 16, "superseded": 0,
          "literal_flagged": 0, "literal_dropped": 0}
 
+# Every rung now carries the set probe's totals (#2352); a rung without them
+# does not clear, so the fixture rung holds a clean result.
+SET_PROBE = {"members_lost": 0, "duplicate_members": 0, "stale_members": 0,
+             "details_lost": 0}
+
 
 def _rung(gold=1.0, stale=0.0, tokens=13.4, **kw):
     d = {"rung": "qwen-27b", "kind": "llm", "extract_seconds": 34.2,
          "consolidation": dict(TALLY), "gold_recoverable": gold,
          "stale_leak": stale, "tokens_per_query": tokens,
-         "search_latency_ms": 90.9, "status": "ok"}
+         "search_latency_ms": 90.9, "status": "ok",
+         "set_probe": dict(SET_PROBE)}
     d.update(kw)
     return d
 
@@ -381,3 +387,60 @@ def test_a_dirty_run_is_not_reported_as_a_clean_artifact_sha(
     assert v["pre"]["sha_source"] == "artifact-dirty"
     # The clean arm is unaffected — the downgrade is per arm, not global.
     assert v["post"]["sha_source"] == "artifact"
+
+
+# -- the set probe (#2352) ---------------------------------------------------
+
+def test_a_lost_set_member_fails_the_arm_and_counts_as_a_regression(
+        monkeypatch, tmp_path):
+    lossy = _rung(set_probe={**SET_PROBE, "members_lost": 1})
+    rc, v = _run(monkeypatch, tmp_path,
+                 {"qwen-27b-t-pre.json": _rung()},
+                 {"qwen-27b-t-post.json": lossy},
+                 "--mode", "threshold", "--rungs", "qwen-27b")
+    r = v["rungs"]["qwen-27b"]
+    assert r["failed_checks"] == ["post.set_probe.members_lost",
+                                  "post.set_probe.members_lost_vs_pre"]
+    assert (r["pre_clears"], r["post_clears"], r["no_regression"]) == (
+        True, False, False)
+    assert (v["gate"], v["no_regression_gate"], rc) == ("FAIL", "FAIL", 1)
+
+
+def test_duplicates_are_reported_beside_the_pre_arm_and_not_gated(
+        monkeypatch, tmp_path):
+    dup = _rung(set_probe={**SET_PROBE, "duplicate_members": 3,
+                           "stale_members": 1, "details_lost": 1})
+    rc, v = _run(monkeypatch, tmp_path,
+                 {"qwen-27b-t-pre.json": _rung()},
+                 {"qwen-27b-t-post.json": dup},
+                 "--mode", "threshold", "--rungs", "qwen-27b")
+    r = v["rungs"]["qwen-27b"]
+    assert r["set_probe"]["duplicate_members"] == {"pre": 0, "post": 3}
+    assert r["set_probe"]["stale_members"] == {"pre": 0, "post": 1}
+    assert r["set_probe"]["details_lost"] == {"pre": 0, "post": 1}
+    assert (r["cleared"], v["gate"], rc) == (True, "PASS", 0)
+    assert "set_probe.duplicate_members" in v["compared"]
+
+
+def test_an_arm_without_a_set_probe_does_not_clear(monkeypatch, tmp_path):
+    bare = _rung()
+    del bare["set_probe"]
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": _rung()},
+                {"qwen-27b-t-post.json": bare},
+                "--mode", "threshold", "--rungs", "qwen-27b")
+    r = v["rungs"]["qwen-27b"]
+    assert "post.set_probe.members_lost" in r["failed_checks"]
+    assert "post.set_probe.members_lost_vs_pre" in r["failed_checks"]
+    assert v["gate"] == "FAIL"
+
+
+def test_identity_mode_compares_the_set_probe_too(monkeypatch, tmp_path):
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": _rung()},
+                {"qwen-27b-t-post.json": _rung(
+                    set_probe={**SET_PROBE, "duplicate_members": 1})},
+                "--rungs", "qwen-27b")
+    assert v["rungs"]["qwen-27b"]["differences"] == {
+        "set_probe.duplicate_members": {"pre": 0, "post": 1}}
+    assert v["gate"] == "FAIL"

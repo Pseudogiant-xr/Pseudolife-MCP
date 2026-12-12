@@ -450,6 +450,51 @@ tokens_per_query <= 0.6 * naive.tokens_per_query
 The lowest rung (in ladder order) that clears is the **minimum viable**
 extractor — the cheapest model worth shipping as the default.
 
+### The set probe (#2352)
+
+Each rung also runs `SET_PROBES` (`ladder_corpus.py`): set-valued slots the
+scalar corpus never exercises. Every probe gets its own bank. Its listed
+members are written with `memory_set_add`, and then its notes are stored and
+dreamed in one batch, so the extractor meets them with the members already
+current. The probe covers a restatement in other words, a similar but
+different item (wrench set beside wrench, another cat, peanuts and shellfish
+beside peanuts, finished beside almost finished), a detail added to a listed
+item, a reworded remove, a listed member that holds a digit, and an ambiguous
+remove with two candidates. After the dream the sweep reads the bank's
+current records (`/api/facts`) and scores every member in any slot:
+
+- **`members_lost`**: a gold item that should still be current, with no
+  current member among its forms. A different item confirmed as a listed one
+  ("wrench set" written as "wrench") and a member retired on an ambiguous note
+  (one of "Pixel 8" and "Pixel 9" for "sold my Pixel") both count here.
+- **`duplicate_members`**: a gold item matched by more than one current
+  member, in any slot.
+- **`stale_members`**: a removed gold item still current.
+- **`details_lost`**: an added-detail probe whose detail is in no current
+  record, neither as a separate claim nor inside a fuller member. It is scored
+  apart from duplicates, and having no duplicate does not excuse it.
+- **`unmapped`**: current members that match no form, listed by probe for a
+  person to judge.
+
+Each gold item lists its accepted forms as an exact list. A member matches
+only when its value equals a form after the store's own member normalisation
+(strip, then casefold). Nothing is fuzzy-matched, so a wording the list lacks
+shows up as unmapped and is never credited by a guess.
+
+The rule adds **`set_probe.members_lost == 0`** to clearing the ladder, and a
+rung without a set-probe result does not clear. Duplicates, stale members and
+lost details are reported beside the control arm in
+`ladder_pair_compare.py`'s verdict and are not gated. The instrument
+fingerprints the probes (`set_probes_sha256`) apart from the scalar corpus, so
+adding them leaves the naive control's contexts unchanged. Raw controls
+recorded before the probe existed carry a different instrument and must be
+recorded again.
+
+The probe has not been run yet. Its first ladder run is pending and needs the
+maintainer's authorisation. The control arm for the members hint is the same
+extractor with `memory.dream.known_members_window` at 0, and the rung config
+needs that key once the daemon has it.
+
 The abstention sub-sweep (`--abstain`) sweeps a **2-D grid** of the cortex guard
 `guard_min_score ∈ {0.3, 0.5, 0.65, 0.75, 0.85}` × `search_confidence_floor ∈
 {0.0, 0.5, 0.65, 0.70, 0.75, 0.80}` and reports, per cell:

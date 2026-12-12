@@ -72,6 +72,9 @@ METRICS = ("gold_recoverable", "stale_leak", "tokens_per_query")
 TALLY = ("pulled", "claims", "inserted", "superseded",
          "literal_flagged", "literal_dropped")
 TIMING = ("extract_seconds", "search_latency_ms")
+# The set probe's totals (#2352), read off the artifact's "set_probe" block.
+# Only members_lost gates; the rest are reported beside the control.
+SET_METRICS = ("members_lost", "duplicate_members", "stale_members", "details_lost")
 # evals/README.md, "Reading the verdict": a rung clears if it reads no more
 # than 60% of naive-RAG's tokens per query. Not a tuning constant of this
 # tool — it is the ladder's published rule, restated here so the verdict
@@ -151,10 +154,15 @@ def compare_rung(pre: dict, post: dict) -> dict:
     for k in TALLY:
         if tpre.get(k) != tpost.get(k):
             diffs[f"consolidation.{k}"] = {"pre": tpre.get(k), "post": tpost.get(k)}
+    spre, spost = set_probe_metrics(pre), set_probe_metrics(post)
+    for k in SET_METRICS:
+        if spre[k] != spost[k]:
+            diffs[f"set_probe.{k}"] = {"pre": spre[k], "post": spost[k]}
     return {
         "status": {"pre": pre.get("status"), "post": post.get("status")},
         "metrics": {m: {"pre": pre.get(m), "post": post.get(m)} for m in METRICS},
         "consolidation": {k: {"pre": tpre.get(k), "post": tpost.get(k)} for k in TALLY},
+        "set_probe": {k: {"pre": spre[k], "post": spost[k]} for k in SET_METRICS},
         "timing": {t: {"pre": pre.get(t), "post": post.get(t)} for t in TIMING},
         "differences": diffs,
         "identical": (not diffs and pre.get("status") == "ok"
@@ -177,9 +185,19 @@ def load_naive(*trees: str) -> tuple[str, dict]:
         "run `ladder_sweep.py --rung naive-rag` there first")
 
 
+def set_probe_metrics(r: dict) -> dict:
+    probe = r.get("set_probe")
+    return {m: probe.get(m) if isinstance(probe, dict) else None for m in SET_METRICS}
+
+
 def clears_ladder(r: dict, naive: dict) -> list[str]:
     """The ladder rule (evals/README.md, 'Reading the verdict'), returned as
-    the list of checks the arm FAILED — empty means it clears."""
+    the list of checks the arm FAILED — empty means it clears.
+
+    The set probe's ``members_lost`` must be exactly 0: a member the dream
+    lost is a lost fact. A rung that carries no probe result fails the check,
+    because an artifact that never ran the probe cannot show it lost nothing.
+    Duplicates, stale members and lost details are reported, not gated."""
     failed = []
     if not r.get("stale_leak", 1.0) < naive["stale_leak"]:
         failed.append("stale_leak")
@@ -188,6 +206,8 @@ def clears_ladder(r: dict, naive: dict) -> list[str]:
     if not (r.get("tokens_per_query", float("inf"))
             <= TOKEN_BUDGET_FRACTION * naive["tokens_per_query"]):
         failed.append("tokens_per_query")
+    if set_probe_metrics(r)["members_lost"] != 0:
+        failed.append("set_probe.members_lost")
     return failed
 
 
@@ -206,6 +226,9 @@ def threshold_rung(pre: dict, post: dict, naive: dict) -> dict:
         regressions.append("post.stale_leak_vs_pre")
     if post.get("gold_recoverable", 0.0) < pre.get("gold_recoverable", 0.0):
         regressions.append("post.gold_recoverable_vs_pre")
+    lost_pre, lost_post = (set_probe_metrics(arm)["members_lost"] for arm in (pre, post))
+    if lost_post is None or (lost_pre is not None and lost_post > lost_pre):
+        regressions.append("post.set_probe.members_lost_vs_pre")
 
     ok = pre.get("status") == "ok" and post.get("status") == "ok"
     out["pre_clears"] = not pre_failed and ok
@@ -292,7 +315,8 @@ def main() -> int:
         "post_arm": a.post_suffix,
         "pre": arm_provenance(a.pre, revs["pre"]),
         "post": arm_provenance(a.post, revs["post"]),
-        "compared": list(METRICS) + [f"consolidation.{k}" for k in TALLY],
+        "compared": (list(METRICS) + [f"consolidation.{k}" for k in TALLY]
+                     + [f"set_probe.{k}" for k in SET_METRICS]),
         "not_compared": list(TIMING),
         "rungs": rungs,
         "gate": gate,
@@ -301,10 +325,13 @@ def main() -> int:
         verdict["rule"] = (
             "stale_leak < naive.stale_leak; gold_recoverable > "
             "naive.gold_recoverable; tokens_per_query <= "
-            f"{TOKEN_BUDGET_FRACTION} * naive.tokens_per_query — applied to "
-            "BOTH arms; plus post.stale_leak <= pre.stale_leak and "
-            "post.gold_recoverable >= pre.gold_recoverable. The "
-            "consolidation tally is reported, not gated.")
+            f"{TOKEN_BUDGET_FRACTION} * naive.tokens_per_query; "
+            "set_probe.members_lost == 0 — applied to "
+            "BOTH arms; plus post.stale_leak <= pre.stale_leak, "
+            "post.gold_recoverable >= pre.gold_recoverable and "
+            "post.set_probe.members_lost <= pre.set_probe.members_lost. The "
+            "consolidation tally and the set probe's duplicate, stale and "
+            "lost-detail counts are reported beside the pre arm, not gated.")
         verdict["naive"] = {
             "file": naive_file,
             "gold_recoverable": naive["gold_recoverable"],
