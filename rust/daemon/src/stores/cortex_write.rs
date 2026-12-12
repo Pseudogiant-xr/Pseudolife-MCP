@@ -1953,6 +1953,7 @@ mod tests {
                     provenance: strings(&x["provenance"]),
                     source: Default::default(),
                     dream,
+                    confirm_only: false,
                 };
                 let got = s.add_member(&mw);
                 (got.action, got.record, count(s))

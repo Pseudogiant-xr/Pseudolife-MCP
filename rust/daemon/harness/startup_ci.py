@@ -101,6 +101,17 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::a_rollback_under_way_keeps_its_history_through_a_compaction",
     "dream::run::preimage_tests::forget_sources::with_traces_off_a_claim_whose_note_was_forgotten_mid_pass_writes_nothing",
     "dream::run::preimage_tests::forget_sources::a_quarantine_promotion_from_a_note_forgotten_mid_pass_promotes_nothing",
+    # Issue #2352: the members hint's literal-gate exemption, contained-member
+    # tally and ranking after a restart.
+    "dream::run::members_hint_tests::only_an_add_of_a_current_member_passes_the_literal_gate",
+    "dream::run::members_hint_tests::a_member_retired_while_an_exempt_add_waits_is_not_restored",
+    "dream::run::members_hint_tests::the_literal_gate_exemption_is_off_with_the_hint",
+    "dream::run::members_hint_tests::under_the_log_gate_an_exact_member_add_is_an_ordinary_add",
+    "dream::run::members_hint_tests::with_the_hint_on_a_cited_add_still_traces",
+    "dream::run::members_hint_tests::an_exempt_confirm_that_hits_mints_no_entity",
+    "dream::run::members_hint_tests::a_missed_confirm_mints_no_entity",
+    "dream::run::members_hint_tests::an_add_beside_a_contained_member_is_tallied",
+    "dream::run::members_hint_tests::the_hint_ranks_hydrated_members_by_their_own_embedding",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
     # Issue #1516: a merge keeps the folded entity's review rows.
     "dream::judge::merge_queue_tests::a_console_merge_accept_keeps_the_folded_entitys_review_rows",

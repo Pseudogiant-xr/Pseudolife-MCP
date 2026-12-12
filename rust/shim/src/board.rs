@@ -41,6 +41,8 @@ pub struct Timing {
     pub registry_retry: Duration,
     pub identity_check_retry: Duration,
     pub validation: Duration,
+    pub local_step: Duration,
+    pub startup_local_total: Duration,
 }
 impl Default for Timing {
     fn default() -> Self {
@@ -61,6 +63,40 @@ impl Default for Timing {
             // 3 s startup budget would cancel a slow answer instead of
             // classifying it. Two checks bound recovery to 12 s.
             validation: Duration::from_secs(6),
+            // Each awaited local file step of registration and of a board
+            // update (a state save, the digest, the hooks' markers) may take
+            // this long; only daemon requests spend `startup`. On the Windows
+            // dev VM on 2026-10-19 one `sync_all` took up to 3.1 s beside
+            // other tests. On 2026-12-12 on a Linux dev box, with 600 ms per
+            // fsync injected, a fresh Codex thread's entry took 3.6 s and was
+            // reported as "Board registration stopped (timeout)" although the
+            // daemon had accepted it. The bound covers the awaited job and
+            // whatever is queued ahead of it on that file's queue. Steps are
+            // awaited in the order they were queued, so ahead of one there
+            // is only what an abandoned attempt or an unawaited write (the
+            // `.seen` mark, a `.ring`) left there, and a step behind a job
+            // that already outlasted its bound is not waited for at all
+            // (`state::stuck`). The largest awaited job does 2 atomic writes
+            // (the T3 marker and `.agent`: 4 fsyncs on Unix, 2 on Windows),
+            // so with nothing queued ahead 10 s tolerates 2.5 s per fsync on
+            // Unix and 5 s on Windows; each job queued ahead takes its share.
+            local_step: Duration::from_secs(10),
+            // A session's start allows its awaited local steps this long in
+            // all, each step's bound cut at what is left; past it the start
+            // returns and registration goes on in the background. Claude
+            // Code gives an MCP server 30 s to start (MCP_TIMEOUT, default
+            // 30000 ms, code.claude.com/docs/en/env-vars.md), and so does
+            // Codex (DEFAULT_STARTUP_TIMEOUT, codex-rs/codex-mcp/src/
+            // rmcp_client.rs:127 at rust-v0.177.3). The start first asks
+            // whether the daemon serves the board (`probe`, 2 s), then
+            // registers within the 3 s network budget (`startup`), so it
+            // returns within about 2 + 3 + 20 = 25 s, 5 s under both limits;
+            // 20 s still holds six of the 3.1 s `sync_all`s measured on the
+            // Windows dev VM on 2026-10-19. Only the session's start has it:
+            // the background retry, a Codex thread's entry and later updates
+            // get `local_step` alone, so a uniformly slow disk still
+            // registers.
+            startup_local_total: Duration::from_secs(20),
         }
     }
 }
@@ -340,21 +376,43 @@ impl Board {
                 status.checkin = checkin;
             }
             Some(true) => {
-                let entered = tokio::time::timeout(
+                let entered = Adapter::enter_within(
+                    board.config(None, None),
                     board.options.timing.startup,
-                    Adapter::enter(board.config(None, None)),
+                    board.options.timing.local_step,
+                    Some(board.options.timing.startup_local_total),
                 )
                 .await;
                 match entered {
-                    Ok(Ok(adapter)) => {
+                    Ok(adapter) => {
                         let mut status = board.status.lock().await;
                         status.mode = Mode::Adapter(adapter);
                         status.checkin = true;
                     }
-                    Ok(Err(failure)) if !failure.retried_in_background() => {
+                    // The daemon did not answer in time: retried in the
+                    // background, as a start that outlasted its budget was.
+                    Err(failure) if failure.network_timeout() => {
+                        board.begin_retry(false).await;
+                    }
+                    // The start's total for local steps ran out on a step
+                    // that stops registration: retried in the background,
+                    // which has no total, naming the slow file.
+                    Err(failure) if failure.total_spent() => {
+                        let slow = failure
+                            .overrun
+                            .as_ref()
+                            .and_then(|overrun| Some((overrun.late?, overrun.file.as_ref()?)))
+                            .map(|(late, (action, file))| late.clause(action, file))
+                            .unwrap_or_default();
+                        let note = format!(
+                            "pseudolife-mcp: coordination registration did not complete at startup: {slow}; memory proxy remains active and registration is retried in the background. Fix: check that disk."
+                        );
+                        board.begin_retry_with(false, Some(note)).await;
+                    }
+                    Err(failure) if !failure.retried_in_background() => {
                         board.report_unavailable(&failure);
                     }
-                    Ok(Err(failure)) if !failure.transient() => {
+                    Err(failure) if !failure.transient() => {
                         // Another start of this session holds a fresh
                         // reservation of the same state file.
                         let state = board.config(None, None).state;
@@ -368,7 +426,7 @@ impl Board {
                         );
                         board.begin_retry_with(false, Some(note)).await;
                     }
-                    _ => {
+                    Err(_) => {
                         board.begin_retry(false).await;
                     }
                 }
@@ -405,6 +463,24 @@ fn unavailable_line(failure: &adapter::Failure, state: Option<&std::path::Path>)
         // legacy record the bank would not prove), which a retry cannot change.
         return format!(
             "pseudolife-mcp: coordination unavailable; memory proxy remains active. The saved board address{where_state} is bound to a different bank than this daemon serves, or the bank did not prove it, so it was kept and not used. Point this client back at that bank, or move the file aside and restart the session to register a new address on this one."
+        );
+    }
+    // A bound ran out: name the step, what it waited for and the one fix.
+    if let Some(overrun) = &failure.overrun {
+        let after = adapter::seconds(overrun.after);
+        let step = failure.step.unwrap_or(adapter::Step::Attach).describe();
+        let detail = match (&overrun.file, overrun.late) {
+            (Some((action, file)), Some(late)) => format!(
+                "Board registration stopped at {step} ({code}): {}; check that disk, then restart the session.",
+                late.clause(action, file)
+            ),
+            _ => format!(
+                "Board registration stopped: the daemon did not answer the {} request within the {after} registration budget; check it is reachable (pseudolife-mcp status), then restart the session.",
+                overrun.request.unwrap_or("board")
+            ),
+        };
+        return format!(
+            "pseudolife-mcp: coordination unavailable; memory proxy remains active. {detail}"
         );
     }
     let stopped = match failure.step {
@@ -674,14 +750,16 @@ impl Board {
                         Some(true) => {ask_board = false;}
                     }
                 }
-                let result = tokio::select! { _ = board.cancel.cancelled() => return, value = tokio::time::timeout(board.options.timing.retry_attempt,Adapter::enter(board.config(None,None))) => value };
+                let result = tokio::select! { _ = board.cancel.cancelled() => return, value = Adapter::enter_within(board.config(None,None),board.options.timing.retry_attempt,board.options.timing.local_step,None) => value };
                 match result {
-                    Ok(Ok(adapter)) => {
+                    Ok(adapter) => {
                         if board.closing.load(Ordering::Acquire) { adapter.close().await; return; }
                         let mut status = board.status.lock().await; status.mode = Mode::Adapter(adapter); status.note = Some(policy::REGISTERED);crate::stderrln!("pseudolife-mcp: coordination registered after a startup delay; board tools are available."); return;
                     }
-                    Ok(Err(failure)) if !failure.retried_in_background() => { let mut status = board.status.lock().await; status.mode = Mode::Stopped; status.note = Some(policy::STOPPED);board.report_unavailable(&failure); return; }
-                    _ => {}
+                    // A network deadline that ran out is tried again, as an
+                    // attempt that outlasted its budget was.
+                    Err(failure) if !failure.network_timeout() && !failure.retried_in_background() => { let mut status = board.status.lock().await; status.mode = Mode::Stopped; status.note = Some(policy::STOPPED);board.report_unavailable(&failure); return; }
+                    Err(_) => {}
                 }
             }
         });
@@ -855,28 +933,12 @@ impl Board {
         }
         let doorbell = self.doorbell.lock().await.clone();
         config.ring = doorbell.is_some();
-        let result = tokio::select! {_=self.cancel.cancelled()=>return Err("Coordination: session is closing.".into()),result=tokio::time::timeout(self.options.timing.startup,Adapter::enter(config))=>result};
-        let (failure_code, failure_status, failure_binding, state_file) = match &result {
-            Ok(Err(failure)) => (
-                failure.code,
-                failure.status,
-                failure.binding,
-                failure.state_file.clone(),
-            ),
-            Ok(Ok(_)) => ("", None, None, None),
-            Err(_) => ("timeout", None, None, None),
+        let result = tokio::select! {_=self.cancel.cancelled()=>return Err("Coordination: session is closing.".into()),result=Adapter::enter_within(config,self.options.timing.startup,self.options.timing.local_step,None)=>result};
+        let adapter = match result {
+            Ok(adapter) => adapter,
+            Err(failure) => return Err(self.thread_failed(&mut entry, snapshot, failure).await),
         };
-        let failure = match &result {
-            Ok(Err(failure)) => failure.clone(),
-            _ => adapter::Failure {
-                code: failure_code,
-                status: None,
-                binding: None,
-                state_file: None,
-                step: None,
-            },
-        };
-        if let Ok(Ok(adapter)) = result {
+        {
             if self.closing.load(Ordering::Acquire) {
                 adapter.close().await;
                 return Err("Coordination: session is closing.".into());
@@ -907,23 +969,32 @@ impl Board {
                 doorbell.watch(thread, adapter.clone(), false).await;
             }
             Ok(adapter)
-        } else {
-            #[cfg(feature = "codex-delivery")]
-            if let Some(delivery) = entry.delivery.take() {
-                delivery.close().await;
-            }
-            entry.retry = Some((snapshot.generation().clone(), tokio::time::Instant::now()));
-            entry.failure_hint =
-                policy::registry_failure_hint(failure_code, failure_status, false, failure_binding);
-            if !self.registry_failure_reported.swap(true, Ordering::AcqRel) {
-                // Name the saved file only for a refusal about one: the
-                // bound or legacy record the adapter loaded (Python's
-                // registry line, `error.state_file`).
-                let line = unavailable_line(&failure, state_file.as_deref());
-                crate::stderrln!("{line}");
-            }
-            Err(entry.failure_hint.clone())
         }
+    }
+    /// A thread whose registration failed: retried after
+    /// `registry_retry`, its hint kept for the calls meanwhile, and the
+    /// stop line printed once.
+    async fn thread_failed(
+        &self,
+        entry: &mut ThreadEntry,
+        snapshot: &crate::credentials::CredentialSnapshot,
+        failure: adapter::Failure,
+    ) -> String {
+        #[cfg(feature = "codex-delivery")]
+        if let Some(delivery) = entry.delivery.take() {
+            delivery.close().await;
+        }
+        entry.retry = Some((snapshot.generation().clone(), tokio::time::Instant::now()));
+        entry.failure_hint =
+            policy::registry_failure_hint(failure.code, failure.status, false, failure.binding);
+        if !self.registry_failure_reported.swap(true, Ordering::AcqRel) {
+            // Name the saved file only for a refusal about one: the
+            // bound or legacy record the adapter loaded (Python's
+            // registry line, `error.state_file`).
+            let line = unavailable_line(&failure, failure.state_file.as_deref());
+            crate::stderrln!("{line}");
+        }
+        entry.failure_hint.clone()
     }
     pub async fn prepare_call(
         &self,
@@ -1183,7 +1254,7 @@ impl Board {
         self.tasks.wait().await;
         // A retry cancelled mid-save leaves its state write running; let it finish.
         if let Some(path) = self.config(None, None).state {
-            state::drain(&path).await;
+            self.drain_queue(&path).await;
         }
         if let Some(doorbell) = self.doorbell.lock().await.take() {
             doorbell.close().await;
@@ -1200,6 +1271,12 @@ impl Board {
         if let Some(adapter) = adapter {
             adapter.close().await;
         }
+        // Likewise the digest-path writes a cancelled registration left
+        // queued (the digest, `.agent`, the marker). After the adapter's
+        // close, whose removal queues behind them anyway, so that on a disk
+        // that hangs the one line per queue says what that removal left
+        // (`adapter::close_line`).
+        self.drain_digest(None).await;
         let entries = self.threads.lock().await.drain().collect::<Vec<_>>();
         for (thread, entry) in entries.into_iter().rev() {
             let mut entry = entry.lock().await;
@@ -1212,11 +1289,33 @@ impl Board {
             }
             // Likewise for a thread's registration cancelled mid-save.
             if let Some(path) = self.config(Some(&thread), None).state {
-                state::drain(&path).await;
+                self.drain_queue(&path).await;
             }
+            self.drain_digest(Some(&thread)).await;
+        }
+    }
+    /// Wait for the digest-path writes a registration cancelled during its
+    /// board update left queued, so none lands after close.
+    async fn drain_digest(&self, thread: Option<&str>) {
+        if let Some(path) = self.config(thread, None).digest {
+            self.drain_queue(&path).await;
+        }
+    }
+    /// Wait for the jobs queued on `path`, at most one local step's bound
+    /// (none at all behind a job that already outlasted it), so close never
+    /// hangs on a disk; a job still running then is reported once and
+    /// finishes on its own.
+    async fn drain_queue(&self, path: &std::path::Path) {
+        let bound = adapter::Bound::step(Some(self.options.timing.local_step));
+        if let Err(late) = adapter::wait_local(&bound, path, state::drain(path)).await {
+            adapter::report_close_once(path, late, adapter::Closing::Writes);
         }
     }
 }
+
+#[cfg(test)]
+#[path = "board/enter_budget_tests.rs"]
+mod enter_budget_tests;
 
 #[cfg(test)]
 mod registry_probe_tests {
@@ -1300,6 +1399,7 @@ mod unavailable_line_tests {
             binding: None,
             state_file: None,
             step,
+            overrun: None,
         }
     }
 

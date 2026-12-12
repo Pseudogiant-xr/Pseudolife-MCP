@@ -27,7 +27,7 @@ fn fixture_dsn() -> String {
     dsn
 }
 
-async fn fixture_service() -> (Arc<Service>, Arc<Ready>) {
+pub(super) async fn fixture_service() -> (Arc<Service>, Arc<Ready>) {
     fixture_service_with(|_| {}).await
 }
 
@@ -67,7 +67,7 @@ async fn fixture_service_with(tweak: impl FnOnce(&mut Config)) -> (Arc<Service>,
     (service, ready)
 }
 
-fn claim(entity: &str, attribute: &str, value: &str, op: Option<&str>) -> Claim {
+pub(super) fn claim(entity: &str, attribute: &str, value: &str, op: Option<&str>) -> Claim {
     Claim {
         entity: entity.into(),
         attribute: attribute.into(),
@@ -83,7 +83,7 @@ fn claim(entity: &str, attribute: &str, value: &str, op: Option<&str>) -> Claim 
     }
 }
 
-fn pass<'a>(
+pub(super) fn pass<'a>(
     svc: &'a Arc<Service>,
     ready: &'a Arc<Ready>,
     caller: &'a Caller,

@@ -450,6 +450,102 @@ tokens_per_query <= 0.6 * naive.tokens_per_query
 The lowest rung (in ladder order) that clears is the **minimum viable**
 extractor — the cheapest model worth shipping as the default.
 
+### The set probe (#2352)
+
+Each rung also runs `SET_PROBES` (`ladder_corpus.py`): set-valued slots the
+scalar corpus never exercises. Every probe gets its own bank. Its listed
+members are written with `memory_set_add`, and then its notes are stored and
+dreamed in one batch, so the extractor meets them with the members already
+current. The probe covers:
+
+- a restatement in other words;
+- a similar but different item: wrench set beside wrench, another cat,
+  peanuts and shellfish beside peanuts, finished beside almost finished;
+- a detail added to a listed item;
+- a reworded remove;
+- a listed member that holds a digit;
+- an ambiguous remove with two candidates, with and without a digit
+  ("Pixel 8" and "Pixel 9", or "road bike" and "gravel bike");
+- a slot holding more members than a members hint is planned to show (34);
+- a bank with more set slots than a hint is planned to show (7).
+
+After the dream the sweep reads the bank's current records (`/api/facts`) and
+scores the members:
+
+- **`members_lost`**: a gold item that should still be current, with no
+  current member among its forms where it belongs. Each item names its slot.
+  A listed item counts only in that slot. A new item counts under an entity
+  the probe's slots use, in its slot or another; a match under any other
+  entity counts for nothing. Each of these counts here:
+  - a different item confirmed as a listed one ("wrench set" written as
+    "wrench");
+  - a member retired on an ambiguous note (one of "Pixel 8" and "Pixel 9"
+    for "sold my Pixel");
+  - a listed member moved into another set;
+  - a new item filed under another entity ("wrench set" under "hardware
+    store").
+- **`duplicate_members`**: a gold item matched by more than one current
+  member, in any slot.
+- **`stale_members`**: a removed gold item still current in its own slot.
+- **`misfiled_members`**: current members that keep a new item under the
+  right entity but outside the slot the item names ("wrench set" under "tools" instead of "tools in
+  toolbox"). It is reported, not gated: whether it should fail the ladder is
+  decided after the first authorised run shows how often a rung drifts an
+  attribute name.
+- **`details_lost`**: an added-detail probe whose detail is in no current
+  record, whether as a separate claim, in a slot key or inside a fuller
+  member. It is scored apart from duplicates, and having no duplicate does
+  not excuse it. This one check matches by whole-word containment rather
+  than an exact list, because it is reported and not gated, and a person
+  reads it: each probe lists the records that matched (`detail_matches`),
+  so a different book "by Harari" shows as the match it is.
+- **`unmapped`**: current members that match no form, listed by probe for a
+  person to judge. Each probe also lists its matches outside their slot
+  (`out_of_slot`), its scalar records (`scalars`) and every member counter of
+  its dream passes (`dream_counters`: `member_added`, `member_confirmed`,
+  `member_not_found`, `dropped_set_slot` and the rest). These show why a
+  member was lost.
+
+Each gold item lists its accepted forms as an exact list. A member matches
+only when its value equals a form after the store's own member normalisation
+(strip, then casefold). Nothing is fuzzy-matched, so a wording the list lacks
+shows up as unmapped and is never credited by a guess. A `members_lost`
+failure that comes with unmapped members needs a person to read both before
+the loss is trusted: the unmapped member may be the lost item in a wording
+the forms lack.
+
+The rule adds **`set_probe.members_lost == 0`** to clearing the ladder: an
+integer 0, so a rung without a set-probe result, or with a count that is not
+an integer, does not clear. Duplicates, stale and misfiled members, lost
+details and the unmapped count appear beside the control arm in
+`ladder_pair_compare.py`'s verdict and are not gated. Two arms are comparable
+only when both name the probes they ran by the same digest
+(`set_probes_sha256`); different digests, or a missing one, fail the
+regression gate instead of passing it. Identity mode also compares, probe by
+probe, everything the probe scored: the items each arm lost or left stale, its
+duplicates, its matches outside their slot, its misfiled count, its unmapped
+members and its detail matches, by value, so equal totals over different
+contents are not identical. Repeats (`--replicates`) must agree on the same
+fields; the dream's own counters may differ, since a held pass that was
+retried pulls twice for the same members, and held passes are left out of
+those counters. Both comparisons sort the lists inside those fields, so the
+order the dream wrote its claims in never counts.
+
+The instrument fingerprints the probes apart from the scalar corpus, so
+adding them leaves the naive control's contexts unchanged. An artifact
+recorded before the probe existed carries no probe result, so `--report`
+fails it rather than refusing it: a set of old artifacts reports
+`set_probe.members_lost` failed on every rung, because an artifact that never
+ran the probe cannot show it lost nothing. Only a mix of old and new artifacts
+is refused, since their instruments differ. In `ladder_pair_compare.py` a pre
+arm without a probe result fails `set_probe.members_lost` and is not
+comparable. Record each of them again.
+
+The probe has not been run yet. Its first ladder run is pending and needs the
+maintainer's authorisation. The control arm for the members hint is the same
+extractor with `memory.dream.known_members_window` at 0, and the rung config
+needs that key once the daemon has it.
+
 The abstention sub-sweep (`--abstain`) sweeps a **2-D grid** of the cortex guard
 `guard_min_score ∈ {0.3, 0.5, 0.65, 0.75, 0.85}` × `search_confidence_floor ∈
 {0.0, 0.5, 0.65, 0.70, 0.75, 0.80}` and reports, per cell:
