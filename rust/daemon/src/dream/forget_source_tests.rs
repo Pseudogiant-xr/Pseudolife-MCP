@@ -1367,6 +1367,47 @@ async fn a_compaction_after_a_forget_keeps_what_a_rollback_restores_from() {
     compaction_keeps_what_a_rollback_restores_from(true).await;
 }
 
+/// A rollback already past its checks keeps its run's history through a
+/// compaction, even when a newer dream run fails meanwhile and so puts the
+/// run out of reach of later rollbacks: it still declines the member note
+/// A alone supplied.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_under_way_keeps_its_history_through_a_compaction() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Bought Root at the weekend.";
+    let b_note = "Sold Root on Sunday.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    dream(&svc, &ready, a_note, a, &[add("board games", "Root")]).await;
+    dream(
+        &svc,
+        &ready,
+        b_note,
+        b,
+        &[(claim("user", "board games", "Root", Some("remove")), 0.9)],
+    )
+    .await;
+    forget(&svc, &ready, a_note).await;
+    let (reached, go) = crate::dream::rollback::gap::install("rollback-admitted");
+    let (rolled, purged) = tokio::join!(roll_back(&svc, &ready), async {
+        reached.notified().await;
+        let failed = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+        finish_run_row(&ready, failed, "failed", Some(0.0), 0, json!({}))
+            .await
+            .unwrap();
+        let purged = compact_long_after(&svc, &ready).await;
+        go.notify_one();
+        purged
+    });
+    assert_eq!(outcomes(&rolled), ["partial:source_forgotten"], "{rolled}");
+    assert_eq!(purged, 0, "the run's history is pinned");
+    assert_eq!(resident(&ready, "user", "board games"), [], "{rolled}");
+    assert_eq!(stored(&ready, "user", "board games").await, [], "{rolled}");
+    marks_agree(&ready).await;
+}
+
 /// Compaction keeps history only for the runs a rollback can still
 /// replay: a run still going, and the committed runs after the newest
 /// failed one. A failed run refuses a rollback of every run before it, so

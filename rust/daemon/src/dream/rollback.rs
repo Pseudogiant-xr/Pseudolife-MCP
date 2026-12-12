@@ -108,11 +108,12 @@ fn run_of(r: &tokio_postgres::Row) -> Run {
 /// dream run a rollback can still replay: any still running, and every
 /// committed one newer than the newest failed run, since a failed run
 /// refuses a rollback of every run before it (`newer_unjournaled_runs`)
-/// and the journal prune drops those runs before it. A record one of them
-/// displaced is what its rollback restores
-/// from, so compaction keeps it (`CortexStore::compact`): without it the
-/// restored value's sources, and whether a forget left it with none, would
-/// be lost (#2377).
+/// and the journal prune drops those runs before it; and the run of every
+/// rollback under way ([`Admitted`]), which replays even if a newer run
+/// fails meanwhile. A record one of them displaced is what its rollback
+/// restores from, so compaction keeps it (`CortexStore::compact`): without
+/// it the restored value's sources, and whether a forget left it with none,
+/// would be lost (#2377).
 pub(crate) async fn replayable_windows(ready: &Ready) -> Result<Vec<(f64, f64)>, String> {
     let rows = crate::txn::with_client(ready.storage.client(), |c| async move {
         c.query(
@@ -125,13 +126,55 @@ pub(crate) async fn replayable_windows(ready: &Ready) -> Result<Vec<(f64, f64)>,
     })
     .await
     .map_err(|e| e.to_string())?;
-    Ok(rows
+    let mut windows: Vec<(f64, f64)> = rows
         .iter()
         .map(|r| {
             let finished: Option<f64> = r.get(1);
             (r.get(0), finished.unwrap_or(f64::INFINITY))
         })
-        .collect())
+        .collect();
+    windows.extend(Admitted::windows());
+    Ok(windows)
+}
+
+/// The windows of the rollbacks under way, each pinned from its admission
+/// (under the write lock, where compaction reads it) until the rollback
+/// returns. Process-wide: a daemon holds one bank, and in a test process
+/// with several banks a pin can only spare more history, never less.
+static ADMITTED: std::sync::Mutex<Vec<(u64, f64, f64)>> = std::sync::Mutex::new(Vec::new());
+static ADMITTED_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One rollback's pin on its run's window; dropping it unpins.
+struct Admitted(u64);
+
+impl Admitted {
+    fn pin(run: &Run) -> Admitted {
+        let seq = ADMITTED_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let hi = run.finished_at.unwrap_or(f64::INFINITY);
+        ADMITTED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((seq, run.started_at, hi));
+        Admitted(seq)
+    }
+
+    fn windows() -> Vec<(f64, f64)> {
+        ADMITTED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|&(_, lo, hi)| (lo, hi))
+            .collect()
+    }
+}
+
+impl Drop for Admitted {
+    fn drop(&mut self) {
+        ADMITTED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|&(seq, _, _)| seq != self.0);
+    }
 }
 
 async fn latest_committed(c: &Client) -> Result<Option<Run>, ToolError> {
@@ -865,9 +908,13 @@ pub(crate) async fn rollback(
     run_id: Option<Option<i64>>,
 ) -> Result<Value, ToolError> {
     let client = ready.storage.client();
-    let target = {
+    // Pinned under the lock compaction holds, so no compaction between
+    // here and the replay purges the history it restores from.
+    let (target, _admitted) = {
         let _ws = ready.write.lock().await;
-        reads(client, |c| async move { latest_committed(c).await }).await?
+        let target = reads(client, |c| async move { latest_committed(c).await }).await?;
+        let admitted = target.as_ref().map(Admitted::pin);
+        (target, admitted)
     };
     let Some(target) = target else {
         return Ok(json!({"error": "no_committed_run"}));
@@ -888,6 +935,8 @@ pub(crate) async fn rollback(
     if !blocking.is_empty() {
         return Ok(json!({"error": "newer_unjournaled_runs", "runs": blocking}));
     }
+    #[cfg(test)]
+    gap::pause("rollback-admitted").await;
     let rows = {
         let _ws = ready.write.lock().await;
         let id = target.id;
