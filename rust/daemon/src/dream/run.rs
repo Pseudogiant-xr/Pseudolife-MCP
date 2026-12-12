@@ -1416,6 +1416,10 @@ struct Counts {
     /// contained in theirs (`contained_members`, #2365): a possible
     /// duplicate, counted outside the tally so `claims()` is unchanged.
     added_with_contained: i64,
+    /// Uncited adds the literal gate let through because they named a
+    /// current member exactly, and that confirmed it (#2352 A3): how often
+    /// the exemption fires, counted outside the tally like the gate's own.
+    literal_exempt_confirmed: i64,
     span_flagged: i64,
     span_parked: i64,
     qt_parked: i64,
@@ -1536,7 +1540,7 @@ impl Pass<'_> {
         }
         m.insert("literal_flagged".into(), json!(c.literal_flagged));
         m.insert("literal_dropped".into(), json!(c.literal_dropped));
-        with_contained(&mut m, c);
+        rust_only_counts(&mut m, c);
         m.insert("span_flagged".into(), json!(c.span_flagged));
         m.insert("span_parked".into(), json!(c.span_parked));
         m.insert("quarantine_parked".into(), json!(c.qt_parked));
@@ -1965,7 +1969,9 @@ impl Pass<'_> {
         {
             let bad = gates::literal_violations(&claim.value, self.gate_corpus(sid));
             // An add naming a current member of this slot exactly confirms
-            // it and writes no literal the slot does not hold (#2352 A3).
+            // it and writes no literal the slot does not hold (#2352 A3),
+            // only while the members hint is on: with the window at 0 the
+            // dream drops the claim, as before the hint existed.
             // A remove stays gated: with "Pixel 8" and "Pixel 9" current, a
             // remove the notes do not cite could retire the wrong one.
             // The snapshot read here is unlocked, so the add carries
@@ -1978,7 +1984,7 @@ impl Pass<'_> {
                 // Under "log" every claim is written, as on master, so the
                 // exemption (and its confirm-only add) applies only where
                 // the gate drops.
-                if cfg.literal_gate == "enforce" && exempt() {
+                if cfg.literal_gate == "enforce" && cfg.known_members_window > 0 && exempt() {
                     confirm_only = true;
                 } else {
                     self.c.literal_flagged += 1;
@@ -2143,6 +2149,9 @@ impl Pass<'_> {
             self.c.literal_flagged += 1;
             self.c.literal_dropped += 1;
             return Ok(());
+        }
+        if confirm_only {
+            self.c.literal_exempt_confirmed += 1;
         }
         self.c.bump(&action);
         if action == "member_added"
@@ -2765,14 +2774,16 @@ async fn run_locked(
     Ok(m)
 }
 
-/// `member_added_with_contained`, only when some add listed contained members, as an
-/// action count appears only when that action happened.
-fn with_contained(m: &mut Map<String, Value>, c: &Counts) {
-    if c.added_with_contained > 0 {
-        m.insert(
-            "member_added_with_contained".into(),
-            json!(c.added_with_contained),
-        );
+/// `literal_exempt_confirmed` and `member_added_with_contained`, each only
+/// when not 0, as an action count appears only when that action happened.
+fn rust_only_counts(m: &mut Map<String, Value>, c: &Counts) {
+    for (key, n) in [
+        ("literal_exempt_confirmed", c.literal_exempt_confirmed),
+        ("member_added_with_contained", c.added_with_contained),
+    ] {
+        if n > 0 {
+            m.insert(key.into(), json!(n));
+        }
     }
 }
 
@@ -2781,7 +2792,7 @@ fn with_contained(m: &mut Map<String, Value>, c: &Counts) {
 fn counters_tail(m: &mut Map<String, Value>, c: &Counts, _committed: bool) {
     m.insert("literal_flagged".into(), json!(c.literal_flagged));
     m.insert("literal_dropped".into(), json!(c.literal_dropped));
-    with_contained(m, c);
+    rust_only_counts(m, c);
     m.insert("span_flagged".into(), json!(c.span_flagged));
     m.insert("span_parked".into(), json!(c.span_parked));
     m.insert("quarantine_parked".into(), json!(c.qt_parked));

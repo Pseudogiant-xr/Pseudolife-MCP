@@ -145,6 +145,10 @@ struct LastRun {
     /// duplicates. Reported exactly when `claims` is: 0 when none, null when
     /// the run ended without counting its claims.
     member_added_with_contained: Option<u64>,
+    /// Uncited adds the literal gate let through because they named a
+    /// current member exactly (only while `known_members_window` is above
+    /// 0), each confirming it. Reported exactly when `claims` is.
+    literal_exempt_confirmed: Option<u64>,
     hold_phase: Option<String>,
     error: Option<String>,
     /// The cause in words, when the result gave one: the extractor's error
@@ -164,6 +168,7 @@ impl LastRun {
             "claims": self.claims,
             "quarantined": self.quarantined,
             "member_added_with_contained": self.member_added_with_contained,
+            "literal_exempt_confirmed": self.literal_exempt_confirmed,
             "hold_phase": self.hold_phase,
             "error": self.error,
             "detail": self.detail,
@@ -230,6 +235,7 @@ struct Ended {
     claims: Option<u64>,
     quarantined: Option<u64>,
     member_added_with_contained: Option<u64>,
+    literal_exempt_confirmed: Option<u64>,
     hold_phase: Option<String>,
     error: Option<String>,
     detail: Option<String>,
@@ -312,6 +318,8 @@ fn ended(result: &Result<Map<String, Value>, ToolError>) -> Ended {
         // them, so this is the only run that sees the adds.
         member_added_with_contained: count(m, "claims")
             .map(|_| count(m, "member_added_with_contained").unwrap_or(0)),
+        literal_exempt_confirmed: count(m, "claims")
+            .map(|_| count(m, "literal_exempt_confirmed").unwrap_or(0)),
         hold_phase: m
             .get("hold_phase")
             .and_then(Value::as_str)
@@ -359,6 +367,7 @@ impl Drop for Flight<'_> {
                 claims: end.claims,
                 quarantined: end.quarantined,
                 member_added_with_contained: end.member_added_with_contained,
+                literal_exempt_confirmed: end.literal_exempt_confirmed,
                 hold_phase: end.hold_phase,
                 error: end.error,
                 detail: end.detail,
@@ -500,6 +509,21 @@ mod tests {
         assert_eq!(last["pulled"], json!(3));
         assert_eq!(last["claims"], json!(5));
         assert_eq!(last["member_added_with_contained"], json!(0));
+        assert_eq!(last["literal_exempt_confirmed"], json!(0));
+    }
+
+    /// How often the literal gate's exemption confirmed a member (#2352)
+    /// shows in the status, as the contained-member tally does.
+    #[test]
+    fn the_exempt_confirm_count_reaches_the_last_run() {
+        let f = Flights::default();
+        let flight = f.begin(Trigger::Rest, 10.0).unwrap();
+        flight.finish(&Ok(ok(json!({"pulled": 2, "claims": 3,
+                                    "literal_exempt_confirmed": 2}))));
+        assert_eq!(f.view().1["literal_exempt_confirmed"], json!(2));
+        let flight = f.begin(Trigger::Mcp, 20.0).unwrap();
+        flight.finish(&Err(ToolError::refused("dream_disabled", None)));
+        assert_eq!(f.view().1["literal_exempt_confirmed"], json!(null));
     }
 
     /// The dream tally of adds beside a contained member (#2352 step 3) shows

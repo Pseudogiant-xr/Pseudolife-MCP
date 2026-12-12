@@ -59,6 +59,14 @@ async fn entry(ready: &Ready, text: &str) -> i64 {
     .get(0)
 }
 
+/// The fixture's dream settings with the members hint on: the literal
+/// gate's exemption applies only then.
+fn hint_on(svc: &Service) -> DreamConfig {
+    let mut cfg = svc.config.dream.clone();
+    cfg.known_members_window = 30;
+    cfg
+}
+
 fn current(ready: &Ready, attribute: &str) -> Vec<String> {
     ready
         .cortex
@@ -103,8 +111,10 @@ async fn only_an_add_of_a_current_member_passes_the_literal_gate() {
     .unwrap();
 
     let caller = caller();
+    let on = hint_on(&svc);
     let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
     let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.cfg = &on;
     // No digit anywhere: every digit-bearing value is uncited.
     let note = "I still play my Switch every weekend; sold my old Pixel.";
     let src = entry(&ready, note).await;
@@ -134,6 +144,7 @@ async fn only_an_add_of_a_current_member_passes_the_literal_gate() {
     );
     assert_eq!(pass.c.literal_flagged, 6);
     assert_eq!(pass.c.literal_dropped, 6);
+    assert_eq!(pass.c.literal_exempt_confirmed, 1);
     assert_eq!(current(&ready, "consoles"), ["Switch 2"]);
     assert!(current(&ready, "phones").is_empty());
     assert!(current(&ready, "consoles sold").is_empty());
@@ -162,8 +173,10 @@ async fn a_member_retired_while_an_exempt_add_waits_is_not_restored() {
     let (svc, ready) = fixture_service().await;
     seed(&svc, &ready, "consoles", "Switch 2").await;
     let caller = caller();
+    let on = hint_on(&svc);
     let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
     let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.cfg = &on;
     let note = "I still play my Switch every weekend.";
     let src = entry(&ready, note).await;
     pass.batch_text = note.into();
@@ -208,6 +221,7 @@ async fn a_member_retired_while_an_exempt_add_waits_is_not_restored() {
     assert_eq!(snap.records.len(), rows, "a member row was written");
     assert_eq!(pass.c.literal_flagged, 1);
     assert_eq!(pass.c.literal_dropped, 1);
+    assert_eq!(pass.c.literal_exempt_confirmed, 0);
     assert!(
         !pass.c.tally.contains_key("member_added"),
         "{:?}",
@@ -219,6 +233,62 @@ async fn a_member_retired_while_an_exempt_add_waits_is_not_restored() {
         pass.c.tally
     );
     assert_eq!(pass.c.claims(), 0);
+}
+
+/// The exemption ships off with the hint: with `known_members_window` at 0
+/// an uncited add of an exact current member is flagged and dropped, as
+/// before the hint existed, and only a window above 0 lets it confirm,
+/// counted as an exempt confirm.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn the_literal_gate_exemption_is_off_with_the_hint() {
+    let (svc, ready) = fixture_service().await;
+    assert_eq!(svc.config.dream.known_members_window, 0);
+    seed(&svc, &ready, "consoles", "Switch 2").await;
+    let caller = caller();
+    let note = "I still play my Switch every weekend.";
+    let src = entry(&ready, note).await;
+    let exact = claim("user", "consoles", " switch 2 ", Some("add"));
+    let known = HashSet::new();
+    let mut new_entities = Vec::new();
+
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut off = pass(&svc, &ready, &caller, run_id);
+    off.batch_text = note.into();
+    off.claim(&exact, Some(src), None, &known, &mut new_entities)
+        .await
+        .unwrap();
+    assert_eq!(
+        (off.c.literal_flagged, off.c.literal_dropped),
+        (1, 1),
+        "{:?}",
+        off.c.tally
+    );
+    assert!(
+        !off.c.tally.contains_key("member_confirmed"),
+        "{:?}",
+        off.c.tally
+    );
+    assert_eq!(off.c.literal_exempt_confirmed, 0);
+    let mut m = Map::new();
+    counters_tail(&mut m, &off.c, true);
+    assert!(!m.contains_key("literal_exempt_confirmed"), "{m:?}");
+
+    let on_cfg = hint_on(&svc);
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut on = pass(&svc, &ready, &caller, run_id);
+    on.cfg = &on_cfg;
+    on.batch_text = note.into();
+    on.claim(&exact, Some(src), None, &known, &mut new_entities)
+        .await
+        .unwrap();
+    assert_eq!((on.c.literal_flagged, on.c.literal_dropped), (0, 0));
+    assert_eq!(on.c.tally["member_confirmed"], json!(1), "{:?}", on.c.tally);
+    assert_eq!(on.c.literal_exempt_confirmed, 1);
+    let mut m = Map::new();
+    counters_tail(&mut m, &on.c, true);
+    assert_eq!(m["literal_exempt_confirmed"], json!(1));
+    assert_eq!(current(&ready, "consoles"), ["Switch 2"]);
 }
 
 /// A confirm-only add that finds no current member equal to its value
