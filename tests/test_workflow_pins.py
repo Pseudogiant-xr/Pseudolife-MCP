@@ -2146,8 +2146,6 @@ def test_a_word_that_decides_what_compose_pulls_is_read_or_taken_as_pulling(tmp_
 @pytest.mark.parametrize("script", [
     BUILT_APP + HELPER + "compose up --no-build --wait\ncompose logs\ncompose down --volumes",
     BUILT_APP + HELPER + "compose run --rm --no-deps app true",
-    # A helper nobody calls runs nothing.
-    'unused() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\n',
     # Words after `run`'s service are the container's own.
     BUILT_APP + 'docker compose -f ops/compose-build-string.yml run --rm app "$@"',
     BUILT_APP + 'docker compose -f ops/compose-build-string.yml logs "$SERVICE"',
@@ -2201,8 +2199,57 @@ def test_a_build_in_a_function_counts_only_where_it_is_called(tmp_path, script, 
     assert any(why in reason for reason in found), found
 
 
+# A function is matched by the word that names it (PowerShell's without case
+# or a scope), and one no call this guard reads reaches is judged where it is
+# defined, crediting none of its builds.
+@pytest.mark.parametrize(("script", "shell", "why"), [
+    ('unused() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\n', "bash", "`postgres:18`"),
+    ("Echo() {\n  docker compose -f ops/compose-mixed.yml pull\n}\nEcho", "bash", "`postgres:18`"),
+    ("function global:B { docker compose -f ops/compose-mixed.yml pull }\nB", "pwsh", "`postgres:18`"),
+    ("function B { docker compose -f ops/compose-mixed.yml pull }\nb", "pwsh", "`postgres:18`"),
+])
+def test_a_function_is_judged_however_it_is_named_or_reached(tmp_path, script, shell, why):
+    found = run_reasons(tmp_path, script, COMPOSE_ROUND4, f"  shell: {shell}\n")
+    assert any(why in reason for reason in found), found
+
+
+def test_an_uncalled_function_credits_no_build(tmp_path):
+    script = "b() {\n  docker build -t app:prep -f ops/ok.df ops\n}\n"
+    jobs = ("jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+            f"      - run: |\n{textwrap.indent(script, '          ')}"
+            "      - run: docker run --rm app:prep true\n")
+    found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=jobs))
+    assert any("no earlier step of this job built and loaded `app:prep`" in reason for reason in found), found
+
+
 def test_a_build_in_a_called_function_is_credited(tmp_path):
     script = "b() {\n  docker build -t app:prep -f ops/ok.df ops\n}\nb\ndocker run --rm app:prep true"
+    assert run_reasons(tmp_path, script, BUILD_FILES) == []
+
+
+# A function named after a command this guard reads hides which of the two a
+# line runs, so it is refused, under the name its shell matches: PowerShell's
+# without case or a scope, and any spelling of pip or Python the guard reads.
+SHADOWED = "which hides the command this guard reads under that name"
+
+
+@pytest.mark.parametrize(("script", "shell"), [
+    ("docker run --rm postgres:18 true\ndocker() { :; }", "bash"),
+    ("pip install requests\npip() { :; }", "bash"),
+    ("cd() { :; }\ncd ops\ndocker build -t app:prep -f ok.df .", "bash"),
+    ("b() { docker run --rm postgres:18 true; }\nb\ndocker() { :; }", "bash"),
+    ("pip3.11 install requests\npip3.11() { :; }", "bash"),
+    ("python3.12 -m pip install requests\npython3.12() { :; }", "bash"),
+    ("docker run --rm postgres:18 true\nfunction Docker { }", "pwsh"),
+    ("docker run --rm postgres:18 true\nfunction global:docker { }", "pwsh"),
+])
+def test_a_function_named_after_a_command_the_guard_reads_is_refused(tmp_path, script, shell):
+    found = run_reasons(tmp_path, script, BUILD_FILES, f"  shell: {shell}\n")
+    assert any(SHADOWED in reason for reason in found), found
+
+
+def test_a_helper_with_a_name_of_its_own_is_read_through(tmp_path):
+    script = "build_app() { docker build -t app:prep -f ops/ok.df ops; }\nbuild_app\ndocker run --rm app:prep true"
     assert run_reasons(tmp_path, script, BUILD_FILES) == []
 
 
@@ -2214,6 +2261,9 @@ def test_a_build_in_a_called_function_is_credited(tmp_path):
     "docker build -t app:prep -f ops/ok.df ops\ndocker image prune --all=true -f\ndocker run --rm app:prep true",
     "docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml down --rmi all\n"
     "docker run --rm app:local true",
+    # Docker folds only docker.io and index.docker.io: a mirror's name is another image.
+    "docker build -t mirror.gcr.io/library/app:1 -f ops/ok.df ops\ndocker run --rm app:1 true",
+    "docker build -t registry-1.docker.io/library/app:1 -f ops/ok.df ops\ndocker run --rm app:1 true",
     "docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml down --rmi=local\n"
     "docker run --rm app:local true",
     'docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml down $FLAGS\n'

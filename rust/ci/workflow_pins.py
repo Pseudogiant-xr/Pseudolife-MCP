@@ -44,10 +44,13 @@ or the directory has moved. So a compose subcommand or option it cannot read
 counts every service as pulled; a shell function's docker commands and
 directory changes are read where the function is called, in the directory
 the shell is in then, with the call's words for ``"$@"`` and ``$1`` to
-``$9`` (an exit handler's when the script ends); a directory change anywhere
-in a loop's body moves the whole loop; a removal of images it cannot read
-ends every build's credit; and ``BUILDX_BUILDER`` named anywhere in the file
-outside a comment counts as another builder.
+``$9`` (an exit handler's when the script ends, and one no call reaches
+where it is defined, crediting none of its builds), and a function named
+after a command this guard reads is refused, since a line could run either;
+a directory change anywhere in a loop's body moves the whole loop; a
+removal of images it cannot read ends every build's credit; and
+``BUILDX_BUILDER`` named anywhere in the file outside a comment counts as
+another builder.
 
 The guard reads the parsed workflow (each job's and step's ``uses:`` and
 each ``run:`` script, split into commands the way its shell splits them)
@@ -1724,6 +1727,7 @@ class _Read:
     traps: list = field(default_factory=list)  # (line, (dialect, text)) of exit handlers, read as the script ends
     in_body: bool = False  # reading a function's body where it is defined, not where it runs
     calls: int = 0  # how many function calls deep the reading is
+    called: set = field(default_factory=set)  # the functions a call this guard read reached
 
 
 def _read_commands(text: str, dialect: str, directory: str, root: Path, read: _Read, offset: int = 0):
@@ -1734,12 +1738,15 @@ def _read_commands(text: str, dialect: str, directory: str, root: Path, read: _R
                                       "so what it runs cannot be checked", "balance its quotes and brackets"))
         return
     read.functions |= functions
-    for function in sorted(functions & _recognised()):
+    # Compared as the shell matches a call: PowerShell's `function Docker` or
+    # `function global:docker` hides `docker`, and `pip3.11()` hides pip.
+    for function in sorted(name for name in functions if _reads_itself(_function_key(name, dialect))):
         read.findings.append((offset, f"the script defines a function named {function!r}, which hides the command "
                                       "this guard reads under that name", "give the function another name"))
     for command in commands:
         if command.function is not None:
-            read.bodies.setdefault(command.function, []).append((command, dialect))
+            read.bodies.setdefault(_function_key(command.function, dialect), []).append(
+                (command, dialect, offset + command.line))
     saved_traps, read.traps = read.traps, []
     outer, loops = read.in_body, set()
     for command in commands:
@@ -1769,12 +1776,39 @@ POSITIONAL_ONE = re.compile(r"\$(?:([1-9])|\{([1-9])\})")
 MAX_CALL_DEPTH = 8
 
 
+def _function_key(name: str, dialect: str) -> str:
+    """A function's name as its shell matches a call to it: bash's exact
+    word; PowerShell's without case or a scope (`global:B` is called `B`)."""
+    if dialect == "pwsh":
+        return re.sub(r"(?i)^(?:global|script|local|private):", "", name).lower()
+    return name
+
+
 def _function_body(name: str, read: _Read, dialect: str) -> list | None:
-    if name in read.bodies:
-        return read.bodies[name]
-    if dialect == "pwsh":  # PowerShell names are case-insensitive
-        return next((body for key, body in read.bodies.items() if key.lower() == name.lower()), None)
-    return None
+    return read.bodies.get(_function_key(name, dialect))
+
+
+def _is_function(name: str, read: _Read, dialect: str) -> bool:
+    key = _function_key(name, dialect)
+    return key in read.bodies or key in {_function_key(function, dialect) for function in read.functions}
+
+
+def _judge_uncalled(read: _Read, directory: str, root: Path):
+    """A function no call this guard read reaches is judged where it is
+    defined, as if called with words it cannot read: its docker commands are
+    read, and none of its builds is credited."""
+    start = len(read.images)
+    for key in list(read.bodies):
+        if key in read.called:
+            continue
+        read.called.add(key)
+        read.calls += 1
+        try:
+            for command, inner, line in read.bodies[key]:
+                _replay(command.words, line, directory, root, read, inner)
+        finally:
+            read.calls -= 1
+    read.images[start:] = [entry for entry in read.images[start:] if entry[1] != "built"]
 
 
 def _changes_directory(words: list[Word], read: _Read, dialect: str, depth: int = 0) -> bool:
@@ -1783,11 +1817,10 @@ def _changes_directory(words: list[Word], read: _Read, dialect: str, depth: int 
     _, words = _strip(words)
     if not words or words[0].dynamic:
         return False
-    name = _basename(words[0].text)
-    if name in DIRECTORY_CHANGES:
+    if _basename(words[0].text) in DIRECTORY_CHANGES:
         return True
-    body = _function_body(name, read, dialect) if depth < MAX_CALL_DEPTH else None
-    return any(_changes_directory(command.words, read, inner, depth + 1) for command, inner in body or ())
+    body = _function_body(words[0].text, read, dialect) if depth < MAX_CALL_DEPTH else None
+    return any(_changes_directory(command.words, read, inner, depth + 1) for command, inner, _ in body or ())
 
 
 def _positional(words: list[Word], arguments: list[Word]) -> list[Word]:
@@ -1812,6 +1845,7 @@ def _call(name: str, arguments: list[Word], line: int, directory: str, root: Pat
     where the function is called, in the directory the shell is in then,
     with the call's words for "$@" and $1 to $9 (a body that shifts or sets
     them keeps them unread)."""
+    read.called.add(_function_key(name, dialect))
     body = _function_body(name, read, dialect)
     if not body:
         return
@@ -1821,10 +1855,10 @@ def _call(name: str, arguments: list[Word], line: int, directory: str, root: Pat
                               "call the docker command from a shallower function"))
         return
     unread = any((_strip(command.words)[1] or [Word("")])[0].text in ("shift", "set", "getopts")
-                 for command, _ in body)
+                 for command, _, _ in body)
     read.calls += 1
     try:
-        for command, inner in body:
+        for command, inner, _ in body:
             words = command.words if unread or inner != "bash" else _positional(command.words, arguments)
             _replay(words, line, directory, root, read, inner)
     finally:
@@ -1839,8 +1873,8 @@ def _replay(words: list[Word], line: int, directory: str, root: Path, read: _Rea
         return
     name = "." if words[0].text == "." else _basename(words[0].text)
     arguments = words[1:]
-    if _function_body(name, read, dialect) is not None:
-        _call(name, arguments, line, directory, root, read, dialect)
+    if _is_function(words[0].text, read, dialect):
+        _call(words[0].text, arguments, line, directory, root, read, dialect)
     elif name in DIRECTORY_CHANGES:
         read.moved = True
     elif name in WRAPPER_OPTIONS:
@@ -1879,6 +1913,13 @@ def _recognised() -> set[str]:
     return (PLAIN_COMMANDS | PRINTERS | BLOCK_RUNNERS | DIRECTORY_CHANGES | set(WRAPPER_OPTIONS)
             | set(GLOBAL_OPTIONS) | DOWNLOADERS | POSIX_SHELLS | POWERSHELLS
             | set(TEXT_RUNNERS) | {"pip", "pip3", "python", "python3", "py", "source", ".", "eval", "trap"})
+
+
+def _reads_itself(name: str) -> bool:
+    """Whether the guard has a rule for a command run by this name, as its
+    dispatch reads it (any pip or Python spelling, `.exe` dropped)."""
+    name = _basename(name)
+    return name in _recognised() or bool(PIP_WORD.fullmatch(name) or INTERPRETER.fullmatch(name))
 
 
 PIP_SETTING = re.compile(r"(?i)(?:^|[\s;'\"(]|env:)PIP_(?P<name>[A-Z0-9_]+)\s*=|(?i:env:)PIP_(?P<variable>[A-Z0-9_]+)")
@@ -1964,9 +2005,9 @@ def _read_one(command: Command, line: int, directory: str, root: Path, read: _Re
         return
     name = "." if first.text == "." else _basename(first.text)
     arguments = words[1:]
-    if name in read.functions or _function_body(name, read, dialect) is not None:
+    if _is_function(first.text, read, dialect):
         if not read.in_body:  # a call inside a body runs when that body runs
-            _call(name, arguments, line, directory, root, read, dialect)
+            _call(first.text, arguments, line, directory, root, read, dialect)
         return  # the function's other commands are read where it is defined
     if name in TEXT_RUNNERS:
         read.findings.append((line, *TEXT_RUNNERS[name]))
@@ -2489,6 +2530,7 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
     for number, dialect in enumerate(dialects):
         read = _Read(text=script.text, dialect=dialect, file_text="\n".join(source_lines))
         _read_commands(script.text, dialect, script.directory, root, read)
+        _judge_uncalled(read, script.directory, root)
         for line, reason, fix in read.findings:
             findings.append(Finding(file, _physical_line(script, source_lines, line, ""), reason, fix))
         for index, line, command, arguments, why in read.fetches:
@@ -2876,15 +2918,21 @@ REFRESH = ("name it as <repository>:<tag>@sha256:<digest of its multi-platform i
 
 
 def local_image(ref: str) -> str:
-    """The name Docker stores an image under: a Docker Hub spelling folded
-    to its short form (`docker.io/library/app` is `app`), and `:latest` added
-    to a name with no tag. Build credit is kept and compared in this form."""
+    """The name Docker stores an image under: `docker.io/`,
+    `index.docker.io/` and `library/` folded (`docker.io/library/app` is
+    `app`), and `:latest` added to a name with no tag. Build credit is kept
+    and compared in this form."""
     if "@" in ref or "$" in ref:
         return ref
     name, colon, tag = ref.rpartition(":")
     if not colon or "/" in tag:
         name, tag = ref, "latest"
-    return f"{hub_repository(name)}:{tag}"
+    return f"{LOCAL_SPELLING.sub('', name, count=1)}:{tag}"
+
+
+# The Docker Hub spellings Docker itself folds when it names a local image;
+# a mirror's or registry-1's name is another image.
+LOCAL_SPELLING = re.compile(r"^(?:(?:docker\.io|index\.docker\.io)/)?(?:library/(?=[^/]+$))?")
 
 
 def image_refusal(ref: str, built: set | frozenset = frozenset()) -> str | None:
