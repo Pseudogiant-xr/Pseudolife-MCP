@@ -3007,7 +3007,22 @@ def r7_reasons(tmp_path, shell: str, script: str, runs_on: str = "ubuntu-latest"
     ("bash", f"docker buildx create --driver-opt image={PINNED},image=moby/buildkit:latest", "",
      "a --driver-opt this guard cannot read"),
     ("bash", f"docker buildx create --driver-opt '\"image=moby/buildkit:latest\",network=host'", "",
+     "its tag can move"),  # read as buildx's CSV
+    ("bash", f"docker buildx create --driver-opt 'image={PINNED},\"image=moby/buildkit:latest\"'", "",
      "a --driver-opt this guard cannot read"),
+    ("bash", f"docker buildx create --driver-opt 'image={PINNED},\"env.A=1'", "", "a --driver-opt this guard cannot read"),
+    # Go's CSV reads only the first record, so a line break outside quotes
+    # would hide what follows it from buildx and docker.
+    ("bash", f"docker buildx create --driver-opt $'network=host\\nx,image={PINNED}'", "",
+     "a --driver-opt this guard cannot read"),
+    ("bash", f"docker run --rm --mount $'type=bind,source=/tmp,target=/x\\rtype=image' {PINNED} true", "",
+     "cannot read"),
+    # Unquoted, a PowerShell variable holding an array becomes several
+    # arguments, and an unset one none, so the words after it shift.
+    ("pwsh", f"docker run --rm -e $x {PINNED} true", "", "may become several words"),
+    ("pwsh", f"docker run --rm -e $env:CONTAINER_ENV {PINNED} true", "", "may become several words"),
+    ("pwsh", f"docker run --rm -e ${{env:CONTAINER_ENV}} {PINNED} true", "", "may become several words"),
+    ("bash", f"docker run --rm -e ${{env:X}} {PINNED} true", "", "may become several words"),  # bash's own ${...}
     # `docker run --mount type=image` mounts an image's files.
     ("bash", f"docker run --rm --mount type=image,source=moby/buildkit:latest,target=/x {PINNED} true", "",
      "mounts an image"),
@@ -3055,6 +3070,10 @@ def test_a_compose_build_argument_name_it_cannot_read_is_refused(tmp_path):
     ("bash", f"docker run --rm --mount 'type=bind,\"source=/tmp/a,b\",target=/x' {PINNED} true"),
     ("pwsh", f"docker run --rm {PINNED} true"),
     ("bash", "ls ~/ *.txt"),
+    # buildx reads a driver option as CSV, so a quoted field is one option.
+    ("bash", f"docker buildx create --driver-opt 'image={PINNED},\"env.NO_PROXY=localhost,127.0.0.1\"'"),
+    # Quoted, a PowerShell environment read is always one argument.
+    ("pwsh", f'docker run --rm -e "$env:CONTAINER_ENV" {PINNED} true'),
 ])
 def test_a_word_the_shell_keeps_whole_still_passes(tmp_path, shell, script):
     assert r7_reasons(tmp_path, shell, script) == []

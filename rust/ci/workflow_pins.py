@@ -110,11 +110,14 @@ variable or substitution, a ``${{ }}`` expression, a glob, a brace or tilde
 expansion, a PowerShell splat) is never read as the literal it looks like
 (but an image this repository publishes, ``ghcr.io/<owner>/pseudolife-*``
 with ``${OWNER_LC}`` as the owner or a variable in its tag or digest, which
-is accepted unresolved, since its own images stay by tag), and a command named by one is refused in any step (a PowerShell statement
-that starts with a splat is a parse error, so it runs nothing). Where
-docker reads its options, one the shell may split, or expand into several
-words (any rewrite but a leading tilde), is refused, since it may become
-several words, options among them; one the shell keeps whole is accepted as
+is accepted unresolved, since its own images stay by tag), and a command
+named by one is refused in any step (a PowerShell statement that starts
+with a splat is a parse error, so it runs nothing). Where docker reads its
+options, one the shell may split, or expand into several words (any
+rewrite but a leading tilde; an unquoted PowerShell variable too, since
+an array becomes several arguments and an unset one none), is refused,
+since it may become several words, options among them; one the shell keeps
+whole is accepted as
 the value of an option that cannot choose an image (``-e``, ``--name``, a
 compose project name, a build argument the Dockerfile does not build from),
 counts as pulling where it decides a pull (``--pull``), must resolve where
@@ -124,8 +127,8 @@ where it names an image to remove or retag ends every build's credit. A
 build argument's name must be literal wherever a build is read
 (``--build-arg``, ``build-push-action``'s ``build-args``, a compose
 ``args:`` entry), since the name decides whether it chooses an image; a
-``--driver-opt`` or
-``docker run --mount`` this guard cannot read is refused, and so is
+``--driver-opt`` (read as buildx reads it, one CSV record) or ``docker run
+--mount`` this guard cannot read is refused, and so is
 ``--mount type=image``. Where compose reads its own options and subcommand,
 such a word (or a value of one that may split into several words) is
 refused, since it may name another compose file, and one among a
@@ -203,7 +206,13 @@ reads:
 - an action's ``with:`` inputs, which the action itself acts on (but for
   the image ``ACTION_IMAGES`` actions start and the build
   ``docker/build-push-action`` runs), so an image another action pulls by
-  default;
+  default, and one a remote container action or reusable workflow starts
+  (none is used today);
+- a quoted variable that is empty under Windows PowerShell 5.1 (``shell:
+  powershell``), which drops an empty argument, so the words after it shift
+  (PowerShell 7.3 and later pass it);
+- a compose file no workflow command names (the shipped bundle's), which
+  only the tree scan reads for the repositories it lists;
 - an image named inside a checkout script's code (the tree scan in
   ``tests/test_image_supply_chain_pins.py`` covers the third-party
   repositories it lists), a reference built from pieces at run time, how
@@ -3384,7 +3393,9 @@ def _csv_fields(text: str) -> list[str] | None:
     """``text`` split as one CSV record, as Go's encoding/csv reads it
     without lazy quotes (BuildKit's mount specs, docker's --mount): a field
     that starts with a quote runs to its closing quote, `""` inside is one
-    quote; None for a quote anywhere else, which Go refuses."""
+    quote; None for a quote anywhere else, which Go refuses, and for a line
+    break outside quotes, since Go (and buildx's csvvalue) reads only the
+    first record, so the text after it would be read by this guard alone."""
     fields, index = [], 0
     while True:
         if text.startswith('"', index):
@@ -3409,7 +3420,7 @@ def _csv_fields(text: str) -> list[str] | None:
             continue
         end = text.find(",", index)
         field = text[index:] if end < 0 else text[index:end]
-        if '"' in field:
+        if '"' in field or "\n" in field or "\r" in field:
             return None
         fields.append(field)
         if end < 0:
@@ -4050,12 +4061,16 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
             _, options = parsed
             if [word.text for word in options.get("--driver", [])] == ["docker"]:
                 return
-            # buildx reads --driver-opt as CSV; a quote, a word this guard
-            # cannot read or a second image= could name another image.
-            unread = next((word.text for word in options.get("--driver-opt", [])
-                           if word.dynamic or '"' in word.text), None)
-            images = [option.split("=", 1)[1] for word in options.get("--driver-opt", [])
-                      for option in word.text.split(",") if option.startswith("image=")]
+            # buildx reads each --driver-opt as one CSV record of key=value
+            # fields (csvToMap); a word this guard cannot read, a record Go's
+            # CSV refuses or a second image= could name another image.
+            unread, images = None, []
+            for word in options.get("--driver-opt", []):
+                fields = None if word.dynamic else _csv_fields(word.text)
+                if fields is None:
+                    unread = word.text
+                    break
+                images += [field.split("=", 1)[1] for field in fields if field.startswith("image=")]
             if unread is not None or len(images) > 1:
                 refuse(f"`docker buildx create` passes a --driver-opt this guard cannot read "
                        f"(`{unread if unread is not None else ', '.join(images)}`), which may name the BuildKit "
