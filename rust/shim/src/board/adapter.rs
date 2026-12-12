@@ -76,6 +76,83 @@ fn report_binding_overrun(file: &std::path::Path, late: Late) {
     }
 }
 
+/// The route generations of this process's binding writes (§4.2): the
+/// newest queued and the newest that landed, so an older generation never
+/// replaces a newer one, also when a newer write's wait gave up while its
+/// job still runs. Each job records its own outcome when it ends, waited
+/// for or not: one that landed raises `landed`; one that failed gives back
+/// its claim on `queued`, so the same generation is written again.
+#[derive(Default)]
+pub(super) struct Generations {
+    queued: AtomicI64,
+    landed: Arc<AtomicI64>,
+    /// Held only while a write is checked and queued, never across its
+    /// wait, so queue order is generation order.
+    order: Mutex<()>,
+}
+/// How a binding write ([`Generations::write`]) ended for its caller.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Bind {
+    /// The job ran and says the binding holds the generation (or not).
+    Done(bool),
+    /// An admitted route's generation older than one queued, or no newer
+    /// than one that landed: nothing was queued.
+    Older,
+    Failed(&'static str),
+    /// Its wait gave up; with [`Late::Behind`] nothing was queued.
+    Late(Late),
+}
+impl Generations {
+    /// Queue `job`, the binding write for `generation` on `path`'s queue,
+    /// and await it within `bound`. `job` says whether the binding on disk
+    /// now holds `generation`. `newer_only` (an admitted route's write)
+    /// skips a generation older than one queued or no newer than one that
+    /// landed; the confirm step writes the offered one regardless.
+    pub(super) async fn write(
+        self: &Arc<Self>,
+        path: &std::path::Path,
+        generation: i64,
+        newer_only: bool,
+        bound: &Bound,
+        job: impl FnOnce() -> Result<bool, &'static str> + Send + 'static,
+    ) -> Bind {
+        let queued = {
+            let _order = self.order.lock().await;
+            if newer_only
+                && (generation < self.queued.load(Ordering::Acquire)
+                    || generation <= self.landed.load(Ordering::Acquire))
+            {
+                return Bind::Older;
+            }
+            if state::stuck(path) {
+                return Bind::Late(bound.behind());
+            }
+            self.queued.fetch_max(generation, Ordering::AcqRel);
+            let me = self.clone();
+            state::offload(path, move || {
+                let result = job();
+                if matches!(result, Ok(true)) {
+                    me.landed.fetch_max(generation, Ordering::AcqRel);
+                } else {
+                    let landed = me.landed.load(Ordering::Acquire);
+                    let _ = me.queued.compare_exchange(
+                        generation,
+                        landed,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    );
+                }
+                result
+            })
+        };
+        match wait_local(bound, path, queued).await {
+            Ok(Ok(holds)) => Bind::Done(holds),
+            Ok(Err(code)) => Bind::Failed(code),
+            Err(late) => Bind::Late(late),
+        }
+    }
+}
+
 /// The fields phase 2a adds to attach and heartbeat (spec 2026-12-09 board
 /// wake, §4.1). A daemon that refuses any of them (`t3_refusal`) gets none
 /// of them again from this process, before
@@ -132,7 +209,9 @@ async fn turn_report(config: &Config, bound: &Bound) -> Map<String, Value> {
         return Map::new();
     };
     let (target, queue) = (digest.clone(), turns::sequence_path(digest));
-    let job = state::offload(&queue, move || Ok(turns::report(&target)));
+    let Some(job) = offload_free(&queue, move || Ok(turns::report(&target))) else {
+        return Map::new();
+    };
     quietly_bounded(bound, &queue, job)
         .await
         .and_then(Result::ok)
@@ -149,9 +228,11 @@ async fn armed_until(digest: Option<&std::path::Path>, bound: &Bound) -> f64 {
         return super::liveness::armed_until(None);
     };
     let (target, queue) = (path.to_path_buf(), path.with_extension("wake-armed"));
-    let job = state::offload(&queue, move || {
+    let Some(job) = offload_free(&queue, move || {
         Ok(super::liveness::armed_until(Some(&target)))
-    });
+    }) else {
+        return 0.0;
+    };
     quietly_bounded(bound, &queue, job)
         .await
         .and_then(Result::ok)
@@ -348,10 +429,16 @@ struct Mailbox {
     count: Option<u64>,
     preview: Vec<Value>,
     digest: String,
+    /// The digest's number in this process: the hooks' numbering on disk
+    /// is this plus `offset`. Every comparison in memory (`delivered`, the
+    /// wake's, the doorbell's) uses this one numbering.
     watermark: u64,
     /// False while the watermark on disk could not be read in time: no
-    /// numbered digest or ring is written until it is.
+    /// numbered digest, ring or `.seen` is written, and `.seen` on disk is
+    /// not read into `delivered`, until it is. Once it is, `offset` puts
+    /// what this process numbered meanwhile above it.
     watermark_known: bool,
+    offset: u64,
     delivered: u64,
     calls_since: usize,
     turn_seen: bool,
@@ -366,6 +453,11 @@ struct Mailbox {
     wake_watermark: Option<u64>,
     ring_due: Option<tokio::time::Instant>,
     ring_unwritten: Option<(String, String, u64)>,
+    /// A `.ring` removal was skipped while the digest's queue was stuck.
+    ring_behind: bool,
+    /// When the digest was last written; `None` also when a write was
+    /// skipped while the digest's queue was stuck, so the next update
+    /// writes it even if its text has not changed.
     digest_written: Option<tokio::time::Instant>,
     agent_written: Option<String>,
     failed_generation: Option<crate::credentials::Generation>,
@@ -417,10 +509,8 @@ pub struct Adapter {
     /// daemon refuses it, so a daemon from before host identity keeps the
     /// ring fields it does take.
     host_attach: AtomicBool,
-    /// The newest route generation whose binding was written: binding
-    /// writes run as tracked tasks, and this orders them so an older
-    /// generation never replaces a newer one.
-    bound_generation: Arc<Mutex<i64>>,
+    /// The route generations of the binding writes ([`Generations`]).
+    generations: Arc<Generations>,
     /// Whether attach still carries phase 2a's fields, and whether heartbeat
     /// does: each cleared for this process once a daemon refuses them.
     t3_attach: AtomicBool,
@@ -751,6 +841,38 @@ impl Bound {
     pub(super) fn step(step: Option<Duration>) -> Self {
         Self { step, total: None }
     }
+    /// A step bound cut at what is left of a fresh `total`.
+    #[cfg(test)]
+    pub(super) fn with_total(step: Duration, total: Duration) -> Self {
+        Self {
+            step: Some(step),
+            total: Some(Arc::new(Total {
+                limit: total,
+                spent: std::sync::Mutex::new(Duration::ZERO),
+            })),
+        }
+    }
+    /// What [`Late::Behind`] names for this bound.
+    fn behind(&self) -> Late {
+        Late::Behind(self.step.unwrap_or_default())
+    }
+}
+
+/// `state::offload` of `job` on `queue`, unless a job that outlasted an
+/// earlier bounded wait still runs there (`state::stuck`): then nothing is
+/// queued and the caller falls back as a wait that gave up does, so calls
+/// repeated while a disk hangs (each heartbeat's reads, an offer's binding
+/// write) do not pile jobs up behind it. For a step whose order matters
+/// even then (close's removal, the `.seen` mark) use `state::offload`.
+fn offload_free<T, J>(
+    queue: &std::path::Path,
+    job: J,
+) -> Option<impl std::future::Future<Output = Result<T, &'static str>> + use<T, J>>
+where
+    T: Send + 'static,
+    J: FnOnce() -> Result<T, &'static str> + Send + 'static,
+{
+    (!state::stuck(queue)).then(|| state::offload(queue, job))
 }
 
 /// How a bounded local wait ended without its job's result. The job itself
@@ -759,8 +881,10 @@ impl Bound {
 pub enum Late {
     /// It waited its own bound, which this holds.
     Over(Duration),
-    /// It was queued behind a job that outlasted an earlier wait on the same
-    /// queue (this bound) and still runs, so it was not waited for.
+    /// A job that outlasted an earlier wait on the same queue (this bound)
+    /// still runs there, so it was not waited for: a job already queued
+    /// behind it runs once it ends, and a later call queues none meanwhile
+    /// ([`offload_free`]).
     Behind(Duration),
     /// The start's total for local steps (this) ran out.
     Spent(Duration),
@@ -910,7 +1034,7 @@ impl Late {
         match self {
             Self::Over(bound) => format!("{action} {file} took over {}", seconds(bound)),
             Self::Behind(bound) => format!(
-                "{action} {file} is queued behind a file job that has run over {}",
+                "{action} {file} is held up by a file job there that has run over {}",
                 seconds(bound)
             ),
             Self::Spent(total) => format!(
@@ -967,15 +1091,121 @@ fn report_slow_once(queue: &std::path::Path, action: &str, file: &std::path::Pat
         );
     }
 }
-/// One line per queue per process for a wait at close that outlasted its
-/// bound: the job it waited for finishes on its own.
-pub(super) fn report_close_once(queue: &std::path::Path, late: Late) {
+/// What a wait at close that gave up leaves behind ([`close_line`]).
+pub(super) enum Closing<'a> {
+    /// The writes a cancelled registration left queued (`Board::close`).
+    Writes,
+    /// The removal of this session's files beside its digest
+    /// ([`Adapter::close`]).
+    Files {
+        /// The files it removes.
+        always: &'a [PathBuf],
+        /// The files it removes only while the marker still holds this
+        /// session's attachment.
+        own: &'a [PathBuf],
+        /// The files the session's next start rewrites.
+        rewritten: &'a [PathBuf],
+        /// Whether the subagent markers' removal had finished.
+        markers_removed: bool,
+    },
+}
+/// One line per queue per process for a wait at close that gave up
+/// ([`close_line`]).
+pub(super) fn report_close_once(queue: &std::path::Path, late: Late, closing: Closing) {
     if first_report(queue, 1) {
-        crate::stderrln!(
-            "pseudolife-mcp: a board file job in {} took over {} while this session closed; it finishes on its own. Fix: check that disk.",
-            queue.parent().unwrap_or(queue).display(),
-            seconds(late.bound())
-        );
+        crate::stderrln!("{}", close_line(queue, late, closing));
+    }
+}
+/// What became of a wait at close on `queue` that gave up. The job it
+/// waited for still runs, and the process joins it when it exits; what close
+/// queued behind it runs once it ends if the process is still running then,
+/// and is dropped if it is not. A removal dropped so leaves this session's
+/// files beside the digest as a killed shim would: the session's next start
+/// numbers its digest above them and rewrites the digest, `.agent` and the
+/// marker, and the next writes of the shim and the hooks replace `.seen`,
+/// `.ring` and `.turn`. The subagent markers are removed apart from that
+/// queue ([`remove_subagent_markers`]).
+pub(super) fn close_line(queue: &std::path::Path, late: Late, closing: Closing) -> String {
+    let folder = queue.parent().unwrap_or(queue).display();
+    let job = match late {
+        Late::Over(bound) => format!("was still running after the {} close waits", seconds(bound)),
+        Late::Behind(bound) => format!(
+            "had already run over {}, so close did not wait for it",
+            seconds(bound)
+        ),
+        Late::Spent(total) => format!(
+            "did not finish within the {} this session's start allows its file steps",
+            seconds(total)
+        ),
+    };
+    let then = match closing {
+        Closing::Writes => "anything a cancelled registration queued behind it there runs once it ends, unless this process exits first, which drops it".to_owned(),
+        Closing::Files {
+            always,
+            own,
+            rewritten,
+            markers_removed,
+        } => {
+            let names = |files: &[PathBuf]| {
+                files
+                    .iter()
+                    .filter_map(|file| file.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let files = match own {
+                [] => names(always),
+                own => format!(
+                    "{}, and {} while they name this session",
+                    names(always),
+                    names(own)
+                ),
+            };
+            let rewritten = names(rewritten);
+            let markers = if markers_removed {
+                "were removed"
+            } else {
+                "are still being removed, and this process waits for that before it exits"
+            };
+            format!(
+                "the removal of this session's files there ({files}) runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites {rewritten}; its subagent markers {markers}"
+            )
+        }
+    };
+    format!(
+        "pseudolife-mcp: while this session closed, a board file job in {folder} {job}; {then}. Fix: check that disk."
+    )
+}
+/// The name prefix of `digest`'s subagent markers, `<key>.sub-`. Only the
+/// plugin's `subagent-board.sh` writes them; the shim only reads them
+/// (`deliver_hint`) and removes them ([`remove_subagent_markers`],
+/// `sweep_stale`), which `the_shim_never_writes_a_subagent_marker` pins.
+fn subagent_prefix(digest: &std::path::Path) -> String {
+    format!(
+        "{}.sub-",
+        digest.file_stem().unwrap_or_default().to_string_lossy()
+    )
+}
+/// Remove `digest`'s subagent markers (`<key>.sub-*`) and nothing else.
+/// Close runs it on a blocking task of its own rather than on the digest's
+/// queue: the shim writes no marker, so no write of its own needs ordering
+/// against the removal, and a write stuck on that queue cannot keep a closed
+/// session's markers, which hold back hints (`deliver_hint`), on disk.
+fn remove_subagent_markers(digest: &std::path::Path) {
+    #[cfg(test)]
+    state::slow_disk::markers_held(digest);
+    let (Some(parent), prefix) = (digest.parent(), subagent_prefix(digest)) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+    {
+        let _ = std::fs::remove_file(entry.path());
     }
 }
 /// Whether `queue` has not had a line of `kind` yet in this process.
@@ -1510,6 +1740,7 @@ impl Adapter {
             digest: String::new(),
             watermark,
             watermark_known,
+            offset: 0,
             delivered: 0,
             calls_since: 0,
             turn_seen: false,
@@ -1522,6 +1753,7 @@ impl Adapter {
             wake_watermark: None,
             ring_due: None,
             ring_unwritten: None,
+            ring_behind: false,
             digest_written: None,
             agent_written: early_agent.clone(),
             failed_generation: None,
@@ -1559,7 +1791,7 @@ impl Adapter {
             ring_liveness: AtomicBool::new(ring_liveness),
             ring_attach: AtomicBool::new(ring_attach),
             host_attach: AtomicBool::new(host_attach),
-            bound_generation: Arc::new(Mutex::new(0)),
+            generations: Arc::default(),
             t3_attach: AtomicBool::new(t3_attach),
             t3_heartbeat: AtomicBool::new(true),
             stood_down: AtomicBool::new(false),
@@ -1670,10 +1902,7 @@ impl Adapter {
     pub async fn view(&self) -> View {
         let mailbox = self.mailbox.lock().await;
         let mut delivered = mailbox.delivered;
-        if let Some(path) = &self.config.digest
-            && let Ok(bytes) = state::read_marker(&path.with_extension("seen"), 128)
-            && let Ok(seen) = String::from_utf8_lossy(&bytes).trim().parse::<u64>()
-        {
+        if let Some(seen) = self.seen_on_disk(&mailbox) {
             delivered = delivered.max(seen);
         }
         View {
@@ -1684,6 +1913,17 @@ impl Adapter {
             wake: mailbox.wake.clone(),
             wake_watermark: mailbox.wake_watermark,
         }
+    }
+    /// The hooks' `.seen` mark in this process's numbering, while the
+    /// watermark on disk is known; `None` while it is not, or unreadable.
+    fn seen_on_disk(&self, mailbox: &Mailbox) -> Option<u64> {
+        if !mailbox.watermark_known {
+            return None;
+        }
+        let bytes =
+            state::read_marker(&self.config.digest.as_ref()?.with_extension("seen"), 128).ok()?;
+        let seen = String::from_utf8_lossy(&bytes).trim().parse::<u64>().ok()?;
+        Some(seen.saturating_sub(mailbox.offset))
     }
     async fn post_retry(&self, action: &str, body: &Value) -> Result<Value, Failure> {
         let snapshot = self
@@ -1711,7 +1951,7 @@ impl Adapter {
         }
         unreachable!()
     }
-    async fn record_failure(&self, failure: Failure) {
+    pub(super) async fn record_failure(&self, failure: Failure) {
         let failed_generation = self
             .config
             .provider
@@ -2056,32 +2296,24 @@ impl Adapter {
             generation,
         };
         let bytes = host::binding_bytes(&agent, thread_id, env, generation);
-        let (bound_generation, key, target) =
-            (self.bound_generation.clone(), path.clone(), path.clone());
-        // The wait for the generation lock (held by an admitted route's
-        // tracked write) is inside the bound too. Past it this counts as a
-        // failed write, reported once in all (not again by `agree`): the
-        // confirm step says `stand_down: false`, and the next re-attach or
-        // offer writes it again; a job already queued still runs, ahead of
-        // any later write of this path.
-        let attempt = async move {
-            let mut written = bound_generation.lock().await;
-            let read = state::offload(&key, move || {
-                host::write_binding(&target, &bytes)?;
-                Ok(host::read_binding(&target))
-            })
-            .await;
-            match read {
-                Ok(Some(binding)) if binding == expected => {
-                    *written = (*written).max(generation);
-                    true
-                }
-                _ => false,
-            }
+        let target = path.clone();
+        // Past its bound this counts as a failed write, reported once in all
+        // (not again by `agree`): the confirm step says `stand_down: false`,
+        // and the next re-attach or offer writes it again; a job already
+        // queued still runs, ahead of any later write of this path, and
+        // records whether it landed ([`Generations`]).
+        let write = move || {
+            host::write_binding(&target, &bytes)?;
+            Ok(host::read_binding(&target).is_some_and(|binding| binding == expected))
         };
-        match wait_local(&self.bound(), &path, attempt).await {
-            Ok(written) => written,
-            Err(late) => {
+        match self
+            .generations
+            .write(&path, generation, false, &self.bound(), write)
+            .await
+        {
+            Bind::Done(holds) => holds,
+            Bind::Older | Bind::Failed(_) => false,
+            Bind::Late(late) => {
                 report_binding_overrun(&path, late);
                 false
             }
@@ -2194,21 +2426,21 @@ impl Adapter {
             return;
         };
         let bytes = super::host::binding_bytes(&agent, thread_id, env, generation);
-        let generations = self.bound_generation.clone();
+        let generations = self.generations.clone();
         // Bounded too, so `close`, which waits for this task, never hangs
-        // on that disk; past it this counts as a failed write.
+        // on that disk; past it this counts as a failed write, and a job
+        // still queued records its own outcome ([`Generations`]).
         let bound = Bound::step(self.local_step);
         self.tasks.spawn(async move {
-            let mut written = generations.lock().await;
-            if generation <= *written {
-                return;
-            }
             let target = path.clone();
-            let job = state::offload(&path, move || super::host::write_binding(&target, &bytes));
-            match wait_local(&bound, &path, job).await {
-                Ok(Ok(())) => *written = generation,
-                Ok(Err(code)) => report_binding_failure(code),
-                Err(late) => report_binding_overrun(&path, late),
+            let write = move || super::host::write_binding(&target, &bytes).map(|()| true);
+            match generations
+                .write(&path, generation, true, &bound, write)
+                .await
+            {
+                Bind::Done(_) | Bind::Older => {}
+                Bind::Failed(code) => report_binding_failure(code),
+                Bind::Late(late) => report_binding_overrun(&path, late),
             }
         });
     }
@@ -2298,10 +2530,7 @@ impl Adapter {
         let mut backoff = 0usize;
         let mut failed_generation = None;
         loop {
-            let (failure, failures) = {
-                let mailbox = self.mailbox.lock().await;
-                (mailbox.failure.clone(), mailbox.failures)
-            };
+            let failure = self.mailbox.lock().await.failure.clone();
             let mut recovering = false;
             if let Some(failure) = &failure {
                 if permanent(failure)
@@ -2336,6 +2565,10 @@ impl Adapter {
             } else {
                 tokio::select! {_=self.cancel.cancelled()=>break,_=self.degraded.notified()=>continue,_=self.beat.notified()=>{},_=tokio::time::sleep(Duration::from_secs(20))=>{}}
             }
+            // Counted after the wait above, just before this pass starts: a
+            // failure recorded during the backoff is older than the pass and
+            // is cleared by its success; one recorded while it runs is not.
+            let failures = self.mailbox.lock().await.failures;
             let result = tokio::select! {_=self.cancel.cancelled()=>break,result=async {if recovering {self.reattach().await} else {self.heartbeat().await}}=>result};
             match result {
                 Ok(()) => {
@@ -2400,6 +2633,17 @@ impl Adapter {
         let mut marker_write = None;
         let mut ring_write = None;
         let mut ring_removal = None;
+        let mut seen_raise = None;
+        // While a job that outlasted an earlier wait still holds the
+        // digest's queue (`state::stuck`), this update queues nothing there:
+        // no check and no write, so updates during a stall do not pile jobs
+        // up behind it. The mailbox is still updated, in-band hints go on,
+        // and what was not written is remembered (`digest_written`,
+        // `ring_behind`, `ring_unwritten`, and `.agent` and the marker by
+        // what was last written), so the first update after the job ends
+        // writes it, whether or not the digest has changed since.
+        let bound = self.bound();
+        let stalled = self.config.digest.as_deref().is_some_and(state::stuck);
         // What the checks below need from disk, read off the runtime on the
         // digest's queue (behind any write still queued there) before the
         // mailbox is locked. Past the bound, or unreadable, each file counts
@@ -2407,10 +2651,10 @@ impl Adapter {
         // written again. While the watermark on disk is unknown (`enter`
         // could not read it in time) it is read here too; past the bound it
         // stays unknown, and one that cannot be read counts as 0, as there.
-        let bound = self.bound();
         let known = self.mailbox.lock().await.watermark_known;
         let mut persisted = None;
         let on_disk = match &self.config.digest {
+            Some(_) if stalled => Default::default(),
             Some(path) => {
                 let files = [
                     path.clone(),
@@ -2452,15 +2696,28 @@ impl Adapter {
         {
             // Numbered above what the hooks have seen: a digest already
             // rendered while the watermark was unknown was never written,
-            // so it takes the next number and is written below.
+            // so it takes the next number and is written below. What this
+            // process numbered meanwhile keeps its numbers in memory; the
+            // files carry them shifted by `offset`.
             let floor = persisted + u64::from(!mailbox.digest.is_empty());
-            mailbox.watermark = mailbox.watermark.max(floor);
+            mailbox.offset = floor.saturating_sub(mailbox.watermark);
             mailbox.watermark_known = true;
         }
+        // `.seen` in this process's numbering (0 while stalled: unread).
+        let seen = seen.saturating_sub(mailbox.offset);
         // `close` may have run while this waited for the lock; its cleanup
         // must not be followed by fresh digest files.
         if self.closing.load(Ordering::Acquire) {
             return;
+        }
+        // A digest the in-band hint delivered while the watermark was
+        // unknown is marked seen once it is known, ahead of the digest's
+        // file, so the hooks do not show it again.
+        if known != mailbox.watermark_known
+            && mailbox.delivered > 0
+            && let Some(path) = &self.config.digest
+        {
+            seen_raise = Some(Self::raise_seen(path, mailbox.delivered + mailbox.offset));
         }
         // The T3 ring path (§4.1): only a reply saying `ring_via: "t3"` stands
         // this session down, and every reply repeats it, so one without it
@@ -2505,7 +2762,9 @@ impl Adapter {
                 mailbox.digest = digest;
                 mailbox.calls_since = 0;
             }
-            if let Some(path) = &self.config.digest
+            if self.config.digest.is_some() && known && stalled {
+                mailbox.digest_written = None;
+            } else if let Some(path) = &self.config.digest
                 && known
                 && (changed
                     || mailbox
@@ -2515,7 +2774,7 @@ impl Adapter {
             {
                 let body = format!(
                     "{}\n{}{}",
-                    mailbox.watermark,
+                    mailbox.watermark + mailbox.offset,
                     mailbox.digest,
                     if mailbox.digest.is_empty() { "" } else { "\n" }
                 );
@@ -2550,6 +2809,7 @@ impl Adapter {
             }
         }
         if let Some(path) = &self.config.digest
+            && !stalled
             && let Some(agent) = mailbox
                 .identity
                 .get("agent_id")
@@ -2570,6 +2830,7 @@ impl Adapter {
         // generation, and again whenever it is missing (a removal that raced
         // a predecessor's close), each file checked for its own absence.
         if let Some(path) = &self.config.digest
+            && !stalled
             && let Some(marker) = mailbox.marker.clone()
             && (mailbox.marker_written.as_ref() != Some(&marker) || !marker_exists)
         {
@@ -2606,14 +2867,7 @@ impl Adapter {
             mailbox.ring_due = None;
             mailbox.ring_unwritten = None;
             mailbox.last_wake = None;
-            if let Some(path) = &self.config.digest {
-                // Behind any ring write still queued, so none lands after it.
-                let ring = path.with_extension("ring");
-                ring_removal = Some(state::offload(path, move || {
-                    let _ = std::fs::remove_file(&ring);
-                    Ok(())
-                }));
-            }
+            mailbox.ring_behind = self.config.digest.is_some();
         } else if signature.is_some() && signature != mailbox.last_wake {
             // A stood-down session writes no `.ring`: its rings go through T3.
             mailbox.ring_due = signature
@@ -2630,18 +2884,44 @@ impl Adapter {
             mailbox.wake = wake.cloned();
             mailbox.wake_watermark = Some(mailbox.watermark);
         }
-        if let Some(unwritten) = mailbox.ring_unwritten.clone().filter(|_| known) {
+        if let Some(path) = &self.config.digest
+            && mailbox.ring_behind
+            && !stalled
+        {
+            // Behind any ring write still queued, so none lands after it.
+            mailbox.ring_behind = false;
+            let ring = path.with_extension("ring");
+            ring_removal = Some(state::offload(path, move || {
+                let _ = std::fs::remove_file(&ring);
+                Ok(())
+            }));
+        }
+        if let Some(unwritten) = mailbox.ring_unwritten.clone().filter(|_| known && !stalled) {
             let (decision, reason, watermark) = &unwritten;
             if seen >= *watermark {
                 mailbox.ring_unwritten = None;
             } else {
                 ring_write = Some((
                     unwritten.clone(),
-                    self.write_ring(decision, reason, *watermark),
+                    self.write_ring(decision, reason, *watermark + mailbox.offset),
                 ));
             }
         }
         drop(mailbox);
+        if stalled && let Some(digest) = &self.config.digest {
+            report_slow_once(digest, "writing", digest, bound.behind());
+        }
+        if let Some(raised) = seen_raise {
+            let digest = self.config.digest.clone().unwrap_or_default();
+            let _ = bounded(
+                &bound,
+                &digest,
+                "writing",
+                &digest.with_extension("seen"),
+                raised,
+            )
+            .await;
+        }
         // Awaited in the order they were queued, so each wait is for its own
         // job; one past the bound counts as not written and is written again
         // on the next update, as a failed write is.
@@ -2705,6 +2985,25 @@ impl Adapter {
             }
         }
     }
+    /// Queued now on the digest's queue: raise the hooks' `.seen` mark to
+    /// `delivered` (their numbering). Like `wait-mail`'s mark_seen, it never
+    /// lowers a mark a hook has already raised.
+    fn raise_seen(
+        digest: &std::path::Path,
+        delivered: u64,
+    ) -> impl std::future::Future<Output = Result<(), &'static str>> + use<> {
+        let seen = digest.with_extension("seen");
+        state::offload(digest, move || {
+            let marked = state::read_marker(&seen, 128)
+                .ok()
+                .and_then(|bytes| String::from_utf8_lossy(&bytes).trim().parse::<u64>().ok());
+            if marked.is_some_and(|marked| marked >= delivered) {
+                return Ok(());
+            }
+            trusted_digest_folder(&seen)?;
+            state::atomic_write_marker(&seen, format!("{delivered}\n").as_bytes())
+        })
+    }
     /// Queue the ring marker's write now; the future reports whether it landed.
     fn write_ring(
         &self,
@@ -2745,9 +3044,19 @@ impl Adapter {
                 mailbox.ring_due = None;
                 let wake = mailbox.last_wake.clone();
                 let watermark = mailbox.watermark;
-                let written = wake
-                    .as_ref()
-                    .map(|(decision, reason, _)| self.write_ring(decision, reason, watermark));
+                // Not queued behind a job that already outlasted a wait on
+                // the digest's queue: it counts as unwritten at once, and the
+                // first update after that job ends writes it.
+                if self.config.digest.as_deref().is_some_and(state::stuck) {
+                    if let Some((decision, reason, _)) = wake {
+                        mailbox.ring_unwritten = Some((decision, reason, watermark));
+                    }
+                    continue;
+                }
+                mailbox.ring_behind = false;
+                let written = wake.as_ref().map(|(decision, reason, _)| {
+                    self.write_ring(decision, reason, watermark + mailbox.offset)
+                });
                 drop(mailbox);
                 // Bounded, so `close`, which waits for this task, never
                 // hangs on that disk; past it the ring counts as unwritten.
@@ -2789,21 +3098,20 @@ impl Adapter {
             return None;
         }
         let mut active_child = false;
+        if let Some(seen) = self.seen_on_disk(&mailbox) {
+            mailbox.delivered = mailbox.delivered.max(seen);
+        }
         if let Some(path) = &self.config.digest {
-            if let Ok(seen) = state::read_marker(&path.with_extension("seen"), 128)
-                && let Ok(seen) = String::from_utf8_lossy(&seen).trim().parse::<u64>()
-            {
-                mailbox.delivered = mailbox.delivered.max(seen);
-            }
             active_child = path
                 .parent()
                 .and_then(|parent| std::fs::read_dir(parent).ok())
                 .is_some_and(|entries| {
                     entries.filter_map(Result::ok).any(|entry| {
-                        entry.file_name().to_string_lossy().starts_with(&format!(
-                            "{}.sub-",
-                            path.file_stem().unwrap_or_default().to_string_lossy()
-                        )) && entry.file_type().is_ok_and(|kind| kind.is_file())
+                        entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(&subagent_prefix(path))
+                            && entry.file_type().is_ok_and(|kind| kind.is_file())
                             && entry.metadata().is_ok_and(|meta| {
                                 meta.is_file()
                                     && meta.modified().is_ok_and(|time| {
@@ -2821,25 +3129,17 @@ impl Adapter {
             mailbox.delivered = mailbox.watermark;
             mailbox.calls_since = 0;
             // Once `close` has begun, the marker it removes must stay removed.
+            // While the watermark on disk is unknown no mark is written: the
+            // update that reads it raises the mark for what was delivered
+            // meanwhile (`update_mailbox`).
             if let Some(path) = &self.config.digest
+                && mailbox.watermark_known
                 && !self.closing.load(Ordering::Acquire)
             {
-                let (seen, delivered) = (path.with_extension("seen"), mailbox.delivered);
                 // Queued on the digest's queue, not awaited: a caller
                 // cancelled here would lose the hint it has already counted
                 // as delivered. `close` removes the marker after this write.
-                // Like `wait-mail`'s mark_seen, never lower a mark a hook
-                // has already raised.
-                drop(state::offload(path, move || {
-                    let marked = state::read_marker(&seen, 128).ok().and_then(|bytes| {
-                        String::from_utf8_lossy(&bytes).trim().parse::<u64>().ok()
-                    });
-                    if marked.is_some_and(|marked| marked >= delivered) {
-                        return Ok(());
-                    }
-                    trusted_digest_folder(&seen)?;
-                    state::atomic_write_marker(&seen, format!("{delivered}\n").as_bytes())
-                }));
+                drop(Self::raise_seen(path, mailbox.delivered + mailbox.offset));
             }
             return Some(mailbox.digest.clone());
         }
@@ -2905,25 +3205,33 @@ impl Adapter {
                 .is_some()
                 .then(|| turns::marker_path(path));
             let (agent, own) = (path.with_extension("agent"), self.attachment.clone());
+            let (always, owned) = match &marker {
+                Some(marker) => (targets.clone(), vec![agent.clone(), marker.clone()]),
+                None => (
+                    [targets.as_slice(), std::slice::from_ref(&agent)].concat(),
+                    Vec::new(),
+                ),
+            };
+            let rewritten = [path.clone(), agent.clone()]
+                .into_iter()
+                .chain(marker.clone())
+                .collect::<Vec<_>>();
+            // The subagent markers first, as before, but on a blocking task
+            // of their own, started before any wait here: a give-up on the
+            // digest's queue cannot skip it, and the runtime joins it when
+            // the process exits. The rest waits for it on the digest's queue.
+            let (removed, subagents_removed) = std::sync::mpsc::channel::<()>();
             let digest = path.clone();
+            let subagents = tokio::task::spawn_blocking(move || {
+                remove_subagent_markers(&digest);
+                drop(removed);
+            });
             // On the digest's queue, behind any write a cancelled task left
-            // running, and bounded, so close never hangs on that disk: the
-            // `.sub-` markers' listing and removal included.
+            // running, and bounded, so close never hangs on that disk. Past
+            // the bound it stays queued: it runs once that write ends, and
+            // the process leaves these files if it exits first (#2362).
             let removal = state::offload(path, move || {
-                if let Some(parent) = digest.parent()
-                    && let Ok(entries) = std::fs::read_dir(parent)
-                {
-                    let prefix = format!(
-                        "{}.sub-",
-                        digest.file_stem().unwrap_or_default().to_string_lossy()
-                    );
-                    for entry in entries
-                        .filter_map(Result::ok)
-                        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-                    {
-                        let _ = std::fs::remove_file(entry.path());
-                    }
-                }
+                let _ = subagents_removed.recv();
                 match marker {
                     Some(marker) => {
                         if turns::marker_attachment(&marker).as_deref() == Some(own.as_str()) {
@@ -2938,8 +3246,26 @@ impl Adapter {
                 }
                 Ok(())
             });
-            if let Err(late) = wait_local(&Bound::step(self.local_step), path, removal).await {
-                report_close_once(path, late);
+            let bound = Bound::step(self.local_step);
+            let subagents = async {
+                match bound.step {
+                    Some(step) => tokio::time::timeout(step, subagents).await.is_ok(),
+                    None => {
+                        let _ = subagents.await;
+                        true
+                    }
+                }
+            };
+            let (removed, markers_removed) =
+                tokio::join!(wait_local(&bound, path, removal), subagents);
+            if let Err(late) = removed {
+                let files = Closing::Files {
+                    always: &always,
+                    own: &owned,
+                    rewritten: &rewritten,
+                    markers_removed,
+                };
+                report_close_once(path, late, files);
             }
         }
     }

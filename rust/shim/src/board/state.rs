@@ -31,6 +31,10 @@ fn enqueue(path: &Path, job: Job) {
     static WORKERS: LazyLock<StdMutex<HashMap<PathBuf, Queue>>> = LazyLock::new(Default::default);
     static NUMBERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let number = NUMBERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        *lock(&slow_disk::QUEUED).entry(path.to_owned()).or_default() += 1;
+    }
     let mut workers = WORKERS.lock().unwrap_or_else(|poison| poison.into_inner());
     let job = match workers.get(path) {
         Some(jobs) => match jobs.send((number, job)) {
@@ -1132,7 +1136,87 @@ pub(crate) mod slow_disk {
         SLOW.lock().unwrap().push((folder.to_owned(), delay));
         Slow(folder.to_owned())
     }
+    /// Jobs queued per path ([`queued`]).
+    pub(super) static QUEUED: LazyLock<StdMutex<HashMap<PathBuf, usize>>> =
+        LazyLock::new(Default::default);
+    /// How many jobs were ever queued for `path` (`offload`, `drain`).
+    pub(crate) fn queued(path: &Path) -> usize {
+        QUEUED.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+    type Latch = std::sync::Arc<(StdMutex<bool>, std::sync::Condvar)>;
+    type Latches = LazyLock<StdMutex<Vec<(PathBuf, Latch)>>>;
+    static GATES: Latches = LazyLock::new(Default::default);
+    static HOLDS: Latches = LazyLock::new(Default::default);
+    /// Holds every atomic write below `folder` (counted, as [`writes`]
+    /// shows, before it waits) until [`Gate::open`] or the drop: a write on
+    /// a disk that hangs for as long as a test needs, ended by an event.
+    /// [`hold_markers`] holds a close's removal of subagent markers so.
+    pub(crate) struct Gate(Latch, &'static Latches);
+    impl Gate {
+        pub(crate) fn open(&self) {
+            *self.0.0.lock().unwrap() = true;
+            self.0.1.notify_all();
+        }
+    }
+    impl Drop for Gate {
+        fn drop(&mut self) {
+            self.open();
+            self.1
+                .lock()
+                .unwrap()
+                .retain(|(_, latch)| !std::sync::Arc::ptr_eq(latch, &self.0));
+        }
+    }
+    pub(crate) fn gate(folder: &Path) -> Gate {
+        let latch = Latch::default();
+        GATES
+            .lock()
+            .unwrap()
+            .push((folder.to_owned(), latch.clone()));
+        Gate(latch, &GATES)
+    }
+    /// Holds the removal of `digest`'s subagent markers at close
+    /// (`adapter::remove_subagent_markers`) until [`Gate::open`] or the drop.
+    pub(crate) fn hold_markers(digest: &Path) -> Gate {
+        let latch = Latch::default();
+        HOLDS
+            .lock()
+            .unwrap()
+            .push((digest.to_owned(), latch.clone()));
+        Gate(latch, &HOLDS)
+    }
+    /// Wait while a [`hold_markers`] of `digest` is closed.
+    pub(crate) fn markers_held(digest: &Path) {
+        let latch = HOLDS
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(held, _)| held == digest)
+            .map(|(_, latch)| latch.clone());
+        if let Some(latch) = latch {
+            let (open, opened) = &*latch;
+            let mut open = open.lock().unwrap();
+            while !*open {
+                open = opened.wait(open).unwrap();
+            }
+        }
+    }
     pub(super) fn wrote(path: &Path) {
+        let latch = GATES
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(folder, _)| path.starts_with(folder))
+            .map(|(_, latch)| latch.clone());
+        if let Some(latch) = latch {
+            *WRITES.lock().unwrap().entry(path.to_owned()).or_default() += 1;
+            let (open, opened) = &*latch;
+            let mut open = open.lock().unwrap();
+            while !*open {
+                open = opened.wait(open).unwrap();
+            }
+            return;
+        }
         let delay = SLOW
             .lock()
             .unwrap()
@@ -1144,7 +1228,8 @@ pub(crate) mod slow_disk {
             std::thread::sleep(delay);
         }
     }
-    /// How many atomic writes of `path` started below a slowed folder.
+    /// How many atomic writes of `path` started below a slowed or gated
+    /// folder.
     pub(crate) fn writes(path: &Path) -> usize {
         WRITES.lock().unwrap().get(path).copied().unwrap_or(0)
     }

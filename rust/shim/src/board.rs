@@ -87,8 +87,10 @@ impl Default for Timing {
             // Code gives an MCP server 30 s to start (MCP_TIMEOUT, default
             // 30000 ms, code.claude.com/docs/en/env-vars.md), and so does
             // Codex (DEFAULT_STARTUP_TIMEOUT, codex-rs/codex-mcp/src/
-            // rmcp_client.rs:127 at rust-v0.177.3). With the 3 s network
-            // budget (`startup`) that is 3 + 20 s, 7 s under both limits;
+            // rmcp_client.rs:127 at rust-v0.177.3). The start first asks
+            // whether the daemon serves the board (`probe`, 2 s), then
+            // registers within the 3 s network budget (`startup`), so it
+            // returns within about 2 + 3 + 20 = 25 s, 5 s under both limits;
             // 20 s still holds six of the 3.1 s `sync_all`s measured on the
             // Windows dev VM on 2026-10-19. Only the session's start has it:
             // the background retry, a Codex thread's entry and later updates
@@ -1254,8 +1256,6 @@ impl Board {
         if let Some(path) = self.config(None, None).state {
             self.drain_queue(&path).await;
         }
-        // Likewise its digest-path writes (the digest, `.agent`, the marker).
-        self.drain_digest(None).await;
         if let Some(doorbell) = self.doorbell.lock().await.take() {
             doorbell.close().await;
         }
@@ -1271,6 +1271,12 @@ impl Board {
         if let Some(adapter) = adapter {
             adapter.close().await;
         }
+        // Likewise the digest-path writes a cancelled registration left
+        // queued (the digest, `.agent`, the marker). After the adapter's
+        // close, whose removal queues behind them anyway, so that on a disk
+        // that hangs the one line per queue says what that removal left
+        // (`adapter::close_line`).
+        self.drain_digest(None).await;
         let entries = self.threads.lock().await.drain().collect::<Vec<_>>();
         for (thread, entry) in entries.into_iter().rev() {
             let mut entry = entry.lock().await;
@@ -1302,7 +1308,7 @@ impl Board {
     async fn drain_queue(&self, path: &std::path::Path) {
         let bound = adapter::Bound::step(Some(self.options.timing.local_step));
         if let Err(late) = adapter::wait_local(&bound, path, state::drain(path)).await {
-            adapter::report_close_once(path, late);
+            adapter::report_close_once(path, late, adapter::Closing::Writes);
         }
     }
 }
