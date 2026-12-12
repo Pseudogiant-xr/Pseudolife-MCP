@@ -403,14 +403,15 @@ async fn board_bridge_uncertain_turn_downgrades_once_without_replay_or_ack() {
 #[tokio::test]
 async fn board_bridge_page_credential_rotation_is_fenced_before_attempt() {
     let fixture = Fixture::new(0);
-    fixture.answer(
-        "receive",
-        Answer::json(
-            200,
-            json!({"messages":[message("stale")],"after":"stale-page"}),
-        )
-        .delayed(Duration::from_millis(80)),
-    );
+    // The page is held until the credential has rotated, so the bridge
+    // always meets a page fetched under the old credential. An 80 ms delay
+    // let a slow token write or scheduler apply the page first (#2346).
+    let (page, mut gate) = Answer::json(
+        200,
+        json!({"messages":[message("stale")],"after":"stale-page"}),
+    )
+    .gated();
+    fixture.answer("receive", page);
     let home = Home::new();
     let token = home.0.join("token");
     state::atomic_write(&token, b"fictional-bank-a\n", None).unwrap();
@@ -423,9 +424,21 @@ async fn board_bridge_page_credential_rotation_is_fenced_before_attempt() {
     let owned = adapter.clone();
     let target = delivery.clone();
     let pump = tokio::spawn(async move { owned.pump(target).await });
-    fixture.wait("/receive", 1).await;
+    let mut changes = adapter.subscribe();
+    gate.wait().await;
     state::atomic_write(&token, b"fictional-bank-b\n", None).unwrap();
-    tokio::time::sleep(Duration::from_millis(110)).await;
+    gate.release();
+    // The fence refuses the page as a delivery failure, which clears the
+    // pending count; a page applied instead would have sent its /attempt
+    // first. Waiting for the next /receive would also wait out renew's 1 s
+    // backoff.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while adapter.view().await.count.is_some() {
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("the page fetched under the old credential was never refused");
     adapter.close().await;
     tokio::time::timeout(Duration::from_secs(2), pump)
         .await
@@ -493,11 +506,15 @@ async fn board_bridge_ephemeral_lost_identity_registers_fresh_but_state_backed_n
             tokio::time::timeout(Duration::from_secs(3), fixture.wait("/register", 2))
                 .await
                 .unwrap();
-            let snapshot = provider.snapshot().unwrap();
-            assert_eq!(
-                adapter.validated_headers(&snapshot).await.unwrap()["x-pl-agent"],
-                "fresh-agent"
-            );
+            // The fixture logs a request before it answers, so the second
+            // /register shows only that the adapter asked: it adopts the
+            // fresh identity once it has parsed the answer, and writes
+            // digest.agent only in the reattach that follows its 2 s
+            // backoff (#2346). The third /attach starts that reattach; the
+            // write's 4 s starts there, and the identity is read after it.
+            fixture
+                .wait_within("/attach", 3, Duration::from_secs(4))
+                .await;
             tokio::time::timeout(Duration::from_secs(4), async {
                 loop {
                     if state::read(&home.0.join("digest.agent"), 128)
@@ -511,7 +528,14 @@ async fn board_bridge_ephemeral_lost_identity_registers_fresh_but_state_backed_n
                 }
             })
             .await
-            .unwrap();
+            .expect("digest.agent never named the fresh agent within 4 s of the third /attach");
+            // The agent file is written from the identity the adapter holds,
+            // so the fresh identity is in place by now.
+            let snapshot = provider.snapshot().unwrap();
+            assert_eq!(
+                adapter.validated_headers(&snapshot).await.unwrap()["x-pl-agent"],
+                "fresh-agent"
+            );
         }
         adapter.close().await;
         tokio::time::timeout(Duration::from_secs(2), pump)

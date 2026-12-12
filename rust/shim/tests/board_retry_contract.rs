@@ -216,9 +216,16 @@ async fn board_retry_transient_startup_matrix() {
             fixture.answer("context", outage(mode));
             None
         };
+        // The retry's answer is held until the pending refusal has been
+        // checked: with only a 40 ms backoff, a stalled runner let the
+        // registration land first (#2346).
+        let (retried, mut retry) =
+            Answer::json(200, json!({"bank_id":BANK,"principal":"fixture"})).gated();
+        fixture.answer("context", retried);
         let home = Home::new();
         let runtime = runtime(&fixture, false);
         let board = attach(runtime.clone(), fast(&runtime, &home, "1"), gate.as_mut()).await;
+        retry.wait().await;
         let error = board
             .prepare_call(
                 "memory_agents",
@@ -231,6 +238,7 @@ async fn board_retry_transient_startup_matrix() {
         assert_eq!(error.message, policy::PENDING);
         assert_eq!(error.data.unwrap()["operation_outcome"], "not_dispatched");
         assert_eq!(fixture.count("/register"), 0);
+        retry.release();
         let call = registered(&board).await;
         assert_eq!(call.operation.headers["x-pl-agent"], "fixture-agent");
         assert_eq!(
@@ -412,18 +420,41 @@ async fn board_retry_close_cancels_hung_and_continuously_refused_attempts() {
             fixture.answer("context", outage(mode));
             None
         };
-        for _ in 0..19 {
-            fixture.answer("context", outage(mode));
+        // A hung retry's answer is held until close has begun: a 90 ms answer
+        // let a close slowed by the runner see it land and register (#2346).
+        let mut held = None;
+        for retry in 0..19 {
+            if mode == "hung" && retry == 0 {
+                let (answer, gate) = outage(mode).gated();
+                fixture.answer("context", answer);
+                held = Some(gate);
+            } else {
+                fixture.answer("context", outage(mode));
+            }
         }
         let home = Home::new();
         let runtime = runtime(&fixture, false);
         let board = attach(runtime.clone(), fast(&runtime, &home, "1"), gate.as_mut()).await;
         fixture.wait("/context", 2).await;
-        // A close that waited instead of cancelling would hang on the held
-        // attempt, or run the refusals out and register; both fail below.
-        tokio::time::timeout(Duration::from_secs(10), board.close())
-            .await
-            .expect("close waited for the retry instead of cancelling it");
+        // Close cancels the retry before its first await, so one poll has
+        // done that; only then is the held answer let through. A retry close
+        // did not cancel takes it and registers, and a close that waited
+        // instead would hang on it or run the refusals out; all fail below.
+        let close = board.close();
+        tokio::pin!(close);
+        let closed = tokio::select! {
+            biased;
+            () = &mut close => true,
+            () = std::future::ready(()) => false,
+        };
+        if let Some(held) = &held {
+            held.release();
+        }
+        if !closed {
+            tokio::time::timeout(Duration::from_secs(10), close)
+                .await
+                .expect("close waited for the retry instead of cancelling it");
+        }
         let count = fixture.count("/context");
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert_eq!(fixture.count("/context"), count);
