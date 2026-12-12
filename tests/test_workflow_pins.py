@@ -2896,7 +2896,7 @@ BUILD = "docker build -t app:prep -f ops/ok.df ops"
 ])
 def test_a_build_whose_failure_the_step_may_not_see_is_not_credited(tmp_path, shell, build_step):
     found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=build_then_run(shell, build_step)))
-    assert any("no earlier step of this job built and loaded `app:prep`" in reason for reason in found), found
+    assert any(UNCREDITED.format(tag="app:prep") in reason and UNSEEN in reason for reason in found), found
 
 
 @pytest.mark.parametrize(("shell", "build_step"), [
@@ -3001,7 +3001,7 @@ def r7_reasons(tmp_path, shell: str, script: str, runs_on: str = "ubuntu-latest"
     ("bash", BUILT_PREP + "docker compose -f ops/compose-built.yml up {--pull=always,--wait}", "", UNREAD),
     ("bash", BUILT_PREP + "docker run {--pull=always,--rm} app:prep true", "", "may become several words"),
     ("bash", "docker compose -f ops/compose-goo?.yml up -d", "", "cannot read"),
-    ("bash", "docker run --rm ~/image true", "", "may become several words"),
+    ("bash", "docker run --rm ~/image true", "", "cannot resolve"),  # one word, but not a literal
     # A driver option this guard cannot read may name the image.
     ("bash", 'docker buildx create --driver-opt "$OPT"', "", "a --driver-opt this guard cannot read"),
     ("bash", f"docker buildx create --driver-opt image={PINNED},image=moby/buildkit:latest", "",
@@ -3068,15 +3068,15 @@ def r7_job(steps: str) -> str:
 
 @pytest.mark.parametrize(("steps", "why"), [
     (f"- continue-on-error: true\n  run: {BUILT_PREP}- run: docker run --rm app:prep true\n",
-     "no earlier step of this job built and loaded `app:prep`"),
+     "an earlier command of this job built `app:prep`, but"),
     (f"- continue-on-error: ${{{{ github.event_name == 'push' }}}}\n  run: {BUILT_PREP}"
-     "- run: docker run --rm app:prep true\n", "no earlier step of this job built and loaded `app:prep`"),
+     "- run: docker run --rm app:prep true\n", "an earlier command of this job built `app:prep`, but"),
     (f"- run: {BUILT_PREP}- if: always()\n  run: docker run --rm app:prep true\n",
-     "no earlier step of this job built and loaded `app:prep`"),
+     "an earlier command of this job built `app:prep`, but"),
     (f"- run: {BUILT_PREP}- if: ${{{{ !cancelled() }}}}\n  run: docker run --rm app:prep true\n",
-     "no earlier step of this job built and loaded `app:prep`"),
+     "an earlier command of this job built `app:prep`, but"),
     (f"- run: {BUILT_PREP}- if: Failure()\n  run: docker run --rm app:prep true\n",
-     "no earlier step of this job built and loaded `app:prep`"),
+     "an earlier command of this job built `app:prep`, but"),
     (f"- run: |\n    trap 'exit 0' ERR\n    {BUILT_PREP}- run: docker run --rm app:prep true\n", LATER),
     (f"- run: |\n    trap 'exit 0' EXIT\n    {BUILT_PREP}    docker run --rm app:prep true\n", LATER),
     (f"- run: {BUILT_PREP}- run: docker buildx imagetools create -t example.com/x:1 app:prep\n",
@@ -3230,3 +3230,108 @@ def test_a_build_argument_a_flag_or_mount_reads_is_judged(tmp_path, dockerfile):
 def test_docker_build_names_more_than_one_dockerfile_is_refused(tmp_path):
     found = run_reasons(tmp_path, "docker build -f ops/ok.df -f ops/base.df ops", R7_FILES)
     assert any("names more than one Dockerfile" in reason for reason in found), found
+
+
+# Round 8. A use of an image an earlier command built but whose failure
+# would not have stopped the job is refused with that cause, not as if
+# nothing built it; a retag is credited by the same rule as a build.
+UNCREDITED = "an earlier command of this job built `{tag}`, but"
+UNSEEN = "the step goes on after that command fails"
+FALLIBLE = "its step is continue-on-error"
+AFTER_FAILURE = "may run after that command failed"
+
+
+@pytest.mark.parametrize(("steps", "tag", "why"), [
+    (f"- shell: pwsh\n  run: |\n    docker tag {PINNED} example/app:1\n    Write-Host tagged\n"
+     "- run: docker run --rm example/app:1 true\n", "example/app:1", UNSEEN),
+    (f"- run: docker tag {PINNED} example/app:1 | tee tag.log\n- run: docker run --rm example/app:1 true\n",
+     "example/app:1", UNSEEN),
+    (f"- shell: pwsh\n  run: |\n    {BUILT_PREP}    Write-Host built\n- run: docker run --rm app:prep true\n",
+     "app:prep", UNSEEN),
+    (f"- run: {BUILD} | tee build.log\n- run: docker run --rm app:prep true\n", "app:prep", UNSEEN),
+    (f"- continue-on-error: true\n  run: {BUILT_PREP}- run: docker run --rm app:prep true\n", "app:prep", FALLIBLE),
+    (f"- run: {BUILT_PREP}- if: ${{{{ !cancelled() && steps.b.outcome == 'success' }}}}\n"
+     "  run: docker run --rm app:prep true\n", "app:prep", AFTER_FAILURE),
+    (f"- run: {BUILT_PREP}- if: always()\n  run: docker compose -f ops/compose-built.yml up -d\n",
+     "app:prep", AFTER_FAILURE),
+])
+def test_an_uncredited_build_or_retag_is_refused_with_its_cause(tmp_path, steps, tag, why):
+    found = reasons(make_root(tmp_path, "", R7_FILES, jobs=r7_job(steps)))
+    assert any(UNCREDITED.format(tag=tag) in reason and why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("steps", [
+    f"- run: docker tag {PINNED} example/app:1\n- run: docker run --rm example/app:1 true\n",
+    # A retag whose failure goes unseen leaves the tag what it was: an
+    # earlier build of it still counts.
+    f"- run: {BUILT_PREP}- shell: pwsh\n  run: |\n    docker tag {PINNED} app:prep\n    Write-Host tagged\n"
+    "- run: docker run --rm app:prep true\n",
+    # `--pull never` never fetches, whatever the platform.
+    f"- run: {BUILT_PREP}- run: docker run --rm --platform linux/amd64 --pull never app:prep true\n",
+    f"- run: {BUILT_PREP}- run: docker run --rm --platform=linux/amd64 --pull=never app:prep true\n",
+    f"- run: {BUILT_PREP}- run: docker compose -f ops/compose-platform-never.yml up -d\n",
+])
+def test_a_build_or_retag_whose_failure_stops_the_job_keeps_its_credit(tmp_path, steps):
+    files = {**R7_FILES, "ops/compose-platform-never.yml":
+             "services:\n  app:\n    image: app:prep\n    platform: linux/amd64\n    pull_policy: never\n"}
+    assert reasons(make_root(tmp_path, "", files, jobs=r7_job(steps))) == []
+
+
+@pytest.mark.parametrize("text", [
+    "ARG BASE=scratch\nFROM ${BASE}\n",
+    f"ARG B=builder\nFROM {PINNED} AS builder\nRUN true\nFROM ${{B}}\n",
+])
+def test_a_build_argument_default_naming_scratch_or_an_earlier_stage_passes(text):
+    assert dockerfile_reasons(text) == []
+
+
+def test_a_build_argument_default_naming_a_later_stage_is_refused():
+    # BuildKit resolves a FROM only against the stages before it, so a
+    # later stage's name is an image pulled by its tag.
+    found = dockerfile_reasons(f"ARG B=builder\nFROM ${{B}}\nFROM {PINNED} AS builder\n")
+    assert any("ARG B's default `builder`" in reason for reason in found), found
+
+
+@pytest.mark.parametrize("runs_on", ["${{ inputs.runner || 'ubuntu-latest' }}", "${{ matrix.os }}"])
+def test_a_runner_named_by_an_expression_reads_settings_in_any_case(tmp_path, runs_on):
+    found = r7_reasons(tmp_path, "bash", "export docker_host=tcp://example.com:2375", runs_on=f'"{runs_on}"')
+    assert any(SETTING in reason for reason in found), found
+
+
+@pytest.mark.parametrize(("shell", "script"), [
+    ("bash", f"docker run --rm -v ~/workspace:/workspace {PINNED} true"),
+    ("bash", f"set -- +e\n{RUN}"),
+    ("bash", f"set -euo pipefail\n{RUN}"),
+    ("bash", f"trap -p\n{RUN}"),
+    ("bash", f"trap -p EXIT\n{RUN}"),
+    ("bash", f"trap\n{RUN}"),
+    ("bash", f"set - +e\n{RUN}"),
+    ("bash", f"set -o pipefail\n{RUN}"),
+    ("bash", f"set ops +e\n{RUN}"),  # after the first positional word, +e is data
+    ("bash", f"set +ox pipefail\n{RUN}"),
+])
+def test_a_word_or_builtin_that_changes_nothing_docker_reads_passes(tmp_path, shell, script):
+    assert r7_reasons(tmp_path, shell, script) == []
+
+
+@pytest.mark.parametrize(("shell", "script"), [
+    ("bash", f"set $OPTS\n{RUN}"),
+    ("bash", f"set -u +e\n{RUN}"),
+    ("bash", f"trap -- 'exit 0' ERR\n{RUN}"),
+    ("bash", f"set -o pipefail +e\n{RUN}"),
+    ("bash", f"set +o \"$OPT\"\n{RUN}"),
+    ("bash", f"set +Ee\n{RUN}"),
+    ("bash", f"set -o +e\n{RUN}"),
+    ("bash", f"set +oe errexit\n{RUN}"),
+    ("bash", f"set +ox errexit\n{RUN}"),
+    ("bash", f"set -oo pipefail nounset\n{RUN}"),
+])
+def test_a_builtin_that_may_change_failure_handling_is_refused(tmp_path, shell, script):
+    found = r7_reasons(tmp_path, shell, script)
+    assert any(LATER in reason for reason in found), found
+
+
+def test_a_removed_build_leaves_no_cause_behind(tmp_path):
+    steps = f"- run: {BUILD} | tee build.log\n- run: docker image rm app:prep\n- run: docker run --rm app:prep true\n"
+    found = reasons(make_root(tmp_path, "", R7_FILES, jobs=r7_job(steps)))
+    assert any("no earlier step of this job built and loaded `app:prep`" in reason for reason in found), found
