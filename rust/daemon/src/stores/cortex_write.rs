@@ -327,11 +327,14 @@ pub fn direct_backed(rec: Option<&CortexRecord>) -> bool {
 
 /// `_clean_prov` (`cortex.py:220`): incoming provenance without empty
 /// entries or `dream:*` tokens (only the `dream` flag adds a mark), as a
-/// set (first occurrence kept).
+/// set (first occurrence kept). The source tokens (`entry:*`, `hand`,
+/// `unattributed`) are dropped too: only a writer's typed
+/// [`Source`](super::sources::Source) sets them (#2377), so caller text can
+/// never make a record retirable or unretirable.
 pub(super) fn clean_prov(provenance: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for p in provenance {
-        if !p.is_empty() && !p.starts_with("dream:") {
+        if !p.is_empty() && !p.starts_with("dream:") && !super::sources::is_reserved(p) {
             add_unique(&mut out, p);
         }
     }
@@ -367,6 +370,9 @@ pub struct FactWrite<'a> {
     pub distortion_tolerance: Resolved,
     /// The incoming provenance as passed (`_clean_prov` runs at each use).
     pub provenance: Vec<String>,
+    /// Who the write speaks for: the source tokens it stamps on a record
+    /// it creates and merges into one it lands on (#2377).
+    pub source: super::sources::Source,
     /// The v29 stance; it follows the latest asserting write.
     pub stance: Option<String>,
     /// The consolidation quarantine: park a conflicting or new value.
@@ -576,6 +582,7 @@ impl CortexStore {
             unit: None,
         };
         mark_new_record(&mut rec, w.support, w.dream);
+        super::sources::stamp_new(&mut rec.provenance, &w.source);
         rec.refresh_derived();
         rec
     }
@@ -611,6 +618,7 @@ impl CortexStore {
         cur.distortion_tolerance = pick(&w.distortion_tolerance, Some(&cur.distortion_tolerance));
         cur.last_confirmed = w.now;
         union_prov(cur, &w.provenance);
+        super::sources::merge(&mut cur.provenance, &w.source);
         if let Some(sup) = sup {
             mark_tier(cur, sup, w.dream);
             add_unique(&mut cur.support, sup);
@@ -674,6 +682,13 @@ impl CortexStore {
             for sup in &carried {
                 add_unique(&mut rec.support, sup);
             }
+            // The contender's sources back the value it now holds: its
+            // notes still supply it (M4), and a contender of unknown
+            // source makes the value's source set unknown.
+            super::sources::merge(
+                &mut rec.provenance,
+                &super::sources::Source::Carry(contender_prov.clone()),
+            );
         }
         let (new_value, new_conf) = (
             self.records[new].value.clone(),
@@ -721,6 +736,7 @@ impl CortexStore {
             ex.distortion_tolerance = pick(&w.distortion_tolerance, Some(&ex.distortion_tolerance));
             ex.last_confirmed = w.now;
             union_prov(ex, &w.provenance);
+            super::sources::merge(&mut ex.provenance, &w.source);
             if let Some(sup) = w.support {
                 mark_tier(ex, sup, w.dream);
                 add_unique(&mut ex.support, sup);
@@ -997,6 +1013,53 @@ impl CortexStore {
         count
     }
 
+    /// The forget cascade's retirement by record (#2377): each record at
+    /// `retire` (an index, with the forgotten entry its reason names)
+    /// becomes `retired` at `now` with an audit row, and leaves whichever
+    /// index holds it (the slot's current scalar, its members or its
+    /// contenders); its slot is marked dirty. Other records of the slot are
+    /// untouched.
+    pub fn retire_records(&mut self, retire: &[(usize, i64)], now: f64) {
+        for &(i, source) in retire {
+            let reason = format!("forgotten source entry {source}");
+            let key = self.records[i].key.clone();
+            let r = &mut self.records[i];
+            r.status = "retired".into();
+            r.superseded_at = Some(now);
+            r.superseded_by_value = Some(reason.clone());
+            r.raw.remove("superseded_by_value");
+            let anchor = LogAnchor::of(&self.records[i]);
+            self.log_retired(&anchor, now, &reason);
+            if self.current.get(&key) == Some(&i) {
+                self.current.remove(&key);
+            }
+            for index in [&mut self.members, &mut self.contested] {
+                if let Some(v) = index.get_mut(&key) {
+                    v.retain(|&j| j != i);
+                    if v.is_empty() {
+                        index.remove(&key);
+                    }
+                }
+            }
+            self.dirty_slots.insert(key);
+        }
+    }
+
+    /// Removes `tokens` (the forgotten entries' `entry:<id>`) from the
+    /// record at each index, so a record a forget keeps names no entry that
+    /// no longer exists; each touched slot is marked dirty.
+    pub fn strip_tokens(&mut self, records: &[usize], tokens: &[String]) {
+        for &i in records {
+            let r = &mut self.records[i];
+            let before = r.provenance.len();
+            r.provenance.retain(|p| !tokens.contains(p));
+            if r.provenance.len() != before {
+                let key = r.key.clone();
+                self.dirty_slots.insert(key);
+            }
+        }
+    }
+
     /// `_log(rec, None, rec.confidence, t, "retired", reason)`: no new value,
     /// a zero confidence delta, no writer.
     fn log_retired(&mut self, anchor: &LogAnchor, t: f64, reason: &str) {
@@ -1050,6 +1113,7 @@ mod tests {
             authority: Resolved::Inherit,
             distortion_tolerance: Resolved::Inherit,
             provenance: Vec::new(),
+            source: Default::default(),
             stance: None,
             force_contend: false,
             dream: false,
@@ -1889,6 +1953,7 @@ mod tests {
                 hlc,
                 dream,
                 x["expect_value"].as_str(),
+                &Default::default(),
             );
             return (got.map(|g| g.action), got.map(|g| g.record), None);
         }
@@ -1907,6 +1972,7 @@ mod tests {
                     session_id: x["session_id"].as_str().map(str::to_string),
                     support: x["support"].as_str().map(str::to_string),
                     provenance: strings(&x["provenance"]),
+                    source: Default::default(),
                     dream,
                 };
                 let got = s.add_member(&mw);
@@ -1939,6 +2005,7 @@ mod tests {
                     authority: label(&x["authority"]),
                     distortion_tolerance: label(&x["distortion_tolerance"]),
                     provenance: strings(&x["provenance"]),
+                    source: Default::default(),
                     stance: x["stance"].as_str().map(str::to_string),
                     force_contend: x["force_contend"].as_bool().unwrap_or(false),
                     dream,

@@ -94,6 +94,10 @@ pub(crate) struct CortexWriteArgs {
     pub raw: Map<String, Value>,
     pub confidence: f64,
     pub provenance: Vec<String>,
+    /// Who the write speaks for (#2377): `Hand` only from the MCP, REST
+    /// and Console bindings, the claim's entry from the dream, a carried
+    /// record from a rollback, none otherwise. Never inferred from `dream`.
+    pub source: crate::stores::sources::Source,
     /// As passed; `_norm_support` runs in the store.
     pub support: Option<String>,
     pub episode: Option<String>,
@@ -118,6 +122,7 @@ impl CortexWriteArgs {
             raw: Map::new(),
             confidence: 0.7,
             provenance: Vec::new(),
+            source: Default::default(),
             support: None,
             episode: None,
             freshness_class: "auto".into(),
@@ -149,6 +154,7 @@ impl CortexWriteArgs {
         w.freshness_class = text("freshness_class", "auto");
         w.authority = LabelArg::Requested(Some(text("authority", "auto")));
         w.distortion_tolerance = LabelArg::Requested(Some(text("distortion_tolerance", "auto")));
+        w.source = crate::stores::sources::Source::Hand;
         w
     }
 }
@@ -316,6 +322,7 @@ pub(crate) async fn cortex_write(
         authority,
         distortion_tolerance: distortion,
         provenance: a.provenance.clone(),
+        source: a.source.clone(),
         stance: a.stance.clone(),
         force_contend: a.force_contend,
         dream: a.dream,
@@ -501,6 +508,10 @@ mod tests {
         }
         let d = CortexWriteArgs::new("db", "host", "a");
         assert_eq!((d.confidence, d.support), (0.7, None));
+        // A deliberate write (#2377): the hand mark, which no other caller
+        // of `CortexWriteArgs::new` (the dream, a rollback replay) gets.
+        assert_eq!(a.source, crate::stores::sources::Source::Hand);
+        assert_eq!(d.source, crate::stores::sources::Source::None);
     }
 
     #[test]

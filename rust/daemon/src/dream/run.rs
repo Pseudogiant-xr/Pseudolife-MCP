@@ -1983,6 +1983,16 @@ impl Pass<'_> {
                 *cell.lock().expect("pre-image") = pre_image(s, &ent, &attr, op.as_deref(), &value);
             }) as crate::fact_set::BeforeWrite
         });
+        // The claim's note, stamped on every record it creates, confirms,
+        // parks or promotes, so forgetting the note retires only what it
+        // supplied (#2377). Off with `memory.traces.enabled`, as the trace
+        // is: forget then has nothing to go on, as before.
+        let source = match src_id {
+            Some(id) if self.svc.config.memory.traces_enabled => {
+                crate::stores::sources::Source::Entry(id)
+            }
+            _ => crate::stores::sources::Source::None,
+        };
         let res: Value = match op.as_deref() {
             Some("add") => {
                 // `set_add` embeds "{entity} {attribute} {member}" first.
@@ -1992,6 +2002,7 @@ impl Pass<'_> {
                 a.origin = Some(origin.clone());
                 a.dream = true;
                 a.before_write = before_write.clone();
+                a.source = source.clone();
                 crate::set_members::set_add(
                     self.svc,
                     self.ready,
@@ -2017,6 +2028,7 @@ impl Pass<'_> {
                 let args = || {
                     let mut a = self.claim_args(&ent, &attr, claim, src, &origin);
                     a.before_write = before_write.clone();
+                    a.source = source.clone();
                     a
                 };
                 let marked = |low: bool, witness: &str| {
@@ -2033,6 +2045,7 @@ impl Pass<'_> {
                         r.dream = true;
                         r.expect_value = Some(claim.value.clone());
                         r.before_write = before_write.clone();
+                        r.source = source.clone();
                         let rr =
                             crate::fact_resolve::cortex_resolve(self.svc, self.ready, r).await?;
                         if rr.get("resolved").and_then(Value::as_bool) == Some(true) {

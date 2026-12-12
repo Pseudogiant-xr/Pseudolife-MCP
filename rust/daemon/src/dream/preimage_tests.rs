@@ -304,7 +304,9 @@ async fn forgetting_a_traced_note_keeps_the_members_it_never_supplied() {
     };
     assert!(svc.config.memory.traces_enabled);
     for m in ["Catan", "Azul"] {
-        let a = crate::set_members::SetAddArgs::new("user", "board games", m);
+        // `memory_set_add`, as its MCP binding passes it: a hand write.
+        let mut a = crate::set_members::SetAddArgs::new("user", "board games", m);
+        a.source = crate::stores::sources::Source::Hand;
         let out = crate::set_members::set_add(&svc, &ready, &caller, "fixture".into(), a)
             .await
             .unwrap();
@@ -449,6 +451,7 @@ async fn forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand() {
     let mut hand = CortexWriteArgs::new("user", "favourite game", "Azul");
     hand.support = Some("user".into());
     hand.confidence = 0.95;
+    hand.source = crate::stores::sources::Source::Hand;
     let wrote = crate::fact_set::cortex_write(&svc, &ready, &caller, "fixture".into(), hand)
         .await
         .unwrap();
@@ -474,4 +477,20 @@ async fn forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand() {
         (Some("Azul"), ["Azul".to_string()].as_slice()),
         "forgetting the Wingspan note retired the hand-written value: delete answered {out}"
     );
+    // The hand supersede started a fresh source set: the hand mark alone,
+    // nothing inherited from the dreamed value it replaced.
+    let snap = ready.cortex.snapshot();
+    let azul = snap.lookup("user", "favourite game").unwrap();
+    assert_eq!(
+        crate::stores::sources::attribution(&azul.provenance),
+        crate::stores::sources::Attribution::Known {
+            entries: Default::default(),
+            hand: true
+        },
+        "{:?}",
+        azul.provenance
+    );
 }
+
+#[path = "forget_source_tests.rs"]
+mod forget_sources;

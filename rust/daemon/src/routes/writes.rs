@@ -232,6 +232,7 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
             a.freshness_class = strip(&defaulted(&b, "freshness_class", "auto"))?;
             a.authority = authority;
             a.distortion_tolerance = distortion;
+            a.source = crate::stores::sources::Source::Hand;
             fact = Some(a);
         }
         "/api/reinforce" => id = integer(&b["entry_id"])?,
@@ -296,11 +297,12 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
                         .await
                 }
                 "/api/facts/resolve" => {
-                    let a = crate::fact_resolve::ResolveArgs::new(
+                    let mut a = crate::fact_resolve::ResolveArgs::new(
                         &strip(&b["entity"])?,
                         &strip(&b["attribute"])?,
                         b.get("accept").is_some_and(truth),
                     );
+                    a.source = crate::stores::sources::Source::Hand;
                     let mut result = crate::fact_resolve::cortex_resolve(&svc, &r, a)
                         .await
                         .map_err(service_error)?;

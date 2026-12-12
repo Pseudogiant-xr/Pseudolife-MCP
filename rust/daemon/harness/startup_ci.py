@@ -64,6 +64,13 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_the_members_it_never_supplied",
     "dream::run::preimage_tests::forgetting_the_only_source_of_dreamed_members_retires_them",
     "dream::run::preimage_tests::forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand",
+    "dream::run::preimage_tests::forget_sources::a_member_two_notes_supplied_outlives_forgetting_one",
+    "dream::run::preimage_tests::forget_sources::both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration",
+    "dream::run::preimage_tests::forget_sources::a_record_written_before_the_fix_is_kept_and_named_whatever_its_tokens_say",
+    "dream::run::preimage_tests::forget_sources::on_a_bank_written_before_the_fix_forget_keeps_and_names_the_list",
+    "dream::run::preimage_tests::forget_sources::on_a_bank_written_before_the_fix_forget_keeps_and_names_a_hand_value",
+    "dream::run::preimage_tests::forget_sources::the_kept_list_names_twenty_and_counts_them_all",
+    "dream::run::preimage_tests::forget_sources::a_rollback_restores_the_sources_a_value_had",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
     # Issue #1516: a merge keeps the folded entity's review rows.
     "dream::judge::merge_queue_tests::a_console_merge_accept_keeps_the_folded_entitys_review_rows",

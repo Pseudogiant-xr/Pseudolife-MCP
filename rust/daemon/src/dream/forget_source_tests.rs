@@ -1,0 +1,493 @@
+//! Forgetting a note retires only the facts it alone supplied (#2377), the
+//! same records in both halves (the resident cortex and PostgreSQL), and a
+//! record written before the fix is never retired by one: the answer names
+//! it instead (the maintainer's L2 ruling).
+
+use super::*;
+use crate::stores::sources::{Attribution, Source, attribution, is_reserved, names_any};
+
+/// One live record as both halves hold it: value, status and what its
+/// source tokens say (read only through `stores::sources`).
+type Live = (String, String, Attribution);
+
+fn caller() -> Caller {
+    Caller {
+        header_session: None,
+        transport_session: None,
+    }
+}
+
+fn live_of(r: &crate::stores::cortex::CortexRecord) -> Live {
+    (r.value.clone(), r.status.clone(), attribution(&r.provenance))
+}
+
+/// The current and contested records of a slot in a cortex, sorted.
+fn store_live(s: &crate::stores::cortex::CortexStore, entity: &str, attribute: &str) -> Vec<Live> {
+    let key = crate::stores::cortex::slot_key(entity, attribute);
+    let mut out: Vec<Live> = s
+        .records
+        .iter()
+        .filter(|r| r.key == key && matches!(r.status.as_str(), "current" | "contested"))
+        .map(live_of)
+        .collect();
+    out.sort();
+    out
+}
+
+fn resident(ready: &Ready, entity: &str, attribute: &str) -> Vec<Live> {
+    store_live(&ready.cortex.snapshot(), entity, attribute)
+}
+
+/// The same from the `facts` rows.
+async fn stored(ready: &Ready, entity: &str, attribute: &str) -> Vec<Live> {
+    let key = crate::stores::cortex::slot_key(entity, attribute);
+    let rows = crate::txn::with_client(ready.storage.client(), |c| {
+        let key = &key;
+        async move {
+            c.query(
+                "SELECT value, status, provenance FROM facts WHERE entity_norm = $1 \
+                 AND attribute_norm = $2 AND status IN ('current', 'contested')",
+                &[&key.0, &key.1],
+            )
+            .await
+        }
+    })
+    .await
+    .unwrap();
+    let mut out: Vec<Live> = rows
+        .iter()
+        .map(|r| {
+            let prov: Vec<String> = serde_json::from_value(r.get::<_, Value>(2)).unwrap();
+            (r.get(0), r.get(1), attribution(&prov))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// A fresh cortex hydrated from PostgreSQL, as the next start reads it.
+async fn rehydrated(ready: &Ready) -> crate::stores::cortex::CortexStore {
+    crate::stores::cortex::hydrate(ready.storage.client(), ready.embedder.embedding_dim())
+        .await
+        .unwrap()
+}
+
+fn live(value: &str, status: &str, sources: Attribution) -> Live {
+    (value.into(), status.into(), sources)
+}
+
+/// A known source set: these entries, and a hand mark or not.
+fn known(entries: &[i64], hand: bool) -> Attribution {
+    Attribution::Known {
+        entries: entries.iter().copied().collect(),
+        hand,
+    }
+}
+
+fn hand() -> Attribution {
+    known(&[], true)
+}
+
+/// One committed dream run over `note` (entry `src`): each claim at its
+/// confidence. Returns the run id.
+async fn dream(
+    svc: &Arc<Service>,
+    ready: &Arc<Ready>,
+    note: &str,
+    src: i64,
+    claims: &[(Claim, f64)],
+) -> i64 {
+    let caller = caller();
+    let run_id = start_run(ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(svc, ready, &caller, run_id);
+    pass.batch_text = note.into();
+    let known = HashSet::new();
+    let mut new_entities = Vec::new();
+    for (c, confidence) in claims {
+        let mut c = c.clone();
+        c.confidence = *confidence;
+        pass.claim(&c, Some(src), None, &known, &mut new_entities)
+            .await
+            .unwrap();
+    }
+    finish_run_row(ready, run_id, "committed", Some(0.0), claims.len() as i32, json!({}))
+        .await
+        .unwrap();
+    run_id
+}
+
+fn add(attribute: &str, member: &str) -> (Claim, f64) {
+    (claim("user", attribute, member, Some("add")), 0.9)
+}
+
+fn scalar(attribute: &str, value: &str, confidence: f64) -> (Claim, f64) {
+    (claim("user", attribute, value, None), confidence)
+}
+
+/// `memory_set_add` (`Source::Hand`, as its binding passes it), or, with
+/// `Source::None`, a member written before the fix (no marker).
+async fn set_add(svc: &Arc<Service>, ready: &Arc<Ready>, attribute: &str, member: &str, source: Source) {
+    let mut a = crate::set_members::SetAddArgs::new("user", attribute, member);
+    a.source = source;
+    let out = crate::set_members::set_add(svc, ready, &caller(), "fixture".into(), a)
+        .await
+        .unwrap();
+    assert!(
+        matches!(out["action"].as_str(), Some("member_added" | "member_confirmed")),
+        "{out}"
+    );
+}
+
+/// `memory_fact_set(origin, confidence)` as a hand write.
+async fn fact_set(svc: &Arc<Service>, ready: &Arc<Ready>, attribute: &str, value: &str, origin: &str, confidence: f64) -> Value {
+    let mut a = CortexWriteArgs::new("user", attribute, value);
+    a.support = Some(origin.into());
+    a.confidence = confidence;
+    a.source = Source::Hand;
+    crate::fact_set::cortex_write(svc, ready, &caller(), "fixture".into(), a)
+        .await
+        .unwrap()
+}
+
+async fn forget(svc: &Arc<Service>, ready: &Arc<Ready>, note: &str) -> Value {
+    let mut f = Map::new();
+    f.insert("text".into(), json!(note));
+    crate::forget_tools::delete(ready, &svc.config.memory, &f)
+        .await
+        .unwrap()
+}
+
+/// Reshapes the bank as a build before #2377 left it: every record loses
+/// its reserved source tokens in both halves, so all are of unknown
+/// source, while the notes' traces stay.
+async fn as_written_before_the_fix(svc: &Arc<Service>, ready: &Arc<Ready>) {
+    ready.cortex.write(|c| {
+        let tokens: Vec<String> = c
+            .records
+            .iter()
+            .flat_map(|r| r.provenance.iter().filter(|t| is_reserved(t)).cloned())
+            .collect();
+        let all: Vec<usize> = (0..c.records.len()).collect();
+        c.strip_tokens(&all, &tokens);
+    });
+    crate::fact_set::save_cortex(svc, ready).await.unwrap();
+    for r in ready.cortex.snapshot().records.iter() {
+        assert_eq!(attribution(&r.provenance), Attribution::Unknown, "{r:?}");
+    }
+}
+
+/// The `{entity, attribute, value}` rows the answer names as kept.
+fn named_kept(out: &Value) -> Vec<String> {
+    let mut v: Vec<String> = out["facts_kept_unattributed"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no facts_kept_unattributed: {out}"))
+        .iter()
+        .map(|r| format!("{}/{}/{}", r["entity"].as_str().unwrap(), r["attribute"].as_str().unwrap(), r["value"].as_str().unwrap()))
+        .collect();
+    v.sort();
+    v
+}
+
+fn names_nothing_kept(out: &Value) {
+    for key in ["facts_kept_unattributed", "facts_kept_unattributed_count", "facts_kept_unattributed_hint"] {
+        assert!(out.get(key).is_none(), "{key} in {out}");
+    }
+}
+
+/// M4: a member two notes supplied outlives forgetting one of them, which
+/// leaves it naming only the other; forgetting that one retires it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_member_two_notes_supplied_outlives_forgetting_one() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Bought Wingspan and Root at the weekend.";
+    let b_note = "Played Root again with friends on Sunday.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    // A member written before the fix, in a slot the forget never touches.
+    set_add(&svc, &ready, "wishlist", "Everdell", Source::None).await;
+    dream(&svc, &ready, a_note, a, &[add("board games", "Wingspan"), add("board games", "Root")]).await;
+    dream(&svc, &ready, b_note, b, &[add("board games", "Root")]).await;
+    assert_eq!(
+        resident(&ready, "user", "board games"),
+        [
+            live("Root", "current", known(&[a, b], false)),
+            live("Wingspan", "current", known(&[a], false)),
+        ]
+    );
+
+    let out = forget(&svc, &ready, a_note).await;
+    let want = [live("Root", "current", known(&[b], false))];
+    assert_eq!(resident(&ready, "user", "board games"), want, "{out}");
+    assert_eq!(stored(&ready, "user", "board games").await, want, "{out}");
+    assert_eq!(out["facts_retired_count"], 1, "{out}");
+    assert_eq!(
+        out["facts_retired"],
+        json!([{"entity": "user", "attribute": "board games", "value": "Wingspan"}])
+    );
+    // The L2 ruling: a forget that touched no record of unknown source
+    // answers as before.
+    names_nothing_kept(&out);
+
+    let out = forget(&svc, &ready, b_note).await;
+    assert_eq!(resident(&ready, "user", "board games"), [], "{out}");
+    assert_eq!(stored(&ready, "user", "board games").await, [], "{out}");
+}
+
+/// M3: the SQL half and the resident half retire the same records, kept
+/// records lose the forgotten token in both, and a save and a fresh
+/// hydration change nothing; with M1, M5 and a known contender on the way.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Bought Wingspan this week; my favourite game is Wingspan now.";
+    let c_note = "Gloomhaven arrived in the post.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let c = store_note(&svc, &ready, &caller, c_note).await;
+    set_add(&svc, &ready, "board games", "Catan", Source::Hand).await;
+    let wrote = fact_set(&svc, &ready, "favourite game", "Azul", "user", 0.9).await;
+    assert_eq!(wrote["action"], "inserted", "{wrote}");
+    dream(
+        &svc,
+        &ready,
+        a_note,
+        a,
+        &[add("board games", "Wingspan"), scalar("favourite game", "Wingspan", 0.9)],
+    )
+    .await;
+    dream(&svc, &ready, c_note, c, &[add("board games", "Gloomhaven")]).await;
+    assert_eq!(
+        resident(&ready, "user", "favourite game"),
+        [
+            live("Azul", "current", hand()),
+            live("Wingspan", "contested", known(&[a], false)),
+        ],
+        "the dream's value parks against the hand-written one"
+    );
+
+    let out = forget(&svc, &ready, a_note).await;
+    let games = [
+        live("Catan", "current", hand()),
+        live("Gloomhaven", "current", known(&[c], false)),
+    ];
+    let favourite = [live("Azul", "current", hand())];
+    for (attribute, want) in [("board games", &games[..]), ("favourite game", &favourite[..])] {
+        assert_eq!(resident(&ready, "user", attribute), want, "resident {attribute}: {out}");
+        assert_eq!(stored(&ready, "user", attribute).await, want, "PostgreSQL {attribute}: {out}");
+    }
+    assert_eq!(out["facts_retired_count"], 2, "{out}");
+
+    crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
+    let fresh = rehydrated(&ready).await;
+    for (attribute, want) in [("board games", &games[..]), ("favourite game", &favourite[..])] {
+        assert_eq!(stored(&ready, "user", attribute).await, want, "saved {attribute}");
+        assert_eq!(store_live(&fresh, "user", attribute), want, "hydrated {attribute}");
+    }
+}
+
+/// A1, A7 and the ruling's third condition: a member written before the
+/// fix that the dream then confirms is of unknown source for good, through
+/// a save, a hydration and a later confirm; forgetting the note that alone
+/// confirmed it keeps it (its `entry:` token is no reason to treat it as
+/// known, where the token rule would retire it), names it in the answer
+/// and removes that token.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_record_written_before_the_fix_is_kept_and_named_whatever_its_tokens_say() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let b_note = "We played Catan at the club on Friday.";
+    let c_note = "Gloomhaven arrived in the post.";
+    let d_note = "Catan again on Saturday.";
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    let c = store_note(&svc, &ready, &caller, c_note).await;
+    let d = store_note(&svc, &ready, &caller, d_note).await;
+    set_add(&svc, &ready, "board games", "Catan", Source::None).await;
+    // A note that stays: the slot keeps a live trace, so only the token
+    // names Catan as touched.
+    dream(&svc, &ready, c_note, c, &[add("board games", "Gloomhaven")]).await;
+    dream(&svc, &ready, b_note, b, &[add("board games", "Catan")]).await;
+    let catan = |ready: &Ready| {
+        let snap = ready.cortex.snapshot();
+        snap.members("user", "board games")
+            .into_iter()
+            .find(|r| r.value == "Catan")
+            .map(|r| r.provenance.clone())
+            .expect("Catan is current")
+    };
+    let p = catan(&ready);
+    assert_eq!(attribution(&p), Attribution::Unknown, "{p:?}");
+    assert!(names_any(&p, &[b].into()), "{p:?}");
+
+    // A7: through a save and a hydration.
+    crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
+    let fresh = rehydrated(&ready).await;
+    let unknown_catan = live("Catan", "current", Attribution::Unknown);
+    assert!(
+        store_live(&fresh, "user", "board games").contains(&unknown_catan),
+        "{:?}",
+        store_live(&fresh, "user", "board games")
+    );
+
+    let out = forget(&svc, &ready, b_note).await;
+    let want = [unknown_catan.clone(), live("Gloomhaven", "current", known(&[c], false))];
+    assert_eq!(resident(&ready, "user", "board games"), want, "{out}");
+    assert_eq!(stored(&ready, "user", "board games").await, want, "{out}");
+    assert!(out.get("facts_retired").is_none(), "{out}");
+    assert_eq!(named_kept(&out), ["user/board games/Catan"], "{out}");
+    assert_eq!(out["facts_kept_unattributed_count"], 1, "{out}");
+    let p = catan(&ready);
+    assert!(!names_any(&p, &[b].into()), "{p:?}");
+
+    // A7: a later confirm changes nothing.
+    dream(&svc, &ready, d_note, d, &[add("board games", "Catan")]).await;
+    assert_eq!(attribution(&catan(&ready)), Attribution::Unknown);
+}
+
+/// L2, the issue's repro on a bank written before the fix: the note the
+/// dream traced to the list is forgotten, and every member, the one it
+/// supplied included, stays current and is named, since which note
+/// supplied which cannot be known for these records.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn on_a_bank_written_before_the_fix_forget_keeps_and_names_the_list() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let note = "Bought Wingspan at the weekend and played it twice.";
+    let src = store_note(&svc, &ready, &caller, note).await;
+    for m in ["Catan", "Azul"] {
+        set_add(&svc, &ready, "board games", m, Source::None).await;
+    }
+    dream(&svc, &ready, note, src, &[add("board games", "Wingspan")]).await;
+    as_written_before_the_fix(&svc, &ready).await;
+
+    let out = forget(&svc, &ready, note).await;
+    let want: Vec<Live> = ["Azul", "Catan", "Wingspan"]
+        .iter()
+        .map(|v| live(v, "current", Attribution::Unknown))
+        .collect();
+    assert_eq!(resident(&ready, "user", "board games"), want, "{out}");
+    assert_eq!(stored(&ready, "user", "board games").await, want, "{out}");
+    assert!(out.get("facts_retired").is_none(), "{out}");
+    assert_eq!(
+        named_kept(&out),
+        ["user/board games/Azul", "user/board games/Catan", "user/board games/Wingspan"],
+        "{out}"
+    );
+    assert_eq!(out["facts_kept_unattributed_count"], 3, "{out}");
+    assert_eq!(out["facts_kept_unattributed_hint"], crate::forget_tools::KEPT_UNATTRIBUTED_HINT);
+}
+
+/// L2, the scalar case: a value the dream traced to a note, rewritten by
+/// hand before the fix, is kept and named when the note is forgotten.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn on_a_bank_written_before_the_fix_forget_keeps_and_names_a_hand_value() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let note = "My favourite game these days is Wingspan.";
+    let src = store_note(&svc, &ready, &caller, note).await;
+    dream(&svc, &ready, note, src, &[scalar("favourite game", "Wingspan", 0.9)]).await;
+    let wrote = fact_set(&svc, &ready, "favourite game", "Azul", "user", 0.95).await;
+    assert_eq!(resident(&ready, "user", "favourite game").len(), 1, "{wrote}");
+    as_written_before_the_fix(&svc, &ready).await;
+
+    let out = forget(&svc, &ready, note).await;
+    let want = [live("Azul", "current", Attribution::Unknown)];
+    assert_eq!(resident(&ready, "user", "favourite game"), want, "{out}");
+    assert_eq!(stored(&ready, "user", "favourite game").await, want, "{out}");
+    assert_eq!(named_kept(&out), ["user/favourite game/Azul"], "{out}");
+    assert_eq!(out["facts_kept_unattributed_count"], 1, "{out}");
+}
+
+/// L2: the answer names at most 20 kept records and counts them all.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn the_kept_list_names_twenty_and_counts_them_all() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let note = "Bought Wingspan at the weekend.";
+    let src = store_note(&svc, &ready, &caller, note).await;
+    for i in 1..=20 {
+        set_add(&svc, &ready, "board games", &format!("Game {i:02}"), Source::None).await;
+    }
+    dream(&svc, &ready, note, src, &[add("board games", "Wingspan")]).await;
+    as_written_before_the_fix(&svc, &ready).await;
+
+    let out = forget(&svc, &ready, note).await;
+    assert_eq!(resident(&ready, "user", "board games").len(), 21, "{out}");
+    assert_eq!(out["facts_kept_unattributed_count"], 21, "{out}");
+    assert_eq!(named_kept(&out).len(), 20, "{out}");
+}
+
+/// The ruling's B2, B3 and B5: a rollback restores what a run displaced
+/// (a replaced scalar, a converted scalar, a removed member) with the
+/// sources it had, never a hand mark of its own, and leaves a confirm's
+/// token in place.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_restores_the_sources_a_value_had() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Root was the game of the month.";
+    let b_note = "Wingspan, Splendor, Catan and Everdell all came up on Sunday; Root went.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    // B2: a hand-written value the dream will replace.
+    fact_set(&svc, &ready, "favourite game", "Azul", "agent", 0.5).await;
+    // B3: a dreamed value the next run will replace.
+    dream(&svc, &ready, a_note, a, &[scalar("game of the month", "Root", 0.5)]).await;
+    // B5: a hand-written value the dream will confirm.
+    fact_set(&svc, &ready, "club game", "Catan", "agent", 0.9).await;
+    // The conversion unwind: a hand-written scalar the dream turns into a
+    // set.
+    fact_set(&svc, &ready, "games owned", "Azul", "agent", 0.5).await;
+    // The removal reversal: a hand-added member the dream removes.
+    set_add(&svc, &ready, "wishlist", "Root", Source::Hand).await;
+    dream(
+        &svc,
+        &ready,
+        b_note,
+        b,
+        &[
+            scalar("favourite game", "Wingspan", 0.9),
+            scalar("game of the month", "Splendor", 0.9),
+            scalar("club game", "Catan", 0.9),
+            add("games owned", "Everdell"),
+            (claim("user", "wishlist", "Root", Some("remove")), 0.9),
+        ],
+    )
+    .await;
+    for (attribute, want) in [
+        ("favourite game", vec![live("Wingspan", "current", known(&[b], false))]),
+        ("game of the month", vec![live("Splendor", "current", known(&[b], false))]),
+        ("club game", vec![live("Catan", "current", known(&[b], true))]),
+        (
+            "games owned",
+            vec![
+                live("Azul", "current", hand()),
+                live("Everdell", "current", known(&[b], false)),
+            ],
+        ),
+        ("wishlist", vec![]),
+    ] {
+        assert_eq!(resident(&ready, "user", attribute), want, "before the rollback: {attribute}");
+    }
+
+    let rolled = crate::dream::rollback::rollback(&svc, &ready, &caller, "fixture", None)
+        .await
+        .unwrap();
+    for (attribute, want) in [
+        ("favourite game", live("Azul", "current", hand())),
+        ("game of the month", live("Root", "current", known(&[a], false))),
+        ("club game", live("Catan", "current", known(&[b], true))),
+        ("games owned", live("Azul", "current", hand())),
+        ("wishlist", live("Root", "current", hand())),
+    ] {
+        assert_eq!(resident(&ready, "user", attribute), [want.clone()], "{attribute}: {rolled}");
+        assert_eq!(stored(&ready, "user", attribute).await, [want], "{attribute}: {rolled}");
+    }
+}
