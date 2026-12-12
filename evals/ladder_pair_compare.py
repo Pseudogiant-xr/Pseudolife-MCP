@@ -74,7 +74,8 @@ TALLY = ("pulled", "claims", "inserted", "superseded",
 TIMING = ("extract_seconds", "search_latency_ms")
 # The set probe's totals (#2352), read off the artifact's "set_probe" block.
 # Only members_lost gates; the rest are reported beside the control.
-SET_METRICS = ("members_lost", "duplicate_members", "stale_members", "details_lost")
+SET_METRICS = ("members_lost", "duplicate_members", "stale_members",
+               "misfiled_members", "details_lost")
 # evals/README.md, "Reading the verdict": a rung clears if it reads no more
 # than 60% of naive-RAG's tokens per query. Not a tuning constant of this
 # tool — it is the ladder's published rule, restated here so the verdict
@@ -158,6 +159,11 @@ def compare_rung(pre: dict, post: dict) -> dict:
     for k in (*SET_METRICS, "unmapped"):
         if spre[k] != spost[k]:
             diffs[f"set_probe.{k}"] = {"pre": spre[k], "post": spost[k]}
+    ipre, ipost = set_probe_items(pre), set_probe_items(post)
+    if ipre != ipost:
+        # Equal totals can hide different losses: one arm losing "wrench
+        # set" and the other "Pepper" both report members_lost 1.
+        diffs["set_probe.items"] = {"pre": ipre, "post": ipost}
     if set_probe_digest(pre) != set_probe_digest(post):
         diffs["set_probe.digest"] = {"pre": set_probe_digest(pre), "post": set_probe_digest(post)}
     return {
@@ -199,17 +205,40 @@ def set_probe_metrics(r: dict) -> dict:
             "unmapped": len(unmapped) if isinstance(unmapped, list) else None}
 
 
+def set_probe_items(r: dict):
+    """Per probe, which gold items it lost, left stale, duplicated or found
+    outside their slot; None when the arm carries no per-probe results."""
+    probe = r.get("set_probe")
+    probes = probe.get("probes") if isinstance(probe, dict) else None
+    if not isinstance(probes, list):
+        return None
+    return {p.get("name"): {
+        "lost": p.get("lost_items"), "stale": p.get("stale_items"),
+        "duplicated": [d.get("item") for d in p.get("duplicates") or []],
+        "out_of_slot": [o.get("item") for o in p.get("out_of_slot") or []],
+    } for p in probes if isinstance(p, dict)}
+
+
 def set_probe_digest(r: dict):
     """Which probes an arm ran, from the instrument ``ladder_sweep.py`` stamps."""
     instrument = r.get("instrument")
     return instrument.get("set_probes_sha256") if isinstance(instrument, dict) else None
 
 
+def members_lost(r: dict):
+    """The arm's ``members_lost`` when it is a count (an int, never a bool or
+    a float), else None: one test for the gate and for comparability."""
+    lost = set_probe_metrics(r)["members_lost"]
+    return lost if type(lost) is int else None
+
+
 def set_probe_comparable(pre: dict, post: dict) -> bool:
-    """Both arms ran the same probes to a result. Totals from different probe
-    sets, or from an arm that ran none, say nothing about the change."""
-    return (all(type(set_probe_metrics(arm)["members_lost"]) is int for arm in (pre, post))
-            and set_probe_digest(pre) == set_probe_digest(post))
+    """Both arms ran the same probes, named by a digest, to a result. Totals
+    from different probe sets, or from an arm that ran none or carries no
+    digest, say nothing about the change."""
+    digests = [set_probe_digest(arm) for arm in (pre, post)]
+    return (all(members_lost(arm) is not None for arm in (pre, post))
+            and all(isinstance(d, str) for d in digests) and digests[0] == digests[1])
 
 
 def clears_ladder(r: dict, naive: dict) -> list[str]:
@@ -228,7 +257,7 @@ def clears_ladder(r: dict, naive: dict) -> list[str]:
     if not (r.get("tokens_per_query", float("inf"))
             <= TOKEN_BUDGET_FRACTION * naive["tokens_per_query"]):
         failed.append("tokens_per_query")
-    if set_probe_metrics(r)["members_lost"] != 0:
+    if members_lost(r) != 0:
         failed.append("set_probe.members_lost")
     return failed
 
@@ -251,7 +280,7 @@ def threshold_rung(pre: dict, post: dict, naive: dict) -> dict:
     if not set_probe_comparable(pre, post):
         # Not a measured regression, and never a pass: the arms cannot be compared.
         regressions.append("set_probe.not_comparable")
-    elif set_probe_metrics(post)["members_lost"] > set_probe_metrics(pre)["members_lost"]:
+    elif members_lost(post) > members_lost(pre):
         regressions.append("post.set_probe.members_lost_vs_pre")
 
     ok = pre.get("status") == "ok" and post.get("status") == "ok"
@@ -340,7 +369,8 @@ def main() -> int:
         "pre": arm_provenance(a.pre, revs["pre"]),
         "post": arm_provenance(a.post, revs["post"]),
         "compared": (list(METRICS) + [f"consolidation.{k}" for k in TALLY]
-                     + [f"set_probe.{k}" for k in SET_METRICS]),
+                     + [f"set_probe.{k}" for k in SET_METRICS]
+                     + ["set_probe.unmapped", "set_probe.items", "set_probe.digest"]),
         "not_compared": list(TIMING),
         "rungs": rungs,
         "gate": gate,
@@ -355,8 +385,9 @@ def main() -> int:
             "post.gold_recoverable >= pre.gold_recoverable and "
             "post.set_probe.members_lost <= pre.set_probe.members_lost, "
             "both arms having run the same set probes. The "
-            "consolidation tally and the set probe's duplicate, stale and "
-            "lost-detail counts are reported beside the pre arm, not gated.")
+            "consolidation tally and the set probe's duplicate, stale, "
+            "misfiled and lost-detail counts are reported beside the pre arm, "
+            "not gated.")
         verdict["naive"] = {
             "file": naive_file,
             "gold_recoverable": naive["gold_recoverable"],

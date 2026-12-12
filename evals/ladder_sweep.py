@@ -120,7 +120,12 @@ def supersession(open_bank, extractor, options):
 # drifted slot key is still found and listed. A probe bank holds a few dozen
 # records; a listing the daemon truncated would hide members, so it stops the run.
 FACTS_LIMIT = 500
-SET_METRICS = ("members_lost", "duplicate_members", "stale_members", "details_lost")
+SET_METRICS = ("members_lost", "duplicate_members", "stale_members", "misfiled_members", "details_lost")
+# What a probe scored, apart from the dream's own counters and tallies: the
+# fields a repeat must reproduce. A held pass that was retried changes the
+# counters (two pulls for one) without changing a single member.
+PROBE_SCORES = ("name", "lost_items", "stale_items", "duplicates", "out_of_slot", "misfiled_members",
+                "unmapped", "detail_retrievable", "detail_matches")
 
 
 def instrument_inputs():
@@ -133,28 +138,47 @@ def member_key(value):
     return value.strip().casefold()
 
 
+def norm_key(text):
+    """The store's key normalisation (`norm_key`): casefolded, separator runs folded to one dash."""
+    return re.sub(r"[\s._\-/]+", "-", text.strip().casefold()).strip("-")
+
+
 def slot_key(entity, attribute):
-    """The store's slot key (`norm_key`): casefolded, separator runs folded to one dash."""
-    return tuple(re.sub(r"[\s._\-/]+", "-", text.strip().casefold()).strip("-")
-                 for text in (entity, attribute))
+    """The store's slot key: both halves through `norm_key`."""
+    return norm_key(entity), norm_key(attribute)
+
+
+def detail_matches(records, forms):
+    """The records holding one of `forms` as a whole word (case folded) in their entity,
+    attribute or value. Unlike `value_present`, a trailing period is a word boundary, so
+    "Yuval Noah Harari." holds "Harari"."""
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, forms)) + r")(?!\w)", re.IGNORECASE)
+    return [{key: record.get(key) for key in ("entity", "attribute", "value")} for record in records
+            if any(pattern.search(record.get(key) or "") for key in ("entity", "attribute", "value"))]
 
 
 def score_set_probe(probe, records):
     """Score one probe's bank after its dream from the current cortex records it serves.
 
     Only records of kind "member" are members. A member matches a gold item when its
-    normalised value equals one of the item's forms; there is no fuzzy matching. An item
-    holding a seeded member is kept or stale only through a member in its seeded slot.
+    normalised value equals one of the item's forms; there is no fuzzy matching. Each
+    item names its slot. A listed item (one whose forms hold a seeded member) is kept or
+    stale only through a member in that slot. A new item is kept by a member under an
+    entity the probe's slots use; one outside the item's slot is listed in `out_of_slot`
+    and counted in `misfiled_members`. A match under any other entity keeps nothing.
+    Every match counts toward duplicates, wherever it is filed.
     """
-    seeded = {member_key(value): slot_key(slot["entity"], slot["attribute"])
-              for slot in probe["slots"] for value in slot["seed"]}
-    homes = [next((seeded[member_key(f)] for f in item["forms"] if member_key(f) in seeded), None)
-             for item in probe["items"]]
+    entity_of = {slot["attribute"]: slot["entity"] for slot in probe["slots"]}
+    entities = {norm_key(slot["entity"]) for slot in probe["slots"]}
+    seeded = {member_key(value) for slot in probe["slots"] for value in slot["seed"]}
+    homes = [slot_key(entity_of[item["slot"]], item["slot"]) for item in probe["items"]]
+    listed = [any(member_key(form) in seeded for form in item["forms"]) for item in probe["items"]]
     owner = {member_key(form): index for index, item in enumerate(probe["items"])
              for form in item["forms"]}
     matched = [[] for _ in probe["items"]]
-    at_home = [[] for _ in probe["items"]]
+    kept = [[] for _ in probe["items"]]
     unmapped, out_of_slot, scalars = [], [], []
+    misfiled = 0
     for record in records:
         row = {key: record[key] for key in ("entity", "attribute", "value")}
         if record.get("kind") != "member":
@@ -165,24 +189,26 @@ def score_set_probe(probe, records):
             unmapped.append(row)
             continue
         matched[index].append(record["value"])
-        home = homes[index]
-        if home is None or slot_key(record["entity"], record["attribute"]) == home:
-            at_home[index].append(record["value"])
-        else:
-            out_of_slot.append({"item": probe["items"][index]["item"], **row})
-    items = list(zip(probe["items"], matched, at_home, strict=True))
+        key = slot_key(record["entity"], record["attribute"])
+        if key == homes[index]:
+            kept[index].append(record["value"])
+            continue
+        out_of_slot.append({"item": probe["items"][index]["item"], **row})
+        if not listed[index] and key[0] in entities:
+            kept[index].append(record["value"])
+            misfiled += 1
+    items = list(zip(probe["items"], matched, kept, strict=True))
     lost = [item["item"] for item, _, home in items if item["expect"] == "kept" and not home]
     stale = [item["item"] for item, _, home in items if item["expect"] == "removed" and home]
     duplicates = [{"item": item["item"], "members": values} for item, values, _ in items if len(values) > 1]
     detail = probe.get("detail")
-    retrievable = None if detail is None else any(
-        value_present(record.get(field) or "", form)
-        for record in records for field in ("entity", "attribute", "value") for form in detail["forms"])
+    found = None if detail is None else detail_matches(records, detail["forms"])
     return {"members_lost": len(lost), "lost_items": lost,
             "duplicate_members": len(duplicates), "duplicates": duplicates,
             "stale_members": len(stale), "stale_items": stale,
+            "misfiled_members": misfiled,
             "unmapped": unmapped, "out_of_slot": out_of_slot, "scalars": scalars,
-            "detail_retrievable": retrievable}
+            "detail_retrievable": None if found is None else bool(found), "detail_matches": found}
 
 
 def set_measure(results):
@@ -190,6 +216,7 @@ def set_measure(results):
     return {"members_lost": sum(r["members_lost"] for r in results),
             "duplicate_members": sum(r["duplicate_members"] for r in results),
             "stale_members": sum(r["stale_members"] for r in results),
+            "misfiled_members": sum(r["misfiled_members"] for r in results),
             "details_lost": sum(r["detail_retrievable"] is False for r in results),
             "unmapped": [{"probe": r["name"], **row} for r in results for row in r["unmapped"]],
             "probes": results}
@@ -208,11 +235,13 @@ def counting(tool, counters):
 
     drain_dream keeps only the ladder's shared tallies; the member actions
     (member_added, member_confirmed, member_not_found, dropped_set_slot and the
-    rest) are what tell a person why a probe lost a member.
+    rest) are what tell a person why a probe lost a member. A held pass
+    (`extractor_failed`) wrote nothing and its batch is pulled again, so it is
+    not counted.
     """
     def call(name, **args):
         result = tool(name, **args)
-        if name == "memory_dream":
+        if name == "memory_dream" and result.get("extractor_failed") is not True:
             for key, value in result.items():
                 if type(value) is int:
                     counters[key] = counters.get(key, 0) + value
@@ -253,9 +282,19 @@ def set_probes(open_bank, config, extractor):
     return set_measure(results)
 
 
+def set_probe_scores(measured):
+    """The probe's scoring fields: its totals and, per probe, `PROBE_SCORES`."""
+    if not isinstance(measured, dict):
+        return measured
+    return {**{key: measured.get(key) for key in SET_METRICS},
+            "probes": [{key: probe.get(key) for key in PROBE_SCORES} for probe in measured.get("probes", [])]}
+
+
 def same_quality(cells):
-    keys = ("contexts", "consolidation", "gold_recoverable", "stale_leak", "tokens_per_query", "set_probe")
-    return all(all(first[key] == second[key] for key in keys) for first, second in zip(cells, cells[1:]))
+    keys = ("contexts", "consolidation", "gold_recoverable", "stale_leak", "tokens_per_query")
+    return all(all(first[key] == second[key] for key in keys)
+               and set_probe_scores(first.get("set_probe")) == set_probe_scores(second.get("set_probe"))
+               for first, second in zip(cells, cells[1:]))
 
 
 def report(paths):

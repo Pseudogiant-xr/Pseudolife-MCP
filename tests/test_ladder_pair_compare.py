@@ -41,7 +41,9 @@ TALLY = {"pulled": 26, "claims": 16, "inserted": 16, "superseded": 0,
 # Every rung now carries the set probe's totals (#2352); a rung without them
 # does not clear, so the fixture rung holds a clean result.
 SET_PROBE = {"members_lost": 0, "duplicate_members": 0, "stale_members": 0,
-             "details_lost": 0, "unmapped": []}
+             "misfiled_members": 0, "details_lost": 0, "unmapped": []}
+# Arms are comparable only when both name the probes they ran.
+DIGEST = "d" * 64
 
 
 def _rung(gold=1.0, stale=0.0, tokens=13.4, **kw):
@@ -49,7 +51,8 @@ def _rung(gold=1.0, stale=0.0, tokens=13.4, **kw):
          "consolidation": dict(TALLY), "gold_recoverable": gold,
          "stale_leak": stale, "tokens_per_query": tokens,
          "search_latency_ms": 90.9, "status": "ok",
-         "set_probe": dict(SET_PROBE)}
+         "set_probe": dict(SET_PROBE),
+         "instrument": {"set_probes_sha256": DIGEST}}
     d.update(kw)
     return d
 
@@ -419,7 +422,8 @@ def test_duplicates_are_reported_beside_the_pre_arm_and_not_gated(
     assert r["set_probe"]["stale_members"] == {"pre": 0, "post": 1}
     assert r["set_probe"]["details_lost"] == {"pre": 0, "post": 1}
     assert (r["cleared"], v["gate"], rc) == (True, "PASS", 0)
-    assert "set_probe.duplicate_members" in v["compared"]
+    assert {"set_probe.duplicate_members", "set_probe.misfiled_members", "set_probe.unmapped",
+            "set_probe.items", "set_probe.digest"} <= set(v["compared"])
 
 
 def test_an_arm_without_a_set_probe_does_not_clear(monkeypatch, tmp_path):
@@ -489,3 +493,59 @@ def test_identity_mode_compares_the_set_probe_too(monkeypatch, tmp_path):
     assert v["rungs"]["qwen-27b"]["differences"] == {
         "set_probe.duplicate_members": {"pre": 0, "post": 1}}
     assert v["gate"] == "FAIL"
+
+
+@pytest.mark.parametrize("instrument", [{}, {"set_probes_sha256": None}, None])
+def test_arms_without_a_probe_digest_are_not_comparable(monkeypatch, tmp_path,
+                                                        instrument):
+    """Two missing digests are not two equal ones: neither arm says which
+    probes it ran."""
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": _rung(instrument=instrument)},
+                {"qwen-27b-t-post.json": _rung(instrument=instrument)},
+                "--mode", "threshold", "--rungs", "qwen-27b")
+    assert v["rungs"]["qwen-27b"]["failed_checks"] == ["set_probe.not_comparable"]
+    assert v["no_regression_gate"] == "FAIL"
+
+
+def _probes(**lost):
+    return [{"name": name, "lost_items": items, "stale_items": [], "duplicates": [],
+             "out_of_slot": []} for name, items in lost.items()]
+
+
+def test_identity_mode_compares_the_items_each_probe_lost(monkeypatch, tmp_path):
+    """Equal totals, different losses: one arm lost "wrench set", the other
+    "Pepper"; the pair is not identical."""
+    lost = {**SET_PROBE, "members_lost": 1}
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": _rung(set_probe={
+                    **lost, "probes": _probes(toolbox=["wrench set"], pets=[])})},
+                {"qwen-27b-t-post.json": _rung(set_probe={
+                    **lost, "probes": _probes(toolbox=[], pets=["Pepper"])})},
+                "--rungs", "qwen-27b")
+    diff = v["rungs"]["qwen-27b"]["differences"]
+    assert list(diff) == ["set_probe.items"]
+    assert diff["set_probe.items"]["pre"]["toolbox"]["lost"] == ["wrench set"]
+    assert diff["set_probe.items"]["post"]["pets"]["lost"] == ["Pepper"]
+    assert v["gate"] == "FAIL"
+
+
+def test_identity_mode_passes_arms_that_lost_the_same_items(monkeypatch, tmp_path):
+    same = {**SET_PROBE, "members_lost": 1,
+            "probes": _probes(toolbox=["wrench set"], pets=[])}
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": _rung(set_probe=dict(same))},
+                {"qwen-27b-t-post.json": _rung(set_probe=dict(same))},
+                "--rungs", "qwen-27b")
+    assert v["rungs"]["qwen-27b"]["differences"] == {}
+
+
+def test_misfiled_members_are_reported_and_not_gated(monkeypatch, tmp_path):
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": _rung()},
+                {"qwen-27b-t-post.json": _rung(
+                    set_probe={**SET_PROBE, "misfiled_members": 2})},
+                "--mode", "threshold", "--rungs", "qwen-27b")
+    r = v["rungs"]["qwen-27b"]
+    assert r["set_probe"]["misfiled_members"] == {"pre": 0, "post": 2}
+    assert (r["cleared"], v["gate"]) == (True, "PASS")

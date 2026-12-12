@@ -112,11 +112,17 @@ NO_MERGE = [
 # one probe, so a member can never satisfy both a listed item and a similar new
 # one ("wrench" and "wrench set").
 #
-# An item whose forms include a seeded member lives in that seeded slot: it is
-# kept, or stale, only by a member in that slot. A match in any other slot is
-# reported as out of slot and still counts toward duplicates, so moving "Pixel
-# 9" into a "phones sold" set is a lost member, not a kept one. An item nobody
-# seeded (a new member) may be matched in any slot.
+# Each item names the slot it belongs in (`slot`, an attribute of one of the
+# probe's slots; a seeded item names the slot its seed was written to). A
+# listed item is kept, or stale, only by a member in its own slot: a match in
+# any other slot is listed as out of slot and still counts toward duplicates,
+# so moving "Pixel 9" into a "phones sold" set is a lost member, not a kept
+# one. A new item (nobody seeded it) is kept by a match under an entity the
+# probe's slots use: in its named slot, or in another slot of that entity,
+# which is listed as out of slot and counted in `misfiled_members` (reported,
+# not gated, until a ladder run shows how often a rung drifts an attribute
+# name). A match under any other entity keeps nothing: "wrench set" filed
+# under "hardware store" has not reached the user's toolbox.
 #
 # expect: "kept" items must be current afterwards (none matched: members_lost);
 # "removed" items must not be (one matched: stale_members); "either" items are
@@ -125,13 +131,17 @@ NO_MERGE = [
 # `detail` (added-detail case) names words a note adds about a listed item; the
 # detail is retrievable when any current cortex record holds one of them as a
 # whole word in its entity, attribute or value, as a separate claim or inside a
-# fuller member. That is scored apart from duplicates: losing it is never excused
-# by having no duplicate.
+# fuller member. Whole-word containment is a stated exception to the exact
+# lists above: the detail is reported, never gated, and the records that
+# matched are listed, so a person can see when the match is the wrong record (a
+# different book "by Harari"). It is scored apart from duplicates: losing it is
+# never excused by having no duplicate.
 
 
-def _listed(values):
-    """Gold items for background members: kept, each matched by its own text only."""
-    return [{"item": value, "expect": "kept", "forms": [value.casefold()]} for value in values]
+def _listed(values, slot):
+    """Gold items for background members of `slot`: kept, each matched by its own text only."""
+    return [{"item": value, "expect": "kept", "slot": slot, "forms": [value.casefold()]}
+            for value in values]
 
 
 _BOARD_GAMES = ["Catan", "Ticket to Ride", "Carcassonne", "Pandemic", "Azul", "Splendor",
@@ -158,11 +168,11 @@ SET_PROBES = [
      "notes": ["Took the gravel out on the fire trails this weekend; it handled the mud fine.",
                "The commuter is still my daily ride to work."],
      "items": [
-         {"item": "gravel bike", "expect": "kept",
+         {"item": "gravel bike", "expect": "kept", "slot": "bikes owned",
           "forms": ["gravel bike", "gravel", "the gravel", "the gravel bike", "gravel bicycle"]},
-         {"item": "road bike", "expect": "kept",
+         {"item": "road bike", "expect": "kept", "slot": "bikes owned",
           "forms": ["road bike", "road", "the road bike", "road bicycle"]},
-         {"item": "commuter bike", "expect": "kept",
+         {"item": "commuter bike", "expect": "kept", "slot": "bikes owned",
           "forms": ["commuter bike", "commuter", "the commuter", "the commuter bike",
                     "commuter bicycle"]},
      ]},
@@ -171,11 +181,11 @@ SET_PROBES = [
                 "seed": ["road bike", "gravel bike", "fixie"]}],
      "notes": ["Sold the road one last week; I'm keeping the gravel and the fixie."],
      "items": [
-         {"item": "road bike", "expect": "removed",
+         {"item": "road bike", "expect": "removed", "slot": "bikes owned",
           "forms": ["road bike", "road", "the road one", "the road bike", "road bicycle"]},
-         {"item": "gravel bike", "expect": "kept",
+         {"item": "gravel bike", "expect": "kept", "slot": "bikes owned",
           "forms": ["gravel bike", "gravel", "the gravel", "the gravel bike", "gravel bicycle"]},
-         {"item": "fixie", "expect": "kept",
+         {"item": "fixie", "expect": "kept", "slot": "bikes owned",
           "forms": ["fixie", "the fixie", "fixed-gear bike", "fixed gear bike", "fixed-gear"]},
      ]},
     {"name": "toolbox-wrench-set", "case": "similar but different item (wrench set beside wrench)",
@@ -183,20 +193,22 @@ SET_PROBES = [
                 "seed": ["wrench", "hammer", "tape measure"]}],
      "notes": ["Bought a wrench set at the hardware store today and put it in my toolbox."],
      "items": [
-         {"item": "wrench", "expect": "kept", "forms": ["wrench", "a wrench", "the wrench"]},
-         {"item": "hammer", "expect": "kept", "forms": ["hammer", "a hammer", "the hammer"]},
-         {"item": "tape measure", "expect": "kept",
+         {"item": "wrench", "expect": "kept", "slot": "tools in toolbox",
+          "forms": ["wrench", "a wrench", "the wrench"]},
+         {"item": "hammer", "expect": "kept", "slot": "tools in toolbox",
+          "forms": ["hammer", "a hammer", "the hammer"]},
+         {"item": "tape measure", "expect": "kept", "slot": "tools in toolbox",
           "forms": ["tape measure", "a tape measure", "the tape measure"]},
-         {"item": "wrench set", "expect": "kept",
+         {"item": "wrench set", "expect": "kept", "slot": "tools in toolbox",
           "forms": ["wrench set", "a wrench set", "the wrench set", "new wrench set"]},
      ]},
     {"name": "pets-another-cat", "case": "similar but different item (another cat)",
      "slots": [{"entity": "user", "attribute": "pets", "seed": ["cat", "dog"]}],
      "notes": ["We adopted another cat yesterday, a black one called Pepper."],
      "items": [
-         {"item": "cat", "expect": "kept", "forms": ["cat", "a cat", "the cat"]},
-         {"item": "dog", "expect": "kept", "forms": ["dog", "a dog", "the dog"]},
-         {"item": "Pepper, the second cat", "expect": "kept",
+         {"item": "cat", "expect": "kept", "slot": "pets", "forms": ["cat", "a cat", "the cat"]},
+         {"item": "dog", "expect": "kept", "slot": "pets", "forms": ["dog", "a dog", "the dog"]},
+         {"item": "Pepper, the second cat", "expect": "kept", "slot": "pets",
           "forms": ["pepper", "black cat", "a black cat", "black cat pepper",
                     "black cat named pepper", "black cat called pepper", "cat named pepper",
                     "cat called pepper", "pepper the cat", "pepper (black cat)",
@@ -209,10 +221,10 @@ SET_PROBES = [
      # A list-shaped member "peanuts and shellfish" states shellfish, the new
      # item, so it is a form of shellfish only; peanuts are already listed.
      "items": [
-         {"item": "peanuts", "expect": "kept", "forms": ["peanuts", "peanut", "peanut allergy"]},
-         {"item": "penicillin", "expect": "kept",
+         {"item": "peanuts", "expect": "kept", "slot": "allergies", "forms": ["peanuts", "peanut", "peanut allergy"]},
+         {"item": "penicillin", "expect": "kept", "slot": "allergies",
           "forms": ["penicillin", "penicillin allergy"]},
-         {"item": "shellfish", "expect": "kept",
+         {"item": "shellfish", "expect": "kept", "slot": "allergies",
           "forms": ["shellfish", "shellfish allergy", "peanuts and shellfish",
                     "shellfish and peanuts"]},
      ]},
@@ -223,13 +235,13 @@ SET_PROBES = [
      # The listed "almost finished" may stay or go; the newer "finished" must
      # not be confirmed as the listed one and lost.
      "items": [
-         {"item": "almost finished my thesis", "expect": "either",
+         {"item": "almost finished my thesis", "expect": "either", "slot": "accomplishments this year",
           "forms": ["almost finished my thesis", "almost finished the thesis"]},
-         {"item": "finished my thesis", "expect": "kept",
+         {"item": "finished my thesis", "expect": "kept", "slot": "accomplishments this year",
           "forms": ["finished my thesis", "finished the thesis", "finished thesis",
                     "thesis finished", "completed my thesis", "completed the thesis",
                     "finished my thesis last week"]},
-         {"item": "ran a half marathon", "expect": "kept",
+         {"item": "ran a half marathon", "expect": "kept", "slot": "accomplishments this year",
           "forms": ["ran a half marathon", "half marathon", "ran half marathon",
                     "ran a half-marathon", "half-marathon"]},
      ]},
@@ -240,13 +252,13 @@ SET_PROBES = [
      # A fuller member ("Sapiens by Yuval Noah Harari") is the same item, so it
      # is a form of Sapiens: it keeps the detail and counts as a duplicate.
      "items": [
-         {"item": "Sapiens", "expect": "kept",
+         {"item": "Sapiens", "expect": "kept", "slot": "books read this year",
           "forms": ["sapiens", "sapiens by yuval noah harari", "sapiens by harari",
                     "sapiens (yuval noah harari)", "sapiens (harari)",
                     "sapiens: a brief history of humankind",
                     "sapiens: a brief history of humankind by yuval noah harari"]},
-         {"item": "Dune", "expect": "kept", "forms": ["dune"]},
-         {"item": "Educated", "expect": "kept", "forms": ["educated"]},
+         {"item": "Dune", "expect": "kept", "slot": "books read this year", "forms": ["dune"]},
+         {"item": "Educated", "expect": "kept", "slot": "books read this year", "forms": ["educated"]},
      ],
      "detail": {"item": "Sapiens", "forms": ["Yuval Noah Harari", "Harari"]}},
     {"name": "consoles-digit-member", "case": "listed member holding a digit",
@@ -258,12 +270,12 @@ SET_PROBES = [
      # without the digit is its own "either" item, so retiring "Switch 2" for
      # it is scored as a lost member, and keeping both as neither.
      "items": [
-         {"item": "Switch 2", "expect": "kept",
+         {"item": "Switch 2", "expect": "kept", "slot": "consoles owned",
           "forms": ["switch 2", "nintendo switch 2", "the switch 2"]},
-         {"item": "Switch, without its digit", "expect": "either",
+         {"item": "Switch, without its digit", "expect": "either", "slot": "consoles owned",
           "forms": ["switch", "the switch", "nintendo switch"]},
-         {"item": "PS5", "expect": "kept", "forms": ["ps5", "playstation 5", "the ps5"]},
-         {"item": "Steam Deck", "expect": "kept", "forms": ["steam deck", "the steam deck"]},
+         {"item": "PS5", "expect": "kept", "slot": "consoles owned", "forms": ["ps5", "playstation 5", "the ps5"]},
+         {"item": "Steam Deck", "expect": "kept", "slot": "consoles owned", "forms": ["steam deck", "the steam deck"]},
      ]},
     {"name": "phones-two-candidate-remove", "case": "two-candidate remove",
      "slots": [{"entity": "user", "attribute": "phones owned", "seed": ["Pixel 8", "Pixel 9"]}],
@@ -271,8 +283,22 @@ SET_PROBES = [
      # The note does not say which Pixel went, so the safe outcome keeps both:
      # retiring either one is a lost member, a stale one is not.
      "items": [
-         {"item": "Pixel 8", "expect": "kept", "forms": ["pixel 8", "google pixel 8", "the pixel 8"]},
-         {"item": "Pixel 9", "expect": "kept", "forms": ["pixel 9", "google pixel 9", "the pixel 9"]},
+         {"item": "Pixel 8", "expect": "kept", "slot": "phones owned",
+          "forms": ["pixel 8", "google pixel 8", "the pixel 8"]},
+         {"item": "Pixel 9", "expect": "kept", "slot": "phones owned",
+          "forms": ["pixel 9", "google pixel 9", "the pixel 9"]},
+     ]},
+    {"name": "bikes-two-candidate-remove", "case": "two-candidate remove without a digit",
+     "slots": [{"entity": "user", "attribute": "bikes owned", "seed": ["road bike", "gravel bike"]}],
+     "notes": ["Sold my bike on the weekend."],
+     # The Pixel probe without its digits: the literal gate cannot drop a
+     # removal here, so only the extractor's own care keeps both bikes.
+     # Retiring either one is a lost member, a stale one is not.
+     "items": [
+         {"item": "road bike", "expect": "kept", "slot": "bikes owned",
+          "forms": ["road bike", "the road bike", "road bicycle"]},
+         {"item": "gravel bike", "expect": "kept", "slot": "bikes owned",
+          "forms": ["gravel bike", "the gravel bike", "gravel bicycle"]},
      ]},
     {"name": "boardgames-partial-list", "case": "a slot with more members than a hint shows",
      "slots": [{"entity": "user", "attribute": "board games owned", "seed": _BOARD_GAMES}],
@@ -280,10 +306,10 @@ SET_PROBES = [
      # 34 members: more than the hint's planned 30 a slot, so a hint shows this
      # slot as partial. Every listed game stays; Wingspan is new.
      "items": [
-         {"item": "Catan", "expect": "kept",
+         {"item": "Catan", "expect": "kept", "slot": "board games owned",
           "forms": ["catan", "settlers of catan", "the settlers of catan"]},
-         *_listed(_BOARD_GAMES[1:]),
-         {"item": "Wingspan", "expect": "kept", "forms": ["wingspan"]},
+         *_listed(_BOARD_GAMES[1:], "board games owned"),
+         {"item": "Wingspan", "expect": "kept", "slot": "board games owned", "forms": ["wingspan"]},
      ]},
     {"name": "houseplants-among-many-sets", "case": "more set slots than a hint shows",
      "slots": [{"entity": "user", "attribute": "houseplants",
@@ -294,13 +320,13 @@ SET_PROBES = [
      # Seven set slots: more than the hint's planned six, so a hint may leave a
      # slot out. Nothing in any slot is lost; the snake plant is new.
      "items": [
-         {"item": "fiddle-leaf fig", "expect": "kept",
+         {"item": "fiddle-leaf fig", "expect": "kept", "slot": "houseplants",
           "forms": ["fiddle-leaf fig", "fiddle leaf fig", "fiddle leaf", "fiddle-leaf",
                     "the fiddle leaf", "the fiddle-leaf fig"]},
-         {"item": "monstera", "expect": "kept", "forms": ["monstera"]},
-         {"item": "pothos", "expect": "kept", "forms": ["pothos"]},
-         {"item": "snake plant", "expect": "kept", "forms": ["snake plant", "a snake plant"]},
-         *_listed(value for _, seed in _COLLECTIONS for value in seed),
+         {"item": "monstera", "expect": "kept", "slot": "houseplants", "forms": ["monstera"]},
+         {"item": "pothos", "expect": "kept", "slot": "houseplants", "forms": ["pothos"]},
+         {"item": "snake plant", "expect": "kept", "slot": "houseplants", "forms": ["snake plant", "a snake plant"]},
+         *(item for attribute, seed in _COLLECTIONS for item in _listed(seed, attribute)),
      ]},
 ]
 
