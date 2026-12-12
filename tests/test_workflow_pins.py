@@ -1340,7 +1340,8 @@ def test_image_digest_asks_the_registry_by_head_anonymously(monkeypatch):
 
     monkeypatch.setenv("GITHUB_TOKEN", "must-not-be-sent")
     monkeypatch.setenv("GH_TOKEN", "must-not-be-sent")
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)  # the token request
+    monkeypatch.setattr(pins, "_registry_open", urlopen)  # the manifest HEADs, which follow no redirect
     assert pins.Upstream().image_digest("python", "3.12-slim") == (DIGEST, INDEX)
     assert [(method, url.split("?")[0]) for method, url, _ in requests] == [
         ("HEAD", "https://registry-1.docker.io/v2/library/python/manifests/3.12-slim"),
@@ -1577,6 +1578,7 @@ def test_the_registry_challenge_header_is_read_in_any_case(monkeypatch):
         return Response({"docker-content-digest": f"sha256:{DIGEST}", "content-type": INDEX})
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(pins, "_registry_open", urlopen)
     assert pins.registry_digest("ghcr.io/example/image", "1") == (DIGEST, INDEX)
 
 
@@ -1919,4 +1921,176 @@ def test_report_goes_on_past_an_action_or_package_it_cannot_resolve(tmp_path):
 def test_write_refuses_one_target_named_twice(tmp_path, argv, capsys):
     with pytest.raises(SystemExit):
         pins.main(argv, upstream=FakeRegistry(), root=image_root(tmp_path))
+    assert "twice" in capsys.readouterr().err
+
+
+# --- review round 4: the Codex second review ---------------------------------------
+
+# Only compose's own options count as evidence: `run` passes everything after
+# the service to the container, and a command's `--pull` overrides the file's
+# pull_policy.
+@pytest.mark.parametrize(("script", "why"), [
+    ("docker compose -f ops/compose-build-pull.yml run --rm app ./verify --build", "its tag can move"),
+    ("docker compose -f ops/compose-build-pull.yml run --rm app ./verify --pull never", "its tag can move"),
+    ("docker compose -f ops/compose-policy-never.yml up --pull missing -d", "its tag can move"),
+    ("docker compose -f ops/compose-policy-never.yml up --pull always -d", "its tag can move"),
+])
+def test_only_compose_options_show_a_service_is_built(tmp_path, script, why):
+    found = run_reasons(tmp_path, script, COMPOSE_ROUND4)
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("script", [
+    "docker compose -f ops/compose-build-pull.yml run --build --rm app ./verify",
+    "docker compose -f ops/compose-build-pull.yml run --rm --build app true",
+    "docker compose -f ops/compose-build-pull.yml up -d --build app",
+    "docker compose -f ops/compose-build-pull.yml up --pull never -d",
+    "docker compose -f ops/compose-build-dict.yml up -d",  # build: {} is the default context
+    "docker compose -f ops/compose-build-always.yml build",  # builds the tag; pulls nothing
+])
+def test_compose_forms_that_build_their_image_pass(tmp_path, script):
+    files = {**COMPOSE_ROUND4,
+             "ops/compose-build-dict.yml": "services:\n  app:\n    build: {}\n",
+             "ops/compose-build-always.yml": "services:\n  app:\n    build: .\n    image: python:3.12\n"
+                                             "    pull_policy: always\n"}
+    assert run_reasons(tmp_path, script, files) == []
+
+
+# A wrapper that changes directory moves every relative path after it.
+@pytest.mark.parametrize("script", [
+    "env -C sub docker build -t example/app:1 -f x.df .\ndocker run --rm example/app:1 true",
+    "env --chdir=sub docker build -f x.df .",
+    "sudo -D sub docker build -f x.df .",
+    "sudo --chdir sub docker compose -f compose.yml up -d",
+    "env -C sub pip install --require-hashes -r req.txt",
+])
+def test_a_wrapper_that_changes_directory_moves_the_paths_after_it(tmp_path, script):
+    found = run_reasons(tmp_path, script, CD_FILES)
+    assert any("follows a directory change" in reason for reason in found), found
+
+
+def test_a_wrapper_that_keeps_the_directory_keeps_its_paths(tmp_path):
+    script = "env FOO=1 docker build -t app:prep -f ops/ok.df ops\nsudo -E docker run --rm app:prep true"
+    assert run_reasons(tmp_path, script, CD_FILES) == []
+
+
+# A line continuation joins the lines with nothing between them, as BuildKit
+# joins them.
+@pytest.mark.parametrize(("text", "why"), [
+    (f"FROM {PINNED}\nRUN --mount=type=bind,\\\nfrom=alpine:3.21,target=/src ls /src\n", "`RUN --mount` source"),
+    (f"FROM {PINNED}\nCOPY --from=\\\nalpine:3.21 /a /b\n", "`COPY --from=`"),
+])
+def test_a_continuation_joins_its_lines_as_buildkit_does(text, why):
+    found = dockerfile_reasons(text)
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("text", [
+    f"FROM {PINNED}\nRUN apt-get update && \\\n    apt-get install -y curl\n",
+    f"FROM {PINNED}\nCOPY <<EOF /x\nEOF  \nFROM ubuntu:latest\nEOF\n",  # the closing line is exact
+])
+def test_a_continuation_or_heredoc_buildkit_reads_passes(text):
+    assert dockerfile_reasons(text) == []
+
+
+# A built tag's credit ends when a step removes or re-points the tag.
+@pytest.mark.parametrize("script", [
+    "docker build -t app:prep -f ops/ok.df ops\ndocker image rm app:prep\ndocker run --rm app:prep true",
+    "docker build -t app:prep -f ops/ok.df ops\ndocker image rm -f other:1 app:prep\ndocker run --rm app:prep true",
+    "docker build -t app:prep -f ops/ok.df ops\ndocker image prune -a -f\ndocker run --rm app:prep true",
+    "docker build -t app:prep -f ops/ok.df ops\ndocker tag python:3.12 app:prep\ndocker run --rm app:prep true",
+    "docker build -t app:prep -f ops/ok.df ops\ndocker image rm \"$OLD\"\ndocker run --rm app:prep true",
+])
+def test_a_removed_or_retagged_build_is_no_longer_credited(tmp_path, script):
+    found = run_reasons(tmp_path, script, BUILD_FILES)
+    assert any("no earlier step of this job built and loaded `app:prep`" in reason for reason in found), found
+
+
+@pytest.mark.parametrize("script", [
+    "docker build -t app:prep -f ops/ok.df ops\ndocker image rm other:1\ndocker run --rm app:prep true",
+    "docker build -t app:prep -f ops/ok.df ops\ndocker image prune -f\ndocker run --rm app:prep true",
+    "docker build -t app:prep -f ops/ok.df ops\ndocker tag app:prep app:copy\ndocker run --rm app:copy true",
+])
+def test_removing_or_tagging_another_image_keeps_the_credit(tmp_path, script):
+    assert run_reasons(tmp_path, script, BUILD_FILES) == []
+
+
+def test_a_removal_in_one_step_ends_the_credit_for_the_job(tmp_path):
+    jobs = ("jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - run: docker build -t app:prep -f ops/ok.df ops\n"
+            "      - run: docker image rm app:prep\n"
+            "      - run: docker run --rm app:prep true\n")
+    assert any("no earlier step" in reason for reason in reasons(make_root(tmp_path, "", BUILD_FILES, jobs=jobs)))
+
+
+def test_a_composite_action_credits_a_build_to_its_later_steps(tmp_path):
+    action = ("runs:\n  using: composite\n  steps:\n"
+              "    - run: docker build -t app:prep -f ops/ok.df ops\n      shell: bash\n"
+              "    - run: docker run --rm app:prep true\n      shell: bash\n")
+    root = make_root(tmp_path, "- uses: ./.github/actions/build\n",
+                     {**BUILD_FILES, ".github/actions/build/action.yml": action})
+    assert reasons(root) == []
+
+
+def test_a_compose_build_argument_that_is_not_a_string_is_a_finding(tmp_path):
+    files = {**BUILD_FILES, "ops/c-args.yml": "services:\n  app:\n    build:\n      context: .\n"
+                                               "      dockerfile: ok.df\n      args:\n        - LABEL: owner=ci\n"}
+    found = run_reasons(tmp_path, "docker compose -f ops/c-args.yml up --build -d", files)
+    assert any("build argument" in reason for reason in found), found
+
+
+# The registry is asked by HEAD only: a redirect is not followed, because
+# following it can turn the HEAD into a GET, which counts as a pull.
+def test_a_registry_redirect_is_refused_not_followed(monkeypatch):
+    def registry_open(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 302, "Found", {"Location": "https://elsewhere.example/m"},
+                                     None)
+
+    monkeypatch.setattr(pins, "_registry_open", registry_open)
+    with pytest.raises(RuntimeError, match="redirect"):
+        pins.registry_digest("python", "3.12-slim")
+    request = urllib.request.Request("https://registry.example/v2/x/manifests/1", method="HEAD")
+    assert pins._NoRedirect().redirect_request(request, None, 302, "Found", {}, "https://elsewhere.example/") is None
+
+
+# A write that fails while it replaces files puts back every file it changed.
+def test_a_write_that_fails_part_way_restores_every_file(tmp_path, monkeypatch):
+    first, second = tmp_path / "a.txt", tmp_path / "b.txt"
+    first.write_bytes(b"old a\n")
+    second.write_bytes(b"old b\n")
+    staging = pins.Staging()
+    staging.stage(first, "new a\n")
+    staging.stage(second, "new b\n")
+    staging.messages.append("a change")
+    real_replace = pins.os.replace
+
+    def replace(source, target):
+        if Path(target).name == "b.txt":
+            raise PermissionError("locked")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(pins.os, "replace", replace)
+    out = io.StringIO()
+    with pytest.raises(PermissionError):
+        staging.commit(out)
+    assert first.read_bytes() == b"old a\n" and second.read_bytes() == b"old b\n"
+    assert not list(tmp_path.glob("*.tmp")), list(tmp_path.iterdir())
+    assert "a change" not in out.getvalue()
+
+
+# Docker Hub answers to several spellings of one repository: `write --image`
+# moves them together, as the tree scan reads them as one.
+def test_write_image_moves_every_docker_hub_spelling_of_a_repository(tmp_path):
+    root = make_root(tmp_path, "", {"ops/Dockerfile.a": f"FROM debian:trixie-slim@sha256:{DIGEST}\n",
+                                    "ops/Dockerfile.b": f"FROM docker.io/library/debian:trixie-slim@sha256:{DIGEST}\n"})
+    upstream = FakeRegistry({("debian", "trixie"): (DIGEST_C, INDEX),
+                             ("docker.io/library/debian", "trixie"): (DIGEST_C, INDEX)})
+    assert pins.write_images(upstream, {"debian": "trixie"}, False, root, out=io.StringIO()) == 2
+    assert (root / "ops/Dockerfile.b").read_text() == f"FROM docker.io/library/debian:trixie@sha256:{DIGEST_C}\n"
+
+
+def test_write_refuses_one_repository_named_twice_under_two_spellings(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        pins.main(["write", "--image", "debian:a", "--image", "docker.io/library/debian:b"],
+                  upstream=FakeRegistry(), root=image_root(tmp_path))
     assert "twice" in capsys.readouterr().err

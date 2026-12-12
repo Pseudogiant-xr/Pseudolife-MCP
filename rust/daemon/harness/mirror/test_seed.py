@@ -304,7 +304,7 @@ sys.stderr.write(stderr)
 sys.exit(code)
 """
 # The refusal the disposable-image job failed on (#2341).
-OUTAGE = ('Error response from daemon: unknown: failed to resolve reference "docker.io/example/stand-in:1": '
+OUTAGE = ('Error response from daemon: unknown: failed to resolve reference "docker.io/example/stand-in:2": '
           'failed to authorize: failed to fetch oauth token: unexpected status from POST request to '
           'https://auth.docker.io/token: 504 Gateway Timeout\n')
 MISSING_TAG = ("Error response from daemon: manifest for example/no-such-image:latest not found: "

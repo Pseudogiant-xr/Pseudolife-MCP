@@ -367,7 +367,7 @@ def images_out_of_line(hits, whole_tree=False):
     `repository:tag@sha256:<digest>`, each repository:tag that names more
     than one digest, and (for the whole tree's hits) each record the tree no
     longer matches."""
-    wrong, digests, counts, lines = [], {}, {}, set()
+    wrong, digests, counts, lines = [], {}, {}, {}
     for path, text, ref in hits:
         if path in IMAGE_GUARDS:
             continue
@@ -377,8 +377,11 @@ def images_out_of_line(hits, whole_tree=False):
         if data and (path, ref) in IMAGE_RECORDS:
             counts[(path, ref)] = counts.get((path, ref), 0) + 1
             continue
-        if text in LINE_RECORDS.get((path, ref), ()):
-            lines.add((path, ref, text))
+        # A recorded line is allowed as many times as the record lists it; a
+        # copy beyond that is checked like any reference.
+        allowed = LINE_RECORDS.get((path, ref), ()).count(text)
+        if lines.get((path, ref, text), 0) < allowed:
+            lines[(path, ref, text)] = lines.get((path, ref, text), 0) + 1
             continue
         match = PINNED_REF.fullmatch(_repository_ref(ref))
         if not match:
@@ -397,10 +400,10 @@ def images_out_of_line(hits, whole_tree=False):
             wrong.append((key[0], key[1], f"IMAGE_RECORDS expects {expected}, the tree has {counts.get(key, 0)}"))
     if whole_tree:
         for (path, ref), texts in sorted(LINE_RECORDS.items()):
-            for text in texts:
-                if (path, ref, text) not in lines:
-                    wrong.append((path, ref, f"LINE_RECORDS expects it on the line `{text}`, which the file no "
-                                             "longer has"))
+            for text in sorted(set(texts)):
+                if lines.get((path, ref, text), 0) != texts.count(text):
+                    wrong.append((path, ref, f"LINE_RECORDS expects it {texts.count(text)} time(s) on the line "
+                                             f"`{text}`, and the file has {lines.get((path, ref, text), 0)}"))
     return wrong
 
 
@@ -517,7 +520,7 @@ def test_a_line_record_covers_only_the_line_text_it_names():
     others = [(p, text, r) for (p, r), lines in LINE_RECORDS.items() for text in lines if (p, r) != (path, ref)]
     data = [(p, "x", r) for (p, r), count in IMAGE_RECORDS.items() for _ in range(count)]
     found = images_out_of_line(others + data, whole_tree=True)
-    assert [(p, r) for p, r, _ in found] == [(path, ref)] and "no longer has" in found[0][2]
+    assert [(p, r) for p, r, _ in found] == [(path, ref)] and "and the file has 0" in found[0][2]
 
 
 @pytest.mark.parametrize("name", sorted(NOT_IMAGES))
@@ -636,3 +639,10 @@ def test_every_pinned_reference_the_scan_finds_is_one_report_and_write_see():
     missed = [(path, ref) for path, _, ref in _tree_image_refs()
               if "@sha256:" in ref and path not in workflow_pins.IMAGE_PIN_EXEMPT and (path, ref) not in seen]
     assert not missed, missed
+
+
+def test_a_line_record_allows_its_line_only_as_often_as_it_lists_it():
+    (path, ref), texts = next(iter(LINE_RECORDS.items()))
+    hits = [(path, text, ref) for text in texts]
+    assert not images_out_of_line(hits)
+    assert images_out_of_line(hits + [hits[0]]), "a copy of a recorded line was accepted"
