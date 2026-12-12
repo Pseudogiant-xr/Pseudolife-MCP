@@ -50,6 +50,7 @@ fn mw<'a>(m: &'a str, t: f64, source: Source) -> MemberWrite<'a> {
         provenance: Vec::new(),
         dream: matches!(source, Source::Entry(_)),
         source,
+        confirm_only: false,
     }
 }
 
