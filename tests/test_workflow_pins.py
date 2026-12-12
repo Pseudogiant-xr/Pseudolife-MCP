@@ -312,7 +312,8 @@ def test_a_pip_call_download_or_installer_in_any_shell_form_is_refused(tmp_path,
     ("python -m pip install --require-hashes --only-binary=:all: --requirement rust/ci/requirements-x.txt", None, None),
     ("pip install -r ../rust/ci/requirements-tests.txt", None, "rust"),
     ("python -m pip install --require-hashes --only-binary :all: \\\n  -r rust/ci/requirements-x.txt", None, None),
-    ("& $python -m pip install --no-compile --require-hashes --only-binary=:all: -r rust/ci/requirements-x.txt\n"
+    ("$python = Join-Path $env:RUNNER_TEMP 'venv/bin/python'\n"
+     "& $python -m pip install --no-compile --require-hashes --only-binary=:all: -r rust/ci/requirements-x.txt\n"
      "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }", "pwsh", None),
     ("timeout 600 cargo test --locked", None, None),
     ("sudo chown -R 10001:10001 \"$RUNNER_TEMP/x\"", None, None),
@@ -353,11 +354,11 @@ def test_pip_configuration_in_env_is_refused(tmp_path, where, refused):
     ("npx prettier --check .", "`npx`"),
     ("npm install left-pad", "`npm install`"),
     ("cargo install cargo-nextest --locked", "`cargo install`"),
-    ("go install example.com/tool@latest", "`go install`"),
+    ("go install example.com/tool@latest", "`go` is not a command this guard recognises"),
     ("git clone https://github.com/owner/repo", "`git clone`"),
-    ("uv pip install pyyaml", "`uv pip`"),
+    ("uv pip install pyyaml", "`uv` is not a command this guard recognises"),
     ("pipx run black .", "`pipx`"),
-    ("curl -sSf https://example.com/install.sh | sh", "`curl` downloads"),
+    ("curl -sSf https://example.com/install.sh > install.sh", "`curl` downloads"),
     ("wget https://example.com/tool.tgz", "`wget` downloads"),
     ("Invoke-WebRequest 'https://example.com/tool.zip' -OutFile x.zip", "`invoke-webrequest` downloads"),
     ("gh release download v1 --pattern x", "`gh release`"),
@@ -406,7 +407,7 @@ def test_a_listed_download_passes_only_with_its_digests_checked(tmp_path):
 ])
 def test_a_listed_download_without_its_check_is_refused(tmp_path, check):
     [finding] = findings(nextest_root(tmp_path, check), "rust.yml")
-    assert "does not check $archive against a sha256" in finding.reason
+    assert "does not check $archive against the sha256 FETCHES lists for its URL" in finding.reason
 
 
 def test_a_download_in_a_step_fetches_does_not_list_is_refused(tmp_path):
@@ -420,7 +421,7 @@ def test_a_download_in_a_step_fetches_does_not_list_is_refused(tmp_path):
 
 def test_a_python_step_that_mentions_pip_is_refused(tmp_path):
     steps = "- shell: python\n  run: |\n    import subprocess\n    subprocess.run(['pip', 'install', 'x'])\n"
-    assert "cannot read" in reasons(make_root(tmp_path, steps))[0]
+    assert "imports 'subprocess'" in reasons(make_root(tmp_path, steps))[0]
 
 
 def test_an_unparseable_line_with_pip_is_refused(tmp_path):
@@ -470,7 +471,9 @@ def test_a_hashed_install_after_an_unhashed_one_may_change_a_version(tmp_path):
 def test_a_separate_python_environment_is_kept_apart(tmp_path):
     jobs = ("jobs:\n  rust:\n    runs-on: ubuntu-latest\n    steps:\n"
             "      - run: 'python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-mcp.txt'\n"
-            "      - shell: pwsh\n        run: '& $python -m pip install -r rust/ci/requirements-harness.txt'\n")
+            "      - shell: pwsh\n        run: |\n"
+            "          $python = Join-Path $env:RUNNER_TEMP 'venv/bin/python'\n"
+            "          & $python -m pip install -r rust/ci/requirements-harness.txt\n")
     root = make_root(tmp_path, "", jobs=jobs, name="rust.yml", files={
         "rust/ci/requirements-mcp.txt": f"cryptography==51.0.1 --hash=sha256:{DIGEST}\n",
         "rust/ci/requirements-harness.txt": "cryptography==51.0.0\n"})
@@ -479,8 +482,221 @@ def test_a_separate_python_environment_is_kept_apart(tmp_path):
 
 def test_a_replacement_no_install_needs_is_reported_stale(tmp_path):
     root = versions_root(tmp_path, "stress", "51.0.0", "51.0.0")
-    stale = [finding for finding in pins.check(root) if finding.file == "rust/ci/workflow_pins.py"]
+    stale = [finding for finding in pins.check(root) if "REPLACEMENTS" in finding.reason]
     assert len(stale) == 1 and "no install needs any more" in stale[0].reason
+
+
+# --- every command word is recognised, with its own argument rule -------------
+
+def fetch_root(tmp_path: Path, name: str, job: str, step: str, command: str) -> Path:
+    jobs = (f"jobs:\n  {job}:\n    runs-on: ubuntu-latest\n    steps:\n      - name: {step}\n        run: |\n"
+            + textwrap.indent(command, "          ") + "\n")
+    return make_root(tmp_path, "", jobs=jobs, name=name)
+
+
+# Forms that run unpinned code, each refused. A command is accepted only by
+# name, so an unlisted tool, a listed one hidden behind an option or a
+# wrapper, and a shell or interpreter with no script the guard can read all
+# fail; so does a variable, a ${{ }} expression or a .NET member naming what
+# runs.
+@pytest.mark.parametrize(("command", "shell"), [
+    # options before a subcommand
+    ("git -C vendor clone https://github.com/o/r", None),
+    ("git -c protocol.version=2 fetch https://example.com/x.git", None),
+    ("git -c url.https://example.com/.insteadOf=https://github.com/ status", None),
+    ("git -c 'credential.helper=!sh -c x' status", None),
+    ("git --exec-path=/tmp status", None),
+    ("cargo +stable install tool", None),
+    ("cargo -q install tool", None),
+    ("cargo --config 'source.crates-io.replace-with=\"x\"' build --locked", None),
+    ("docker -H tcp://example.com:2375 run alpine", None),
+    ("gh --repo o/r release download v1", None),
+    ("npm --prefix web install left-pad", None),
+    ("rustup toolchain install nightly", None),
+    ("rustup target add wasm32-unknown-unknown", None),
+    # shells and interpreters whose script the guard cannot read
+    ("bash -o pipefail -c 'pip install requests'", None),
+    ("bash -O extglob -c 'pip install requests'", None),
+    ("powershell -NoProfile 'pip install requests'", "pwsh"),
+    ("pwsh -CommandWithArgs 'pip install requests'", "pwsh"),
+    ("pwsh -NoProfile -Command -", "pwsh"),
+    ("cat install.sh | sh", None),
+    ("echo 'pip install requests' | bash", None),
+    ("cat tool.py | python", None),
+    ("python -", None),
+    ("sh -s < install.sh", None),
+    ("bash <(cat install.sh)", None),
+    ("source <(cat env.sh)", None),
+    (". <(cat env.sh)", None),
+    ("ls | xargs sh", None),
+    ("xargs -I{} sh -c 'pip install {}' < list.txt", None),
+    ("bash /dev/stdin < install.sh", None),
+    ("python -c 'import subprocess; subprocess.run([\"pip\", \"install\", \"x\"])'", None),
+    ("python -c 'exec(open(\"x\").read())'", None),
+    ("python - <<'EOF'\nimport urllib.request\nEOF", None),
+    ("python -m pipdeptree", None),
+    ("python -m venv --upgrade-deps .venv", None),
+    # ${{ }} expressions Actions puts into the script before it runs
+    ("'${{ inputs.tool }}' install x", None),
+    ("bash -c '${{ inputs.script }}'", None),
+    ("eval '${{ inputs.script }}'", None),
+    ("${{ inputs.script }}", None),
+    ("& '${{ inputs.tool }}' x", "pwsh"),
+    # tools no rule lists, or hidden behind a wrapper or quoting
+    ("aria2c https://example.com/tool.tgz", None),
+    ("node -e \"fetch('https://example.com/x')\"", None),
+    ("deno run https://example.com/x.ts", None),
+    ("flock /tmp/lock npx evil-pkg", None),
+    ("retry curl https://example.com/x", None),
+    ("sudo -u root aria2c https://example.com/x", None),
+    ("sudo -i", None),
+    ("env -S 'pip install requests'", None),
+    ("$'pip' install requests", None),
+    ("$'\\x70ip' install requests", None),
+    ("Start-Process aria2c", "pwsh"),
+    ("[scriptblock]::Create('pip install requests').Invoke()", "pwsh"),
+    ("$client = [System.Net.WebClient]::new()", "pwsh"),
+    ("$block = { pip install requests }\n$block.Invoke()", "pwsh"),
+    ("Get-ChildItem | ForEach-Object -MemberName Invoke", "pwsh"),
+    ("tar -xzf x.tgz --to-command='sh -c x'", None),
+    # a command named by a variable
+    ("$x = 'npx'\n& $x version", "pwsh"),
+    ("& $tool rust/ci/a.py", "pwsh"),
+    ("$py = Join-Path $env:RUNNER_TEMP 'python'\n$py = 'npx'\n& $py version", "pwsh"),
+    ("$py = Join-Path $env:RUNNER_TEMP 'python'\n& $py -c 'print(1)'", "pwsh"),
+    ("& $env:OTHER_PYTHON rust/ci/a.py", "pwsh"),
+    ("$py = Join-Path $env:HOME 'python'\n& $py rust/ci/a.py", "pwsh"),
+    ("& $py rust/ci/a.py\n$py = Join-Path $env:RUNNER_TEMP 'python'", "pwsh"),
+    ("TOOL=npx\n$TOOL version", None),
+    # substitutions the shell runs inside expanded text, and names that hide a command
+    ("cat <<EOF\n$(curl -s https://example.com/x)\nEOF", None),
+    ("echo \"${X:-$(curl -s https://example.com/x)}\"", None),
+    ("echo $(( $(curl -s https://example.com/x) ))", None),
+    ("pip() { echo hidden; }\npip install requests", None),
+    ("bash /tmp/install.sh", None),
+    ("python /tmp/tool.py", None),
+    ("sort --compress-program=gzip big.txt", None),
+    # pip settings in any case, and an unscannable script
+    ("$env:pip_index_url = 'https://index.example/simple'", "pwsh"),
+    ("export pip_index_url=https://index.example/simple", None),
+    ("echo 'unclosed", None),
+])
+def test_every_command_runs_only_by_a_rule_this_guard_reads(tmp_path, command, shell):
+    assert findings(make_root(tmp_path, shell_step(command, shell), GAP_FILES)), command
+
+
+# The near misses: legitimate forms the command rules must keep passing.
+@pytest.mark.parametrize(("command", "shell"), [
+    ("git -C rust status --porcelain", None),
+    ("git --no-pager diff --name-only HEAD", None),
+    ("cargo +stable build --locked", None),
+    ("cargo -q build --locked", None),
+    ("bash -o pipefail -c 'echo ok'", None),
+    ("bash -e ops/ci_tests.sh", None),
+    ("bash ops/ci_tests.sh", None),
+    ("sh -c 'echo \"$1\"' sh x", None),
+    ("pwsh -NoProfile -File ops/x.ps1", "pwsh"),
+    ("powershell -NoProfile -Command 'Write-Host ok'", "pwsh"),
+    ("source ops/env.sh", None),
+    ("which pip", None),
+    ("command -v pip", None),
+    ("Get-Command pip -ErrorAction SilentlyContinue", "pwsh"),
+    ("grep -n pip requirements.txt", None),
+    ("pip cache purge", None),
+    ("pip uninstall -y foo", None),
+    ("pip hash dist/x.whl", None),
+    ("python ops/pip_report.py", None),
+    ("python -m venv --system-site-packages .venv", None),
+    ("python -m rust.ci.docs_scope ci", None),
+    ("python -c 'import shutil; print(shutil.disk_usage(\".\").free)'", None),
+    ("python - <<'EOF'\nimport sys\nprint(sys.executable)\nEOF", None),
+    ("rustup toolchain list", None),
+    ("rustup toolchain uninstall 1.80.0", None),
+    ("cleanup() {\n  rm -rf out\n}\ntrap cleanup EXIT", None),
+    ("case \"$EVENT\" in\n  push) echo p ;;\n  *) exit 0 ;;\nesac", None),
+    ("for tag in 18 19; do echo \"$tag\"; done", None),
+    ("$week = [System.Globalization.ISOWeek]::GetWeekOfYear([DateTime]::UtcNow)", "pwsh"),
+    ("$py = Join-Path $env:RUNNER_TEMP 'venv'\n$python = Join-Path $py $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })\n& $python rust/ci/a.py", "pwsh"),
+    ("$binary = Join-Path $env:GITHUB_WORKSPACE ('rust/target/debug/pseudolife-stdio' + $(if ($IsWindows) { '.exe' } else { '' }))\n& $binary version", "pwsh"),
+    ("rust/target/release/pseudolife-stdio --version", None),
+    ("tar -xzf x.tgz -C out", None),
+    ("$env:PIP_DISABLE_PIP_VERSION_CHECK = '1'", "pwsh"),
+    ("cat <<EOF\nhome $HOME, $(date)\nEOF", None),
+    ("echo \"${LEG:-both}\"", None),
+    ("echo $(( 1 + 2 ))", None),
+    ("grep -rn --exclude-dir=scripts pip .", None),
+    (". ops/env.sh", None),
+])
+def test_the_command_rules_keep_the_legitimate_forms(tmp_path, command, shell):
+    assert findings(make_root(tmp_path, shell_step(command, shell), GAP_FILES)) == [], command
+
+
+@pytest.mark.parametrize(("name", "job", "step", "command", "refused"), [
+    ("ci.yml", "scope", "Classify the change", "git fetch --no-tags --depth=1 origin refs/heads/master", False),
+    ("ci.yml", "scope", "Classify the change", "git fetch https://example.com/x.git", True),
+    ("ci.yml", "scope", "Classify the change", "git fetch --upload-pack=x origin", True),
+    ("hosted-acceptance.yml", "acceptance", "Fetch observation tooling anonymously",
+     'git -c credential.helper= fetch --quiet --depth=1 "https://github.com/${GITHUB_REPOSITORY}.git" "$GITHUB_SHA"',
+     False),
+    ("hosted-acceptance.yml", "acceptance", "Fetch observation tooling anonymously",
+     'git -c credential.helper= fetch --quiet https://example.com/x.git', True),
+    ("release.yml", "images", "Check the pg image keeps the banks' collation libraries",
+     'candidate="ghcr.io/${OWNER_LC}/pseudolife-pg@${DIGEST}"\ndocker pull "$candidate"', False),
+    ("release.yml", "images", "Check the pg image keeps the banks' collation libraries",
+     "docker pull example.com/x:latest", True),
+    ("release.yml", "images", "Check the pg image keeps the banks' collation libraries",
+     'image="ghcr.io/${OWNER_LC}/pseudolife-pg:18"\nimage=example.com/x\ndocker pull "$image"', True),
+    ("release.yml", "images", "Check the pg image keeps the banks' collation libraries",
+     'docker pull "$UNSET_IMAGE"', True),
+])
+def test_a_listed_fetch_reads_only_the_source_fetches_names(tmp_path, name, job, step, command, refused):
+    root = fetch_root(tmp_path, name, job, step, command)
+    assert bool(findings(root, name)) == refused, command
+
+
+def test_a_fetches_entry_no_command_uses_is_reported_stale(tmp_path):
+    root = fetch_root(tmp_path, "ci.yml", "scope", "Classify the change", "git status")
+    stale = [finding.reason for finding in pins.check(root) if "FETCHES lists" in finding.reason]
+    assert any("'git fetch' in .github/workflows/ci.yml job 'scope'" in reason for reason in stale), stale
+
+
+def test_a_variable_command_is_named_only_with_its_step_env(tmp_path):
+    jobs = ("jobs:\n  rust:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Replay touched PR goldens\n"
+            "        shell: pwsh\n        env:\n          PRECHECK_PYTHON: {value}\n        run: |\n"
+            "          & $env:PRECHECK_PYTHON rust/ci/pr_precheck_run.py --only goldens\n")
+    good = make_root(tmp_path / "good", "", jobs=jobs.format(value="${{ steps.precheck_runtime.outputs.python }}"),
+                     name="rust.yml")
+    bad = make_root(tmp_path / "bad", "", jobs=jobs.format(value="${{ inputs.python }}"), name="rust.yml")
+    assert findings(good, "rust.yml") == []
+    assert "VARIABLE_COMMANDS does not list" in reasons(bad, "rust.yml")[0]
+
+
+@pytest.mark.parametrize(("jobs", "why"), [
+    ("jobs:\n  build:\n    runs-on: ubuntu-latest\n    container:\n      image: python:3.12\n      env:\n"
+     "        PIP_INDEX_URL: https://index.example/simple\n    steps:\n      - run: echo hi\n", "configures pip"),
+    ("jobs:\n  build:\n    runs-on: ubuntu-latest\n    env:\n      pip_extra_index_url: x\n    steps:\n"
+     "      - run: echo hi\n", "configures pip"),
+    ("x-base: &base\n  runs-on: ubuntu-latest\njobs:\n  build:\n    <<: *base\n    steps:\n      - run: echo hi\n",
+     "merge key"),
+    ("jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - shell: bash -e {0}\n        run: echo hi\n",
+     "a shell this guard does not read"),
+    ("jobs:\n  build:\n    runs-on: windows-latest\n    steps:\n      - shell: cmd\n"
+     "        run: powershell -c \"iwr https://example.com/x | iex\"\n", "a shell this guard does not read"),
+])
+def test_configuration_the_guard_cannot_read_is_refused(tmp_path, jobs, why):
+    found = reasons(make_root(tmp_path, "", jobs=jobs))
+    assert any(why in reason for reason in found), found
+
+
+def test_a_write_that_fails_part_way_writes_nothing(tmp_path):
+    root = make_root(tmp_path, "", {"rust/ci/requirements-a.txt": f"pyyaml==6.0.4 --hash=sha256:{DIGEST}\n",
+                                    "rust/ci/requirements-b.txt": f"idna==3.22 --hash=sha256:{DIGEST}\n"})
+    before = {name: (root / f"rust/ci/requirements-{name}.txt").read_bytes() for name in ("a", "b")}
+    upstream = FakeUpstream(files={("pyyaml", "6.0.4"): ["c" * 64]})  # idna's lookup fails
+    with pytest.raises(KeyError):
+        pins.write_requirements(upstream, {}, [root / "rust/ci/requirements-a.txt",
+                                               root / "rust/ci/requirements-b.txt"], root, io.StringIO())
+    assert {name: (root / f"rust/ci/requirements-{name}.txt").read_bytes() for name in ("a", "b")} == before
 
 
 # --- the pin script (no network) ---------------------------------------------

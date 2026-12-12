@@ -13,30 +13,54 @@ action tag, an unpinned ``pip install``, an unchecked download) is pinned:
   three exact-pinned files ``ACCEPTED_GAP_FILES`` names, installed in a
   command of their own;
 - a download or remote fetch in a ``run:`` script is one ``FETCHES``
-  lists for that step, and a download is checked there against the sha256
-  ``FETCHES`` records;
-- the installers that fetch by a moving name (``npx``, ``npm install``,
-  ``cargo install``, ``go install``, ``uv pip``, ``pipx``) are refused.
+  lists for that step and that source (a URL, this repository's remote,
+  its own images), and a download is checked against the sha256
+  ``FETCHES`` records for its URL; an entry nothing uses is refused;
+- every command a script runs is one this guard recognises by name, each
+  with its own rule for its arguments (``PLAIN_COMMANDS`` and the tables
+  after it); anything else is refused, because a list of known-bad
+  installers is never complete.
 
 The guard reads the parsed workflow (each job's and step's ``uses:`` and
-each ``run:`` script, split into shell commands) and refuses what it does
-not recognise as pinned. ``tests/test_workflow_pins.py`` runs it in the
-``guards`` job, offline.
+each ``run:`` script, split into commands the way its shell splits them)
+and refuses what it does not recognise as pinned: a shell or interpreter
+whose script it cannot read (from a pipe, stdin, a variable or a file
+outside the checkout), an option before a subcommand it does not know, a
+${{ }} expression used as a command or inside a script it would run, a
+PowerShell type or member not on its lists, a YAML merge key, a custom
+``shell:``, and a script it cannot split. ``tests/test_workflow_pins.py``
+runs it in the ``guards`` job, offline.
 
-Its boundary is the workflow text. It does not follow a script a ``run:``
-step calls (``python rust/ci/stress.py``, ``ops/acceptance/hosted.py``),
-so what those fetch is pinned, or not, by their own code; it does not pin
-container images (``services:``, ``container:``, Dockerfiles, ``docker
-run``), the Python minor version ``setup-python`` installs, or the Rust
-toolchain ``rustup`` installs; and it does not check that the hashed
-closures are complete, which the hash-checked install itself refuses. A
-``${{ }}`` expression is read as one word: Actions substitutes its value into
-the script before the shell runs, so what a matrix value, an input or a job
-output expands to is outside what this guard reads (one used as a command
-with arguments is refused). Code in another language inside a script
-(``python -c``, a Python here-document) is refused only when it names an
-install or download. OS package managers (apt, brew, choco) and the
-``cargo`` and ``go`` builds' own resolution are outside it too.
+Its boundary is the workflow text. Accepted gaps, each outside what it
+reads:
+
+- a script or program of the checkout that a step runs (``python
+  rust/ci/stress.py``, ``ops/acceptance/hosted.py``, a binary the job
+  built): what those fetch is pinned, or not, by their own code;
+- a script or file a step writes and a later command runs, a requirement
+  file a step edits before installing it, and a directory a step puts on
+  PATH (``$GITHUB_PATH``, ``$env:PATH``): the guard reads the committed
+  text, not what the run makes of it;
+- the value of a ${{ }} expression, of an environment variable the runner
+  sets (``GITHUB_REPOSITORY``, ``OWNER_LC`` from
+  ``GITHUB_REPOSITORY_OWNER``) and the root of a path a variable-named
+  command is built from (``$env:GITHUB_WORKSPACE``, ``$env:RUNNER_TEMP``,
+  the venv a step made): a command named by a variable runs only as
+  ``VARIABLE_PROGRAMS`` or ``VARIABLE_COMMANDS`` allow;
+- an action's ``with:`` inputs, which the action itself acts on;
+- container images (``services:``, ``container:``, Dockerfiles, what
+  ``docker build``, ``run`` and ``compose`` pull), the Python patch version
+  ``setup-python`` installs, the Rust toolchain ``rustup`` installs from
+  rust-toolchain.toml, OS package managers, and the ``cargo`` and ``npm``
+  builds' resolution from their lock files;
+- whether the hashed closures are complete, which the hash-checked install
+  itself refuses; and pip skipping a hashed requirement an earlier
+  unhashed install already satisfied at the same version. That happens in
+  rust.yml's parity jobs (the ONNX fixture after the harness file) and its
+  ``stress`` job (the stress fixtures after the harness file), where numpy's
+  hash goes unchecked: the order is fixed, because the fixture must replace
+  the harness's onnxruntime 1.32.0 with 1.27.0, and the stress fixtures its
+  pydantic 2.14.4 with 2.14.0, as before hashes.
 
 Moving a pin is this script's other job. It reads the network only when
 asked, and never commits or pushes:
@@ -57,7 +81,8 @@ asked, and never commits or pushes:
     python rust/ci/workflow_pins.py write --hash-file rust/ci/requirements-x.txt
         (re)write the hashes of every requirement in that file from PyPI
 
-A ``write`` prints each change it made. A changed requirement can need
+A ``write`` reads every ref, version and hash before it writes any file,
+then prints each change it made. A changed requirement can need
 another dependency version; the hash-checked install in CI refuses a
 closure that is incomplete, so run the jobs that install the file.
 ``GITHUB_TOKEN`` or ``GH_TOKEN``, when set, raises the GitHub API's rate
@@ -99,11 +124,6 @@ REQUIREMENT = re.compile(
     r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?P<extras>\[[A-Za-z0-9._,-]+\])?"
     r"==(?P<version>[A-Za-z0-9][A-Za-z0-9.+!_-]*)"
     r"(?:\s*;\s*(?P<marker>.+?))?\s*$")
-SEPARATOR = set(";&|(){}")
-INTERPRETER_OPTION = re.compile(r"-[A-Za-z]+")
-PRINTERS = {"echo", "printf", "write-host", "write-output", "write-error", "write-warning", "write-verbose",
-            "write-information", "throw"}
-WRAPPERS = {"sudo", "env", "time", "exec", "command", "nice", "nohup"}
 PIP_FLAGS = {"--require-hashes", "--no-compile", "-q", "--quiet", "-qq", "--disable-pip-version-check",
              "--no-deps", "--no-cache-dir", "--progress-bar=off"}
 
@@ -220,10 +240,13 @@ def rewrite_requirements(text: str, replace) -> str:
 
 @dataclass(frozen=True)
 class Fetch:
-    """A network read a ``run:`` script may make. ``sha256`` lists the
-    digests the script must check when it fetches code or a tool."""
+    """A network read a ``run:`` script may make: what it may fetch
+    (``sources``: a full-match pattern for each URL, git remote or image,
+    with the sha256 digests the script must check the download against
+    when ``checked``)."""
     reason: str
-    sha256: tuple[str, ...] = ()
+    sources: tuple[tuple[str, tuple[str, ...]], ...]
+    checked: bool = False
 
 
 # Every network read in a run: script other than pip (checked above), a
@@ -237,8 +260,21 @@ NEXTEST_SHA256 = (
     "0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20",
     "682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428",
 )
-NEXTEST = Fetch("nextest 0.9.146 release archive, checked against its pinned SHA-256", NEXTEST_SHA256)
-OWN_REPOSITORY = Fetch("this repository's own commits")
+NEXTEST = Fetch("nextest 0.9.146 release archive, checked against its pinned SHA-256", (
+    (r"https://get\.nexte\.st/0\.9\.146/windows", NEXTEST_SHA256[:1]),
+    (r"https://get\.nexte\.st/0\.9\.146/linux", NEXTEST_SHA256[1:]),
+), checked=True)
+# This repository: the checkout's own remote, or its URL built from the
+# runner's GITHUB_REPOSITORY.
+OWN_REPOSITORY = Fetch("this repository's own commits", (
+    (r"origin", ()),
+    (r"https://github\.com/\$\{?GITHUB_REPOSITORY\}?(?:\.git)?", ()),
+))
+# The images this repository publishes, under the owner name the job lower-cases
+# from GITHUB_REPOSITORY_OWNER into OWNER_LC.
+OWN_IMAGES = Fetch("the PostgreSQL images this repository publishes (an accepted gap: images)", (
+    (r"ghcr\.io/\$\{?OWNER_LC\}?/pseudolife-[a-z0-9-]+(?:[:@][^\s/]+)?", ()),
+))
 FETCHES = {
     (".github/workflows/rust.yml", "rust", "Install pinned nextest in the runner temporary directory",
      "invoke-webrequest"): NEXTEST,
@@ -246,25 +282,19 @@ FETCHES = {
      "invoke-webrequest"): NEXTEST,
     (".github/workflows/rust.yml", "stress", "Install pinned nextest in the runner temporary directory",
      "invoke-webrequest"): NEXTEST,
-    (".github/workflows/ci.yml", "scope", "Classify the change", "git"): OWN_REPOSITORY,
+    (".github/workflows/ci.yml", "scope", "Classify the change", "git fetch"): OWN_REPOSITORY,
     (".github/workflows/hosted-acceptance.yml", "acceptance", "Fetch observation tooling anonymously",
-     "git"): OWN_REPOSITORY,
+     "git fetch"): OWN_REPOSITORY,
     (".github/workflows/hosted-acceptance.yml", "summary", "Fetch summary tooling anonymously",
-     "git"): OWN_REPOSITORY,
+     "git fetch"): OWN_REPOSITORY,
     (".github/workflows/release.yml", "images", "Check the pg image keeps the banks' collation libraries",
-     "docker"): Fetch("the PostgreSQL images this repository publishes, by tag (an accepted gap: images)"),
+     "docker pull"): OWN_IMAGES,
 }
-DOWNLOADERS = {"curl", "wget", "invoke-webrequest", "iwr", "invoke-restmethod", "irm", "start-bitstransfer"}
-# .NET and PowerShell spellings that download without a downloader command.
-DOWNLOAD_WORDS = re.compile(r"(?i)net\.webclient|\.download(?:file|string|data)|httpclient")
+DOWNLOADERS = {"curl", "wget", "invoke-webrequest", "iwr", "invoke-restmethod", "irm"}
 LOOPBACK = re.compile(r"(?i)^(?:https?://)?(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])(?::\d+)?(?:/.*)?$")
 # Words that open a compound command or a block; they hide nothing.
 SHELL_KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "foreach", "for",
-                  "elseif", "try", "catch", "finally", "{", "}"}
-# Commands that run another command named in their arguments.
-WRAPPERS = {"sudo", "doas", "env", "time", "exec", "command", "builtin", "nice", "nohup", "timeout", "xargs",
-            "stdbuf", "ionice", "setsid", "chronic", "unbuffer", "watch", "runuser", "su", "strace",
-            "start-process", "parallel"}
+                  "elseif", "try", "catch", "finally", "{", "}", "esac", "switch", "param"}
 POSIX_SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 POWERSHELLS = {"pwsh", "powershell"}
 INTERPRETER = re.compile(r"python(\d+(\.\d+)*)?|py")
@@ -277,14 +307,6 @@ PIP_READ_ONLY = {"list", "show", "freeze", "check", "help", "inspect", "debug"}
 PIP_ENVIRONMENT_ALLOWED = {"DISABLE_PIP_VERSION_CHECK", "NO_INPUT", "NO_COLOR", "PROGRESS_BAR", "ROOT_USER_ACTION",
                            "NO_CACHE_DIR"}
 PIP_ENVIRONMENT = re.compile(r"(?<![A-Za-z0-9])PIP_(?P<name>[A-Z0-9_]+)")
-# Commands that run or install a package by a name its registry can move.
-MOVING = {"npx", "pnpx", "bunx", "pipx", "uvx", "pipenv", "poetry", "pdm", "conda", "mamba", "micromamba"}
-# Text that installs or downloads, for a step this guard cannot split into
-# commands (a `shell: python` step, inline code after `python -c`).
-UNREADABLE = re.compile(
-    r"(?i)(?<![\w.-])pip\d*(?:\.\d+)*(?![\w-])|-m\s*pip\b|(?<![\w.-])(?:curl|wget|npx|pipx|uvx|npm|yarn|pnpm)(?![\w-])"
-    r"|\bcargo\s+install\b|\bgo\s+(?:install|get)\b|\bgit\s+(?:clone|fetch|pull)\b|urlretrieve|urlopen|urllib"
-    r"|http\.client|\brequests\.|\bhttpx\b|invoke-webrequest|webclient|PIP_[A-Z]|pip\.(?:conf|ini)")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
 EXPRESSION_MARK = "\x01"
 
@@ -323,6 +345,7 @@ class Script:
     job: str = ""
     step: str = ""
     runs_on: str = ""
+    env: dict = field(default_factory=dict)  # the step's own env: (name -> value as written)
 
 
 @dataclass
@@ -345,8 +368,25 @@ def _steps(steps_node, job_id: str, shell: str | None, directory: str, runs_on: 
             uses.append(Uses(step["uses"].value, step["uses"]))
         if isinstance(step.get("run"), yaml.ScalarNode):
             name = _scalar(step.get("name")) or _scalar(step.get("id")) or f"step {index}"
+            env = {key: _scalar(value) for key, value in _mapping(step.get("env")).items()}
             scripts.append(Script(step["run"].value, step["run"], _scalar(step.get("shell")) or shell,
-                                  _scalar(step.get("working-directory")) or directory, job_id, name, runs_on))
+                                  _scalar(step.get("working-directory")) or directory, job_id, name, runs_on, env))
+
+
+def merge_keys(node) -> list[yaml.ScalarNode]:
+    """Every YAML merge key (``<<: *base``) under ``node``: the guard reads
+    the composed tree, which does not apply merges, so it refuses them."""
+    found, stack = [], [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, yaml.MappingNode):
+            for key, value in current.value:
+                if isinstance(key, yaml.ScalarNode) and key.tag == "tag:yaml.org,2002:merge":
+                    found.append(key)
+                stack.extend([key, value])
+        elif isinstance(current, yaml.SequenceNode):
+            stack.extend(current.value)
+    return found
 
 
 def workflow_parts(text: str, environment: list | None = None):
@@ -361,7 +401,7 @@ def workflow_parts(text: str, environment: list | None = None):
     uses, scripts = [], []
     for job_id, job_node in _mapping(workflow.get("jobs")).items():
         job = _mapping(job_node)
-        environment.extend(_environment_keys(job.get("env")))
+        environment.extend(_environment_keys(job.get("env"), _mapping(job.get("container")).get("env")))
         if isinstance(job.get("uses"), yaml.ScalarNode):
             uses.append(Uses(job["uses"].value, job["uses"]))
         job_directory = _working_directory(job_node) or top_directory
@@ -457,6 +497,7 @@ class ScanError(ValueError):
 class Word:
     text: str
     dynamic: bool = False  # holds a $variable, a substitution or a ${{ }} expression
+    quoted: bool = False  # starts with a quoted part, so PowerShell reads it as a string, not a command name
 
 
 @dataclass
@@ -466,6 +507,9 @@ class Command:
     heredoc: str | None = None
     redirects: list = field(default_factory=list)
     heredoc_literal: bool = True  # its delimiter was quoted, so nothing in it expands
+    call: bool = False  # PowerShell's & or . call operator runs its first word as a command
+    piped: bool = False  # its standard input is the previous command's output
+    array: bool = False  # the whole body of a PowerShell @( ), whose values are data
 
 
 class _Scanner:
@@ -478,37 +522,68 @@ class _Scanner:
         self.command_line = line
         self.redirects: list[str] = []
         self.heredocs: list[tuple[str, bool]] = []
+        self.call = self.piped = self.array = False
+        self.case_pattern = False  # bash: the next words up to `)` are a case pattern, not a command
+        self.expanding = False  # reading only the substitutions of text the shell expands
+        self.functions: set[str] = set()
 
     # words and commands
-    def add(self, text: str, dynamic: bool = False):
+    def add(self, text: str, dynamic: bool = False, quoted: bool = False):
         if not self.active and not self.words:
             self.command_line = self.line
+        if not self.active:
+            self.quoted = quoted
         self.buffer.append(text)
         self.active = True
         self.dynamic = self.dynamic or dynamic
 
+    def add_quoted(self, text: str):
+        """Single-quoted text: literal to the shell, but Actions has already
+        put each ${{ }} expression's value into it."""
+        self.add(text.replace(EXPRESSION_MARK, "${{ }}"), EXPRESSION_MARK in text, True)
+
     def end_word(self):
         if self.active:
-            word = Word("".join(self.buffer), self.dynamic)
+            word = Word("".join(self.buffer), self.dynamic, self.quoted)
             if self.redirect_next:
                 self.redirects.append(word.text)
                 self.redirect_next = False
             else:
                 self.words.append(word)
-        self.buffer, self.active, self.dynamic = [], False, False
+        self.buffer, self.active, self.dynamic, self.quoted = [], False, False, False
 
-    def end_command(self):
+    def end_command(self, piped: bool = False):
+        """End the command; ``piped`` when a pipe follows it."""
         self.end_word()
         if self.redirect_next:
             raise ScanError("a redirection names no target")
+        if self.dialect == "bash" and self.words and not self.words[0].dynamic:
+            head = self.words[0].text
+            if head == "case" and self.words[-1].text == "in":
+                self.case_pattern = True  # a keyword line: its subject's substitutions are already read
+                self.words, self.redirects = [], []
+                return
+            if head == "esac":
+                self.case_pattern = False
         if self.words or self.redirects:
-            self.commands.append(Command(self.words, self.command_line, None, self.redirects))
-        self.words, self.redirects = [], []
+            self.commands.append(Command(self.words, self.command_line, None, self.redirects, call=self.call,
+                                         piped=self.piped, array=self.array))
+            self.piped = False
+        self.words, self.redirects, self.call = [], [], False
+        if piped:
+            self.piped = True
 
-    def substitute(self, body: str, dialect: str | None = None):
+    def end_list(self):
+        """A separator that is not a pipe: the next command reads no pipe."""
+        self.end_command()
+        self.piped = False
+
+    def substitute(self, body: str, dialect: str | None = None, array: bool = False):
         inner = _Scanner(body, dialect or self.dialect, self.line)
+        inner.array = array
         inner.run()
         self.commands.extend(inner.commands)
+        self.functions |= inner.functions
         self.line += body.count("\n")
 
     def close(self, start: int, opening: str = "(", closing: str = ")") -> int:
@@ -568,7 +643,7 @@ class _Scanner:
                 end = s.find("'", self.i + 1)
                 if end < 0:
                     raise ScanError("an unclosed single quote")
-                self.add(s[self.i + 1:end])
+                self.add_quoted(s[self.i + 1:end])
                 self.line += s.count("\n", self.i, end)
                 self.i = end + 1
             elif c == '"':
@@ -594,9 +669,28 @@ class _Scanner:
                 self.end_word()
                 self.i += 3 if s.startswith("&>>", self.i) else 2
                 self.redirect_next = True
+            elif c == "(" and s.startswith("()", self.i) and not self.dynamic and not self.quoted \
+                    and ((self.active and not self.words) or (not self.active and len(self.words) == 1
+                                                               and not self.words[0].dynamic
+                                                               and not self.words[0].quoted)):
+                self.end_word()
+                self.functions.add(self.words[0].text)  # name() { ...: a definition, not a call
+                self.words = []
+                self.i += 2
+            elif c == ")" and (self.case_pattern or (len(self.words) >= 3 and self.words[0].text == "case"
+                                                     and self.words[2].text == "in")):
+                self.end_word()  # a case pattern (on the `case ... in` line too): words, not a command
+                self.words, self.redirects, self.case_pattern = [], [], False
+                self.i += 1
             elif c in ";&|()":
-                self.end_command()
-                self.i += 2 if s[self.i:self.i + 2] in ("&&", "||", ";;", "|&") else 1
+                operator = next((op for op in (";;&", ";;", ";&", "&&", "||", "|&") if s.startswith(op, self.i)), c)
+                if operator in ("|", "|&"):
+                    self.end_command(piped=True)
+                else:
+                    self.end_list()
+                if operator in (";;&", ";;", ";&"):
+                    self.case_pattern = True
+                self.i += len(operator)
             elif c in "<>":
                 self.redirect()
             else:
@@ -606,7 +700,7 @@ class _Scanner:
     def bash_double_quote(self):
         s = self.s
         self.i += 1
-        self.add("")
+        self.add("", quoted=True)
         while self.i < len(s):
             c = s[self.i]
             if c == '"':
@@ -641,11 +735,45 @@ class _Scanner:
         self.substitute(s[self.i + 1:j].replace("\\`", "`"))
         self.i = j + 1
 
+    def expand(self, text: str, line: int):
+        """Read the command substitutions in text the shell expands without
+        splitting it into commands: an unquoted here-document's body, the
+        inside of ${...} and of $((...))."""
+        inner = _Scanner(text, "bash", line)
+        inner.expanding = True
+        s = inner.s
+        while inner.i < len(s):
+            c = s[inner.i]
+            if c == "\\":
+                inner.i += 2
+            elif c == "`":
+                inner.bash_backtick()
+            elif c == "$":
+                inner.dollar()
+            else:
+                inner.line += c == "\n"
+                inner.i += 1
+        self.commands.extend(inner.commands)
+        self.functions |= inner.functions
+
     def dollar(self):
         s = self.s
+        if self.expanding and s[self.i + 1:self.i + 2] in ("'", '"'):
+            self.i += 1  # $'...' and $"..." are plain text where the shell only expands
+            return
+        if self.dialect == "bash" and s.startswith("$'", self.i):
+            self.i += 1
+            self.ansi_c_quote()
+            return
+        if self.dialect == "bash" and s.startswith('$"', self.i):
+            self.i += 1  # $"..." is a translatable double-quoted string
+            self.bash_double_quote()
+            return
         if s.startswith("$((", self.i):
             end = self.close(self.i + 1)
             self.add(s[self.i:end + 1], True)
+            if self.dialect == "bash":
+                self.expand(s[self.i + 3:end - 1], self.line)  # arithmetic expands $(...) too
             self.line += s.count("\n", self.i, end)
             self.i = end + 1
         elif s.startswith("$(", self.i):
@@ -656,6 +784,8 @@ class _Scanner:
         elif s.startswith("${", self.i):
             end = self.close(self.i + 1, "{", "}")
             self.add(s[self.i:end + 1], True)
+            if self.dialect == "bash":
+                self.expand(s[self.i + 2:end], self.line)  # ${x:-$(...)} runs its substitution
             self.i = end + 1
         else:
             pattern = r"\$(?:[A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z_][A-Za-z0-9_]*)?|[0-9?@*#$!_-])" \
@@ -667,6 +797,33 @@ class _Scanner:
             else:
                 self.add("$")
                 self.i += 1
+
+    def ansi_c_quote(self):
+        """bash's $'...': backslash escapes, decoded, so `$'\\x70ip'` reads as pip."""
+        s, j, text = self.s, self.i + 1, []
+        escapes = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
+                   "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+        while j < len(s) and s[j] != "'":
+            if s[j] == "\\" and j + 1 < len(s):
+                match = re.compile(r"x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})"
+                                   r"|c(.)").match(s, j + 1)
+                if match and match.group(5) is None:
+                    text.append(chr(int(next(group for group in match.groups()[:4] if group is not None),
+                                        8 if match.group(4) else 16)))
+                    j = match.end()
+                elif s[j + 1] in escapes:
+                    text.append(escapes[s[j + 1]])
+                    j += 2
+                else:
+                    raise ScanError(f"an escape in $'...' this guard does not decode: \\{s[j + 1]}")
+                continue
+            text.append(s[j])
+            j += 1
+        if j >= len(s):
+            raise ScanError("an unclosed $' quote")
+        self.add_quoted("".join(text))
+        self.line += s.count("\n", self.i, j)
+        self.i = j + 1
 
     def redirect(self):
         """A redirection: dropped, with the file it names."""
@@ -714,9 +871,12 @@ class _Scanner:
                 if (line.lstrip("\t") if strip else line).rstrip("\r") == delimiter:
                     break
                 body.append(line)
-            if self.commands:
-                self.commands[-1].heredoc = "\n".join(body)
-                self.commands[-1].heredoc_literal = quoted
+            owner = self.commands[-1] if self.commands else None
+            if not quoted:
+                self.expand("\n".join(body), self.line - len(body) - 1)  # an unquoted body runs $(...)
+            if owner is not None:
+                owner.heredoc = "\n".join(body)
+                owner.heredoc_literal = quoted
         self.heredocs = []
 
     # PowerShell
@@ -741,7 +901,7 @@ class _Scanner:
             elif c == "@" and s.startswith("@(", self.i):
                 end = self.close(self.i + 1)
                 self.add("@(...)", True)
-                self.substitute(s[self.i + 2:end])
+                self.substitute(s[self.i + 2:end], array=True)
                 self.i = end + 1
             elif c == "$":
                 self.dollar()
@@ -763,10 +923,15 @@ class _Scanner:
                 self.end_command()
                 self.line += 1
                 self.i += 1
-            elif c == "&" and not s.startswith("&&", self.i) and not self.active and not self.words:
-                self.i += 1  # the call operator
+            elif c in "&." and not s.startswith("&&", self.i) and not self.active and not self.words \
+                    and (c == "&" or s[self.i + 1:self.i + 2] in (" ", "\t")):
+                self.call = True  # the call operator &, or . (dot-source) followed by a blank
+                self.i += 1
+            elif c == "|" and not s.startswith("||", self.i):
+                self.end_command(piped=True)
+                self.i += 1
             elif c in ";|(){}&":
-                self.end_command()
+                self.end_list()
                 self.i += 2 if s[self.i:self.i + 2] in ("&&", "||") else 1
             elif c in "<>":
                 self.redirect()
@@ -786,14 +951,14 @@ class _Scanner:
                 j = end + 2
                 continue
             break
-        self.add("".join(text))
+        self.add_quoted("".join(text))
         self.line += s.count("\n", self.i, end)
         self.i = end + 1
 
     def pwsh_double_quote(self):
         s = self.s
         self.i += 1
-        self.add("")
+        self.add("", quoted=True)
         while self.i < len(s):
             c = s[self.i]
             if c == '"':
@@ -825,7 +990,7 @@ class _Scanner:
         if not match:
             raise ScanError("an unclosed here-string")
         body = s[start:match.start()]
-        self.add(body, quote == '"')
+        self.add(body.replace(EXPRESSION_MARK, "${{ }}"), quote == '"' or EXPRESSION_MARK in body, True)
         if quote == '"':
             position = 0
             while (begin := body.find("$(", position)) >= 0:
@@ -843,6 +1008,19 @@ def scan(text: str, dialect: str) -> list[Command]:
     return _Scanner(text, dialect).run().commands
 
 
+def scan_functions(text: str, dialect: str) -> tuple[list[Command], set[str]]:
+    """The commands of a script and the functions it defines (bash's
+    ``name()``, and ``function name`` in either shell)."""
+    scanner = _Scanner(text, dialect).run()
+    names = set(scanner.functions)
+    for command in scanner.commands:
+        words = command.words
+        if len(words) >= 2 and words[0].text.lower() in ("function", "filter") and not words[0].dynamic \
+                and not words[0].quoted and not words[1].dynamic:
+            names.add(words[1].text.removesuffix("()"))
+    return scanner.commands, names
+
+
 def _basename(text: str) -> str:
     return re.sub(r"\.exe$", "", PurePosixPath(text.replace("\\", "/")).name.lower())
 
@@ -852,26 +1030,150 @@ def _strip(words: list[Word]) -> tuple[list[str], list[Word]]:
     assignments, index = [], 0
     while index < len(words):
         text = words[index].text
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", text, re.S):
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", text, re.S) and not words[index].quoted:
             assignments.append(text)
         elif words[index].dynamic and index + 1 < len(words) and words[index + 1].text in ("=", "+="):
             assignments.append(text)  # PowerShell's $name = <command>
             index += 1
-        elif text.lower() not in SHELL_KEYWORDS or words[index].dynamic:
+        elif text.lower() not in SHELL_KEYWORDS or words[index].dynamic or words[index].quoted:
             break
         index += 1
     return assignments, words[index:]
 
 
+# --- What a command may run ---------------------------------------------------
+#
+# Every command a script runs is named by a word this guard recognises, and
+# each recognised name has its own rule for its arguments. Anything else is
+# refused, with the name of the list to extend: a list of known-bad commands
+# is never complete, so the guard keeps a list of known-good ones.
+
+# Commands that read or change local files, print, test or wait, and run
+# nothing their arguments name: accepted with any arguments.
+PLAIN_COMMANDS = {
+    # POSIX shells and coreutils
+    "[", "[[", "test", "true", "false", ":", "exit", "return", "break", "continue", "set", "shift", "unset",
+    "export", "local", "readonly", "declare", "read", "wait", "sleep", "cat", "chmod", "chown", "date", "df", "id",
+    "mkdir", "rm", "rmdir", "cp", "mv", "ln", "touch", "ls", "head", "tail", "wc", "cut", "sort", "uniq", "tr",
+    "basename", "dirname", "realpath", "mktemp", "grep", "sha256sum", "shasum", "which", "type", "pwd", "uname",
+    "nproc", "du", "free", "tar", "diff", "tee",
+    # PowerShell cmdlets and keywords
+    "join-path", "split-path", "resolve-path", "test-path", "get-location", "get-childitem", "get-content",
+    "set-content", "add-content", "out-file", "out-null", "out-string", "select-object", "select-string",
+    "sort-object", "measure-object", "group-object", "convertfrom-json", "convertto-json", "get-date",
+    "get-filehash", "get-command", "get-item", "new-item", "remove-item", "copy-item", "move-item", "rename-item",
+    "expand-archive", "start-sleep", "throw", "write-progress",
+}
+# An option of a plain command that names a program it runs (sort
+# --compress-program, tar --to-command, --use-compress-program, --rsh-command).
+RUNS_A_PROGRAM = re.compile(r"(?i)--?[\w-]*(?:command|program|exec|script|checkpoint-action|rsh)[\w-]*(?:=|$)")
+# Commands that print their arguments.
+PRINTERS = {"echo", "printf", "write-host", "write-output", "write-error", "write-warning", "write-verbose",
+            "write-information", "write-debug"}
+# PowerShell cmdlets that run a script block; it is read where it stands, so
+# they take no other argument.
+BLOCK_RUNNERS = {"foreach-object", "where-object", "%", "?"}
+# Programs with subcommands: what may come before the subcommand, and which
+# subcommands are accepted. Global options are (options that take a value,
+# flags, exact option-value pairs).
+GLOBAL_OPTIONS = {
+    "git": ({"-C"}, {"--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs", "--no-replace-objects"},
+            {("-c", "credential.helper=")}),
+    "cargo": ({"--color"}, {"-q", "--quiet", "-v", "-vv", "--verbose", "--locked", "--offline", "--frozen"}, set()),
+    "docker": ({"--log-level", "-l"}, {"-D", "--debug"}, set()),
+    "rustup": (set(), {"-q", "--quiet", "-v", "--verbose"}, set()),
+    "npm": (set(), {"--silent", "-s", "--no-audit", "--no-fund"}, set()),
+    "gh": (set(), set(), set()),
+    "pseudolife-mcp": (set(), set(), set()),
+}
+SUBCOMMANDS = {
+    # fetch is a network read, checked against FETCHES.
+    "git": {"fetch", "diff", "status", "checkout", "init", "rev-parse", "log", "show", "ls-files", "merge-base",
+            "cat-file", "describe", "--version", "version"},
+    # Builds resolve from Cargo.lock; install and friends fetch a crate by name.
+    "cargo": {"build", "check", "clippy", "fmt", "nextest", "run", "test", "metadata", "tree", "doc", "clean",
+              "--version", "-V", "version"},
+    # pull is a network read checked against FETCHES; images a build or run
+    # pulls are an accepted gap (see the module docstring).
+    "docker": {"build", "buildx", "compose", "run", "pull", "inspect", "image", "images", "logs", "ps", "rm", "tag",
+               "version", "info"},
+    "rustup": {"toolchain", "show", "--version", "-V"},
+    "npm": {"ci", "run", "run-script", "test", "t", "--version", "-v", "ls", "help"},
+    "gh": {"api"},
+    "pseudolife-mcp": {"lease"},
+}
+RUSTUP_TOOLCHAIN = {"list", "uninstall", "remove"}
+# Commands that run the command in their arguments, with their options:
+# (options that take a value, flags). Anything else before the command is
+# refused.
+WRAPPER_OPTIONS = {
+    "sudo": ({"-u", "--user", "-g", "--group", "-C", "-D", "--chdir", "-h", "--host", "-p", "--prompt", "-U",
+              "-r", "-t", "-T"}, {"-E", "--preserve-env", "-n", "--non-interactive", "-H", "--set-home", "-S",
+                                  "--stdin", "-k", "-K", "-b", "-P", "-A", "--"}),
+    "env": ({"-u", "--unset", "-C", "--chdir"}, {"-i", "--ignore-environment", "-0", "--null", "-", "--"}),
+    "nice": ({"-n", "--adjustment"}, {"--"}),
+    "nohup": (set(), {"--"}),
+    "time": ({"-f", "--format", "-o", "--output"}, {"-p", "-a", "-v", "--portability", "--append", "--verbose",
+                                                    "--"}),
+    "timeout": ({"-s", "--signal", "-k", "--kill-after"}, {"--preserve-status", "--foreground", "-v", "--verbose",
+                                                          "--"}),
+    "exec": ({"-a"}, {"-c", "-l", "--"}),
+    "command": (set(), {"-p", "--"}),
+    "xargs": ({"-I", "-n", "-P", "-d", "-L", "-s", "-a", "-E", "--max-args", "--max-procs", "--delimiter",
+               "--arg-file", "--replace", "--max-lines", "--max-chars", "--eof"},
+              {"-0", "--null", "-r", "--no-run-if-empty", "-t", "--verbose", "-x", "--exit", "--"}),
+}
+DIRECTORY_CHANGES = {"cd", "pushd", "popd", "set-location", "sl", "push-location", "pop-location", "chdir"}
+# Python modules `python -m` may run: pip (checked as pip), the standard
+# library's venv and the test runner; this repository's own packages (ops.,
+# rust.) are scripts called from run:, outside this guard.
+PYTHON_MODULES = {"pip", "venv", "pytest"}
+CHECKOUT_PACKAGES = ("ops.", "rust.")
+VENV_FLAGS = {"--system-site-packages", "--clear", "--without-pip", "--symlinks", "--copies"}
+# What inline Python (python -c, a here-document fed to Python, a `shell:
+# python` step) may import: modules that neither fetch nor run a program,
+# and this repository's own packages.
+PYTHON_IMPORTS = {"sys", "shutil", "pathlib", "json", "re"}
+PYTHON_CALLS_REFUSED = {"exec", "eval", "compile", "__import__", "getattr", "setattr", "delattr", "globals", "locals",
+                        "vars", "breakpoint", "input"}
+# PowerShell types and members an expression may use: .NET calls that read
+# the clock, the machine, paths and parsed data. Any other type or member is
+# refused, because a member call can run code ([scriptblock]::Create, .Invoke(),
+# a web client's .DownloadString()).
+PWSH_TYPES = {"datetime", "environment", "gc", "io.driveinfo", "math", "version", "system.globalization.isoweek",
+              "io.path", "int", "bool", "ref", "string", "double", "long", "stringcomparison",
+              "system.stringcomparison"}
+PWSH_MEMBERS = {"addminutes", "availablefreespace", "builds", "count", "floor", "full", "fullname",
+                "getgcmemoryinfo", "getweekofyear", "getyear", "groups", "hash", "length", "local", "matches",
+                "name", "new", "ordinal", "outputs", "parity_any", "path", "pathseparator", "processorcount",
+                "push_passed", "result", "round", "rust", "startswith", "endswith", "state", "tolowerinvariant",
+                "tostring", "totalavailablememorybytes", "trim", "tryparse", "utcnow", "value", "contains"}
+PWSH_TYPE = re.compile(r"(?<![\w\])$])\[([A-Za-z_][\w.]*)(?:\[\])?\]")
+PWSH_CHAIN = re.compile(r"(?:\$(?:[A-Za-z_]\w*:)?[A-Za-z_]\w*|\$_|\]|\)|^)((?:\[[^\]]*\]|\.[A-Za-z_]\w*|::[A-Za-z_]\w*)+)")
+PWSH_EXPRESSION_START = re.compile(r"[^A-Za-z_\\/~]")
+# Programs a variable-named command may be (the last part of its path).
+VARIABLE_PROGRAMS = {"pseudolife-stdio", "pseudolife-stdio.exe", "python", "python.exe", "python3", "python3.exe"}
+# Commands named by a variable the step's env sets from an expression the
+# guard cannot resolve, each keyed by (workflow, job, step, variable) and
+# allowed only while the step's env still names that expression.
+VARIABLE_COMMANDS = {
+    (".github/workflows/rust.yml", "rust", "Replay touched PR goldens", "$env:PRECHECK_PYTHON"):
+        "${{ steps.precheck_runtime.outputs.python }}",
+}
+
+
 def _mentions_pip(words: list[Word]) -> bool:
+    """Whether a Python command runs pip in a form _pip_call refuses (-Im,
+    -mpip, pip.__main__)."""
     for index, word in enumerate(words):
         text = word.text
-        if PIP_WORD.fullmatch(_basename(text)) or re.fullmatch(r"pip(\d+(\.\d+)*)?\.(?:__main__|_internal\S*)", text):
+        if re.fullmatch(r"pip(\d+(\.\d+)*)?(?:\.exe)?", _basename(text)) \
+                or re.fullmatch(r"pip(\d+(\.\d+)*)?\.(?:__main__|_internal\S*)", text):
             return True
         following = words[index + 1].text if index + 1 < len(words) else ""
-        if re.fullmatch(r"-[A-Za-z]*m", text) and re.match(r"pip(?!x)", following):
+        if re.fullmatch(r"-[A-Za-z]*m", text) and re.fullmatch(r"pip(?:\.\S*)?", following):
             return True
-        if re.fullmatch(r"-[A-Za-z]*mpip(?!x)\S*", text):
+        if re.fullmatch(r"-[A-Za-z]*mpip(?:\.\S*)?", text):
             return True
     return False
 
@@ -941,10 +1243,15 @@ def check_pip(arguments: list[Word], directory: str, root: Path,
                 "write the pip command literally")
     if command.text in ("--version", "-V") or command.text in PIP_READ_ONLY:
         return None
+    if command.text == "cache" and len(words) > 1 and words[1].text in ("dir", "info", "list", "purge", "remove"):
+        return None  # the local wheel cache
+    if command.text in ("uninstall", "hash"):
+        return None  # removes installed packages, or hashes a local file: fetches nothing
     if command.text != "install":
-        return (f"`pip {command.text}` is not a pip command this guard reads",
-                "install with `pip install --require-hashes -r <file>`, or use a read-only command "
-                "(list, show, freeze, check)")
+        return (f"`pip {command.text}` is not a pip command this guard reads (download, wheel, index and config "
+                "fetch or redirect what pip installs)",
+                "install with `pip install --require-hashes -r <file>`, or use a command that fetches nothing "
+                "(list, show, freeze, check, cache, uninstall, hash)")
     files, require_hashes, only_binary, index = [], False, False, 1
     while index < len(words):
         word = words[index]
@@ -1033,67 +1340,183 @@ def check_pip(arguments: list[Word], directory: str, root: Path,
 
 def _fetch(command: str, arguments: list[Word]) -> str | None:
     """Why this command reads the network, or None when it does not (or
-    only reads the GitHub API or a loopback service)."""
+    only reads the GitHub API or a loopback service). ``arguments`` follow
+    the subcommand for git, gh and docker."""
     texts = [word.text for word in arguments]
-    first = texts[0].lower() if texts else ""
     if command in DOWNLOADERS:
         urls = [text for text in texts if "://" in text or LOOPBACK.match(text)]
         if urls and all(LOOPBACK.match(url) for url in urls):
             return None
         return f"`{command}` downloads from the network"
-    if any(DOWNLOAD_WORDS.search(text) for text in [command, *texts]):
-        return "a .NET web client downloads from the network"
-    if command == "gh":
-        if first == "api":
-            fields = {"-f", "-F", "--field", "--raw-field", "--input"}
-            methods = {texts[i + 1].upper() for i, word in enumerate(texts[:-1]) if word in ("-X", "--method")}
-            if not fields & set(texts) and methods <= {"GET"} and not any(
-                    re.match(r"--(?:field|raw-field|input|method)=", text) for text in texts):
-                return None
-            return "`gh api` with a method or fields writes through the API"
-        return f"`gh {first}` reads from GitHub"
-    if command == "git" and first in ("fetch", "pull", "ls-remote", "submodule", "remote"):
-        return f"`git {first}` reads from a remote"
-    if command == "docker" and first == "pull":
+    if command == "gh api":
+        fields = {"-f", "-F", "--field", "--raw-field", "--input"}
+        methods = {texts[i + 1].upper() for i, word in enumerate(texts[:-1]) if word in ("-X", "--method")}
+        if not fields & set(texts) and methods <= {"GET"} and not any(
+                re.match(r"--(?:field|raw-field|input|method)=", text) for text in texts):
+            return None
+        return "`gh api` with a method or fields writes through the API"
+    if command == "git fetch":
+        return "`git fetch` reads from a remote"
+    if command == "docker pull":
         return "`docker pull` fetches an image"
     return None
 
 
-def _moving_installer(command: str, arguments: list[Word]) -> str | None:
-    texts = [word.text for word in arguments]
-    first = texts[0] if texts else ""
-    if command in MOVING:
-        return f"`{command}` runs or installs a package by a name its registry can move"
-    if command == "npm" and first not in ("ci", "run", "run-script", "test", "t", "--version", "-v", "ls", "help"):
-        return f"`npm {first}` is not `npm ci`, the install from package-lock.json this guard reads"
-    if command in ("pnpm", "yarn", "bun") and not (
-            first in ("run", "test", "--version")
-            or (first == "install" and {"--frozen-lockfile", "--immutable"} & set(texts))):
-        return f"`{command} {first}` may resolve packages outside the lock file"
-    if command == "uv" and first not in ("--version", "version"):
-        return f"`uv {first}` installs or runs packages this guard cannot check"
-    if command == "cargo" and first in ("install", "binstall", "quickinstall"):
-        return f"`cargo {first}` fetches a crate by name from the registry"
-    if command == "go" and first in ("install", "get", "run"):
-        return f"`go {first}` fetches a module by a name its owner can move"
-    if command == "git" and first == "clone":
-        return "`git clone` takes a branch its owner can move"
+def _subcommand(name: str, arguments: list[Word]) -> int | tuple[str, str]:
+    """The index of a program's subcommand in its arguments, past the global
+    options it may take; (reason, fix) when an option there is not one this
+    guard reads, because an option before a subcommand can hide it or change
+    what it fetches (`git -c url.<x>.insteadOf=...`)."""
+    values, flags, pairs = GLOBAL_OPTIONS[name]
+    index = 0
+    while index < len(arguments):
+        word, text = arguments[index], arguments[index].text
+        if name == "cargo" and index == 0 and re.fullmatch(r"\+[A-Za-z0-9._-]+", text) and not word.dynamic:
+            index += 1  # a rustup toolchain override
+            continue
+        if not text.startswith("-") or word.quoted and not text.startswith("-"):
+            break
+        if word.dynamic:
+            return (f"`{name} {text}` passes an option this guard cannot read before the subcommand",
+                    "write the option literally")
+        following = arguments[index + 1] if index + 1 < len(arguments) else None
+        if text in flags:
+            index += 1
+        elif text in values and following is not None and "${{" not in following.text:
+            index += 2
+        elif "=" in text and text.split("=", 1)[0] in values:
+            index += 1
+        elif following is not None and not following.dynamic and (text, following.text) in pairs:
+            index += 2
+        else:
+            known = sorted([*values, *flags, *(f"{option} {value}" for option, value in pairs)])
+            return (f"`{name} {text}` before the subcommand is not an option this guard reads, and such an option "
+                    "can change what the subcommand runs or fetches",
+                    f"drop it (the options read there are: {', '.join(known) or 'none'}), or teach "
+                    "rust/ci/workflow_pins.py GLOBAL_OPTIONS why it is safe")
+    return index
+
+
+def _program(name: str, arguments: list[Word]) -> tuple[str | None, list[Word], tuple[str, str] | None]:
+    """(``"<program> <subcommand>"``, the subcommand's arguments, a refusal)
+    for a program GLOBAL_OPTIONS lists."""
+    start = _subcommand(name, arguments)
+    if isinstance(start, tuple):
+        return None, [], start
+    if start >= len(arguments):
+        return None, [], None
+    word = arguments[start]
+    sub = word.text
+    if word.dynamic:
+        return None, [], (f"`{name}` runs a subcommand named by {sub!r}, which this guard cannot read",
+                          "write the subcommand literally")
+    rest = arguments[start + 1:]
+    if sub not in SUBCOMMANDS[name]:
+        why = {("cargo", "install"): "fetches a crate by a name its registry can move",
+               ("git", "clone"): "takes a branch its owner can move",
+               ("git", "pull"): "reads from a remote this guard does not bind",
+               ("npm", "install"): "may resolve packages outside package-lock.json",
+               ("npm", "exec"): "runs a package by a name its registry can move"}.get((name, sub))
+        return None, [], (f"`{name} {sub}` " + (why or "is not a subcommand this guard reads"),
+                          f"use one of {', '.join(sorted(SUBCOMMANDS[name]))}, or teach rust/ci/workflow_pins.py "
+                          "SUBCOMMANDS why this one fetches nothing")
+    if name == "rustup" and sub == "toolchain" and (not rest or rest[0].text not in RUSTUP_TOOLCHAIN):
+        action = rest[0].text if rest else ""
+        return None, [], (f"`rustup toolchain {action}` may install a toolchain",
+                          "list or remove toolchains only; rust-toolchain.toml chooses the one CI builds with")
+    return f"{name} {sub}", rest, None
+
+
+def _wrapped(name: str, arguments: list[Word]) -> int | tuple[str, str] | None:
+    """Where the command a wrapper runs starts in its arguments; None when it
+    runs no command; (reason, fix) for an option this guard does not read."""
+    values, flags = WRAPPER_OPTIONS[name]
+    index = 0
+    while index < len(arguments):
+        word, text = arguments[index], arguments[index].text
+        if name in ("env", "sudo") and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", text, re.S):
+            index += 1  # an environment assignment for the command
+            continue
+        if not text.startswith("-") or word.quoted:
+            break
+        if word.dynamic:
+            return (f"`{name} {text}` passes an option this guard cannot read", "write the option literally")
+        if text == "--":
+            index += 1
+            break
+        if text in flags:
+            index += 1
+        elif text in values:
+            index += 2
+        elif "=" in text and text.split("=", 1)[0] in values:
+            index += 1
+        elif text[:2] in values and len(text) > 2 and not text.startswith("--"):
+            index += 1  # a short option with its value attached (-I{})
+        elif name == "nice" and re.fullmatch(r"-\d+", text):
+            index += 1
+        elif name == "command" and text in ("-v", "-V"):
+            return None  # a lookup: runs nothing
+        else:
+            return (f"`{name} {text}` is not an option this guard reads, and it can change what {name} runs",
+                    f"drop it, or teach rust/ci/workflow_pins.py WRAPPER_OPTIONS why it is safe")
+    if name == "timeout" and index < len(arguments):
+        index += 1  # the duration
+    return index if index < len(arguments) else None
+
+
+def _checkout_path(word: Word) -> bool:
+    """A literal path to a file of the checkout (a script or a program a job
+    built), which this guard does not follow."""
+    text = word.text.replace("\\", "/")
+    if word.dynamic or not text or text.startswith(("-", "/", "~")) or re.match(r"[A-Za-z]:", text):
+        return False
+    normal = posixpath.normpath(text)
+    return normal != ".." and not normal.startswith("../") and text not in ("-",)
+
+
+def check_python_code(code: str) -> str | None:
+    """Why inline Python is refused, or None when it imports only modules
+    that neither fetch nor run a program (PYTHON_IMPORTS) and this
+    repository's own packages, and calls nothing that runs code it builds."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as error:
+        return f"inline Python this guard cannot parse ({error.msg})"
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+            for module in names:
+                if module.split(".")[0] not in PYTHON_IMPORTS and not module.startswith(CHECKOUT_PACKAGES) \
+                        or (isinstance(node, ast.ImportFrom) and node.level):
+                    return (f"inline Python imports {module or '.'!r}, which is not a module this guard knows "
+                            "fetches nothing and runs no program")
+        elif isinstance(node, ast.Name) and node.id in PYTHON_CALLS_REFUSED:
+            return f"inline Python uses {node.id}(), which can run code this guard cannot read"
+        elif isinstance(node, ast.Attribute) and node.attr.startswith("__"):
+            return f"inline Python reaches {node.attr}, which this guard cannot follow"
     return None
 
 
-# Commands this guard reads; a wrapper's arguments are read again from the
-# first of these.
-KNOWN_COMMANDS = DOWNLOADERS | MOVING | POSIX_SHELLS | POWERSHELLS | {
-    "npm", "pnpm", "yarn", "bun", "uv", "cargo", "go", "git", "gh", "docker", "eval", "trap", "cmd", "iex",
-    "invoke-expression"}
-
-
-def _wrapped(words: list[Word]) -> int | None:
-    """Where the command a wrapper runs starts in its arguments."""
-    for index, word in enumerate(words):
-        name = _basename(word.text)
-        if name in KNOWN_COMMANDS or PIP_WORD.fullmatch(name) or INTERPRETER.fullmatch(name) or word.dynamic:
-            return index
+def _pwsh_members(words: list[Word]) -> tuple[str, str] | None:
+    """A refusal for a PowerShell type or member this guard does not know:
+    a member call can run code (``[scriptblock]::Create(...).Invoke()``)."""
+    for word in words:
+        if word.quoted:
+            continue  # a string's text; a string literal's own members are System.String's
+        for match in PWSH_TYPE.finditer(word.text):
+            if match[1].lower() not in PWSH_TYPES:
+                return (f"PowerShell type [{match[1]}] is not one this guard knows runs no code",
+                        "use a type rust/ci/workflow_pins.py PWSH_TYPES lists, or add it there with why it runs "
+                        "nothing")
+        for match in PWSH_CHAIN.finditer(word.text):
+            if not match[1]:
+                continue
+            for member in re.findall(r"(?:\.|::)([A-Za-z_]\w*)", re.sub(r"\[[^\]]*\]", "", match[1])):
+                if member.lower() not in PWSH_MEMBERS:
+                    return (f"PowerShell member .{member} is not one this guard knows runs no code",
+                            "use a member rust/ci/workflow_pins.py PWSH_MEMBERS lists, or add it there with why it "
+                            "runs nothing")
     return None
 
 
@@ -1113,159 +1536,514 @@ class _Read:
     installs: list = field(default_factory=list)  # (line, environment, files)
     fetches: list = field(default_factory=list)  # (index, line, command, arguments, why)
     commands: list = field(default_factory=list)  # every command with words, in order
+    functions: set = field(default_factory=set)
+    variables: list = field(default_factory=list)  # (line, name, value or None when not a plain literal)
+    variable_uses: list = field(default_factory=list)  # (line, variable text, arguments) of variable-named commands
+    text: str = ""  # the step's whole script, for resolving PowerShell variables
+    dialect: str = "bash"
     moved: bool = False
 
 
 def _read_commands(text: str, dialect: str, directory: str, root: Path, read: _Read, offset: int = 0):
     try:
-        commands = scan(text, dialect)
+        commands, functions = scan_functions(text, dialect)
     except ScanError as error:
-        if UNREADABLE.search(text) or any(re.search(rf"(?i)(?<![\w-]){re.escape(name)}(?![\w-])", text)
-                                          for name in DOWNLOADERS):
-            read.findings.append((offset, f"this script cannot be split into commands ({error}), so a pip call "
-                                          "or download in it cannot be checked",
-                                  "balance its quotes and brackets"))
+        read.findings.append((offset, f"this script cannot be split into commands as {dialect} reads it ({error}), "
+                                      "so what it runs cannot be checked", "balance its quotes and brackets"))
         return
+    read.functions |= functions
+    for function in sorted(functions & _recognised()):
+        read.findings.append((offset, f"the script defines a function named {function!r}, which hides the command "
+                                      "this guard reads under that name", "give the function another name"))
     for command in commands:
-        _read_one(command, offset + command.line, directory, root, read)
+        _read_one(command, offset + command.line, directory, root, read, dialect)
 
 
-def _read_one(command: Command, line: int, directory: str, root: Path, read: _Read):
-    for text_value in [*(word.text for word in command.words), *command.redirects]:
-        match = PIP_ENVIRONMENT.search(text_value)
-        if (match and match["name"] not in PIP_ENVIRONMENT_ALLOWED) or re.search(r"(?i)pip\.(conf|ini)\b",
-                                                                                   text_value):
-            read.findings.append((line, f"`{text_value[:60]}` sets or names pip configuration, which can "
-                                        "point an install at another index",
-                                  "leave pip's configuration alone; pass options on the pip command line"))
-            break
-    assignments, words = _strip(command.words)
+def _recognised() -> set[str]:
+    """Every command name the guard has a rule for."""
+    return (PLAIN_COMMANDS | PRINTERS | BLOCK_RUNNERS | DIRECTORY_CHANGES | set(WRAPPER_OPTIONS)
+            | set(GLOBAL_OPTIONS) | DOWNLOADERS | POSIX_SHELLS | POWERSHELLS
+            | {"pip", "pip3", "python", "python3", "py", "source", ".", "eval", "trap", "iex", "invoke-expression"})
+
+
+PIP_SETTING = re.compile(r"(?i)(?:^|[\s;'\"(]|env:)PIP_(?P<name>[A-Z0-9_]+)\s*=|(?i:env:)PIP_(?P<variable>[A-Z0-9_]+)")
+
+
+def _pip_settings(texts: list[str]) -> str | None:
+    """A text that sets or names a pip setting that can choose what is
+    installed or where from: PIP_* written in capitals anywhere, or set in
+    any case (Windows reads pip_index_url as PIP_INDEX_URL)."""
+    for text in texts:
+        names = [match["name"] for match in PIP_ENVIRONMENT.finditer(text)]
+        names += [match["name"] or match["variable"] for match in PIP_SETTING.finditer(text)]
+        if any(name.upper() not in PIP_ENVIRONMENT_ALLOWED for name in names) \
+                or re.search(r"(?i)pip\.(conf|ini)\b", text):
+            return text
+    return None
+
+
+def _read_one(command: Command, line: int, directory: str, root: Path, read: _Read, dialect: str):
+    setting = _pip_settings([*(word.text for word in command.words), *command.redirects])
+    if setting is not None:
+        read.findings.append((line, f"`{setting[:60]}` sets or names pip configuration, which can point an install "
+                                    "at another index",
+                              "leave pip's configuration alone; pass options on the pip command line"))
+        return
+    words = command.words
+    if not words:
+        return
+    head = words[0]
+    if dialect == "bash" and not head.dynamic and not head.quoted and head.text in ("for", "select") \
+            and len(words) >= 3 and words[2].text == "in":
+        read.variables.append((line, words[1].text, None))
+        return  # a loop's words are data; their substitutions are read already
+    if not head.dynamic and not head.quoted and head.text.lower() in ("function", "filter"):
+        return  # a declaration; scan_functions collected its name
+    assignments, words = _strip(words)
+    for assignment in assignments:
+        name, _, value = assignment.partition("=")
+        read.variables.append((line, name.lstrip("$"), value if not words else None))
+    if dialect == "pwsh" and len(command.words) >= 2 and command.words[0].dynamic \
+            and command.words[1].text in ("=", "+="):
+        read.variables.append((line, command.words[0].text.lstrip("$"), None))
     if not words:
         return
     read.commands.append((line, words))
     first = words[0]
-    name, arguments = _basename(first.text), words[1:]
-    if "${{" in first.text and arguments:
+    if "${{" in first.text:
+        if command.array and len(words) == 1:
+            return  # @(${{ matrix.x }}): a matrix value read as data
         read.findings.append((line, f"`{first.text}` runs a ${{{{ }}}} expression as a command, so this guard "
                                     "cannot tell what runs", "name the command literally"))
         return
-    if name in PRINTERS and not first.dynamic:
+    if dialect == "pwsh":
+        members = _pwsh_members(words)
+        if members:
+            read.findings.append((line, *members))
+            return
+        if not command.call and (first.quoted or first.dynamic or PWSH_EXPRESSION_START.match(first.text)):
+            return  # an expression: a value, a comparison or an assignment's right side, not a command
+    if first.dynamic:
+        _variable_command(command, words, line, directory, root, read)
         return
-    if name in ("cd", "pushd", "popd", "set-location", "sl", "push-location", "pop-location", "chdir"):
+    name = "." if first.text == "." else _basename(first.text)
+    arguments = words[1:]
+    if name in read.functions:
+        return  # a function the script defines, read where it is defined
+    if name in PRINTERS or name in PLAIN_COMMANDS:
+        runs = [word.text for word in arguments if not word.quoted and RUNS_A_PROGRAM.match(word.text)
+                or (name == "tar" and re.fullmatch(r"-[A-Za-z]*[IF][A-Za-z]*", word.text))]
+        if runs:
+            read.findings.append((line, f"`{name} {runs[0]}` is an option that runs a program",
+                                  "drop the option; run the program as a command of its own"))
+        return
+    if name in BLOCK_RUNNERS:
+        if arguments:
+            read.findings.append((line, f"`{first.text}` with arguments other than a script block can call a "
+                                        "member this guard cannot read", "pass a script block only"))
+        return
+    if name in DIRECTORY_CHANGES:
         read.moved = True
         return
-    nested = _nested(name, arguments, command)
+    nested = _nested(name, arguments, command, read)
     if nested is not None:
         if isinstance(nested, tuple) and len(nested) == 2 and nested[0] in ("bash", "pwsh"):
             _read_commands(nested[1], nested[0], directory, root, read, line)
         elif nested:
             read.findings.append((line, nested, "run it as a step command of its own"))
         return
-    if name in WRAPPERS and not first.dynamic:
-        start = _wrapped(arguments)
-        if start is not None:
-            _read_one(Command(arguments[start:], command.line, command.heredoc), line, directory, root, read)
+    if name in WRAPPER_OPTIONS:
+        start = _wrapped(name, arguments)
+        if isinstance(start, tuple):
+            read.findings.append((line, *start))
+        elif start is not None:
+            inner = Command(arguments[start:], command.line, command.heredoc, [], command.heredoc_literal,
+                            call=True, piped=command.piped)
+            _read_one(inner, line, directory, root, read, dialect)
         return
+    if PIP_WORD.fullmatch(name) or INTERPRETER.fullmatch(name):
+        _python_or_pip(words, line, directory, root, read, command)
+        return
+    if name in GLOBAL_OPTIONS:
+        program, rest, refusal = _program(name, arguments)
+        if refusal:
+            read.findings.append((line, *refusal))
+            return
+        why = _fetch(program, rest) if program else None
+        if why:
+            read.fetches.append((len(read.commands) - 1, line, program, rest, why))
+        return
+    if name in DOWNLOADERS:
+        why = _fetch(name, arguments)
+        if why:
+            read.fetches.append((len(read.commands) - 1, line, name, arguments, why))
+        return
+    if "/" in first.text.replace("\\", "/") and _checkout_path(first):
+        return  # a program or script of the checkout, outside this guard
+    read.findings.append((line, f"`{first.text}` is not a command this guard recognises, so it cannot tell whether "
+                                "it fetches or runs unpinned code",
+                          "use a command rust/ci/workflow_pins.py recognises (PLAIN_COMMANDS and the rules after "
+                          "it), or add this one there with the rule its arguments need"))
+
+
+def _python_or_pip(words: list[Word], line: int, directory: str, root: Path, read: _Read, command: Command,
+                   environment: str | None = None):
     pip = _pip_call(words)
     if pip is not None:
         result = check_pip(pip[1], directory, root, read.moved)
         if isinstance(result, tuple):
             read.findings.append((line, *result))
         elif result:
-            read.installs.append((line, pip[0], result))
-        return
-    moving = _moving_installer(name, arguments)
-    if moving:
-        read.findings.append((line, moving, "install from a lock file (npm ci, cargo --locked) or a download "
-                                            "checked against a sha256 in the same script"))
+            read.installs.append((line, environment or pip[0], result))
         return
     if _mentions_pip(words):
         read.findings.append((line, f"`{' '.join(word.text for word in words)[:80]}` runs pip in a form this "
                                     "guard cannot read",
                               "call `python -m pip install --require-hashes -r <file>` (or pip/pip3) directly"))
         return
-    if INTERPRETER.fullmatch(name) or first.dynamic:
-        texts = [word.text for word in arguments]
-        if "-c" in texts and texts.index("-c") + 1 < len(texts) and UNREADABLE.search(texts[texts.index("-c") + 1]):
-            read.findings.append((line, "inline Python here installs or downloads, which this guard cannot read",
-                                  "move it into a checked-in script, or install from hashed files"))
-            return
-        if "-m" in texts and texts.index("-m") + 1 < len(texts) and texts[texts.index("-m") + 1] in MOVING | {"uv"}:
-            read.findings.append((line, f"`-m {texts[texts.index('-m') + 1]}` installs or runs packages by a "
-                                        "moving name", "install from hashed requirement files"))
-            return
-        if first.dynamic and texts[:1] and texts[0] in ("install", "download", "add", "i", "get", "clone",
-                                                        "fetch", "dlx", "x", "exec"):
-            read.findings.append((line, f"`{first.text} {texts[0]}` runs a command named by a variable, so this "
-                                        "guard cannot tell what it installs", "name the command literally"))
-            return
-    why = _fetch(name, arguments)
-    if why:
-        read.fetches.append((len(read.commands) - 1, line, name, arguments, why))
+    refusal = _python(_basename(words[0].text), words[1:], command)
+    if refusal:
+        read.findings.append((line, refusal, "run a checked-in script, a module PYTHON_MODULES lists, or inline "
+                                             "code that imports only PYTHON_IMPORTS"))
 
 
-def _nested(name: str, arguments: list[Word], command: Command):
+def _python(name: str, arguments: list[Word], command: Command) -> str | None:
+    """Why this Python call is refused, or None: a script file of the
+    checkout, a module PYTHON_MODULES lists, or inline code
+    check_python_code accepts."""
+    index = 0
+    while index < len(arguments):
+        word, text = arguments[index], arguments[index].text
+        if word.dynamic:
+            return f"`{name}` is given {text!r}, which this guard cannot read"
+        if text == "-c":
+            if index + 1 >= len(arguments) or arguments[index + 1].dynamic:
+                return f"`{name} -c` runs code built from a variable or substitution, which this guard cannot read"
+            return check_python_code(arguments[index + 1].text)
+        if text == "-m":
+            module = arguments[index + 1].text if index + 1 < len(arguments) else ""
+            if index + 1 >= len(arguments) or arguments[index + 1].dynamic:
+                return f"`{name} -m` runs a module this guard cannot read"
+            if module == "venv":
+                for option in arguments[index + 2:]:
+                    if option.text.startswith("-") and option.text not in VENV_FLAGS:
+                        return f"`venv {option.text}` is not an option this guard reads (--upgrade-deps fetches pip)"
+                return None
+            if module in PYTHON_MODULES or module.startswith(CHECKOUT_PACKAGES):
+                return None
+            return (f"`{name} -m {module}` runs a module this guard does not know fetches nothing (PYTHON_MODULES "
+                    "lists the ones it does)")
+        if text in ("-X", "-W"):
+            index += 2
+            continue
+        if name == "py" and re.fullmatch(r"-\d+(\.\d+)?(-(32|64))?", text):
+            index += 1
+            continue
+        if text in ("--version", "-V", "-VV"):
+            return None
+        if re.fullmatch(r"-[bBdEIOqsSuvRP]+", text):
+            index += 1
+            continue
+        if text == "-" or text.startswith("-"):
+            break
+        return None if _checkout_path(word) else f"`{name} {text}` runs a script this guard cannot place"
+    if command.heredoc is not None:
+        if not command.heredoc_literal and re.search(r"[$`]", command.heredoc):
+            return (f"a here-document fed to {name} expands variables or substitutions, which this guard cannot "
+                    "read; quote its delimiter (<<'EOF')")
+        return check_python_code(command.heredoc)
+    if command.piped:
+        return f"`{name}` reads its program from a pipe, which this guard cannot read"
+    return f"`{name}` runs no script, module or inline code this guard can read"
+
+
+def _nested(name: str, arguments: list[Word], command: Command, read: _Read):
     """("bash"|"pwsh", script) for a command that runs a script given in its
     words or here-document; a reason when it runs one this guard cannot
-    read; None when it is not such a command."""
+    read; "" for one that runs a script file of the checkout (outside this
+    guard); None when it is not such a command."""
     texts = [word.text for word in arguments]
 
     def literal(dialect: str, words: list[Word]):
         # A script built from a variable or a substitution is only known when
         # it runs, so it is refused, never guessed.
         if any(word.dynamic for word in words):
-            return f"a {name} script here is built from a variable or substitution, which this guard cannot read"
+            return f"the {name} script here is built from a variable or substitution, which this guard cannot read"
         return (dialect, " ".join(word.text for word in words))
 
-    def document(dialect: str):
-        if command.heredoc is None:
-            return None
-        if not command.heredoc_literal and re.search(r"[$`]", command.heredoc):
-            return (f"a here-document fed to {name} expands variables or substitutions, which this guard "
-                    "cannot read; quote its delimiter (<<'EOF')")
-        return (dialect, command.heredoc)
+    def stdin(dialect: str):
+        if command.heredoc is not None:
+            if not command.heredoc_literal and re.search(r"[$`]", command.heredoc):
+                return (f"a here-document fed to {name} expands variables or substitutions, which this guard "
+                        "cannot read; quote its delimiter (<<'EOF')")
+            return (dialect, command.heredoc)
+        if command.piped:
+            return f"`{name}` reads its script from a pipe, which this guard cannot read"
+        return f"`{name}` runs no script this guard can read (no -c script, file or here-document)"
+
+    def script_file(word: Word):
+        if not _checkout_path(word):
+            return f"`{name} {word.text}` reads a script this guard cannot place in the checkout"
+        return ""  # a script of the checkout, outside this guard
 
     if name in POSIX_SHELLS:
-        for index, text in enumerate(texts):
-            if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", text):
-                return literal("bash", arguments[index + 1:index + 2]) if index + 1 < len(texts) \
-                    else "a shell -c with no script"
-            if not text.startswith("-"):
-                return None  # a script file: outside this guard
-        return document("bash")
+        index = 0
+        while index < len(arguments):
+            word, text = arguments[index], texts[index]
+            if word.dynamic and text.startswith("-"):
+                return f"`{name} {text}` passes an option this guard cannot read"
+            if re.fullmatch(r"[-+]o|[-+]O|--rcfile|--init-file", text):
+                index += 2
+                continue
+            if re.fullmatch(r"--(?:norc|noprofile|posix|login|noediting|restricted|verbose|debugger)", text):
+                index += 1
+                continue
+            if re.fullmatch(r"[-+][A-Za-z]+", text):
+                if "c" in text[1:] and text.startswith("-"):
+                    return literal("bash", arguments[index + 1:index + 2]) if index + 1 < len(texts) \
+                        else f"`{name} {text}` names no script"
+                if "s" in text[1:] or "i" in text[1:]:
+                    return stdin("bash")
+                index += 1
+                continue
+            if text == "--":
+                index += 1
+                if index < len(arguments):
+                    return script_file(arguments[index])
+                break
+            if text.startswith("-") and not word.quoted:
+                return f"`{name} {text}` is not a shell option this guard reads"
+            return script_file(word)
+        return stdin("bash")
+    if name in ("source", "."):
+        if not arguments:
+            return f"`{name}` names no file"
+        return script_file(arguments[0])
     if name in POWERSHELLS:
-        for index, text in enumerate(texts):
-            lower = text.lower()
-            if lower.startswith("-e") and "-encodedcommand".startswith(lower.split(":")[0]) or lower in ("-ec", "-enc"):
+        values = {"-executionpolicy", "-ex", "-ep", "-workingdirectory", "-wd", "-configurationname", "-config",
+                  "-outputformat", "-o", "-of", "-inputformat", "-if", "-inp", "-windowstyle", "-w", "-version",
+                  "-v", "-settingsfile", "-settings", "-custompipename", "-configurationfile"}
+        flags = {"-noprofile", "-nop", "-nologo", "-nol", "-noninteractive", "-noni", "-noexit", "-noe", "-mta",
+                 "-sta", "-login", "-l", "-interactive", "-i", "-noprofileloadtime"}
+        index = 0
+        while index < len(arguments):
+            word, lower = arguments[index], texts[index].lower()
+            option = lower.split(":")[0]
+            if word.dynamic and lower.startswith("-"):
+                return f"`{name} {texts[index]}` passes an option this guard cannot read"
+            if option in ("-encodedcommand", "-e", "-ec", "-enc", "-encodedarguments", "-ea", "-encodeda"):
                 return "an encoded PowerShell command, which this guard cannot read"
-            if lower.startswith("-c") and "-command".startswith(lower):
-                return literal("pwsh", arguments[index + 1:])
-            if lower.startswith("-f") and "-file".startswith(lower):
-                return None
-        return document("pwsh")
-    if name == "cmd":
-        joined = " ".join(texts)
-        if UNREADABLE.search(joined) or any(_basename(text) in DOWNLOADERS for text in texts):
-            return "a cmd /c command installs or downloads, which this guard cannot read"
-        return None
+            if option in ("-command", "-c", "-com", "-comm", "-comma", "-comman"):
+                rest = arguments[index + 1:]
+                if [word.text for word in rest] == ["-"]:
+                    return stdin("pwsh")
+                return literal("pwsh", rest) if rest else f"`{name} -Command` names no script"
+            if option in ("-commandwithargs", "-cwa"):
+                return literal("pwsh", arguments[index + 1:index + 2]) if index + 1 < len(arguments) \
+                    else f"`{name} -CommandWithArgs` names no script"
+            if option in ("-file", "-f"):
+                return script_file(arguments[index + 1]) if index + 1 < len(arguments) \
+                    else f"`{name} -File` names no script"
+            if option in values:
+                index += 2
+                continue
+            if option in flags:
+                index += 1
+                continue
+            if lower.startswith("-") and not word.quoted:
+                return f"`{name} {texts[index]}` is not a PowerShell option this guard reads"
+            if name == "powershell":
+                return literal("pwsh", arguments[index:])  # Windows PowerShell reads a bare argument as -Command
+            return script_file(word)  # pwsh reads it as -File
+        return stdin("pwsh")
     if name == "eval":
         return literal("bash", arguments)
     if name == "trap":
-        return literal("bash", arguments[:1]) if texts else None
+        if not texts or texts[0] in ("-", "-p", "-l", "") or texts[0].startswith("-"):
+            return "" if not arguments or not arguments[0].dynamic else literal("bash", arguments[:1])
+        return literal("bash", arguments[:1])
     if name in ("iex", "invoke-expression"):
         return literal("pwsh", arguments)
-    if INTERPRETER.fullmatch(name) and command.heredoc is not None and UNREADABLE.search(command.heredoc):
-        return "a Python here-document installs or downloads, which this guard cannot read"
+    return None
+
+
+def _resolve_pwsh(text: str, name: str, before: int, depth: int = 0) -> set[str] | str:
+    """The values PowerShell variable ``name`` can hold at script line
+    ``before``: assigned exactly once in the script, on a line of its own
+    before it, from literals, Join-Path, string ``+``, $env:GITHUB_WORKSPACE,
+    $env:RUNNER_TEMP, an `if ($IsWindows) { a } else { b }` choice and
+    other variables assigned the same way. A reason when it cannot."""
+    if depth > 4:
+        return f"${name} is built from too many variables"
+    variable = rf"\$(?:(?:script|global|local|private):)?{re.escape(name)}\b"
+    writes = re.compile(rf"(?im){variable}\s*(?:[-+*/%]?=)(?!=)|\[ref\]\s*{variable}|\(\s*{variable}\s+in\b"
+                        rf"|-(?:Variable|OutVariable|ov|ErrorVariable|ev|PipelineVariable|pv|WarningVariable|wv"
+                        rf"|InformationVariable|iv)\s*:?\s*['\"]?{re.escape(name)}\b"
+                        rf"|(?:Set|New|Remove|Clear)-Variable\b[^\n]*\b{re.escape(name)}\b")
+    found = list(writes.finditer(text))
+    if len(found) != 1:
+        return f"${name} is assigned {len(found)} times in this script, so its value at the call is not known"
+    match = found[0]
+    lines = text.splitlines()
+    number = text.count("\n", 0, match.start())
+    if number >= before:
+        return f"${name} is assigned after it is called"
+    assignment = re.fullmatch(rf"\s*\${re.escape(name)}\s*=\s*(?P<value>.+?)\s*", lines[number])
+    if not assignment:
+        return f"${name} is not assigned on a line of its own"
+    return _pwsh_value(assignment["value"], text, number, depth)
+
+
+_PWSH_TOKEN = re.compile(r"\s*(?:(?P<single>'(?:[^']|'')*')|(?P<double>\"[^\"$`]*\")|(?P<root>\$env:(?:GITHUB_WORKSPACE|"
+                         r"RUNNER_TEMP)\b)|(?P<os>\$Is(?:Windows|Linux|MacOS)\b)|(?P<variable>\$[A-Za-z_]\w*)"
+                         r"|(?P<join>Join-Path\b)|(?P<keyword>if|else)\b|(?P<punct>\$\(|[(){}+]))", re.I)
+
+
+def _pwsh_value(source: str, text: str, before: int, depth: int) -> set[str] | str:
+    tokens, position = [], 0
+    while position < len(source):
+        match = _PWSH_TOKEN.match(source, position)
+        if not match or match.end() == position:
+            return f"`{source.strip()[:60]}` is not built only from literals, Join-Path and the runner's directories"
+        kind = match.lastgroup
+        tokens.append((kind, match[kind]))
+        position = match.end()
+    position = 0
+
+    def expect(value):
+        nonlocal position
+        if position >= len(tokens) or tokens[position][1].lower() != value:
+            raise ValueError(value)
+        position += 1
+
+    def term():
+        nonlocal position
+        kind, value = tokens[position]
+        position += 1
+        if kind == "single":
+            return {value[1:-1].replace("''", "'")}
+        if kind == "double":
+            return {value[1:-1]}
+        if kind == "root":
+            return {"<" + value.split(":")[1].lower() + ">"}
+        if kind == "variable":
+            resolved = _resolve_pwsh(text, value[1:], before, depth + 1)
+            if isinstance(resolved, str):
+                raise ValueError(resolved)
+            return resolved
+        if value in ("(", "$("):
+            inner = choice()
+            expect(")")
+            return inner
+        raise ValueError(value)
+
+    def total():
+        values = term()
+        while position < len(tokens) and tokens[position][1] == "+":
+            expect("+")
+            values = {a + b for a in values for b in term()}
+        return values
+
+    def choice():
+        nonlocal position
+        kind, value = tokens[position]
+        if kind == "keyword" and value.lower() == "if":
+            position += 1
+            expect("(")
+            if tokens[position][0] != "os":
+                raise ValueError("if")
+            position += 1
+            expect(")")
+            expect("{")
+            first = choice()
+            expect("}")
+            expect("else")
+            expect("{")
+            second = choice()
+            expect("}")
+            return first | second
+        if kind == "join":
+            position += 1
+            parent, child = term(), term()
+            return {p.rstrip("/\\") + "/" + c.lstrip("/\\") for p in parent for c in child}
+        return total()
+
+    try:
+        values = choice()
+        if position != len(tokens):
+            raise ValueError("trailing")
+    except (ValueError, IndexError) as error:
+        message = str(error)
+        if message.startswith("$"):
+            return message
+        return f"`{source.strip()[:60]}` is not built only from literals, Join-Path and the runner's directories"
+    return values
+
+
+def _variable_command(command: Command, words: list[Word], line: int, directory: str, root: Path, read: _Read):
+    """A command named by a variable: accepted only when the guard resolves
+    the variable (or VARIABLE_COMMANDS names it) to a program VARIABLE_PROGRAMS
+    lists, and its arguments are pip's, a checkout script, or `version`."""
+    first, arguments = words[0], words[1:]
+    rule = ("a command named by a variable runs only when rust/ci/workflow_pins.py resolves it to "
+            "pseudolife-stdio or python (assigned once, before the call, from literals, Join-Path, "
+            "$env:GITHUB_WORKSPACE or $env:RUNNER_TEMP) or VARIABLE_COMMANDS names it, and its arguments are "
+            "`-m pip ...`, a checkout script, or `version`")
+    if read.dialect != "pwsh" or not command.call:
+        read.findings.append((line, f"`{first.text}` runs a command named by a variable this guard cannot resolve",
+                              rule))
+        return
+    match = re.fullmatch(r"\$(?:(?P<env>env):)?(?P<name>[A-Za-z_]\w*)", first.text)
+    if not match:
+        read.findings.append((line, f"`{first.text}` runs a command this guard cannot resolve", rule))
+        return
+    if match["env"]:
+        read.variable_uses.append((line, first.text, arguments))
+    else:
+        values = _resolve_pwsh(read.text, match["name"], line)
+        if isinstance(values, str):
+            read.findings.append((line, f"`{first.text}`: {values}", rule))
+            return
+        bad = sorted(value for value in values if re.split(r"[/\\]", value)[-1].lower() not in VARIABLE_PROGRAMS)
+        if bad:
+            read.findings.append((line, f"`{first.text}` can be {bad[0]!r}, which is not a program this guard lets a "
+                                        "variable name", rule))
+            return
+    shape = _variable_arguments(arguments)
+    if shape == "pip":
+        _python_or_pip(words, line, directory, root, read, command, first.text)
+    elif shape is None:
+        read.findings.append((line, f"`{first.text}` is called with arguments this guard does not accept for a "
+                                    "command named by a variable", rule))
+
+
+def _variable_arguments(arguments: list[Word]) -> str | None:
+    texts = [word.text for word in arguments]
+    if texts[:2] == ["-m", "pip"]:
+        return "pip"
+    if arguments and not arguments[0].dynamic and _checkout_path(arguments[0]) \
+            and re.match(r"(?:rust|ops)/", arguments[0].text.replace("\\", "/")):
+        return "script"
+    if texts in (["version"], ["--version"]):
+        return "version"
     return None
 
 
 def _dialects(script: Script) -> list[str] | None:
-    """The dialects to read a script in, or None for a shell this guard does
-    not split into commands. A default shell is bash on Linux and macOS and
-    pwsh on Windows; a runner this guard cannot tell is read both ways."""
+    """The dialects to read a script in: bash or pwsh, or ["python"] for a
+    `shell: python` step; None for any other shell (cmd, or a custom
+    command line), which this guard does not read. A default shell is bash
+    on Linux and macOS and pwsh on Windows; a runner this guard cannot tell
+    is read both ways."""
     if script.shell:
-        shell = _basename(script.shell.split()[0])
-        return ["bash"] if shell in POSIX_SHELLS else ["pwsh"] if shell in POWERSHELLS else None
+        shell = script.shell.strip()
+        if shell in ("bash", "sh"):
+            return ["bash"]
+        if shell in ("pwsh", "powershell"):
+            return ["pwsh"]
+        if shell == "python":
+            return ["python"]
+        return None
     runs_on = script.runs_on.lower()
     windows, posix = "windows" in runs_on, bool(re.search(r"ubuntu|macos|linux", runs_on))
     if windows and not posix:
@@ -1276,25 +2054,37 @@ def _dialects(script: Script) -> list[str] | None:
 
 
 def check_script(script: Script, source_lines: list[str], file: str, root: Path,
-                 installs: list[PipInstall] | None = None) -> list[Finding]:
+                 installs: list[PipInstall] | None = None, used: set | None = None) -> list[Finding]:
     dialects = _dialects(script)
+    start = _physical_line(script, source_lines, 0, "")
     if dialects is None:
-        findings = []
-        for index, line in enumerate(script.text.splitlines()):
-            if UNREADABLE.search(re.sub(r'[\^"]', "", line)):  # cmd's ^ escapes and quotes split no word
-                findings.append(Finding(file, _physical_line(script, source_lines, index, line.strip()),
-                                        f"a {script.shell} step mentions an install or download this guard "
-                                        "cannot read", "do it in a bash or pwsh step"))
-        return findings
+        return [Finding(file, start, f"`shell: {script.shell}` is a shell this guard does not read",
+                        "use bash, sh, pwsh, powershell or python")]
+    if dialects == ["python"]:
+        why = check_python_code(script.text)
+        return [Finding(file, start, f"a `shell: python` step: {why}",
+                        "import only modules PYTHON_IMPORTS lists, or run a checked-in script")] if why else []
     findings = []
     for number, dialect in enumerate(dialects):
-        read = _Read()
+        read = _Read(text=script.text, dialect=dialect)
         _read_commands(script.text, dialect, script.directory, root, read)
         for line, reason, fix in read.findings:
             findings.append(Finding(file, _physical_line(script, source_lines, line, ""), reason, fix))
         for index, line, command, arguments, why in read.fetches:
             where = _physical_line(script, source_lines, line, "")
-            findings.extend(_check_fetch(script, file, where, command, arguments, why, read.commands, index))
+            findings.extend(_check_fetch(script, file, where, command, arguments, why, read, index, line, used))
+        for line, variable, arguments in read.variable_uses:
+            key = (file, script.job, script.step, variable)
+            expected = VARIABLE_COMMANDS.get(key)
+            name = variable.split(":", 1)[1]
+            if expected is None or script.env.get(name) != expected:
+                findings.append(Finding(file, _physical_line(script, source_lines, line, ""),
+                                        f"`{variable}` names the command to run, and VARIABLE_COMMANDS does not list "
+                                        f"it for job {script.job!r}, step {script.step!r} with the env value it has",
+                                        "name the program through a variable the script assigns from a literal path, "
+                                        "or list it in VARIABLE_COMMANDS"))
+            elif used is not None:
+                used.add(key)
         if installs is not None and number == 0:
             for line, environment, files in read.installs:
                 installs.append(PipInstall(environment, files, not any(f in ACCEPTED_GAP_FILES for f in files),
@@ -1333,30 +2123,89 @@ def _checked(commands: list, start: int, output: str, digests: tuple[str, ...]) 
     return False
 
 
+GIT_FETCH_VALUES = {"--depth", "--deepen", "--shallow-since", "--shallow-exclude", "-j", "--jobs", "--filter",
+                    "--refmap", "--negotiation-tip", "-o", "--server-option", "--recurse-submodules-default"}
+GIT_FETCH_REFUSED = {"--upload-pack", "--exec"}
+DOCKER_PULL_VALUES = {"--platform"}
+
+
+def _sources(command: str, arguments: list[Word], read: _Read, line: int) -> list[str] | str:
+    """What a network read fetches (each URL, the git remote, the image), with
+    a variable the same script assigned once, from a literal, resolved; a
+    reason when this guard cannot tell."""
+    if command in DOWNLOADERS:
+        urls = [word for word in arguments if "://" in word.text]
+        if not urls:
+            return f"`{command}` here names no literal URL"
+        return [word.text for word in urls]
+    values = GIT_FETCH_VALUES if command == "git fetch" else DOCKER_PULL_VALUES
+    index, positional = 0, None
+    while index < len(arguments):
+        text = arguments[index].text
+        if text.split("=", 1)[0] in GIT_FETCH_REFUSED:
+            return f"`{command} {text}` runs a program on the remote side"
+        if text in values:
+            index += 2
+            continue
+        if text.startswith("-") and not arguments[index].quoted:
+            index += 1
+            continue
+        positional = arguments[index]
+        break
+    if positional is None:
+        return ["origin"] if command == "git fetch" else f"`{command}` names nothing to fetch"
+    if not positional.dynamic:
+        return [positional.text]
+    match = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", positional.text)
+    if not match:
+        return [positional.text]  # matched as written: the regex decides
+    writes = [entry for entry in read.variables if entry[1] == match[1]]
+    if len(writes) != 1 or writes[0][2] is None or writes[0][0] >= line:
+        return f"`{positional.text}` is not assigned once from a literal before this {command}"
+    return [writes[0][2]]
+
+
 def _check_fetch(script: Script, file: str, where: int, command: str, arguments: list[Word], why: str,
-                 commands: list, index: int) -> list[Finding]:
-    allowed = FETCHES.get((file, script.job, script.step, command))
+                 read: _Read, index: int, line: int, used: set | None) -> list[Finding]:
+    key = (file, script.job, script.step, command)
+    allowed = FETCHES.get(key)
     if allowed is None:
         return [Finding(file, where, f"{why} in job {script.job!r}, step {script.step!r}, which "
                                      "rust/ci/workflow_pins.py FETCHES does not list",
                         "fetch code or tools only by a URL whose download the script checks against a "
-                        "literal sha256, and list the step in FETCHES with its reason and digests")]
-    if not allowed.sha256:
+                        "literal sha256, and list the step in FETCHES with its reason, source and digests")]
+    if used is not None:
+        used.add(key)
+    sources = _sources(command, arguments, read, line)
+    if isinstance(sources, str):
+        return [Finding(file, where, f"{why}: {sources}", "name what it fetches literally, or through a variable "
+                                                          "assigned once from a literal")]
+    digests: tuple[str, ...] = ()
+    for source in sources:
+        matched = [entry for entry in allowed.sources if re.fullmatch(entry[0], source)]
+        if not matched:
+            return [Finding(file, where, f"{why} from {source!r}, which FETCHES does not allow for this step "
+                                         f"({allowed.reason})",
+                            "fetch only what FETCHES lists for the step, or add the source there with its reason")]
+        digests += matched[0][1]
+    if not allowed.checked:
         return []
     output = _output(arguments)
-    if not output or not _checked(commands, index, output, allowed.sha256):
+    if not output or not digests or not _checked(read.commands, index, output, digests):
         return [Finding(file, where, f"{why}, and the script does not check {output or 'the download'} against "
-                                     "a sha256 FETCHES lists before it next uses it",
+                                     "the sha256 FETCHES lists for its URL before it next uses it",
                         "follow the download with `if ((Get-FileHash -Algorithm SHA256 -LiteralPath <file>).Hash "
                         "-ne '<digest>') { throw '...' }` (or `echo \"<digest>  <file>\" | sha256sum -c`)")]
     return []
 
 
 def check_environment(keys: list[yaml.ScalarNode], file: str) -> list[Finding]:
+    """An env: key that configures pip (in any case: Windows reads
+    pip_index_url as PIP_INDEX_URL)."""
     findings = []
     for key in keys:
-        match = PIP_ENVIRONMENT.match(key.value)
-        if match and match["name"] not in PIP_ENVIRONMENT_ALLOWED:
+        match = re.fullmatch(r"(?i)PIP_(?P<name>[A-Z0-9_]+)", key.value)
+        if match and match["name"].upper() not in PIP_ENVIRONMENT_ALLOWED:
             findings.append(Finding(file, key.start_mark.line + 1,
                                     f"env {key.value} configures pip for every command it reaches, which can "
                                     "point an install at another index",
@@ -1386,6 +2235,9 @@ def check_local_action(item: Uses, file: str, root: Path, seen: set) -> list[Fin
     using, uses, scripts = action_parts(text, environment)
     source_lines = text.splitlines()
     findings = check_environment(environment, action_file)
+    for key in merge_keys(yaml.compose(text, Loader=yaml.SafeLoader)):
+        findings.append(Finding(action_file, key.start_mark.line + 1, "a YAML merge key (<<) adds keys this guard "
+                                                                      "does not apply", "write the keys out"))
     for nested in uses:
         if nested.value.strip().startswith("./"):
             findings.extend(check_local_action(nested, action_file, root, seen))
@@ -1463,6 +2315,10 @@ def check_workflow(path: Path, root: Path = ROOT, used: set | None = None) -> li
     environment: list = []
     uses, scripts = workflow_parts(text, environment)
     findings = check_environment(environment, file)
+    for key in merge_keys(yaml.compose(text, Loader=yaml.SafeLoader)):
+        findings.append(Finding(file, key.start_mark.line + 1, "a YAML merge key (<<) adds keys this guard, which "
+                                                               "reads the composed tree, does not apply",
+                                "write the keys out, or share whole steps through an anchor and alias"))
     seen: set = set()
     for item in uses:
         if item.value.strip().startswith("./"):
@@ -1471,7 +2327,7 @@ def check_workflow(path: Path, root: Path = ROOT, used: set | None = None) -> li
             findings.extend(check_uses(item, source_lines, file))
     installs: dict[str, list[PipInstall]] = {}
     for script in scripts:
-        findings.extend(check_script(script, source_lines, file, root, installs.setdefault(script.job, [])))
+        findings.extend(check_script(script, source_lines, file, root, installs.setdefault(script.job, []), used))
     for job, job_installs in installs.items():
         findings.extend(check_versions(job_installs, file, job, root, used))
     # A step shared through a YAML alias is visited once per job that uses it.
@@ -1492,6 +2348,14 @@ def check(root: Path = ROOT) -> list[Finding]:
                                 f"{stale.hashed_file} {stale.hashed_version} in {stale.workflow} job {stale.job!r}, "
                                 "which no install needs any more",
                                 "remove that entry from REPLACEMENTS"))
+    for key in sorted(set(FETCHES) - used):
+        findings.append(Finding("rust/ci/workflow_pins.py", 1,
+                                f"FETCHES lists {key[3]!r} in {key[0]} job {key[1]!r}, step {key[2]!r}, which no "
+                                "command there runs any more", "remove that entry from FETCHES"))
+    for key in sorted(set(VARIABLE_COMMANDS) - used):
+        findings.append(Finding("rust/ci/workflow_pins.py", 1,
+                                f"VARIABLE_COMMANDS lists {key[3]} in {key[0]} job {key[1]!r}, step {key[2]!r}, "
+                                "which no command there runs any more", "remove that entry from VARIABLE_COMMANDS"))
     return findings
 
 
@@ -1645,9 +2509,11 @@ def write_actions(upstream: Upstream, targets: dict[str, str], refresh: bool, ro
 def write_requirements(upstream: Upstream, versions: dict[str, str], files: list[Path], root: Path = ROOT,
                        out=sys.stdout) -> int:
     """Set ``versions`` (canonical name -> version) with fresh hashes in every
-    hashed file that pins them, and rehash every requirement of ``files``."""
-    changed = 0
+    hashed file that pins them, and rehash every requirement of ``files``.
+    Every version and hash is read from PyPI before any file is written, so
+    a failed lookup leaves every file as it was."""
     targets = {path.resolve() for path in files}
+    rewritten, notes = [], []
     for path in sorted(set(hashed_files(root)) | {path for path in files}):
         text = path.read_bytes().decode("utf-8")
         rehash = path.resolve() in targets
@@ -1659,16 +2525,19 @@ def write_requirements(upstream: Upstream, versions: dict[str, str], files: list
             hashes = upstream.hashes(requirement.name, version)
             if version == requirement.version and hashes == requirement.hashes:
                 return None
-            print(f"{path.relative_to(root).as_posix()}:{requirement.line}: {requirement.name}=={requirement.version}"
-                  f" -> {version} ({len(hashes)} hashes)", file=out)
+            notes.append(f"{path.relative_to(root).as_posix()}:{requirement.line}: {requirement.name}=="
+                         f"{requirement.version} -> {version} ({len(hashes)} hashes)")
             return Requirement(requirement.name, requirement.extras, version, requirement.marker, hashes,
                                requirement.line, requirement.start, requirement.end)
 
         new = rewrite_requirements(text, replace)
         if new != text:
-            path.write_bytes(new.encode("utf-8"))
-            changed += 1
-    return changed
+            rewritten.append((path, new))
+    for path, new in rewritten:
+        path.write_bytes(new.encode("utf-8"))
+    for note in notes:
+        print(note, file=out)
+    return len(rewritten)
 
 
 def main(argv=None, upstream: Upstream | None = None, root: Path = ROOT) -> int:
