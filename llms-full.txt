@@ -7348,8 +7348,9 @@ whose record the hooks wrote without proof, and it stays unproven through
 every later carry of that line
 ([#2399](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2399)):
 such a write puts the new session's id on both lines although the shim may
-have registered under another, so while a second live process runs that
-session id, its row is skipped and not told. The Stop hook's park gate and
+have registered under another, so a live board row that carries that id is
+skipped and not told. A row carries the id its process's shim started
+under, so the process skipped may have moved on to another session since. The Stop hook's park gate and
 `wait-mail` read the same record and share that gap.
 `ops/remote-suite.ps1` and `ops/wsl-suite.ps1` pass that id over SSH and
 into WSL as `PSEUDOLIFE_LEASE_LAUNCHER`, since neither carries the host's

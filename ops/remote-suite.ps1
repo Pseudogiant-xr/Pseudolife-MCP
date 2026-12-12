@@ -280,7 +280,9 @@ if ($target -eq 'local') {
     # twice: /clear and /resume move the inherited id away from the row's (#2390).
     # Known residual (#2399): after a session start or switch the hooks could
     # not prove, the record names the new id twice while this process's row may
-    # carry another; the Stop gate and wait-mail share that gap.
+    # carry another, so a live row carrying that id (the id its shim started
+    # under, even after its process moved on) is not told; the Stop gate and
+    # wait-mail share that gap.
     function Test-OwnClaudeSession([string]$id) {
         # Any failure (an unmapped drive, an unreadable record) proves nothing:
         # nobody is identified, and the run goes on.

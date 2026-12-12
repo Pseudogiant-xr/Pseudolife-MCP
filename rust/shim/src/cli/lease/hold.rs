@@ -144,8 +144,9 @@ fn launcher(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
         // Known residual (#2390, the conductor's ruling): after a session
         // start or switch whose host record the hooks wrote without proof,
         // the record names the inherited id on both lines although this
-        // process's row may carry another, so while a second live process
-        // runs that session id, its row is skipped. The Stop gate and
+        // process's row may carry another, so a live row carrying that id is
+        // skipped: a row carries the id its shim started under, so its
+        // process may have moved on to another session. The Stop gate and
         // `wait-mail` key on the same record and share the gap; the
         // identity-layer fix covering all three is #2399.
         (Some(claude), None) if !codex_marker && own_claude_session(&claude, &lookup) => {
