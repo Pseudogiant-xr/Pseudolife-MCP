@@ -60,10 +60,11 @@ BANK_IDENTITY_CHECKS = (
     "service::tests::a_dream_batch_with_an_outcome_of_unknown_project_is_not_the_projects_own",
     "dream::run::preimage_tests::a_forget_while_a_claim_waits_for_the_lock_is_not_its_pre_image",
     "dream::run::preimage_tests::each_claim_writer_journals_the_slot_it_found",
-    # Issue #2352: the members hint's literal-gate exemption, close-member
+    # Issue #2352: the members hint's literal-gate exemption, contained-member
     # tally and ranking after a restart.
     "dream::run::members_hint_tests::only_an_add_of_a_current_member_passes_the_literal_gate",
-    "dream::run::members_hint_tests::an_add_beside_a_close_member_is_tallied",
+    "dream::run::members_hint_tests::a_member_retired_while_an_exempt_add_waits_is_not_restored",
+    "dream::run::members_hint_tests::an_add_beside_a_contained_member_is_tallied",
     "dream::run::members_hint_tests::the_hint_ranks_hydrated_members_by_their_own_embedding",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
     # Issue #1516: a merge keeps the folded entity's review rows.

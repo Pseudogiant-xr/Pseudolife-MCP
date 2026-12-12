@@ -1,9 +1,10 @@
 //! The members hint's live changes through a whole claim pass (#2352 step
 //! 3): the literal gate's exemption for an add that names a current member
-//! exactly (and for nothing else), the dream's tally of adds beside a close
+//! exactly (and for nothing else), the dream's tally of adds beside a contained
 //! member, and the hint's ranking after a daemon restart.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use super::preimage_tests::{claim, fixture_service, pass};
 use super::*;
@@ -135,12 +136,81 @@ async fn only_an_add_of_a_current_member_passes_the_literal_gate() {
     assert!(current(&ready, "consoles sold").is_empty());
 }
 
+/// The exemption's snapshot is read without the write lock, so a member
+/// retired after it and before the add takes the lock must not come back:
+/// the add only confirms, under the lock, and writes nothing when the
+/// member is gone; the claim counts as the gate would have counted it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_member_retired_while_an_exempt_add_waits_is_not_restored() {
+    let (svc, ready) = fixture_service().await;
+    seed(&svc, &ready, "consoles", "Switch 2").await;
+    let caller = caller();
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    let note = "I still play my Switch every weekend.";
+    let src = entry(&ready, note).await;
+    pass.batch_text = note.into();
+    // Another spelling of the member, so its embedding text is not cached
+    // from the seed: the claim's one forward pass is set_add's, after the
+    // gate let it through.
+    let exempt = claim("user", "consoles", " SWITCH 2", Some("add"));
+    let known = HashSet::new();
+    let mut new_entities = Vec::new();
+    let rows = ready.cortex.snapshot().records.len();
+
+    let held = ready.write.lock().await;
+    let before = ready.embedder.forwards().unwrap();
+    let (r, sv) = (&ready, &svc);
+    let retire = async move {
+        let embedded = tokio::time::timeout(Duration::from_secs(20), async {
+            while r.embedder.forwards().unwrap() < before + 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        let removed = r
+            .cortex
+            .write(|c| c.remove_member("user", "consoles", "Switch 2", 2000.0, None, false));
+        crate::fact_set::save_cortex(sv, r).await.unwrap();
+        drop(held);
+        (embedded, removed.action)
+    };
+    let (claimed, (embedded, removed)) = tokio::join!(
+        pass.claim(&exempt, Some(src), None, &known, &mut new_entities),
+        retire
+    );
+    claimed.unwrap();
+    embedded.expect("the exempt add never reached set_add");
+    assert_eq!(removed, "member_removed");
+    assert!(
+        current(&ready, "consoles").is_empty(),
+        "the removed member came back"
+    );
+    // The removal retired the seeded row in place; the add wrote no row.
+    let snap = ready.cortex.snapshot();
+    assert_eq!(snap.records.len(), rows, "a member row was written");
+    assert_eq!(pass.c.literal_flagged, 1);
+    assert_eq!(pass.c.literal_dropped, 1);
+    assert!(
+        !pass.c.tally.contains_key("member_added"),
+        "{:?}",
+        pass.c.tally
+    );
+    assert!(
+        !pass.c.tally.contains_key("member_confirm_missed"),
+        "{:?}",
+        pass.c.tally
+    );
+    assert_eq!(pass.c.claims(), 0);
+}
+
 /// An add beside a current member whose words it contains is tallied
 /// outside the action counts; an add with no such member, and a confirm,
 /// are not, and `claims` counts each claim once.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn an_add_beside_a_close_member_is_tallied() {
+async fn an_add_beside_a_contained_member_is_tallied() {
     let (svc, ready) = fixture_service().await;
     seed(&svc, &ready, "habits", "Visits parents").await;
     let caller = caller();
@@ -159,14 +229,17 @@ async fn an_add_beside_a_close_member_is_tallied() {
     }
     assert_eq!(pass.c.tally["member_added"], json!(2));
     assert_eq!(pass.c.tally["member_confirmed"], json!(1));
-    assert_eq!(pass.c.added_with_close, 1);
+    assert_eq!(pass.c.added_with_contained, 1);
     assert_eq!(pass.c.claims(), 3);
     let mut m = Map::new();
     counters_tail(&mut m, &pass.c, true);
-    assert_eq!(m["member_added_with_close"], json!(1));
+    assert_eq!(m["member_added_with_contained"], json!(1));
     let mut none = Map::new();
     counters_tail(&mut none, &Counts::new(), true);
-    assert!(!none.contains_key("member_added_with_close"), "{none:?}");
+    assert!(
+        !none.contains_key("member_added_with_contained"),
+        "{none:?}"
+    );
 }
 
 /// Members carry their own embedding back from the bank, so the hint ranks

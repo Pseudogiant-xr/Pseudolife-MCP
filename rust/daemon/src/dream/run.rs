@@ -1415,7 +1415,7 @@ struct Counts {
     /// Members added beside a current member whose words contain or are
     /// contained in theirs (`contained_members`, #2365): a possible
     /// duplicate, counted outside the tally so `claims()` is unchanged.
-    added_with_close: i64,
+    added_with_contained: i64,
     span_flagged: i64,
     span_parked: i64,
     qt_parked: i64,
@@ -1536,7 +1536,7 @@ impl Pass<'_> {
         }
         m.insert("literal_flagged".into(), json!(c.literal_flagged));
         m.insert("literal_dropped".into(), json!(c.literal_dropped));
-        with_close(&mut m, c);
+        with_contained(&mut m, c);
         m.insert("span_flagged".into(), json!(c.span_flagged));
         m.insert("span_parked".into(), json!(c.span_parked));
         m.insert("quarantine_parked".into(), json!(c.qt_parked));
@@ -1954,6 +1954,10 @@ impl Pass<'_> {
         if !known.contains(&ent_norm) && !new_entities.iter().any(|(k, _)| *k == ent_norm) {
             new_entities.push((ent_norm.clone(), ent.clone()));
         }
+        // Set when the literal gate let an uncited add through because it
+        // names a current member: the add then only confirms that member,
+        // checked again under the write lock (`SetAddArgs::confirm_only`).
+        let mut confirm_only = false;
         // The literal gate: uncited claims abstain.
         if cfg.literal_gate != "off"
             && let Some(sid) = src_id
@@ -1964,15 +1968,24 @@ impl Pass<'_> {
             // it and writes no literal the slot does not hold (#2352 A3).
             // A remove stays gated: with "Pixel 8" and "Pixel 9" current, a
             // remove the notes do not cite could retire the wrong one.
+            // The snapshot read here is unlocked, so the add carries
+            // confirm_only and the store decides again under the lock.
             let exempt = || {
                 op.as_deref() == Some("add")
                     && holds_member(&self.ready.cortex.snapshot(), &ent, &attr, &claim.value)
             };
-            if !bad.is_empty() && !exempt() {
-                self.c.literal_flagged += 1;
-                if cfg.literal_gate == "enforce" {
-                    self.c.literal_dropped += 1;
-                    return Ok(());
+            if !bad.is_empty() {
+                // Under "log" every claim is written, as on master, so the
+                // exemption (and its confirm-only add) applies only where
+                // the gate drops.
+                if cfg.literal_gate == "enforce" && exempt() {
+                    confirm_only = true;
+                } else {
+                    self.c.literal_flagged += 1;
+                    if cfg.literal_gate == "enforce" {
+                        self.c.literal_dropped += 1;
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -2016,6 +2029,7 @@ impl Pass<'_> {
                 a.confidence = claim.confidence;
                 a.origin = Some(origin.clone());
                 a.dream = true;
+                a.confirm_only = confirm_only;
                 a.before_write = before_write.clone();
                 crate::set_members::set_add(
                     self.svc,
@@ -2122,6 +2136,14 @@ impl Pass<'_> {
         };
         let (prev_kind, prev) = std::mem::take(&mut *captured.lock().expect("pre-image"));
         let action = res["action"].as_str().unwrap_or("").to_string();
+        if action == crate::stores::cortex_members::CONFIRM_MISSED {
+            // The member the exemption matched was retired before the add
+            // took the lock: nothing was written, and the claim counts as
+            // the gate would have counted it.
+            self.c.literal_flagged += 1;
+            self.c.literal_dropped += 1;
+            return Ok(());
+        }
         self.c.bump(&action);
         if action == "member_added"
             && res
@@ -2129,7 +2151,7 @@ impl Pass<'_> {
                 .and_then(Value::as_array)
                 .is_some_and(|m| !m.is_empty())
         {
-            self.c.added_with_close += 1;
+            self.c.added_with_contained += 1;
         }
         if !NOTHING_STORED.contains(&action.as_str()) {
             self.mark_carried(claim, src);
@@ -2740,11 +2762,14 @@ async fn run_locked(
     Ok(m)
 }
 
-/// `member_added_with_close`, only when some add had a close member, as an
+/// `member_added_with_contained`, only when some add listed contained members, as an
 /// action count appears only when that action happened.
-fn with_close(m: &mut Map<String, Value>, c: &Counts) {
-    if c.added_with_close > 0 {
-        m.insert("member_added_with_close".into(), json!(c.added_with_close));
+fn with_contained(m: &mut Map<String, Value>, c: &Counts) {
+    if c.added_with_contained > 0 {
+        m.insert(
+            "member_added_with_contained".into(),
+            json!(c.added_with_contained),
+        );
     }
 }
 
@@ -2753,7 +2778,7 @@ fn with_close(m: &mut Map<String, Value>, c: &Counts) {
 fn counters_tail(m: &mut Map<String, Value>, c: &Counts, _committed: bool) {
     m.insert("literal_flagged".into(), json!(c.literal_flagged));
     m.insert("literal_dropped".into(), json!(c.literal_dropped));
-    with_close(m, c);
+    with_contained(m, c);
     m.insert("span_flagged".into(), json!(c.span_flagged));
     m.insert("span_parked".into(), json!(c.span_parked));
     m.insert("quarantine_parked".into(), json!(c.qt_parked));

@@ -135,6 +135,11 @@ pub(crate) struct SetAddArgs {
     pub origin: Option<String>,
     pub confidence: f64,
     pub dream: bool,
+    /// Confirm an existing current member or write nothing, decided under
+    /// the write lock (`MemberWrite::confirm_only`). Internal: only the
+    /// dream's literal-gate exemption sets it; `memory_set_add`, the REST
+    /// route, the CLI and the rollback leave it false.
+    pub(crate) confirm_only: bool,
     pub before_write: Option<BeforeWrite>,
 }
 
@@ -150,6 +155,7 @@ impl SetAddArgs {
             origin: None,
             confidence: SET_ADD_CONFIDENCE,
             dream: false,
+            confirm_only: false,
             before_write: None,
         }
     }
@@ -257,6 +263,7 @@ pub(crate) async fn set_add(
         support: a.origin.clone(),
         provenance: a.provenance.clone(),
         dream: a.dream,
+        confirm_only: a.confirm_only,
     };
     let outcome = ready.cortex.write(|s| {
         if let Some(look) = &a.before_write {
@@ -341,6 +348,32 @@ mod tests {
         assert_eq!(handoff_slot_refusal(h, "tags"), None);
         assert_eq!(handoff_slot_refusal("session hook", "handoff"), None);
         assert_eq!(handoff_slot_refusal("session:abc", "handoff"), None);
+    }
+
+    /// `confirm_only` is internal to the dream (#2352 A3): the tool's
+    /// schema takes exactly the slot and member and refuses any other key,
+    /// and a smuggled key never reaches the service call.
+    #[test]
+    fn confirm_only_is_never_a_tool_input() {
+        let line = include_str!("mcp/tools.jsonl")
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|t| t["name"] == "memory_set_add")
+            .expect("memory_set_add in the catalogue");
+        let schema = &line["inputSchema"];
+        let mut keys: Vec<&str> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["attribute", "entity", "member"]);
+        assert_eq!(schema["additionalProperties"], json!(false));
+        let smuggled = json!({"entity": "Box", "attribute": "tags", "member": "x",
+                              "confirm_only": true});
+        assert!(!Args::bind(smuggled.as_object().unwrap()).add().confirm_only);
+        assert!(!SetAddArgs::new("Box", "tags", "x").confirm_only);
     }
 
     #[test]

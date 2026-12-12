@@ -687,7 +687,9 @@ pub struct DreamConfig {
     pub known_facts_window: i64,
     /// The members hint's line budget (`dream::members_hint`, #2352 step
     /// 3): 0 (the default) leaves the extractor prompt unchanged. Off until
-    /// the extractor ladder's set probe passes with it on.
+    /// the extractor ladder's set probe passes with it on; #2376 (the hint
+    /// can push a small extractor past its context) is a prerequisite for
+    /// turning it on.
     pub known_members_window: i64,
     pub literal_gate: String,
     pub literal_gate_scope: String,

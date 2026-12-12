@@ -230,12 +230,13 @@ tokens (dates exempt — format variance makes digit matching unsafe there)
 are checked against the pull's source notes: a fabricated number or
 identifier is dropped and counted under the default
 `memory.dream.literal_gate = "enforce"` (since 2026-08-02), or merely
-counted under `"log"`. One claim is exempt: an add to a list (op `add`)
-that names a current item of that same list exactly, case and surrounding
-spaces aside, because confirming it writes nothing the list does not hold
-("Switch 2" from a note saying "I still play my Switch"). A removal is
-never exempt, so "sold my Pixel" with "Pixel 8" and "Pixel 9" listed
-removes neither.
+counted under `"log"`. Under `"enforce"` one claim is exempt: an add to a
+list (op `add`) that names a current item of that same list exactly, case
+and surrounding spaces aside, because confirming it writes nothing the list
+does not hold ("Switch 2" from a note saying "I still play my Switch"). It
+only confirms: if the item was removed in the meantime, nothing is written
+and the claim counts as dropped. A removal is never exempt, so "sold my
+Pixel" with "Pixel 8" and "Pixel 9" listed removes neither.
 The corpus is the whole batch's note union by default — derived sums and
 cross-note values are measured false-drop classes under per-note gating.
 The matcher normalizes the re-formattings extractors legitimately produce:
@@ -764,14 +765,14 @@ daemon restart forgets them):
     not all of them are stored, and `last_run.claims` may differ.
 - `last_run`: `null` until a dream has run since the daemon started;
   otherwise `{trigger, started_at, finished_at, outcome, pulled, claims,
-  quarantined, member_added_with_close, hold_phase, error, detail}`, where
+  quarantined, member_added_with_contained, hold_phase, error, detail}`, where
   `outcome` is `finished`, `held` (the cursor was held: nothing
   consolidated, the next sweep retries), `failed`, or `abandoned` (the pass stopped without a result,
   which only a daemon error does; the daemon log has the cause). A
   `finished` run with `quarantined` equal to `pulled` set every memory
   aside for retry. `detail` is the cause in words when there is one (the
   extractor's error on a hold, a failure's detail), `null` for an internal
-  error, whose cause stays in the daemon log. `member_added_with_close`
+  error, whose cause stays in the daemon log. `member_added_with_contained`
   counts the members the run added beside a current member whose words
   contain or are contained in theirs ("visits parents weekly" beside
   "visits parents"): possible duplicates to look at, 0 when there were

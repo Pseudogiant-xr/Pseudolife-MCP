@@ -442,6 +442,8 @@ mod tests {
         assert!(prompts::MEMBERS_HINT_HEAD.starts_with("\n\n"));
         for sentence in [
             "Put new detail about a listed item in a separate plain claim about that item.",
+            "Use \"remove\" only when the note names exactly one listed item; if several \
+             could match, emit no remove for it.",
             "A list marked partial is incomplete: an item not shown may still be a member, \
              so add it in the note's own words; never treat an item as absent because it is \
              not listed.",
