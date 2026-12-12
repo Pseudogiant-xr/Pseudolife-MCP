@@ -4,7 +4,9 @@
 //! it instead (the maintainer's L2 ruling).
 
 use super::*;
-use crate::stores::sources::{Attribution, Source, attribution, is_reserved, names_any};
+use crate::stores::sources::{
+    Attribution, Source, attribution, is_reserved, names_any, sources_forgotten,
+};
 
 /// One live record as both halves hold it: value, status and what its
 /// source tokens say (read only through `stores::sources`).
@@ -192,7 +194,71 @@ async fn forget(svc: &Arc<Service>, ready: &Arc<Ready>, note: &str) -> Value {
     f.insert("text".into(), json!(note));
     let out = crate::forget_tools::delete(svc, ready, &f).await.unwrap();
     names_no_forgotten_entry(ready, &ids).await;
+    marks_agree(ready).await;
     out
+}
+
+/// Every record marked `sources_forgotten`, as `(entity_norm,
+/// attribute_norm, value, status)`, sorted.
+type Marked = Vec<(String, String, String, String)>;
+
+fn store_marked(s: &crate::stores::cortex::CortexStore) -> Marked {
+    let mut v: Marked = s
+        .records
+        .iter()
+        .filter(|r| sources_forgotten(&r.provenance))
+        .map(|r| {
+            (
+                r.key.0.clone(),
+                r.key.1.clone(),
+                r.value.clone(),
+                r.status.clone(),
+            )
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+async fn stored_marked(ready: &Ready) -> Marked {
+    let rows = crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query(
+            "SELECT entity_norm, attribute_norm, value, status, provenance FROM facts",
+            &[],
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let mut v: Marked = rows
+        .iter()
+        .filter(|r| {
+            let prov: Vec<String> = serde_json::from_value(r.get::<_, Value>(4)).unwrap();
+            sources_forgotten(&prov)
+        })
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Both halves, and a fresh hydration, mark the same records as left with
+/// no live source by a forget.
+async fn marks_agree(ready: &Ready) {
+    let resident = store_marked(&ready.cortex.snapshot());
+    assert_eq!(store_marked(&rehydrated(ready).await), resident, "hydrated");
+    assert_eq!(stored_marked(ready).await, resident, "PostgreSQL");
+}
+
+/// The `(value, status)` of each record of a `user` slot marked
+/// `sources_forgotten` (both halves agree, [`marks_agree`]).
+fn marked(ready: &Ready, attribute: &str) -> Vec<(String, String)> {
+    let key = crate::stores::cortex::slot_key("user", attribute);
+    store_marked(&ready.cortex.snapshot())
+        .into_iter()
+        .filter(|(e, a, _, _)| (e, a) == (&key.0, &key.1))
+        .map(|(_, _, v, s)| (v, s))
+        .collect()
 }
 
 /// The class the conductor's review named: after a forget, no record of
@@ -361,10 +427,17 @@ async fn a_member_two_notes_supplied_outlives_forgetting_one() {
     let both = [pair("Root", "current"), pair("Wingspan", "retired")];
     assert_eq!(resident_all, both);
     assert_eq!(stored_all, both);
+    // The record left with no live source says so; the one B still
+    // supplies does not.
+    assert_eq!(marked(&ready, "board games"), [pair("Wingspan", "retired")]);
 
     let out = forget(&svc, &ready, b_note).await;
     assert_eq!(resident(&ready, "user", "board games"), [], "{out}");
     assert_eq!(stored(&ready, "user", "board games").await, [], "{out}");
+    assert_eq!(
+        marked(&ready, "board games"),
+        [pair("Root", "retired"), pair("Wingspan", "retired")]
+    );
 }
 
 /// M3: the SQL half and the resident half retire the same records, kept
@@ -518,6 +591,9 @@ async fn a_record_written_before_the_fix_is_kept_and_named_whatever_its_tokens_s
     assert_eq!(out["facts_kept_unattributed_count"], 1, "{out}");
     let p = catan(&ready);
     assert!(!names_any(&p, &[b].into()), "{p:?}");
+    // Its sources were never known, so a forget never says it left the
+    // record with none.
+    assert!(!sources_forgotten(&p), "{p:?}");
 
     // A7: a later confirm changes nothing.
     dream(&svc, &ready, d_note, d, &[add("board games", "Catan")]).await;
@@ -961,6 +1037,12 @@ async fn a_rollback_after_a_forget_brings_back_a_replaced_value_naming_no_delete
 
     let out = forget(&svc, &ready, a_note).await;
     names_nothing_kept(&out);
+    // The history record A alone supplied says its every source was
+    // forgotten; the current one B supplies does not.
+    assert_eq!(
+        marked(&ready, "game of the month"),
+        [pair("Root", "superseded")]
+    );
     let rolled = roll_back(&svc, &ready).await;
     let want = [live("Root", "current", Attribution::Unknown)];
     assert_eq!(
@@ -968,6 +1050,14 @@ async fn a_rollback_after_a_forget_brings_back_a_replaced_value_naming_no_delete
         want,
         "{rolled}"
     );
+    // What the rollback restored carries the mark, in both halves: what a
+    // later change needs to decline it (#2387).
+    assert_eq!(
+        marked(&ready, "game of the month"),
+        [pair("Root", "current"), pair("Root", "superseded")],
+        "{rolled}"
+    );
+    marks_agree(&ready).await;
     assert_eq!(
         stored(&ready, "user", "game of the month").await,
         want,
@@ -1003,9 +1093,16 @@ async fn a_rollback_after_a_forget_brings_back_a_removed_member_naming_no_delete
     assert_eq!(resident(&ready, "user", "board games"), []);
 
     forget(&svc, &ready, a_note).await;
+    assert_eq!(marked(&ready, "board games"), [pair("Root", "removed")]);
     let rolled = roll_back(&svc, &ready).await;
     let want = [live("Root", "current", Attribution::Unknown)];
     assert_eq!(resident(&ready, "user", "board games"), want, "{rolled}");
+    assert_eq!(
+        marked(&ready, "board games"),
+        [pair("Root", "current"), pair("Root", "removed")],
+        "{rolled}"
+    );
+    marks_agree(&ready).await;
     assert_eq!(
         stored(&ready, "user", "board games").await,
         want,
@@ -1047,12 +1144,20 @@ async fn a_rollback_after_a_forget_re_parks_a_settled_contender_naming_no_delete
     );
 
     forget(&svc, &ready, a_note).await;
+    let before = marked(&ready, "favourite game");
     let rolled = roll_back(&svc, &ready).await;
     let want = [
         live("Azul", "current", hand()),
         live("Catan", "contested", Attribution::Unknown),
     ];
     assert_eq!(resident(&ready, "user", "favourite game"), want, "{rolled}");
+    // The re-parked contender, which only A supplied, says so.
+    assert!(
+        marked(&ready, "favourite game").contains(&pair("Catan", "contested")),
+        "before the rollback {before:?}, after {:?}: {rolled}",
+        marked(&ready, "favourite game")
+    );
+    marks_agree(&ready).await;
     assert_eq!(
         stored(&ready, "user", "favourite game").await,
         want,

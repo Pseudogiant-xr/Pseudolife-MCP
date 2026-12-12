@@ -1300,7 +1300,7 @@ impl Service {
     /// lock. Entries write through at each call, and so do the canonical
     /// stores, except a change whose own save failed (the call answered the
     /// error and kept the value) and the forget cascade's retirements
-    /// (`retire_unsupported`), which only this save persists. An idle or
+    /// (`retire_records`), which only this save persists. An idle or
     /// read-only run writes nothing.
     async fn autosave_if_changed(&self) -> Result<(), String> {
         if self.config.read_only {

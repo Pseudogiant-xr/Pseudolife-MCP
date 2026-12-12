@@ -9,6 +9,12 @@
 //! - `unattributed`: the record's source set is not known to be complete,
 //!   because it was written before these tokens existed (it then carries no
 //!   marker at all) or something of unknown source was merged into it.
+//! - `sources_forgotten`: a forget removed the last source this record
+//!   had: every entry it named was forgotten or no longer live, and no hand
+//!   write backs it. It is not a marker, so the record's source set reads
+//!   as unknown, exactly as without it; it records why, so a record whose
+//!   every note was forgotten can be told from one written before the
+//!   tokens existed. Nothing removes it, and a rollback carries it.
 //!
 //! A record's source set is **known** when it carries at least one marker
 //! (`entry:<id>` or `hand`) and no `unattributed`; otherwise it is
@@ -26,6 +32,7 @@ use super::cortex_write::add_unique;
 pub const HAND: &str = "hand";
 pub const UNATTRIBUTED: &str = "unattributed";
 pub const ENTRY_PREFIX: &str = "entry:";
+pub const SOURCES_FORGOTTEN: &str = "sources_forgotten";
 
 /// Who a write speaks for, as its writer passes it (never from caller
 /// text).
@@ -68,7 +75,10 @@ pub fn entry_id(token: &str) -> Option<i64> {
 /// The whole `entry:` prefix is reserved, not only well-formed ids, so a
 /// caller cannot plant a near-form a later reader might accept.
 pub fn is_reserved(token: &str) -> bool {
-    token == HAND || token == UNATTRIBUTED || token.starts_with(ENTRY_PREFIX)
+    token == HAND
+        || token == UNATTRIBUTED
+        || token == SOURCES_FORGOTTEN
+        || token.starts_with(ENTRY_PREFIX)
 }
 
 fn is_marker(token: &str) -> bool {
@@ -224,6 +234,34 @@ pub fn verdict(
             }
         }
     }
+}
+
+/// Whether forgetting `forgotten` leaves the record with no live source at
+/// all: the token rule would retire it if it were current
+/// ([`Verdict::Retire`]). A forget marks every such record it keeps or
+/// retires, history included ([`mark_sources_forgotten`]).
+pub fn left_unsourced(
+    provenance: &[String],
+    forgotten: &BTreeSet<i64>,
+    live: impl Fn(i64) -> bool,
+) -> bool {
+    matches!(verdict(provenance, forgotten, live), Verdict::Retire(_))
+}
+
+/// Stamps `sources_forgotten` on a record [`left_unsourced`] by a forget,
+/// after its forgotten tokens are removed. Returns whether it was added.
+pub fn mark_sources_forgotten(provenance: &mut Vec<String>) -> bool {
+    if sources_forgotten(provenance) {
+        return false;
+    }
+    provenance.push(SOURCES_FORGOTTEN.to_string());
+    true
+}
+
+/// Whether a forget left the record with no live source
+/// ([`mark_sources_forgotten`]).
+pub fn sources_forgotten(provenance: &[String]) -> bool {
+    provenance.iter().any(|t| t == SOURCES_FORGOTTEN)
 }
 
 #[cfg(test)]

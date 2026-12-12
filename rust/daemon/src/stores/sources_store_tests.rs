@@ -111,6 +111,7 @@ fn caller_provenance_never_carries_a_reserved_token() {
         "hand",
         "entry:5",
         "unattributed",
+        "sources_forgotten",
         "entry:x",
         "handbook",
         "entryway",

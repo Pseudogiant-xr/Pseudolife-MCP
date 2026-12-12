@@ -978,41 +978,6 @@ impl CortexStore {
         removed
     }
 
-    /// `retire_unsupported` (`cortex.py:1162-1181`): every current value at
-    /// a slot whose last source was forgotten becomes `retired` at `now`
-    /// (`superseded_by_value` names the source), each with an audit row;
-    /// the slot leaves both indexes and is marked dirty.
-    pub fn retire_unsupported(
-        &mut self,
-        entity: &str,
-        attribute: &str,
-        source_entry_id: i64,
-        now: f64,
-    ) -> usize {
-        let key = (norm_key(entity), norm_key(attribute));
-        let reason = format!("forgotten source entry {source_entry_id}");
-        let mut count = 0;
-        for i in 0..self.records.len() {
-            if self.records[i].key != key || self.records[i].status != "current" {
-                continue;
-            }
-            let r = &mut self.records[i];
-            r.status = "retired".into();
-            r.superseded_at = Some(now);
-            r.superseded_by_value = Some(reason.clone());
-            r.raw.remove("superseded_by_value");
-            let anchor = LogAnchor::of(&self.records[i]);
-            self.log_retired(&anchor, now, &reason);
-            count += 1;
-        }
-        if count > 0 {
-            self.current.remove(&key);
-            self.members.remove(&key);
-            self.dirty_slots.insert(key);
-        }
-        count
-    }
-
     /// The forget cascade's retirement by record (#2377): each record at
     /// `retire` (an index, with the forgotten entry its reason names)
     /// becomes `retired` at `now` with an audit row, and leaves whichever
@@ -1055,6 +1020,18 @@ impl CortexStore {
             let before = r.provenance.len();
             r.provenance.retain(|p| !tokens.contains(p.as_str()));
             if r.provenance.len() != before {
+                let key = r.key.clone();
+                self.dirty_slots.insert(key);
+            }
+        }
+    }
+
+    /// Marks each of `records` as left with no live source by a forget
+    /// (`sources::mark_sources_forgotten`), after its tokens are stripped.
+    pub fn mark_sources_forgotten(&mut self, records: &[usize]) {
+        for &i in records {
+            let r = &mut self.records[i];
+            if super::sources::mark_sources_forgotten(&mut r.provenance) {
                 let key = r.key.clone();
                 self.dirty_slots.insert(key);
             }

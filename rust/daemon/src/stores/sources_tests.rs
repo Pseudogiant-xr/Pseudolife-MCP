@@ -43,6 +43,7 @@ fn the_reserved_namespace_and_its_near_misses() {
     for t in [
         "hand",
         "unattributed",
+        "sources_forgotten",
         "entry:7",
         "entry:",
         "entry:x",
@@ -60,6 +61,12 @@ fn the_reserved_namespace_and_its_near_misses() {
         "secondhand",
         "unattributed-ish",
         "Unattributed",
+        "sources",
+        "forgotten",
+        "sources_forgotten ",
+        "Sources_forgotten",
+        "sources-forgotten",
+        "sources_forgotten_x",
         "entryway",
         "entry",
         "Entry:7",
@@ -293,4 +300,53 @@ fn the_verdict_retires_only_what_the_forgotten_entries_alone_supplied() {
         verdict(&prov(&["entry:01", "entry:2"]), &set(&[1]), live_all),
         Verdict::Keep
     );
+}
+
+#[test]
+fn a_record_left_with_no_live_source_is_marked_and_stays_unknown() {
+    let p = |t: &[&str]| t.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+    let forgotten: BTreeSet<i64> = [1].into();
+    // Every entry forgotten or no longer live, no hand mark: left unsourced.
+    assert!(left_unsourced(&p(&["entry:1"]), &forgotten, |_| true));
+    assert!(left_unsourced(
+        &p(&["entry:1", "entry:2"]),
+        &forgotten,
+        |_| false
+    ));
+    // Near misses: another live entry, a hand mark, an unknown set, a record
+    // naming no forgotten entry.
+    assert!(!left_unsourced(
+        &p(&["entry:1", "entry:2"]),
+        &forgotten,
+        |_| true
+    ));
+    assert!(!left_unsourced(
+        &p(&["entry:1", "hand"]),
+        &forgotten,
+        |_| false
+    ));
+    assert!(!left_unsourced(
+        &p(&["entry:1", "unattributed"]),
+        &forgotten,
+        |_| false
+    ));
+    assert!(!left_unsourced(&p(&[]), &forgotten, |_| false));
+    assert!(!left_unsourced(&p(&["entry:2"]), &forgotten, |_| false));
+
+    // The mark is added once, is not a marker, and a rollback carries it.
+    let mut m = p(&["user"]);
+    assert!(mark_sources_forgotten(&mut m));
+    assert!(!mark_sources_forgotten(&mut m));
+    assert_eq!(m, ["user", "sources_forgotten"]);
+    assert!(sources_forgotten(&m));
+    assert_eq!(attribution(&m), Attribution::Unknown);
+    assert_eq!(source_tokens(&m), ["sources_forgotten"]);
+    let mut restored = Vec::new();
+    stamp_new(&mut restored, &Source::Carry(m.clone()));
+    assert!(sources_forgotten(&restored));
+    assert_eq!(attribution(&restored), Attribution::Unknown);
+    // A source joining later stamps it unattributed, and the mark stays.
+    merge(&mut m, &Source::Entry(5));
+    assert!(sources_forgotten(&m) && m.contains(&"unattributed".to_string()));
+    assert_eq!(attribution(&m), Attribution::Unknown);
 }

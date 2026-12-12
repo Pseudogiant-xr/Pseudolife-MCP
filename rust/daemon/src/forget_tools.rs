@@ -395,8 +395,16 @@ pub(crate) struct Plan {
     /// retiring, or history a rollback could restore): the token is
     /// removed, so no record names an entry that no longer exists.
     pub strip: Vec<usize>,
+    /// The records of `strip` the forget leaves with no live source at all
+    /// (`stores::sources::left_unsourced`), retiring or not: each gains
+    /// `sources_forgotten` once its tokens are removed.
+    pub mark: Vec<usize>,
     /// The forgotten entries' `entry:<id>` tokens.
     pub tokens: Vec<String>,
+    /// `entry:<id>` of each entry a record in `strip` names outside the
+    /// forgotten ones that is still live: what PostgreSQL's half of `mark`
+    /// counts as a remaining source, so both halves mark the same records.
+    pub live_tokens: Vec<String>,
     /// `{entity, attribute, value}` of each retiring record, for the answer.
     pub named: Vec<Value>,
     /// The same for each current record of unknown source the forget
@@ -435,22 +443,34 @@ fn record_id(s: &crate::stores::cortex::CortexStore, i: usize) -> RecordId {
 /// each of unknown source is kept, and named when the forget touched it.
 /// Every record naming a forgotten entry loses that token, history
 /// included, since a rollback or a contender's re-park can make a
-/// superseded or removed record current again. `live(id)` answers whether
-/// an entry outside `forgotten` still exists unsuperseded.
+/// superseded or removed record current again; a record left with no live
+/// source is marked so. `live(id)` answers whether an entry outside
+/// `forgotten` still exists unsuperseded.
 pub(crate) fn plan_retirement(
     s: &crate::stores::cortex::CortexStore,
     forgotten: &BTreeSet<i64>,
     live: impl Fn(i64) -> bool,
     ctx: &OldContext,
 ) -> Plan {
-    use crate::stores::sources::{Verdict, forgotten_tokens, names_any, verdict};
+    use crate::stores::sources::{
+        Verdict, entry_token, forgotten_tokens, left_unsourced, named_entries, names_any, verdict,
+    };
     let mut plan = Plan {
         tokens: forgotten_tokens(forgotten),
         ..Plan::default()
     };
+    let mut live_named = BTreeSet::new();
     for (i, r) in s.records.iter().enumerate() {
         if names_any(&r.provenance, forgotten) {
             plan.strip.push(i);
+            if left_unsourced(&r.provenance, forgotten, &live) {
+                plan.mark.push(i);
+            }
+            live_named.extend(
+                named_entries(&r.provenance)
+                    .into_iter()
+                    .filter(|e| !forgotten.contains(e) && live(*e)),
+            );
         }
         if !matches!(r.status.as_str(), "current" | "contested") {
             continue;
@@ -473,6 +493,7 @@ pub(crate) fn plan_retirement(
             plan.named.push(name());
         }
     }
+    plan.live_tokens = live_named.into_iter().map(entry_token).collect();
     plan
 }
 
@@ -699,13 +720,13 @@ async fn forget_entries(
         )));
     }
     // Liveness from PostgreSQL, as the slot cascade read it: every other
-    // entry a record naming a forgotten one names, still there and not
+    // entry a record naming a forgotten one names, of any status (history
+    // too is marked when left with no source), still there and not
     // superseded.
     let snap = ready.cortex.snapshot();
     let named: Vec<i64> = snap
         .records
         .iter()
-        .filter(|r| matches!(r.status.as_str(), "current" | "contested"))
         .filter(|r| crate::stores::sources::names_any(&r.provenance, &forgotten))
         .flat_map(|r| crate::stores::sources::named_entries(&r.provenance))
         .filter(|e| !forgotten.contains(e))
@@ -732,6 +753,7 @@ async fn forget_entries(
                 plan.retire.iter().map(|(r, s)| (r.index, *s)).collect();
             c.retire_records(&retire, now);
             c.strip_tokens(&plan.strip, &plan.tokens);
+            c.mark_sources_forgotten(&plan.mark);
         });
     }
     {
@@ -857,13 +879,29 @@ async fn forget_entry_ids(
             }
             // Every row naming a forgotten entry loses its token, whatever
             // its status, rows the resident cortex no longer holds included:
-            // the PostgreSQL half of `Plan::strip`. `facts.provenance` has
-            // no index, so this reads the whole table once per forget.
+            // the PostgreSQL half of `Plan::strip`. A row left with no live
+            // source (no hand mark, no `unattributed`, no other entry among
+            // the plan's live ones) gains `sources_forgotten`: the half of
+            // `Plan::mark`, by the same rule (`sources::left_unsourced`).
+            // `facts.provenance` has no index, so this reads the whole table
+            // once per forget.
             if !plan.tokens.is_empty() {
+                use crate::stores::sources::{HAND, SOURCES_FORGOTTEN, UNATTRIBUTED};
                 c.execute(
-                    "UPDATE facts SET provenance = provenance - $1::text[] \
+                    "UPDATE facts SET provenance = (provenance - $1::text[]) || \
+                     CASE WHEN NOT provenance ? $3 AND NOT provenance ? $4 \
+                     AND NOT provenance ? $5 AND NOT EXISTS ( \
+                      SELECT 1 FROM jsonb_array_elements_text(provenance) AS t(token) \
+                      WHERE t.token = ANY($2::text[])) \
+                     THEN jsonb_build_array($5::text) ELSE '[]'::jsonb END \
                      WHERE provenance ?| $1::text[]",
-                    &[&plan.tokens],
+                    &[
+                        &plan.tokens,
+                        &plan.live_tokens,
+                        &HAND,
+                        &UNATTRIBUTED,
+                        &SOURCES_FORGOTTEN,
+                    ],
                 )
                 .await?;
             }
@@ -1344,6 +1382,9 @@ mod tests {
             // token, the retiring one included.
             assert_eq!(stripped(&plan), [0, 3, 4]);
             assert_eq!(plan.tokens, ["entry:1"]);
+            // Only the retiring record is left with no live source.
+            assert_eq!(plan.mark, [0]);
+            assert_eq!(plan.live_tokens, ["entry:2"]);
             assert_eq!(plan.named.len(), 1);
             assert_eq!(plan.named[0]["value"], "Wingspan");
             assert!(plan.kept_unattributed.is_empty());
@@ -1366,6 +1407,42 @@ mod tests {
         let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
         assert_eq!(stripped(&plan), [0, 1, 2]);
         assert!(retired(&plan).is_empty() && plan.kept_unattributed.is_empty());
+        // History left with no live source is marked; Azul still names a
+        // live entry.
+        assert_eq!(plan.mark, [0, 2]);
+        assert_eq!(plan.live_tokens, ["entry:2"]);
+        let plan = plan_retirement(&s, &ids(&[1]), |_| false, &Default::default());
+        assert_eq!(plan.mark, [0, 1, 2]);
+        assert!(plan.live_tokens.is_empty());
+    }
+
+    #[test]
+    fn a_record_of_unknown_source_or_backed_by_hand_is_never_marked() {
+        let s = store(&[
+            ("scalar", "superseded", "Root", &["entry:1", "unattributed"]),
+            ("member", "current", "Azul", &["entry:1", "hand"]),
+            ("member", "removed", "Catan", &["entry:1", "hand"]),
+        ]);
+        let plan = plan_retirement(&s, &ids(&[1]), |_| false, &Default::default());
+        assert_eq!(stripped(&plan), [0, 1, 2]);
+        assert!(plan.mark.is_empty());
+    }
+
+    #[test]
+    fn the_resident_write_strips_then_marks_and_dirties_the_slot() {
+        let mut s = store(&[
+            ("scalar", "superseded", "Root", &["user", "entry:1"]),
+            ("scalar", "current", "Azul", &["entry:1", "entry:2"]),
+        ]);
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
+        s.strip_tokens(&plan.strip, &plan.tokens);
+        s.mark_sources_forgotten(&plan.mark);
+        assert_eq!(s.records[0].provenance, ["user", "sources_forgotten"]);
+        assert_eq!(s.records[1].provenance, ["entry:2"]);
+        assert!(!s.dirty_slots.is_empty());
+        // Marking again adds nothing.
+        s.mark_sources_forgotten(&plan.mark);
+        assert_eq!(s.records[0].provenance, ["user", "sources_forgotten"]);
     }
 
     #[test]
