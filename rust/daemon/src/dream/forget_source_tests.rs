@@ -1291,6 +1291,82 @@ async fn a_rollback_after_a_forget_does_not_bring_back_a_removed_member_only_tha
     names_no_forgotten_entry(&ready, &[a].into()).await;
 }
 
+/// The sweep's compaction long after everything here was written (keep
+/// none, 30 days old, run 31 days on), as `compact_superseded` runs it:
+/// under the write lock, sparing what a replayable run displaced, then
+/// saved. Returns the purge count.
+async fn compact_long_after(svc: &Arc<Service>, ready: &Arc<Ready>) -> usize {
+    let _ws = ready.write.lock().await;
+    let replayable = crate::dream::rollback::replayable_windows(ready)
+        .await
+        .unwrap();
+    let later = crate::episodes::now() + 31.0 * 86400.0;
+    let purged = ready
+        .cortex
+        .write(|s| s.compact(0, 30.0, later, &replayable));
+    crate::fact_set::save_cortex(svc, ready).await.unwrap();
+    purged
+}
+
+/// The removed-member route over compacted history: compaction keeps the
+/// record a replayable run displaced, so after a forget the rollback still
+/// sees that note A alone supplied the member and does not bring it back,
+/// whichever of the compaction and the forget ran first. History no run
+/// displaced (a member removed by hand between the runs) still goes.
+async fn compaction_keeps_what_a_rollback_restores_from(forget_first: bool) {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Bought Root at the weekend.";
+    let b_note = "Sold Root on Sunday.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    set_add(&svc, &ready, "board games", "Catan", Source::Hand).await;
+    dream(&svc, &ready, a_note, a, &[add("board games", "Root")]).await;
+    let removed = crate::set_members::set_remove(
+        &svc,
+        &ready,
+        crate::set_members::SetRemoveArgs::new("user", "board games", "Catan"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(removed["action"], json!("member_removed"), "{removed}");
+    dream(
+        &svc,
+        &ready,
+        b_note,
+        b,
+        &[(claim("user", "board games", "Root", Some("remove")), 0.9)],
+    )
+    .await;
+    if forget_first {
+        forget(&svc, &ready, a_note).await;
+    }
+    let purged = compact_long_after(&svc, &ready).await;
+    if !forget_first {
+        forget(&svc, &ready, a_note).await;
+    }
+    let rolled = roll_back(&svc, &ready).await;
+    assert_eq!(outcomes(&rolled), ["partial:source_forgotten"], "{rolled}");
+    assert_eq!(purged, 1, "Catan's removal, outside every run");
+    assert_eq!(resident(&ready, "user", "board games"), [], "{rolled}");
+    assert_eq!(stored(&ready, "user", "board games").await, [], "{rolled}");
+    assert_eq!(marked(&ready, "board games"), [pair("Root", "removed")]);
+    marks_agree(&ready).await;
+    names_no_forgotten_entry(&ready, &[a].into()).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_compaction_before_a_forget_keeps_what_a_rollback_restores_from() {
+    compaction_keeps_what_a_rollback_restores_from(false).await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_compaction_after_a_forget_keeps_what_a_rollback_restores_from() {
+    compaction_keeps_what_a_rollback_restores_from(true).await;
+}
+
 /// The same through a settled contender's re-park: a contender note A
 /// alone supplied, settled when a run from note B made its value current,
 /// is not parked again by the rollback, and the answer names it.
@@ -1664,12 +1740,13 @@ async fn a_hand_confirm_of_a_contender_keeps_it_through_a_forget() {
     );
 }
 
-/// Item 2, store-time promotion: a stored note whose derived slot repeats
-/// a value only another note supplied confirms it as a deliberate write,
-/// so forgetting that other note keeps it.
+/// Store-time promotion: a stored note whose derived slot repeats a value
+/// only another note supplied confirms it from that stored note, so
+/// forgetting the other note keeps it, and forgetting the stored note too
+/// retires it: a promoted value names the note it came from.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_promoted_confirm_keeps_a_dreamed_value_through_a_forget() {
+async fn a_promoted_value_lasts_as_long_as_a_note_it_came_from() {
     let (svc, ready) = super::fixture_service_with(|c| c.memory.cortex_auto_promote = true).await;
     let promoted = "I have a cat named Jacque";
     let slot = crate::slots::extract_slots(promoted, None)
@@ -1691,7 +1768,7 @@ async fn a_promoted_confirm_keeps_a_dreamed_value_through_a_forget() {
         &[(claim(&slot.entity, &slot.attribute, &value, None), 0.9)],
     )
     .await;
-    store_note(&svc, &ready, &caller(), promoted).await;
+    let p = store_note(&svc, &ready, &caller(), promoted).await;
     let sources = |ready: &Ready| {
         let key = crate::stores::cortex::slot_key(&slot.entity, &slot.attribute);
         ready
@@ -1703,10 +1780,13 @@ async fn a_promoted_confirm_keeps_a_dreamed_value_through_a_forget() {
             .map(|r| attribution(&r.provenance))
             .collect::<Vec<_>>()
     };
-    assert_eq!(sources(&ready), [known(&[a], true)]);
+    assert_eq!(sources(&ready), [known(&[a, p], false)]);
 
     let out = forget(&svc, &ready, note).await;
-    assert_eq!(sources(&ready), [hand()], "{out}");
+    assert_eq!(sources(&ready), [known(&[p], false)], "{out}");
+    let out = forget(&svc, &ready, promoted).await;
+    assert_eq!(sources(&ready), [], "{out}");
+    marks_agree(&ready).await;
 }
 
 /// The conductor's question: a fact whose only note was later compacted
@@ -1895,6 +1975,99 @@ async fn a_claim_whose_note_was_forgotten_mid_pass_writes_nothing_and_is_counted
     assert_eq!(pass.c.traces, 1, "only B's claim traced");
     let journal = journal_rows(&ready, run_id).await;
     assert_eq!(journal.len(), 1, "only B's claim journaled: {journal:?}");
+}
+
+/// The same with traces off, where a claim is written as of unknown
+/// source: one whose note was forgotten mid-pass still writes nothing, and
+/// one from a note still there is written.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn with_traces_off_a_claim_whose_note_was_forgotten_mid_pass_writes_nothing() {
+    let (svc, ready) = super::fixture_service_with(|c| c.memory.traces_enabled = false).await;
+    let caller = caller();
+    let a_note = "Bought Wingspan at the weekend.";
+    let b_note = "Bought Azul at the weekend.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.batch_text = a_note.into();
+    forget(&svc, &ready, a_note).await;
+    let seen = HashSet::new();
+    let mut new_entities = Vec::new();
+    for (c, src) in [
+        (claim("user", "board games", "Wingspan", Some("add")), a),
+        (claim("user", "board games", "Azul", Some("add")), b),
+    ] {
+        pass.claim(&c, Some(src), None, &seen, &mut new_entities)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        pass.c.tally.get("source_forgotten"),
+        Some(&json!(1)),
+        "{:?}",
+        pass.c.tally
+    );
+    let want = [live("Azul", "current", Attribution::Unknown)];
+    assert_eq!(resident(&ready, "user", "board games"), want);
+    assert_eq!(stored(&ready, "user", "board games").await, want);
+    assert_eq!(pass.c.traces, 0);
+}
+
+/// The dream's quarantine promotion settles its claim's note: a claim
+/// from a note forgotten mid-pass that would promote a quarantined
+/// contender promotes nothing, and parks nothing either.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_quarantine_promotion_from_a_note_forgotten_mid_pass_promotes_nothing() {
+    let (svc, ready) = super::fixture_service_with(|c| c.dream.quarantine_low_trust = true).await;
+    let caller = caller();
+    let a_note = "Catan is my favourite game.";
+    let c_note = "Catan could be my favourite game.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let c = store_note(&svc, &ready, &caller, c_note).await;
+    fact_set(&svc, &ready, "favourite game", "Azul", "agent", 0.9).await;
+    // A contender an earlier low-trust claim parked, from another witness.
+    let mut parked = CortexWriteArgs::new("user", "favourite game", "Catan");
+    parked.support = Some("agent".into());
+    parked.provenance = vec!["quarantine:low_trust".into(), "ep:elsewhere".into()];
+    parked.force_contend = true;
+    parked.source = Source::Entry(c);
+    let out = crate::fact_set::cortex_write(&svc, &ready, &caller, "fixture".into(), parked)
+        .await
+        .unwrap();
+    assert_eq!(out["action"], json!("contested"), "{out}");
+    let want = [
+        live("Azul", "current", hand()),
+        live("Catan", "contested", known(&[c], false)),
+    ];
+    assert_eq!(resident(&ready, "user", "favourite game"), want);
+
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.batch_text = a_note.into();
+    forget(&svc, &ready, a_note).await;
+    let seen = HashSet::new();
+    let mut new_entities = Vec::new();
+    pass.claim(
+        &claim("user", "favourite game", "Catan", None),
+        Some(a),
+        None,
+        &seen,
+        &mut new_entities,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pass.c.qt_promoted, 0, "{:?}", pass.c.tally);
+    assert_eq!(
+        pass.c.tally.get("source_forgotten"),
+        Some(&json!(1)),
+        "{:?}",
+        pass.c.tally
+    );
+    assert_eq!(resident(&ready, "user", "favourite game"), want);
+    assert_eq!(stored(&ready, "user", "favourite game").await, want);
 }
 
 /// #2378: a forget that lands after a claim's write and before its trace

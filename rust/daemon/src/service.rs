@@ -1224,7 +1224,17 @@ impl Service {
         if barrier() {
             return;
         }
-        let facts = ready.cortex.write(|s| s.compact(keep, min_age, now));
+        // The history a dream rollback can still restore from is kept;
+        // unread, the cortex is left alone this tick rather than purge it.
+        let facts = match crate::dream::rollback::replayable_windows(ready).await {
+            Ok(replayable) => ready
+                .cortex
+                .write(|s| s.compact(keep, min_age, now, &replayable)),
+            Err(e) => {
+                eprintln!("compaction: cortex skipped, dream runs unread: {e}");
+                0
+            }
+        };
         if (facts > 0 || !ready.cortex.snapshot().dirty_slots.is_empty())
             && let Err(e) = crate::fact_set::save_cortex(self, ready).await
         {

@@ -104,6 +104,32 @@ fn run_of(r: &tokio_postgres::Row) -> Run {
     }
 }
 
+/// The windows (start, finish; a run still going has no finish) of every
+/// dream run a rollback can still replay: committed ones, and any still
+/// running. A record one of them displaced is what its rollback restores
+/// from, so compaction keeps it (`CortexStore::compact`): without it the
+/// restored value's sources, and whether a forget left it with none, would
+/// be lost (#2377).
+pub(crate) async fn replayable_windows(ready: &Ready) -> Result<Vec<(f64, f64)>, String> {
+    let rows = crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query(
+            "SELECT started_at, finished_at FROM dream_runs \
+             WHERE status IN ('committed', 'running')",
+            &[],
+        )
+        .await
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let finished: Option<f64> = r.get(1);
+            (r.get(0), finished.unwrap_or(f64::INFINITY))
+        })
+        .collect())
+}
+
 async fn latest_committed(c: &Client) -> Result<Option<Run>, ToolError> {
     Ok(c.query_opt(
         &format!("{RUN_SQL} WHERE status = 'committed' ORDER BY id DESC LIMIT 1"),

@@ -416,6 +416,21 @@ fn a_write_settles_its_source_against_the_entries_still_there() {
             Settled::Write(Source::Entry(id))
         );
     }
+    // A claim while traces are off is checked against its note the same
+    // way, and written as of unknown source.
+    for id in [1, 3] {
+        assert_eq!(
+            settle(Source::Untraced(id), state),
+            Settled::Forgotten(Some(id))
+        );
+    }
+    for id in [2, 5] {
+        assert_eq!(entries_named(&Source::Untraced(id)), [id]);
+        assert_eq!(
+            settle(Source::Untraced(id), state),
+            Settled::Write(Source::Unknown)
+        );
+    }
     // Sources naming no entry are never looked up or changed.
     for s in [Source::None, Source::Hand, Source::Unknown] {
         assert!(entries_named(&s).is_empty());

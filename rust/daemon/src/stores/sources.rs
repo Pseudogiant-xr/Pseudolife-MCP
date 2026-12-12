@@ -4,8 +4,9 @@
 //!
 //! - `entry:<id>`: the dream wrote or confirmed the record from entry `id`.
 //! - `hand`: a deliberate write (`memory_fact_set`, `memory_set_add`,
-//!   `memory_fact_resolve`, their REST and Console routes, store-time
-//!   promotion) created or confirmed it.
+//!   `memory_fact_resolve`, their REST and Console routes, or store-time
+//!   promotion from text whose note was not kept) created or confirmed it.
+//!   Store-time promotion from a note that was kept names that note.
 //! - `unattributed`: the record's source set is not known to be complete,
 //!   because it was written before these tokens existed (it then carries no
 //!   marker at all) or something of unknown source was merged into it.
@@ -22,11 +23,14 @@
 //!   an existing record.
 //!
 //! A writer settles its source under the write lock ([`settle`]), the lock
-//! every forget holds throughout: a token naming an entry no longer in the
-//! bank (forgotten, or dropped at the capacity limit) is never stamped,
-//! whatever was read before the lock, and neither a dream claim from such an
-//! entry nor a rollback of a record whose sources were all forgotten writes
-//! anything.
+//! every forget holds throughout: a token naming a forgotten entry is never
+//! stamped, whatever was read before the lock (a forget strips it from
+//! every record first, and a settled carry drops it), and neither a dream
+//! claim from an entry no longer in the bank nor a rollback of a record
+//! whose sources were all forgotten writes anything. A token naming an
+//! entry the capacity limit dropped can still travel with a record an
+//! internal carry copies (a contender settled into the current value, a
+//! scalar converted to a set); it names no live entry, so it backs nothing.
 //!
 //! A record's source set is **known** when it carries at least one marker
 //! (`entry:<id>` or `hand`) and no `unattributed`; otherwise it is
@@ -60,10 +64,15 @@ pub enum Source {
     /// A deliberate write by a user or agent.
     Hand,
     /// A write whose source is not known: a dream claim the extractor
-    /// tied to no entry, or any claim while traces are off. A record it
-    /// creates carries no marker; on a known record it stamps
-    /// `unattributed`, since something of unknown source now backs it.
+    /// tied to no entry. A record it creates carries no marker; on a known
+    /// record it stamps `unattributed`, since something of unknown source
+    /// now backs it.
     Unknown,
+    /// A dream claim from this entry while traces are off: written as
+    /// [`Source::Unknown`], but only while the entry is still in the bank
+    /// ([`settle`]), so a claim from a note forgotten mid-pass writes
+    /// nothing whatever the traces setting.
+    Untraced(i64),
     /// A rollback restoring a record it displaced: these are that record's
     /// tokens, carried as they were (none at all for a record written
     /// before the tokens existed, whose source set stays unknown).
@@ -133,7 +142,7 @@ impl Source {
     /// reserved tokens and nothing else.
     fn tokens(&self) -> Vec<String> {
         match self {
-            Source::None | Source::Unknown => Vec::new(),
+            Source::None | Source::Unknown | Source::Untraced(_) => Vec::new(),
             Source::Entry(id) => vec![entry_token(*id)],
             Source::Hand => vec![HAND.to_string()],
             // The mark is the carried record's own history, not a source:
@@ -150,7 +159,7 @@ impl Source {
     /// unknown.
     fn unknown(&self) -> bool {
         match self {
-            Source::Unknown => true,
+            Source::Unknown | Source::Untraced(_) => true,
             Source::Carry(t) => attribution(t) == Attribution::Unknown,
             _ => false,
         }
@@ -290,7 +299,7 @@ pub enum Settled {
 /// The entries `source` names: those a writer checks before stamping.
 pub fn entries_named(source: &Source) -> Vec<i64> {
     match source {
-        Source::Entry(id) => vec![*id],
+        Source::Entry(id) | Source::Untraced(id) => vec![*id],
         Source::Carry(tokens) => named_entries(tokens).into_iter().collect(),
         _ => Vec::new(),
     }
@@ -298,7 +307,8 @@ pub fn entries_named(source: &Source) -> Vec<i64> {
 
 /// Settles a write's source against what the bank holds now, under the
 /// write lock (`state` answers for each of [`entries_named`]): a claim from
-/// an entry that is gone writes nothing. A carried record loses the tokens
+/// an entry that is gone writes nothing, and an untraced claim from a live
+/// one is written as of unknown source. A carried record loses the tokens
 /// of gone entries and, when that leaves it with no live source by the
 /// forget's own rule ([`left_unsourced`]), gains `sources_forgotten`, as
 /// the forget would have left it; a carried record whose sources were then
@@ -307,7 +317,8 @@ pub fn entries_named(source: &Source) -> Vec<i64> {
 pub fn settle(source: Source, state: impl Fn(i64) -> EntryState) -> Settled {
     let absent = |e: i64| matches!(state(e), EntryState::Forgotten | EntryState::Gone);
     match source {
-        Source::Entry(id) if absent(id) => Settled::Forgotten(Some(id)),
+        Source::Entry(id) | Source::Untraced(id) if absent(id) => Settled::Forgotten(Some(id)),
+        Source::Untraced(_) => Settled::Write(Source::Unknown),
         Source::Carry(tokens) => {
             let forgotten: BTreeSet<i64> = named_entries(&tokens)
                 .into_iter()

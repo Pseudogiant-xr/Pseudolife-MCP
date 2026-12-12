@@ -13,6 +13,9 @@ use crate::service::{Ready, Service};
 use crate::stores::cortex_write::{FactWrite, norm_support};
 
 pub(super) struct Input<'a> {
+    /// The stored note the slots were derived from; None when the store
+    /// kept no note (below the surprise gate).
+    pub entry: Option<i64>,
     pub source: &'a str,
     pub origin: Option<&'a str>,
     pub writer: &'a str,
@@ -112,10 +115,18 @@ pub(super) async fn promote(
                 .clone()
                 .map_or(Resolved::Inherit, |s| Resolved::Set(Some(s))),
             // The caller's `source` string passes `clean_prov`, which drops
-            // a reserved token; the record is a deliberate write, so forget
-            // never retires it, as before #2377.
+            // a reserved token. The record names the note it was derived
+            // from, so forgetting that note retires it unless something
+            // else backs it (#2377), as a dream claim from the note would;
+            // with traces off it is of unknown source, as a dream claim
+            // then is. Text the store kept no note of is the caller's own
+            // write, which no forget can concern.
             provenance: provenance.clone(),
-            source: crate::stores::sources::Source::Hand,
+            source: match a.entry {
+                Some(id) if cfg.traces_enabled => crate::stores::sources::Source::Entry(id),
+                Some(_) => crate::stores::sources::Source::Unknown,
+                None => crate::stores::sources::Source::Hand,
+            },
             stance: None,
             force_contend: false,
             dream: false,
