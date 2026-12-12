@@ -1877,6 +1877,9 @@ _LAUNCHER_CASES = [
     ({"CLAUDE_CODE_SESSION_ID": "claude"}, None),
     ({"CLAUDE_CODE_SESSION_ID": "claude", "_record": ("shim", "claude")}, None),
     ({"CLAUDE_CODE_SESSION_ID": "claude", "_record": ("claude", "before")}, None),
+    # A digest dir that cannot even be resolved proves nothing, and the run goes on.
+    ({"CLAUDE_CODE_SESSION_ID": "claude", "_record": ("claude", "claude"),
+      "PSEUDOLIFE_DIGEST_DIR": "nodrive:/digests"}, None),
     ({"CODEX_THREAD_ID": "codex"}, "codex"),
     ({"CLAUDE_CODE_SESSION_ID": "claude", "CODEX_THREAD_ID": "codex"}, None),
     ({"CLAUDE_CODE_SESSION_ID": "claude", "CODEX_SESSION_ID": "codex"}, None),
