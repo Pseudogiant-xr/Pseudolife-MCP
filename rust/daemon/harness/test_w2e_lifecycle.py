@@ -938,8 +938,7 @@ def test_set_scenarios_reach_every_declared_mutant(harness):
     names = [n for n in harness.SCENARIOS if n.startswith("set-")]
     assert set(names) == {"set-add-branches", "set-add-aggregate", "set-cap"}
     set_mutants = [m for m in harness.MUTANTS if m.startswith("mcp-set-")]
-    assert set_mutants == ["mcp-set-add-no-convert", "mcp-set-add-no-cosine-dedup",
-                           "mcp-set-remove-noop"]
+    assert set_mutants == ["mcp-set-add-no-convert", "mcp-set-remove-noop"]
     ops = [op for n in names for op in harness.SCENARIOS[n]["ops"]]
     assert {op["name"] for op in ops} == {"memory_set_add", "memory_set_remove"}
     assert all(set(op["args"]) == {"entity", "attribute", "member"} for op in ops)

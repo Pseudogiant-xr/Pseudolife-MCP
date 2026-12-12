@@ -345,9 +345,8 @@ pub(crate) fn correct_with(f: &Value) -> Option<String> {
 
 /// The resolve path at a contested set slot (`slot` as `entity=...,
 /// attribute=...`): the parked value joins as a member, which settles it,
-/// or `accept=False` discards it. An add that only confirms a
-/// near-identical member settles nothing, so the hint says the discard
-/// follows it.
+/// or `accept=False` discards it. An add that only confirms a member with
+/// the same text settles nothing, so the hint says the discard follows it.
 fn set_resolve_path(slot: &str, value: Option<&Value>) -> String {
     let member = value
         .and_then(Value::as_str)
@@ -356,7 +355,7 @@ fn set_resolve_path(slot: &str, value: Option<&Value>) -> String {
         "memory_fact_get({slot}) to read the contenders; the slot holds a set, so once the \
          human decides, memory_set_add({slot}, member={member}) adds the parked value, or \
          memory_fact_resolve({slot}, accept=False) (core tier) discards it, as after an add \
-         that answers member_confirmed (a near-identical member already holds the value)"
+         that answers member_confirmed (a member with the same text already holds the value)"
     )
 }
 
@@ -596,8 +595,8 @@ mod tests {
                 "memory_fact_get({slot}) to read the contenders; the slot holds a set, so once \
                  the human decides, memory_set_add({slot}, member='bob') adds the parked value, \
                  or memory_fact_resolve({slot}, accept=False) (core tier) discards it, as after \
-                 an add that answers member_confirmed (a near-identical member already holds the \
-                 value)"
+                 an add that answers member_confirmed (a member with the same text already holds \
+                 the value)"
             )
         );
         let unknown = json!({"kind": "set", "entity": "a", "attribute": "b", "contested": true});

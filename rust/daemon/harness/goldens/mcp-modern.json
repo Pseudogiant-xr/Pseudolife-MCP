@@ -1419,7 +1419,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
        },
-       "description": "Add/confirm a member of a set-valued slot (many concurrent values,\n    not one NOW value). A scalar there converts to a set on first call \u2014\n    one-way \u2014 except number-led scalars (\"32\", \"$1,500\"), which are\n    protected: the add parks as a contender (action=\"contested\", settle\n    via memory_fact_resolve (core)). Read with memory_fact_get.\n\n    Returns: {action, entity, attribute, member, members_count}.\n    ",
+       "description": "Add/confirm a member of a set-valued slot (many concurrent values,\n    not one NOW value). Only the same text, case and outer spaces\n    aside, confirms a member. A scalar there converts to a set on first\n    call \u2014 one-way \u2014 except number-led scalars (\"32\", \"$1,500\"), which\n    are protected: the add parks as a contender (action=\"contested\",\n    settle via memory_fact_resolve (core)). Read with memory_fact_get.\n\n    Returns: {action, entity, attribute, member, members_count,\n    contained_members?}. contained_members lists current members whose\n    words all appear in an added one, or that hold all of its words; if\n    one names the same item, keep the fuller wording and remove the other\n    with memory_set_remove; if they are different items, do nothing.\n    ",
        "inputSchema": {
         "additionalProperties": false,
         "properties": {
