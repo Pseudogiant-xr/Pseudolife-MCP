@@ -14,29 +14,77 @@ use tokio::sync::{mpsc, oneshot};
 
 type Result<T> = std::result::Result<T, &'static str>;
 type Job = Box<dyn FnOnce() + Send>;
+/// A path's queue: each job with its number.
+type Queue = mpsc::UnboundedSender<(u64, Job)>;
+
+/// The job each path's queue is running now, by its number (`enqueue`).
+static HEADS: LazyLock<StdMutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
+/// Per path, the job a bounded wait gave up on ([`overran`]), until it ends.
+static OVERRAN: LazyLock<StdMutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
 
 /// Queue `job` behind every job already queued for `path`. Each path has one
 /// worker task that runs its jobs one at a time on the blocking pool; a new
-/// worker replaces one whose runtime has shut down.
+/// worker replaces one whose runtime has shut down. The worker records the
+/// job it is running, so a wait can tell whether a job that outlasted an
+/// earlier wait still holds the queue ([`stuck`]).
 fn enqueue(path: &Path, job: Job) {
-    static WORKERS: LazyLock<StdMutex<HashMap<PathBuf, mpsc::UnboundedSender<Job>>>> =
-        LazyLock::new(Default::default);
+    static WORKERS: LazyLock<StdMutex<HashMap<PathBuf, Queue>>> = LazyLock::new(Default::default);
+    static NUMBERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let number = NUMBERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        *lock(&slow_disk::QUEUED).entry(path.to_owned()).or_default() += 1;
+    }
     let mut workers = WORKERS.lock().unwrap_or_else(|poison| poison.into_inner());
     let job = match workers.get(path) {
-        Some(jobs) => match jobs.send(job) {
+        Some(jobs) => match jobs.send((number, job)) {
             Ok(()) => return,
-            Err(mpsc::error::SendError(job)) => job,
+            Err(mpsc::error::SendError((_, job))) => job,
         },
         None => job,
     };
-    let (jobs, mut queued) = mpsc::unbounded_channel::<Job>();
+    // A worker whose runtime shut down mid-job never recorded its end.
+    lock(&HEADS).remove(path);
+    let (jobs, mut queued) = mpsc::unbounded_channel::<(u64, Job)>();
+    let key = path.to_owned();
     tokio::spawn(async move {
-        while let Some(job) = queued.recv().await {
+        while let Some((number, job)) = queued.recv().await {
+            lock(&HEADS).insert(key.clone(), number);
             let _ = tokio::task::spawn_blocking(job).await;
+            let mut heads = lock(&HEADS);
+            if heads.get(&key) == Some(&number) {
+                heads.remove(&key);
+            }
         }
     });
-    let _ = jobs.send(job);
+    let _ = jobs.send((number, job));
     workers.insert(path.to_owned(), jobs);
+}
+fn lock<T>(mutex: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+/// A bounded wait on `path`'s queue gave up: mark the job running there now,
+/// which held the wait up, as overrun until it ends.
+pub fn overran(path: &Path) {
+    let heads = lock(&HEADS);
+    if let Some(&number) = heads.get(path) {
+        lock(&OVERRAN).insert(path.to_owned(), number);
+    }
+}
+/// Whether a job that outlasted an earlier bounded wait on `path`'s queue is
+/// still running. The queue is serial, so nothing queued behind it can finish
+/// first; once it has ended, the queue is free and waits get their own bound.
+pub fn stuck(path: &Path) -> bool {
+    let heads = lock(&HEADS);
+    let mut overran = lock(&OVERRAN);
+    match overran.get(path) {
+        Some(number) if heads.get(path) == Some(number) => true,
+        Some(_) => {
+            overran.remove(path);
+            false
+        }
+        None => false,
+    }
 }
 /// Run blocking state-file work for `path` off the async runtime.
 ///
@@ -465,6 +513,8 @@ fn atomic_replace(
         {
             std::thread::sleep(tests::WRITE_DELAY);
         }
+        #[cfg(test)]
+        slow_disk::wrote(path);
         opened
             .file
             .write_all(bytes)
@@ -1065,6 +1115,126 @@ impl Drop for Reservation {
         }
     }
 }
+/// A slow disk under test: every atomic write below a registered folder
+/// sleeps for that folder's delay before its first fsync, and is counted.
+/// Keyed by folder, not thread, because jobs run on the blocking pool; each
+/// test registers its own folder, so tests running in parallel do not slow
+/// one another.
+#[cfg(test)]
+pub(crate) mod slow_disk {
+    use super::*;
+    static SLOW: LazyLock<StdMutex<Vec<(PathBuf, Duration)>>> = LazyLock::new(Default::default);
+    static WRITES: LazyLock<StdMutex<HashMap<PathBuf, usize>>> = LazyLock::new(Default::default);
+    /// Slows `folder` until the guard is dropped.
+    pub(crate) struct Slow(PathBuf);
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            SLOW.lock().unwrap().retain(|(folder, _)| folder != &self.0);
+        }
+    }
+    pub(crate) fn slow(folder: &Path, delay: Duration) -> Slow {
+        SLOW.lock().unwrap().push((folder.to_owned(), delay));
+        Slow(folder.to_owned())
+    }
+    /// Jobs queued per path ([`queued`]).
+    pub(super) static QUEUED: LazyLock<StdMutex<HashMap<PathBuf, usize>>> =
+        LazyLock::new(Default::default);
+    /// How many jobs were ever queued for `path` (`offload`, `drain`).
+    pub(crate) fn queued(path: &Path) -> usize {
+        QUEUED.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+    type Latch = std::sync::Arc<(StdMutex<bool>, std::sync::Condvar)>;
+    type Latches = LazyLock<StdMutex<Vec<(PathBuf, Latch)>>>;
+    static GATES: Latches = LazyLock::new(Default::default);
+    static HOLDS: Latches = LazyLock::new(Default::default);
+    /// Holds every atomic write below `folder` (counted, as [`writes`]
+    /// shows, before it waits) until [`Gate::open`] or the drop: a write on
+    /// a disk that hangs for as long as a test needs, ended by an event.
+    /// [`hold_markers`] holds a close's removal of subagent markers so.
+    pub(crate) struct Gate(Latch, &'static Latches);
+    impl Gate {
+        pub(crate) fn open(&self) {
+            *self.0.0.lock().unwrap() = true;
+            self.0.1.notify_all();
+        }
+    }
+    impl Drop for Gate {
+        fn drop(&mut self) {
+            self.open();
+            self.1
+                .lock()
+                .unwrap()
+                .retain(|(_, latch)| !std::sync::Arc::ptr_eq(latch, &self.0));
+        }
+    }
+    pub(crate) fn gate(folder: &Path) -> Gate {
+        let latch = Latch::default();
+        GATES
+            .lock()
+            .unwrap()
+            .push((folder.to_owned(), latch.clone()));
+        Gate(latch, &GATES)
+    }
+    /// Holds the removal of `digest`'s subagent markers at close
+    /// (`adapter::remove_subagent_markers`) until [`Gate::open`] or the drop.
+    pub(crate) fn hold_markers(digest: &Path) -> Gate {
+        let latch = Latch::default();
+        HOLDS
+            .lock()
+            .unwrap()
+            .push((digest.to_owned(), latch.clone()));
+        Gate(latch, &HOLDS)
+    }
+    /// Wait while a [`hold_markers`] of `digest` is closed.
+    pub(crate) fn markers_held(digest: &Path) {
+        let latch = HOLDS
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(held, _)| held == digest)
+            .map(|(_, latch)| latch.clone());
+        if let Some(latch) = latch {
+            let (open, opened) = &*latch;
+            let mut open = open.lock().unwrap();
+            while !*open {
+                open = opened.wait(open).unwrap();
+            }
+        }
+    }
+    pub(super) fn wrote(path: &Path) {
+        let latch = GATES
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(folder, _)| path.starts_with(folder))
+            .map(|(_, latch)| latch.clone());
+        if let Some(latch) = latch {
+            *WRITES.lock().unwrap().entry(path.to_owned()).or_default() += 1;
+            let (open, opened) = &*latch;
+            let mut open = open.lock().unwrap();
+            while !*open {
+                open = opened.wait(open).unwrap();
+            }
+            return;
+        }
+        let delay = SLOW
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(folder, _)| path.starts_with(folder))
+            .map(|(_, delay)| *delay);
+        if let Some(delay) = delay {
+            *WRITES.lock().unwrap().entry(path.to_owned()).or_default() += 1;
+            std::thread::sleep(delay);
+        }
+    }
+    /// How many atomic writes of `path` started below a slowed or gated
+    /// folder.
+    pub(crate) fn writes(path: &Path) -> usize {
+        WRITES.lock().unwrap().get(path).copied().unwrap_or(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

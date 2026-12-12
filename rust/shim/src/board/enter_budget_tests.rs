@@ -1,0 +1,2073 @@
+//! Registration on a slow disk (#2362): only network steps spend the
+//! startup budget; each awaited local step has its own bound.
+//!
+//! In-crate, because the slow disk is the `#[cfg(test)]` hook in
+//! `state::slow_disk`, which integration tests cannot reach.
+//!
+//! No verdict here rests on a healthy file step beating a short bound: a
+//! slow or hung disk is a job held until the test releases it (`gated_job`,
+//! `state::slow_disk::gate`), healthy steps keep bounds far above anything
+//! a loaded runner takes ([`LONG`]), and "it did not wait" is a return
+//! within [`SOON`], far below the bound it would otherwise have waited.
+use super::{
+    Board, Mode,
+    adapter::{Adapter, Failure},
+    identity, state,
+};
+use serde_json::json;
+use std::{sync::Arc, time::Duration};
+
+#[path = "../../tests/board_fixture.rs"]
+mod fixture;
+use fixture::{Answer, BANK, Fixture, Home, adapter_config, options, runtime};
+
+const CHILD: &str = "PSEUDOLIFE_BOARD_TEST_CHILD";
+/// A local bound no step of these tests may reach.
+const LONG: Duration = Duration::from_secs(60);
+/// What a step that does not wait must return within: far below [`LONG`].
+const SOON: Duration = Duration::from_secs(20);
+/// A start's total for local steps in tests that hang a disk: far above
+/// what a loaded runner's healthy steps take before the hung one.
+const TOTAL: Duration = Duration::from_secs(10);
+
+/// Run test `name` alone in a child process and return its stderr, which
+/// the shim writes past the test harness's capture; `None` in the child.
+fn child_stderr(name: &str) -> Option<String> {
+    if std::env::var(CHILD).ok().as_deref() == Some(name) {
+        return None;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("board::enter_budget_tests::{name}"),
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, name)
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    );
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains("1 passed"),
+        "the child ran no test: {stdout}"
+    );
+    Some(stderr)
+}
+
+fn digest_name() -> String {
+    format!("{}.txt", identity::hex_hash(BANK))
+}
+
+/// A Codex board whose threads register through `thread_adapter`, the
+/// per-thread entry a tool call takes (board.rs `thread_adapter`).
+async fn codex_board(
+    fixture: &Fixture,
+    home: &Home,
+    tune: impl FnOnce(&mut super::Options),
+) -> Arc<Board> {
+    let runtime = runtime(fixture, true);
+    let mut options = options(&runtime, home, "1");
+    tune(&mut options);
+    Board::attach_options(runtime, options).await
+}
+
+async fn enter_thread(board: &Board) -> Result<Arc<Adapter>, String> {
+    let snapshot = board.runtime.provider.snapshot().unwrap();
+    board.thread_adapter(BANK, None, &snapshot).await
+}
+
+/// `Adapter::enter_within` with no start total, as a Codex thread enters.
+async fn enter_within(
+    config: super::adapter::Config,
+    network: Duration,
+    local: Duration,
+) -> Result<Arc<Adapter>, Failure> {
+    Adapter::enter_within(config, network, local, None).await
+}
+
+/// Queue a job on `path` that runs `then` only once released. Returns its
+/// future, a receiver that resolves once the job is running (so it holds the
+/// queue), and the release: sending on it or dropping it lets the job end.
+fn gated_job<T: Send + 'static>(
+    path: &std::path::Path,
+    then: impl FnOnce() -> T + Send + 'static,
+) -> (
+    impl std::future::Future<Output = Result<T, &'static str>>,
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let (running, started) = tokio::sync::oneshot::channel();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let job = state::offload(path, move || {
+        let _ = running.send(());
+        let _ = gate.recv();
+        Ok(then())
+    });
+    (job, started, release)
+}
+
+/// Hold `path`'s queue with a job that runs until released, marked as one
+/// a wait already gave up on (`state::overran`), as after a write that
+/// outlasted its bound: steps there are no longer waited for. Dropping the
+/// returned release lets the job end.
+async fn stuck_queue(path: &std::path::Path) -> std::sync::mpsc::Sender<()> {
+    let (job, running, release) = gated_job(path, || ());
+    drop(job);
+    running.await.unwrap();
+    state::overran(path);
+    assert!(state::stuck(path));
+    release
+}
+
+/// The lines of `stderr` that contain `text`.
+fn lines_with(stderr: &str, text: &str) -> usize {
+    stderr.lines().filter(|line| line.contains(text)).count()
+}
+
+/// Wait until the session start has left `Mode::Pending`, at most `budget`.
+async fn settled(board: &Board, budget: Duration) -> bool {
+    tokio::time::timeout(budget, async {
+        loop {
+            if matches!(board.status.lock().await.mode, Mode::Adapter(_)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
+/// Wait until a write of `path` has started below a gated folder.
+async fn write_started(path: &std::path::Path) {
+    tokio::time::timeout(SOON, async {
+        while state::slow_disk::writes(path) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no write of {} started", path.display()));
+}
+
+/// The first line of a digest file.
+fn first_line(digest: &std::path::Path) -> String {
+    std::fs::read_to_string(digest)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+// T1 (P1): with 1.2 s per write, a fresh Codex thread's three writes (the
+// state save, the digest and `.agent`) outlast the 3 s startup budget that
+// once covered the whole entry, and an accepted registration was reported
+// as "Board registration stopped (timeout)". Each write fits the default
+// 10 s step bound with room for a loaded runner's own fsyncs.
+#[tokio::test]
+async fn a_codex_thread_whose_local_writes_outlast_the_startup_budget_still_registers() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |_| {}).await;
+    assert_eq!(board.options.timing.startup, Duration::from_secs(3));
+    let delay = Duration::from_millis(1200);
+    let _state = state::slow_disk::slow(&home.0.join("agents"), delay);
+    let _digests = state::slow_disk::slow(&home.0.join("digests"), delay);
+    let started = tokio::time::Instant::now();
+    let adapter = enter_thread(&board)
+        .await
+        .unwrap_or_else(|hint| panic!("the accepted registration was dropped: {hint}"));
+    // The writes really outlasted the startup budget.
+    assert!(
+        started.elapsed() > Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(fixture.count("/register"), 1);
+    // Every local write was awaited before the entry returned (P2).
+    let digest = board.config(Some(BANK), None).digest.unwrap();
+    assert!(digest.exists() && digest.with_extension("agent").exists());
+    assert!(board.config(Some(BANK), None).state.unwrap().exists());
+    drop(adapter);
+    board.close().await;
+}
+
+// T2 (point 3, group 1): a state save that is not finished within its
+// bound stops registration as a failed save does, naming the step and the
+// file. Here the save waits behind a job that already outlasted a wait on
+// the state file's queue, so no healthy step has to beat a short bound; the
+// wording of a save that ran its own bound out is `Late::clause`'s
+// (`each_late_kind_says_what_happened`).
+#[tokio::test]
+async fn a_state_save_not_finished_in_its_bound_stops_registration_naming_step_and_file() {
+    let name = "a_state_save_not_finished_in_its_bound_stops_registration_naming_step_and_file";
+    if let Some(stderr) = child_stderr(name) {
+        let line = stderr
+            .lines()
+            .find(|line| line.contains("Board registration stopped"))
+            .unwrap_or_else(|| panic!("no stop line: {stderr}"));
+        assert!(
+            line.contains("Board registration stopped at saving the private state (state_unavailable): writing "),
+            "{line}"
+        );
+        assert!(
+            line.contains(
+                "is held up by a file job there that has run over 10 s; check that disk, then restart the session."
+            ),
+            "{line}"
+        );
+        assert!(line.contains("pseudolife-board-"), "the file: {line}");
+        assert!(
+            !stderr.contains("registered after a startup delay"),
+            "{stderr}"
+        );
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let runtime = runtime(&fixture, false);
+    let options = options(&runtime, &home, "1");
+    assert!(options.state.is_none() && options.session_state_root);
+    let path = identity::bound_state_path(
+        &options.state_root,
+        &runtime.url,
+        options.host_session.as_deref().unwrap(),
+    );
+    let (register, held) = Answer::json(
+        200,
+        json!({"agent_id":"fixture-agent","credential":"fixture-agent-key"}),
+    )
+    .gated();
+    fixture.answer("register", register);
+    let attaching = tokio::spawn(Board::attach_options(runtime, options));
+    // The state file was opened before the register request; its save
+    // comes after the answer.
+    fixture.wait_within("/register", 1, SOON).await;
+    let _stuck = stuck_queue(&path).await;
+    held.release();
+    let board = tokio::time::timeout(SOON, attaching)
+        .await
+        .expect("the start waited for the stuck state queue")
+        .unwrap();
+    assert!(
+        !matches!(board.status.lock().await.mode, Mode::Adapter(_)),
+        "registered although its state save did not finish"
+    );
+    assert!(fixture.count("/register") == 1 && fixture.count("/attach") == 0);
+    board.close().await;
+}
+
+// T3 (point 3, group 2): a digest or `.agent` write held up on its disk
+// does not stop a registration the daemon accepted; it is reported once for
+// the digest's queue (`.agent` waits behind the same job) and written by the
+// first update after that job ends.
+#[tokio::test]
+async fn a_digest_write_held_up_is_reported_once_and_written_by_the_next_update() {
+    let name = "a_digest_write_held_up_is_reported_once_and_written_by_the_next_update";
+    if let Some(stderr) = child_stderr(name) {
+        let digest = digest_name();
+        assert_eq!(
+            lines_with(
+                &stderr,
+                &format!("{digest} is held up by a file job there that has run over 10 s")
+            ),
+            1,
+            "{stderr}"
+        );
+        assert_eq!(
+            lines_with(&stderr, "pseudolife-mcp: writing"),
+            1,
+            "{stderr}"
+        );
+        assert!(!stderr.contains("Board registration stopped"), "{stderr}");
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |_| {}).await;
+    let _counted = state::slow_disk::slow(&home.0.join("digests"), Duration::ZERO);
+    let digest = board.config(Some(BANK), None).digest.unwrap();
+    let stuck = stuck_queue(&digest).await;
+    let adapter = tokio::time::timeout(SOON, enter_thread(&board))
+        .await
+        .expect("the entry waited for the stuck digest queue")
+        .unwrap_or_else(|hint| panic!("the accepted registration was dropped: {hint}"));
+    drop(stuck);
+    state::drain(&digest).await;
+    adapter.heartbeat().await.unwrap();
+    state::drain(&digest).await;
+    assert!(digest.exists() && digest.with_extension("agent").exists());
+    assert_eq!(state::slow_disk::writes(&digest), 1);
+    assert_eq!(state::slow_disk::writes(&digest.with_extension("agent")), 1);
+    drop(adapter);
+    board.close().await;
+}
+
+// T4 (point 4): a thread's entry cancelled by close while its digest write
+// is held leaves no write to land after close: close waits for the writes
+// the entry queued (within its bound), so they have landed when it returns.
+#[tokio::test]
+async fn close_drains_the_digest_writes_of_a_cancelled_entry() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |_| {}).await;
+    let gate = state::slow_disk::gate(&home.0.join("digests"));
+    let entering = tokio::spawn({
+        let board = board.clone();
+        async move { enter_thread(&board).await.map(|_| ()) }
+    });
+    // Close inside the digest write that follows the attach reply.
+    let digest = board.config(Some(BANK), None).digest.unwrap();
+    write_started(&digest).await;
+    let closing = tokio::spawn({
+        let board = board.clone();
+        async move { board.close().await }
+    });
+    tokio::time::timeout(SOON, async {
+        while !entering.is_finished() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("close did not cancel the entry");
+    gate.open();
+    tokio::time::timeout(SOON, closing)
+        .await
+        .expect("close waited past the released write")
+        .unwrap();
+    let listing = || {
+        let mut files = std::fs::read_dir(home.0.join("digests"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| {
+                        (
+                            entry.file_name().to_string_lossy().into_owned(),
+                            std::fs::read(entry.path()).ok(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        files.sort();
+        files
+    };
+    let closed = listing();
+    assert!(
+        closed.iter().any(|(name, _)| *name == digest_name()),
+        "close returned before the held digest write landed: {closed:?}"
+    );
+    assert!(entering.await.unwrap().is_err());
+    state::drain(&digest).await;
+    assert_eq!(listing(), closed, "a digest-path write landed after close");
+}
+
+// T5 (item B): the delivery restored line is printed with the clear that
+// `deliver_hint` reads, so a close right after it cannot drop the line
+// while the re-attach's writes run.
+#[tokio::test]
+async fn close_right_after_delivery_is_restored_keeps_the_restored_line() {
+    let name = "close_right_after_delivery_is_restored_keeps_the_restored_line";
+    if let Some(stderr) = child_stderr(name) {
+        assert!(
+            stderr.contains("live coordination delivery unavailable; retrying"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("live coordination delivery restored"),
+            "{stderr}"
+        );
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let adapter = Adapter::enter(adapter_config(&fixture, &home))
+        .await
+        .unwrap();
+    let _slow = state::slow_disk::slow(&home.0, Duration::from_millis(1500));
+    let attaches = fixture.count("/attach");
+    // One unreadable bank check degrades delivery; the renew loop's
+    // re-attach (after a 1 s backoff) gets a reply whose digest differs,
+    // so its update writes the digest on the slow disk.
+    fixture.answer("context", Answer::text(200, b"<html>proxy</html>"));
+    fixture.answer(
+        "attach",
+        Answer::json(
+            200,
+            serde_json::json!({"generation":1,"pending_count":2,"pending_preview":[]}),
+        ),
+    );
+    assert!(!adapter.downgrade_to_pull().await);
+    let hint = adapter.deliver_hint().await.unwrap_or_default();
+    assert!(hint.contains("degraded"), "{hint}");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if fixture.count("/attach") > attaches && adapter.deliver_hint().await.is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("background delivery was not restored");
+    adapter.close().await;
+}
+
+// T6 (F5): a registration stopped on a network deadline names the request
+// the daemon did not answer and the whole budget, in its own arm of the
+// stop line; the hint the call gets is unchanged. The attach answer is held
+// for good, so the default 3 s budget runs out on it however slow the
+// requests before it were.
+#[tokio::test]
+async fn a_network_timeout_names_the_step_the_daemon_did_not_answer() {
+    let name = "a_network_timeout_names_the_step_the_daemon_did_not_answer";
+    if let Some(stderr) = child_stderr(name) {
+        assert!(
+            stderr.contains("pseudolife-mcp: coordination unavailable; memory proxy remains active. Board registration stopped: the daemon did not answer the attach request within the 3 s registration budget; check it is reachable (pseudolife-mcp status), then restart the session."),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("Check the daemon's coordination setting"),
+            "{stderr}"
+        );
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |_| {}).await;
+    let (attach, held) = Answer::json(
+        200,
+        serde_json::json!({"generation":1,"pending_count":1,"pending_preview":[]}),
+    )
+    .gated();
+    fixture.answer("attach", attach);
+    let hint = enter_thread(&board).await.err().unwrap();
+    assert_eq!(
+        hint,
+        "Coordination: identity attachment timed out (timeout); saved state was preserved. Retry when the bank responds."
+    );
+    held.release();
+    board.close().await;
+}
+
+// F5: the request that ran out of the deadline is named even when it is
+// not the step's own: the bank check before attach (a fresh thread's third
+// context request), whose answer is held.
+#[tokio::test]
+async fn a_network_timeout_names_the_request_in_flight() {
+    let name = "a_network_timeout_names_the_request_in_flight";
+    if let Some(stderr) = child_stderr(name) {
+        assert!(
+            stderr.contains("Board registration stopped: the daemon did not answer the context request within the 3 s registration budget;"),
+            "{stderr}"
+        );
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |_| {}).await;
+    let context = || Answer::json(200, json!({"bank_id":BANK,"principal":"fixture"}));
+    fixture.answer("context", context());
+    fixture.answer("context", context());
+    let (third, held) = context().gated();
+    fixture.answer("context", third);
+    assert!(enter_thread(&board).await.is_err());
+    assert_eq!(fixture.count("/attach"), 0);
+    assert_eq!(fixture.count("/register"), 1);
+    held.release();
+    board.close().await;
+}
+
+// F7: a re-entry (here a pruned address) spends the same network deadline
+// as the attempt that led to it: 3 s for the refused attach and 3 s for the
+// new registration each fit a 5 s deadline, both together do not, and the
+// 2 s left before the register request leave room for a loaded runner.
+#[tokio::test]
+async fn a_re_entry_shares_the_one_network_deadline() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let config = adapter_config(&fixture, &home);
+    Adapter::enter(config.clone()).await.unwrap().close().await;
+    let delay = Duration::from_secs(3);
+    fixture.answer(
+        "attach",
+        Answer::json(404, json!({"error":"instance_not_found"})).delayed(delay),
+    );
+    fixture.answer(
+        "register",
+        Answer::json(200, json!({"agent_id":"fixture-agent","credential":"k2"})).delayed(delay),
+    );
+    let failure = match enter_within(config, Duration::from_secs(5), LONG).await {
+        Ok(_) => panic!("the re-entry got a deadline of its own"),
+        Err(failure) => failure,
+    };
+    assert!(failure.network_timeout(), "{failure:?}");
+    assert_eq!(fixture.count("/register"), 2);
+}
+
+// F2: close never hangs on a disk: behind a job that already outlasted a
+// wait on the digest's queue, it does not wait at all, and says once what
+// becomes of its removal.
+#[tokio::test]
+async fn close_behind_a_stuck_digest_job_returns_without_waiting() {
+    let name = "close_behind_a_stuck_digest_job_returns_without_waiting";
+    if let Some(stderr) = child_stderr(name) {
+        assert_eq!(
+            lines_with(&stderr, "while this session closed, a board file job in"),
+            1,
+            "{stderr}"
+        );
+        let key = identity::hex_hash(BANK);
+        assert!(
+            stderr.contains(&format!("had already run over 60 s, so close did not wait for it; the removal of this session's files there ({key}.txt, {key}.seen, {key}.ring, {key}.turn, {key}.agent) runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites {key}.txt, {key}.agent; its subagent markers were removed. Fix: check that disk.")),
+            "{stderr}"
+        );
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |options| {
+        options.timing.local_step = LONG;
+    })
+    .await;
+    let adapter = enter_thread(&board).await.unwrap();
+    drop(adapter);
+    let digest = board.config(Some(BANK), None).digest.unwrap();
+    let _stuck = stuck_queue(&digest).await;
+    tokio::time::timeout(SOON, board.close())
+        .await
+        .expect("close waited for a stuck disk");
+}
+
+// F6: close's line says what happened to its removal for each way its wait
+// ended, and never that it took a time it did not wait.
+#[test]
+fn each_late_kind_says_what_happened() {
+    use super::adapter::{Closing, Late, close_line};
+    let queue = std::path::Path::new("/digests/k.txt");
+    let bound = Duration::from_secs(10);
+    let line = |late| close_line(queue, late, Closing::Writes);
+    let over = line(Late::Over(bound));
+    assert_eq!(
+        over,
+        "pseudolife-mcp: while this session closed, a board file job in /digests was still running after the 10 s close waits; anything a cancelled registration queued behind it there runs once it ends, unless this process exits first, which drops it. Fix: check that disk."
+    );
+    // Condition 3: close's own removal names the files a give-up may leave,
+    // those it removes only while they name this session, what the next
+    // start rewrites, and whether the subagent markers went.
+    let files = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| queue.with_file_name(name))
+            .collect::<Vec<_>>()
+    };
+    let (always, own, rewritten) = (
+        files(&["k.txt", "k.seen", "k.ring", "k.turn"]),
+        files(&["k.agent", "k.t3"]),
+        files(&["k.txt", "k.agent", "k.t3"]),
+    );
+    let removal = |markers_removed| {
+        close_line(
+            queue,
+            Late::Behind(bound),
+            Closing::Files {
+                always: &always,
+                own: &own,
+                rewritten: &rewritten,
+                markers_removed,
+            },
+        )
+    };
+    assert_eq!(
+        removal(true),
+        "pseudolife-mcp: while this session closed, a board file job in /digests had already run over 10 s, so close did not wait for it; the removal of this session's files there (k.txt, k.seen, k.ring, k.turn, and k.agent, k.t3 while they name this session) runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites k.txt, k.agent, k.t3; its subagent markers were removed. Fix: check that disk."
+    );
+    assert!(
+        removal(false).contains("; its subagent markers are still being removed, and this process waits for that before it exits. Fix:"),
+        "{}",
+        removal(false)
+    );
+    let behind = line(Late::Behind(bound));
+    assert!(
+        behind.contains("had already run over 10 s, so close did not wait for it;")
+            && !behind.contains("took over"),
+        "{behind}"
+    );
+    let spent = line(Late::Spent(Duration::from_secs(20)));
+    assert!(
+        spent
+            .contains("did not finish within the 20 s this session's start allows its file steps;")
+            && !spent.contains("took over"),
+        "{spent}"
+    );
+    let file = std::path::Path::new("/agents/a.json");
+    assert_eq!(
+        Late::Over(bound).clause("writing", file),
+        "writing /agents/a.json took over 10 s"
+    );
+    assert_eq!(
+        Late::Behind(bound).clause("writing", file),
+        "writing /agents/a.json is held up by a file job there that has run over 10 s"
+    );
+}
+
+// F3: a failure recorded while a recovering re-attach waits for its writes
+// is not cleared by that re-attach, and no "restored" line is printed for
+// it.
+#[tokio::test]
+async fn a_failure_recorded_during_a_recovering_reattach_survives_it() {
+    let name = "a_failure_recorded_during_a_recovering_reattach_survives_it";
+    if let Some(stderr) = child_stderr(name) {
+        assert!(
+            stderr.contains("live coordination delivery unavailable; retrying"),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("live coordination delivery restored"),
+            "{stderr}"
+        );
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let adapter = Adapter::enter(adapter_config(&fixture, &home))
+        .await
+        .unwrap();
+    let digest = home.0.join("digest.txt");
+    let gate = state::slow_disk::gate(&home.0);
+    let attaches = fixture.count("/attach");
+    // One unreadable bank check degrades delivery; the renew loop's
+    // re-attach (after a 1 s backoff) gets a reply whose digest differs, so
+    // its update writes the digest, which is held.
+    fixture.answer("context", Answer::text(200, b"<html>proxy</html>"));
+    fixture.answer(
+        "attach",
+        Answer::json(
+            200,
+            json!({"generation":1,"pending_count":2,"pending_preview":[]}),
+        ),
+    );
+    assert!(!adapter.downgrade_to_pull().await);
+    tokio::time::timeout(SOON, async {
+        while fixture.count("/attach") == attaches || state::slow_disk::writes(&digest) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the recovering re-attach never wrote the digest");
+    // Inside that write another call fails, recording a newer failure;
+    // only then does the write end.
+    fixture.answer("context", Answer::text(200, b"<html>proxy</html>"));
+    assert!(!adapter.downgrade_to_pull().await);
+    // The renew loop's next re-attach comes only after the pass above has
+    // finished, cleared or not; holding its answer keeps that next pass
+    // from clearing the newer failure before the hint is read.
+    let seen = fixture.count("/attach");
+    let (next, held) = Answer::json(
+        200,
+        json!({"generation":1,"pending_count":2,"pending_preview":[]}),
+    )
+    .gated();
+    fixture.answer("attach", next);
+    gate.open();
+    // A pass that wrongly cleared the failure makes no further attempt, so
+    // this wait then ends on its timeout and the hint shows the clear.
+    let _ = tokio::time::timeout(SOON, async {
+        while fixture.count("/attach") == seen {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let hint = adapter.deliver_hint().await.unwrap_or_default();
+    assert!(
+        hint.contains("degraded"),
+        "the failure recorded during the re-attach was cleared: {hint:?}"
+    );
+    assert!(
+        fixture.count("/attach") > seen,
+        "the renew loop never went on recovering from the newer failure"
+    );
+    held.release();
+    adapter.close().await;
+}
+
+// Finding 4: a failure recorded while the renew loop waits out its backoff
+// is older than the re-attach that follows, so that re-attach clears it. The
+// test runs on one thread: the loop reaches its backoff at the first yield
+// after the first failure, before the second is recorded.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failure_recorded_during_the_backoff_is_cleared_by_the_next_pass() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let adapter = Adapter::enter(adapter_config(&fixture, &home))
+        .await
+        .unwrap();
+    let failure = || Failure {
+        code: "transport_unavailable",
+        status: None,
+        binding: None,
+        state_file: None,
+        step: None,
+        overrun: None,
+    };
+    // The first pass's re-attach is answered; any later one is held, so
+    // only the first pass can clear the failures.
+    let attaches = fixture.count("/attach");
+    fixture.answer(
+        "attach",
+        Answer::json(
+            200,
+            json!({"generation":1,"pending_count":1,"pending_preview":[]}),
+        ),
+    );
+    let (later, held) = Answer::json(
+        200,
+        json!({"generation":1,"pending_count":1,"pending_preview":[]}),
+    )
+    .gated();
+    fixture.answer("attach", later);
+    adapter.record_failure(failure()).await;
+    tokio::task::yield_now().await;
+    adapter.record_failure(failure()).await;
+    tokio::time::timeout(SOON, async {
+        loop {
+            let degraded = adapter
+                .deliver_hint()
+                .await
+                .is_some_and(|hint| hint.contains("degraded"));
+            if fixture.count("/attach") > attaches && !degraded {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the re-attach after the backoff did not clear the failure recorded during it");
+    assert_eq!(fixture.count("/attach"), attaches + 1);
+    held.release();
+    adapter.close().await;
+}
+
+/// A Codex thread entered while its digest's queue is stuck, so the
+/// watermark on disk cannot be read: `digest` holds "7" and `.seen` holds
+/// `seen`, if any. Returns the release of the stuck job.
+async fn entered_with_unknown_watermark(
+    board: &Board,
+    seen: Option<&str>,
+) -> (Arc<Adapter>, std::sync::mpsc::Sender<()>) {
+    let digest = board.config(Some(BANK), None).digest.unwrap();
+    state::private_dir(digest.parent().unwrap()).unwrap();
+    state::atomic_write(&digest, b"7\nan earlier digest\n", None).unwrap();
+    if let Some(seen) = seen {
+        state::atomic_write(&digest.with_extension("seen"), seen.as_bytes(), None).unwrap();
+    }
+    let stuck = stuck_queue(&digest).await;
+    let adapter = tokio::time::timeout(SOON, enter_thread(board))
+        .await
+        .expect("the entry waited for the stuck digest queue")
+        .unwrap();
+    (adapter, stuck)
+}
+
+// Finding 3, scenario B (with F8): while the watermark on disk is unknown,
+// in-band hints still come, but no digest or `.seen` is written in this
+// process's own numbering; the update that reads the watermark numbers the
+// digest above the hooks' and marks the hinted digest seen, so it is
+// neither hinted again nor shown again by the hooks.
+#[tokio::test]
+async fn a_digest_hinted_while_the_watermark_is_unknown_is_not_delivered_again() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |_| {}).await;
+    let digest = board.config(Some(BANK), None).digest.unwrap();
+    let seen = digest.with_extension("seen");
+    let (adapter, stuck) = entered_with_unknown_watermark(&board, None).await;
+    assert!(
+        adapter.deliver_hint().await.is_some(),
+        "no in-band hint while the watermark was unknown"
+    );
+    drop(stuck);
+    state::drain(&digest).await;
+    assert_eq!(
+        first_line(&digest),
+        "7",
+        "a digest numbered below the hooks' went out"
+    );
+    assert!(
+        !seen.exists(),
+        "a .seen mark numbered below the hooks' went out"
+    );
+    adapter.heartbeat().await.unwrap();
+    state::drain(&digest).await;
+    assert_eq!(first_line(&digest), "8");
+    assert_eq!(std::fs::read_to_string(&seen).unwrap().trim(), "8");
+    assert_eq!(
+        adapter.deliver_hint().await,
+        None,
+        "the digest already hinted was hinted again"
+    );
+    drop(adapter);
+    board.close().await;
+}
+
+// Finding 3, scenario A: a `.seen` mark on disk, in the hooks' numbering,
+// is not compared with this process's own numbering while the watermark is
+// unknown, nor after: the digest stays undelivered in `view` (what the
+// doorbell reads) until it is hinted.
+#[tokio::test]
+async fn a_seen_mark_on_disk_does_not_cover_a_digest_numbered_while_unknown() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |_| {}).await;
+    let digest = board.config(Some(BANK), None).digest.unwrap();
+    let (adapter, stuck) = entered_with_unknown_watermark(&board, Some("5\n")).await;
+    let view = adapter.view().await;
+    assert!(
+        view.delivered < view.watermark,
+        "pending mail read as delivered while unknown: {} >= {}",
+        view.delivered,
+        view.watermark
+    );
+    drop(stuck);
+    state::drain(&digest).await;
+    adapter.heartbeat().await.unwrap();
+    state::drain(&digest).await;
+    assert_eq!(first_line(&digest), "8");
+    let view = adapter.view().await;
+    assert!(
+        view.delivered < view.watermark,
+        "pending mail read as delivered once known: {} >= {}",
+        view.delivered,
+        view.watermark
+    );
+    assert!(
+        adapter.deliver_hint().await.is_some(),
+        "a .seen mark from before this process hid its digest"
+    );
+    state::drain(&digest).await;
+    assert_eq!(
+        std::fs::read_to_string(digest.with_extension("seen"))
+            .unwrap()
+            .trim(),
+        "8"
+    );
+    drop(adapter);
+    board.close().await;
+}
+
+// F9: the listeners' records are read on their own queue, so a stuck job on
+// the digest's (a `.ring` write) does not make the heartbeat send the lease
+// as 0.
+#[tokio::test]
+async fn a_stuck_ring_write_does_not_hide_the_armed_lease_from_the_heartbeat() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let mut config = adapter_config(&fixture, &home);
+    config.ring = true;
+    let digest = config.digest.clone().unwrap();
+    let adapter = enter_within(config, Duration::from_secs(3), LONG)
+        .await
+        .unwrap();
+    let expiry = super::liveness::now() + 30.0;
+    std::fs::write(
+        digest.with_extension("wait-armed"),
+        format!("token\n{expiry}\n"),
+    )
+    .unwrap();
+    let _stuck = stuck_queue(&digest).await;
+    tokio::time::timeout(SOON, adapter.heartbeat())
+        .await
+        .expect("the heartbeat waited for the stuck digest queue")
+        .unwrap();
+    let sent = fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|request| request.path.ends_with("/heartbeat"))
+        .and_then(|request| request.body["ring_armed_until"].as_f64())
+        .unwrap_or_default();
+    assert!(
+        (sent - expiry).abs() < 0.01,
+        "sent {sent}, armed until {expiry}"
+    );
+    adapter.close().await;
+}
+
+// Finding 2: updates while a job still holds the digest's queue past an
+// earlier wait queue nothing there (no check, no write), while the mailbox
+// and in-band hints keep up; the first update after the job ends writes the
+// files current, also when the digest has not changed since.
+#[tokio::test]
+async fn updates_during_a_digest_stall_queue_nothing_and_the_next_catches_up() {
+    use super::adapter::render_digest;
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let config = adapter_config(&fixture, &home);
+    let digest = config.digest.clone().unwrap();
+    let adapter = enter_within(config, Duration::from_secs(3), LONG)
+        .await
+        .unwrap();
+    state::drain(&digest).await;
+    let stuck = stuck_queue(&digest).await;
+    for count in 2..=6 {
+        fixture.heartbeat.lock().unwrap().push_back((
+            200,
+            json!({"generation":1,"pending_count":count,"pending_preview":[]}),
+        ));
+    }
+    fixture.heartbeat.lock().unwrap().push_back((
+        200,
+        json!({"generation":1,"pending_count":6,"pending_preview":[]}),
+    ));
+    let before = state::slow_disk::queued(&digest);
+    for _ in 2..=6 {
+        tokio::time::timeout(SOON, adapter.heartbeat())
+            .await
+            .expect("a heartbeat waited for the stuck digest queue")
+            .unwrap();
+    }
+    assert_eq!(
+        state::slow_disk::queued(&digest),
+        before,
+        "jobs piled up behind the stuck one"
+    );
+    assert_eq!(adapter.deliver_hint().await, Some(render_digest(6, &[])));
+    drop(stuck);
+    state::drain(&digest).await;
+    let before = state::slow_disk::queued(&digest);
+    adapter.heartbeat().await.unwrap();
+    state::drain(&digest).await;
+    let caught_up = state::slow_disk::queued(&digest) - before;
+    assert!(caught_up <= 5, "{caught_up} jobs to catch up");
+    let written = std::fs::read_to_string(&digest).unwrap();
+    assert!(
+        written.ends_with(&format!("\n{}\n", render_digest(6, &[]))),
+        "the digest file stayed behind: {written:?}"
+    );
+    assert!(digest.with_extension("agent").exists());
+    adapter.close().await;
+}
+
+// F10 (1): a queue held by a job that already outlasted a wait costs the
+// entry no wait at all, and one line.
+#[tokio::test]
+async fn a_stuck_digest_queue_costs_the_entry_no_wait_and_one_line() {
+    let name = "a_stuck_digest_queue_costs_the_entry_no_wait_and_one_line";
+    if let Some(stderr) = child_stderr(name) {
+        assert_eq!(
+            lines_with(&stderr, "pseudolife-mcp: writing"),
+            1,
+            "{stderr}"
+        );
+        assert!(!stderr.contains("Board registration stopped"), "{stderr}");
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |options| {
+        options.timing.local_step = LONG;
+    })
+    .await;
+    let digest = board.config(Some(BANK), None).digest.unwrap();
+    let _stuck = stuck_queue(&digest).await;
+    let adapter = tokio::time::timeout(SOON, enter_thread(&board))
+        .await
+        .expect("the entry waited for the stuck digest queue")
+        .unwrap_or_else(|hint| panic!("the accepted registration was dropped: {hint}"));
+    drop(adapter);
+    board.close().await;
+}
+
+/// A session start (`Board::attach`) with these local bounds, which must
+/// return within [`SOON`] past `total`.
+async fn hung_start(fixture: &Fixture, home: &Home, total: Duration) -> Arc<Board> {
+    let runtime = runtime(fixture, false);
+    let mut options = options(&runtime, home, "1");
+    options.timing.local_step = LONG;
+    options.timing.startup_local_total = total;
+    tokio::time::timeout(total + SOON, Board::attach_options(runtime, options))
+        .await
+        .expect("the start waited past its total")
+}
+
+// F11 (a): a start whose digest disk hangs returns once its total for local
+// steps runs out, not at a step's own bound; the digest steps it cut are
+// reported once and land in the background once the disk answers.
+#[tokio::test]
+async fn a_start_on_a_hung_digest_disk_returns_at_its_total() {
+    let name = "a_start_on_a_hung_digest_disk_returns_at_its_total";
+    if let Some(stderr) = child_stderr(name) {
+        assert_eq!(
+            lines_with(&stderr, "this session's start allows its file steps"),
+            1,
+            "{stderr}"
+        );
+        assert!(!stderr.contains("Board registration stopped"), "{stderr}");
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let gate = state::slow_disk::gate(&home.0.join("digests"));
+    let board = hung_start(&fixture, &home, TOTAL).await;
+    assert!(matches!(board.status.lock().await.mode, Mode::Adapter(_)));
+    gate.open();
+    let digest = board.config(None, None).digest.unwrap();
+    state::drain(&digest).await;
+    assert!(digest.exists() && digest.with_extension("agent").exists());
+    board.close().await;
+}
+
+// F11 (b): local steps that fit the total register inline, as before, with
+// nothing reported.
+#[tokio::test]
+async fn a_start_within_its_total_registers_inline() {
+    let name = "a_start_within_its_total_registers_inline";
+    if let Some(stderr) = child_stderr(name) {
+        assert!(!stderr.contains("Fix: check that disk"), "{stderr}");
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let delay = Duration::from_millis(250);
+    let _state = state::slow_disk::slow(&home.0.join("agents"), delay);
+    let _digests = state::slow_disk::slow(&home.0.join("digests"), delay);
+    let runtime = runtime(&fixture, false);
+    let board = Board::attach_options(runtime.clone(), options(&runtime, &home, "1")).await;
+    assert!(matches!(board.status.lock().await.mode, Mode::Adapter(_)));
+    let digest = board.config(None, None).digest.unwrap();
+    assert!(digest.exists() && digest.with_extension("agent").exists());
+    board.close().await;
+}
+
+// F11 (c): a wait is cut at what is left of the start's total, not at its
+// own bound; a cut wait does not mark its queue as stuck, and once the
+// total is used up the next wait does not wait at all.
+#[tokio::test]
+async fn a_wait_is_cut_at_what_is_left_of_the_total() {
+    use super::adapter::{Bound, Late, wait_local};
+    let home = Home::new();
+    let queue = home.0.join("queue");
+    let total = Duration::from_secs(1);
+    let bound = Bound::with_total(LONG, total);
+    let (held, running, release) = gated_job(&queue, || ());
+    running.await.unwrap();
+    let cut = tokio::time::timeout(SOON, wait_local(&bound, &queue, held))
+        .await
+        .expect("the wait ran past the total");
+    assert_eq!(cut.err(), Some(Late::Spent(total)));
+    assert!(
+        !state::stuck(&queue),
+        "a wait cut by the total marked its queue"
+    );
+    let other = home.0.join("other");
+    let (next, running, other_release) = gated_job(&other, || ());
+    running.await.unwrap();
+    let next = tokio::time::timeout(SOON, wait_local(&bound, &other, next))
+        .await
+        .expect("a wait with the total used up waited");
+    assert_eq!(next.err(), Some(Late::Spent(total)));
+    drop((release, other_release));
+}
+
+// F11 (d): one hung disk behind both the digest's and the T3 binding's
+// queues still lets the start return at its total: the second queue's
+// steps get what is left of it, nothing.
+#[tokio::test]
+async fn a_start_behind_hung_digest_and_binding_queues_returns_at_its_total() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let agent = "0123456789abcdef0123456789abcdef";
+    fixture.answer(
+        "register",
+        Answer::json(
+            200,
+            json!({"agent_id":agent,"credential":"fixture-agent-key"}),
+        ),
+    );
+    let runtime = runtime(&fixture, false);
+    let mut options = options(&runtime, &home, "1");
+    options.timing.local_step = LONG;
+    options.timing.startup_local_total = TOTAL;
+    options.home = home.0.clone();
+    options.host = super::host::Detected::Route {
+        thread_id: "thread".into(),
+        env: "env".into(),
+    };
+    let digest = home.0.join("digests").join(digest_name());
+    let binding =
+        super::host::binding_path(&super::host::bindings_root(&home.0), BANK, agent).unwrap();
+    let (digest_job, digest_running, digest_release) = gated_job(&digest, || ());
+    let (binding_job, binding_running, binding_release) = gated_job(&binding, || ());
+    drop((digest_job, binding_job));
+    digest_running.await.unwrap();
+    binding_running.await.unwrap();
+    let board = tokio::time::timeout(TOTAL + SOON, Board::attach_options(runtime, options))
+        .await
+        .expect("the start waited past its total");
+    assert!(matches!(board.status.lock().await.mode, Mode::Adapter(_)));
+    drop((digest_release, binding_release));
+    board.close().await;
+}
+
+// F11 (e): a state save cut by the start's total sends registration to the
+// background retry, which has no total: it registers, and waits for its own
+// digest write however long that is held, rather than cutting it.
+#[tokio::test]
+async fn a_start_cut_at_its_state_save_registers_in_the_background() {
+    let name = "a_start_cut_at_its_state_save_registers_in_the_background";
+    if let Some(stderr) = child_stderr(name) {
+        assert!(
+            stderr.contains("coordination registration did not complete at startup: writing "),
+            "{stderr}"
+        );
+        assert_eq!(
+            lines_with(&stderr, "this session's start allows its file steps"),
+            1,
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("coordination registered after a startup delay"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("Board registration stopped"), "{stderr}");
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let state_gate = state::slow_disk::gate(&home.0.join("agents"));
+    let digest_gate = state::slow_disk::gate(&home.0.join("digests"));
+    let board = hung_start(&fixture, &home, TOTAL).await;
+    assert!(!matches!(board.status.lock().await.mode, Mode::Adapter(_)));
+    state_gate.open();
+    let digest = board.config(None, None).digest.unwrap();
+    write_started(&digest).await;
+    // The background attempt waits for its held digest write: a cut one
+    // would finish registering now.
+    assert!(
+        !settled(&board, Duration::from_secs(2)).await,
+        "the background attempt cut its digest write"
+    );
+    digest_gate.open();
+    assert!(settled(&board, SOON).await, "never registered");
+    // The background attempt reads the address the cut start saved, and
+    // registers no second one.
+    assert_eq!(fixture.count("/register"), 1);
+    state::drain(&digest).await;
+    assert!(digest.exists() && digest.with_extension("agent").exists());
+    board.close().await;
+}
+
+// F4: a binding write not finished in its bound is reported once, by one
+// line that says when it is written again, not also as a failed write.
+#[tokio::test]
+async fn a_binding_write_held_up_is_reported_once() {
+    let name = "a_binding_write_held_up_is_reported_once";
+    if let Some(stderr) = child_stderr(name) {
+        let lines = stderr
+            .lines()
+            .filter(|line| line.contains("route binding") || line.contains("t3-routes"))
+            .collect::<Vec<_>>();
+        assert_eq!(lines.len(), 1, "{stderr}");
+        assert!(
+            lines[0].contains("is written again on the next re-attach or offer"),
+            "{stderr}"
+        );
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let agent = "0123456789abcdef0123456789abcdef";
+    fixture.answer(
+        "register",
+        Answer::json(
+            200,
+            json!({"agent_id":agent,"credential":"fixture-agent-key"}),
+        ),
+    );
+    let mut config = adapter_config(&fixture, &home);
+    config.host = super::host::Detected::Route {
+        thread_id: "thread".into(),
+        env: "env".into(),
+    };
+    let root = super::host::bindings_root(&home.0);
+    config.bindings = Some(root.clone());
+    config.stand_down = true;
+    let adapter = enter_within(config, Duration::from_secs(3), LONG)
+        .await
+        .unwrap();
+    let binding = super::host::binding_path(&root, BANK, agent).unwrap();
+    let stuck = stuck_queue(&binding).await;
+    fixture.heartbeat.lock().unwrap().push_back((
+        200,
+        json!({"generation":1,"pending_count":0,"pending_preview":[],"ring_offer":{"generation":1}}),
+    ));
+    tokio::time::timeout(SOON, adapter.heartbeat())
+        .await
+        .expect("the confirm step waited for the stuck binding queue")
+        .unwrap();
+    drop(stuck);
+    state::drain(&binding).await;
+    adapter.close().await;
+}
+
+// Finding 5: a binding write whose wait gave up still counts as queued, so
+// an older generation asked for meanwhile is not written after it; a write
+// that then fails gives its claim back, so a generation newer than the one
+// on disk is written again.
+#[tokio::test]
+async fn a_binding_generation_whose_wait_gave_up_is_not_replaced_by_an_older_one() {
+    use super::adapter::{Bind, Bound, Generations, Late};
+    let home = Home::new();
+    let path = home.0.join("binding");
+    let generations = Arc::new(Generations::default());
+    // A start's total already used up: the wait gives up at once, and the
+    // job stays queued, held until released.
+    let cut = Bound::with_total(LONG, Duration::ZERO);
+    let long = Bound::step(Some(LONG));
+    let write = |generation: &'static str, gate: Option<std::sync::mpsc::Receiver<()>>| {
+        let target = path.clone();
+        move || {
+            if let Some(gate) = gate {
+                let _ = gate.recv();
+            }
+            std::fs::write(&target, generation)
+                .map(|()| true)
+                .map_err(|_| "state_unavailable")
+        }
+    };
+    let (release, gate) = std::sync::mpsc::channel();
+    assert_eq!(
+        generations
+            .write(&path, 2, true, &cut, write("2", Some(gate)))
+            .await,
+        Bind::Late(Late::Spent(Duration::ZERO))
+    );
+    assert_eq!(
+        generations
+            .write(&path, 1, true, &long, write("1", None))
+            .await,
+        Bind::Older
+    );
+    drop(release);
+    state::drain(&path).await;
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "2");
+    // Generation 4's job fails after its wait gave up: the binding on disk
+    // is still generation 2, so generation 3, newer than that, is written.
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let failing = move || {
+        let _ = gate.recv();
+        Err("state_unavailable")
+    };
+    assert_eq!(
+        generations.write(&path, 4, true, &cut, failing).await,
+        Bind::Late(Late::Spent(Duration::ZERO))
+    );
+    drop(release);
+    state::drain(&path).await;
+    assert_eq!(
+        generations
+            .write(&path, 3, true, &long, write("3", None))
+            .await,
+        Bind::Done(true)
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "3");
+}
+
+// Tests below use this fix's own helpers (`wait_local`).
+
+// F10 (2): a job that outlasted a wait and then finished has freed its
+// queue: the next step there is waited for as usual.
+#[tokio::test]
+async fn a_queue_whose_overrun_job_finished_waits_as_usual() {
+    use super::adapter::{Bound, quietly_bounded};
+    let home = Home::new();
+    let queue = home.0.join("queue");
+    let bound = Bound::step(Some(Duration::from_millis(300)));
+    let (held, running, release) = gated_job(&queue, || ());
+    running.await.unwrap();
+    assert!(quietly_bounded(&bound, &queue, held).await.is_none());
+    drop(release);
+    state::drain(&queue).await;
+    // The next job ends a moment after it starts. A wait cut at once gives
+    // up within a timer tick, before that; a wait that runs has 10 s.
+    let (next, running, release) = gated_job(&queue, || 42);
+    let long = Bound::step(Some(Duration::from_secs(10)));
+    let waited = quietly_bounded(&long, &queue, next);
+    let (result, ()) = tokio::join!(waited, async {
+        if running.await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(release);
+        }
+    });
+    assert_eq!(result, Some(Ok(42)));
+}
+
+// F10 (3): a stuck queue does not shorten another queue's bound: the state
+// disk is healthy (each save held only a moment) while the digest's queue
+// is stuck.
+#[tokio::test]
+async fn a_stuck_digest_queue_leaves_the_state_save_its_bound() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let board = codex_board(&fixture, &home, |_| {}).await;
+    let digest = board.config(Some(BANK), None).digest.unwrap();
+    let _stuck = stuck_queue(&digest).await;
+    let _state = state::slow_disk::slow(&home.0.join("agents"), Duration::from_millis(300));
+    let adapter = tokio::time::timeout(SOON, enter_thread(&board))
+        .await
+        .expect("the entry waited for the stuck digest queue")
+        .unwrap_or_else(|hint| panic!("the healthy state disk was cut: {hint}"));
+    assert!(board.config(Some(BANK), None).state.unwrap().exists());
+    drop(adapter);
+    board.close().await;
+}
+
+// F10 (4): the job a wait gave up on still runs to its end, and a step
+// queued behind it (an `async fn`'s, queued on its first poll) is not waited
+// for, still queued, and does not overtake it.
+#[tokio::test]
+async fn a_hung_job_runs_to_its_end_and_nothing_overtakes_it() {
+    use super::adapter::{Bound, Late, quietly_bounded, wait_local};
+    let home = Home::new();
+    let queue = home.0.join("queue");
+    let step = Duration::from_millis(300);
+    let bound = Bound::step(Some(step));
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (held, running, release) = {
+        let order = order.clone();
+        gated_job(&queue, move || order.lock().unwrap().push("held"))
+    };
+    running.await.unwrap();
+    assert!(quietly_bounded(&bound, &queue, held).await.is_none());
+    let behind = {
+        let (order, queue) = (order.clone(), queue.clone());
+        async move {
+            state::offload(&queue, move || {
+                order.lock().unwrap().push("behind");
+                Ok(())
+            })
+            .await
+        }
+    };
+    // The held job cannot end while gated, so a wait for it would run its
+    // whole bound; with a bound far past the timeout, only a wait that did
+    // not wait returns in time.
+    let behind = tokio::time::timeout(
+        Duration::from_secs(10),
+        wait_local(&Bound::step(Some(LONG)), &queue, behind),
+    )
+    .await
+    .expect("the step behind the hung job was waited for");
+    assert_eq!(behind.err(), Some(Late::Behind(LONG)));
+    drop(release);
+    state::drain(&queue).await;
+    assert_eq!(*order.lock().unwrap(), ["held", "behind"]);
+}
+
+// Item 8 (#2362): what close leaves when its wait on the digest's queue gives
+// up, and the `<key>.sub-*` markers it removes apart from that queue.
+
+/// Synthetic T3 placeholders for a session that writes the `<key>.t3` marker.
+const THREAD: &str = "mcp:00000000-0000-4000-8000-000000000001";
+const ENV: &str = "00000000-0000-4000-8000-0000000000e1";
+const AGENT: &str = "0123456789abcdef0123456789abcdef";
+const ATTACHMENT: &str = "fedcba9876543210fedcba9876543210";
+const OTHER: &str = "11111111111111111111111111111111";
+/// Where a child process test finds its parent's home folder.
+const CHILD_HOME: &str = "PSEUDOLIFE_BOARD_TEST_CHILD_HOME";
+
+/// A T3 provider shim's config, which writes the `<key>.t3` marker and
+/// `<key>.agent` before it attaches; its register answer names [`AGENT`].
+fn t3_config(fixture: &Fixture, home: &Home) -> super::adapter::Config {
+    fixture.answer(
+        "register",
+        Answer::json(
+            200,
+            json!({"agent_id":AGENT,"credential":"fixture-agent-key"}),
+        ),
+    );
+    let mut config = adapter_config(fixture, home);
+    config.codex = false;
+    config.ring = true;
+    config.host = super::host::Detected::Route {
+        thread_id: THREAD.into(),
+        env: ENV.into(),
+    };
+    config.bindings = Some(home.0.join("routes"));
+    config.attachment = Some(ATTACHMENT.into());
+    config.stand_down = true;
+    config
+}
+
+/// Wait until `path` has had more than `count` jobs queued.
+async fn queued_past(path: &std::path::Path, count: usize) {
+    tokio::time::timeout(SOON, async {
+        while state::slow_disk::queued(path) <= count {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("nothing more was queued on {}", path.display()));
+}
+
+/// The names in `folder` that start with `prefix`, sorted.
+fn names_with(folder: &std::path::Path, prefix: &str) -> Vec<String> {
+    let mut names = std::fs::read_dir(folder)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(prefix))
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+// Item 8 (i): the subagent markers are removed on a blocking task of their
+// own, started before close's bounded wait, so a digest queue held by a
+// write that outlasted its bound does not keep them; only `<key>.sub-*`
+// goes, and the rest of the removal stays queued behind that write.
+#[tokio::test]
+async fn close_removes_the_subagent_markers_past_a_stuck_digest_queue() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let adapter = enter_within(adapter_config(&fixture, &home), LONG, LONG)
+        .await
+        .unwrap();
+    let digest = home.0.join("digest.txt");
+    state::drain(&digest).await;
+    assert!(digest.exists());
+    for name in [
+        "digest.sub-one",
+        "digest.sub-two",
+        "other.sub-one",
+        "digest.subagent",
+    ] {
+        std::fs::write(home.0.join(name), "child\n").unwrap();
+    }
+    let stuck = stuck_queue(&digest).await;
+    tokio::time::timeout(SOON, adapter.close())
+        .await
+        .expect("close waited for the stuck digest queue");
+    assert_eq!(
+        names_with(&home.0, "digest.sub-"),
+        Vec::<String>::new(),
+        "a stuck digest queue kept the subagent markers past close"
+    );
+    assert!(home.0.join("other.sub-one").exists());
+    assert!(home.0.join("digest.subagent").exists());
+    assert!(
+        digest.exists(),
+        "the digest's removal overtook the write that holds its queue"
+    );
+    drop(stuck);
+    state::drain(&digest).await;
+    assert!(!digest.exists());
+}
+
+// Item 8, condition 4 (a): after close gave up on a write that outlasted its
+// bound, in a process that keeps running, the removal it left queued runs
+// once that write ends, and before anything queued after it.
+#[tokio::test]
+async fn a_cleanup_left_at_close_runs_when_the_slow_write_ends_and_before_later_jobs() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let adapter = enter_within(adapter_config(&fixture, &home), LONG, LONG)
+        .await
+        .unwrap();
+    let digest = home.0.join("digest.txt");
+    state::drain(&digest).await;
+    std::fs::write(digest.with_extension("turn"), "1\n").unwrap();
+    let stuck = stuck_queue(&digest).await;
+    tokio::time::timeout(SOON, adapter.close())
+        .await
+        .expect("close waited for the stuck digest queue");
+    let left = ["txt", "turn", "agent"].map(|extension| digest.with_extension(extension));
+    assert!(left.iter().all(|file| file.exists()));
+    let later = {
+        let left = left.clone();
+        state::offload(&digest, move || {
+            Ok(left
+                .iter()
+                .filter(|file| file.exists())
+                .cloned()
+                .collect::<Vec<_>>())
+        })
+    };
+    drop(stuck);
+    let seen = tokio::time::timeout(SOON, later)
+        .await
+        .expect("the job queued after the cleanup did not run")
+        .unwrap();
+    assert_eq!(
+        seen,
+        Vec::<std::path::PathBuf>::new(),
+        "a job queued after the cleanup ran before it"
+    );
+}
+
+// Item 8, condition 4 (b): a new registration of the same digest in the same
+// process (so the same attachment id), whose marker and `.agent` write is
+// queued behind the removal close left, keeps its files. The removal is
+// held by its subagent markers' step, so the successor's write really is
+// queued behind it before it runs; the successor's attach is held, so no
+// later write of its own can hide a removal that ran after its files.
+#[tokio::test]
+async fn a_successor_queued_behind_a_left_cleanup_keeps_its_files() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let first = enter_within(t3_config(&fixture, &home), LONG, LONG)
+        .await
+        .unwrap();
+    let digest = home.0.join("digest.txt");
+    state::drain(&digest).await;
+    let (marker, agent) = (digest.with_extension("t3"), digest.with_extension("agent"));
+    assert!(marker.exists() && agent.exists());
+    let stuck = stuck_queue(&digest).await;
+    let markers = state::slow_disk::hold_markers(&digest);
+    let before = state::slow_disk::queued(&digest);
+    let closing = tokio::spawn(async move { first.close().await });
+    queued_past(&digest, before).await;
+    // The write ends; the removal heads the queue, held by the markers' step.
+    drop(stuck);
+    let behind = state::slow_disk::queued(&digest);
+    let (attach, mut attaching) = Answer::json(
+        200,
+        json!({"generation":1,"pending_count":1,"pending_preview":[]}),
+    )
+    .gated();
+    fixture.answer("attach", attach);
+    let second = tokio::spawn(enter_within(t3_config(&fixture, &home), LONG, LONG));
+    queued_past(&digest, behind).await;
+    assert!(
+        marker.exists() && agent.exists(),
+        "the removal ran before the successor's write was queued behind it"
+    );
+    markers.open();
+    // The successor sends its attach only once its marker and `.agent` are
+    // written; whatever its queue holds then runs before this drain ends.
+    tokio::time::timeout(SOON, attaching.wait())
+        .await
+        .expect("the successor did not attach");
+    tokio::time::timeout(SOON, state::drain(&digest))
+        .await
+        .expect("the digest's queue did not drain");
+    assert_eq!(
+        std::fs::read_to_string(&agent).ok().as_deref(),
+        Some(format!("{AGENT}\n").as_str()),
+        "the successor's .agent was removed after it was written"
+    );
+    assert!(
+        std::fs::read_to_string(&marker)
+            .is_ok_and(|text| text.starts_with(&format!("{ATTACHMENT}\n"))),
+        "the successor's marker was removed after it was written"
+    );
+    attaching.release();
+    let second = tokio::time::timeout(SOON, second)
+        .await
+        .expect("the successor's entry did not finish")
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(SOON, closing)
+        .await
+        .expect("close did not return")
+        .unwrap();
+    state::drain(&digest).await;
+    assert_eq!(
+        std::fs::read_to_string(&agent).ok().as_deref(),
+        Some(format!("{AGENT}\n").as_str()),
+        "the successor's .agent was removed"
+    );
+    assert!(
+        std::fs::read_to_string(&marker)
+            .is_ok_and(|text| text.starts_with(&format!("{ATTACHMENT}\n"))),
+        "the successor's marker was removed"
+    );
+    second.close().await;
+}
+
+// Item 8, condition 4 (c): a process that exits right after close gave up.
+// Close returns within its bound; the process does not exit before the
+// running write has ended (the runtime joins it), and the removal queued
+// behind it is dropped with the runtime, so exactly the files the close line
+// names are left, and the subagent markers are gone.
+#[test]
+fn a_process_exiting_after_a_close_give_up_leaves_exactly_the_named_files() {
+    const CLOSED: &str = "test: close returned";
+    let name = "a_process_exiting_after_a_close_give_up_leaves_exactly_the_named_files";
+    if std::env::var(CHILD).ok().as_deref() == Some(name) {
+        let home = Home(std::env::var_os(CHILD_HOME).unwrap().into());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let fixture = Fixture::new(0);
+            let adapter = enter_within(t3_config(&fixture, &home), LONG, LONG)
+                .await
+                .unwrap();
+            let digest = home.0.join("digest.txt");
+            state::drain(&digest).await;
+            for extension in ["seen", "ring", "turn"] {
+                std::fs::write(digest.with_extension(extension), "1\n").unwrap();
+            }
+            std::fs::write(home.0.join("digest.sub-child"), "child\n").unwrap();
+            let (release, landed) = (home.0.join("release"), home.0.join("landed"));
+            let (running, started) = tokio::sync::oneshot::channel();
+            drop(state::offload(&digest, move || {
+                let _ = running.send(());
+                while !release.exists() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                std::fs::write(&landed, "landed\n").map_err(|_| "write")
+            }));
+            started.await.unwrap();
+            state::overran(&digest);
+            tokio::time::timeout(SOON, adapter.close())
+                .await
+                .expect("close waited for the stuck digest queue");
+            eprintln!("{CLOSED}");
+        });
+        // The parent's folder: it removes it.
+        std::mem::forget(home);
+        drop(runtime);
+        return;
+    }
+    use std::io::BufRead;
+    let home = Home::new();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("board::enter_budget_tests::{name}"),
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD, name)
+        .env(CHILD_HOME, &home.0)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (lines, read) = std::sync::mpsc::channel();
+    for stream in [
+        Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
+        Box::new(child.stderr.take().unwrap()),
+    ] {
+        let lines = lines.clone();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stream).lines() {
+                let _ = lines.send(line.unwrap_or_default());
+            }
+        });
+    }
+    drop(lines);
+    let mut output = Vec::new();
+    while output.last().is_none_or(|line: &String| line != CLOSED) {
+        let line = read
+            .recv_timeout(SOON)
+            .unwrap_or_else(|_| panic!("close did not return in time: {output:#?}"));
+        output.push(line);
+    }
+    // The write close gave up on still runs, so the process is still here.
+    assert!(child.try_wait().unwrap().is_none(), "{output:#?}");
+    let given_up = output
+        .iter()
+        .filter(|line| line.contains("while this session closed, a board file job in"))
+        .collect::<Vec<_>>();
+    assert_eq!(given_up.len(), 1, "{output:#?}");
+    assert!(
+        given_up[0].contains("had already run over 60 s, so close did not wait for it; the removal of this session's files there (digest.txt, digest.seen, digest.ring, digest.turn, and digest.agent, digest.t3 while they name this session) runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites digest.txt, digest.agent, digest.t3; its subagent markers were removed."),
+        "{}",
+        given_up[0]
+    );
+    std::fs::write(home.0.join("release"), "").unwrap();
+    // Its output ends when it exits.
+    loop {
+        match read.recv_timeout(SOON) {
+            Ok(line) => output.push(line),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(_) => panic!("the process did not exit: {output:#?}"),
+        }
+    }
+    let status = child.wait().unwrap();
+    assert!(status.success(), "{output:#?}");
+    assert!(
+        output.iter().any(|line| line.contains("1 passed")),
+        "{output:#?}"
+    );
+    assert!(
+        home.0.join("landed").exists(),
+        "the process exited before the running write ended"
+    );
+    assert_eq!(
+        names_with(&home.0, "digest."),
+        [
+            "digest.agent",
+            "digest.ring",
+            "digest.seen",
+            "digest.t3",
+            "digest.turn",
+            "digest.txt"
+        ],
+        "the files left are not those the line names"
+    );
+}
+
+// Item 8, condition 1: a session's next start over the files a give-up (or
+// a killed shim) left numbers its digest above the leftover digest and
+// `.seen`, rewrites the digest, `.agent` and the marker, and hints.
+#[tokio::test]
+async fn a_start_over_its_own_leftover_files_numbers_above_and_rewrites_them() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let digest = home.0.join("digest.txt");
+    // As the shim and the hooks leave them: private files.
+    for (file, text) in [
+        (digest.clone(), "7\nan earlier digest\n".to_owned()),
+        (digest.with_extension("seen"), "9\n".to_owned()),
+        (digest.with_extension("agent"), format!("{OTHER}\n")),
+        (
+            digest.with_extension("t3"),
+            format!("{OTHER}\n1\nadmitted\n"),
+        ),
+    ] {
+        state::atomic_write(&file, text.as_bytes(), None).unwrap();
+    }
+    let adapter = enter_within(t3_config(&fixture, &home), LONG, LONG)
+        .await
+        .unwrap();
+    state::drain(&digest).await;
+    assert_eq!(
+        first_line(&digest),
+        "10",
+        "the digest was not numbered above the leftover digest and .seen"
+    );
+    assert_eq!(
+        std::fs::read_to_string(digest.with_extension("agent")).unwrap(),
+        format!("{AGENT}\n")
+    );
+    assert!(
+        std::fs::read_to_string(digest.with_extension("t3"))
+            .unwrap()
+            .starts_with(&format!("{ATTACHMENT}\n"))
+    );
+    assert!(
+        adapter.deliver_hint().await.is_some(),
+        "the start over leftover files delivered no hint"
+    );
+    state::drain(&digest).await;
+    assert_eq!(
+        std::fs::read_to_string(digest.with_extension("seen"))
+            .unwrap()
+            .trim(),
+        "10"
+    );
+    adapter.close().await;
+}
+
+/// The string and char literals of Rust `source` (comments skipped; raw,
+/// byte and C strings included) that could name a subagent marker: any
+/// holding `sub-` or ending in `.sub`, and one ending in `sub` whose next
+/// literal starts with `-` (as `concat!("sub", "-x")`), each with the `fn`
+/// declared last before it.
+fn marker_literals(source: &str) -> Vec<(String, String)> {
+    let (code, literals) = lex(source);
+    let mut found = Vec::new();
+    for (index, (at, text)) in literals.iter().enumerate() {
+        let split = text.ends_with("sub")
+            && literals
+                .get(index + 1)
+                .is_some_and(|(_, next)| next.starts_with('-'));
+        if text.contains("sub-") || text.ends_with(".sub") || split {
+            found.push((enclosing_fn(&code[..*at]), text.clone()));
+        }
+    }
+    found
+}
+
+/// `source` with comments and literal contents blanked, and each string
+/// literal's contents with its offset in that text.
+fn lex(source: &str) -> (String, Vec<(usize, String)>) {
+    let chars = source.chars().collect::<Vec<_>>();
+    let at = |index: usize| chars.get(index).copied();
+    let ident = |index: Option<usize>| {
+        index
+            .and_then(|index| chars.get(index))
+            .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+    };
+    let (mut code, mut literals, mut i) = (String::new(), Vec::new(), 0);
+    while i < chars.len() {
+        let (c, next) = (chars[i], at(i + 1));
+        if c == '/' && next == Some('/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && next == Some('*') {
+            let mut depth = 0;
+            while i < chars.len() {
+                if chars[i] == '/' && at(i + 1) == Some('*') {
+                    depth += 1;
+                    i += 2;
+                } else if chars[i] == '*' && at(i + 1) == Some('/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            code.push(' ');
+            continue;
+        }
+        // A raw string `r#*"`, also after `b` or `c`; not a raw identifier.
+        let prefixed = i >= 1 && matches!(chars[i - 1], 'b' | 'c') && !ident(i.checked_sub(2));
+        if c == 'r' && (!ident(i.checked_sub(1)) || prefixed) {
+            let mut quote = i + 1;
+            while at(quote) == Some('#') {
+                quote += 1;
+            }
+            if at(quote) == Some('"') {
+                let hashes = quote - i - 1;
+                let mut end = quote + 1;
+                while end < chars.len()
+                    && !(chars[end] == '"' && (1..=hashes).all(|h| at(end + h) == Some('#')))
+                {
+                    end += 1;
+                }
+                literals.push((
+                    code.len(),
+                    chars[quote + 1..end.min(chars.len())].iter().collect(),
+                ));
+                code.push_str("\"\"");
+                i = end + 1 + hashes;
+                continue;
+            }
+        }
+        if c == '"' {
+            let (mut end, mut text) = (i + 1, String::new());
+            while end < chars.len() && chars[end] != '"' {
+                if chars[end] == '\\' {
+                    text.push('\\');
+                    end += 1;
+                }
+                if let Some(c) = at(end) {
+                    text.push(c);
+                }
+                end += 1;
+            }
+            literals.push((code.len(), text));
+            code.push_str("\"\"");
+            i = end + 1;
+            continue;
+        }
+        if c == '\'' {
+            // A char literal; otherwise a lifetime or label, left as code.
+            let end = if next == Some('\\') {
+                (i + 3..chars.len()).find(|&end| chars[end] == '\'')
+            } else {
+                (at(i + 2) == Some('\'')).then_some(i + 2)
+            };
+            if let Some(end) = end {
+                literals.push((code.len(), chars[i + 1..end].iter().collect()));
+                code.push_str("' '");
+                i = end + 1;
+                continue;
+            }
+        }
+        code.push(c);
+        i += 1;
+    }
+    (code, literals)
+}
+
+/// The name of the last `fn` declared in `code`.
+fn enclosing_fn(code: &str) -> String {
+    code.rmatch_indices("fn ")
+        .find(|(at, _)| {
+            !code[..*at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
+        .map(|(at, _)| {
+            code[at + 3..]
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+// Item 8 (i), condition 2: no queue order is needed for the subagent
+// markers' removal only while the shim never writes one; only the plugin's
+// `subagent-board.sh` does. Every string literal in the shim's source that
+// could build a marker's name is one of the two that only read or remove
+// them, and the prefix helper is called only by the hint check and the
+// removal. This file, whose fixtures write markers, is the one exception.
+#[test]
+fn the_shim_never_writes_a_subagent_marker() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let (mut found, mut prefix_calls, mut pending) = (Vec::new(), Vec::new(), vec![root.clone()]);
+    while let Some(folder) = pending.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let file = path
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !file.ends_with(".rs") || file == "board/enter_budget_tests.rs" {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            for (function, text) in marker_literals(&source) {
+                found.push((file.clone(), function, text));
+            }
+            let (code, _) = lex(&source);
+            for (at, _) in code.match_indices("subagent_prefix(") {
+                if !code[..at].trim_end().ends_with("fn") {
+                    prefix_calls.push((file.clone(), enclosing_fn(&code[..at])));
+                }
+            }
+        }
+    }
+    found.sort();
+    prefix_calls.sort();
+    let owned = |items: &[(&str, &str, &str)]| {
+        items
+            .iter()
+            .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        found,
+        owned(&[
+            ("board/adapter.rs", "subagent_prefix", "{}.sub-"),
+            ("board/adapter.rs", "sweep_stale", ".sub-"),
+        ]),
+        "a new literal could name a subagent marker; if the shim now writes one, close's removal of them needs the digest's queue order again"
+    );
+    assert_eq!(
+        prefix_calls,
+        [
+            ("board/adapter.rs".to_owned(), "deliver_hint".to_owned()),
+            (
+                "board/adapter.rs".to_owned(),
+                "remove_subagent_markers".to_owned()
+            ),
+        ]
+    );
+}
+
+// The scan above reads literals, not comments or near-miss names, and keeps
+// its place past char literals, lifetimes, raw strings and escapes.
+#[test]
+fn the_marker_scan_reads_literals_past_near_misses() {
+    let texts = |source: &str| {
+        marker_literals(source)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+    };
+    assert!(texts("// writes x.sub-1\n/* a /* \".sub-\" */ b */ fn f() {}").is_empty());
+    assert!(texts(r#"fn f() { run("subcommand"); let s = "subagent"; }"#).is_empty());
+    assert_eq!(texts(r#"fn f() { let q = '"'; w(".sub-1"); }"#), [".sub-1"]);
+    assert_eq!(
+        texts(r#"fn f() { let q = '\''; w("a.sub-"); }"#),
+        ["a.sub-"]
+    );
+    assert_eq!(
+        texts(r#"fn f<'a>(x: &'a str) { w(x, "k.sub-1"); }"#),
+        ["k.sub-1"]
+    );
+    assert_eq!(
+        texts(r##"fn f() { w(r#"a "q" b.sub-c"#); }"##),
+        [r#"a "q" b.sub-c"#]
+    );
+    assert_eq!(texts(r#"fn f() { w("\".sub-"); }"#), [r#"\".sub-"#]);
+    assert_eq!(
+        texts(r#"fn f() { let r#type = 1; w(br"x.sub-"); }"#),
+        ["x.sub-"]
+    );
+    assert_eq!(
+        texts(r#"fn f() { w(format!("{}.sub-{}", a, b)); }"#),
+        ["{}.sub-{}"]
+    );
+    assert_eq!(texts(r#"fn f() { w(concat!(".sub", "-x")); }"#), [".sub"]);
+    assert_eq!(texts(r#"fn f() { w(concat!("sub", "-x")); }"#), ["sub"]);
+    assert_eq!(texts(r#"fn f() { w(concat!("sub", '-', "x")); }"#), ["sub"]);
+    assert!(texts(r#"fn f() { w("shared/sub", "file"); }"#).is_empty());
+    assert_eq!(
+        marker_literals(r#"fn reader() { let s = "fn x"; } fn writer() { w(".sub-") }"#),
+        [("writer".to_owned(), ".sub-".to_owned())]
+    );
+}
+
+// Item 8, conditions 3 and 4: close that waits out its own bound (a write
+// slower than the step at exit, not one already marked) waits for its
+// removal and the subagent markers' together, so it returns after one step,
+// not two; its line says the write was still running and that the markers
+// are still being removed, and they go once their step ends.
+#[tokio::test]
+async fn close_waiting_out_its_bound_says_the_markers_are_still_being_removed() {
+    /// Close's bound here: two of them one after the other outlast [`SOON`].
+    const STEP: Duration = Duration::from_secs(12);
+    let name = "close_waiting_out_its_bound_says_the_markers_are_still_being_removed";
+    if let Some(stderr) = child_stderr(name) {
+        assert_eq!(
+            lines_with(&stderr, "while this session closed, a board file job in"),
+            1,
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("was still running after the 12 s close waits; the removal of this session's files there (digest.txt, digest.seen, digest.ring, digest.turn, digest.agent) runs once it ends"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("; its subagent markers are still being removed, and this process waits for that before it exits. Fix: check that disk."),
+            "{stderr}"
+        );
+        return;
+    }
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let adapter = enter_within(adapter_config(&fixture, &home), LONG, STEP)
+        .await
+        .unwrap();
+    let digest = home.0.join("digest.txt");
+    state::drain(&digest).await;
+    std::fs::write(home.0.join("digest.sub-child"), "child\n").unwrap();
+    let (job, running, release) = gated_job(&digest, || ());
+    drop(job);
+    running.await.unwrap();
+    let markers = state::slow_disk::hold_markers(&digest);
+    tokio::time::timeout(SOON, adapter.close())
+        .await
+        .expect("close waited its bound twice");
+    assert!(home.0.join("digest.sub-child").exists());
+    markers.open();
+    tokio::time::timeout(SOON, async {
+        while home.0.join("digest.sub-child").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the subagent markers were not removed once their step ended");
+    drop(release);
+    state::drain(&digest).await;
+    assert!(!digest.exists());
+}
