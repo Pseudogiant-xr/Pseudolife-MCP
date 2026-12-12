@@ -3335,3 +3335,13 @@ def test_a_removed_build_leaves_no_cause_behind(tmp_path):
     steps = f"- run: {BUILD} | tee build.log\n- run: docker image rm app:prep\n- run: docker run --rm app:prep true\n"
     found = reasons(make_root(tmp_path, "", R7_FILES, jobs=r7_job(steps)))
     assert any("no earlier step of this job built and loaded `app:prep`" in reason for reason in found), found
+
+
+# A local docker action's `runs.image` is read as a `uses:` value: an image
+# or a Dockerfile there is refused in every form, pinned or not.
+@pytest.mark.parametrize("image", ["docker://ubuntu:latest", f"docker://{PINNED}", "Dockerfile"])
+def test_a_local_docker_action_image_is_refused(tmp_path, image):
+    files = {".github/actions/a/action.yml": f"runs:\n  using: docker\n  image: {image}\n",
+             ".github/actions/a/Dockerfile": "FROM ubuntu:latest\n"}
+    found = reasons(make_root(tmp_path, "- uses: ./.github/actions/a\n", files))
+    assert any(f"`uses: {image}`" in reason for reason in found), found
