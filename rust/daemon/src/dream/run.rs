@@ -2041,6 +2041,11 @@ impl Pass<'_> {
         // traces off the claim's note is still checked under the write
         // lock, so a claim from a note forgotten mid-pass writes nothing.
         let source = match src_id {
+            // A confirm-only add's note does not state the member (the
+            // literal gate found it uncited): it is checked under the lock
+            // but names no source, since naming it would keep the member
+            // through a forget of the note that did supply it.
+            Some(id) if confirm_only => crate::stores::sources::Source::Uncited(id),
             Some(id) if self.svc.config.memory.traces_enabled => {
                 crate::stores::sources::Source::Entry(id)
             }
@@ -2057,15 +2062,7 @@ impl Pass<'_> {
                 a.dream = true;
                 a.confirm_only = confirm_only;
                 a.before_write = before_write.clone();
-                // A confirm-only add names no source: its note does not
-                // state the member (the literal gate found it uncited), so
-                // stamping the note would keep the member through a forget
-                // of the note that did supply it (#2377).
-                a.source = if confirm_only {
-                    crate::stores::sources::Source::None
-                } else {
-                    source.clone()
-                };
+                a.source = source.clone();
                 crate::set_members::set_add(
                     self.svc,
                     self.ready,

@@ -912,7 +912,8 @@ async fn an_unsourced_claim_leaves_the_member_it_confirms_unknown() {
 /// A claim the literal gate let through only because it names a current
 /// member (#2352's exemption) confirms that member without naming its note,
 /// which does not state it: forgetting the note that did supply the member
-/// still retires it.
+/// still retires it. Its note is still checked under the write lock, so one
+/// forgotten mid-pass confirms nothing.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn an_exempt_confirm_does_not_keep_a_member_through_a_forget_of_its_note() {
@@ -942,6 +943,38 @@ async fn an_exempt_confirm_does_not_keep_a_member_through_a_forget_of_its_note()
     let want = [live("Switch 2", "current", known(&[a], false))];
     assert_eq!(resident(&ready, "user", "consoles"), want);
     assert_eq!(stored(&ready, "user", "consoles").await, want);
+
+    // The same claim from a note forgotten after the pass pulled it.
+    let c_note = "My Switch is still going strong.";
+    let c_id = store_note(&svc, &ready, &caller, c_note).await;
+    let confirmed = |ready: &Ready| {
+        ready
+            .cortex
+            .snapshot()
+            .members("user", "consoles")
+            .iter()
+            .map(|r| r.last_confirmed)
+            .collect::<Vec<_>>()
+    };
+    let before = confirmed(&ready);
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = super::pass(&svc, &ready, &caller, run_id);
+    pass.cfg = &on;
+    pass.batch_text = c_note.into();
+    forget(&svc, &ready, c_note).await;
+    pass.claim(&c, Some(c_id), None, &HashSet::new(), &mut Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        pass.c.tally.get("source_forgotten"),
+        Some(&json!(1)),
+        "{:?}",
+        pass.c.tally
+    );
+    assert_eq!(pass.c.literal_exempt_confirmed, 0);
+    assert_eq!(confirmed(&ready), before, "a forgotten note confirmed");
+    assert_eq!(journal_rows(&ready, run_id).await.len(), 0);
+    assert_eq!(resident(&ready, "user", "consoles"), want);
 
     let out = forget(&svc, &ready, a_note).await;
     assert_eq!(resident(&ready, "user", "consoles"), [], "{out}");

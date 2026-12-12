@@ -73,6 +73,12 @@ pub enum Source {
     /// ([`settle`]), so a claim from a note forgotten mid-pass writes
     /// nothing whatever the traces setting.
     Untraced(i64),
+    /// A dream claim from this entry that the entry does not state: the
+    /// literal gate's confirm-only exemption (spec DR7). Checked as
+    /// [`Source::Entry`] is ([`settle`]), so a claim from a note forgotten
+    /// mid-pass writes nothing, but written as [`Source::None`]: the note
+    /// is no source of the member it confirms.
+    Uncited(i64),
     /// A rollback restoring a record it displaced: these are that record's
     /// tokens, carried as they were (none at all for a record written
     /// before the tokens existed, whose source set stays unknown).
@@ -142,7 +148,7 @@ impl Source {
     /// reserved tokens and nothing else.
     fn tokens(&self) -> Vec<String> {
         match self {
-            Source::None | Source::Unknown | Source::Untraced(_) => Vec::new(),
+            Source::None | Source::Unknown | Source::Untraced(_) | Source::Uncited(_) => Vec::new(),
             Source::Entry(id) => vec![entry_token(*id)],
             Source::Hand => vec![HAND.to_string()],
             // The mark is the carried record's own history, not a source:
@@ -299,7 +305,7 @@ pub enum Settled {
 /// The entries `source` names: those a writer checks before stamping.
 pub fn entries_named(source: &Source) -> Vec<i64> {
     match source {
-        Source::Entry(id) | Source::Untraced(id) => vec![*id],
+        Source::Entry(id) | Source::Untraced(id) | Source::Uncited(id) => vec![*id],
         Source::Carry(tokens) => named_entries(tokens).into_iter().collect(),
         _ => Vec::new(),
     }
@@ -307,8 +313,8 @@ pub fn entries_named(source: &Source) -> Vec<i64> {
 
 /// Settles a write's source against what the bank holds now, under the
 /// write lock (`state` answers for each of [`entries_named`]): a claim from
-/// an entry that is gone writes nothing, and an untraced claim from a live
-/// one is written as of unknown source. A carried record loses the tokens
+/// an entry that is gone writes nothing, an untraced claim from a live one
+/// is written as of unknown source, and an uncited one as naming none. A carried record loses the tokens
 /// of gone entries and, when that leaves it with no live source by the
 /// forget's own rule ([`left_unsourced`]), gains `sources_forgotten`, as
 /// the forget would have left it; a carried record whose sources were then
@@ -317,8 +323,11 @@ pub fn entries_named(source: &Source) -> Vec<i64> {
 pub fn settle(source: Source, state: impl Fn(i64) -> EntryState) -> Settled {
     let absent = |e: i64| matches!(state(e), EntryState::Forgotten | EntryState::Gone);
     match source {
-        Source::Entry(id) | Source::Untraced(id) if absent(id) => Settled::Forgotten(Some(id)),
+        Source::Entry(id) | Source::Untraced(id) | Source::Uncited(id) if absent(id) => {
+            Settled::Forgotten(Some(id))
+        }
         Source::Untraced(_) => Settled::Write(Source::Unknown),
+        Source::Uncited(_) => Settled::Write(Source::None),
         Source::Carry(tokens) => {
             let forgotten: BTreeSet<i64> = named_entries(&tokens)
                 .into_iter()

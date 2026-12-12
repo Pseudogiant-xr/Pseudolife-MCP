@@ -431,6 +431,25 @@ fn a_write_settles_its_source_against_the_entries_still_there() {
             Settled::Write(Source::Unknown)
         );
     }
+    // A confirm its note does not state (the literal gate's exemption) is
+    // checked the same way, and written naming no source: it changes no
+    // record's tokens.
+    for id in [1, 3] {
+        assert_eq!(
+            settle(Source::Uncited(id), state),
+            Settled::Forgotten(Some(id))
+        );
+    }
+    for id in [2, 5] {
+        assert_eq!(entries_named(&Source::Uncited(id)), [id]);
+        assert_eq!(
+            settle(Source::Uncited(id), state),
+            Settled::Write(Source::None)
+        );
+    }
+    let mut p = vec!["entry:9".to_string()];
+    merge(&mut p, &Source::Uncited(2));
+    assert_eq!(p, ["entry:9"]);
     // Sources naming no entry are never looked up or changed.
     for s in [Source::None, Source::Hand, Source::Unknown] {
         assert!(entries_named(&s).is_empty());
