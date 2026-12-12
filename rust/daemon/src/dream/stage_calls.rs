@@ -1517,7 +1517,14 @@ mod tests {
     /// answer: an error (never an empty reading, which would stamp every
     /// row a leave and mark it judged) naming the cause and the settings.
     fn refused(stage: &str, got: &Result<String, String>) -> bool {
-        got.as_ref().is_err_and(|e| {
+        // `stage_at` shows a judge's error as `{e:?}`: quoted, and with no
+        // quote or backslash inside this text, otherwise unchanged.
+        let unquoted = |e: &String| {
+            e.strip_prefix('"')
+                .and_then(|e| e.strip_suffix('"'))
+                .map(str::to_string)
+        };
+        got.as_ref().err().and_then(unquoted).is_some_and(|e| {
             e.starts_with(&format!(
                 "{stage} failed: the reply has text around its JSON, so its answer cannot be \
                  told from an example;"
@@ -1786,7 +1793,13 @@ mod tests {
         // answers with JSON only, or this judge's mode set to off. It never
         // reads as an outage.
         let x = |stage: &str| format!("Here are my verdicts:\n{}", example(stage));
-        let Err(merge) = stage_at("judge_merges", &x("judge_merges")) else {
+        // The message itself, as the judge's tick logs it.
+        let Err(merge) = extractor::judge_reply(
+            &x("judge_merges"),
+            "judge_merges",
+            judge::MERGE_EFFECT,
+            |raw| judge_rows("judge_merges", raw),
+        ) else {
             panic!("the merge judge read it");
         };
         assert_eq!(
