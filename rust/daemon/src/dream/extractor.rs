@@ -1928,13 +1928,11 @@ pub(super) enum Reading {
     /// non-destructive call takes them.
     Tolerant,
     /// Only a reply that is wholly its answer. The cut is taken only when
-    /// it is the whole reply ([`whole_reply`]), as is the bare-list
-    /// reading, and the first-object reading never: a reply reaches that
-    /// reading only when its cut failed or carried no key, and the cut runs
-    /// to the last `}`, so the text after its first object always holds
-    /// another brace there, and an answer followed by more text is never
-    /// wholly the answer. A cut that decodes but is not the whole reply is
-    /// refused with an error; a cut that fails keeps its error.
+    /// it is the whole reply ([`whole_cut`]), the bare-list reading only
+    /// when the list is ([`whole_reply`]), and the first-object reading
+    /// never, since the object it reads has text after it. A cut that
+    /// decodes but is not the whole reply is refused with an error; a cut
+    /// that fails keeps its decode error.
     Whole,
 }
 
@@ -1942,10 +1940,10 @@ pub(super) enum Reading {
 /// under `verdicts`, a reading taken only when the judge's own row parser
 /// `parse` keeps at least one verdict from it without failing; a
 /// destructive judge reads only a reply that is wholly its answer,
-/// [`Reading::Whole`]: never an object or list with text around it, which
-/// is refused with an error naming the judge's settings), its `verdicts` list (empty for
-/// any other shape) read by `parse`. A decode failure is
-/// `<label> failed: <cause>`.
+/// [`Reading::Whole`]: an object or list with text around it is refused with
+/// an error naming the judge's settings, or fails to decode as before), its
+/// `verdicts` list (empty for any other shape) read by `parse`. A decode
+/// failure is `<label> failed: <cause>`.
 ///
 /// The cost of that refusal: a model that always follows its answer with a
 /// quoted example, or wraps it in any other text, stalls destructive judging
@@ -1966,7 +1964,7 @@ pub(super) fn judge_reply<T>(
         JudgeEffect::Additive => Reading::Tolerant,
     };
     let parsed = read_reply(content, &["verdicts"], yields, reading).map_err(|e| {
-        let refused = e.cause == Cause::Other(NOT_WHOLE.into());
+        let refused = matches!(&e.cause, Cause::Other(name) if name == NOT_WHOLE);
         let mut message = e.label(label, false).message;
         if refused {
             message.push_str(&not_whole_next_step(label));
@@ -1989,27 +1987,32 @@ const NOT_WHOLE_TEXT: &str = "the reply has text around its JSON, so its answer 
      answer (whitespace or one code fence around it), so nothing was applied and these rows \
      are asked again on a later tick";
 
-/// The next step a refused reply's error names: the settings of the judge
-/// `label` names. The reading does not depend on the judge's mode, so
-/// shadow mode refuses the same reply.
+/// The next step a refused reply's error names: the settings that choose
+/// the model of the judge `label` names (`judge_extractor` reads
+/// `judge_model` only beside `judge_url`, else the judge runs on the dream
+/// extractor's model; the merge judge's other opinions have their own), and
+/// the setting that turns that judge off. The reading does not depend on
+/// the judge's mode, so shadow mode refuses the same reply.
 fn not_whole_next_step(label: &str) -> String {
-    let (models, mode) = match label {
+    const FIRST: &str = "memory.deep_dream.judge_url with judge_model; without judge_url the \
+         judges use the dream extractor's model";
+    let (models, off) = match label {
         "judge_merges" => (
-            "memory.deep_dream.judge_model, judge_second_model and judge_third_model",
-            "judge_mode",
+            format!("{FIRST}; judge_second_model and judge_third_model for the other opinions"),
+            "memory.deep_dream.judge_mode to off",
         ),
-        "judge_junk" => ("memory.deep_dream.judge_model", "junk_judge_mode"),
-        "judge_slot_pairs" => ("memory.deep_dream.judge_model", "curation_judge_mode"),
-        _ => ("memory.deep_dream.judge_model", "judges_enabled"),
-    };
-    let off = if mode == "judges_enabled" {
-        "false"
-    } else {
-        "off"
+        "judge_junk" => (FIRST.into(), "memory.deep_dream.junk_judge_mode to off"),
+        "judge_slot_pairs" => (FIRST.into(), "memory.deep_dream.curation_judge_mode to off"),
+        // Every destructive judge has an arm above (stage_calls tests pin
+        // the set); a new one names its own mode before it ships.
+        _ => (
+            FIRST.into(),
+            "this judge's mode in memory.deep_dream to off",
+        ),
     };
     format!(
-        ". Use a judge model that answers with JSON only ({models}), or set \
-         memory.deep_dream.{mode} to {off}; shadow mode reads replies the same way"
+        ". Use a judge model that answers with JSON only ({models}), or set {off}; shadow \
+         mode reads replies the same way"
     )
 }
 

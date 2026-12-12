@@ -1528,8 +1528,10 @@ mod tests {
             e.starts_with(&format!(
                 "{stage} failed: the reply has text around its JSON, so its answer cannot be \
                  told from an example;"
-            )) && e.contains("memory.deep_dream.judge_model")
-                && e.contains(mode_key(stage))
+            )) && e.contains(
+                "memory.deep_dream.judge_url with judge_model; without judge_url the judges use \
+                 the dream extractor's model",
+            ) && e.contains(mode_key(stage))
                 && e.ends_with("shadow mode reads replies the same way")
         })
     }
@@ -1808,9 +1810,10 @@ mod tests {
              told from an example; a merge, junk or slot judge reads only a reply that is wholly \
              its JSON answer (whitespace or one code fence around it), so nothing was applied \
              and these rows are asked again on a later tick. Use a judge model that answers \
-             with JSON only (memory.deep_dream.judge_model, judge_second_model and \
-             judge_third_model), or set memory.deep_dream.judge_mode to off; shadow mode reads \
-             replies the same way"
+             with JSON only (memory.deep_dream.judge_url with judge_model; without judge_url the \
+             judges use the dream extractor's model; judge_second_model and judge_third_model \
+             for the other opinions), or set memory.deep_dream.judge_mode to off; shadow mode \
+             reads replies the same way"
         );
         for stage in ["judge_junk", "judge_slot_pairs"] {
             let Err(e) = stage_at(stage, &x(stage)) else {
