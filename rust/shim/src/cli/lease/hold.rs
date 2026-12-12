@@ -158,7 +158,7 @@ fn live(agent: &Value) -> bool {
         || matches!(agent["lifecycle"].as_str(), Some("attached" | "registered"))
 }
 /// Whether the page shows a live row, other than this holder, carrying the
-/// launcher's episode: only then is the daemon asked to confirm it.
+/// launcher's episode: a launcher with no such row has nothing to skip.
 fn visible(peers: &[Value], own: &str, launcher: &str) -> bool {
     peers.iter().any(|agent| {
         agent["agent_id"] != own && live(agent) && agent["episode"].as_str() == Some(launcher)
@@ -168,7 +168,9 @@ fn visible(peers: &[Value], own: &str, launcher: &str) -> bool {
 /// (idle rows included, which the page leaves out) is exactly one. More
 /// than one (a session resumed in two processes without saved board state,
 /// another host's shim started under it) could hide a peer that did not
-/// start the run, and no count (an older daemon, a timeout) proves nothing.
+/// start the run, and no count (an older daemon) proves nothing. The page
+/// and the count come from one snapshot, so a row that detaches between
+/// them cannot make them disagree.
 fn identified(candidate: Option<&str>, rows: Option<i64>) -> Option<&str> {
     candidate.filter(|_| rows == Some(1))
 }
@@ -231,32 +233,27 @@ impl Notice {
         if Instant::now() >= deadline {
             return;
         }
-        let peers = match tokio::time::timeout_at(deadline, board.agents_page()).await {
-            Ok(Ok((peers, _))) => peers,
-            result => {
-                let why = match result {
-                    Ok(Err(failure)) => failure.text,
-                    _ => "response timed out".into(),
-                };
-                say(&format!(
-                    "lease: could not list the peers to tell about {} ({})",
-                    repr(&self.name),
-                    view::clean_text(&why, 240)
-                ));
-                return;
-            }
-        };
+        let asked = self.launcher.as_deref();
+        let (peers, rows) =
+            match tokio::time::timeout_at(deadline, board.peers_and_rows(asked)).await {
+                Ok(Ok(reply)) => reply,
+                result => {
+                    let why = match result {
+                        Ok(Err(failure)) => failure.text,
+                        _ => "response timed out".into(),
+                    };
+                    say(&format!(
+                        "lease: could not list the peers to tell about {} ({})",
+                        repr(&self.name),
+                        view::clean_text(&why, 240)
+                    ));
+                    return;
+                }
+            };
         let candidate = self
             .launcher
             .as_deref()
             .filter(|id| visible(&peers, &own, id));
-        let rows = match candidate {
-            Some(id) => tokio::time::timeout_at(deadline, board.episode_rows(id))
-                .await
-                .ok()
-                .flatten(),
-            None => None,
-        };
         let launcher = identified(candidate, rows);
         let now = view::now();
         let text = self.text(event);

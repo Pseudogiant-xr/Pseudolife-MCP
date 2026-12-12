@@ -216,28 +216,36 @@ impl Board {
     /// missing from a cut page may still be on the board.
     pub async fn agents_page(&self) -> Result<(Vec<Value>, bool), Failure> {
         let reply = self.post("agents", json!({"limit":50}), true, 5).await?;
-        let Some(agents) = reply["agents"].as_array() else {
-            return Err(Failure::refused(
-                "the daemon's agents reply was not understood",
-            ));
-        };
-        Ok((
-            agents
-                .iter()
-                .filter(|agent| agent.is_object() && agent["agent_id"].is_string())
-                .cloned()
-                .collect(),
-            reply["truncated"] == true,
-        ))
+        Ok((page(&reply)?, reply["truncated"] == true))
     }
-    /// How many live rows besides this one carry `episode`, idle ones
-    /// included, as the daemon counts them; None when the daemon does not
-    /// answer that (one older than #2390 refuses the parameter).
-    pub async fn episode_rows(&self, episode: &str) -> Option<i64> {
-        self.post("agents", json!({"limit":1,"episode":episode}), true, 5)
+    /// The peer page and, when `episode` is given, the daemon's count of the
+    /// live rows besides this one that carry it (idle rows included), both
+    /// from one database snapshot so they agree. A daemon that predates the
+    /// count refuses the parameter, and any daemon refuses an episode no row
+    /// can carry (blank, control characters, over 120 characters): the page
+    /// is then fetched without it and the count is `None`.
+    pub async fn peers_and_rows(
+        &self,
+        episode: Option<&str>,
+    ) -> Result<(Vec<Value>, Option<i64>), Failure> {
+        let Some(episode) = episode else {
+            return Ok((self.agents_page().await?.0, None));
+        };
+        match self
+            .post("agents", json!({"limit":50,"episode":episode}), true, 5)
             .await
-            .ok()?["episode_rows"]
-            .as_i64()
+        {
+            Ok(reply) => Ok((page(&reply)?, reply["episode_rows"].as_i64())),
+            Err(failure)
+                if matches!(
+                    failure.code.as_deref(),
+                    Some("unexpected_parameter" | "invalid_episode")
+                ) =>
+            {
+                Ok((self.agents_page().await?.0, None))
+            }
+            Err(failure) => Err(failure),
+        }
     }
     /// A message that rings a recipient parked on `clears`.
     pub async fn send_clearing(
@@ -305,6 +313,19 @@ impl Board {
     }
 }
 
+/// The agent rows of an `agents` reply.
+fn page(reply: &Value) -> Result<Vec<Value>, Failure> {
+    let Some(agents) = reply["agents"].as_array() else {
+        return Err(Failure::refused(
+            "the daemon's agents reply was not understood",
+        ));
+    };
+    Ok(agents
+        .iter()
+        .filter(|agent| agent.is_object() && agent["agent_id"].is_string())
+        .cloned()
+        .collect())
+}
 fn decode(status: u16, payload: Option<Value>) -> Result<Value, Failure> {
     let code = payload
         .as_ref()
@@ -520,6 +541,112 @@ impl Renewer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A board that answers each `agents` request with `answer(body)` and
+    /// keeps every request body it read.
+    async fn stub(
+        answer: fn(&str) -> (u16, Value),
+    ) -> (Arc<Board>, Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = bodies.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                let split = loop {
+                    if let Some(at) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break at + 4;
+                    }
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(read) => request.extend_from_slice(&buffer[..read]),
+                    }
+                };
+                let head = String::from_utf8_lossy(&request[..split]).to_lowercase();
+                let length: usize = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .map_or(0, |v| v.trim().parse().unwrap());
+                while request.len() < split + length {
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(read) => request.extend_from_slice(&buffer[..read]),
+                    }
+                }
+                let body = String::from_utf8_lossy(&request[split..]).to_string();
+                let (status, reply) = answer(&body);
+                seen.lock().unwrap().push(body);
+                let reply = reply.to_string();
+                let _ = socket
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                            reply.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            }
+        });
+        let board = connected(format!("http://127.0.0.1:{port}"), "token").unwrap();
+        (board, bodies)
+    }
+    fn page_and(rows: Value) -> Value {
+        json!({"agents": [{"agent_id": "peer"}], "truncated": false, "episode_rows": rows})
+    }
+
+    /// #2390: the page and the count come back in one request; a daemon
+    /// that refuses the episode (one older than the count, or an episode no
+    /// row can carry) still gives the page, with no count, so nobody is
+    /// skipped; any other failure is the page's own failure.
+    #[tokio::test]
+    async fn the_launcher_count_rides_on_the_page_and_its_absence_skips_nobody() {
+        let (board, bodies) = stub(|_| (200, page_and(json!(1)))).await;
+        let (peers, rows) = board.peers_and_rows(Some("session-a")).await.unwrap();
+        assert_eq!((peers.len(), rows), (1, Some(1)));
+        let sent = bodies.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(sent[0].contains("\"episode\":\"session-a\""), "{sent:?}");
+
+        let (board, bodies) = stub(|_| (200, page_and(json!(1)))).await;
+        let (_, rows) = board.peers_and_rows(None).await.unwrap();
+        assert_eq!(rows, None);
+        assert!(!bodies.lock().unwrap()[0].contains("episode"));
+
+        for refusal in ["unexpected_parameter", "invalid_episode"] {
+            let answer: fn(&str) -> (u16, Value) = if refusal == "unexpected_parameter" {
+                |body| {
+                    if body.contains("episode") {
+                        (400, json!({"error": "unexpected_parameter"}))
+                    } else {
+                        (200, page_and(Value::Null))
+                    }
+                }
+            } else {
+                |body| {
+                    if body.contains("episode") {
+                        (400, json!({"error": "invalid_episode"}))
+                    } else {
+                        (200, page_and(Value::Null))
+                    }
+                }
+            };
+            let (board, bodies) = stub(answer).await;
+            let (peers, rows) = board.peers_and_rows(Some("session-a")).await.unwrap();
+            assert_eq!((peers.len(), rows), (1, None), "{refusal}");
+            let sent = bodies.lock().unwrap().clone();
+            assert_eq!(sent.len(), 2, "{refusal}: {sent:?}");
+            assert!(!sent[1].contains("episode"), "{refusal}: {sent:?}");
+        }
+
+        let (board, bodies) = stub(|_| (500, json!({"error": "internal"}))).await;
+        assert!(board.peers_and_rows(Some("session-a")).await.is_err());
+        assert_eq!(bodies.lock().unwrap().len(), 1);
+    }
     #[test]
     fn refused_and_transient_never_echo_arbitrary_error_text() {
         let failure = decode(403, Some(json!({"error":"secret\ncredential"}))).unwrap_err();

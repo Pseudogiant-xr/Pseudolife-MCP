@@ -1628,34 +1628,17 @@ impl Store {
             Some(v) => Some(check_value(v, 120, "episode", false)?.to_string()),
             None => None,
         };
-        let mut out = self
-            .roster(
-                client,
-                Some(principal),
-                agent_id,
-                project,
-                task,
-                &limit,
-                true,
-            )
-            .await?;
-        if let (Some(episode), Some(map)) = (episode, out.as_object_mut()) {
-            // How many live rows besides the caller carry this episode,
-            // idle or not and in any project: the page above leaves idle
-            // rows out, so a lease holder asking "is this one row the
-            // session that started my run?" (#2390) counts here.
-            let rows: i64 = client
-                .query_one(
-                    "SELECT count(*) FROM coordination_agents WHERE agent_id<>$1 \
-                     AND credential_hash IS NOT NULL AND episode=$2 \
-                     AND lifecycle IN ('attached','registered')",
-                    &[&agent_id, &episode],
-                )
-                .await?
-                .get(0);
-            map.insert("episode_rows".into(), json!(rows));
-        }
-        Ok(out)
+        self.roster(
+            client,
+            Some(principal),
+            agent_id,
+            project,
+            task,
+            &limit,
+            true,
+            episode.as_deref(),
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)] // The roster's filters and its viewer.
@@ -1668,6 +1651,7 @@ impl Store {
         task: Option<&Value>,
         limit: &Value,
         settle_leases: bool,
+        episode: Option<&str>,
     ) -> Result<Value> {
         let page = check_limit(limit)?;
         if let Some(v) = project {
@@ -1694,8 +1678,34 @@ impl Store {
             append(&tx, events, now, None).await?;
             super::db::commit(tx).await?;
         }
-        self.roster_read(&*client, viewer, agent_id, project, task, page)
-            .await
+        let Some(episode) = episode else {
+            return self
+                .roster_read(&*client, viewer, agent_id, project, task, page)
+                .await;
+        };
+        // The page and how many live rows besides the caller carry this
+        // episode (idle or not, in any project), from one snapshot so they
+        // agree: a lease holder skips the session that started its run only
+        // when this count is one (#2390), and the page alone leaves idle
+        // rows out.
+        let tx = client.transaction().await?;
+        tx.batch_execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .await?;
+        let mut out = self
+            .roster_read(&tx, viewer, agent_id, project, task, page)
+            .await?;
+        let rows: i64 = tx
+            .query_one(
+                "SELECT count(*) FROM coordination_agents WHERE agent_id<>$1 \
+                 AND credential_hash IS NOT NULL AND episode=$2 \
+                 AND lifecycle IN ('attached','registered')",
+                &[&agent_id, &episode],
+            )
+            .await?
+            .get(0);
+        super::db::commit(tx).await?;
+        out["episode_rows"] = json!(rows);
+        Ok(out)
     }
 
     /// The read half of `_roster`: agents, idle count, status ages and the
