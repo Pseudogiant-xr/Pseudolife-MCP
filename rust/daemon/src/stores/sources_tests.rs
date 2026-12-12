@@ -18,8 +18,20 @@ fn entry_id_reads_only_the_form_entry_token_writes() {
     assert_eq!(entry_id(&entry_token(42)), Some(42));
     assert_eq!(entry_id("entry:7"), Some(7));
     for near in [
-        "entry:", "entry:0", "entry:-3", "entry:+3", "entry:007", "entry: 7", "entry:7 ",
-        "entry:7x", "entry:1.0", "Entry:7", "entryway", "entry", "src:7", "ep:7",
+        "entry:",
+        "entry:0",
+        "entry:-3",
+        "entry:+3",
+        "entry:007",
+        "entry: 7",
+        "entry:7 ",
+        "entry:7x",
+        "entry:1.0",
+        "Entry:7",
+        "entryway",
+        "entry",
+        "src:7",
+        "ep:7",
         "entry:99999999999999999999",
     ] {
         assert_eq!(entry_id(near), None, "{near:?} is not an entry token");
@@ -28,14 +40,34 @@ fn entry_id_reads_only_the_form_entry_token_writes() {
 
 #[test]
 fn the_reserved_namespace_and_its_near_misses() {
-    for t in ["hand", "unattributed", "entry:7", "entry:", "entry:x", "entry:007"] {
+    for t in [
+        "hand",
+        "unattributed",
+        "entry:7",
+        "entry:",
+        "entry:x",
+        "entry:007",
+    ] {
         assert!(is_reserved(t), "{t:?} is reserved");
     }
     // Caller text that only looks like a reserved token stays the caller's.
     for t in [
-        "handbook", "Hand", "hand ", " hand", "hands", "secondhand", "unattributed-ish",
-        "Unattributed", "entryway", "entry", "Entry:7", "src:7", "ep:abc", "unbacked",
-        "dream:fast", "user",
+        "handbook",
+        "Hand",
+        "hand ",
+        " hand",
+        "hands",
+        "secondhand",
+        "unattributed-ish",
+        "Unattributed",
+        "entryway",
+        "entry",
+        "Entry:7",
+        "src:7",
+        "ep:abc",
+        "unbacked",
+        "dream:fast",
+        "user",
     ] {
         assert!(!is_reserved(t), "{t:?} is not reserved");
     }
@@ -51,11 +83,17 @@ fn attribution_is_known_only_with_a_marker_and_no_unattributed() {
     );
     assert_eq!(
         attribution(&prov(&["entry:3", "entry:5", "user"])),
-        Attribution::Known { entries: set(&[3, 5]), hand: false }
+        Attribution::Known {
+            entries: set(&[3, 5]),
+            hand: false
+        }
     );
     assert_eq!(
         attribution(&prov(&["hand"])),
-        Attribution::Known { entries: set(&[]), hand: true }
+        Attribution::Known {
+            entries: set(&[]),
+            hand: true
+        }
     );
     // A malformed entry form is not a marker.
     assert_eq!(attribution(&prov(&["entry:007"])), Attribution::Unknown);
@@ -75,6 +113,11 @@ fn a_new_record_carries_its_writers_tokens() {
     let mut p = Vec::new();
     stamp_new(&mut p, &Source::None);
     assert!(p.is_empty());
+    assert_eq!(attribution(&p), Attribution::Unknown);
+
+    // A write of unknown source leaves a new record markerless.
+    let mut p = prov(&["user"]);
+    stamp_new(&mut p, &Source::Unknown);
     assert_eq!(attribution(&p), Attribution::Unknown);
 
     // A rollback restore carries the displaced record's reserved tokens
@@ -104,17 +147,35 @@ fn the_merge_table_never_makes_an_unknown_record_known() {
     let mut p = known();
     merge(&mut p, &Source::Entry(2));
     assert_eq!(p, prov(&["entry:1", "entry:2"]));
-    assert_eq!(attribution(&p), Attribution::Known { entries: set(&[1, 2]), hand: false });
+    assert_eq!(
+        attribution(&p),
+        Attribution::Known {
+            entries: set(&[1, 2]),
+            hand: false
+        }
+    );
 
     // Known + hand.
     let mut p = known();
     merge(&mut p, &Source::Hand);
-    assert_eq!(attribution(&p), Attribution::Known { entries: set(&[1]), hand: true });
+    assert_eq!(
+        attribution(&p),
+        Attribution::Known {
+            entries: set(&[1]),
+            hand: true
+        }
+    );
 
     // Known + a Known carry: union, still Known.
     let mut p = known();
     merge(&mut p, &Source::Carry(prov(&["entry:3"])));
-    assert_eq!(attribution(&p), Attribution::Known { entries: set(&[1, 3]), hand: false });
+    assert_eq!(
+        attribution(&p),
+        Attribution::Known {
+            entries: set(&[1, 3]),
+            hand: false
+        }
+    );
 
     // Known + an Unknown carry: Unknown.
     let mut p = known();
@@ -136,7 +197,11 @@ fn the_merge_table_never_makes_an_unknown_record_known() {
     assert_eq!(verdict(&p, &set(&[2]), |_| false), Verdict::Keep);
 
     // Unattributed + anything stays Unknown, and the mark is never removed.
-    for s in [Source::Entry(2), Source::Hand, Source::Carry(prov(&["entry:4"]))] {
+    for s in [
+        Source::Entry(2),
+        Source::Hand,
+        Source::Carry(prov(&["entry:4"])),
+    ] {
         let mut p = unattributed();
         merge(&mut p, &s);
         assert!(p.iter().any(|t| t == UNATTRIBUTED), "{s:?}");
@@ -158,6 +223,18 @@ fn the_merge_table_never_makes_an_unknown_record_known() {
         assert_eq!(p, start);
     }
 
+    // A write of unknown source (a dream claim tied to no entry) makes a
+    // known record unknown, and leaves an unknown one as it was.
+    let mut p = known();
+    merge(&mut p, &Source::Unknown);
+    assert_eq!(p, prov(&["entry:1", "unattributed"]));
+    assert_eq!(verdict(&p, &set(&[1]), |_| true), Verdict::Old);
+    for start in [markerless(), unattributed()] {
+        let mut p = start.clone();
+        merge(&mut p, &Source::Unknown);
+        assert_eq!(p, start);
+    }
+
     // Merging is idempotent.
     let mut p = known();
     merge(&mut p, &Source::Entry(1));
@@ -168,11 +245,20 @@ fn the_merge_table_never_makes_an_unknown_record_known() {
 fn the_verdict_retires_only_what_the_forgotten_entries_alone_supplied() {
     let live_all = |_: i64| true;
     // M1: a record the forgotten entry never supplied is kept.
-    assert_eq!(verdict(&prov(&["entry:2"]), &set(&[1]), live_all), Verdict::Keep);
+    assert_eq!(
+        verdict(&prov(&["entry:2"]), &set(&[1]), live_all),
+        Verdict::Keep
+    );
     // M2: the only source forgotten: retired, naming it.
-    assert_eq!(verdict(&prov(&["entry:1"]), &set(&[1]), live_all), Verdict::Retire(1));
+    assert_eq!(
+        verdict(&prov(&["entry:1"]), &set(&[1]), live_all),
+        Verdict::Retire(1)
+    );
     // M4: another live source keeps it.
-    assert_eq!(verdict(&prov(&["entry:1", "entry:2"]), &set(&[1]), live_all), Verdict::Keep);
+    assert_eq!(
+        verdict(&prov(&["entry:1", "entry:2"]), &set(&[1]), live_all),
+        Verdict::Keep
+    );
     // The other source no longer live (deleted or superseded earlier).
     assert_eq!(
         verdict(&prov(&["entry:1", "entry:2"]), &set(&[1]), |e| e != 2),
@@ -184,9 +270,16 @@ fn the_verdict_retires_only_what_the_forgotten_entries_alone_supplied() {
         Verdict::Retire(3)
     );
     // M5: a hand mark keeps it, Known or not.
-    assert_eq!(verdict(&prov(&["entry:1", "hand"]), &set(&[1]), live_all), Verdict::Keep);
     assert_eq!(
-        verdict(&prov(&["entry:1", "unattributed", "hand"]), &set(&[1]), live_all),
+        verdict(&prov(&["entry:1", "hand"]), &set(&[1]), live_all),
+        Verdict::Keep
+    );
+    assert_eq!(
+        verdict(
+            &prov(&["entry:1", "unattributed", "hand"]),
+            &set(&[1]),
+            live_all
+        ),
         Verdict::Keep
     );
     // Unknown source: the old-record rule decides.
@@ -196,5 +289,8 @@ fn the_verdict_retires_only_what_the_forgotten_entries_alone_supplied() {
         Verdict::Old
     );
     // A caller-planted near-form is not a source.
-    assert_eq!(verdict(&prov(&["entry:01", "entry:2"]), &set(&[1]), live_all), Verdict::Keep);
+    assert_eq!(
+        verdict(&prov(&["entry:01", "entry:2"]), &set(&[1]), live_all),
+        Verdict::Keep
+    );
 }

@@ -40,6 +40,11 @@ pub enum Source {
     Entry(i64),
     /// A deliberate write by a user or agent.
     Hand,
+    /// A write whose source is not known: a dream claim the extractor
+    /// tied to no entry, or any claim while traces are off. A record it
+    /// creates carries no marker; on a known record it stamps
+    /// `unattributed`, since something of unknown source now backs it.
+    Unknown,
     /// A rollback restoring a record it displaced: these are that record's
     /// tokens, carried as they were (none at all for a record written
     /// before the tokens existed, whose source set stays unknown).
@@ -92,9 +97,7 @@ pub enum Attribution {
 }
 
 pub fn attribution(provenance: &[String]) -> Attribution {
-    if provenance.iter().any(|t| t == UNATTRIBUTED)
-        || !provenance.iter().any(|t| is_marker(t))
-    {
+    if provenance.iter().any(|t| t == UNATTRIBUTED) || !provenance.iter().any(|t| is_marker(t)) {
         return Attribution::Unknown;
     }
     Attribution::Known {
@@ -108,7 +111,7 @@ impl Source {
     /// reserved tokens and nothing else.
     fn tokens(&self) -> Vec<String> {
         match self {
-            Source::None => Vec::new(),
+            Source::None | Source::Unknown => Vec::new(),
             Source::Entry(id) => vec![entry_token(*id)],
             Source::Hand => vec![HAND.to_string()],
             Source::Carry(tokens) => source_tokens(tokens),
@@ -116,15 +119,20 @@ impl Source {
     }
 
     /// Whether merging this source makes a record's source set unknown: a
-    /// carried record whose own set was unknown.
+    /// write of unknown source, or a carried record whose own set was
+    /// unknown.
     fn unknown(&self) -> bool {
-        matches!(self, Source::Carry(t) if attribution(t) == Attribution::Unknown)
+        match self {
+            Source::Unknown => true,
+            Source::Carry(t) => attribution(t) == Attribution::Unknown,
+            _ => false,
+        }
     }
 }
 
 /// The sources of a record created by this write: the write's own tokens.
-/// `Source::None`, and a carried record with no marker, leave it
-/// markerless (unknown).
+/// `Source::None`, `Source::Unknown` and a carried record with no marker
+/// leave it markerless (unknown).
 pub fn stamp_new(provenance: &mut Vec<String>, source: &Source) {
     for t in source.tokens() {
         add_unique(provenance, &t);
@@ -135,7 +143,7 @@ pub fn stamp_new(provenance: &mut Vec<String>, source: &Source) {
 /// if the record has no marker (written before the tokens existed), or the
 /// incoming source set is unknown, the record first becomes `unattributed`;
 /// then the incoming tokens join. `Source::None` changes nothing, and nor
-/// does a markerless incoming record on a markerless one (both unknown).
+/// does an unknown source on a markerless record (both unknown).
 pub fn merge(provenance: &mut Vec<String>, source: &Source) {
     let incoming = source.tokens();
     let has_marker = provenance.iter().any(|t| is_marker(t));
@@ -209,10 +217,7 @@ pub fn verdict(
             let Some(named) = entries.intersection(forgotten).next().copied() else {
                 return Verdict::Keep;
             };
-            if entries
-                .iter()
-                .all(|e| forgotten.contains(e) || !live(*e))
-            {
+            if entries.iter().all(|e| forgotten.contains(e) || !live(*e)) {
                 Verdict::Retire(named)
             } else {
                 Verdict::Keep

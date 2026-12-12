@@ -62,27 +62,38 @@ fn live_prov(s: &CortexStore, value: &str) -> Vec<String> {
         .filter(|r| r.value == value && matches!(r.status.as_str(), "current" | "contested"))
         .map(|r| &r.provenance)
         .collect();
-    assert_eq!(found.len(), 1, "one live record holds {value:?}: {:?}", s.records);
+    assert_eq!(
+        found.len(),
+        1,
+        "one live record holds {value:?}: {:?}",
+        s.records
+    );
     found[0].clone()
 }
 
 fn known(entries: &[i64], hand: bool) -> Attribution {
-    Attribution::Known { entries: entries.iter().copied().collect::<BTreeSet<_>>(), hand }
+    Attribution::Known {
+        entries: entries.iter().copied().collect::<BTreeSet<_>>(),
+        hand,
+    }
 }
 
 #[test]
 fn births_carry_the_writers_source() {
     let mut s = CortexStore::default();
-    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::Entry(7))).unwrap();
+    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::Entry(7)))
+        .unwrap();
     assert_eq!(attribution(&live_prov(&s, "Azul")), known(&[7], false));
 
     let mut s = CortexStore::default();
-    s.write_fact(&fw("Azul", "user", 0.9, 10.0, Source::Hand)).unwrap();
+    s.write_fact(&fw("Azul", "user", 0.9, 10.0, Source::Hand))
+        .unwrap();
     assert_eq!(live_prov(&s, "Azul"), ["hand"]);
 
     // A write that knows nothing of its source leaves the record unknown.
     let mut s = CortexStore::default();
-    s.write_fact(&fw("Azul", "user", 0.9, 10.0, Source::None)).unwrap();
+    s.write_fact(&fw("Azul", "user", 0.9, 10.0, Source::None))
+        .unwrap();
     assert_eq!(attribution(&live_prov(&s, "Azul")), Attribution::Unknown);
 
     let mut s = CortexStore::default();
@@ -96,9 +107,16 @@ fn births_carry_the_writers_source() {
 fn caller_provenance_never_carries_a_reserved_token() {
     let mut s = CortexStore::default();
     let mut w = fw("Azul", "user", 0.9, 10.0, Source::None);
-    w.provenance = ["hand", "entry:5", "unattributed", "entry:x", "handbook", "entryway"]
-        .map(String::from)
-        .to_vec();
+    w.provenance = [
+        "hand",
+        "entry:5",
+        "unattributed",
+        "entry:x",
+        "handbook",
+        "entryway",
+    ]
+    .map(String::from)
+    .to_vec();
     s.write_fact(&w).unwrap();
     let p = live_prov(&s, "Azul");
     assert_eq!(p, ["handbook", "entryway"]);
@@ -122,20 +140,25 @@ fn caller_provenance_never_carries_a_reserved_token() {
 fn a_confirm_joins_its_source_and_never_completes_an_old_record() {
     // Known + a second note: both.
     let mut s = CortexStore::default();
-    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::Entry(1))).unwrap();
-    s.write_fact(&fw("Azul", "agent", 0.9, 11.0, Source::Entry(2))).unwrap();
+    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::Entry(1)))
+        .unwrap();
+    s.write_fact(&fw("Azul", "agent", 0.9, 11.0, Source::Entry(2)))
+        .unwrap();
     assert_eq!(attribution(&live_prov(&s, "Azul")), known(&[1, 2], false));
 
     // A2: a record written before the fix (markerless), confirmed by the
     // dream from note 2: unknown for good.
     let mut s = CortexStore::default();
-    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::None)).unwrap();
-    s.write_fact(&fw("Azul", "agent", 0.9, 11.0, Source::Entry(2))).unwrap();
+    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::None))
+        .unwrap();
+    s.write_fact(&fw("Azul", "agent", 0.9, 11.0, Source::Entry(2)))
+        .unwrap();
     let p = live_prov(&s, "Azul");
     assert_eq!(p, ["unattributed", "entry:2"]);
     assert_eq!(verdict(&p, &[2].into(), |_| true), Verdict::Old);
     // A later Known-looking confirm changes nothing.
-    s.write_fact(&fw("Azul", "agent", 0.9, 12.0, Source::Entry(3))).unwrap();
+    s.write_fact(&fw("Azul", "agent", 0.9, 12.0, Source::Entry(3)))
+        .unwrap();
     assert_eq!(attribution(&live_prov(&s, "Azul")), Attribution::Unknown);
 
     // A1: the same for a member.
@@ -158,13 +181,19 @@ fn a_confirm_joins_its_source_and_never_completes_an_old_record() {
 #[test]
 fn a_hand_supersede_starts_a_fresh_source_set() {
     let mut s = CortexStore::default();
-    s.write_fact(&fw("Catan", "agent", 0.9, 10.0, Source::Entry(1))).unwrap();
-    let r = s.write_fact(&fw("Azul", "user", 0.95, 11.0, Source::Hand)).unwrap();
+    s.write_fact(&fw("Catan", "agent", 0.9, 10.0, Source::Entry(1)))
+        .unwrap();
+    let r = s
+        .write_fact(&fw("Azul", "user", 0.95, 11.0, Source::Hand))
+        .unwrap();
     assert_eq!(r.action, "superseded");
     assert_eq!(live_prov(&s, "Azul"), ["hand"]);
     let old = s.records.iter().find(|r| r.value == "Catan").unwrap();
     assert_eq!(old.status, "superseded");
-    assert_eq!(verdict(&live_prov(&s, "Azul"), &[1].into(), |_| true), Verdict::Keep);
+    assert_eq!(
+        verdict(&live_prov(&s, "Azul"), &[1].into(), |_| true),
+        Verdict::Keep
+    );
 }
 
 #[test]
@@ -172,21 +201,29 @@ fn a_settled_or_confirmed_contender_keeps_its_sources() {
     // Known: the contender from note 1, then a hand write makes its value
     // current; the value keeps note 1 and gains the hand mark.
     let mut s = CortexStore::default();
-    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::Entry(5))).unwrap();
-    let r = s.write_fact(&fw("Catan", "user", 0.7, 11.0, Source::Entry(1))).unwrap();
+    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::Entry(5)))
+        .unwrap();
+    let r = s
+        .write_fact(&fw("Catan", "user", 0.7, 11.0, Source::Entry(1)))
+        .unwrap();
     assert_eq!(r.action, "contested");
     assert_eq!(attribution(&live_prov(&s, "Catan")), known(&[1], false));
-    s.write_fact(&fw("Catan", "user", 0.99, 12.0, Source::Hand)).unwrap();
+    s.write_fact(&fw("Catan", "user", 0.99, 12.0, Source::Hand))
+        .unwrap();
     assert_eq!(attribution(&live_prov(&s, "Catan")), known(&[1], true));
 
     // A5: an old (markerless) contender whose value the dream from note 2
     // then writes: the value's source set is unknown, so forgetting note 2
     // never retires it by token.
     let mut s = CortexStore::default();
-    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::None)).unwrap();
-    let r = s.write_fact(&fw("Catan", "user", 0.7, 11.0, Source::None)).unwrap();
+    s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::None))
+        .unwrap();
+    let r = s
+        .write_fact(&fw("Catan", "user", 0.7, 11.0, Source::None))
+        .unwrap();
     assert_eq!(r.action, "contested");
-    s.write_fact(&fw("Catan", "user", 0.99, 12.0, Source::Entry(2))).unwrap();
+    s.write_fact(&fw("Catan", "user", 0.99, 12.0, Source::Entry(2)))
+        .unwrap();
     let p = live_prov(&s, "Catan");
     assert_eq!(attribution(&p), Attribution::Unknown, "{p:?}");
     assert_eq!(verdict(&p, &[2].into(), |_| true), Verdict::Old);
@@ -196,26 +233,58 @@ fn a_settled_or_confirmed_contender_keeps_its_sources() {
 fn a_resolve_marks_hand_only_when_its_writer_says_so() {
     let setup = |contender: Source| {
         let mut s = CortexStore::default();
-        s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::Entry(5))).unwrap();
-        s.write_fact(&fw("Catan", "user", 0.7, 11.0, contender)).unwrap();
+        s.write_fact(&fw("Azul", "agent", 0.9, 10.0, Source::Entry(5)))
+            .unwrap();
+        s.write_fact(&fw("Catan", "user", 0.7, 11.0, contender))
+            .unwrap();
         s
     };
     // A hand accept: the hand mark joins the contender's sources.
     let mut s = setup(Source::Entry(1));
     let r = s
-        .resolve("user", "favourite game", true, 12.0, "user", None, false, None, &Source::Hand)
+        .resolve(
+            "user",
+            "favourite game",
+            true,
+            12.0,
+            "user",
+            None,
+            false,
+            None,
+            &Source::Hand,
+        )
         .unwrap();
     assert_eq!(r.action, "superseded");
     assert_eq!(attribution(&live_prov(&s, "Catan")), known(&[1], true));
     // A replay with no source (a rollback): no hand mark.
     let mut s = setup(Source::Entry(1));
-    s.resolve("user", "favourite game", true, 12.0, "user", None, false, None, &Source::None)
-        .unwrap();
+    s.resolve(
+        "user",
+        "favourite game",
+        true,
+        12.0,
+        "user",
+        None,
+        false,
+        None,
+        &Source::None,
+    )
+    .unwrap();
     assert_eq!(attribution(&live_prov(&s, "Catan")), known(&[1], false));
     // A hand accept of an old contender: unknown, kept by the hand mark.
     let mut s = setup(Source::None);
-    s.resolve("user", "favourite game", true, 12.0, "user", None, false, None, &Source::Hand)
-        .unwrap();
+    s.resolve(
+        "user",
+        "favourite game",
+        true,
+        12.0,
+        "user",
+        None,
+        false,
+        None,
+        &Source::Hand,
+    )
+    .unwrap();
     let p = live_prov(&s, "Catan");
     assert_eq!(p, ["unattributed", "hand"]);
 }

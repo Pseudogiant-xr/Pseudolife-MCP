@@ -364,7 +364,9 @@ pub(crate) fn old_record_touched(
     ctx: &OldContext,
 ) -> bool {
     rec.status == "current"
-        && (ctx.traced_only.contains_key(&(rec.key.0.clone(), rec.key.1.clone()))
+        && (ctx
+            .traced_only
+            .contains_key(&(rec.key.0.clone(), rec.key.1.clone()))
             || crate::stores::sources::names_any(&rec.provenance, forgotten))
 }
 
@@ -381,9 +383,6 @@ pub(crate) struct RecordId {
     pub kind: String,
     pub status: String,
     pub value_norm: Option<Vec<String>>,
-    /// Whether the record's slot is saved (not dirty): its row should then
-    /// exist in PostgreSQL.
-    pub saved: bool,
 }
 
 /// The forget's fact plan, computed once from the resident cortex and
@@ -405,7 +404,11 @@ pub(crate) struct Plan {
 
 fn record_id(s: &crate::stores::cortex::CortexStore, i: usize) -> RecordId {
     let r = &s.records[i];
-    let kind = if r.kind.is_empty() { "scalar" } else { r.kind.as_str() };
+    let kind = if r.kind.is_empty() {
+        "scalar"
+    } else {
+        r.kind.as_str()
+    };
     RecordId {
         index: i,
         entity_norm: r.key.0.clone(),
@@ -421,7 +424,6 @@ fn record_id(s: &crate::stores::cortex::CortexStore, i: usize) -> RecordId {
             }
             forms
         }),
-        saved: !s.dirty_slots.contains(&r.key),
     }
 }
 
@@ -452,7 +454,11 @@ pub(crate) fn plan_retirement(
             // The behaviour before #2377: every current record of a slot
             // whose only live traces are forgotten.
             (r.status == "current")
-                .then(|| ctx.traced_only.get(&(r.key.0.clone(), r.key.1.clone())).copied())
+                .then(|| {
+                    ctx.traced_only
+                        .get(&(r.key.0.clone(), r.key.1.clone()))
+                        .copied()
+                })
                 .flatten()
         } else {
             match verdict(&r.provenance, forgotten, &live) {
@@ -638,6 +644,16 @@ async fn forget_entries(
     let ctx = old_context(client, &forgotten_ids)
         .await
         .map_err(internal)?;
+    // The plan names records by identity in PostgreSQL, so every slot the
+    // resident cortex holds ahead of it (a write whose save is pending or
+    // failed) is saved first, under this forget's lock; a forget that
+    // cannot save them deletes nothing.
+    crate::fact_set::save_slots(ready).await.map_err(|e| {
+        internal(format!(
+            "memory_forget deleted nothing: facts written earlier could not be saved \
+             first ({e:#}); retry once the database accepts writes again"
+        ))
+    })?;
     // Liveness from PostgreSQL, as the slot cascade read it: every other
     // entry a record naming a forgotten one names, still there and not
     // superseded.
@@ -654,6 +670,9 @@ async fn forget_entries(
         .collect();
     let live = live_entries(client, &named).await.map_err(internal)?;
     let plan = plan_retirement(&snap, &forgotten, |e| live.contains(&e), &ctx);
+    // The plan owns what it needs; a snapshot kept past here would make the
+    // resident write below clone the whole cortex.
+    drop(snap);
     let changed = forget_entry_ids(client, &ids, &digests, &cursor, &plan, now)
         .await
         .map_err(|e| match e {
@@ -693,7 +712,12 @@ async fn forget_entries(
             e.superseded_by_text = Some(by_text.clone());
         }
     }
-    Ok((retained, changed.lessons_retired, plan.named, plan.kept_unattributed))
+    Ok((
+        retained,
+        changed.lessons_retired,
+        plan.named,
+        plan.kept_unattributed,
+    ))
 }
 
 /// `PostgresStorage.forget_entry_ids` (`storage/postgres.py:1225-1314`) with
@@ -767,11 +791,10 @@ async fn forget_entry_ids(
                 .map(|r| r.get(0))
                 .collect();
             // The facts plan, by record identity (#2377): the resident
-            // half applies the same plan after commit. A row may match at
-            // most once, since a second match is a record the plan did not
-            // name; none is allowed (a slot not yet saved, or a row in a
-            // form this build cannot name), because the resident half's
-            // retirement dirties the slot and its next save rewrites it.
+            // half applies the same plan after commit. Every slot was saved
+            // under this lock before the plan, so each retiring record is
+            // exactly one row; anything else is a record the plan did not
+            // name, and the forget rolls back.
             const WHERE_RECORD: &str = "entity_norm = $1 AND attribute_norm = $2 \
                 AND COALESCE(NULLIF(kind, ''), 'scalar') = $3 AND status = $4 \
                 AND ($5::text[] IS NULL OR value_norm = ANY($5))";
@@ -794,17 +817,10 @@ async fn forget_entry_ids(
                             ],
                         )
                         .await?;
-                    if n > 1 {
+                    if n != 1 {
                         return Err(Fail::Runtime(
-                            "forget fact retirement matched more than its record",
+                            "forget fact retirement did not match exactly its record",
                         ));
-                    }
-                    if n == 0 && r.saved {
-                        eprintln!(
-                            "forget: no facts row for retired record at ({}, {}); \
-                             the next cortex save writes it",
-                            r.entity_norm, r.attribute_norm
-                        );
                     }
                 }
             }
@@ -1370,13 +1386,18 @@ mod tests {
         let plan = plan_retirement(&s, &ids(&[7]), |_| true, &Default::default());
         assert!(plan.kept_unattributed.is_empty() && plan.strip.is_empty());
         // A hand mark keeps an unknown record as known-kept: not named.
-        let s = store(&[("member", "current", "Catan", &["unattributed", "hand", "entry:1"])]);
+        let s = store(&[(
+            "member",
+            "current",
+            "Catan",
+            &["unattributed", "hand", "entry:1"],
+        )]);
         let plan = plan_retirement(&s, &ids(&[1]), |_| true, &traced_only());
         assert!(retired(&plan).is_empty() && plan.kept_unattributed.is_empty());
     }
 
     #[test]
-    fn record_identity_names_members_by_value_and_marks_unsaved_slots() {
+    fn record_identity_names_members_by_value() {
         let mut s = store(&[
             ("member", "current", "Wingspan", &["entry:1"]),
             ("scalar", "contested", "Azul", &["entry:1"]),
@@ -1384,8 +1405,8 @@ mod tests {
         let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
         let (m, c) = (&plan.retire[0].0, &plan.retire[1].0);
         assert_eq!(
-            (m.kind.as_str(), m.status.as_str(), m.value_norm.clone(), m.saved),
-            ("member", "current", Some(vec!["wingspan".to_string()]), true)
+            (m.kind.as_str(), m.status.as_str(), m.value_norm.clone()),
+            ("member", "current", Some(vec!["wingspan".to_string()]))
         );
         assert_eq!((c.kind.as_str(), c.value_norm.is_none()), ("scalar", true));
         // A member hydrated from a row an older build wrote: both forms.
@@ -1393,11 +1414,11 @@ mod tests {
         let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
         assert_eq!(
             plan.retire[0].0.value_norm,
-            Some(vec!["wingspan".to_string(), "wingspan (older form)".to_string()])
+            Some(vec![
+                "wingspan".to_string(),
+                "wingspan (older form)".to_string()
+            ])
         );
-        s.dirty_slots.insert(s.records[0].key.clone());
-        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
-        assert!(!plan.retire[0].0.saved);
     }
 
     #[test]

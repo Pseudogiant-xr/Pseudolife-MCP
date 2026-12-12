@@ -18,7 +18,11 @@ fn caller() -> Caller {
 }
 
 fn live_of(r: &crate::stores::cortex::CortexRecord) -> Live {
-    (r.value.clone(), r.status.clone(), attribution(&r.provenance))
+    (
+        r.value.clone(),
+        r.status.clone(),
+        attribution(&r.provenance),
+    )
 }
 
 /// The current and contested records of a slot in a cortex, sorted.
@@ -110,9 +114,16 @@ async fn dream(
             .await
             .unwrap();
     }
-    finish_run_row(ready, run_id, "committed", Some(0.0), claims.len() as i32, json!({}))
-        .await
-        .unwrap();
+    finish_run_row(
+        ready,
+        run_id,
+        "committed",
+        Some(0.0),
+        claims.len() as i32,
+        json!({}),
+    )
+    .await
+    .unwrap();
     run_id
 }
 
@@ -126,20 +137,36 @@ fn scalar(attribute: &str, value: &str, confidence: f64) -> (Claim, f64) {
 
 /// `memory_set_add` (`Source::Hand`, as its binding passes it), or, with
 /// `Source::None`, a member written before the fix (no marker).
-async fn set_add(svc: &Arc<Service>, ready: &Arc<Ready>, attribute: &str, member: &str, source: Source) {
+async fn set_add(
+    svc: &Arc<Service>,
+    ready: &Arc<Ready>,
+    attribute: &str,
+    member: &str,
+    source: Source,
+) {
     let mut a = crate::set_members::SetAddArgs::new("user", attribute, member);
     a.source = source;
     let out = crate::set_members::set_add(svc, ready, &caller(), "fixture".into(), a)
         .await
         .unwrap();
     assert!(
-        matches!(out["action"].as_str(), Some("member_added" | "member_confirmed")),
+        matches!(
+            out["action"].as_str(),
+            Some("member_added" | "member_confirmed")
+        ),
         "{out}"
     );
 }
 
 /// `memory_fact_set(origin, confidence)` as a hand write.
-async fn fact_set(svc: &Arc<Service>, ready: &Arc<Ready>, attribute: &str, value: &str, origin: &str, confidence: f64) -> Value {
+async fn fact_set(
+    svc: &Arc<Service>,
+    ready: &Arc<Ready>,
+    attribute: &str,
+    value: &str,
+    origin: &str,
+    confidence: f64,
+) -> Value {
     let mut a = CortexWriteArgs::new("user", attribute, value);
     a.support = Some(origin.into());
     a.confidence = confidence;
@@ -182,14 +209,25 @@ fn named_kept(out: &Value) -> Vec<String> {
         .as_array()
         .unwrap_or_else(|| panic!("no facts_kept_unattributed: {out}"))
         .iter()
-        .map(|r| format!("{}/{}/{}", r["entity"].as_str().unwrap(), r["attribute"].as_str().unwrap(), r["value"].as_str().unwrap()))
+        .map(|r| {
+            format!(
+                "{}/{}/{}",
+                r["entity"].as_str().unwrap(),
+                r["attribute"].as_str().unwrap(),
+                r["value"].as_str().unwrap()
+            )
+        })
         .collect();
     v.sort();
     v
 }
 
 fn names_nothing_kept(out: &Value) {
-    for key in ["facts_kept_unattributed", "facts_kept_unattributed_count", "facts_kept_unattributed_hint"] {
+    for key in [
+        "facts_kept_unattributed",
+        "facts_kept_unattributed_count",
+        "facts_kept_unattributed_hint",
+    ] {
         assert!(out.get(key).is_none(), "{key} in {out}");
     }
 }
@@ -207,7 +245,14 @@ async fn a_member_two_notes_supplied_outlives_forgetting_one() {
     let b = store_note(&svc, &ready, &caller, b_note).await;
     // A member written before the fix, in a slot the forget never touches.
     set_add(&svc, &ready, "wishlist", "Everdell", Source::None).await;
-    dream(&svc, &ready, a_note, a, &[add("board games", "Wingspan"), add("board games", "Root")]).await;
+    dream(
+        &svc,
+        &ready,
+        a_note,
+        a,
+        &[add("board games", "Wingspan"), add("board games", "Root")],
+    )
+    .await;
     dream(&svc, &ready, b_note, b, &[add("board games", "Root")]).await;
     assert_eq!(
         resident(&ready, "user", "board games"),
@@ -255,7 +300,10 @@ async fn both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration(
         &ready,
         a_note,
         a,
-        &[add("board games", "Wingspan"), scalar("favourite game", "Wingspan", 0.9)],
+        &[
+            add("board games", "Wingspan"),
+            scalar("favourite game", "Wingspan", 0.9),
+        ],
     )
     .await;
     dream(&svc, &ready, c_note, c, &[add("board games", "Gloomhaven")]).await;
@@ -274,17 +322,39 @@ async fn both_halves_retire_the_same_records_and_survive_a_save_and_a_hydration(
         live("Gloomhaven", "current", known(&[c], false)),
     ];
     let favourite = [live("Azul", "current", hand())];
-    for (attribute, want) in [("board games", &games[..]), ("favourite game", &favourite[..])] {
-        assert_eq!(resident(&ready, "user", attribute), want, "resident {attribute}: {out}");
-        assert_eq!(stored(&ready, "user", attribute).await, want, "PostgreSQL {attribute}: {out}");
+    for (attribute, want) in [
+        ("board games", &games[..]),
+        ("favourite game", &favourite[..]),
+    ] {
+        assert_eq!(
+            resident(&ready, "user", attribute),
+            want,
+            "resident {attribute}: {out}"
+        );
+        assert_eq!(
+            stored(&ready, "user", attribute).await,
+            want,
+            "PostgreSQL {attribute}: {out}"
+        );
     }
     assert_eq!(out["facts_retired_count"], 2, "{out}");
 
     crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
     let fresh = rehydrated(&ready).await;
-    for (attribute, want) in [("board games", &games[..]), ("favourite game", &favourite[..])] {
-        assert_eq!(stored(&ready, "user", attribute).await, want, "saved {attribute}");
-        assert_eq!(store_live(&fresh, "user", attribute), want, "hydrated {attribute}");
+    for (attribute, want) in [
+        ("board games", &games[..]),
+        ("favourite game", &favourite[..]),
+    ] {
+        assert_eq!(
+            stored(&ready, "user", attribute).await,
+            want,
+            "saved {attribute}"
+        );
+        assert_eq!(
+            store_live(&fresh, "user", attribute),
+            want,
+            "hydrated {attribute}"
+        );
     }
 }
 
@@ -333,7 +403,10 @@ async fn a_record_written_before_the_fix_is_kept_and_named_whatever_its_tokens_s
     );
 
     let out = forget(&svc, &ready, b_note).await;
-    let want = [unknown_catan.clone(), live("Gloomhaven", "current", known(&[c], false))];
+    let want = [
+        unknown_catan.clone(),
+        live("Gloomhaven", "current", known(&[c], false)),
+    ];
     assert_eq!(resident(&ready, "user", "board games"), want, "{out}");
     assert_eq!(stored(&ready, "user", "board games").await, want, "{out}");
     assert!(out.get("facts_retired").is_none(), "{out}");
@@ -374,11 +447,18 @@ async fn on_a_bank_written_before_the_fix_forget_keeps_and_names_the_list() {
     assert!(out.get("facts_retired").is_none(), "{out}");
     assert_eq!(
         named_kept(&out),
-        ["user/board games/Azul", "user/board games/Catan", "user/board games/Wingspan"],
+        [
+            "user/board games/Azul",
+            "user/board games/Catan",
+            "user/board games/Wingspan"
+        ],
         "{out}"
     );
     assert_eq!(out["facts_kept_unattributed_count"], 3, "{out}");
-    assert_eq!(out["facts_kept_unattributed_hint"], crate::forget_tools::KEPT_UNATTRIBUTED_HINT);
+    assert_eq!(
+        out["facts_kept_unattributed_hint"],
+        crate::forget_tools::KEPT_UNATTRIBUTED_HINT
+    );
 }
 
 /// L2, the scalar case: a value the dream traced to a note, rewritten by
@@ -390,15 +470,30 @@ async fn on_a_bank_written_before_the_fix_forget_keeps_and_names_a_hand_value() 
     let caller = caller();
     let note = "My favourite game these days is Wingspan.";
     let src = store_note(&svc, &ready, &caller, note).await;
-    dream(&svc, &ready, note, src, &[scalar("favourite game", "Wingspan", 0.9)]).await;
+    dream(
+        &svc,
+        &ready,
+        note,
+        src,
+        &[scalar("favourite game", "Wingspan", 0.9)],
+    )
+    .await;
     let wrote = fact_set(&svc, &ready, "favourite game", "Azul", "user", 0.95).await;
-    assert_eq!(resident(&ready, "user", "favourite game").len(), 1, "{wrote}");
+    assert_eq!(
+        resident(&ready, "user", "favourite game").len(),
+        1,
+        "{wrote}"
+    );
     as_written_before_the_fix(&svc, &ready).await;
 
     let out = forget(&svc, &ready, note).await;
     let want = [live("Azul", "current", Attribution::Unknown)];
     assert_eq!(resident(&ready, "user", "favourite game"), want, "{out}");
-    assert_eq!(stored(&ready, "user", "favourite game").await, want, "{out}");
+    assert_eq!(
+        stored(&ready, "user", "favourite game").await,
+        want,
+        "{out}"
+    );
     assert_eq!(named_kept(&out), ["user/favourite game/Azul"], "{out}");
     assert_eq!(out["facts_kept_unattributed_count"], 1, "{out}");
 }
@@ -412,7 +507,14 @@ async fn the_kept_list_names_twenty_and_counts_them_all() {
     let note = "Bought Wingspan at the weekend.";
     let src = store_note(&svc, &ready, &caller, note).await;
     for i in 1..=20 {
-        set_add(&svc, &ready, "board games", &format!("Game {i:02}"), Source::None).await;
+        set_add(
+            &svc,
+            &ready,
+            "board games",
+            &format!("Game {i:02}"),
+            Source::None,
+        )
+        .await;
     }
     dream(&svc, &ready, note, src, &[add("board games", "Wingspan")]).await;
     as_written_before_the_fix(&svc, &ready).await;
@@ -421,6 +523,85 @@ async fn the_kept_list_names_twenty_and_counts_them_all() {
     assert_eq!(resident(&ready, "user", "board games").len(), 21, "{out}");
     assert_eq!(out["facts_kept_unattributed_count"], 21, "{out}");
     assert_eq!(named_kept(&out).len(), 20, "{out}");
+}
+
+/// The reviewers' dirty-slot class: a slot the resident cortex holds
+/// ahead of PostgreSQL (a write whose save is pending or failed) is saved
+/// before the forget plans, so both halves agree afterwards without
+/// another save, and a restart cannot serve a value only the forgotten
+/// note supplied.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_forget_saves_the_slots_held_ahead_of_postgresql_first() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let note = "Bought Wingspan and Root at the weekend.";
+    let a = store_note(&svc, &ready, &caller, note).await;
+    dream(
+        &svc,
+        &ready,
+        note,
+        a,
+        &[add("board games", "Wingspan"), add("board games", "Root")],
+    )
+    .await;
+    // Root removed in the resident cortex only, as a write whose save
+    // failed leaves it.
+    let now = crate::episodes::now();
+    let _ = ready
+        .cortex
+        .write(|c| c.remove_member("user", "board games", "Root", now, Some("user"), false));
+    assert_eq!(
+        stored(&ready, "user", "board games").await.len(),
+        2,
+        "PostgreSQL still holds the removed member"
+    );
+
+    let out = forget(&svc, &ready, note).await;
+    assert_eq!(resident(&ready, "user", "board games"), [], "{out}");
+    assert_eq!(stored(&ready, "user", "board games").await, [], "{out}");
+    assert_eq!(
+        store_live(&rehydrated(&ready).await, "user", "board games"),
+        [],
+        "{out}"
+    );
+}
+
+/// Opus finding 1: a dream claim tied to no entry that confirms a member
+/// leaves it of unknown source, so forgetting the note that first supplied
+/// it keeps it (and names it) instead of retiring what a remaining note
+/// restated.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_unsourced_claim_leaves_the_member_it_confirms_unknown() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Bought Wingspan at the weekend.";
+    let b_note = "Wingspan came out again on Sunday with friends.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    store_note(&svc, &ready, &caller, b_note).await;
+    dream(&svc, &ready, a_note, a, &[add("board games", "Wingspan")]).await;
+    // A pass whose extractor tied the claim to no entry.
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.batch_text = b_note.into();
+    let (c, _) = add("board games", "Wingspan");
+    pass.claim(&c, None, None, &HashSet::new(), &mut Vec::new())
+        .await
+        .unwrap();
+    finish_run_row(&ready, run_id, "committed", Some(0.0), 1, json!({}))
+        .await
+        .unwrap();
+    assert_eq!(
+        resident(&ready, "user", "board games"),
+        [live("Wingspan", "current", Attribution::Unknown)]
+    );
+
+    let out = forget(&svc, &ready, a_note).await;
+    let want = [live("Wingspan", "current", Attribution::Unknown)];
+    assert_eq!(resident(&ready, "user", "board games"), want, "{out}");
+    assert_eq!(stored(&ready, "user", "board games").await, want, "{out}");
+    assert_eq!(named_kept(&out), ["user/board games/Wingspan"], "{out}");
 }
 
 /// The ruling's B2, B3 and B5: a rollback restores what a run displaced
@@ -439,7 +620,14 @@ async fn a_rollback_restores_the_sources_a_value_had() {
     // B2: a hand-written value the dream will replace.
     fact_set(&svc, &ready, "favourite game", "Azul", "agent", 0.5).await;
     // B3: a dreamed value the next run will replace.
-    dream(&svc, &ready, a_note, a, &[scalar("game of the month", "Root", 0.5)]).await;
+    dream(
+        &svc,
+        &ready,
+        a_note,
+        a,
+        &[scalar("game of the month", "Root", 0.5)],
+    )
+    .await;
     // B5: a hand-written value the dream will confirm.
     fact_set(&svc, &ready, "club game", "Catan", "agent", 0.9).await;
     // The conversion unwind: a hand-written scalar the dream turns into a
@@ -462,9 +650,18 @@ async fn a_rollback_restores_the_sources_a_value_had() {
     )
     .await;
     for (attribute, want) in [
-        ("favourite game", vec![live("Wingspan", "current", known(&[b], false))]),
-        ("game of the month", vec![live("Splendor", "current", known(&[b], false))]),
-        ("club game", vec![live("Catan", "current", known(&[b], true))]),
+        (
+            "favourite game",
+            vec![live("Wingspan", "current", known(&[b], false))],
+        ),
+        (
+            "game of the month",
+            vec![live("Splendor", "current", known(&[b], false))],
+        ),
+        (
+            "club game",
+            vec![live("Catan", "current", known(&[b], true))],
+        ),
         (
             "games owned",
             vec![
@@ -474,7 +671,11 @@ async fn a_rollback_restores_the_sources_a_value_had() {
         ),
         ("wishlist", vec![]),
     ] {
-        assert_eq!(resident(&ready, "user", attribute), want, "before the rollback: {attribute}");
+        assert_eq!(
+            resident(&ready, "user", attribute),
+            want,
+            "before the rollback: {attribute}"
+        );
     }
 
     let rolled = crate::dream::rollback::rollback(&svc, &ready, &caller, "fixture", None)
@@ -482,12 +683,23 @@ async fn a_rollback_restores_the_sources_a_value_had() {
         .unwrap();
     for (attribute, want) in [
         ("favourite game", live("Azul", "current", hand())),
-        ("game of the month", live("Root", "current", known(&[a], false))),
+        (
+            "game of the month",
+            live("Root", "current", known(&[a], false)),
+        ),
         ("club game", live("Catan", "current", known(&[b], true))),
         ("games owned", live("Azul", "current", hand())),
         ("wishlist", live("Root", "current", hand())),
     ] {
-        assert_eq!(resident(&ready, "user", attribute), [want.clone()], "{attribute}: {rolled}");
-        assert_eq!(stored(&ready, "user", attribute).await, [want], "{attribute}: {rolled}");
+        assert_eq!(
+            resident(&ready, "user", attribute),
+            [want.clone()],
+            "{attribute}: {rolled}"
+        );
+        assert_eq!(
+            stored(&ready, "user", attribute).await,
+            [want],
+            "{attribute}: {rolled}"
+        );
     }
 }

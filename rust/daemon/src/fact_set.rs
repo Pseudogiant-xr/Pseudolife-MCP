@@ -406,6 +406,28 @@ pub(crate) async fn ensure_subject_entity(
     Ok(None)
 }
 
+/// The slot half of [`save_cortex`]: rewrite every dirty slot, then clear
+/// the marks of the slots written and record their new row ids. A failure
+/// keeps every mark, so the next save retries.
+pub(crate) async fn save_slots(ready: &Ready) -> anyhow::Result<()> {
+    let snap = ready.cortex.snapshot();
+    if snap.dirty_slots.is_empty() {
+        return Ok(());
+    }
+    let rows = crate::stores::cortex_sync::sync_slot_rows(ready.storage.client(), &snap).await;
+    drop(snap);
+    let synced = rows?;
+    ready.cortex.write(|s| {
+        for key in &synced.slots {
+            s.dirty_slots.remove(key);
+        }
+        for &(i, id) in &synced.ids {
+            s.records[i].id = id;
+        }
+    });
+    Ok(())
+}
+
 /// `_save_cortex` (`service.py:3746`): the per-slot sync. A failure counts
 /// in `persist_errors` and surfaces as an internal error (Python's
 /// `PersistenceError`); marks persisted before it are cleared, the rest kept.
@@ -435,18 +457,7 @@ pub(crate) async fn save_cortex(svc: &Service, ready: &Ready) -> Result<(), Tool
             .unwrap_or_else(|| format!("{e:#}"));
         internal_cause(PersistenceError(message))
     };
-    let snap = ready.cortex.snapshot();
-    let rows = crate::stores::cortex_sync::sync_slot_rows(db, &snap).await;
-    drop(snap);
-    let synced = rows.map_err(fail)?;
-    ready.cortex.write(|s| {
-        for key in &synced.slots {
-            s.dirty_slots.remove(key);
-        }
-        for &(i, id) in &synced.ids {
-            s.records[i].id = id;
-        }
-    });
+    save_slots(ready).await.map_err(fail)?;
     let snap = ready.cortex.snapshot();
     let meta = crate::stores::cortex_sync::sync_meta(db, &snap).await;
     drop(snap);

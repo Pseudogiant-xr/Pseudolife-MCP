@@ -167,7 +167,17 @@ mod tests {
         c.provenance = vec!["dream:user".into(), "note".into()];
         let mut s = store(vec![cur, c]);
         let got = s
-            .resolve("db", "host", true, 50.0, "user", None, false, None, &Default::default())
+            .resolve(
+                "db",
+                "host",
+                true,
+                50.0,
+                "user",
+                None,
+                false,
+                None,
+                &Default::default(),
+            )
             .unwrap();
         assert_eq!((got.action, got.record), ("superseded", 1));
         let r = &s.records[1];
@@ -233,7 +243,17 @@ mod tests {
         assert!(empty.lookup(H, "handoff").is_none());
         // The human's accept (`memory_fact_resolve`) is not a dream's.
         let got = s
-            .resolve(H, "handoff", true, 51.0, "user", None, false, None, &Default::default())
+            .resolve(
+                H,
+                "handoff",
+                true,
+                51.0,
+                "user",
+                None,
+                false,
+                None,
+                &Default::default(),
+            )
             .unwrap();
         assert_eq!(got.action, "superseded");
         let mut near = store(vec![
@@ -262,16 +282,36 @@ mod tests {
         c.status = "contested".into();
         c.support = vec![];
         let mut s = store(vec![c]);
-        s.resolve("db", "host", true, 50.0, "admin", Some((7, 2)), false, None, &Default::default())
-            .unwrap();
+        s.resolve(
+            "db",
+            "host",
+            true,
+            50.0,
+            "admin",
+            Some((7, 2)),
+            false,
+            None,
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(s.records[0].support, ["agent"]);
         assert_eq!(
             (s.records[0].hlc_phys, s.records[0].hlc_logical),
             (Some(7), Some(2))
         );
         assert!(
-            s.resolve("db", "host", false, 51.0, "user", None, false, None, &Default::default())
-                .is_none()
+            s.resolve(
+                "db",
+                "host",
+                false,
+                51.0,
+                "user",
+                None,
+                false,
+                None,
+                &Default::default()
+            )
+            .is_none()
         );
     }
 }

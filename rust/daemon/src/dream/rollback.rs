@@ -20,8 +20,8 @@ use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
 use crate::set_members::{SetAddArgs, SetRemoveArgs, set_add, set_remove};
 use crate::stores::cortex::CortexRecord;
-use crate::stores::sources::Source;
 use crate::stores::cortex_write::norm_value;
+use crate::stores::sources::Source;
 
 /// `_DIRECT_TIERS` (`cortex.py:210`).
 const DIRECT_TIERS: [&str; 2] = ["user", "action"];
@@ -265,9 +265,11 @@ impl Replay<'_> {
                 || norm_value(r.superseded_by_value.as_deref().unwrap_or(""))
                     == norm_value(row.written())
         };
-        newest(recs.iter().copied().filter(|r| {
-            matches!(r.status.as_str(), "superseded" | "removed") && displaced(r)
-        }))
+        newest(
+            recs.iter()
+                .copied()
+                .filter(|r| matches!(r.status.as_str(), "superseded" | "removed") && displaced(r)),
+        )
     }
 
     /// The source the restored value is written with (#2377): the

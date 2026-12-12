@@ -357,7 +357,7 @@ async fn forgetting_a_traced_note_keeps_the_members_it_never_supplied() {
     let stored = pg_current(&ready, "user", "board games").await;
     for kept in ["Catan", "Azul"] {
         assert!(
-            current.iter().any(|v| v == kept),
+            current.iter().any(|v| v == kept) && stored.iter().any(|v| v == kept),
             "forgetting the Wingspan note retired {kept}, which it never supplied: \
              current {current:?}; PostgreSQL current {stored:?}; delete answered {out}"
         );
@@ -395,7 +395,11 @@ async fn forgetting_the_only_source_of_dreamed_members_retires_them() {
     }
     assert_eq!(pass.c.traces, 1, "the dream traced the note to the list");
     let before = pg_current(&ready, "user", "board games").await;
-    assert_eq!(before, ["Gloomhaven", "Wingspan"], "the dream wrote both members");
+    assert_eq!(
+        before,
+        ["Gloomhaven", "Wingspan"],
+        "the dream wrote both members"
+    );
 
     let mut forget = Map::new();
     forget.insert("text".into(), json!(note));

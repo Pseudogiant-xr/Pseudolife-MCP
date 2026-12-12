@@ -1985,13 +1985,14 @@ impl Pass<'_> {
         });
         // The claim's note, stamped on every record it creates, confirms,
         // parks or promotes, so forgetting the note retires only what it
-        // supplied (#2377). Off with `memory.traces.enabled`, as the trace
-        // is: forget then has nothing to go on, as before.
+        // supplied (#2377). A claim tied to no entry, or any claim with
+        // `memory.traces.enabled` off, is of unknown source: it leaves a
+        // record it backs unknown, so no forget retires that record.
         let source = match src_id {
             Some(id) if self.svc.config.memory.traces_enabled => {
                 crate::stores::sources::Source::Entry(id)
             }
-            _ => crate::stores::sources::Source::None,
+            _ => crate::stores::sources::Source::Unknown,
         };
         let res: Value = match op.as_deref() {
             Some("add") => {
