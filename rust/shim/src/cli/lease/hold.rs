@@ -687,20 +687,46 @@ mod tests {
         fn sent(body: &str) -> Option<(u16, Value)> {
             body.contains("\"to\"").then(|| (200, json!({"ok": true})))
         }
-        let cases: [(&str, Option<&str>, fn(&str) -> (u16, Value), &[&str]); 5] = [
-            ("one row", Some("session-a"), |b| sent(b).unwrap_or_else(|| page(json!(1))), &["peer-row"]),
-            ("two rows", Some("session-a"), |b| sent(b).unwrap_or_else(|| page(json!(2))), &["launcher-row", "peer-row"]),
-            ("no count", Some("session-a"), |b| sent(b).unwrap_or_else(|| page(Value::Null)), &["launcher-row", "peer-row"]),
-            ("older daemon", Some("session-a"), |b| {
-                sent(b).unwrap_or_else(|| {
-                    if b.contains("episode") {
-                        (400, json!({"error": "unexpected_parameter"}))
-                    } else {
-                        page(Value::Null)
-                    }
-                })
-            }, &["launcher-row", "peer-row"]),
-            ("no launcher", None, |b| sent(b).unwrap_or_else(|| page(json!(1))), &["launcher-row", "peer-row"]),
+        type Answer = fn(&str) -> (u16, Value);
+        let cases: [(&str, Option<&str>, Answer, &[&str]); 5] = [
+            (
+                "one row",
+                Some("session-a"),
+                |b| sent(b).unwrap_or_else(|| page(json!(1))),
+                &["peer-row"],
+            ),
+            (
+                "two rows",
+                Some("session-a"),
+                |b| sent(b).unwrap_or_else(|| page(json!(2))),
+                &["launcher-row", "peer-row"],
+            ),
+            (
+                "no count",
+                Some("session-a"),
+                |b| sent(b).unwrap_or_else(|| page(Value::Null)),
+                &["launcher-row", "peer-row"],
+            ),
+            (
+                "older daemon",
+                Some("session-a"),
+                |b| {
+                    sent(b).unwrap_or_else(|| {
+                        if b.contains("episode") {
+                            (400, json!({"error": "unexpected_parameter"}))
+                        } else {
+                            page(Value::Null)
+                        }
+                    })
+                },
+                &["launcher-row", "peer-row"],
+            ),
+            (
+                "no launcher",
+                None,
+                |b| sent(b).unwrap_or_else(|| page(json!(1))),
+                &["launcher-row", "peer-row"],
+            ),
         ];
         let (_stop, stopped) = watch::channel(None);
         for (case, launcher, answer, expected) in cases {
@@ -715,7 +741,12 @@ mod tests {
             };
             let (board, bodies) = stub::board(answer, Duration::ZERO, true).await;
             notice
-                .announce(&board, "acquired", Instant::now() + Duration::from_secs(20), &stopped)
+                .announce(
+                    &board,
+                    "acquired",
+                    Instant::now() + Duration::from_secs(20),
+                    &stopped,
+                )
                 .await;
             let told: Vec<String> = bodies
                 .lock()
