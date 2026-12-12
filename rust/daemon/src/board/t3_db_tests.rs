@@ -2256,6 +2256,37 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
     .await;
     assert_eq!(gate(since).await, parked);
 
+    // Near-miss: mail a receive returned that expired before its ack is no
+    // longer returned, yet still blocks; a new park after it clears it, as
+    // the block text says.
+    let lapsing = f
+        .call("send", mail(&l, "upkeep-lapsing"), &sh, "alice")
+        .await;
+    assert_eq!(lapsing["wake"]["decision"], json!("rung"), "{lapsing}");
+    let lapsing_id = lapsing["message_id"].as_str().unwrap().to_string();
+    let seen = f.call("receive", json!({}), &lh, "alice").await;
+    assert_eq!(
+        seen["messages"][0]["message_id"],
+        json!(lapsing_id),
+        "{seen}"
+    );
+    f.rows(
+        "UPDATE coordination_messages SET expires_at=$1 WHERE message_id=$2",
+        &[&(crate::board::store::now() - 1.0), &lapsing_id],
+    )
+    .await;
+    let after = f.call("receive", json!({}), &lh, "alice").await;
+    assert_eq!(after["messages"], json!([]), "{after}");
+    assert_eq!(gate(since).await, blocked);
+    f.call(
+        "update",
+        json!({"park_needs": "a third review"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    assert_eq!(gate(since).await, parked);
+
     // park_reason null ends a live park; a status over a lapsed one tidies
     // its record away.
     let cleared = f

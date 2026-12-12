@@ -3233,7 +3233,8 @@ also capped (below, and by the daemon's `wake` caps under
   returned (to the session, or to its Codex adapter's delivery) does not
   count, and a delivery whose message is gone still needs a new park. The
   block text asks the session to read that mail first, receiving again
-  only while a page comes back full (50 messages), and says a park update
+  only while a page comes back full (as many messages as its limit, 50 by
+  default), and says a park update
   ends the turn when receive no longer returns that mail (it expired or was
   removed, read or not): the ring can land after the session last looked.
   Delivery means the wake decision's `created_at`, not its staggered

@@ -993,6 +993,14 @@ def test_the_served_rung_block_asks_for_one_receive_and_keeps_the_park():
     assert "memory_message receive and ack: true" in served
     assert "Your park stands" in served
     assert "then ack each message_id" not in served
+    # One call, not a drain to an empty page; "full" is relative to the
+    # page limit the session asked for (Codex on 97c580276 and 04f3e1cfd).
+    assert "until a receive returns no messages" not in served
+    assert "as many messages as its limit" in served
+    # Mail read once and then expired is no longer returned but still holds
+    # the gate, so the way out cannot be limited to mail that expired unread.
+    assert "expired unread" not in served
+    assert "read or not), any park update ends the turn" in served
 
 
 def test_the_hooks_own_park_prompt_matches_the_served_one():

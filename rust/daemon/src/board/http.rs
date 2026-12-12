@@ -50,10 +50,11 @@ without either, record that you are reachable on your next turn.";
 /// and is not yet read and acknowledged (reason `rung_since_park`, #2393).
 pub const PARK_GATE_RUNG_MESSAGE: &str = "Before ending: board mail rang for you after your last park and is not yet \
 read and acknowledged. Read it with memory_message receive and ack: true, and act on it; \
-receive again only while a page comes back full (50 messages). Your park stands; change it \
-only if what you wait for changed (memory_agents update park_reason=... park_needs=... \
-park_clear_by=... park_resume=...). If receive no longer returns that mail (it expired or \
-was removed), any park update ends the turn.";
+receive again only while a page comes back full (as many messages as its limit, 50 by \
+default). Your park stands; change it only if what you wait for changed (memory_agents \
+update park_reason=... park_needs=... park_clear_by=... park_resume=...). If receive no \
+longer returns that mail (it expired or was removed, read or not), any park update ends \
+the turn.";
 
 /// `PARK_GATE_T3_MESSAGE`: the block for unread mail with a T3 ring this
 /// turn must read (reasons `t3_mail` and, with the park ask after it,
