@@ -3230,13 +3230,19 @@ also capped (below, and by the daemon's `wake` caps under
   each such delivery's message has been both returned by a receive and
   acknowledged. One `memory_message receive` with `ack: true` does both, and
   the turn then ends with the park as it stands; an `ack` of mail no receive
-  returned (to the session, or to its Codex adapter's delivery) does not
-  count, and a delivery whose message is gone still needs a new park. The
-  block text asks the session to read that mail first, receiving again
-  only while a page comes back full (as many messages as its limit, 50 by
-  default), and says a park update
-  ends the turn when receive no longer returns that mail (it expired or was
-  removed, read or not): the ring can land after the session last looked.
+  on the session's board address returned does not count, and a delivery
+  whose message is gone still needs a new park. A receive counts whoever
+  made it on that address: the session itself, its Codex adapter's
+  delivery (which marks the mail read before it reaches the thread), or a
+  Claude Code subagent's receive without ack on its parent's address, so a
+  later ack from the session ends the turn even though the session never
+  saw the text; acknowledging only what a receive returned to you is the
+  rule that closes that gap. The block text asks the session to read that
+  mail first, receiving again only while a page comes back full (as many
+  messages as its limit, 50 by default), and says parking again or
+  refining the park ends the turn when receive no longer returns that mail
+  (it expired or was removed, read or not), since clearing it leaves no
+  park: the ring can land after the session last looked.
   Delivery means the wake decision's `created_at`, not its staggered
   `ring_at` or the adapter's `served_at`; mail to another session and
   other wake decisions do not invalidate the park. The hook then ends

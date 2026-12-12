@@ -2273,8 +2273,10 @@ impl Store {
                 // one ring two turns (spec 2026-12-09 board wake, §4.5).
                 // A ring stops counting once its message was both returned
                 // by a receive (first_read_at) and acknowledged (#2393), so
-                // one `receive ack=true` ends the turn with the park kept; a
-                // blind ack of unread mail does not, and a ring with no
+                // one `receive ack=true` ends the turn with the park kept; an
+                // ack of mail no receive on this address returned does not
+                // (a receive by the Codex adapter or a Claude Code subagent
+                // on the same address does count), and a ring with no
                 // message row (its joined first_read_at is null) still
                 // blocks until a new park.
                 if let Some(latest) = latest
