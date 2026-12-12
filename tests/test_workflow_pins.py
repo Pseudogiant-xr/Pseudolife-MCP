@@ -2911,3 +2911,46 @@ def test_substitutions_nested_past_the_recursion_limit_are_a_finding():
     script = pins.Script("x=" + "$(echo " * 2000 + "hi" + ")" * 2000, None, "bash", ".")
     with pytest.raises(pins.ScanError, match="nest deeper than this guard reads"):
         pins.scan_step(script.text, "bash")
+
+
+# Rows the mutation run found missing: each pins one branch of the flat check
+# or the piece rule that no earlier row told apart from its mutant.
+@pytest.mark.parametrize(("shell", "script"), [
+    # A redirection's target is text the shell writes: a file named docker
+    # on PATH would run in place of the real one.
+    ("bash", "printf 'exec true' > \"$HOME/bin/docker\""),
+    ("bash", "cat ops/ok.df > docker"),
+    ("pwsh", "'exec true' > docker"),
+    # `&>` and `&>>` redirect a printed line as `>` does, so it is no longer
+    # only printed.
+    ("bash", "echo \"docker pull postgres:18\" &> run.sh"),
+    ("bash", "echo docker &>> run.sh"),
+    # A quoted NAME=value word is a command name, not an assignment.
+    ("bash", f"\"A=b\" docker pull {PINNED}"),
+    # Only the value of `--driver` is the driver; any other word called
+    # docker in `buildx create` is not read.
+    ("bash", "docker buildx create --driver docker --name docker"),
+])
+def test_a_docker_word_the_mutation_run_found_unpinned_is_refused(tmp_path, shell, script):
+    assert any(STRAY in reason for reason in shell_reasons(tmp_path, shell, script)), script
+
+
+def test_a_buildx_create_with_the_docker_driver_and_its_own_name_passes(tmp_path):
+    assert shell_reasons(tmp_path, "bash", "docker buildx create --driver docker --name builder") == []
+
+
+def test_an_unread_compose_option_value_is_named_whole(tmp_path):
+    found = shell_reasons(tmp_path, "bash", "docker compose --file=$F up -d")
+    assert any("`--file=$F` is a word this guard cannot read" in reason for reason in found), found
+
+
+def test_a_case_is_named_on_the_line_of_its_keyword(tmp_path):
+    found = shell_reasons(tmp_path, "bash", f"x=1\ncase $x in\n 1) docker pull {PINNED};;\nesac")
+    assert any("it holds `case` on script line 2" in reason for reason in found), found
+
+
+def test_a_docker_command_in_a_step_that_is_not_flat_is_not_read(tmp_path):
+    # Refused for its shape alone: the docker reader never reads it, so its
+    # unpinned image adds no finding of its own.
+    assert shell_reasons(tmp_path, "bash", "if true; then\n  docker run --rm postgres:18 true\nfi") == [
+        f"`docker` runs in a step that is not flat (it holds `if` on script line 1), {pins.SHAPE}"]

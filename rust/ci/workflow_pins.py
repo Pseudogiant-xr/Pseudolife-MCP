@@ -110,7 +110,11 @@ exist only to defeat a parser are named gaps, not refused:
   ``sys.modules['os']``, ``__builtins__.exec``), while a plain ``import
   os`` or ``import subprocess``, ``exec()`` and ``urllib`` stay refused;
 - an abbreviated or quoted spelling of an option that runs a program
-  (``tar --use-compress-prog=...``, ``sort --compress-prog=...``).
+  (``tar --use-compress-prog=...``, ``sort --compress-prog=...``);
+- code an expansion runs from a value the step's text does not hold (bash
+  arithmetic or ``${x@P}`` on a variable whose ``env:`` value holds a
+  substitution), since the guard reads an ``env:`` block for the names it
+  sets, not for code in its values.
 
 Its boundary is the workflow text. Accepted gaps, each outside what it
 reads:
