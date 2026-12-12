@@ -2852,6 +2852,8 @@ confirmations, support and provenance stay with the removed row's
 history), and the list misses any rewording that changes a word: a number
 spelled out ("6" and "six"), a contraction ("does not" and "doesn't"),
 or a synonym.
+It also names a different item where an article is a value ("Plan A"
+beside "Plan B") or a number has a separator ("5 km" beside "2.5 km").
 `memory_set_remove(entity, attribute, member)`
 retracts one current member. Neither call touches any other member of the
 slot. As with scalar supersession, nothing is hard-deleted: a removed member's
@@ -3078,7 +3080,7 @@ The record tells a value the dream consolidated apart from one written
 directly by a `dream:<tier>` provenance mark. The dream adds the mark when
 it is the write that first gives a fact that tier; a direct
 write at the tier clears it, so a direct confirmation (of a member too, by
-exact or near-duplicate value) protects the value from then on. A scalar
+exact value) protects the value from then on. A scalar
 converted into a set keeps every support tier and its marks. Only the dream
 writes a mark: a `dream:` token in a caller's provenance or `source` tag is
 dropped.

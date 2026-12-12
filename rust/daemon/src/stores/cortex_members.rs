@@ -44,8 +44,12 @@ pub fn is_aggregate_value(value: &str) -> bool {
 
 /// The words of a member value for `contained_members`: the runs of
 /// Unicode alphanumeric characters and `_` in its normalised value, without
-/// the articles. Unlike Python's `\w`, a combining vowel sign (Devanagari,
-/// Thai) stays inside its word instead of splitting it.
+/// the articles. Alphanumeric means Alphabetic or Numeric, so a combining
+/// mark that is Other_Alphabetic (most vowel signs, such as Devanagari
+/// U+093F or Thai U+0E34) stays inside its word, while any other combining
+/// mark splits it: a decomposed Latin accent (U+0301), the Devanagari virama
+/// (U+094D) and Thai tone marks (U+0E48) end the word, so "cafe\u{301}"
+/// has the word "cafe" and "\u{915}\u{94D}\u{937}" has two words.
 fn member_words(value: &str) -> BTreeSet<String> {
     norm_value(value)
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -1124,6 +1128,62 @@ mod tests {
             assert!(r.contained.is_empty(), "{tag}: {:?}", r.contained);
         }
         assert_eq!(s.members("cap box", "tags").len(), MAX_CURRENT_MEMBERS);
+    }
+
+    /// A capped add stores nothing and lists nothing, even when its words
+    /// contain a member's ("tag-000 extra" holds "tag" and "000"); the cap
+    /// fixture's own tags never nest, so this is the case that checks it.
+    #[test]
+    fn a_capped_add_lists_nothing_even_when_its_words_nest() {
+        let mut s = CortexStore::default();
+        for i in 0..MAX_CURRENT_MEMBERS {
+            let tag = format!("tag-{i:03}");
+            s.add_member(&add("cap box", "tags", &tag, vec![1.0, 0.0], i as f64));
+        }
+        let r = s.add_member(&add(
+            "cap box",
+            "tags",
+            "tag-000 extra",
+            vec![1.0, 0.0],
+            500.0,
+        ));
+        assert_eq!(r.action, "member_capped");
+        assert!(r.contained.is_empty(), "{:?}", r.contained);
+    }
+
+    /// A removed member is never listed: only current members are compared.
+    /// The member still current beside it is listed as before.
+    #[test]
+    fn a_removed_member_is_never_listed() {
+        let mut s = CortexStore::default();
+        s.add_member(&add("Alex", "kit", "gravel", vec![1.0, 0.0], 1.0));
+        s.add_member(&add("Alex", "kit", "wrench", vec![0.0, 1.0], 2.0));
+        let r = s.remove_member("Alex", "kit", "gravel", 3.0, None, false);
+        assert_eq!(r.action, "member_removed");
+        let r = s.add_member(&add("Alex", "kit", "gravel bike", vec![1.0, 0.0], 4.0));
+        assert_eq!(r.action, "member_added");
+        assert!(r.contained.is_empty(), "{:?}", r.contained);
+        let r = s.add_member(&add("Alex", "kit", "wrench set", vec![0.0, 1.0], 5.0));
+        assert_eq!(r.contained, ["wrench"]);
+    }
+
+    /// The word split is Rust's `is_alphanumeric` (Alphabetic or Numeric)
+    /// plus `_`: a vowel sign that is Other_Alphabetic stays in its word,
+    /// any other combining mark ends it. A decomposed accent is dropped
+    /// ("cafe\u{301}" has the word "cafe"), the Devanagari virama splits
+    /// a conjunct in two, and a trailing Thai tone mark is dropped.
+    #[test]
+    fn member_words_split_where_a_combining_mark_is_not_alphabetic() {
+        let words = |v: &str| member_words(v).into_iter().collect::<Vec<_>>();
+        assert_eq!(words("Cafe\u{301} au lait"), ["au", "cafe", "lait"]);
+        assert_eq!(words("caf\u{e9}"), ["caf\u{e9}"]);
+        assert_eq!(
+            words("\u{915}\u{93f}\u{924}\u{93e}\u{92c}"),
+            ["\u{915}\u{93f}\u{924}\u{93e}\u{92c}"]
+        );
+        assert_eq!(words("\u{915}\u{94d}\u{937}"), ["\u{915}", "\u{937}"]);
+        assert_eq!(words("\u{e44}\u{e21}\u{e48}"), ["\u{e44}\u{e21}"]);
+        assert_eq!(words("\u{e01}\u{e34}\u{e19}"), ["\u{e01}\u{e34}\u{e19}"]);
     }
 
     /// The exact normalised match confirms whatever the embedding says.

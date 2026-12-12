@@ -1813,7 +1813,9 @@ mod tests {
     /// (`cortex_members.rs`); op `resolve` replays `resolve`
     /// (`cortex_resolve.rs`), whose None answer is a null action. The
     /// dream and quarantine inputs are optional keys, absent meaning the
-    /// neutral value the MCP tools pass.
+    /// neutral value the MCP tools pass. The members and member_guards
+    /// sequences were re-recorded from this daemon when #2285 removed the
+    /// member cosine confirm, so they are Rust regression snapshots.
     const GOLDEN: &str = include_str!("../../harness/goldens/w2e-cortex-write.json");
 
     fn label(v: &Value) -> Resolved {

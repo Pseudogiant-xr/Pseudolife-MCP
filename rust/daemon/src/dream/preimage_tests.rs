@@ -225,8 +225,9 @@ async fn each_claim_writer_journals_the_slot_it_found() {
             .await
             .unwrap();
     }
-    // The offline embedder may match the added member to the existing one
-    // (`member_confirmed`); either way no member holds its value yet.
+    // "second" is a different text from "first", so it is added beside it
+    // (only the same text confirms a member, #2285); no member held its
+    // value before the run, so its preimage is empty.
     let some = |s: &str| Some(s.to_string());
     let rows: Vec<_> = journal_rows(&ready, run_id)
         .await

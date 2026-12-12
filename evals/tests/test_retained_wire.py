@@ -69,7 +69,7 @@ def test_gate_replays_current_sets_and_scalar_history_over_mcp(setup):
                 "haystack_dates": ["2024/11/01"],
                 "haystack_sessions": [[{"role": "user", "content": "The build tool is cedar."}]]}
     slots = [{"entity": "build", "attribute": "tool", "kind": "scalar", "values": ["maple", "cedar"]},
-             # These fixture tokens have different vectors, so member cosine dedup keeps both.
+             # Different texts, so both are members: only the same text confirms one (#2285).
              {"entity": "build", "attribute": "checks", "kind": "set",
               "values": ["memory cache", "cursor query"]}]
     row = gate.contexts_for(question, "frozen raw bytes", slots, lambda: setup.bank(fixture_config()))
