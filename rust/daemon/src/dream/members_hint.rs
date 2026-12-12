@@ -61,7 +61,8 @@ fn showable(value: &str) -> bool {
 /// every one with.
 fn by_sim_desc(a: Option<f32>, b: Option<f32>) -> Ordering {
     match (a, b) {
-        (Some(x), Some(y)) => y.partial_cmp(&x).unwrap_or(Ordering::Equal),
+        // A total order, so a non-finite similarity cannot break the sort.
+        (Some(x), Some(y)) => y.total_cmp(&x),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => Ordering::Equal,
@@ -90,7 +91,13 @@ pub fn members_ranked(s: &CortexStore, q: &[f32], lines: usize) -> Vec<HintSlot>
         return Vec::new();
     }
     let qn = unit_f32(q);
-    let sim = |r: &CortexRecord| r.embedding.as_deref().map(|e| dot_f32(&unit_f32(e), &qn));
+    // A non-finite vector ranks as no vector.
+    let sim = |r: &CortexRecord| {
+        r.embedding
+            .as_deref()
+            .map(|e| dot_f32(&unit_f32(e), &qn))
+            .filter(|v| v.is_finite())
+    };
     struct Ranked<'a> {
         key: &'a SlotKey,
         best: Option<f32>,
@@ -251,6 +258,25 @@ mod tests {
             [(
                 "tools".into(),
                 vec!["saw".into(), "hammer".into(), "wrench".into()],
+                3
+            )]
+        );
+    }
+
+    #[test]
+    fn a_non_finite_embedding_ranks_as_none() {
+        let mut bad = axis(1, 1.0);
+        bad[1] = f32::NAN;
+        let s = store(vec![
+            member("user", "tools", "anvil", Some(bad)),
+            member("user", "tools", "saw", Some(axis(1, 0.1))),
+            member("user", "tools", "hammer", None),
+        ]);
+        assert_eq!(
+            names(&members_ranked(&s, &q(), 50)),
+            [(
+                "tools".into(),
+                vec!["saw".into(), "anvil".into(), "hammer".into()],
                 3
             )]
         );

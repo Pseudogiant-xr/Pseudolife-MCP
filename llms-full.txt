@@ -4380,7 +4380,12 @@ tokens (dates exempt — format variance makes digit matching unsafe there)
 are checked against the pull's source notes: a fabricated number or
 identifier is dropped and counted under the default
 `memory.dream.literal_gate = "enforce"` (since 2026-08-02), or merely
-counted under `"log"`.
+counted under `"log"`. One claim is exempt: an add to a list (op `add`)
+that names a current item of that same list exactly, case and surrounding
+spaces aside, because confirming it writes nothing the list does not hold
+("Switch 2" from a note saying "I still play my Switch"). A removal is
+never exempt, so "sold my Pixel" with "Pixel 8" and "Pixel 9" listed
+removes neither.
 The corpus is the whole batch's note union by default — derived sums and
 cross-note values are measured false-drop classes under per-note gating.
 The matcher normalizes the re-formattings extractors legitimately produce:

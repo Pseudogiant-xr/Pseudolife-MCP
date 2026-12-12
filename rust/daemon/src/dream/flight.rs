@@ -304,8 +304,11 @@ fn ended(result: &Result<Map<String, Value>, ToolError>) -> Ended {
         pulled: count(m, "pulled"),
         claims: count(m, "claims"),
         quarantined: count(m, "quarantined"),
-        // The result carries the count only when it is not 0.
-        member_added_with_close: Some(count(m, "member_added_with_close").unwrap_or(0)),
+        // The result carries the count only when it is not 0; a failed
+        // result reports none.
+        member_added_with_close: error
+            .is_none()
+            .then(|| count(m, "member_added_with_close").unwrap_or(0)),
         hold_phase: m
             .get("hold_phase")
             .and_then(Value::as_str)
@@ -507,6 +510,10 @@ mod tests {
         assert_eq!(f.view().1["member_added_with_close"], json!(2));
         let flight = f.begin(Trigger::Mcp, 20.0).unwrap();
         flight.finish(&Err(ToolError::refused("dream_disabled", None)));
+        assert_eq!(f.view().1["member_added_with_close"], json!(null));
+        let flight = f.begin(Trigger::Sweep, 30.0).unwrap();
+        flight.finish(&Ok(ok(json!({"pulled": 0, "claims": 0,
+                                    "error": "dream_tracking_error"}))));
         assert_eq!(f.view().1["member_added_with_close"], json!(null));
     }
 
