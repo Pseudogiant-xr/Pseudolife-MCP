@@ -1785,6 +1785,9 @@ if args[:2] == ["lease", "hold"]:
         board["holder"] = shown.get("taken_by") or board.get("holder") or {
             "label": label, "name": "", "purpose": args[args.index("--purpose") + 1]}
         put(state, json.dumps(shown))
+    # The hold now owns the lock and has answered the board: a test that
+    # changes the board after this cannot be overwritten by that answer.
+    note({"holding": args[2]})
     pid = int(args[args.index("--while-pid") + 1])
     while psutil.pid_exists(pid):
         time.sleep(0.05)
@@ -1794,6 +1797,8 @@ sys.exit(2)
 '''
 
 FREE_BOARD = {"available": True, "holder": None, "queued": 0}
+# The fake hold's record once it owns the lock and has answered the board.
+HOLDING = {"holding": "full-suite"}
 WINDOWS_HOLDER = {"available": True, "queued": 0, "holder": {
     "label": "claude-code", "name": "W9", "agent_id": "a" * 32,
     "purpose": "lease run full-suite: cargo build"}}
@@ -1984,6 +1989,11 @@ def test_this_machines_own_leftover_record_stops_the_run_only_while_a_hold_runs_
             began = time.monotonic()
             while time.monotonic() - began < 1.5:
                 assert not mirror.admitted(0.01)
+            # The hold's records come once its process has started and answered
+            # the board, which a loaded runner can delay past any fixed wait
+            # (#2344); a grant shown before that answer would be overwritten.
+            assert fake_lease.wait_for(lambda: HOLDING in fake_lease.log()), (
+                "the hold never answered the board")
             assert len(fake_lease.calls("hold")) == 1
             assert mirror._hold is not None and mirror._hold.poll() is None
             assert mirror.blocked_by() is None  # no holder: `fail` does not refuse it
@@ -2016,6 +2026,8 @@ def test_a_hold_beaten_to_this_machines_lease_lock_waits_for_the_winner(fake_lea
         assert suite_lock._try_lock(handle)  # the winner's lease lock
         fake_lease.show(FREE_BOARD)
         assert not mirror.admitted(0.01)  # free: this run's hold starts and waits
+        # Its record comes once the hold's process starts (#2344).
+        assert fake_lease.wait_for(lambda: fake_lease.calls("hold")), "the hold never started"
         assert len(fake_lease.calls("hold")) == 1
         fake_lease.show({"available": True, "queued": 0, "holder": {
             "label": "lease-hold@0123456789ab", "name": "",
@@ -2255,10 +2267,17 @@ def test_fail_mode_refuses_a_live_hold_here_but_not_this_machines_leftover_recor
     handle = open(fake_lease.leases / "lease-full-suite.lock", "a+b")  # noqa: SIM115
     mirror = fake_lease.mirror()
     out = io.StringIO()
-    grant = threading.Timer(1.5, lambda: fake_lease.show({
-        "available": True, "queued": 0, "holder": {
-            "label": "lease-hold@0123456789ab", "name": "",
-            "purpose": "pytest pid 1 in wt"}}))
+
+    def grant_once_the_hold_answered():
+        # The board grants the queued hold once it has answered the board: a
+        # grant shown earlier would be overwritten by that answer, and a hold
+        # a loaded runner starts late answers late (#2344).
+        if fake_lease.wait_for(lambda: HOLDING in fake_lease.log()):
+            fake_lease.show({"available": True, "queued": 0, "holder": {
+                "label": "lease-hold@0123456789ab", "name": "",
+                "purpose": "pytest pid 1 in wt"}})
+
+    grant = threading.Thread(target=grant_once_the_hold_answered, daemon=True)
     try:
         if lock == "held":
             assert suite_lock._try_lock(handle)
@@ -2272,10 +2291,10 @@ def test_fail_mode_refuses_a_live_hold_here_but_not_this_machines_leftover_recor
             suite_lock._await_board(mirror, "fail", poll=0.01, notice_every=60.0,
                                     out=out, check=None)
             assert mirror.admitted(0.01)
+            assert mirror.admitted_by() == "the board"  # the grant, not the answer window
             assert len(fake_lease.calls("hold")) == 1
             assert mirror._hold is not None and mirror._hold.poll() is None
     finally:
-        grant.cancel()
         if grant.ident is not None:  # started
             grant.join()
         mirror.release(20)
