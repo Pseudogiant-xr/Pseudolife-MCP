@@ -178,19 +178,6 @@ impl Board {
     pub async fn agent_id(&self) -> Option<String> {
         self.session.lock().await.agent.clone()
     }
-    pub async fn agents(&self) -> Result<Vec<Value>, Failure> {
-        let reply = self.post("agents", json!({"limit":50}), true, 5).await?;
-        let Some(agents) = reply["agents"].as_array() else {
-            return Err(Failure::refused(
-                "the daemon's agents reply was not understood",
-            ));
-        };
-        Ok(agents
-            .iter()
-            .filter(|agent| agent.is_object() && agent["agent_id"].is_string())
-            .cloned()
-            .collect())
-    }
     pub async fn send(&self, to: &str, text: &str, request_id: &str) -> Result<(), Failure> {
         self.post(
             "send",
