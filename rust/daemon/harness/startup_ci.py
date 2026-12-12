@@ -64,6 +64,7 @@ BANK_IDENTITY_CHECKS = (
     # tally and ranking after a restart.
     "dream::run::members_hint_tests::only_an_add_of_a_current_member_passes_the_literal_gate",
     "dream::run::members_hint_tests::a_member_retired_while_an_exempt_add_waits_is_not_restored",
+    "dream::run::members_hint_tests::a_missed_confirm_mints_no_entity",
     "dream::run::members_hint_tests::an_add_beside_a_contained_member_is_tallied",
     "dream::run::members_hint_tests::the_hint_ranks_hydrated_members_by_their_own_embedding",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",

@@ -73,6 +73,9 @@ fn current(ready: &Ready, attribute: &str) -> Vec<String> {
 /// the batch lacks its digit; a remove of the same member, an add of a
 /// member the slot does not hold, an add naming another slot's member, a
 /// retired member or a scalar's value, and a plain claim, all stay gated.
+/// The kept confirm writes no trace: a note that did not state the member
+/// must not become the slot's evidence, or forgetting it would retire the
+/// whole collection.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn only_an_add_of_a_current_member_passes_the_literal_gate() {
@@ -134,6 +137,19 @@ async fn only_an_add_of_a_current_member_passes_the_literal_gate() {
     assert_eq!(current(&ready, "consoles"), ["Switch 2"]);
     assert!(current(&ready, "phones").is_empty());
     assert!(current(&ready, "consoles sold").is_empty());
+    assert!(svc.config.memory.traces_enabled);
+    assert_eq!(pass.c.traces, 0);
+    let traced: i64 = crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query_one(
+            "SELECT count(*) FROM memory_traces WHERE entry_id = $1",
+            &[&src],
+        )
+        .await
+    })
+    .await
+    .unwrap()
+    .get(0);
+    assert_eq!(traced, 0, "the exempt confirm traced its uncited note");
 }
 
 /// The exemption's snapshot is read without the write lock, so a member
@@ -203,6 +219,38 @@ async fn a_member_retired_while_an_exempt_add_waits_is_not_restored() {
         pass.c.tally
     );
     assert_eq!(pass.c.claims(), 0);
+}
+
+/// A confirm-only add that finds no current member equal to its value
+/// writes nothing: no member row, and no entity node for a subject the bank
+/// has not seen.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_missed_confirm_mints_no_entity() {
+    let (svc, ready) = fixture_service().await;
+    let rows = ready.cortex.snapshot().records.len();
+    let mut a = crate::set_members::SetAddArgs::new("Quillon Vantrel", "consoles", "Switch 2");
+    a.dream = true;
+    a.confirm_only = true;
+    let out = crate::set_members::set_add(&svc, &ready, &caller(), "fixture".into(), a)
+        .await
+        .unwrap();
+    assert_eq!(
+        out["action"],
+        crate::stores::cortex_members::CONFIRM_MISSED,
+        "{out}"
+    );
+    assert_eq!(ready.cortex.snapshot().records.len(), rows);
+    let node = crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query_opt(
+            "SELECT id FROM entities WHERE canonical = $1",
+            &[&crate::storage::graph::norm_name("Quillon Vantrel")],
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    assert!(node.is_none(), "a missed confirm minted the entity node");
 }
 
 /// An add beside a current member whose words it contains is tallied

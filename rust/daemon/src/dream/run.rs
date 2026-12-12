@@ -2185,7 +2185,10 @@ impl Pass<'_> {
                 "member_invalid" | "member_capped" | "contested"
             )
         };
-        if skip {
+        // An exempt confirm's note did not state the member, so it is no
+        // evidence for the slot: a trace would let forgetting that note
+        // retire the whole collection.
+        if skip || confirm_only {
             return Ok(());
         }
         if self.svc.config.memory.traces_enabled

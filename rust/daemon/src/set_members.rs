@@ -271,10 +271,14 @@ pub(crate) async fn set_add(
         }
         s.add_member(&w)
     });
-    // Every outcome, invalid and capped included, may mint the subject.
-    ensure_subject_entity(db, &a.entity)
-        .await
-        .map_err(crate::fact_set::internal_cause)?;
+    // Every outcome, invalid and capped included, may mint the subject,
+    // except a confirm-only add's: it confirms a member the slot holds or
+    // writes nothing, and graph names fold differently from slot keys.
+    if !a.confirm_only {
+        ensure_subject_entity(db, &a.entity)
+            .await
+            .map_err(crate::fact_set::internal_cause)?;
+    }
     save_cortex(svc, ready).await?;
     let count = ready
         .cortex

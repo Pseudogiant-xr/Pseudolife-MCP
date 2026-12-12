@@ -58,13 +58,13 @@ fn member_words(value: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// One member add, as `service.set_add` hands it to `add_member`.
 /// The action of a confirm-only add (`MemberWrite::confirm_only`) that
 /// found no current member equal to its value: nothing was written. Only
 /// the dream sets that flag and it consumes this action itself, so no tool
 /// answer, REST route or CLI output carries it.
 pub const CONFIRM_MISSED: &str = "member_confirm_missed";
 
+/// One member add, as `service.set_add` hands it to `add_member`.
 pub struct MemberWrite<'a> {
     pub entity: &'a str,
     pub attribute: &'a str,

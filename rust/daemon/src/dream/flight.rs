@@ -304,8 +304,9 @@ fn ended(result: &Result<Map<String, Value>, ToolError>) -> Ended {
         pulled: count(m, "pulled"),
         claims: count(m, "claims"),
         quarantined: count(m, "quarantined"),
-        // The result carries the count only when it is not 0; a failed
-        // result reports none.
+        // The result carries the count only when it is not 0. A failed run
+        // reports none, even one whose result carries it (an acknowledgement
+        // failure), because that batch is pulled again and counted then.
         member_added_with_contained: error
             .is_none()
             .then(|| count(m, "member_added_with_contained").unwrap_or(0)),
