@@ -2411,4 +2411,33 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
         "{waiting}"
     );
     assert_eq!(waiting["park_reason"], Value::Null, "{waiting}");
+
+    // Near-miss (Codex on 3b703df0f): a new task alone over a lapsed park
+    // leaves its record, so the Stop hook's gate does not count it as this
+    // turn's status or park update and still blocks a stale done status.
+    f.call(
+        "update",
+        json!({"status": "done: shipped", "park_reason": "done"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    f.rows(
+        "UPDATE coordination_agents SET park_expires=$1 WHERE agent_id=$2",
+        &[&(crate::board::store::now() - 1.0), &l],
+    )
+    .await;
+    let turn = crate::board::store::now();
+    let later = f
+        .call("update", json!({"task": "later"}), &lh, "alice")
+        .await;
+    assert!(later.get("cleared_park").is_none(), "{later}");
+    assert_eq!(
+        f.rows(park_sql, &[&l]).await[0].get::<_, Option<String>>(0),
+        Some("done".into())
+    );
+    assert_eq!(
+        gate(turn).await,
+        json!({"gate": "block", "reason": "not_updated_this_turn"})
+    );
 }

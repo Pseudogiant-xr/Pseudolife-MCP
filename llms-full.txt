@@ -9112,8 +9112,9 @@ says to send `park_reason` empty or the new task when work resumes. When a
 new task clears a live park, the result carries a `warning` naming the
 cleared reason and saying to send the park fields with the update to stay
 parked, and a `cleared_park` object holding the five `park_*` values it
-had. A status or a new task over a lapsed park clears its record; a
-`children` update, or a `task` that repeats the stored one, leaves either.
+had. A status over a lapsed park clears its record; a `task` or
+`children` update without a status leaves a lapsed record, and a `task`
+that repeats the stored one leaves a live park too.
 A park set or
 refined from a T3 Code session carries a `warning` too (schema v60), saying
 that T3 Code releases the session two minutes after its turn ends and that

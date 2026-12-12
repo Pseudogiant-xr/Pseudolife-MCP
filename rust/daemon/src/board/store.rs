@@ -1366,7 +1366,7 @@ impl Store {
                     ));
                 }
             }
-        } else if recorded && (has(&fields, "status") || new_task) {
+        } else if recorded && (has(&fields, "status") || (parked && new_task)) {
             let reason = row.park_reason.as_deref().unwrap_or_default();
             if parked && !new_task {
                 // No status text ends a park, `done` included (#2393): a
@@ -1378,6 +1378,10 @@ impl Store {
             } else {
                 // A lapsed park no longer stands, and a task other than the
                 // stored one, with or without a status, means work resumed.
+                // Only a status tidies a lapsed record away: a task alone
+                // would put park fields in its event, and the Stop hook's
+                // gate would count that as this turn's status or park update
+                // (Codex on 3b703df0f).
                 cleared(&mut fields);
                 if parked {
                     // The park is gone once this commits: return it, so
