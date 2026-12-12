@@ -123,8 +123,14 @@ async fn backend_pid(storage: &Storage) -> i32 {
 }
 
 /// End the session `pid` server-side and wait until PostgreSQL has gone
-/// past it (its writer lease is free).
-async fn terminate(client: &tokio_postgres::Client, pid: i32) {
+/// past it (its writer lease is free) and, given the `writer` that owned
+/// it, until that client has seen its connection close. The backend leaves
+/// `pg_stat_activity` before its socket closes, and inside the session
+/// probe interval `verify_writer_session` trusts a client that still looks
+/// open without a round trip, so a reconnect asked for earlier keeps the
+/// dead session (#2338). A half-open session's client never sees the close
+/// on its own (that is the point of the proxy), so that case passes `None`.
+async fn terminate(client: &tokio_postgres::Client, pid: i32, writer: Option<&Storage>) {
     client
         .execute("SELECT pg_terminate_backend($1)", &[&pid])
         .await
@@ -138,12 +144,15 @@ async fn terminate(client: &tokio_postgres::Client, pid: i32) {
             .await
             .unwrap()
             .get(0);
-        if alive == 0 {
+        if alive == 0 && writer.is_none_or(|writer| writer.client().is_closed()) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("the terminated session never ended");
+    panic!(
+        "the terminated session never ended (gone from pg_stat_activity, and \
+         its client closed when one was given)"
+    );
 }
 
 /// The connections a [`half_open_proxy`] has accepted, each with its own
@@ -287,7 +296,7 @@ async fn a_send_after_a_half_open_writer_session_is_delivered() {
     // Inside the probe interval: the session dies unseen and another writer
     // holds the bank for a moment, so the epoch the board captured is stale.
     cuts.cut_open();
-    terminate(&side, pid).await;
+    terminate(&side, pid, None).await;
     other_writer(&side).await;
     let messages = count(&side, "coordination_messages").await;
     let sent = board
@@ -317,8 +326,12 @@ async fn a_send_refuses_with_nothing_written_while_another_writer_holds_the_bank
     let side = direct(&dsn).await;
     let ready = service.ensure_init().await.unwrap();
     let pid = backend_pid(&ready.storage).await;
+    let writer = ready.storage.clone();
     drop(ready);
-    terminate(&side, pid).await;
+    // Until the service's client knows, so the send reconnects into the
+    // held lease rather than writing on the dead session.
+    terminate(&side, pid, Some(&writer)).await;
+    drop(writer);
     let holder = Storage::open(&dsn)
         .await
         .unwrap_or_else(|_| panic!("the second writer takes the lease"));
@@ -346,6 +359,7 @@ async fn a_send_recovers_once_from_a_reconnect_after_it_took_its_stamp() {
     let ready = service.ensure_init().await.unwrap();
     let pid = backend_pid(&ready.storage).await;
     let before = ready.storage.lease_epoch();
+    let writer = ready.storage.clone();
     drop(ready);
     // The send takes its ready service, then waits at the gate before it
     // stamps.
@@ -366,8 +380,10 @@ async fn a_send_recovers_once_from_a_reconnect_after_it_took_its_stamp() {
     );
     assert!(futures::FutureExt::now_or_never(sending.as_mut()).is_none());
     // Meanwhile another call reconnects (every reconnect moves the epoch), so
-    // the ready service the send holds is stale.
-    terminate(&side, pid).await;
+    // the ready service the send holds is stale. It reconnects only once the
+    // client has seen its session end (#2338).
+    terminate(&side, pid, Some(&writer)).await;
+    drop(writer);
     let after = service.ensure_init().await.unwrap().storage.lease_epoch();
     assert!(after > before);
     release.send(()).unwrap();

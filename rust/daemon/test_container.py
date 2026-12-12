@@ -687,6 +687,139 @@ class OwnershipModesTest(unittest.TestCase):
             self.assertEqual(before, sorted(str(p) for p in root.rglob("*")))
 
 
+# A pull refused by the registry or the network on the way, which a few
+# seconds may clear: the registry or its token service answering 5xx (#2341:
+# auth.docker.io's 504 Gateway Timeout), or the connection failing. Any other
+# refusal, a missing tag above all, fails at once. A connection refused by a
+# registry that is down for good (a local one never started) costs the 35 s
+# of retries and still fails with its cause.
+PULL_TRANSIENT = re.compile(
+    r"\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b"
+    r"|i/o timeout|TLS handshake timeout|connection timed out|connection reset by peer|connection refused"
+    r"|Client\.Timeout exceeded|context deadline exceeded|unexpected EOF|\": EOF\s*$|server sent GOAWAY"
+    r"|temporary failure in name resolution|server misbehaving", re.IGNORECASE | re.MULTILINE)
+PULL_BACKOFF = (5, 10, 20)  # seconds before each retry: four attempts within 35 s
+# One real-shaped refusal for each transient form, and near misses that waiting
+# does not clear (synthetic addresses).
+PULL_TRANSIENT_SAMPLES = (
+    'Error response from daemon: received unexpected HTTP status: 503 Service Unavailable',
+    'Error response from daemon: received unexpected HTTP status: 504 Gateway Time-out',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: request canceled while '
+    'waiting for connection (Client.Timeout exceeded while awaiting headers)',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: TLS handshake timeout',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp 10.0.0.7:443: i/o timeout',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp 10.0.0.7:443: connect: '
+    'connection timed out',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": read tcp 10.0.0.5:51234->10.0.0.7:443: '
+    'read: connection reset by peer',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp 10.0.0.7:443: connect: '
+    'connection refused',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": context deadline exceeded',
+    'error pulling image configuration: download failed after attempts=6: unexpected EOF',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": EOF',
+    'Error response from daemon: Head "https://registry-1.docker.io/v2/library/python/manifests/3.12-slim-bookworm": '
+    'http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=""',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp: lookup registry-1.docker.io: '
+    'Temporary failure in name resolution',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp: lookup registry-1.docker.io '
+    'on 10.0.0.1:53: server misbehaving',
+)
+PULL_NEAR_MISSES = (
+    "Error response from daemon: toomanyrequests: You have reached your pull rate limit.",
+    "Error response from daemon: received unexpected HTTP status: 429 Too Many Requests",
+    'Error response from daemon: Head "https://registry-1.docker.io/v2/library/python/manifests/3.12-slim-bookworm": '
+    "unauthorized: incorrect username or password",
+    'Error response from daemon: Get "https://registry.example.com/v2/": dial tcp: lookup registry.example.com '
+    "on 10.0.0.1:53: no such host",
+    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+)
+
+
+def pull(image, docker=("docker",), sleep=time.sleep):
+    """`docker pull -q image`, retried only while the registry or network
+    refuses it; returns the last attempt's result."""
+    for wait in (*PULL_BACKOFF, None):
+        result = subprocess.run([*docker, "pull", "-q", image], capture_output=True, timeout=600)
+        stderr = result.stderr.decode("utf-8", "replace")
+        if result.returncode == 0 or wait is None or not PULL_TRANSIENT.search(stderr):
+            return result
+        sleep(wait)
+
+
+# A stand-in for `docker`: records each call and answers with the next of its
+# planned (exit code, stderr) outcomes, repeating the last.
+FAKE_DOCKER = """
+import json, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+plan = json.loads(state.read_text(encoding="utf-8"))
+plan["calls"].append(sys.argv[2:])
+code, stderr = plan["outcomes"][min(len(plan["calls"]), len(plan["outcomes"])) - 1]
+state.write_text(json.dumps(plan), encoding="utf-8")
+sys.stderr.write(stderr)
+sys.exit(code)
+"""
+
+
+class PullRetryTest(unittest.TestCase):
+    # The refusal the disposable-image job failed on (#2341).
+    OUTAGE = ('Error response from daemon: unknown: failed to resolve reference '
+              '"docker.io/library/python:3.12-slim-bookworm": failed to authorize: failed to fetch oauth token: '
+              'unexpected status from POST request to https://auth.docker.io/token: 504 Gateway Timeout\n')
+
+    def pull(self, *outcomes):
+        with tempfile.TemporaryDirectory() as directory:
+            script, state = Path(directory) / "docker.py", Path(directory) / "state.json"
+            script.write_text(FAKE_DOCKER, encoding="utf-8")
+            state.write_text(json.dumps({"outcomes": outcomes, "calls": []}), encoding="utf-8")
+            slept = []
+            result = pull("python:3.12-slim-bookworm", docker=(sys.executable, str(script), str(state)),
+                          sleep=slept.append)
+            return result, json.loads(state.read_text(encoding="utf-8"))["calls"], slept
+
+    def test_a_registry_outage_is_retried_until_the_pull_succeeds(self):
+        result, calls, slept = self.pull((1, self.OUTAGE), (0, ""))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, [["pull", "-q", "python:3.12-slim-bookworm"]] * 2)
+        self.assertEqual(slept, [5])
+
+    def test_an_outage_that_outlasts_the_retries_fails_with_its_cause(self):
+        result, calls, slept = self.pull((1, self.OUTAGE))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"504 Gateway Timeout", result.stderr)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(slept, [5, 10, 20])
+
+    def test_a_missing_tag_fails_at_once(self):
+        for stderr in (
+                # The classic store and the containerd image store.
+                "Error response from daemon: manifest for python:no-such-tag not found: "
+                "manifest unknown: manifest unknown\n",
+                'Error response from daemon: failed to resolve reference "docker.io/library/python:no-such-tag": '
+                "docker.io/library/python:no-such-tag: not found\n",
+                "Error response from daemon: pull access denied for no-such-image, repository does not exist "
+                "or may require 'docker login': denied: requested access to the resource is denied\n"):
+            with self.subTest(stderr=stderr):
+                result, calls, slept = self.pull((1, stderr), (0, ""))
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual((len(calls), slept), (1, []))
+
+    def test_each_transient_refusal_is_retried(self):
+        for stderr in PULL_TRANSIENT_SAMPLES:
+            with self.subTest(stderr=stderr):
+                result, calls, slept = self.pull((1, stderr + "\n"), (0, ""))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((len(calls), slept), (2, [5]))
+
+    def test_a_refusal_it_does_not_recognise_fails_at_once(self):
+        # Near misses: a refusal that waiting does not clear.
+        for stderr in PULL_NEAR_MISSES:
+            with self.subTest(stderr=stderr):
+                result, calls, slept = self.pull((1, stderr + "\n"), (0, ""))
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual((len(calls), slept), (1, []))
+
+
 def docker_works() -> bool:
     if os.name == "nt":
         return False
@@ -736,6 +869,10 @@ class OwnershipRepairOnRealEngineTest(unittest.TestCase):
         if check:
             self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         return result
+
+    def pull(self, image):
+        result = pull(image)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
     # The users and capabilities of cli::ownership's probe_argv, list_argv
     # and repair_argv, by mode.
@@ -788,7 +925,7 @@ class OwnershipRepairOnRealEngineTest(unittest.TestCase):
             with self.subTest(image=image):
                 if index:
                     self.fresh()
-                self.docker("pull", "-q", image)
+                self.pull(image)
                 # The tools the helpers use exist in this image family.
                 tools = self.docker("run", "--rm", "--entrypoint", "/bin/sh", image, "-c",
                                     "command -v find chown sed od stat && find --version | head -1").stdout.decode()
@@ -867,7 +1004,7 @@ class OwnershipRepairOnRealEngineTest(unittest.TestCase):
 
     def test_with_chown_alone_the_walk_fails_visibly(self):
         image = self.IMAGES[0]
-        self.docker("pull", "-q", image)
+        self.pull(image)
         self.docker("run", "--rm", *self.mounts(), "--entrypoint", "/bin/sh", image, "-euc",
                     "mkdir -p /models/z/q; echo a > /models/z/q/f; chmod 700 /models/z /models/z/q; chown 10001 /models/z")
         result = self.docker("run", "--rm", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "CHOWN",

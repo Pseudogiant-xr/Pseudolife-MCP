@@ -2663,6 +2663,17 @@ mod tests {
                     .unwrap()
                     .get::<_, bool>(0)
             );
+            // The backend has exited, but the client sees its connection
+            // close a moment later, and inside the session probe interval
+            // verify_writer_session trusts a client that still looks open
+            // (#2338).
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while !storage.client().is_closed() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the writer client never saw its session end");
             let mut inner = service.inner.lock().await;
             service.verify_writer_session(&mut inner).await.unwrap();
             drop(inner);
