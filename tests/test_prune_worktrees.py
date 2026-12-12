@@ -22,7 +22,13 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-OLD = time.time() - 30 * 86400
+OLD = object()  # a helper's default age: _old() when the helper runs
+
+
+def _old() -> float:
+    """Thirty days before now, read at each call, because a value read at
+    import is hours stale by the end of a long session."""
+    return time.time() - 30 * 86400
 
 
 def _load():
@@ -66,9 +72,11 @@ def _is_link(path: str) -> bool:
         getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _backdate(path: Path, when: float = OLD) -> None:
+def _backdate(path: Path, when: float | None = None) -> None:
     """Age every file under ``path`` (no link following) and, for a
     worktree, its admin dir's HEAD and index."""
+    if when is None:
+        when = _old()
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
         for name in filenames + dirnames:
             entry = os.path.join(dirpath, name)
@@ -218,7 +226,36 @@ def test_backdate_skips_an_entry_that_disappears(tmp_path, monkeypatch):
         _backdate(tmp_path)
 
     assert not vanished.exists()
-    assert survivor.stat().st_mtime == pytest.approx(OLD, abs=1, rel=0)
+    assert survivor.stat().st_mtime == pytest.approx(_old(), abs=1, rel=0)
+
+
+def _two_hours_later(monkeypatch) -> float:
+    """Move the clock as a long session does: this file was imported hours
+    before the test that reads it runs."""
+    later = time.time() + 2 * 3600
+    monkeypatch.setattr(time, "time", lambda: later)
+    return later
+
+
+def test_default_ages_are_thirty_days_before_the_call(env, monkeypatch):
+    later = _two_hours_later(monkeypatch)
+    plain = env.tmp / "plain"
+    plain.mkdir()
+    (plain / "data.bin").write_bytes(b"x")
+    _backdate(plain)
+    scratch = _scratch(env, "late-scratch")
+    target = _target(env, "late-target")
+    for path in (plain / "data.bin", scratch / "data.bin", target / "CACHEDIR.TAG"):
+        assert path.stat().st_mtime == pytest.approx(later - 30 * 86400, abs=1, rel=0), path
+
+
+def test_a_scratch_row_reads_thirty_days_hours_after_import(env, monkeypatch):
+    _two_hours_later(monkeypatch)
+    _scratch(env, "late-session")
+    rc, out = run_scratch(env)
+    assert rc == 0, out
+    row = next(line for line in out.splitlines() if "late-session" in line)
+    assert "last write 30.0 days ago" in row, row
 
 
 def _assert_maintenance_disabled(repo: Path) -> None:
@@ -1095,7 +1132,7 @@ def test_partial_cache_delete_is_recorded_as_partial(env, monkeypatch):
 SIGNATURE = "Signature: 8a477f597d28d172789f06886806bc55\n"
 
 
-def _target(env: Env, name: str, *sources: Path, age: float | None = OLD,
+def _target(env: Env, name: str, *sources: Path, age: float | None | object = OLD,
             root: Path | None = None) -> Path:
     """A cargo target dir as cargo leaves it: the tag, .rustc_info.json, a
     debug profile with its lock and fingerprints, and a dep-info file
@@ -1116,7 +1153,7 @@ def _target(env: Env, name: str, *sources: Path, age: float | None = OLD,
         + "".join(f"{str(s).replace(' ', chr(92) + ' ')}:\n" for s in sources),
         encoding="utf-8")
     if age is not None:
-        _backdate(path, age)
+        _backdate(path, None if age is OLD else age)
     return path
 
 
@@ -1420,14 +1457,14 @@ def run_scratch(env: Env, *argv: str) -> tuple[int, str]:
                *argv, roots=False)
 
 
-def _scratch(env: Env, name: str, *files: str, age: float | None = OLD) -> Path:
+def _scratch(env: Env, name: str, *files: str, age: float | None | object = OLD) -> Path:
     path = env.tmp / "scratch" / name
     path.mkdir(parents=True)
     for rel in files or ("data.bin",):
         (path / rel).parent.mkdir(parents=True, exist_ok=True)
         (path / rel).write_bytes(b"x")
     if age is not None:
-        _backdate(path, age)
+        _backdate(path, None if age is OLD else age)
     return path
 
 
@@ -2194,7 +2231,8 @@ def test_a_users_file_in_a_profile_keeps_that_profile(env, targets_root):
     _backdate(target)
     user = target / "debug" / "server-good.exe"
     user.write_bytes(b"kept build")
-    os.utime(user, (OLD + 86400, OLD + 86400))      # after the last build, still old
+    later = _old() + 86400
+    os.utime(user, (later, later))                  # after the last build, still old
     rc, out = run_targets(env, "--apply")
     assert rc == 0, out
     assert user.exists()
@@ -2401,7 +2439,8 @@ def test_a_timestamp_preserving_copy_after_the_checks_renames_back(env, targets_
         if ".retention-" in os.path.basename(str(dst)):
             copied = Path(dst) / "debug" / "deps" / "kept.bin"
             copied.write_bytes(b"old data")
-            os.utime(copied, (OLD, OLD))           # the copy keeps its old time
+            old = _old()
+            os.utime(copied, (old, old))           # the copy keeps its old time
 
     monkeypatch.setattr(prune.os, "rename", rename_then_copy)
     rc, out = run_targets(env, "--apply")
