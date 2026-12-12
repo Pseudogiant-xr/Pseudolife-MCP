@@ -25,7 +25,9 @@ action tag, an unpinned ``pip install``, an unchecked download) is pinned:
   (``services:``, each an image or a mapping, and ``container:``, read
   past a ``docker://`` as the runner reads them), a ``docker run``,
   ``compose`` or ``buildx`` command this guard reads starts or reads, or
-  ``setup-buildx-action`` runs its build in, is named
+  ``setup-buildx-action`` runs its build in (each line of its
+  ``driver-opts`` read as buildx reads a ``--driver-opt``, and an input it
+  does not know, ``append`` among them, refused), is named
   ``<repository>:<tag>@sha256:<index digest>``, is an image this repository
   publishes, or was built and loaded by an earlier command whose failure
   would have stopped the job first (the rules below, and the accepted gaps
@@ -121,8 +123,10 @@ whole is accepted as
 the value of an option that cannot choose an image (``-e``, ``--name``, a
 compose project name, a build argument the Dockerfile does not build from),
 counts as pulling where it decides a pull (``--pull``), must resolve where
-it names an image to start, a file or a context (a variable assigned once
-from a literal, a path under ``$GITHUB_WORKSPACE/``) or is refused, and
+it names an image to start, a tag a build gives, a ``--mount`` or
+``--driver-opt`` (a bash variable assigned once from a literal before the
+command; a PowerShell one is never read), or a file or a context (a path
+under ``$GITHUB_WORKSPACE/``), or is refused, and
 where it names an image to remove or retag ends every build's credit. A
 build argument's name must be literal wherever a build is read
 (``--build-arg``, ``build-push-action``'s ``build-args``, a compose
@@ -3229,6 +3233,13 @@ BUILD_PUSH_INPUTS = frozenset({
     "annotations", "pull", "no-cache", "no-cache-filters", "target", "secrets", "secret-files", "secret-envs",
     "builder", "network", "github-token", "shm-size", "ulimit", "allow", "attests", "call",
     "ssh", "cgroup-parent", "add-hosts", "build-contexts"})
+# docker/setup-buildx-action's inputs this guard reads (driver, driver-opts,
+# install) or knows choose no BuildKit image; any other input, `append`
+# among them (its nodes carry driver options of their own), is refused until
+# it is added here.
+SETUP_BUILDX_INPUTS = frozenset({
+    "version", "driver", "driver-opts", "buildkitd-flags", "buildkitd-config", "buildkitd-config-inline", "use",
+    "name", "endpoint", "platforms", "keep-state", "cache-binary", "cleanup", "config", "config-inline", "install"})
 # A build context that is not a directory of the checkout.
 REMOTE_CONTEXT = re.compile(r"(?i)^(?:[a-z][a-z0-9+.-]*://|git@|github\.com/)|\.git(?:#\S*)?$")
 # A path under the checkout a step names through the workspace variable.
@@ -3823,9 +3834,25 @@ def step_images(steps, file: str, where: str, root: Path = ROOT) -> list[Finding
                                     "drop `install` (deprecated) and use `docker buildx build --load`"))
         value = _scalar(inputs.get(ACTION_IMAGES[action])) or ""
         if action == "docker/setup-buildx-action":
-            images = [option.split("=", 1)[1] for line_text in re.split(r"\r?\n", value)
-                      for option in line_text.split(",") if option.strip().startswith("image=")]
-            images = [image.strip() for image in images]
+            unknown = sorted(set(inputs) - SETUP_BUILDX_INPUTS)
+            for key in unknown:
+                findings.append(Finding(file, line, f"`{action}` in {where} has the input `{key}`, which this guard "
+                                                    "does not read" + (", and its nodes pass driver options of their "
+                                                                       "own, which may name the BuildKit image"
+                                                                       if key == "append" else ""),
+                                        "drop it, or teach rust/ci/workflow_pins.py SETUP_BUILDX_INPUTS what it does"))
+            # The action passes each non-empty line, trimmed, as one
+            # --driver-opt (getInputList with ignoreComma and quote off), so
+            # buildx reads each line as the command's own option is read.
+            unread, images = _driver_images([(option.strip(), option.strip())
+                                             for option in re.split(r"\r?\n", value) if option.strip()])
+            if unread is not None:
+                findings.append(Finding(file, line, f"`{action}` in {where} passes a driver option this guard cannot "
+                                                    f"read (`{unread}`), which may name the BuildKit image it starts",
+                                        "give one line `image=<repository>:<tag>@sha256:<digest>`, literally"))
+                continue
+            if unknown:
+                continue
         else:
             images = [value.strip()] if value.strip() else []
         if not images:
@@ -3970,6 +3997,20 @@ def _image_word(word: Word, read: _Read, line: int) -> str | None:
     return writes[0][2]
 
 
+def _driver_images(options: list[tuple[str, str | None]]) -> tuple[str | None, list[str]]:
+    """The images buildx driver options name, each option read as buildx
+    reads one (a CSV record of key=value fields, csvToMap), from (shown
+    text, text read or None) pairs: the first option this guard cannot
+    read, or one of two image= fields, and the images named."""
+    images = []
+    for shown, read_text in options:
+        fields = None if read_text is None else _csv_fields(read_text)
+        if fields is None:
+            return shown, images
+        images += [field.split("=", 1)[1] for field in fields if field.startswith("image=")]
+    return (", ".join(images) if len(images) > 1 else None), images
+
+
 def _docker_path(word: Word, directory: str, read: _Read, what: str) -> str | tuple[str, str] | None:
     """The checkout path a docker or compose path word names, as pip's
     `-r` is read: a `$GITHUB_WORKSPACE/` path anywhere, a relative one only
@@ -4001,7 +4042,7 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         ref = _image_word(word, read, line)
         if ref is None:
             refuse(f"{where} `{word.text}` is named by something this guard cannot resolve",
-                   "name the image literally, or through a variable assigned once from a literal")
+                   "name the image literally, or through a bash variable assigned once from a literal")
         else:
             read.images.append((line, kind, ref, where))
 
@@ -4062,19 +4103,16 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
             if [word.text for word in options.get("--driver", [])] == ["docker"]:
                 return
             # buildx reads each --driver-opt as one CSV record of key=value
-            # fields (csvToMap); a word this guard cannot read, a record Go's
+            # fields (csvToMap); a word this guard cannot read (a variable is
+            # read only as the literal it was assigned once), a record Go's
             # CSV refuses or a second image= could name another image.
-            unread, images = None, []
-            for word in options.get("--driver-opt", []):
-                fields = None if word.dynamic else _csv_fields(word.text)
-                if fields is None:
-                    unread = word.text
-                    break
-                images += [field.split("=", 1)[1] for field in fields if field.startswith("image=")]
-            if unread is not None or len(images) > 1:
-                refuse(f"`docker buildx create` passes a --driver-opt this guard cannot read "
-                       f"(`{unread if unread is not None else ', '.join(images)}`), which may name the BuildKit "
-                       "image it starts", "pass one --driver-opt image=<repository>:<tag>@sha256:<digest>, literally")
+            unread, images = _driver_images(
+                [(word.text, _image_word(word, read, line)) for word in options.get("--driver-opt", [])])
+            if unread is not None:
+                refuse(f"`docker buildx create` passes a --driver-opt this guard cannot read (`{unread}`), which "
+                       "may name the BuildKit image it starts",
+                       "pass one --driver-opt image=<repository>:<tag>@sha256:<digest>, literally or through a "
+                       "bash variable assigned once from a literal")
                 return
             if not images:
                 refuse("`docker buildx create` starts buildx's default BuildKit image, which a tag chooses",
@@ -4147,11 +4185,12 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         # refused wherever it is set (check_docker_settings).
         loads = (loads or load_flag) and not outputs
         for word in tags:
-            if word.dynamic:
+            tag = _image_word(word, read, line)
+            if tag is None:
                 refuse(f"`docker build -t {word.text}` tags an image by a name this guard cannot read",
-                       "name the tag literally")
+                       "name the tag literally, or through a bash variable assigned once from a literal")
             elif loads and len(read.findings) == refused:
-                read.images.append((line, "built" if read.crediting else "built-unseen", word.text, "docker build"))
+                read.images.append((line, "built" if read.crediting else "built-unseen", tag, "docker build"))
         return
     if sub == "run":
         parsed = _options(rest, RUN_VALUES, RUN_FLAGS, f"docker {sub}", interspersed=False)
@@ -4163,14 +4202,16 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
             refuse(f"`docker {sub}` names no image", "name the image")
             return
         for word in options.get("--mount", []):
-            fields = None if word.dynamic else _csv_fields(word.text)
+            # A variable assigned once from a literal is read as that literal.
+            mount = _image_word(word, read, line)
+            fields = None if mount is None else _csv_fields(mount)
             if fields is None:
                 refuse(f"`docker run --mount {word.text}` is a --mount this guard cannot read, and a mount can name "
-                       "an image", "write the mount literally, without quotes")
+                       "an image", "write the mount literally, or through a bash variable assigned once from a literal")
                 return
             if any(key.strip().lower() == "type" and value.strip().lower() == "image"
                    for key, _, value in (field.partition("=") for field in fields)):
-                refuse(f"`docker run --mount {word.text}` mounts an image's files, which this guard does not read "
+                refuse(f"`docker run --mount {mount}` mounts an image's files, which this guard does not read "
                        "as an image it starts", "copy the files in a build, or mount a directory instead")
                 return
         # `--pull always` fetches the name from a registry even when a step

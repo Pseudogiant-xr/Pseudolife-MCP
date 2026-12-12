@@ -1090,6 +1090,26 @@ QEMU = f"docker/setup-qemu-action@{SHA} # v3"
      "starts the image its own default names"),
     (f"      - uses: {BUILDX}\n        with:\n          driver-opts: image=moby/buildkit:buildx-stable-1\n",
      "its tag can move"),
+    # The action passes each line as one --driver-opt, and buildx reads that
+    # as one CSV record, as the command's own --driver-opt is read.
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: "
+     f"image=moby/buildkit:v0.35.2@sha256:{DIGEST},\"env.NO_PROXY=a,image=b\"\n", False),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: "
+     f"image=moby/buildkit:v0.35.2@sha256:{DIGEST},\"image=moby/buildkit:latest\"\n", "this guard cannot read"),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: '\"image=moby/buildkit:latest\",network=host'\n",
+     "its tag can move"),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: "
+     f"image=moby/buildkit:v0.35.2@sha256:{DIGEST},\"env.A=1\n", "this guard cannot read"),
+    # `append` adds BuildKit nodes with driver options of their own, and an
+    # input this guard does not know may choose an image as well.
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: image=moby/buildkit:v0.35.2@sha256:{DIGEST}\n"
+     "          append: |\n            - endpoint: tcp://10.0.0.2:1234\n              driver-opts:\n"
+     "                - image=moby/buildkit:latest\n", "has the input `append`, which this guard does not read"),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: image=moby/buildkit:v0.35.2@sha256:{DIGEST}\n"
+     "          buildkit-image: moby/buildkit:latest\n", "has the input `buildkit-image`, which this guard does not read"),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: image=moby/buildkit:v0.35.2@sha256:{DIGEST}\n"
+     "          name: builder\n          version: latest\n          platforms: linux/amd64\n          cleanup: true\n",
+     False),
     (f"      - uses: {QEMU}\n", "starts the image its own default names"),
     (f"      - uses: {QEMU}\n        with:\n          image: tonistiigi/binfmt@sha256:{DIGEST}\n",
      "without the tag it was pinned from"),
@@ -3029,6 +3049,21 @@ def r7_reasons(tmp_path, shell: str, script: str, runs_on: str = "ubuntu-latest"
     ("bash", f"docker run --rm --mount TYPE=Image,source=moby/buildkit:latest,target=/x {PINNED} true", "",
      "mounts an image"),
     ("bash", f'docker run --rm --mount "$M" {PINNED} true', "", "a --mount this guard cannot read"),
+    # A variable assigned once from a literal before the command is read as
+    # that literal and judged as if written there; any other is not read.
+    ("bash", f'M=type=image,source=moby/buildkit:latest,target=/x\ndocker run --rm --mount "$M" {PINNED} true', "",
+     "mounts an image's files"),
+    ("bash", 'OPT=image=moby/buildkit:latest\ndocker buildx create --driver-opt "$OPT"', "", "its tag can move"),
+    ("bash", f'M=type=bind,source=/tmp,target=/x\nM=type=image,source=a:b,target=/y\n'
+             f'docker run --rm --mount "$M" {PINNED} true', "", "a --mount this guard cannot read"),
+    ("bash", f'docker run --rm --mount "$M" {PINNED} true\nM=type=bind,source=/tmp,target=/x', "",
+     "a --mount this guard cannot read"),
+    ("bash", f'M=type=bind,source=/tmp,target=/x\ndocker run --rm --mount $M {PINNED} true', "",
+     "may become several words"),
+    ("bash", 'docker build -t "$T" -f ops/ok.df ops', "", "tags an image by a name this guard cannot read"),
+    # A PowerShell assignment is never read as its literal, here as for an image.
+    ("pwsh", f"$m = 'type=bind,source=/tmp,target=/x'\ndocker run --rm --mount \"$m\" {PINNED} true", "",
+     "a --mount this guard cannot read"),
     # PowerShell's stop-parsing token passes the rest of the line unread.
     ("pwsh", f"docker run --% --rm {PINNED} true", "", NOT_FLAT),
     # An option's separate value is read where docker reads its options too.
@@ -3072,6 +3107,10 @@ def test_a_compose_build_argument_name_it_cannot_read_is_refused(tmp_path):
     ("bash", "ls ~/ *.txt"),
     # buildx reads a driver option as CSV, so a quoted field is one option.
     ("bash", f"docker buildx create --driver-opt 'image={PINNED},\"env.NO_PROXY=localhost,127.0.0.1\"'"),
+    # A variable assigned once from a literal is read as that literal.
+    ("bash", f'M=type=bind,source=/tmp,target=/x\ndocker run --rm --mount "$M" {PINNED} true'),
+    ("bash", f'OPT=image={PINNED},network=host\ndocker buildx create --driver-opt "$OPT"'),
+    ("bash", 'T=app:prep\ndocker build -t "$T" -f ops/ok.df ops\ndocker run --rm "$T" true'),
     # Quoted, a PowerShell environment read is always one argument.
     ("pwsh", f'docker run --rm -e "$env:CONTAINER_ENV" {PINNED} true'),
 ])
