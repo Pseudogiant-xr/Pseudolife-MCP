@@ -2300,6 +2300,19 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
     .await;
     assert_eq!(gate(since).await, parked);
 
+    // A new park over a live one replaces it and keeps that park's expiry,
+    // since it gives none (the guide says so).
+    let replaced = f
+        .call(
+            "update",
+            json!({"park_reason": "blocked", "park_needs": "CI"}),
+            &lh,
+            "alice",
+        )
+        .await;
+    assert_eq!(replaced["park_reason"], json!("blocked"), "{replaced}");
+    assert_eq!(park(&f.rows(park_sql, &[&l]).await[0]).5, held.5);
+
     // park_reason null ends a live park; a status over a lapsed one tidies
     // its record away.
     let cleared = f
