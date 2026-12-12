@@ -20,7 +20,8 @@ action tag, an unpinned ``pip install``, an unchecked download) is pinned:
   with its own rule for its arguments (``PLAIN_COMMANDS`` and the tables
   after it); anything else is refused, because a list of known-bad
   installers is never complete;
-- every container image a tracked Dockerfile builds from, a job starts
+- every container image a tracked Dockerfile builds from (but the dated
+  evidence ``DOCKERFILE_RECORDS`` lists, which no job builds), a job starts
   (``services:``, each an image or a mapping, and ``container:``, read
   past a ``docker://`` as the runner reads them), a ``docker run``,
   ``compose`` or ``buildx`` command this guard reads starts or reads, or
@@ -131,8 +132,10 @@ after a command this guard reads is refused, since a line could run either.
 
 A Dockerfile is read as BuildKit v0.35.2 reads it
 (``frontend/dockerfile/parser``): parser directives only at the top, each a
-``#`` in the first column and a known key; the ``# syntax=`` frontend as the
-value's first word; builder flags (``--from=``, ``--mount=``,
+``#`` and a known key; the ``# syntax=`` frontend, as the value's first
+word, only from a line whose ``#`` is in the first column, past a first
+``#!`` line; an ``escape=`` or ``check=`` also from a line indented by
+whitespace, but not past a ``#!`` line; builder flags (``--from=``, ``--mount=``,
 ``--platform=``) with their quotes and escapes taken out and their names
 matched exactly; a mount spec as one CSV record with lower-cased keys (one
 this guard cannot read as CSV is refused); and a stage's own ``ARG``
@@ -263,8 +266,9 @@ made. A changed requirement can need
 another dependency version; the hash-checked install in CI refuses a
 closure that is incomplete, so run the jobs that install the file.
 ``GITHUB_TOKEN`` or ``GH_TOKEN``, when set, raises the GitHub API's rate
-limit; it is sent only to api.github.com and never printed. A registry is
-asked only by HEAD with an anonymous token, and an image pin must name a
+limit; it is sent only to api.github.com and never printed. A registry's
+manifest is asked for only by HEAD, with an anonymous token fetched by GET
+from the token service the registry names, and an image pin must name a
 multi-platform index, never one platform's manifest.
 """
 from __future__ import annotations
@@ -622,9 +626,7 @@ def action_parts(text: str, environment: list):
     runs = _mapping(_mapping(root).get("runs"))
     uses, scripts = [], []
     _steps(runs.get("steps"), "(composite action)", None, ".", "", uses, scripts, environment)
-    if isinstance(runs.get("image"), yaml.ScalarNode):
-        uses.append(Uses(runs["image"].value, runs["image"]))
-    return _scalar(runs.get("using")) or "", uses, scripts
+    return _scalar(runs.get("using")) or "", uses, scripts, runs.get("image")
 
 
 def pinned_action(uses) -> str | None:
@@ -2786,6 +2788,11 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
         return [Finding(file, start, f"a `shell: python` step: {why}",
                         "import only modules PYTHON_IMPORTS lists, or run a checked-in script")] if why else []
     findings = []
+    # Each reading starts from what the job's earlier steps built, and the
+    # job keeps a tag's credit only where every reading credits it, with the
+    # causes any reading gave for withholding it.
+    before = set(built or ())
+    readings = []
     for number, dialect in enumerate(dialects):
         runs_on = script.runs_on.lower()
         read = _Read(text=script.text, dialect=dialect,
@@ -2821,7 +2828,8 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
                                         "or list it in VARIABLE_COMMANDS"))
             elif used is not None:
                 used.add(key)
-        job_built = built if built is not None and number == 0 else set(built or ())
+        job_built = set(before)
+        readings.append(job_built)
         # What this step's commands may use: an earlier step's build only when
         # this step cannot run after a failure; what it builds itself, since
         # a failed build stops the step. Its builds reach later steps only
@@ -2878,6 +2886,10 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
             for line, environment, files in read.installs:
                 installs.append(PipInstall(environment, files, not any(f in ACCEPTED_GAP_FILES for f in files),
                                            _physical_line(script, source_lines, line, "")))
+    if built is not None:
+        built.clear()
+        built.update(set.intersection(*({item for item in kept if isinstance(item, str)} for kept in readings)))
+        built.update(item for kept in readings for item in kept if isinstance(item, tuple))
     return sorted(set(findings), key=lambda finding: (finding.line, finding.reason))
 
 
@@ -3035,7 +3047,7 @@ def check_local_action(item: Uses, file: str, root: Path, seen: set) -> list[Fin
         return [Finding(action_file, 1, *unreadable)]
     environment: list = []
     try:
-        using, uses, scripts = action_parts(text, environment)
+        using, uses, scripts, image = action_parts(text, environment)
     except (yaml.YAMLError, RecursionError) as error:
         return [Finding(action_file, 1, f"{action_file} is not YAML this guard can read ({error})",
                         "fix the action file")]
@@ -3054,9 +3066,14 @@ def check_local_action(item: Uses, file: str, root: Path, seen: set) -> list[Fin
         findings.extend(check_script(script, source_lines, action_file, root, built=built))
     findings.extend(step_images(_mapping(_mapping(yaml.compose(text, Loader=yaml.SafeLoader)).get("runs")).get("steps"),
                                 action_file, "this composite action", root))
-    if using not in ("composite", "docker") and not using.startswith("node"):
+    if using == "docker":
+        named = f" `{image.value}`" if isinstance(image, yaml.ScalarNode) else ""
+        findings.append(Finding(action_file, image.start_mark.line + 1 if isinstance(image, yaml.Node) else 1,
+                                f"local action runs a container: the runner builds or pulls its runs.image{named} "
+                                "by name, which this guard does not pin", "use a composite or node action"))
+    elif using != "composite" and not using.startswith("node"):
         findings.append(Finding(action_file, 1, f"local action runs {using!r}, which this guard does not read",
-                                "use a composite, node or docker action"))
+                                "use a composite or node action"))
     return findings
 
 
@@ -3284,7 +3301,8 @@ def _script_image_finding(file: str, line: int, where: str, ref: str, kind: str,
         return [Finding(file, line, f"{where} `{ref}`: this command fetches it from a registry even though an "
                                     f"earlier step built it, and {TAG_MOVES}",
                         "run the built image without fetching it (drop `--pull always`, the pull policy or the "
-                        f"`pull` command), or, for a registry image, {REFRESH}")]
+                        "`pull` command, or, where a platform is named, add `--pull never` or `pull_policy: never`), "
+                        f"or, for a registry image, {REFRESH}")]
     return [Finding(file, line, f"{where} `{ref}`: {why}", REFRESH)]
 
 
@@ -3425,6 +3443,17 @@ def _builder_flags(rest: str) -> tuple[list[str], str]:
 
 # BuildKit's directive pattern; Go's \\s is ASCII whitespace only.
 DIRECTIVE = re.compile(r"([a-zA-Z][a-zA-Z0-9]*)[\t\n\f\r ]*=[\t\n\f\r ]*(.+?)[\t\n\f\r ]*")
+# What Go's unicode.IsSpace counts as whitespace, which BuildKit trims from
+# a directive line; Python's str.strip() also trims U+001C to U+001F.
+GO_SPACE = "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" \
+           "\u2028\u2029\u202f\u205f\u3000"
+
+
+def _directive(line: str) -> tuple[str, str] | None:
+    """(key, value) of a line BuildKit's DirectiveParser reads as a known
+    parser directive: `#` at its first character, then `key=value`."""
+    match = DIRECTIVE.fullmatch(line[1:].lstrip(GO_SPACE)) if line.startswith("#") else None
+    return (match[1].lower(), match[2]) if match and match[1].lower() in ("syntax", "escape", "check") else None
 
 
 def _dockerfile_lines(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str, str]]]:
@@ -3434,22 +3463,28 @@ def _dockerfile_lines(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
     # BuildKit splits only at a newline (and drops a carriage return before
     # it): a form feed or Unicode line separator is part of its line.
     lines = [line.removesuffix("\r") for line in text.removeprefix("\ufeff").split("\n")]
-    # BuildKit drops a first `#!` line before it reads parser directives, and
-    # reads them as its DirectiveParser does (v0.35.2,
-    # frontend/dockerfile/parser/directives.go): a line that starts with `#`
-    # at its first column, then `key=value` with a known key; any other line
-    # ends the directives.
-    index, in_header = (1 if lines[0].startswith("#!") else 0), True
+    # BuildKit reads parser directives twice (v0.35.2, frontend/dockerfile/
+    # parser): each reader takes known `key=value` lines from the top and
+    # stops at the first other line. The frontend comes from DetectSyntax,
+    # which drops a first `#!` line and needs `#` at the first column; the
+    # escape and checks come from Parse, which drops each line's leading
+    # whitespace first and keeps a `#!` line, which ends its directives.
+    for index in range(1 if lines[0].startswith("#!") else 0, len(lines)):
+        found = _directive(lines[index])
+        if found is None:
+            break
+        if found[0] == "syntax":
+            directives.append((index + 1, *found))
+    for index, line in enumerate(lines):
+        found = _directive(line.lstrip(GO_SPACE))
+        if found is None:
+            break
+        if found[0] != "syntax":
+            directives.append((index + 1, *found))
+    directives.sort()
+    index = 0
     while index < len(lines):
-        raw = lines[index]
-        stripped = raw.strip()
-        if in_header:
-            match = DIRECTIVE.fullmatch(raw[1:].lstrip()) if raw.startswith("#") else None
-            if match and match[1].lower() in ("syntax", "escape", "check"):
-                directives.append((index + 1, match[1].lower(), match[2]))
-                index += 1
-                continue
-            in_header = False
+        stripped = lines[index].strip()
         if not stripped or stripped.startswith("#"):
             index += 1
             continue
@@ -4603,8 +4638,9 @@ def _registry_head(url: str, token: str | None) -> tuple[dict, int]:
 
 def registry_digest(name: str, tag: str) -> tuple[str, str]:
     """(digest hex, media type) of what ``name:tag`` names now, by a HEAD
-    request with an anonymous token: a HEAD is not a pull (Docker Hub does
-    not count it against the pull limit), and no credential is ever sent."""
+    request with an anonymous token (fetched by GET from the registry's
+    token service): a HEAD is not a pull (Docker Hub does not count it
+    against the pull limit), and no credential is ever sent."""
     url = manifest_url(name, tag)
     headers, status = _registry_head(url, None)
     if status == 401:

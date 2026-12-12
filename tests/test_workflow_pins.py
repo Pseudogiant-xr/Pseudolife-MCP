@@ -3337,11 +3337,71 @@ def test_a_removed_build_leaves_no_cause_behind(tmp_path):
     assert any("no earlier step of this job built and loaded `app:prep`" in reason for reason in found), found
 
 
-# A local docker action's `runs.image` is read as a `uses:` value: an image
-# or a Dockerfile there is refused in every form, pinned or not.
+# A local docker action builds or pulls its `runs.image` on the runner by
+# name: it is refused in every form, pinned or not, with that cause.
 @pytest.mark.parametrize("image", ["docker://ubuntu:latest", f"docker://{PINNED}", "Dockerfile"])
 def test_a_local_docker_action_image_is_refused(tmp_path, image):
     files = {".github/actions/a/action.yml": f"runs:\n  using: docker\n  image: {image}\n",
              ".github/actions/a/Dockerfile": "FROM ubuntu:latest\n"}
-    found = reasons(make_root(tmp_path, "- uses: ./.github/actions/a\n", files))
-    assert any(f"`uses: {image}`" in reason for reason in found), found
+    found = findings(make_root(tmp_path, "- uses: ./.github/actions/a\n", files))
+    assert any(f"runs.image `{image}`" in finding.reason and "builds or pulls" in finding.reason
+               and finding.fix == "use a composite or node action" and finding.line == 3 for finding in found), found
+
+
+
+@pytest.mark.parametrize(("using", "refused"), [("python", True), ("node24", False), ("composite", False)])
+def test_a_local_action_is_read_only_as_composite_or_node(tmp_path, using, refused):
+    files = {".github/actions/a/action.yml": f"runs:\n  using: {using}\n  main: index.js\n"}
+    found = findings(make_root(tmp_path, "- uses: ./.github/actions/a\n", files))
+    expected = [f"local action runs {using!r}, which this guard does not read"] if refused else []
+    assert [finding.reason for finding in found] == expected, found
+    assert all(finding.fix == "use a composite or node action" for finding in found), found
+# BuildKit reads `escape=` and `check=` as its main parser does (v0.35.2,
+# parser.go Parse): each line's leading whitespace is dropped first, a `#!`
+# line ends the directives, and only Go's Unicode spaces are whitespace.
+@pytest.mark.parametrize("text", [
+    "  # escape=`\nFROM scratch\n",
+    "\t# escape=`\nFROM scratch\n",
+    "# check=error=true\n  # escape=`\nFROM scratch\n",
+    "  # syntax=docker/dockerfile:1\n# escape=`\nFROM scratch\n",  # an indented syntax= is still a directive there
+    "\u00a0# escape=`\nFROM scratch\n",
+])
+def test_an_indented_escape_directive_is_refused(text):
+    found = dockerfile_reasons(text)
+    assert any("`# escape=`" in reason for reason in found), found
+
+
+@pytest.mark.parametrize("text", [
+    f"#!/usr/bin/env -S docker build -f\n# escape=`\nFROM {PINNED}\n",  # the shebang ended the directives
+    f"#\x1fescape=`\nFROM {PINNED}\n",  # U+001F is not a Go space, so this is a comment
+    f"# check=error=true\n\n# escape=`\nFROM {PINNED}\n",  # the blank line ended the directives
+])
+def test_an_escape_line_buildkit_reads_as_a_comment_passes(text):
+    assert dockerfile_reasons(text) == []
+
+
+# A runner named by an expression is read in bash and in PowerShell, and a
+# build is credited to the job only where both readings credit it.
+DUAL = 'jobs:\n  build:\n    runs-on: "${{ matrix.os }}"\n    steps:\n'
+
+
+def test_a_build_only_one_reading_credits_is_refused_with_its_cause(tmp_path):
+    steps = f"- run: |\n    {BUILT_PREP}    echo built\n- run: docker run --rm app:prep true\n"
+    found = reasons(make_root(tmp_path, "", R7_FILES, jobs=DUAL + textwrap.indent(steps, "      ")))
+    assert any(UNCREDITED.format(tag="app:prep") in reason and UNSEEN in reason for reason in found), found
+
+
+def test_a_build_both_readings_credit_passes(tmp_path):
+    steps = f"- run: |\n    echo start\n    {BUILT_PREP}- run: docker run --rm app:prep true\n"
+    assert reasons(make_root(tmp_path, "", R7_FILES, jobs=DUAL + textwrap.indent(steps, "      "))) == []
+
+
+@pytest.mark.parametrize("use", [
+    "docker run --rm --platform linux/arm64 app:prep true",
+    "docker run --rm --pull always app:prep true",
+    "docker compose -f ops/compose-platform.yml up -d",
+])
+def test_a_fetch_of_a_built_image_names_every_way_to_stop_it(tmp_path, use):
+    found = findings(make_root(tmp_path, "", R7_FILES, jobs=r7_job(f"- run: {BUILT_PREP}- run: {use}\n")))
+    fixes = [finding.fix for finding in found if "even though an earlier step built it" in finding.reason]
+    assert fixes and all("`--pull never`" in fix and "`pull_policy: never`" in fix for fix in fixes), found

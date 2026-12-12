@@ -23,9 +23,10 @@
 # build no longer follows the tag: it moves only when the pin is refreshed
 # (`python rust/ci/workflow_pins.py report`, then `write --refresh-images`),
 # and the release's pg_image_identity check still refuses a base on other
-# collation libraries. Every other use of this image in the tree (CI
-# services, harness defaults) names this same tag and digest, which
-# tests/test_image_supply_chain_pins.py checks.
+# collation libraries. Every other place in the tree that runs this image
+# (CI services, harness defaults) names this same tag and digest, which
+# tests/test_image_supply_chain_pins.py checks; a document that only
+# mentions the image is recorded there instead.
 FROM pgvector/pgvector:0.8.7-pg18-bookworm@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
 
 # Patch base-image OS packages. Only updates Debian libraries — the Postgres
