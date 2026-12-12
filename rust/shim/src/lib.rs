@@ -1,4 +1,8 @@
 #![deny(unsafe_code)]
+// In-crate tests include the integration tests' board fixture, which names
+// this crate as integration tests do.
+#[cfg(test)]
+extern crate self as pseudolife_stdio;
 
 pub mod board;
 pub mod cache;
