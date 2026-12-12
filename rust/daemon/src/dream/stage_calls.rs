@@ -1469,10 +1469,11 @@ mod tests {
     #[test]
     fn a_list_that_is_not_the_whole_reply_never_acts_at_a_destructive_judge() {
         // A list quoted in a sentence may be an example the model gave of a
-        // verdict it did not mean. Read, it would merge, delete or fold; the
+        // verdict it did not mean. Read, it would merge, delete or fold. The
         // cut reads its one item, which carries no `verdicts`, so every row
-        // is left (or fails as it did), and a destructive judge keeps that.
-        // A judge that only adds reads it as the tolerant reader does.
+        // was stamped a leave and marked judged; a destructive judge now
+        // refuses it with an error, so the rows stay pending (#2286). A
+        // judge that only adds reads it as the tolerant reader does.
         let mut misses = Vec::new();
         for stage in JUDGES {
             for frame in FRAMED_LISTS {
@@ -1480,18 +1481,348 @@ mod tests {
                     let content = listed(stage, frame, wide);
                     let (got, old) = (stage_at(stage, &content), legacy_at(stage, &content));
                     assert_ne!(old, acted(stage), "{stage} {frame:?}: the cut acts");
-                    let expected = if destructive(stage) {
-                        old
+                    let ok = if destructive(stage) {
+                        refused(stage, &got)
                     } else {
-                        acted(stage)
+                        got == acted(stage)
                     };
-                    if got != expected {
+                    if !ok {
                         misses.push(format!("{stage} {frame:?} wide={wide}: {got:?}"));
                     }
                 }
             }
         }
         assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    // ---- A cut that is not the whole reply (#2286) ------------------------
+    //
+    // A destructive judge (merge, junk, slot) reads its reply's cut, the
+    // text from the first `{` to the last `}`, only when the cut is the
+    // whole reply; any text around it may make the cut an example, a quoted
+    // prompt or a draft the model revised. Synthetic shapes, not captured
+    // provider output.
+
+    /// The judge setting a refusal names to turn `stage` off.
+    fn mode_key(stage: &str) -> &'static str {
+        match stage {
+            "judge_merges" => "memory.deep_dream.judge_mode to off",
+            "judge_junk" => "memory.deep_dream.junk_judge_mode to off",
+            "judge_slot_pairs" => "memory.deep_dream.curation_judge_mode to off",
+            _ => unreachable!("{stage} never refuses"),
+        }
+    }
+
+    /// Whether `got` is `stage`'s refusal of a reply that is not wholly its
+    /// answer: an error (never an empty reading, which would stamp every
+    /// row a leave and mark it judged) naming the cause and the settings.
+    fn refused(stage: &str, got: &Result<String, String>) -> bool {
+        got.as_ref().is_err_and(|e| {
+            e.starts_with(&format!(
+                "{stage} failed: the reply has text around its JSON, so its answer cannot be \
+                 told from an example;"
+            )) && e.contains("memory.deep_dream.judge_model")
+                && e.contains(mode_key(stage))
+                && e.ends_with("shadow mode reads replies the same way")
+        })
+    }
+
+    /// An example verdict for `stage` that would act, as a model echoes it.
+    fn example(stage: &str) -> String {
+        pyjson::dumps(&json!({"verdicts": [acting_verdict(stage)]}))
+    }
+
+    /// Replies that hold an example, a draft or a quote beside the answer
+    /// (`{x}` stands for an acting example verdict), which the legacy cut
+    /// reads as the answer: each must never act at a destructive judge.
+    const ECHOED: [&str; 7] = [
+        "Example: {x}\nMy answer: []",
+        "Example:\n{x}\n\nMine:\n[]",
+        "For example {x}. None of these qualify.",
+        "A delete would look like:\n{x}\nNone of these qualify, so I return nothing.",
+        "<think>Draft: {x}</think>\n[]",
+        "<think>\n{x}\n</think>\nOn reflection, no verdicts.",
+        "Here is the format you asked for: {x}",
+    ];
+
+    #[test]
+    fn an_echoed_example_before_an_answer_with_no_brace_never_deletes() {
+        // The issue's regression test, as #2286 records it.
+        let known: HashSet<usize> = [1, 2].into();
+        for content in [
+            "Example: {\"verdicts\": [{\"id\": 1, \"verdict\": \"delete\", \"confidence\": 0.95}]}\nMy answer: []",
+            "Example:\n{\"verdicts\": [{\"id\": 1, \"verdict\": \"delete\", \"confidence\": 0.95}]}\n\nMine:\n[]",
+        ] {
+            let got =
+                extractor::judge_reply(content, "judge_junk", queue_judges::JUNK_EFFECT, |raw| {
+                    queue_judges::parse_junk_verdicts(raw, &known)
+                });
+            assert!(
+                !got.as_ref()
+                    .is_ok_and(|v| v.iter().any(|v| v.verdict == "delete")),
+                "{content:?} -> {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_echoed_example_or_draft_never_acts_at_a_destructive_judge() {
+        // Rung 4 at every destructive judge: the legacy cut acts on the
+        // example (merge, delete or fold), and the judge now refuses it.
+        let mut misses = Vec::new();
+        for stage in JUDGES.into_iter().filter(|s| destructive(s)) {
+            for frame in ECHOED {
+                let content = frame.replace("{x}", &example(stage));
+                assert_eq!(
+                    legacy_at(stage, &content),
+                    acted(stage),
+                    "{stage} {frame:?}: the legacy cut must act, or the case proves nothing"
+                );
+                let got = stage_at(stage, &content);
+                if !refused(stage, &got) {
+                    misses.push(format!("{stage} {frame:?}: {got:?}"));
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    /// Replies whose answer object reads today but has text around it
+    /// (`{x}` stands for the answer): rung 4 refuses each at a destructive
+    /// judge, the cost of telling an answer from an example. From the tilde
+    /// fence on, the frames are ones the one-fence rule (`whole_reply`) does
+    /// not recognise, then a list holding the answer and more.
+    const FRAMED_ANSWERS: [&str; 17] = [
+        "Here are my verdicts:\n{x}",
+        "{x}\nI judged these conservatively.",
+        "```json\n{x}\n```\nLet me know if you need more.",
+        "Here they are:\n```json\n{x}\n```",
+        "{x}\n[1]",
+        "[1] {x}",
+        "<think>These look fine.</think>\n{x}",
+        "~~~json\n{x}\n~~~",
+        "````json\n{x}\n````",
+        "```json title\n{x}\n```",
+        "```json {x}\n```",
+        "```json\n{x}```",
+        "\u{feff}{x}",
+        "{x}.",
+        "> {x}",
+        "- {x}",
+        "[{x}, 1]",
+    ];
+
+    #[test]
+    fn an_answer_with_text_around_it_is_refused_at_a_destructive_judge() {
+        // Rung 4: every one of these read the answer before #2286; each is
+        // now refused at merge, junk and slot judges with an error that
+        // writes nothing, and read as before at the link and candidate
+        // judges, which only add.
+        let mut misses = Vec::new();
+        for stage in JUDGES {
+            for frame in FRAMED_ANSWERS {
+                let content = frame.replace("{x}", &example(stage));
+                assert_eq!(
+                    legacy_at(stage, &content),
+                    acted(stage),
+                    "{stage} {frame:?}: the legacy cut must read it"
+                );
+                let got = stage_at(stage, &content);
+                let ok = if destructive(stage) {
+                    refused(stage, &got)
+                } else {
+                    got == acted(stage)
+                };
+                if !ok {
+                    misses.push(format!("{stage} {frame:?}: {got:?}"));
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn a_refused_reply_is_an_error_never_an_empty_reading() {
+        // An empty reading stamps every row a zero-confidence leave and
+        // marks it judged; only an error leaves the rows pending. So no
+        // refused shape may come back as Ok, empty or not.
+        let one_item =
+            |stage: &str| format!("Here:\n{}", pyjson::dumps(&json!([acting_verdict(stage)])));
+        let mut misses = Vec::new();
+        for stage in JUDGES.into_iter().filter(|s| destructive(s)) {
+            let mut contents: Vec<String> = ECHOED
+                .iter()
+                .chain(FRAMED_ANSWERS.iter())
+                .map(|f| f.replace("{x}", &example(stage)))
+                .collect();
+            // Text around an answer that names no verdict, or a list item:
+            // the cut decoded with no `verdicts` and was read as no verdicts.
+            contents.push(one_item(stage));
+            contents.push("Nothing to judge here: {}".into());
+            contents.push("Example: {\"note\": \"none\"}\nMy answer: []".into());
+            for content in contents {
+                let got = stage_at(stage, &content);
+                if got.is_ok() || !refused(stage, &got) {
+                    misses.push(format!("{stage} {content:?}: {got:?}"));
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn a_one_item_list_in_prose_no_longer_marks_every_row_judged() {
+        // Before #2286 the cut read the lone item, which carries no
+        // `verdicts`, as no verdicts: every row stamped a leave, marked
+        // judged and never asked again. Now it is refused and stays pending.
+        for stage in JUDGES.into_iter().filter(|s| destructive(s)) {
+            let content = format!("Here:\n{}", pyjson::dumps(&json!([acting_verdict(stage)])));
+            assert_eq!(legacy_at(stage, &content), Ok("[]".into()), "{stage}");
+            assert!(refused(stage, &stage_at(stage, &content)), "{stage}");
+        }
+    }
+
+    /// Replies that are wholly their answer object (`{x}`): whitespace, one
+    /// code fence, or a one-item list around it.
+    const WHOLE_ANSWERS: [&str; 9] = [
+        "{x}",
+        "  \n{x}\n\n",
+        "```json\n{x}\n```",
+        "```\n{x}\n```",
+        "\n```json\n{x}\n```\n",
+        "```json  \r\n{x}\r\n```\r\n",
+        "[{x}]",
+        "[\n  {x}\n]\n",
+        "```json\n[{x}]\n```",
+    ];
+
+    #[test]
+    fn an_answer_that_is_the_whole_reply_reads_at_every_judge() {
+        // Rung 1: the cut is the whole reply, so nothing around it can be
+        // quoting it; every judge reads it, pretty-printed or not.
+        let mut misses = Vec::new();
+        for stage in JUDGES {
+            let object = json!({"verdicts": [acting_verdict(stage)]});
+            for frame in WHOLE_ANSWERS {
+                for answer in [pyjson::dumps(&object), pretty(&object)] {
+                    let content = frame.replace("{x}", &answer);
+                    let got = stage_at(stage, &content);
+                    if got != acted(stage) || got != legacy_at(stage, &content) {
+                        misses.push(format!("{stage} {frame:?}: {got:?}"));
+                    }
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    #[test]
+    fn a_whole_bare_list_reads_before_its_cut_is_refused() {
+        // Rung 2 comes before rung 4: a bare list that is the whole reply
+        // reads at a destructive judge although its cut is one item (not
+        // the whole reply) or two items (which fail to decode).
+        for stage in JUDGES.into_iter().filter(|s| destructive(s)) {
+            let one = json!([acting_verdict(stage)]);
+            let mut second = acting_verdict(stage);
+            second["id"] = json!(2);
+            let two = json!([acting_verdict(stage), second]);
+            for list in [one, two] {
+                for content in [
+                    pyjson::dumps(&list),
+                    format!("```json\n{}\n```", pretty(&list)),
+                ] {
+                    let got = stage_at(stage, &content);
+                    let want = stage_at(stage, &pyjson::dumps(&json!({"verdicts": list.clone()})));
+                    assert!(want.as_ref().is_ok_and(|v| v != "[]"), "{stage}: {want:?}");
+                    assert_eq!(got, want, "{stage} {content:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cut_that_fails_to_decode_keeps_its_decode_error() {
+        // Rung 3: text around a cut that does not decode keeps the decode
+        // error it gave before (its true cause), not the refusal.
+        for stage in JUDGES.into_iter().filter(|s| destructive(s)) {
+            let x = example(stage);
+            for content in [
+                "Here:\n{\"verdicts\": [1 2]}".to_string(),
+                format!("{x}\nFor example, a delete looks like {x}"),
+                format!("Example:\n{x}\n{{\"verdicts\": []}}"),
+                "Mine: []".to_string(),
+                "I could not judge these.".to_string(),
+            ] {
+                let (got, old) = (stage_at(stage, &content), legacy_at(stage, &content));
+                assert!(old.is_err(), "{stage} {content:?}: {old:?}");
+                assert_eq!(got, old, "{stage} {content:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_whole_reply_with_no_verdicts_reads_as_before() {
+        // Rung 5: a whole reply that names no verdict is the model's answer,
+        // read as no verdicts exactly as before.
+        for stage in JUDGES.into_iter().filter(|s| destructive(s)) {
+            for content in [
+                "{}",
+                "{\"verdicts\": []}",
+                "{\"items\": []}",
+                "[]",
+                "```json\n{}\n```",
+                "[{\"foo\": 1}]",
+            ] {
+                let (got, old) = (stage_at(stage, content), legacy_at(stage, content));
+                assert_eq!(got, Ok("[]".into()), "{stage} {content:?}");
+                assert_eq!(got, old, "{stage} {content:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_refusal_names_each_judge_s_own_settings() {
+        // The error states the true cause and the next step: a model that
+        // answers with JSON only, or this judge's mode set to off. It never
+        // reads as an outage.
+        let x = |stage: &str| format!("Here are my verdicts:\n{}", example(stage));
+        let Err(merge) = stage_at("judge_merges", &x("judge_merges")) else {
+            panic!("the merge judge read it");
+        };
+        assert_eq!(
+            merge,
+            "judge_merges failed: the reply has text around its JSON, so its answer cannot be \
+             told from an example; a merge, junk or slot judge reads only a reply that is wholly \
+             its JSON answer (whitespace or one code fence around it), so nothing was applied \
+             and these rows are asked again on a later tick. Use a judge model that answers \
+             with JSON only (memory.deep_dream.judge_model, judge_second_model and \
+             judge_third_model), or set memory.deep_dream.judge_mode to off; shadow mode reads \
+             replies the same way"
+        );
+        for stage in ["judge_junk", "judge_slot_pairs"] {
+            let Err(e) = stage_at(stage, &x(stage)) else {
+                panic!("{stage} read it");
+            };
+            assert!(refused(stage, &Err(e.clone())), "{e}");
+            assert!(!e.contains("judge_second_model"), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_additive_judges_never_refuse_a_reply_for_its_framing() {
+        // N4: the link and candidate judges keep the tolerant reading, so no
+        // framing gives them the refusal.
+        for stage in JUDGES.into_iter().filter(|s| !destructive(s)) {
+            for frame in ECHOED.iter().chain(FRAMED_ANSWERS.iter()) {
+                let content = frame.replace("{x}", &example(stage));
+                let got = stage_at(stage, &content);
+                assert!(
+                    !got.as_ref()
+                        .is_err_and(|e| e.contains("the reply has text around its JSON")),
+                    "{stage} {frame:?}: {got:?}"
+                );
+            }
+        }
     }
 
     /// Replies the fix must leave reading exactly as the legacy cut read
@@ -1607,13 +1938,25 @@ mod tests {
         out
     }
 
+    /// Near misses whose cut decodes but is not the whole reply, which a
+    /// destructive judge refuses (#2286) instead of reading as the cut did.
+    const NOT_WHOLE_NEAR_MISSES: [&str; 2] = [
+        "a cited list before the answer object",
+        "a bare list, then an answer cut off before it closes",
+    ];
+
     #[test]
     fn near_misses_read_as_the_legacy_cut_read_them() {
         let mut misses = Vec::new();
         for stage in stages() {
             for (shape, content) in near_misses(stage) {
                 let (got, old) = (stage_at(stage, &content), legacy_at(stage, &content));
-                if got != old {
+                let ok = if destructive(stage) && NOT_WHOLE_NEAR_MISSES.contains(&shape) {
+                    refused(stage, &got)
+                } else {
+                    got == old
+                };
+                if !ok {
                     misses.push(format!("{stage} {shape}:\n  got {got:?}\n  old {old:?}"));
                 }
             }
