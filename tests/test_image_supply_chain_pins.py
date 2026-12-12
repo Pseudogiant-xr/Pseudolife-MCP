@@ -406,17 +406,38 @@ def images_out_of_line(hits, whole_tree=False):
 def _tree_image_refs():
     import subprocess
 
-    out = subprocess.run(["git", "grep", "-I", "-z", "-P", IMAGE_REF.pattern],
-                         cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-    assert out.returncode in (0, 1), out.stderr
+    # Bytes, decoded here: text mode would turn a lone carriage return into a
+    # newline and split a record.
+    out = subprocess.run(["git", "grep", "-I", "-z", "-P", IMAGE_REF.pattern], cwd=ROOT, capture_output=True)
+    assert out.returncode in (0, 1), out.stderr.decode("utf-8", "replace")
+    return _grep_hits(out.stdout.decode("utf-8"))
+
+
+def _grep_hits(output):
+    """(path, stripped line text, reference) for each reference in `git grep
+    -z` output: one record per newline, `<path>\\0<line>`. Only a newline
+    ends a record, so a form feed or a Unicode line separator inside a line
+    cannot split one and hide what follows it."""
     hits = []
-    for line in out.stdout.splitlines():
-        path, _, text = line.partition("\0")
+    for record in output.split("\n"):
+        if not record:
+            continue
+        path, separator, text = record.partition("\0")
+        assert separator, f"a git grep record with no path separator: {record[:120]!r}"
         for match in IMAGE_REF.finditer(text):
             ref = _clean(match.group(0))
             if _names_an_image(ref):
                 hits.append((path, text.strip(), ref))
     return hits
+
+
+def test_a_grep_record_is_split_only_at_a_newline():
+    output = "a.py\0x = 'debian:bookworm'\x0c y = 'python:3.12'\u2028 z = 'rust:1.94'\r w = 'debian:trixie'\r\nb.md\0debian:sid\n"
+    assert [(path, ref) for path, _, ref in _grep_hits(output)] == [
+        ("a.py", "debian:bookworm"), ("a.py", "python:3.12"), ("a.py", "rust:1.94"), ("a.py", "debian:trixie"),
+        ("b.md", "debian:sid")]
+    with pytest.raises(AssertionError, match="no path separator"):
+        _grep_hits("a.py: debian:bookworm\n")
 
 
 def test_every_third_party_image_in_the_tree_names_its_digest():

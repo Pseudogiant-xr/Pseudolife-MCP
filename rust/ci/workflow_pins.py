@@ -2562,9 +2562,12 @@ WORKSPACE = re.compile(r"\$(?:\{GITHUB_WORKSPACE\}|GITHUB_WORKSPACE)/")
 DOCKERFILE_INSTRUCTIONS = frozenset({
     "FROM", "RUN", "CMD", "LABEL", "MAINTAINER", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT", "VOLUME", "USER",
     "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL"})
-# A heredoc as BuildKit reads one: a shell word of a RUN, COPY or ADD that
-# starts with `<<` (or a file descriptor and `<<`), not inside quotes.
-HEREDOC = re.compile(r"\d*<<(?!<)(-?)([\"']?)([A-Za-z_][\w.-]*)\2")
+# A heredoc as BuildKit reads one: a whole shell word of a RUN, COPY or ADD,
+# not inside quotes, of the form BuildKit's own pattern takes
+# (`^(\d*)<<(-?)([^<]*)$`); the terminator is the rest with its quotes
+# removed. Another word that starts with `<<` is refused.
+HEREDOC = re.compile(r"(\d*)<<(-?)([^<]*)")
+HEREDOC_START = re.compile(r"\d*<<")
 # Compose `build:` keys that choose nothing a build runs from; any other key
 # (`cache_from`, `dockerfile_inline`, `additional_contexts`, ...) is refused.
 COMPOSE_BUILD_KEYS = frozenset({"context", "dockerfile", "args", "target", "labels", "network", "shm_size",
@@ -2675,10 +2678,14 @@ def _dockerfile_lines(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
             # lines: skip each body to its terminator, in order. A body that
             # never ends is refused, rather than taking the rest of the file.
             for word in _shell_words(joined)[1:]:
-                match = HEREDOC.match(word)
-                if not match:
+                if not HEREDOC_START.match(word):
                     continue
-                dash, terminator = match[1], match[3]
+                match = HEREDOC.fullmatch(word)
+                terminator = match[3].replace('"', "").replace("'", "") if match else ""
+                if not terminator or not re.fullmatch(r"[\w.-]+", terminator):
+                    instructions.append((start, f"\0heredoc-word {word}"))
+                    continue
+                dash = match[2]
                 while index < len(lines):
                     body = lines[index].rstrip()
                     index += 1
@@ -2732,7 +2739,11 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
         keyword, _, rest = instruction.partition(" ")
         keyword = keyword.upper()
         words = rest.split()
-        if instruction.startswith("\0heredoc "):
+        if instruction.startswith("\0heredoc-word "):
+            findings.append(Finding(file, line, f"`{instruction.split(' ', 1)[1]}` starts like a heredoc this guard "
+                                                "cannot read as one, so it cannot tell which lines are its body",
+                                    "write the heredoc as <<NAME, <<-NAME or <<'NAME' alone in its word"))
+        elif instruction.startswith("\0heredoc "):
             terminator = instruction.split(" ", 1)[1]
             findings.append(Finding(file, line, f"a heredoc here has no closing `{terminator}` line, so this guard "
                                                 "cannot tell where the Dockerfile's instructions start again",

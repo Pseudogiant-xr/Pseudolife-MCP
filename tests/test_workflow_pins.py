@@ -1584,6 +1584,9 @@ def test_main_write_help_says_what_each_image_flag_moves(capsys):
     (f"FROM {PINNED}\nRUN echo '<<EOF' x\nFROM ubuntu:latest\n", "its tag can move"),
     (f"FROM {PINNED}\nRUN echo a<<EOF\nFROM ubuntu:latest\nEOF\n", "its tag can move"),
     (f"FROM {PINNED}\nRUN cat <<EOF\nno end\n", "has no closing `EOF` line"),
+    (f"FROM {PINNED}\nRUN cat <<EOF<x\nFROM ubuntu:latest\n", "cannot read as one"),
+    (f"FROM {PINNED}\nRUN cat <<\nFROM ubuntu:latest\n", "cannot read as one"),
+    (f"FROM {PINNED}\nRUN cat <<EOF>out\nFROM ubuntu:latest\nEOF\n", "cannot read as one"),
 ])
 def test_a_heredoc_is_only_what_buildkit_reads_as_one(text, why):
     found = dockerfile_reasons(text)
@@ -1593,6 +1596,7 @@ def test_a_heredoc_is_only_what_buildkit_reads_as_one(text, why):
 @pytest.mark.parametrize("text", [
     f"FROM {PINNED}\nRUN 3<<EOF cat <&3\nfrom x\nEOF\n",
     f"FROM {PINNED}\nRUN cat <<EOF > /etc/x\nfrom x\nEOF\n",
+    f"FROM {PINNED}\nRUN <<\"EOF\" sh\nfrom x\nEOF\n",
 ])
 def test_a_heredoc_buildkit_reads_is_data(text):
     assert dockerfile_reasons(text) == []
