@@ -9637,10 +9637,10 @@ also capped (below, and by the daemon's `wake` caps under
   the turn then ends with the park as it stands; an `ack` of mail no receive
   returned (to the session, or to its Codex adapter's delivery) does not
   count, and a delivery whose message is gone still needs a new park. The
-  block text asks the session to read that mail first, receiving until a
-  receive returns no messages (a page holds 50), and says a park update ends
-  the turn when the mail expired unread: the ring can land after the
-  session last looked.
+  block text asks the session to read that mail first, receiving again
+  only while a page comes back full (50 messages), and says a park update
+  ends the turn when receive no longer returns that mail (it expired or was
+  removed, read or not): the ring can land after the session last looked.
   Delivery means the wake decision's `created_at`, not its staggered
   `ring_at` or the adapter's `served_at`; mail to another session and
   other wake decisions do not invalidate the park. The hook then ends
