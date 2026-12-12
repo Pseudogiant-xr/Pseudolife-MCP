@@ -1624,16 +1624,38 @@ impl Store {
         let limit = params.get("limit").cloned().unwrap_or(json!(MAX_PAGE));
         let project = params.get("project").filter(|v| !v.is_null());
         let task = params.get("task").filter(|v| !v.is_null());
-        self.roster(
-            client,
-            Some(principal),
-            agent_id,
-            project,
-            task,
-            &limit,
-            true,
-        )
-        .await
+        let episode = match params.get("episode").filter(|v| !v.is_null()) {
+            Some(v) => Some(check_value(v, 120, "episode", false)?.to_string()),
+            None => None,
+        };
+        let mut out = self
+            .roster(
+                client,
+                Some(principal),
+                agent_id,
+                project,
+                task,
+                &limit,
+                true,
+            )
+            .await?;
+        if let (Some(episode), Some(map)) = (episode, out.as_object_mut()) {
+            // How many live rows besides the caller carry this episode,
+            // idle or not and in any project: the page above leaves idle
+            // rows out, so a lease holder asking "is this one row the
+            // session that started my run?" (#2390) counts here.
+            let rows: i64 = client
+                .query_one(
+                    "SELECT count(*) FROM coordination_agents WHERE agent_id<>$1 \
+                     AND credential_hash IS NOT NULL AND episode=$2 \
+                     AND lifecycle IN ('attached','registered')",
+                    &[&agent_id, &episode],
+                )
+                .await?
+                .get(0);
+            map.insert("episode_rows".into(), json!(rows));
+        }
+        Ok(out)
     }
 
     #[allow(clippy::too_many_arguments)] // The roster's filters and its viewer.

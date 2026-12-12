@@ -59,7 +59,7 @@ pub fn parameters(action: &str) -> &'static [&'static str] {
             "park_expires",
             "name",
         ],
-        "agents" => &["project", "task", "limit"],
+        "agents" => &["project", "task", "limit", "episode"],
         "lease" => &["name", "ttl", "expect", "purpose"],
         "release" => &["name"],
         "leases" => &["name", "limit"],

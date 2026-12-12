@@ -22,9 +22,10 @@ options:
 The hold takes the OS lock first (the process already owns the resource), then
 mirrors it on the board, tells the peers the lease concerns (status suite=running,
 suite=queued or gpu=, or parked until this lease clears), and releases both when
-PID exits. A status match skips the session that started the run when one live
-board row carries the episode PSEUDOLIFE_LEASE_LAUNCHER names, else the one host
-session id this process inherited (CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID).
+PID exits. A status match skips the session that started the run when the daemon
+counts exactly one live board row, idle or not, carrying the episode
+PSEUDOLIFE_LEASE_LAUNCHER names, else the one host session id this process
+inherited (CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID).
 It never stops PID. A lock another process holds is waited for, polled every
 2 s; --timeout 0 gives up at once.
 

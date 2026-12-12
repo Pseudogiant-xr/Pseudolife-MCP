@@ -230,6 +230,15 @@ impl Board {
             reply["truncated"] == true,
         ))
     }
+    /// How many live rows besides this one carry `episode`, idle ones
+    /// included, as the daemon counts them; None when the daemon does not
+    /// answer that (one older than #2390 refuses the parameter).
+    pub async fn episode_rows(&self, episode: &str) -> Option<i64> {
+        self.post("agents", json!({"limit":1,"episode":episode}), true, 5)
+            .await
+            .ok()?["episode_rows"]
+            .as_i64()
+    }
     /// A message that rings a recipient parked on `clears`.
     pub async fn send_clearing(
         &self,

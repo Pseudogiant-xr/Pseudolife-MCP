@@ -954,10 +954,12 @@ A hold knows that session by the board `episode` its row carries, from
 the hold inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`).
 `ops/remote-suite.ps1` and `ops/wsl-suite.ps1` pass that id over SSH and
 into WSL as `PSEUDOLIFE_LEASE_LAUNCHER`, since neither carries the host's
-own variables. The session counts as identified only when exactly one live
-row carries the id and the peer list came back whole; when the hold has no
-id, or both host ids (a session of one host started inside the other), or
-no row or more than one carries it, everyone the lease concerns is told, as
+own variables. The session counts as identified only when the daemon
+reports exactly one live row carrying the id, idle rows the peer list
+leaves out included (`agents` with `episode` answers `episode_rows`); when
+the hold has no id, or both host ids (a session of one host started inside
+the other), or no row or more than one carries it, or the daemon gives no
+count (an older daemon, a timeout), everyone the lease concerns is told, as
 before. A launching session parked with `park_clear_by` naming the lease
 asked for the notices and gets them while that park stands.
 

@@ -157,32 +157,30 @@ fn live(agent: &Value) -> bool {
     agent["lifecycle"].is_null()
         || matches!(agent["lifecycle"].as_str(), Some("attached" | "registered"))
 }
-/// The peers one notice goes to: never this holder, at most 20. The launcher
-/// counts as identified only when the list is whole (`truncated` false) and
-/// exactly one live row carries its episode: a second one (a session resumed
-/// in two processes, another host's shim started under it) or a row past the
-/// page could be a peer that did not start the run.
+/// Whether the page shows a live row, other than this holder, carrying the
+/// launcher's episode: only then is the daemon asked to confirm it.
+fn visible(peers: &[Value], own: &str, launcher: &str) -> bool {
+    peers.iter().any(|agent| {
+        agent["agent_id"] != own && live(agent) && agent["episode"].as_str() == Some(launcher)
+    })
+}
+/// The launcher, once the daemon's count of live rows carrying its episode
+/// (idle rows included, which the page leaves out) is exactly one. More
+/// than one (a session resumed in two processes without saved board state,
+/// another host's shim started under it) could hide a peer that did not
+/// start the run, and no count (an older daemon, a timeout) proves nothing.
+fn identified(candidate: Option<&str>, rows: Option<i64>) -> Option<&str> {
+    candidate.filter(|_| rows == Some(1))
+}
+/// The peers one notice goes to: never this holder, at most 20.
 fn recipients<'a>(
     peers: &'a [Value],
-    truncated: bool,
     own: &str,
     name: &str,
     project: &str,
     launcher: Option<&str>,
     now: f64,
 ) -> impl Iterator<Item = &'a Value> {
-    let launcher = launcher.filter(|id| {
-        !truncated
-            && peers
-                .iter()
-                .filter(|agent| {
-                    agent["agent_id"] != own
-                        && live(agent)
-                        && agent["episode"].as_str() == Some(*id)
-                })
-                .count()
-                == 1
-    });
     peers
         .iter()
         .filter(move |agent| {
@@ -233,9 +231,8 @@ impl Notice {
         if Instant::now() >= deadline {
             return;
         }
-        let (peers, truncated) = match tokio::time::timeout_at(deadline, board.agents_page()).await
-        {
-            Ok(Ok(page)) => page,
+        let peers = match tokio::time::timeout_at(deadline, board.agents_page()).await {
+            Ok(Ok((peers, _))) => peers,
             result => {
                 let why = match result {
                     Ok(Err(failure)) => failure.text,
@@ -249,6 +246,18 @@ impl Notice {
                 return;
             }
         };
+        let candidate = self
+            .launcher
+            .as_deref()
+            .filter(|id| visible(&peers, &own, id));
+        let rows = match candidate {
+            Some(id) => tokio::time::timeout_at(deadline, board.episode_rows(id))
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        let launcher = identified(candidate, rows);
         let now = view::now();
         let text = self.text(event);
         let safe: String = self
@@ -264,15 +273,7 @@ impl Notice {
             .take(40)
             .collect();
         let mut failed = Vec::new();
-        for agent in recipients(
-            &peers,
-            truncated,
-            &own,
-            &self.name,
-            &self.project,
-            self.launcher.as_deref(),
-            now,
-        ) {
+        for agent in recipients(&peers, &own, &self.name, &self.project, launcher, now) {
             if Instant::now() >= deadline || (event == "acquired" && stopped.borrow().is_some()) {
                 break;
             }
@@ -625,17 +626,9 @@ mod tests {
             json!({"agent_id":"holder-row","episode":"","project":"p","status":"suite=running"}),
         ];
         let told = |launcher: Option<&str>| -> Vec<String> {
-            recipients(
-                &peers,
-                false,
-                "holder-row",
-                "full-suite",
-                "p",
-                launcher,
-                100.0,
-            )
-            .map(|agent| agent["agent_id"].as_str().unwrap().to_owned())
-            .collect()
+            recipients(&peers, "holder-row", "full-suite", "p", launcher, 100.0)
+                .map(|agent| agent["agent_id"].as_str().unwrap().to_owned())
+                .collect()
         };
         assert_eq!(told(Some("session-a")), ["peer-row"]);
         // Near-miss: no launcher known, so both are told, as before.
@@ -647,55 +640,33 @@ mod tests {
         for n in 0..25 {
             crowd.push(json!({"agent_id":format!("peer-{n}"),"episode":format!("e-{n}"),"status":"gpu=held"}));
         }
-        let told: Vec<_> = recipients(
-            &crowd,
-            false,
-            "holder-row",
-            "gpu",
-            "",
-            Some("session-a"),
-            100.0,
-        )
-        .map(|agent| agent["agent_id"].as_str().unwrap())
-        .collect();
+        let told: Vec<_> = recipients(&crowd, "holder-row", "gpu", "", Some("session-a"), 100.0)
+            .map(|agent| agent["agent_id"].as_str().unwrap())
+            .collect();
         assert_eq!(told.len(), 20);
         assert_eq!(told[0], "peer-0");
     }
     #[test]
-    fn a_launcher_that_is_not_one_whole_row_away_is_unknown() {
+    fn a_launcher_is_skipped_only_when_the_daemon_counts_one_row() {
         use super::super::json::json;
         let launcher =
             json!({"agent_id":"launcher-row","episode":"session-a","status":"suite=running"});
-        let twin = json!({"agent_id":"twin-row","episode":"session-a","lifecycle":"attached","status":"suite=queued"});
-        let gone = json!({"agent_id":"gone-row","episode":"session-a","lifecycle":"detached","status":"suite=running"});
+        let gone = json!({"agent_id":"gone-row","episode":"session-a","lifecycle":"detached"});
         let peer = json!({"agent_id":"peer-row","episode":"session-b","status":"gpu=held"});
-        let told = |peers: &[Value], truncated: bool| -> Vec<String> {
-            recipients(
-                peers,
-                truncated,
-                "holder-row",
-                "gpu",
-                "",
-                Some("session-a"),
-                100.0,
-            )
-            .map(|agent| agent["agent_id"].as_str().unwrap().to_owned())
-            .collect()
-        };
-        // Two live rows carry the launcher's episode: either may be a peer
-        // that did not start the run, so both are told.
-        let peers = [launcher.clone(), twin, peer.clone()];
-        assert_eq!(
-            told(&peers, false),
-            ["launcher-row", "twin-row", "peer-row"]
-        );
-        // A detached row of the same episode is not a second live one.
-        let peers = [launcher.clone(), gone, peer.clone()];
-        assert_eq!(told(&peers, false), ["peer-row"]);
-        // A truncated list may hide a second row.
-        let peers = [launcher, peer];
-        assert_eq!(told(&peers, true), ["launcher-row", "peer-row"]);
-        assert_eq!(told(&peers, false), ["peer-row"]);
+        // The daemon is asked only when the page shows a live row with the
+        // episode: a detached one or this holder's own row does not count.
+        assert!(visible(&[launcher.clone()], "holder-row", "session-a"));
+        assert!(!visible(&[gone, peer], "holder-row", "session-a"));
+        assert!(!visible(&[launcher], "launcher-row", "session-a"));
+        // #2390 review: a second live row with the episode, idle and so off
+        // the page, could be a peer that did not start the run. Only a
+        // daemon count of exactly one identifies the launcher; two, none,
+        // or no answer (an older daemon) leaves it unknown.
+        assert_eq!(identified(Some("session-a"), Some(1)), Some("session-a"));
+        for rows in [Some(2), Some(0), None] {
+            assert_eq!(identified(Some("session-a"), rows), None);
+        }
+        assert_eq!(identified(None, Some(1)), None);
     }
     #[test]
     fn a_launcher_parked_on_its_own_lease_is_still_told() {
