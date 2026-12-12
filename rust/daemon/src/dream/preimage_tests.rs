@@ -344,7 +344,7 @@ async fn forgetting_a_traced_note_keeps_the_members_it_never_supplied() {
 
     let mut forget = Map::new();
     forget.insert("text".into(), json!(note));
-    let out = crate::forget_tools::delete(&ready, &svc.config.memory, &forget)
+    let out = crate::forget_tools::delete(&svc, &ready, &forget)
         .await
         .unwrap();
     let current: Vec<String> = ready
@@ -403,7 +403,7 @@ async fn forgetting_the_only_source_of_dreamed_members_retires_them() {
 
     let mut forget = Map::new();
     forget.insert("text".into(), json!(note));
-    let out = crate::forget_tools::delete(&ready, &svc.config.memory, &forget)
+    let out = crate::forget_tools::delete(&svc, &ready, &forget)
         .await
         .unwrap();
     let current: Vec<String> = ready
@@ -467,7 +467,7 @@ async fn forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand() {
 
     let mut forget = Map::new();
     forget.insert("text".into(), json!(note));
-    let out = crate::forget_tools::delete(&ready, &svc.config.memory, &forget)
+    let out = crate::forget_tools::delete(&svc, &ready, &forget)
         .await
         .unwrap();
     let current = ready

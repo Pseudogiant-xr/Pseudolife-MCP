@@ -50,8 +50,17 @@ async fn entity_id(db: &Client, name: &str) -> Result<Option<i64>> {
 /// this returns, so a failed sync retries on the next save, as Python keeps
 /// its dirty marks.
 pub async fn sync_slot_rows(db: &Client, store: &CortexStore) -> Result<Synced> {
+    sync_slots(db, store, store.dirty_slots.clone()).await
+}
+
+/// [`sync_slot_rows`] for the given slots only (a forget saves the slots it
+/// is about to change, #2377).
+pub async fn sync_slots(
+    db: &Client,
+    store: &CortexStore,
+    slots: BTreeSet<SlotKey>,
+) -> Result<Synced> {
     let mut out = Synced::default();
-    let slots = store.dirty_slots.clone();
     if slots.is_empty() {
         return Ok(out);
     }

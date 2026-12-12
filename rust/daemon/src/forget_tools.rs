@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::{Map, Value, json};
 
-use crate::config::MemoryConfig;
 use crate::episodes::{self, WriteState};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFuture};
 use crate::service::{Ready, Service};
@@ -91,7 +90,7 @@ async fn forget(
 ) -> Result<Value, ToolError> {
     let cfg = &svc.config.memory;
     let mut out = match scope {
-        "memory" => delete(ready, cfg, a).await?,
+        "memory" => delete(svc, ready, a).await?,
         _ => {
             let entity = opt_str(a, "entity").unwrap_or("");
             let attribute = opt_str(a, "attribute");
@@ -131,10 +130,11 @@ struct Doomed {
 /// `service.delete` (`service.py:3325-3396`) over `CMS.delete_entries`
 /// (`cms.py:2618-2707`).
 pub(crate) async fn delete(
+    svc: &Service,
     ready: &Arc<Ready>,
-    cfg: &MemoryConfig,
     a: &Map<String, Value>,
 ) -> Result<Value, ToolError> {
+    let cfg = &svc.config.memory;
     validate_delete_filters(a)?;
     let threshold = cfg.delete_confirm_threshold;
     let confirm = a
@@ -217,7 +217,7 @@ pub(crate) async fn delete(
     let (retained, lessons_retired, facts_retired, kept_unattributed) = if matches.is_empty() {
         (HashSet::new(), false, Vec::new(), Vec::new())
     } else {
-        forget_entries(ready, &ws, &matches).await?
+        forget_entries(svc, ready, &ws, &matches).await?
     };
     let removed: Vec<&Doomed> = matches
         .iter()
@@ -486,6 +486,28 @@ pub(crate) fn plan_retirement(
     plan
 }
 
+/// The slots whose current or contested `facts` rows name any of `tokens`
+/// (`entry:<id>` of the forgotten entries): what PostgreSQL may hold of
+/// them that the resident cortex has already moved past.
+async fn stored_slots_naming(
+    client: &tokio_postgres::Client,
+    tokens: &[String],
+) -> Result<Vec<crate::stores::cortex::SlotKey>, tokio_postgres::Error> {
+    if tokens.is_empty() {
+        return Ok(Vec::new());
+    }
+    crate::txn::with_client(client, |c| async move {
+        c.query(
+            "SELECT DISTINCT entity_norm, attribute_norm FROM facts \
+             WHERE status IN ('current', 'contested') AND provenance ?| $1::text[]",
+            &[&tokens],
+        )
+        .await
+    })
+    .await
+    .map(|rows| rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+}
+
 /// Which of `ids` are entries that exist and are not superseded.
 async fn live_entries(
     client: &tokio_postgres::Client,
@@ -556,6 +578,7 @@ impl From<tokio_postgres::Error> for Fail {
 /// retired history, whether lessons retired, and the facts it retired and
 /// the facts of unknown source it kept (#2377).
 async fn forget_entries(
+    svc: &Service,
     ready: &Arc<Ready>,
     ws: &WriteState,
     matches: &[Doomed],
@@ -644,16 +667,34 @@ async fn forget_entries(
     let ctx = old_context(client, &forgotten_ids)
         .await
         .map_err(internal)?;
-    // The plan names records by identity in PostgreSQL, so every slot the
-    // resident cortex holds ahead of it (a write whose save is pending or
-    // failed) is saved first, under this forget's lock; a forget that
-    // cannot save them deletes nothing.
-    crate::fact_set::save_slots(ready).await.map_err(|e| {
-        internal(format!(
-            "memory_forget deleted nothing: facts written earlier could not be saved \
+    // The plan names records by identity in PostgreSQL, so each slot this
+    // forget can change that the resident cortex holds ahead of it (a write
+    // whose save is pending or failed) is saved first, under this forget's
+    // lock: a slot where a record, resident or stored, names a forgotten
+    // entry. A forget that cannot save them deletes nothing; other slots
+    // wait for the next save.
+    let tokens = crate::stores::sources::forgotten_tokens(&forgotten);
+    let mut touched: BTreeSet<crate::stores::cortex::SlotKey> = ready
+        .cortex
+        .snapshot()
+        .records
+        .iter()
+        .filter(|r| crate::stores::sources::names_any(&r.provenance, &forgotten))
+        .map(|r| r.key.clone())
+        .collect();
+    touched.extend(
+        stored_slots_naming(client, &tokens)
+            .await
+            .map_err(internal)?,
+    );
+    if let Err(e) = crate::fact_set::save_slots(ready, Some(&touched)).await {
+        svc.persist_errors.fetch_add(1, Ordering::Relaxed);
+        eprintln!("Cortex save failed (NOT durably persisted): {e:#}");
+        return Err(internal(format!(
+            "memory_forget deleted nothing: facts it would change could not be saved \
              first ({e:#}); retry once the database accepts writes again"
-        ))
-    })?;
+        )));
+    }
     // Liveness from PostgreSQL, as the slot cascade read it: every other
     // entry a record naming a forgotten one names, still there and not
     // superseded.

@@ -179,9 +179,7 @@ async fn fact_set(
 async fn forget(svc: &Arc<Service>, ready: &Arc<Ready>, note: &str) -> Value {
     let mut f = Map::new();
     f.insert("text".into(), json!(note));
-    crate::forget_tools::delete(ready, &svc.config.memory, &f)
-        .await
-        .unwrap()
+    crate::forget_tools::delete(svc, ready, &f).await.unwrap()
 }
 
 /// Reshapes the bank as a build before #2377 left it: every record loses
@@ -565,6 +563,88 @@ async fn a_forget_saves_the_slots_held_ahead_of_postgresql_first() {
         [],
         "{out}"
     );
+}
+
+/// Leaves a member's slot unsaveable in the resident cortex: its value
+/// gains a NUL byte, which PostgreSQL refuses, and the slot is dirty, as a
+/// write whose save keeps failing leaves it.
+fn unsaveable(ready: &Ready, attribute: &str, member: &str) {
+    let key = crate::stores::cortex::slot_key("user", attribute);
+    ready.cortex.write(|c| {
+        let r = c
+            .records
+            .iter_mut()
+            .find(|r| r.key == key && r.value == member)
+            .expect("the member is resident");
+        r.value.push('\0');
+        c.dirty_slots.insert(key.clone());
+    });
+}
+
+/// Codex's re-check: a slot this forget does not touch, whose save fails,
+/// does not stop the note being forgotten (the slots saved first are only
+/// those the forget can change).
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_slot_the_forget_does_not_touch_never_blocks_it() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let note = "Bought Wingspan at the weekend.";
+    let a = store_note(&svc, &ready, &caller, note).await;
+    set_add(&svc, &ready, "wishlist", "Everdell", Source::Hand).await;
+    dream(&svc, &ready, note, a, &[add("board games", "Wingspan")]).await;
+    unsaveable(&ready, "wishlist", "Everdell");
+    assert!(crate::fact_set::save_cortex(&svc, &ready).await.is_err());
+
+    let out = forget(&svc, &ready, note).await;
+    assert_eq!(out["deleted_count"], 1, "{out}");
+    assert_eq!(resident(&ready, "user", "board games"), [], "{out}");
+    assert_eq!(stored(&ready, "user", "board games").await, [], "{out}");
+}
+
+/// Codex's re-check: when a slot the forget would change cannot be saved
+/// first, the forget deletes nothing, says so, and counts the failed save
+/// in `persist_errors` as every other save does.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_forget_that_cannot_save_its_slots_deletes_nothing_and_counts_it() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let note = "Bought Wingspan and Root at the weekend.";
+    let a = store_note(&svc, &ready, &caller, note).await;
+    dream(
+        &svc,
+        &ready,
+        note,
+        a,
+        &[add("board games", "Wingspan"), add("board games", "Root")],
+    )
+    .await;
+    unsaveable(&ready, "board games", "Root");
+    let errors = || {
+        svc.persist_errors
+            .load(std::sync::atomic::Ordering::Relaxed)
+    };
+    let before = errors();
+
+    let mut f = Map::new();
+    f.insert("text".into(), json!(note));
+    let err = crate::forget_tools::delete(&svc, &ready, &f)
+        .await
+        .expect_err("the forget cannot save the slot it would change");
+    assert!(format!("{err:?}").contains("deleted nothing"), "{err:?}");
+    assert_eq!(errors(), before + 1);
+    assert!(
+        ready
+            .bank
+            .read()
+            .expect("bank lock")
+            .entries
+            .iter()
+            .any(|e| e.id == a),
+        "the note is still there"
+    );
+    assert_eq!(stored(&ready, "user", "board games").await.len(), 2);
 }
 
 /// Opus finding 1: a dream claim tied to no entry that confirms a member

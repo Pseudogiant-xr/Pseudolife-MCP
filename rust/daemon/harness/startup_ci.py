@@ -71,6 +71,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::on_a_bank_written_before_the_fix_forget_keeps_and_names_a_hand_value",
     "dream::run::preimage_tests::forget_sources::the_kept_list_names_twenty_and_counts_them_all",
     "dream::run::preimage_tests::forget_sources::a_forget_saves_the_slots_held_ahead_of_postgresql_first",
+    "dream::run::preimage_tests::forget_sources::a_slot_the_forget_does_not_touch_never_blocks_it",
+    "dream::run::preimage_tests::forget_sources::a_forget_that_cannot_save_its_slots_deletes_nothing_and_counts_it",
     "dream::run::preimage_tests::forget_sources::an_unsourced_claim_leaves_the_member_it_confirms_unknown",
     "dream::run::preimage_tests::forget_sources::a_rollback_restores_the_sources_a_value_had",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",

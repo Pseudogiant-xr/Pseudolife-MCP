@@ -406,15 +406,23 @@ pub(crate) async fn ensure_subject_entity(
     Ok(None)
 }
 
-/// The slot half of [`save_cortex`]: rewrite every dirty slot, then clear
-/// the marks of the slots written and record their new row ids. A failure
-/// keeps every mark, so the next save retries.
-pub(crate) async fn save_slots(ready: &Ready) -> anyhow::Result<()> {
+/// The slot half of [`save_cortex`]: rewrite every dirty slot (or only
+/// those of them in `only`), then clear the marks of the slots written and
+/// record their new row ids. A failure keeps every mark, so the next save
+/// retries.
+pub(crate) async fn save_slots(
+    ready: &Ready,
+    only: Option<&std::collections::BTreeSet<crate::stores::cortex::SlotKey>>,
+) -> anyhow::Result<()> {
     let snap = ready.cortex.snapshot();
-    if snap.dirty_slots.is_empty() {
+    let slots: std::collections::BTreeSet<_> = match only {
+        Some(only) => snap.dirty_slots.intersection(only).cloned().collect(),
+        None => snap.dirty_slots.clone(),
+    };
+    if slots.is_empty() {
         return Ok(());
     }
-    let rows = crate::stores::cortex_sync::sync_slot_rows(ready.storage.client(), &snap).await;
+    let rows = crate::stores::cortex_sync::sync_slots(ready.storage.client(), &snap, slots).await;
     drop(snap);
     let synced = rows?;
     ready.cortex.write(|s| {
@@ -457,7 +465,7 @@ pub(crate) async fn save_cortex(svc: &Service, ready: &Ready) -> Result<(), Tool
             .unwrap_or_else(|| format!("{e:#}"));
         internal_cause(PersistenceError(message))
     };
-    save_slots(ready).await.map_err(fail)?;
+    save_slots(ready, None).await.map_err(fail)?;
     let snap = ready.cortex.snapshot();
     let meta = crate::stores::cortex_sync::sync_meta(db, &snap).await;
     drop(snap);

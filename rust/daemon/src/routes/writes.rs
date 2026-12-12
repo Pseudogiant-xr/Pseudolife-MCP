@@ -338,7 +338,7 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
                     )
                     .await
                 }
-                "/api/delete" => crate::forget_tools::delete(&r, cfg, &b).await,
+                "/api/delete" => crate::forget_tools::delete(&svc, &r, &b).await,
                 "/api/supersede" => crate::correction_tools::supersede(&r, cfg, &caller, &b).await,
                 "/api/consolidate" => {
                     crate::correction_tools::consolidate(&r, cfg, &caller, &b).await
