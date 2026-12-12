@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 use super::extractor::{Built, Claim, Event, ExtractFailure, Extracted, Extractor, PrimaryProbe};
 use super::flight::{Flight, Trigger};
 use super::gates;
+use super::members_hint::{HintSlot, holds_member, members_ranked};
 use crate::config::DreamConfig;
 use crate::episodes::Caller;
 use crate::fact_set::{CortexWriteArgs, LabelArg};
@@ -874,13 +875,16 @@ pub(super) fn facts_ranked(s: &CortexStore, q: &[f32], limit: usize) -> Vec<Fact
 }
 
 /// `_dream_hints` (`service_dream.py:1328-1347`): the relevance-ranked
-/// vocab and the known-facts window from one document-side embedding of
-/// the batch text; the alphabetical vocab if the embedding fails.
+/// vocab, the known-facts window and the members hint (#2352 step 3) from
+/// one document-side embedding of the batch text; the alphabetical vocab
+/// and neither window if the embedding fails. The members hint is rebuilt
+/// here for every batch from the snapshot and never kept.
 async fn hints(
     ready: &Arc<Ready>,
     texts: &[String],
     facts_limit: usize,
-) -> (Vec<String>, Vec<Fact>) {
+    members_limit: usize,
+) -> (Vec<String>, Vec<Fact>, Vec<HintSlot>) {
     let joined: String = texts.join(" ").chars().take(4000).collect();
     // The batch text's embedding needs no lock; the rankings read the
     // cortex under it.
@@ -895,12 +899,20 @@ async fn hints(
             } else {
                 Vec::new()
             };
-            (vocab, facts)
+            let members = if members_limit > 0 {
+                members_ranked(&snap, &emb, members_limit)
+            } else {
+                Vec::new()
+            };
+            (vocab, facts, members)
         }
         Err(e) => {
-            eprintln!("dream hint build failed ({e:?}); using alphabetical vocab, no facts window");
+            eprintln!(
+                "dream hint build failed ({e:?}); using alphabetical vocab, no facts or members window"
+            );
             (
                 vocab_alpha(&ready.cortex.snapshot(), VOCAB_LIMIT),
+                Vec::new(),
                 Vec::new(),
             )
         }
@@ -1400,6 +1412,10 @@ struct Counts {
     quarantined: usize,
     literal_flagged: i64,
     literal_dropped: i64,
+    /// Members added beside a current member whose words contain or are
+    /// contained in theirs (`contained_members`, #2365): a possible
+    /// duplicate, counted outside the tally so `claims()` is unchanged.
+    added_with_close: i64,
     span_flagged: i64,
     span_parked: i64,
     qt_parked: i64,
@@ -1520,6 +1536,7 @@ impl Pass<'_> {
         }
         m.insert("literal_flagged".into(), json!(c.literal_flagged));
         m.insert("literal_dropped".into(), json!(c.literal_dropped));
+        with_close(&mut m, c);
         m.insert("span_flagged".into(), json!(c.span_flagged));
         m.insert("span_parked".into(), json!(c.span_parked));
         m.insert("quarantine_parked".into(), json!(c.qt_parked));
@@ -1943,7 +1960,14 @@ impl Pass<'_> {
             && !crate::mutants::active("mcp-dream-run-literal-gate-off")
         {
             let bad = gates::literal_violations(&claim.value, self.gate_corpus(sid));
-            if !bad.is_empty() {
+            // An add naming a current member of this slot exactly confirms
+            // it and writes no literal the slot does not hold (#2352 A3).
+            // A remove stays gated: with "Pixel 8" and "Pixel 9" current, a
+            // remove the notes do not cite could retire the wrong one.
+            if !bad.is_empty()
+                && !(op.as_deref() == Some("add")
+                    && holds_member(&self.ready.cortex.snapshot(), &ent, &attr, &claim.value))
+            {
                 self.c.literal_flagged += 1;
                 if cfg.literal_gate == "enforce" {
                     self.c.literal_dropped += 1;
@@ -2098,6 +2122,14 @@ impl Pass<'_> {
         let (prev_kind, prev) = std::mem::take(&mut *captured.lock().expect("pre-image"));
         let action = res["action"].as_str().unwrap_or("").to_string();
         self.c.bump(&action);
+        if action == "member_added"
+            && res
+                .get("contained_members")
+                .and_then(Value::as_array)
+                .is_some_and(|m| !m.is_empty())
+        {
+            self.c.added_with_close += 1;
+        }
         if !NOTHING_STORED.contains(&action.as_str()) {
             self.mark_carried(claim, src);
         }
@@ -2380,6 +2412,7 @@ async fn run_locked(
         return Ok(m);
     }
     let kf_n = usize::try_from(cfg.known_facts_window.max(0)).unwrap_or(0);
+    let km_n = usize::try_from(cfg.known_members_window.max(0)).unwrap_or(0);
     let texts: Vec<String> = entries.iter().map(|e| e.text.clone()).collect();
     let batch_text = texts.join("\n");
     let batch_has_date = gates::date_like_re().is_match(&batch_text);
@@ -2397,12 +2430,12 @@ async fn run_locked(
         c: Counts::new(),
         constraint_idx: Vec::new(),
     };
-    let (vocab, known_facts) = hints(ready, &texts, kf_n).await;
+    let (vocab, known_facts, members) = hints(ready, &texts, kf_n, km_n).await;
     let mut isolation_error: Option<Failure> = None;
     let mut pairs: Vec<Pair> = Vec::new();
     let kf = |k: &Vec<Fact>| (!k.is_empty()).then(|| k.clone());
     match extractor
-        .extract(&texts, &vocab, kf(&known_facts).as_deref())
+        .extract(&texts, &vocab, kf(&known_facts).as_deref(), &members)
         .await
     {
         Ok(mut extracted) => {
@@ -2459,9 +2492,9 @@ async fn run_locked(
             flight.advance(|p| p.phase = "extract_each");
             for (i, key) in batch_key.iter().enumerate() {
                 let one = vec![pass.entries[i].text.clone()];
-                let (e_vocab, e_kf) = hints(ready, &one, kf_n).await;
+                let (e_vocab, e_kf, e_members) = hints(ready, &one, kf_n, km_n).await;
                 match extractor
-                    .extract(&one, &e_vocab, kf(&e_kf).as_deref())
+                    .extract(&one, &e_vocab, kf(&e_kf).as_deref(), &e_members)
                     .await
                 {
                     Ok(claims) => {
@@ -2706,11 +2739,20 @@ async fn run_locked(
     Ok(m)
 }
 
+/// `member_added_with_close`, only when some add had a close member, as an
+/// action count appears only when that action happened.
+fn with_close(m: &mut Map<String, Value>, c: &Counts) {
+    if c.added_with_close > 0 {
+        m.insert("member_added_with_close".into(), json!(c.added_with_close));
+    }
+}
+
 /// The gate and event counters, in the result's order (insert keeps a key
 /// the tally already placed where it is, as a Python dict literal does).
 fn counters_tail(m: &mut Map<String, Value>, c: &Counts, _committed: bool) {
     m.insert("literal_flagged".into(), json!(c.literal_flagged));
     m.insert("literal_dropped".into(), json!(c.literal_dropped));
+    with_close(m, c);
     m.insert("span_flagged".into(), json!(c.span_flagged));
     m.insert("span_parked".into(), json!(c.span_parked));
     m.insert("quarantine_parked".into(), json!(c.qt_parked));
@@ -2907,6 +2949,10 @@ mod stall_probe_tests;
 #[cfg(test)]
 #[path = "preimage_tests.rs"]
 mod preimage_tests;
+
+#[cfg(test)]
+#[path = "members_hint_tests.rs"]
+mod members_hint_tests;
 
 #[cfg(test)]
 #[path = "preflight_tests.rs"]

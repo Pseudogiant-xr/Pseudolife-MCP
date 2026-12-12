@@ -685,6 +685,10 @@ pub struct DreamConfig {
     pub write_dedup_min_jaccard: f64,
     pub alias_candidate_min_cosine: f64,
     pub known_facts_window: i64,
+    /// The members hint's line budget (`dream::members_hint`, #2352 step
+    /// 3): 0 (the default) leaves the extractor prompt unchanged. Off until
+    /// the extractor ladder's set probe passes with it on.
+    pub known_members_window: i64,
     pub literal_gate: String,
     pub literal_gate_scope: String,
     pub span_gate: String,
@@ -1070,6 +1074,7 @@ impl Default for DreamConfig {
             write_dedup_min_jaccard: 0.6,
             alias_candidate_min_cosine: 0.7,
             known_facts_window: 0,
+            known_members_window: 0,
             literal_gate: "enforce".into(),
             literal_gate_scope: "batch".into(),
             span_gate: "off".into(),
@@ -3010,6 +3015,10 @@ fn read_dream(d: &[(Node, Node)]) -> Result<DreamConfig, ConfigError> {
             None | Some(Node::Null) => 0,
             Some(_) => want_int(d, "known_facts_window", p, 0)?,
         },
+        known_members_window: match lookup(d, "known_members_window")? {
+            None | Some(Node::Null) => 0,
+            Some(_) => want_int(d, "known_members_window", p, 0)?,
+        },
         literal_gate: want_str(d, "literal_gate", p, &def.literal_gate)?,
         literal_gate_scope: want_str(d, "literal_gate_scope", p, &def.literal_gate_scope)?,
         span_gate: want_str(d, "span_gate", p, &def.span_gate)?,
@@ -4298,6 +4307,24 @@ mod tests {
             assert_eq!(config.dream.literal_gate, "log");
             assert_eq!(config.dream.span_gate, "log");
         }
+    }
+
+    /// The members hint ships off: no key, a null and the default config
+    /// all give 0, and a set window is read as given (#2352 step 3).
+    #[test]
+    fn known_members_window_defaults_to_off() {
+        assert_eq!(Config::default().dream.known_members_window, 0);
+        assert_eq!(cfg("memory: {dream: {}}\n").dream.known_members_window, 0);
+        assert_eq!(
+            cfg("memory: {dream: {known_members_window: null}}\n")
+                .dream
+                .known_members_window,
+            0
+        );
+        let on = cfg("memory: {dream: {known_members_window: 120}}\n");
+        assert_eq!(on.dream.known_members_window, 120);
+        assert_eq!(on.dream.known_facts_window, 0);
+        assert!(load_str("memory: {dream: {known_members_window: many}}\n").is_err());
     }
 
     #[test]

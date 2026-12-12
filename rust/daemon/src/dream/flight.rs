@@ -140,6 +140,10 @@ struct LastRun {
     pulled: Option<u64>,
     claims: Option<u64>,
     quarantined: Option<u64>,
+    /// Members the run added beside a close current member (one whose
+    /// words contain or are contained in theirs, #2365): possible
+    /// duplicates. 0 when none; null when the run gave no result.
+    member_added_with_close: Option<u64>,
     hold_phase: Option<String>,
     error: Option<String>,
     /// The cause in words, when the result gave one: the extractor's error
@@ -158,6 +162,7 @@ impl LastRun {
             "pulled": self.pulled,
             "claims": self.claims,
             "quarantined": self.quarantined,
+            "member_added_with_close": self.member_added_with_close,
             "hold_phase": self.hold_phase,
             "error": self.error,
             "detail": self.detail,
@@ -223,6 +228,7 @@ struct Ended {
     pulled: Option<u64>,
     claims: Option<u64>,
     quarantined: Option<u64>,
+    member_added_with_close: Option<u64>,
     hold_phase: Option<String>,
     error: Option<String>,
     detail: Option<String>,
@@ -298,6 +304,8 @@ fn ended(result: &Result<Map<String, Value>, ToolError>) -> Ended {
         pulled: count(m, "pulled"),
         claims: count(m, "claims"),
         quarantined: count(m, "quarantined"),
+        // The result carries the count only when it is not 0.
+        member_added_with_close: Some(count(m, "member_added_with_close").unwrap_or(0)),
         hold_phase: m
             .get("hold_phase")
             .and_then(Value::as_str)
@@ -344,6 +352,7 @@ impl Drop for Flight<'_> {
                 pulled: end.pulled,
                 claims: end.claims,
                 quarantined: end.quarantined,
+                member_added_with_close: end.member_added_with_close,
                 hold_phase: end.hold_phase,
                 error: end.error,
                 detail: end.detail,
@@ -484,6 +493,21 @@ mod tests {
         assert_eq!(last["finished_at"], json!(100.0));
         assert_eq!(last["pulled"], json!(3));
         assert_eq!(last["claims"], json!(5));
+        assert_eq!(last["member_added_with_close"], json!(0));
+    }
+
+    /// The dream tally of adds beside a close member (#2352 step 3) shows
+    /// in the status; a run that gave no result shows null.
+    #[test]
+    fn the_close_member_tally_reaches_the_last_run() {
+        let f = Flights::default();
+        let flight = f.begin(Trigger::Rest, 10.0).unwrap();
+        flight.finish(&Ok(ok(json!({"pulled": 2, "claims": 3,
+                                    "member_added_with_close": 2}))));
+        assert_eq!(f.view().1["member_added_with_close"], json!(2));
+        let flight = f.begin(Trigger::Mcp, 20.0).unwrap();
+        flight.finish(&Err(ToolError::refused("dream_disabled", None)));
+        assert_eq!(f.view().1["member_added_with_close"], json!(null));
     }
 
     #[test]

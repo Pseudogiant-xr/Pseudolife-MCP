@@ -100,6 +100,24 @@ pub const FACTS_HINT_HEAD: &str = concat!(
     "never emit a claim the notes do not state):\n",
 );
 
+/// The head of the members hint (`members_hint::members_hint`, #2352 step
+/// 3): the reuse instruction, with the added-detail (A2) and partial-list
+/// (A4) sentences of the ruled design.
+pub const MEMBERS_HINT_HEAD: &str = concat!(
+    "\n",
+    "\n",
+    "Current members of collections (one per line). If a note adds, keeps, ",
+    "mentions or removes an item listed here, use op \"add\" or \"remove\" with ",
+    "the listed member copied exactly, character for character, even when the ",
+    "note words it differently. Do this only for the same item; a different ",
+    "item, even a similar one (a wrench set beside a wrench, a second cat beside ",
+    "a cat), is a new member in the note's own words. Put new detail about a ",
+    "listed item in a separate plain claim about that item. A list marked ",
+    "partial is incomplete: an item not shown may still be a member, so add it ",
+    "in the note's own words; never treat an item as absent because it is not ",
+    "listed. Never emit a member the notes do not state:\n",
+);
+
 /// `_RELATIONS_PROMPT_HEAD` (`memory/dream.py:1050-1054`).
 pub const RELATIONS_PROMPT_HEAD: &str = concat!(
     "You extract durable RELATIONSHIPS between named entities from notes, as ",
