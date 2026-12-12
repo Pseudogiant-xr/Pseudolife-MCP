@@ -14,29 +14,73 @@ use tokio::sync::{mpsc, oneshot};
 
 type Result<T> = std::result::Result<T, &'static str>;
 type Job = Box<dyn FnOnce() + Send>;
+/// A path's queue: each job with its number.
+type Queue = mpsc::UnboundedSender<(u64, Job)>;
+
+/// The job each path's queue is running now, by its number (`enqueue`).
+static HEADS: LazyLock<StdMutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
+/// Per path, the job a bounded wait gave up on ([`overran`]), until it ends.
+static OVERRAN: LazyLock<StdMutex<HashMap<PathBuf, u64>>> = LazyLock::new(Default::default);
 
 /// Queue `job` behind every job already queued for `path`. Each path has one
 /// worker task that runs its jobs one at a time on the blocking pool; a new
-/// worker replaces one whose runtime has shut down.
+/// worker replaces one whose runtime has shut down. The worker records the
+/// job it is running, so a wait can tell whether a job that outlasted an
+/// earlier wait still holds the queue ([`stuck`]).
 fn enqueue(path: &Path, job: Job) {
-    static WORKERS: LazyLock<StdMutex<HashMap<PathBuf, mpsc::UnboundedSender<Job>>>> =
-        LazyLock::new(Default::default);
+    static WORKERS: LazyLock<StdMutex<HashMap<PathBuf, Queue>>> = LazyLock::new(Default::default);
+    static NUMBERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let number = NUMBERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut workers = WORKERS.lock().unwrap_or_else(|poison| poison.into_inner());
     let job = match workers.get(path) {
-        Some(jobs) => match jobs.send(job) {
+        Some(jobs) => match jobs.send((number, job)) {
             Ok(()) => return,
-            Err(mpsc::error::SendError(job)) => job,
+            Err(mpsc::error::SendError((_, job))) => job,
         },
         None => job,
     };
-    let (jobs, mut queued) = mpsc::unbounded_channel::<Job>();
+    // A worker whose runtime shut down mid-job never recorded its end.
+    lock(&HEADS).remove(path);
+    let (jobs, mut queued) = mpsc::unbounded_channel::<(u64, Job)>();
+    let key = path.to_owned();
     tokio::spawn(async move {
-        while let Some(job) = queued.recv().await {
+        while let Some((number, job)) = queued.recv().await {
+            lock(&HEADS).insert(key.clone(), number);
             let _ = tokio::task::spawn_blocking(job).await;
+            let mut heads = lock(&HEADS);
+            if heads.get(&key) == Some(&number) {
+                heads.remove(&key);
+            }
         }
     });
-    let _ = jobs.send(job);
+    let _ = jobs.send((number, job));
     workers.insert(path.to_owned(), jobs);
+}
+fn lock<T>(mutex: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+/// A bounded wait on `path`'s queue gave up: mark the job running there now,
+/// which held the wait up, as overrun until it ends.
+pub fn overran(path: &Path) {
+    let heads = lock(&HEADS);
+    if let Some(&number) = heads.get(path) {
+        lock(&OVERRAN).insert(path.to_owned(), number);
+    }
+}
+/// Whether a job that outlasted an earlier bounded wait on `path`'s queue is
+/// still running. The queue is serial, so nothing queued behind it can finish
+/// first; once it has ended, the queue is free and waits get their own bound.
+pub fn stuck(path: &Path) -> bool {
+    let heads = lock(&HEADS);
+    let mut overran = lock(&OVERRAN);
+    match overran.get(path) {
+        Some(number) if heads.get(path) == Some(number) => true,
+        Some(_) => {
+            overran.remove(path);
+            false
+        }
+        None => false,
+    }
 }
 /// Run blocking state-file work for `path` off the async runtime.
 ///

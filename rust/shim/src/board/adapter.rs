@@ -65,6 +65,16 @@ fn report_binding_failure(code: &str) {
         );
     }
 }
+/// A binding write that outlasted its bound, in the same once-per-process
+/// line as a failed one, so the confirm step that follows adds none.
+fn report_binding_overrun(file: &std::path::Path, late: Late) {
+    if !BINDING_FAILURE_REPORTED.swap(true, Ordering::AcqRel) {
+        crate::stderrln!(
+            "pseudolife-mcp: {} (this session's T3 Code route binding); the board keeps ringing this session through its own listeners, and the binding is written again on the next re-attach or offer. Fix: check that disk.",
+            late.clause("writing", file)
+        );
+    }
+}
 
 /// The fields phase 2a adds to attach and heartbeat (spec 2026-12-09 board
 /// wake, §4.1). A daemon that refuses any of them (`t3_refusal`) gets none
@@ -110,35 +120,39 @@ fn t3_attach_fields(
 }
 
 /// The hooks' `turn` and `turn_end` (`turns::report`) for a shim offering a
-/// T3 route, read off the runtime on the digest's queue. Past `bound` they
-/// are left out, as files that cannot be read are, and silently.
-async fn turn_report(config: &Config, bound: Option<Duration>) -> Map<String, Value> {
+/// T3 route, read off the runtime. The hooks write these files themselves,
+/// so the read is queued on `.turn-seq`'s own queue, never behind a digest
+/// write this shim still has queued. Past `bound` they are left out, as
+/// files that cannot be read are, and silently.
+async fn turn_report(config: &Config, bound: &Bound) -> Map<String, Value> {
     let (true, Some(digest)) = (
         matches!(config.host, host::Detected::Route { .. }),
         config.digest.as_ref(),
     ) else {
         return Map::new();
     };
-    let target = digest.clone();
-    let job = state::offload(digest, move || Ok(turns::report(&target)));
-    quietly_bounded(bound, job)
+    let (target, queue) = (digest.clone(), turns::sequence_path(digest));
+    let job = state::offload(&queue, move || Ok(turns::report(&target)));
+    quietly_bounded(bound, &queue, job)
         .await
         .and_then(Result::ok)
         .unwrap_or_default()
 }
 
 /// When the listeners' records say they are armed until (`liveness`), read
-/// off the runtime on the digest's queue. Past `bound` it counts as unarmed,
-/// as records that cannot be read do, and silently.
-async fn armed_until(digest: Option<&std::path::Path>, bound: Option<Duration>) -> f64 {
+/// off the runtime. The hooks and `wait-mail` write these records, so the
+/// read is queued on `.wake-armed`'s own queue, never behind a digest or
+/// `.ring` write this shim still has queued. Past `bound` it counts as
+/// unarmed, as records that cannot be read do, and silently.
+async fn armed_until(digest: Option<&std::path::Path>, bound: &Bound) -> f64 {
     let Some(path) = digest else {
         return super::liveness::armed_until(None);
     };
-    let target = path.to_path_buf();
-    let job = state::offload(path, move || {
+    let (target, queue) = (path.to_path_buf(), path.with_extension("wake-armed"));
+    let job = state::offload(&queue, move || {
         Ok(super::liveness::armed_until(Some(&target)))
     });
-    quietly_bounded(bound, job)
+    quietly_bounded(bound, &queue, job)
         .await
         .and_then(Result::ok)
         .unwrap_or(0.0)
@@ -149,19 +163,16 @@ async fn armed_until(digest: Option<&std::path::Path>, bound: Option<Duration>) 
 /// attach (§4.1 step 3). Any field that differs is no binding. Read off the
 /// runtime on the binding's queue; past `bound` it is no binding, as an
 /// unreadable one is, and silently.
-async fn saved_binding(
-    config: &Config,
-    bank: &str,
-    agent: &str,
-    bound: Option<Duration>,
-) -> Option<i64> {
+async fn saved_binding(config: &Config, bank: &str, agent: &str, bound: &Bound) -> Option<i64> {
     let host::Detected::Route { thread_id, env } = &config.host else {
         return None;
     };
     let path = host::binding_path(config.bindings.as_ref()?, bank, agent)?;
     let target = path.clone();
     let job = state::offload(&path, move || Ok(host::read_binding(&target)));
-    let binding = quietly_bounded(bound, job).await.and_then(Result::ok)??;
+    let binding = quietly_bounded(bound, &path, job)
+        .await
+        .and_then(Result::ok)??;
     (binding.agent_id == agent && &binding.thread_id == thread_id && &binding.env == env)
         .then_some(binding.generation)
 }
@@ -183,16 +194,23 @@ pub struct Failure {
     /// Set when a bound ended the step rather than an answer or an error:
     /// what it was allowed and, for a local step, the file it was on. Only
     /// the stop line reads it; the code is what classifies the failure.
-    pub overrun: Option<Overrun>,
+    /// Boxed, so every `Result<_, Failure>` stays small.
+    pub overrun: Option<Box<Overrun>>,
 }
 /// A step of [`Adapter::enter`] that outlasted its bound (see [`Budget`]).
 #[derive(Clone, Debug)]
 pub struct Overrun {
-    /// The bound that ran out.
+    /// The bound that ran out: the network budget, a step's own bound, or a
+    /// start's total for its local steps.
     pub after: Duration,
-    /// For a local step, the file it was working on and what it was doing
-    /// ("writing", "opening", ...); `None` for a network step.
+    /// For a network step, the request in flight when the deadline ran out
+    /// ("context", "register", "attach").
+    pub request: Option<&'static str>,
+    /// For a local step, what it was doing ("writing", "opening", ...) and
+    /// the file it was working on.
     pub file: Option<(&'static str, PathBuf)>,
+    /// For a local step, how its wait ended.
+    pub late: Option<Late>,
 }
 /// The steps of [`Adapter::enter`], so a refusal can name where it stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,7 +260,15 @@ impl Failure {
     /// A registration step's network deadline ran out: the caller treats it
     /// as the whole entry's deadline running out used to be treated.
     pub fn network_timeout(&self) -> bool {
-        self.code == "timeout" && self.overrun.as_ref().is_some_and(|o| o.file.is_none())
+        self.code == "timeout" && self.overrun.as_ref().is_some_and(|o| o.request.is_some())
+    }
+    /// A step that stops registration was cut by the start's total for
+    /// local steps, not its own bound: the caller retries it in the
+    /// background, as a start that outlasted its budget was.
+    pub fn total_spent(&self) -> bool {
+        self.overrun
+            .as_ref()
+            .is_some_and(|o| matches!(o.late, Some(Late::Spent(_))))
     }
     /// Record the step this failure happened in, unless a nested attempt
     /// already named its own.
@@ -323,10 +349,16 @@ struct Mailbox {
     preview: Vec<Value>,
     digest: String,
     watermark: u64,
+    /// False while the watermark on disk could not be read in time: no
+    /// numbered digest or ring is written until it is.
+    watermark_known: bool,
     delivered: u64,
     calls_since: usize,
     turn_seen: bool,
     failure: Option<Failure>,
+    /// How many failures were recorded, so a recovery clears only the one it
+    /// started from.
+    failures: u64,
     after: Option<String>,
     recent: VecDeque<String>,
     wake: Option<Value>,
@@ -409,6 +441,10 @@ pub struct Adapter {
     /// How long each awaited local file job of an update may take before it
     /// counts as failed (see [`bounded`]); `None` waits for it.
     local_step: Option<Duration>,
+    /// The start's total for local steps ([`Total`]) while a session's start
+    /// is still entering; cleared before `enter` returns, so later updates
+    /// get `local_step` alone.
+    start_total: std::sync::Mutex<Option<Arc<Total>>>,
 }
 
 fn header(value: &str, sensitive: bool) -> Result<HeaderValue, Failure> {
@@ -508,6 +544,28 @@ async fn request(
 /// Save a reservation off the runtime. The job owns the reservation and drops
 /// it after the write, so a caller abandoned mid-write cannot release the
 /// reservation before the save has finished.
+/// The highest watermark on disk: the digest's first line or `.seen`, the
+/// hooks' (see `state::open_marker`); a file that cannot be read counts as
+/// none.
+fn persisted_watermark(digest: &std::path::Path) -> u64 {
+    [
+        state::read(digest, 16384),
+        state::read_marker(&digest.with_extension("seen"), 16384),
+    ]
+    .into_iter()
+    .filter_map(Result::ok)
+    .filter_map(|bytes| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .parse::<u64>()
+            .ok()
+    })
+    .max()
+    .unwrap_or(0)
+}
 async fn save(
     path: &std::path::Path,
     mut reservation: Reservation,
@@ -661,6 +719,101 @@ fn stale_path(path: &std::path::Path) -> Option<PathBuf> {
 /// for ever (Python `_RETIRE_ATTEMPTS`).
 const RETIRE_ATTEMPTS: u8 = 3;
 
+/// What a session's start allows its awaited local steps in all
+/// (`Timing::startup_local_total`): the time spent waiting on them is
+/// counted, and each wait is cut at what is left.
+pub(super) struct Total {
+    limit: Duration,
+    spent: std::sync::Mutex<Duration>,
+}
+impl Total {
+    fn left(&self) -> Duration {
+        self.limit.saturating_sub(*lock(&self.spent))
+    }
+    fn spend(&self, waited: Duration) {
+        *lock(&self.spent) += waited;
+    }
+}
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The bound of an awaited local step: its own (`None`: as long as it
+/// takes), cut at what is left of a start's [`Total`], if it has one.
+#[derive(Clone, Default)]
+pub(super) struct Bound {
+    step: Option<Duration>,
+    total: Option<Arc<Total>>,
+}
+impl Bound {
+    pub(super) fn step(step: Option<Duration>) -> Self {
+        Self { step, total: None }
+    }
+}
+
+/// How a bounded local wait ended without its job's result. The job itself
+/// still runs to its end on its queue, ahead of anything queued after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Late {
+    /// It waited its own bound, which this holds.
+    Over(Duration),
+    /// It was queued behind a job that outlasted an earlier wait on the same
+    /// queue (this bound) and still runs, so it was not waited for.
+    Behind(Duration),
+    /// The start's total for local steps (this) ran out.
+    Spent(Duration),
+}
+
+/// Await a queued local job within `bound`. A job behind one that outlasted
+/// an earlier wait on `queue` and still runs is not waited for
+/// ([`state::stuck`]); a job that outlasts its own full bound marks its
+/// queue so ([`state::overran`]), one cut by a start's total does not.
+pub(super) async fn wait_local<T>(
+    bound: &Bound,
+    queue: &std::path::Path,
+    job: impl std::future::Future<Output = T>,
+) -> Result<T, Late> {
+    let Some(step) = bound.step else {
+        return Ok(job.await);
+    };
+    let job = std::pin::pin!(job);
+    let (limit, left) = match &bound.total {
+        Some(total) => {
+            let left = total.left();
+            (step.min(left), Some((total, left)))
+        }
+        None => (step, None),
+    };
+    // Polled once even when it is not waited for, so a job queued on its
+    // first poll (an `async fn`'s) is queued as it would have been.
+    if let Some((total, left)) = left
+        && left.is_zero()
+    {
+        return tokio::time::timeout(Duration::ZERO, job)
+            .await
+            .map_err(|_| Late::Spent(total.limit));
+    }
+    if state::stuck(queue) {
+        return tokio::time::timeout(Duration::ZERO, job)
+            .await
+            .map_err(|_| Late::Behind(step));
+    }
+    let started = tokio::time::Instant::now();
+    let done = tokio::time::timeout(limit, job).await;
+    if let Some((total, _)) = left {
+        total.spend(started.elapsed());
+    }
+    done.map_err(|_| match left {
+        Some((total, _)) if limit < step => Late::Spent(total.limit),
+        _ => {
+            state::overran(queue);
+            Late::Over(step)
+        }
+    })
+}
+
 /// The bounds of one registration ([`Adapter::enter_within`]), shared by its
 /// re-entries (a retired record, a pruned address), so a retry never gets a
 /// fresh budget, and the step it is in, so a failure names it.
@@ -668,15 +821,16 @@ const RETIRE_ATTEMPTS: u8 = 3;
 /// Only network steps spend `network` (#2362): on a slow disk a fresh Codex
 /// thread's file writes took longer than the whole 3 s, and a registration
 /// the daemon had accepted was reported as stopped. Each awaited local file
-/// job has `local` of its own instead.
+/// job has a bound of its own instead (`local`), and a session's start also
+/// a total for them.
 struct Budget {
     network: Option<Duration>,
-    local: Option<Duration>,
+    local: Bound,
     spent: std::sync::Mutex<Duration>,
     step: std::sync::Mutex<Step>,
 }
 impl Budget {
-    fn new(network: Option<Duration>, local: Option<Duration>) -> Self {
+    fn new(network: Option<Duration>, local: Bound) -> Self {
         Self {
             network,
             local,
@@ -685,123 +839,151 @@ impl Budget {
         }
     }
     fn step(&self) -> Step {
-        *self
-            .step
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        *lock(&self.step)
     }
     fn set(&self, step: Step) {
-        *self
-            .step
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = step;
+        *lock(&self.step) = step;
     }
-    /// A daemon request, within what is left of the network budget.
+    /// The daemon's answer to `request`, within what is left of the network
+    /// budget. A deadline that runs out names this request: the one in
+    /// flight when it did.
     async fn network<T>(
         &self,
+        request: &'static str,
         work: impl std::future::Future<Output = Result<T, Failure>>,
     ) -> Result<T, Failure> {
         let Some(limit) = self.network else {
             return work.await;
         };
-        let spent = |add: Duration| {
-            let mut spent = self
-                .spent
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *spent += add;
-            *spent
-        };
-        let left = limit.saturating_sub(spent(Duration::ZERO));
+        let left = limit.saturating_sub(*lock(&self.spent));
         let started = tokio::time::Instant::now();
         let result = tokio::time::timeout(left, work).await;
-        spent(started.elapsed());
+        *lock(&self.spent) += started.elapsed();
         result.unwrap_or_else(|_| {
             Err(Failure {
-                overrun: Some(Overrun {
+                overrun: Some(Box::new(Overrun {
                     after: limit,
+                    request: Some(request),
                     file: None,
-                }),
+                    late: None,
+                })),
                 ..Failure::local("timeout")
             })
         })
     }
-    /// A local step whose failure stops registration: over its bound it
-    /// stops it the same way, as `state_unavailable`, naming the file. The
-    /// job itself still runs to its end on its queue.
+    /// A local step whose failure stops registration: past its bound it
+    /// stops it the same way, as `state_unavailable`, naming the file; cut
+    /// by a start's total, the caller retries it in the background instead
+    /// ([`Failure::total_spent`]). The job itself still runs to its end on
+    /// its queue.
     async fn local<T>(
         &self,
         action: &'static str,
         file: &std::path::Path,
         work: impl std::future::Future<Output = Result<T, Failure>>,
     ) -> Result<T, Failure> {
-        let Some(bound) = self.local else {
-            return work.await;
-        };
-        tokio::time::timeout(bound, work).await.unwrap_or_else(|_| {
-            Err(Failure {
-                overrun: Some(Overrun {
-                    after: bound,
-                    file: Some((action, file.to_path_buf())),
-                }),
-                ..Failure::local("state_unavailable")
+        wait_local(&self.local, file, work)
+            .await
+            .unwrap_or_else(|late| {
+                Err(Failure {
+                    overrun: Some(Box::new(Overrun {
+                        after: late.bound(),
+                        request: None,
+                        file: Some((action, file.to_path_buf())),
+                        late: Some(late),
+                    })),
+                    ..Failure::local("state_unavailable")
+                })
             })
-        })
+    }
+}
+impl Late {
+    /// The bound or total that ran out.
+    pub fn bound(self) -> Duration {
+        match self {
+            Self::Over(bound) | Self::Behind(bound) | Self::Spent(bound) => bound,
+        }
+    }
+    /// "<action> <file> took over 10 s", or why it was not waited for.
+    pub fn clause(self, action: &str, file: &std::path::Path) -> String {
+        let file = file.display();
+        match self {
+            Self::Over(bound) => format!("{action} {file} took over {}", seconds(bound)),
+            Self::Behind(bound) => format!(
+                "{action} {file} is queued behind a file job that has run over {}",
+                seconds(bound)
+            ),
+            Self::Spent(total) => format!(
+                "{action} {file} did not finish within the {} this session's start allows its file steps",
+                seconds(total)
+            ),
+        }
     }
 }
 
-/// Await a queued local job for at most `bound` (`None`: as long as it
-/// takes). A job past its bound counts as failed, as its own failure would,
-/// and is reported once per file; it still runs, and its queue keeps its
-/// order (`state::offload`), so nothing queued after it overtakes it.
+/// Await a queued local job within `bound` ([`wait_local`]). A job past its
+/// bound counts as failed, as its own failure would, and is reported once
+/// per queue; it still runs, and its queue keeps its order
+/// (`state::offload`), so nothing queued after it overtakes it.
 async fn bounded<T>(
-    bound: Option<Duration>,
+    bound: &Bound,
+    queue: &std::path::Path,
     action: &'static str,
     file: &std::path::Path,
     job: impl std::future::Future<Output = T>,
 ) -> Option<T> {
-    let done = quietly_bounded(bound, job).await;
-    if done.is_none()
-        && let Some(bound) = bound
-    {
-        report_slow_once(action, file, bound);
+    match wait_local(bound, queue, job).await {
+        Ok(done) => Some(done),
+        Err(late) => {
+            report_slow_once(queue, action, file, late);
+            None
+        }
     }
-    done
 }
 /// [`bounded`] for a read or a removal whose failure is silent today (the
 /// watermark, the listeners' records, the sweep, the `.ring` removal): past
 /// its bound it falls back as that failure does, and says nothing either.
-async fn quietly_bounded<T>(
-    bound: Option<Duration>,
+pub(super) async fn quietly_bounded<T>(
+    bound: &Bound,
+    queue: &std::path::Path,
     job: impl std::future::Future<Output = T>,
 ) -> Option<T> {
-    match bound {
-        None => Some(job.await),
-        Some(bound) => tokio::time::timeout(bound, job).await.ok(),
-    }
+    wait_local(bound, queue, job).await.ok()
 }
 
-/// One line per file per process for a local step that outlasted its bound
-/// without stopping anything.
-fn report_slow_once(action: &str, file: &std::path::Path, bound: Duration) {
-    static REPORTED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
-        std::sync::LazyLock::new(Default::default);
-    if REPORTED
-        .lock()
-        .map(|mut seen| seen.insert(file.to_path_buf()))
-        .unwrap_or(false)
-    {
+/// One line per queue per process for a local step that outlasted its bound
+/// without stopping anything: the steps behind it on that queue are the
+/// same slow disk.
+fn report_slow_once(queue: &std::path::Path, action: &str, file: &std::path::Path, late: Late) {
+    if first_report(queue, 0) {
         let then = if action == "writing" {
             "coordination continues, and the file is written again on the next board update"
         } else {
             "coordination continues without it"
         };
         crate::stderrln!(
-            "pseudolife-mcp: {action} {} took over {}; {then}. Fix: check that disk.",
-            file.display(),
-            seconds(bound)
+            "pseudolife-mcp: {}; {then}. Fix: check that disk.",
+            late.clause(action, file)
         );
     }
+}
+/// One line per queue per process for a wait at close that outlasted its
+/// bound: the job it waited for finishes on its own.
+pub(super) fn report_close_once(queue: &std::path::Path, late: Late) {
+    if first_report(queue, 1) {
+        crate::stderrln!(
+            "pseudolife-mcp: a board file job in {} took over {} while this session closed; it finishes on its own. Fix: check that disk.",
+            queue.parent().unwrap_or(queue).display(),
+            seconds(late.bound())
+        );
+    }
+}
+/// Whether `queue` has not had a line of `kind` yet in this process.
+fn first_report(queue: &std::path::Path, kind: u8) -> bool {
+    static REPORTED: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashSet<(u8, PathBuf)>>,
+    > = std::sync::LazyLock::new(Default::default);
+    lock(&REPORTED).insert((kind, queue.to_path_buf()))
 }
 
 /// A bound as the stop and slow-step lines show it ("3 s", "0.5 s").
@@ -820,28 +1002,52 @@ impl Adapter {
     }
     /// Register and attach, giving the daemon's answers `network` in all
     /// (one deadline across any re-entry) and each awaited local file step
-    /// `local` of its own. A network deadline that runs out is a `timeout`
-    /// failure ([`Failure::network_timeout`]); a local step over its bound
-    /// is treated as that step failing (see [`Budget`]). The adapter keeps
-    /// `local` for the file writes of its later updates.
+    /// `local` of its own, cut at what is left of `total` for all of them
+    /// when one is given (a session's start). A network deadline that runs
+    /// out is a `timeout` failure ([`Failure::network_timeout`]); a local
+    /// step over its bound is treated as that step failing (see [`Budget`]),
+    /// and one cut by `total` as [`Failure::total_spent`]. The adapter keeps
+    /// `local`, without `total`, for the file writes of its later updates.
     pub async fn enter_within(
         config: Config,
         network: Duration,
         local: Duration,
+        total: Option<Duration>,
     ) -> Result<Arc<Self>, Failure> {
-        let budget = Budget::new(Some(network), Some(local));
+        let local = Bound {
+            step: Some(local),
+            total: total.map(|limit| {
+                Arc::new(Total {
+                    limit,
+                    spent: std::sync::Mutex::new(Duration::ZERO),
+                })
+            }),
+        };
+        let budget = Budget::new(Some(network), local);
         Self::enter_transport(config, RETIRE_ATTEMPTS, false, &budget).await
     }
     /// Enter an explicitly local transport, such as the disposable proof,
     /// without consulting ambient HTTP proxy configuration.
     pub async fn enter_direct(config: Config) -> Result<Arc<Self>, Failure> {
-        Self::enter_transport(config, RETIRE_ATTEMPTS, true, &Budget::new(None, None)).await
+        Self::enter_transport(
+            config,
+            RETIRE_ATTEMPTS,
+            true,
+            &Budget::new(None, Bound::default()),
+        )
+        .await
     }
     /// `enter` with `retires_left` retires of a saved record still allowed;
     /// public only so a test can exhaust the budget deterministically.
     #[doc(hidden)]
     pub async fn enter_with(config: Config, retires_left: u8) -> Result<Arc<Self>, Failure> {
-        Self::enter_transport(config, retires_left, false, &Budget::new(None, None)).await
+        Self::enter_transport(
+            config,
+            retires_left,
+            false,
+            &Budget::new(None, Bound::default()),
+        )
+        .await
     }
     async fn enter_transport(
         config: Config,
@@ -871,7 +1077,10 @@ impl Adapter {
             .unwrap_or_else(|| config.provider.snapshot())
             .map_err(|_| Failure::local("credential_unavailable"))?;
         let mut context = budget
-            .network(fetch_context(&client, &config, &snapshot, None, false))
+            .network(
+                "context",
+                fetch_context(&client, &config, &snapshot, None, false),
+            )
             .await?;
         current(&config.provider, &snapshot)?;
         // State-file steps go through `state::offload`: off the runtime, and
@@ -941,13 +1150,10 @@ impl Adapter {
                 None => {
                     budget.set(Step::SavedAddress);
                     let proved = budget
-                        .network(fetch_context(
-                            &client,
-                            &config,
-                            &snapshot,
-                            Some(&saved),
-                            false,
-                        ))
+                        .network(
+                            "context",
+                            fetch_context(&client, &config, &snapshot, Some(&saved), false),
+                        )
                         .await
                         .map_err(|failure| failure.about(&source))?;
                     if proved != context {
@@ -1035,7 +1241,10 @@ impl Adapter {
         } else {
             budget.set(Step::Registration);
             context = budget
-                .network(fetch_context(&client, &config, &snapshot, None, false))
+                .network(
+                    "context",
+                    fetch_context(&client, &config, &snapshot, None, false),
+                )
                 .await?;
             let mut capabilities = if config.codex {
                 json!({"pull":true,"channel":false,"codex":config.wake,"resumable":config.state.is_some()})
@@ -1050,14 +1259,17 @@ impl Adapter {
                 registration["parent_thread"] = json!(parent);
             }
             let mut registered = budget
-                .network(request(
-                    &client,
-                    &config,
-                    &snapshot,
+                .network(
                     "register",
-                    &registration,
-                    bound_headers(&snapshot, &context, &json!({}), false)?,
-                ))
+                    request(
+                        &client,
+                        &config,
+                        &snapshot,
+                        "register",
+                        &registration,
+                        bound_headers(&snapshot, &context, &json!({}), false)?,
+                    ),
+                )
                 .await;
             if registered
                 .as_ref()
@@ -1069,14 +1281,17 @@ impl Adapter {
                     .unwrap()
                     .remove("parent_thread");
                 registered = budget
-                    .network(request(
-                        &client,
-                        &config,
-                        &snapshot,
+                    .network(
                         "register",
-                        &registration,
-                        bound_headers(&snapshot, &context, &json!({}), false)?,
-                    ))
+                        request(
+                            &client,
+                            &config,
+                            &snapshot,
+                            "register",
+                            &registration,
+                            bound_headers(&snapshot, &context, &json!({}), false)?,
+                        ),
+                    )
                     .await;
             }
             let registered = registered?;
@@ -1100,7 +1315,10 @@ impl Adapter {
         // Every instance request validates the current bank before exposing its key.
         budget.set(Step::Attach);
         context = budget
-            .network(fetch_context(&client, &config, &snapshot, None, false))
+            .network(
+                "context",
+                fetch_context(&client, &config, &snapshot, None, false),
+            )
             .await?;
         context
             .check_binding(&identity)
@@ -1154,13 +1372,13 @@ impl Adapter {
             // what was written, which names this session's own registration
             // and attachment, for the next start to replace.
             budget.set(Step::Markers);
-            let written = bounded(budget.local, "writing", &shown, job).await;
+            let written = bounded(&budget.local, digest, "writing", &shown, job).await;
             if matches!(written, Some(Ok(()))) {
                 early_agent = Some(agent.clone());
             }
             budget.set(Step::Attach);
         }
-        let binding = saved_binding(&config, &context.bank_id, &agent, budget.local).await;
+        let binding = saved_binding(&config, &context.bank_id, &agent, &budget.local).await;
         let mut body =
             json!({"attachment_id":attachment,"wake_enabled":config.wake,"ring":config.ring});
         let mut ring_liveness = true;
@@ -1169,7 +1387,7 @@ impl Adapter {
         let mut t3_attach = true;
         if config.ring {
             body["ring_armed_until"] =
-                json!(armed_until(config.digest.as_deref(), budget.local).await);
+                json!(armed_until(config.digest.as_deref(), &budget.local).await);
         }
         if let Some(host) = config.host.parameter() {
             body["host"] = host;
@@ -1178,17 +1396,20 @@ impl Adapter {
             &config,
             true,
             binding,
-            turn_report(&config, budget.local).await,
+            turn_report(&config, &budget.local).await,
         ));
         let mut attached = budget
-            .network(request(
-                &client,
-                &config,
-                &snapshot,
+            .network(
                 "attach",
-                &body,
-                bound_headers(&snapshot, &context, &identity, true)?,
-            ))
+                request(
+                    &client,
+                    &config,
+                    &snapshot,
+                    "attach",
+                    &body,
+                    bound_headers(&snapshot, &context, &identity, true)?,
+                ),
+            )
             .await;
         while attached.as_ref().is_err_and(refused_parameter) {
             // The newest fields go first: a daemon from before phase 2a
@@ -1215,14 +1436,17 @@ impl Adapter {
                 break;
             }
             attached = budget
-                .network(request(
-                    &client,
-                    &config,
-                    &snapshot,
+                .network(
                     "attach",
-                    &body,
-                    bound_headers(&snapshot, &context, &identity, true)?,
-                ))
+                    request(
+                        &client,
+                        &config,
+                        &snapshot,
+                        "attach",
+                        &body,
+                        bound_headers(&snapshot, &context, &identity, true)?,
+                    ),
+                )
                 .await;
         }
         if attached
@@ -1261,37 +1485,21 @@ impl Adapter {
         // and none of them stops the registration.
         budget.set(Step::Mailbox);
         // Read on the digest's queue, after any write an abandoned earlier
-        // attempt still has queued there; one that cannot be read in time
-        // counts as no watermark, as one that cannot be read at all does.
-        let watermark = match &config.digest {
+        // attempt still has queued there. One that cannot be read counts as
+        // no watermark (0), as on master; one not read within its bound is
+        // unknown, and no numbered digest is written until a later update
+        // reads it (`update_mailbox`), so none goes out numbered below what
+        // the hooks have already seen.
+        let (watermark, watermark_known) = match &config.digest {
             Some(path) => {
-                let (digest, seen) = (path.clone(), path.with_extension("seen"));
-                let job = state::offload(path, move || {
-                    // `.seen` may be the hooks' (see `state::open_marker`).
-                    Ok([
-                        state::read(&digest, 16384),
-                        state::read_marker(&seen, 16384),
-                    ]
-                    .into_iter()
-                    .filter_map(Result::ok)
-                    .filter_map(|bytes| {
-                        String::from_utf8_lossy(&bytes)
-                            .lines()
-                            .next()
-                            .unwrap_or("")
-                            .trim()
-                            .parse::<u64>()
-                            .ok()
-                    })
-                    .max()
-                    .unwrap_or(0))
-                });
-                quietly_bounded(budget.local, job)
-                    .await
-                    .and_then(Result::ok)
-                    .unwrap_or(0)
+                let digest = path.clone();
+                let job = state::offload(path, move || Ok(persisted_watermark(&digest)));
+                match quietly_bounded(&budget.local, path, job).await {
+                    Some(read) => (read.unwrap_or(0), true),
+                    None => (0, false),
+                }
             }
-            None => 0,
+            None => (0, true),
         };
         let mailbox = Mailbox {
             identity: std::mem::take(&mut identity),
@@ -1301,10 +1509,12 @@ impl Adapter {
             preview: vec![],
             digest: String::new(),
             watermark,
+            watermark_known,
             delivered: 0,
             calls_since: 0,
             turn_seen: false,
             failure: None,
+            failures: 0,
             after: None,
             recent: VecDeque::new(),
             wake: None,
@@ -1330,7 +1540,7 @@ impl Adapter {
                 sweep_stale(&digest);
                 Ok(())
             });
-            let _ = quietly_bounded(budget.local, job).await;
+            let _ = quietly_bounded(&budget.local, path, job).await;
         }
         let wake = config.wake;
         let adapter = Arc::new_cyclic(|me| Self {
@@ -1359,12 +1569,14 @@ impl Adapter {
             ring_listener: std::sync::RwLock::new(None),
             #[cfg(feature = "codex-delivery")]
             inbox_active: AtomicBool::new(false),
-            local_step: budget.local,
+            local_step: budget.local.step,
+            start_total: std::sync::Mutex::new(budget.local.total.clone()),
         });
         adapter.note_attach(&attached).await;
         adapter.update_mailbox(&attached).await;
         adapter.bind_route(&attached).await;
         adapter.agree(&attached).await;
+        *lock(&adapter.start_total) = None;
         let owned = adapter.clone();
         adapter.tasks.spawn(async move {
             owned.renew().await;
@@ -1433,8 +1645,16 @@ impl Adapter {
     pub fn set_ring_listener(&self, listener: Arc<dyn Fn() -> bool + Send + Sync>) {
         *self.ring_listener.write().unwrap() = Some(listener);
     }
+    /// The bound of this adapter's awaited local steps: `local_step`, cut
+    /// by the start's total while a session's start enters.
+    fn bound(&self) -> Bound {
+        Bound {
+            step: self.local_step,
+            total: lock(&self.start_total).clone(),
+        }
+    }
     async fn ring_armed_until(&self) -> f64 {
-        let lease = armed_until(self.config.digest.as_deref(), self.local_step).await;
+        let lease = armed_until(self.config.digest.as_deref(), &self.bound()).await;
         if self
             .ring_listener
             .read()
@@ -1518,6 +1738,7 @@ impl Adapter {
         }
         mailbox.count = None;
         mailbox.failure = Some(failure);
+        mailbox.failures += 1;
         mailbox.failed_generation = failed_generation;
         self.changes.send_modify(|revision| *revision += 1);
         self.degraded.notify_one();
@@ -1762,7 +1983,7 @@ impl Adapter {
                 fields.insert("binding".into(), json!(confirmed));
             }
         }
-        fields.extend(turn_report(&self.config, self.local_step).await);
+        fields.extend(turn_report(&self.config, &self.bound()).await);
         fields
     }
     /// After an attach or re-attach reply: the marker gains the attachment
@@ -1839,9 +2060,10 @@ impl Adapter {
             (self.bound_generation.clone(), path.clone(), path.clone());
         // The wait for the generation lock (held by an admitted route's
         // tracked write) is inside the bound too. Past it this counts as a
-        // failed write: the confirm step says `stand_down: false`, and a
-        // re-attach writes it again; a job already queued still runs, ahead
-        // of any later write of this path.
+        // failed write, reported once in all (not again by `agree`): the
+        // confirm step says `stand_down: false`, and the next re-attach or
+        // offer writes it again; a job already queued still runs, ahead of
+        // any later write of this path.
         let attempt = async move {
             let mut written = bound_generation.lock().await;
             let read = state::offload(&key, move || {
@@ -1857,9 +2079,13 @@ impl Adapter {
                 _ => false,
             }
         };
-        bounded(self.local_step, "writing", &path, attempt)
-            .await
-            .unwrap_or(false)
+        match wait_local(&self.bound(), &path, attempt).await {
+            Ok(written) => written,
+            Err(late) => {
+                report_binding_overrun(&path, late);
+                false
+            }
+        }
     }
     pub async fn reattach(&self) -> Result<(), Failure> {
         let mut body = json!({"attachment_id":self.attachment,"wake_enabled":self.wake.load(Ordering::Acquire)});
@@ -1879,7 +2105,7 @@ impl Adapter {
             // gives a failed binding write another chance.
             self.binding_failed.store(false, Ordering::Release);
             let confirmed = self.confirmed.load(Ordering::Acquire);
-            let turn = turn_report(&self.config, self.local_step).await;
+            let turn = turn_report(&self.config, &self.bound()).await;
             body.as_object_mut().unwrap().extend(t3_attach_fields(
                 &self.config,
                 true,
@@ -1968,24 +2194,35 @@ impl Adapter {
             return;
         };
         let bytes = super::host::binding_bytes(&agent, thread_id, env, generation);
-        let bound = self.bound_generation.clone();
+        let generations = self.bound_generation.clone();
+        // Bounded too, so `close`, which waits for this task, never hangs
+        // on that disk; past it this counts as a failed write.
+        let bound = Bound::step(self.local_step);
         self.tasks.spawn(async move {
-            let mut written = bound.lock().await;
+            let mut written = generations.lock().await;
             if generation <= *written {
                 return;
             }
             let target = path.clone();
-            match state::offload(&path, move || super::host::write_binding(&target, &bytes)).await {
-                Ok(()) => *written = generation,
-                Err(code) => report_binding_failure(code),
+            let job = state::offload(&path, move || super::host::write_binding(&target, &bytes));
+            match wait_local(&bound, &path, job).await {
+                Ok(Ok(())) => *written = generation,
+                Ok(Err(code)) => report_binding_failure(code),
+                Err(late) => report_binding_overrun(&path, late),
             }
         });
     }
     pub async fn downgrade_to_pull(&self) -> bool {
         self.wake.store(false, Ordering::Release);
+        let failures = self.mailbox.lock().await.failures;
         match self.reattach().await {
             Ok(()) => {
-                self.mailbox.lock().await.failure = None;
+                // Only a failure from before this re-attach is cleared; one
+                // recorded while it ran stays (see `renew`).
+                let mut mailbox = self.mailbox.lock().await;
+                if mailbox.failures == failures {
+                    mailbox.failure = None;
+                }
                 true
             }
             Err(failure) => {
@@ -2061,7 +2298,10 @@ impl Adapter {
         let mut backoff = 0usize;
         let mut failed_generation = None;
         loop {
-            let failure = self.mailbox.lock().await.failure.clone();
+            let (failure, failures) = {
+                let mailbox = self.mailbox.lock().await;
+                (mailbox.failure.clone(), mailbox.failures)
+            };
             let mut recovering = false;
             if let Some(failure) = &failure {
                 if permanent(failure)
@@ -2103,12 +2343,18 @@ impl Adapter {
                         // One critical section: whoever reads the failure
                         // as cleared (`deliver_hint`, the pump) does so only
                         // once the line saying delivery is restored is out.
+                        // Only the failure this pass started from is
+                        // cleared: one recorded while it ran (silently,
+                        // since one was already set) stays, with no line,
+                        // and the next pass goes on recovering from it.
                         let mut mailbox = self.mailbox.lock().await;
-                        mailbox.failure = None;
-                        if recovering {
-                            crate::stderrln!(
-                                "pseudolife-mcp: live coordination delivery restored."
-                            );
+                        if mailbox.failures == failures {
+                            mailbox.failure = None;
+                            if recovering {
+                                crate::stderrln!(
+                                    "pseudolife-mcp: live coordination delivery restored."
+                                );
+                            }
                         }
                     }
                     if !recovering {
@@ -2158,7 +2404,12 @@ impl Adapter {
         // digest's queue (behind any write still queued there) before the
         // mailbox is locked. Past the bound, or unreadable, each file counts
         // as missing and `.seen` as 0, as a failed check does: the files are
-        // written again.
+        // written again. While the watermark on disk is unknown (`enter`
+        // could not read it in time) it is read here too; past the bound it
+        // stays unknown, and one that cannot be read counts as 0, as there.
+        let bound = self.bound();
+        let known = self.mailbox.lock().await.watermark_known;
+        let mut persisted = None;
         let on_disk = match &self.config.digest {
             Some(path) => {
                 let files = [
@@ -2166,7 +2417,7 @@ impl Adapter {
                     path.with_extension("agent"),
                     turns::marker_path(path),
                 ];
-                let seen = path.with_extension("seen");
+                let (seen, digest) = (path.with_extension("seen"), path.clone());
                 let job = state::offload(path, move || {
                     let seen = state::read_marker(&seen, 128)
                         .ok()
@@ -2174,17 +2425,38 @@ impl Adapter {
                             String::from_utf8_lossy(&bytes).trim().parse::<u64>().ok()
                         })
                         .unwrap_or(0);
-                    Ok((files.map(|file| file.exists()), seen))
+                    let persisted = (!known).then(|| persisted_watermark(&digest));
+                    Ok((files.map(|file| file.exists()), seen, persisted))
                 });
-                quietly_bounded(self.local_step, job)
-                    .await
-                    .and_then(Result::ok)
-                    .unwrap_or_default()
+                match quietly_bounded(&bound, path, job).await {
+                    Some(Ok((files, seen, read))) => {
+                        persisted = read;
+                        (files, seen)
+                    }
+                    Some(Err(_)) => {
+                        persisted = Some(0);
+                        Default::default()
+                    }
+                    None => Default::default(),
+                }
             }
-            None => Default::default(),
+            None => {
+                persisted = Some(0);
+                Default::default()
+            }
         };
         let ([digest_exists, agent_exists, marker_exists], seen) = on_disk;
         let mut mailbox = self.mailbox.lock().await;
+        if !mailbox.watermark_known
+            && let Some(persisted) = persisted
+        {
+            // Numbered above what the hooks have seen: a digest already
+            // rendered while the watermark was unknown was never written,
+            // so it takes the next number and is written below.
+            let floor = persisted + u64::from(!mailbox.digest.is_empty());
+            mailbox.watermark = mailbox.watermark.max(floor);
+            mailbox.watermark_known = true;
+        }
         // `close` may have run while this waited for the lock; its cleanup
         // must not be followed by fresh digest files.
         if self.closing.load(Ordering::Acquire) {
@@ -2206,6 +2478,13 @@ impl Adapter {
             .filter(|entries| entries.iter().all(valid_preview))
             .cloned()
             .unwrap_or_default();
+        // Numbered files wait until the watermark on disk is known: one
+        // numbered below what the hooks saw would be ignored by them. The
+        // digest is still rendered and counted here, so in-band hints go on
+        // (`deliver_hint`); its file is written once the watermark is read
+        // (above). The wake and its `.ring` wait too: the next update judges
+        // them afresh.
+        let known = mailbox.watermark_known;
         {
             let count = mailbox.count.unwrap_or(0);
             let mut digest = render_digest(count, &mailbox.preview);
@@ -2227,6 +2506,7 @@ impl Adapter {
                 mailbox.calls_since = 0;
             }
             if let Some(path) = &self.config.digest
+                && known
                 && (changed
                     || mailbox
                         .digest_written
@@ -2302,7 +2582,7 @@ impl Adapter {
                 }),
             ));
         }
-        let wake = value.get("wake");
+        let wake = value.get("wake").filter(|_| known);
         let signature = wake.and_then(|wake| {
             let decision = wake.get("decision")?.as_str()?;
             let reason = super::liveness::reason(wake.get("reason")?.as_str()?);
@@ -2317,7 +2597,10 @@ impl Adapter {
             }
             Some((decision.to_owned(), reason, ring_at))
         });
-        if mailbox.count.unwrap_or(0) == 0 || (signature.is_none() && self.config.codex) {
+        // `signature` is `None` while the watermark is unknown, so neither
+        // branch runs then.
+        if known && (mailbox.count.unwrap_or(0) == 0 || (signature.is_none() && self.config.codex))
+        {
             mailbox.wake = None;
             mailbox.wake_watermark = None;
             mailbox.ring_due = None;
@@ -2347,7 +2630,7 @@ impl Adapter {
             mailbox.wake = wake.cloned();
             mailbox.wake_watermark = Some(mailbox.watermark);
         }
-        if let Some(unwritten) = mailbox.ring_unwritten.clone() {
+        if let Some(unwritten) = mailbox.ring_unwritten.clone().filter(|_| known) {
             let (decision, reason, watermark) = &unwritten;
             if seen >= *watermark {
                 mailbox.ring_unwritten = None;
@@ -2362,11 +2645,10 @@ impl Adapter {
         // Awaited in the order they were queued, so each wait is for its own
         // job; one past the bound counts as not written and is written again
         // on the next update, as a failed write is.
-        let bound = self.local_step;
         let digest = self.config.digest.clone().unwrap_or_default();
         if let Some(written) = digest_write
             && matches!(
-                bounded(bound, "writing", &digest, written).await,
+                bounded(&bound, &digest, "writing", &digest, written).await,
                 Some(Ok(()))
             )
         {
@@ -2374,7 +2656,14 @@ impl Adapter {
         }
         if let Some((agent, written)) = agent_write
             && matches!(
-                bounded(bound, "writing", &digest.with_extension("agent"), written).await,
+                bounded(
+                    &bound,
+                    &digest,
+                    "writing",
+                    &digest.with_extension("agent"),
+                    written
+                )
+                .await,
                 Some(Ok(()))
             )
         {
@@ -2382,19 +2671,32 @@ impl Adapter {
         }
         if let Some((marker, written)) = marker_write
             && matches!(
-                bounded(bound, "writing", &turns::marker_path(&digest), written).await,
+                bounded(
+                    &bound,
+                    &digest,
+                    "writing",
+                    &turns::marker_path(&digest),
+                    written
+                )
+                .await,
                 Some(Ok(()))
             )
         {
             self.mailbox.lock().await.marker_written = Some(marker);
         }
         if let Some(removal) = ring_removal {
-            let _ = quietly_bounded(bound, removal).await;
+            let _ = quietly_bounded(&bound, &digest, removal).await;
         }
         if let Some((unwritten, written)) = ring_write
-            && bounded(bound, "writing", &digest.with_extension("ring"), written)
-                .await
-                .unwrap_or(false)
+            && bounded(
+                &bound,
+                &digest,
+                "writing",
+                &digest.with_extension("ring"),
+                written,
+            )
+            .await
+            .unwrap_or(false)
         {
             let mut mailbox = self.mailbox.lock().await;
             // A newer update may already have replaced or cleared it.
@@ -2447,8 +2749,19 @@ impl Adapter {
                     .as_ref()
                     .map(|(decision, reason, _)| self.write_ring(decision, reason, watermark));
                 drop(mailbox);
+                // Bounded, so `close`, which waits for this task, never
+                // hangs on that disk; past it the ring counts as unwritten.
+                let digest = self.config.digest.clone().unwrap_or_default();
                 if let (Some(written), Some((decision, reason, _))) = (written, wake.clone())
-                    && !written.await
+                    && !bounded(
+                        &self.bound(),
+                        &digest,
+                        "writing",
+                        &digest.with_extension("ring"),
+                        written,
+                    )
+                    .await
+                    .unwrap_or(false)
                 {
                     let mut mailbox = self.mailbox.lock().await;
                     // Keep the retry only while this wake is still the latest.
@@ -2572,20 +2885,6 @@ impl Adapter {
             }
         }
         if let Some(path) = &self.config.digest {
-            if let Some(parent) = path.parent()
-                && let Ok(entries) = std::fs::read_dir(parent)
-            {
-                let prefix = format!(
-                    "{}.sub-",
-                    path.file_stem().unwrap_or_default().to_string_lossy()
-                );
-                for marker in entries
-                    .filter_map(Result::ok)
-                    .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-                {
-                    let _ = std::fs::remove_file(marker.path());
-                }
-            }
             let mut targets = vec![
                 path.clone(),
                 path.with_extension("seen"),
@@ -2606,8 +2905,25 @@ impl Adapter {
                 .is_some()
                 .then(|| turns::marker_path(path));
             let (agent, own) = (path.with_extension("agent"), self.attachment.clone());
-            // On the digest's queue, behind any write a cancelled task left running.
-            let _ = state::offload(path, move || {
+            let digest = path.clone();
+            // On the digest's queue, behind any write a cancelled task left
+            // running, and bounded, so close never hangs on that disk: the
+            // `.sub-` markers' listing and removal included.
+            let removal = state::offload(path, move || {
+                if let Some(parent) = digest.parent()
+                    && let Ok(entries) = std::fs::read_dir(parent)
+                {
+                    let prefix = format!(
+                        "{}.sub-",
+                        digest.file_stem().unwrap_or_default().to_string_lossy()
+                    );
+                    for entry in entries
+                        .filter_map(Result::ok)
+                        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+                    {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
                 match marker {
                     Some(marker) => {
                         if turns::marker_attachment(&marker).as_deref() == Some(own.as_str()) {
@@ -2621,8 +2937,10 @@ impl Adapter {
                     let _ = std::fs::remove_file(target);
                 }
                 Ok(())
-            })
-            .await;
+            });
+            if let Err(late) = wait_local(&Bound::step(self.local_step), path, removal).await {
+                report_close_once(path, late);
+            }
         }
     }
     #[cfg(feature = "codex-delivery")]
