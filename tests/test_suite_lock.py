@@ -1572,14 +1572,18 @@ def test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held(
         "function global:wsl.exe {\n"
         "    if ($args -contains 'wslpath') { $global:LASTEXITCODE = 0; return '/mnt/x/root' }\n"
         f"    [IO.File]::WriteAllText({_ps_quote(seen)},"
-        " \"$env:WSLENV`n$env:PSEUDOLIFE_LEASES_HELD\")\n"
+        " \"$env:WSLENV`n$env:PSEUDOLIFE_LEASES_HELD`n$env:PSEUDOLIFE_LEASE_LAUNCHER\")\n"
         "    $global:LASTEXITCODE = 0\n"
         "}\n"
         f"& {_ps_quote(ROOT / 'ops' / 'wsl-suite.ps1')}\n",
         encoding="utf-8")
     env = {key: value for key, value in os.environ.items()
-           if key not in ("WSLENV", "PSEUDOLIFE_LEASES_HELD_PIDS")}
+           if key not in ("WSLENV", "PSEUDOLIFE_LEASES_HELD_PIDS", "PSEUDOLIFE_LEASE_LAUNCHER",
+                          "CODEX_THREAD_ID")}
     env.update({"PSEUDOLIFE_LEASES_HELD": "gpu,full-suite",
+                # #2390: the launching session's id goes over too, so the
+                # run's `lease hold` does not mail that session.
+                "CLAUDE_CODE_SESSION_ID": "launching-session",
                 "WSLENV": "KEEPME:PSEUDOLIFE_LEASES_HELD/u",
                 "PSEUDOLIFE_LEASE_LOCK_DIR": str(leases),
                 "PSEUDOLIFE_WSL_SUITE_SOURCE": "worktree",
@@ -1597,9 +1601,10 @@ def test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held(
             other.kill()
             other.wait()
     assert done.returncode == 0, done.stderr
-    wslenv, marker = seen.read_text(encoding="utf-8").split("\n")
+    wslenv, marker, launcher = seen.read_text(encoding="utf-8").split("\n")
     entries = [entry.split("/", 1)[0] for entry in wslenv.split(":")]
     assert "KEEPME" in entries  # the caller's other entries still go over
+    assert "PSEUDOLIFE_LEASE_LAUNCHER" in entries and launcher == "launching-session"
     if forwarded:
         assert entries.count("PSEUDOLIFE_LEASES_HELD") == 1
         assert marker == "full-suite"  # gpu's lock is not held here: dropped

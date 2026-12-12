@@ -1896,7 +1896,8 @@ def test_a_wsl_run_names_the_session_that_started_it(tmp_path, given, launcher):
     lines = call.splitlines()
     wslenv = next(line for line in lines if line.startswith("wslenv=")).split("=", 1)[1].split(":")
     assert ("PSEUDOLIFE_LEASE_LAUNCHER" in wslenv) is (launcher is not None), call
-    assert f"launcher={launcher or ''}" in lines, call
+    if launcher is not None:  # the stand-in sees this process's own variable either way
+        assert f"launcher={launcher}" in lines, call
 
 
 @_LINUX_ONLY

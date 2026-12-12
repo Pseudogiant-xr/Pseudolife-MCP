@@ -94,13 +94,7 @@ fn launcher(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
         _ => None,
     }
 }
-fn concerned(
-    agent: &Value,
-    name: &str,
-    project: &str,
-    launcher: Option<&str>,
-    now: f64,
-) -> bool {
+fn concerned(agent: &Value, name: &str, project: &str, launcher: Option<&str>, now: f64) -> bool {
     if agent["lifecycle"] == "revoked"
         || (!project.is_empty()
             && agent["project"].as_str().unwrap_or("").to_lowercase() != project.to_lowercase())
@@ -127,9 +121,7 @@ fn concerned(
     if launcher.is_some_and(|id| agent["episode"].as_str() == Some(id)) {
         return false;
     }
-    if !agent["lifecycle"].is_null()
-        && !matches!(agent["lifecycle"].as_str(), Some("attached" | "registered"))
-    {
+    if !live(agent) {
         return false;
     }
     let status = agent["status"].as_str().unwrap_or("");
@@ -161,15 +153,36 @@ fn concerned(
     }
     false
 }
-/// The peers one notice goes to: never this holder, at most 20.
+fn live(agent: &Value) -> bool {
+    agent["lifecycle"].is_null()
+        || matches!(agent["lifecycle"].as_str(), Some("attached" | "registered"))
+}
+/// The peers one notice goes to: never this holder, at most 20. The launcher
+/// counts as identified only when the list is whole (`truncated` false) and
+/// exactly one live row carries its episode: a second one (a session resumed
+/// in two processes, another host's shim started under it) or a row past the
+/// page could be a peer that did not start the run.
 fn recipients<'a>(
     peers: &'a [Value],
+    truncated: bool,
     own: &str,
     name: &str,
     project: &str,
     launcher: Option<&str>,
     now: f64,
 ) -> impl Iterator<Item = &'a Value> {
+    let launcher = launcher.filter(|id| {
+        !truncated
+            && peers
+                .iter()
+                .filter(|agent| {
+                    agent["agent_id"] != own
+                        && live(agent)
+                        && agent["episode"].as_str() == Some(*id)
+                })
+                .count()
+                == 1
+    });
     peers
         .iter()
         .filter(move |agent| {
@@ -220,8 +233,9 @@ impl Notice {
         if Instant::now() >= deadline {
             return;
         }
-        let peers = match tokio::time::timeout_at(deadline, board.agents()).await {
-            Ok(Ok(peers)) => peers,
+        let (peers, truncated) = match tokio::time::timeout_at(deadline, board.agents_page()).await
+        {
+            Ok(Ok(page)) => page,
             result => {
                 let why = match result {
                     Ok(Err(failure)) => failure.text,
@@ -252,6 +266,7 @@ impl Notice {
         let mut failed = Vec::new();
         for agent in recipients(
             &peers,
+            truncated,
             &own,
             &self.name,
             &self.project,
@@ -610,9 +625,17 @@ mod tests {
             json!({"agent_id":"holder-row","episode":"","project":"p","status":"suite=running"}),
         ];
         let told = |launcher: Option<&str>| -> Vec<String> {
-            recipients(&peers, "holder-row", "full-suite", "p", launcher, 100.0)
-                .map(|agent| agent["agent_id"].as_str().unwrap().to_owned())
-                .collect()
+            recipients(
+                &peers,
+                false,
+                "holder-row",
+                "full-suite",
+                "p",
+                launcher,
+                100.0,
+            )
+            .map(|agent| agent["agent_id"].as_str().unwrap().to_owned())
+            .collect()
         };
         assert_eq!(told(Some("session-a")), ["peer-row"]);
         // Near-miss: no launcher known, so both are told, as before.
@@ -624,21 +647,77 @@ mod tests {
         for n in 0..25 {
             crowd.push(json!({"agent_id":format!("peer-{n}"),"episode":format!("e-{n}"),"status":"gpu=held"}));
         }
-        let told: Vec<_> = recipients(&crowd, "holder-row", "gpu", "", Some("session-a"), 100.0)
-            .map(|agent| agent["agent_id"].as_str().unwrap())
-            .collect();
+        let told: Vec<_> = recipients(
+            &crowd,
+            false,
+            "holder-row",
+            "gpu",
+            "",
+            Some("session-a"),
+            100.0,
+        )
+        .map(|agent| agent["agent_id"].as_str().unwrap())
+        .collect();
         assert_eq!(told.len(), 20);
         assert_eq!(told[0], "peer-0");
+    }
+    #[test]
+    fn a_launcher_that_is_not_one_whole_row_away_is_unknown() {
+        use super::super::json::json;
+        let launcher =
+            json!({"agent_id":"launcher-row","episode":"session-a","status":"suite=running"});
+        let twin = json!({"agent_id":"twin-row","episode":"session-a","lifecycle":"attached","status":"suite=queued"});
+        let gone = json!({"agent_id":"gone-row","episode":"session-a","lifecycle":"detached","status":"suite=running"});
+        let peer = json!({"agent_id":"peer-row","episode":"session-b","status":"gpu=held"});
+        let told = |peers: &[Value], truncated: bool| -> Vec<String> {
+            recipients(
+                peers,
+                truncated,
+                "holder-row",
+                "gpu",
+                "",
+                Some("session-a"),
+                100.0,
+            )
+            .map(|agent| agent["agent_id"].as_str().unwrap().to_owned())
+            .collect()
+        };
+        // Two live rows carry the launcher's episode: either may be a peer
+        // that did not start the run, so both are told.
+        let peers = [launcher.clone(), twin, peer.clone()];
+        assert_eq!(
+            told(&peers, false),
+            ["launcher-row", "twin-row", "peer-row"]
+        );
+        // A detached row of the same episode is not a second live one.
+        let peers = [launcher.clone(), gone, peer.clone()];
+        assert_eq!(told(&peers, false), ["peer-row"]);
+        // A truncated list may hide a second row.
+        let peers = [launcher, peer];
+        assert_eq!(told(&peers, true), ["launcher-row", "peer-row"]);
+        assert_eq!(told(&peers, false), ["peer-row"]);
     }
     #[test]
     fn a_launcher_parked_on_its_own_lease_is_still_told() {
         use super::super::json::json;
         let mut launcher = json!({"agent_id":"launcher-row","episode":"session-a","project":"p","status":"suite=running","park":{"reason":"waiting_peer","clear_by":"full-suite","expires":101}});
-        assert!(concerned(&launcher, "full-suite", "p", Some("session-a"), 100.0));
+        assert!(concerned(
+            &launcher,
+            "full-suite",
+            "p",
+            Some("session-a"),
+            100.0
+        ));
         // Once that park has expired only the status rule is left, which
         // does not mail the launcher.
         launcher["park"]["expires"] = json!(100);
-        assert!(!concerned(&launcher, "full-suite", "p", Some("session-a"), 100.0));
+        assert!(!concerned(
+            &launcher,
+            "full-suite",
+            "p",
+            Some("session-a"),
+            100.0
+        ));
         assert!(concerned(&launcher, "full-suite", "p", None, 100.0));
     }
     #[test]
@@ -656,7 +735,10 @@ mod tests {
             })
         };
         assert_eq!(from(&[]), None);
-        assert_eq!(from(&[("CLAUDE_CODE_SESSION_ID", " c ")]).as_deref(), Some("c"));
+        assert_eq!(
+            from(&[("CLAUDE_CODE_SESSION_ID", " c ")]).as_deref(),
+            Some("c")
+        );
         assert_eq!(from(&[("CODEX_THREAD_ID", "x")]).as_deref(), Some("x"));
         // A session of one host started inside the other: unknown.
         assert_eq!(
