@@ -255,13 +255,28 @@ def test_overlay_has_no_route_out_and_no_live_credentials():
 
 # A pull refused by the registry or the network on the way, which a few
 # seconds may clear; any other refusal, a missing tag above all, fails at once
-# (#2341, the same rule as rust/daemon/test_container.py's pull).
+# (#2341). A copy of rust/daemon/test_container.py's rule, whose tests hold one
+# sample for each form; the test below keeps the two copies equal.
 PULL_TRANSIENT = re.compile(
-    r"\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)\b"
-    r"|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused"
-    r"|Client\.Timeout exceeded|context deadline exceeded|unexpected EOF"
-    r"|temporary failure in name resolution|server misbehaving", re.IGNORECASE)
+    r"\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b"
+    r"|i/o timeout|TLS handshake timeout|connection timed out|connection reset by peer|connection refused"
+    r"|Client\.Timeout exceeded|context deadline exceeded|unexpected EOF|\": EOF\s*$|server sent GOAWAY"
+    r"|temporary failure in name resolution|server misbehaving", re.IGNORECASE | re.MULTILINE)
 PULL_BACKOFF = (5, 10, 20)  # seconds before each retry: four attempts within 35 s
+
+
+def test_the_pull_rule_is_test_containers_own():
+    """The pattern, its flags and the waits equal test_container.py's, read
+    from its source (importing it would ask the Docker engine at import)."""
+    import ast
+    tree = ast.parse((REPO / "rust/daemon/test_container.py").read_text(encoding="utf-8"))
+    theirs = {node.targets[0].id: node.value for node in tree.body
+              if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
+    rule = theirs["PULL_TRANSIENT"]
+    assert ast.literal_eval(rule.args[0]) == PULL_TRANSIENT.pattern
+    assert ast.unparse(rule.args[1]) == "re.IGNORECASE | re.MULTILINE"
+    assert PULL_TRANSIENT.flags & (re.IGNORECASE | re.MULTILINE) == re.IGNORECASE | re.MULTILINE
+    assert ast.literal_eval(theirs["PULL_BACKOFF"]) == PULL_BACKOFF
 
 
 def _pull(image: str, docker=("docker",), sleep=time.sleep) -> subprocess.CompletedProcess:

@@ -690,13 +690,49 @@ class OwnershipModesTest(unittest.TestCase):
 # A pull refused by the registry or the network on the way, which a few
 # seconds may clear: the registry or its token service answering 5xx (#2341:
 # auth.docker.io's 504 Gateway Timeout), or the connection failing. Any other
-# refusal, a missing tag above all, fails at once.
+# refusal, a missing tag above all, fails at once. A connection refused by a
+# registry that is down for good (a local one never started) costs the 35 s
+# of retries and still fails with its cause.
 PULL_TRANSIENT = re.compile(
-    r"\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout)\b"
-    r"|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused"
-    r"|Client\.Timeout exceeded|context deadline exceeded|unexpected EOF"
-    r"|temporary failure in name resolution|server misbehaving", re.IGNORECASE)
+    r"\b5\d\d (?:Internal Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out)\b"
+    r"|i/o timeout|TLS handshake timeout|connection timed out|connection reset by peer|connection refused"
+    r"|Client\.Timeout exceeded|context deadline exceeded|unexpected EOF|\": EOF\s*$|server sent GOAWAY"
+    r"|temporary failure in name resolution|server misbehaving", re.IGNORECASE | re.MULTILINE)
 PULL_BACKOFF = (5, 10, 20)  # seconds before each retry: four attempts within 35 s
+# One real-shaped refusal for each transient form, and near misses that waiting
+# does not clear (synthetic addresses).
+PULL_TRANSIENT_SAMPLES = (
+    'Error response from daemon: received unexpected HTTP status: 503 Service Unavailable',
+    'Error response from daemon: received unexpected HTTP status: 504 Gateway Time-out',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: request canceled while '
+    'waiting for connection (Client.Timeout exceeded while awaiting headers)',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: TLS handshake timeout',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp 10.0.0.7:443: i/o timeout',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp 10.0.0.7:443: connect: '
+    'connection timed out',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": read tcp 10.0.0.5:51234->10.0.0.7:443: '
+    'read: connection reset by peer',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp 10.0.0.7:443: connect: '
+    'connection refused',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": context deadline exceeded',
+    'error pulling image configuration: download failed after attempts=6: unexpected EOF',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": EOF',
+    'Error response from daemon: Head "https://registry-1.docker.io/v2/library/python/manifests/3.12-slim-bookworm": '
+    'http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug=""',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp: lookup registry-1.docker.io: '
+    'Temporary failure in name resolution',
+    'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp: lookup registry-1.docker.io '
+    'on 10.0.0.1:53: server misbehaving',
+)
+PULL_NEAR_MISSES = (
+    "Error response from daemon: toomanyrequests: You have reached your pull rate limit.",
+    "Error response from daemon: received unexpected HTTP status: 429 Too Many Requests",
+    'Error response from daemon: Head "https://registry-1.docker.io/v2/library/python/manifests/3.12-slim-bookworm": '
+    "unauthorized: incorrect username or password",
+    'Error response from daemon: Get "https://registry.example.com/v2/": dial tcp: lookup registry.example.com '
+    "on 10.0.0.1:53: no such host",
+    "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+)
 
 
 def pull(image, docker=("docker",), sleep=time.sleep):
@@ -768,13 +804,18 @@ class PullRetryTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual((len(calls), slept), (1, []))
 
-    def test_a_refusal_it_does_not_recognise_fails_at_once(self):
-        # Near misses: a refusal from the registry that waiting does not clear.
-        for stderr in ("Error response from daemon: toomanyrequests: You have reached your pull rate limit.\n",
-                       "Error response from daemon: Head \"https://registry-1.docker.io/v2/library/python/"
-                       "manifests/3.12-slim-bookworm\": unauthorized: incorrect username or password\n"):
+    def test_each_transient_refusal_is_retried(self):
+        for stderr in PULL_TRANSIENT_SAMPLES:
             with self.subTest(stderr=stderr):
-                result, calls, slept = self.pull((1, stderr), (0, ""))
+                result, calls, slept = self.pull((1, stderr + "\n"), (0, ""))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((len(calls), slept), (2, [5]))
+
+    def test_a_refusal_it_does_not_recognise_fails_at_once(self):
+        # Near misses: a refusal that waiting does not clear.
+        for stderr in PULL_NEAR_MISSES:
+            with self.subTest(stderr=stderr):
+                result, calls, slept = self.pull((1, stderr + "\n"), (0, ""))
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual((len(calls), slept), (1, []))
 
