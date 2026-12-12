@@ -323,6 +323,7 @@ mod tests {
             member("user", "a", "a3", Some(axis(1, 0.7))),
             member("user", "b", "b1", Some(axis(1, 0.6))),
             member("user", "b", "b2", Some(axis(1, 0.5))),
+            member("user", "b", "b3", Some(axis(1, 0.4))),
         ]);
         // Four lines: slot a whole (3), then b cannot fit even partly
         // (a partial b needs its first line and one member).
@@ -335,9 +336,11 @@ mod tests {
             names(&members_ranked(&s, &q(), 5)),
             [
                 ("a".into(), vec!["a1".into(), "a2".into(), "a3".into()], 3),
-                ("b".into(), vec!["b1".into()], 2),
+                ("b".into(), vec!["b1".into()], 3),
             ]
         );
+        // Six lines: b whole after a.
+        assert_eq!(members_ranked(&s, &q(), 6)[1].members, ["b1", "b2", "b3"]);
         // Two lines: a is shown partly.
         assert_eq!(
             names(&members_ranked(&s, &q(), 2)),

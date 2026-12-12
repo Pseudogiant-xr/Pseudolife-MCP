@@ -23,6 +23,41 @@ async fn seed(svc: &Arc<Service>, ready: &Arc<Ready>, attribute: &str, member: &
     assert_eq!(out["action"], "member_added", "{out}");
 }
 
+/// A vector in pgvector's text form: `cos` along e0, the rest along e`i`,
+/// at the bank's dimension.
+fn vector_text(dim: usize, i: usize, cos: f32) -> String {
+    let mut v = vec![0.0_f32; dim];
+    v[0] = cos;
+    v[i] = (1.0 - cos * cos).max(0.0).sqrt();
+    let parts: Vec<String> = v.iter().map(f32::to_string).collect();
+    format!("[{}]", parts.join(","))
+}
+
+fn dim(ready: &Ready) -> usize {
+    ready
+        .cortex
+        .snapshot()
+        .retrievable_records()
+        .find_map(|r| r.embedding.as_deref().map(<[f32]>::len))
+        .expect("a written fact carries its embedding")
+}
+
+/// A stored memory the claims cite, so their traces have an entry.
+async fn entry(ready: &Ready, text: &str) -> i64 {
+    let v = vector_text(dim(ready), 1, 1.0);
+    crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query_one(
+            "INSERT INTO entries (band, text, embedding, ts, source) \
+             VALUES ('flat', $1, $2::text::vector, 1000.0, 'user') RETURNING id",
+            &[&text, &v],
+        )
+        .await
+    })
+    .await
+    .unwrap()
+    .get(0)
+}
+
 fn current(ready: &Ready, attribute: &str) -> Vec<String> {
     ready
         .cortex
@@ -67,7 +102,9 @@ async fn only_an_add_of_a_current_member_passes_the_literal_gate() {
     let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
     let mut pass = pass(&svc, &ready, &caller, run_id);
     // No digit anywhere: every digit-bearing value is uncited.
-    pass.batch_text = "I still play my Switch every weekend; sold my old Pixel.".into();
+    let note = "I still play my Switch every weekend; sold my old Pixel.";
+    let src = entry(&ready, note).await;
+    pass.batch_text = note.into();
     let known = HashSet::new();
     let mut new_entities = Vec::new();
     for c in [
@@ -81,7 +118,7 @@ async fn only_an_add_of_a_current_member_passes_the_literal_gate() {
         claim("user", "favourite console", "Switch 2", Some("add")),
         claim("user", "favourite console", "Switch 2", None),
     ] {
-        pass.claim(&c, Some(1), None, &known, &mut new_entities)
+        pass.claim(&c, Some(src), None, &known, &mut new_entities)
             .await
             .unwrap();
     }
@@ -133,7 +170,8 @@ async fn an_add_beside_a_close_member_is_tallied() {
 }
 
 /// Members carry their own embedding back from the bank, so the hint ranks
-/// them after a restart as before it; a window of 0 selects nothing.
+/// them after a restart by those vectors, not by their text; a window of 0
+/// selects nothing.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn the_hint_ranks_hydrated_members_by_their_own_embedding() {
@@ -142,25 +180,43 @@ async fn the_hint_ranks_hydrated_members_by_their_own_embedding() {
         seed(&svc, &ready, "bikes", m).await;
     }
     crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
-    let live = ready.cortex.snapshot();
-    let zebra: Vec<f32> = live
-        .members("user", "bikes")
-        .iter()
-        .find(|r| r.value == "zebra bike")
-        .and_then(|r| r.embedding.as_deref())
-        .expect("a member carries its embedding")
-        .to_vec();
-    let hydrated = crate::stores::cortex::hydrate(ready.storage.client(), zebra.len())
+    let dim = dim(&ready);
+    // Known vectors whose order to the query is the reverse of the text's,
+    // whatever the offline embedder made of the members.
+    for (value, cos) in [
+        ("alpha bike", 0.2_f32),
+        ("middle bike", 0.5),
+        ("zebra bike", 0.9),
+    ] {
+        let v = vector_text(dim, 2, cos);
+        let n = crate::txn::with_client(ready.storage.client(), |c| async move {
+            c.execute(
+                "UPDATE facts SET embedding = $1::text::vector \
+                 WHERE kind = 'member' AND value = $2",
+                &[&v, &value],
+            )
+            .await
+        })
+        .await
+        .unwrap();
+        assert_eq!(n, 1, "{value}");
+    }
+    let hydrated = crate::stores::cortex::hydrate(ready.storage.client(), dim)
         .await
         .unwrap();
     let members = hydrated.members("user", "bikes");
     assert_eq!(members.len(), 3);
     assert!(members.iter().all(|r| r.embedding.is_some()));
     assert!(members.iter().all(|r| r.slot_embedding.is_none()));
-    let after = members_ranked(&hydrated, &zebra, 50);
-    assert_eq!(after, members_ranked(&live, &zebra, 50));
+    let mut q = vec![0.0_f32; dim];
+    q[0] = 1.0;
+    let after = members_ranked(&hydrated, &q, 50);
     assert_eq!(after.len(), 1);
-    assert_eq!(after[0].members[0], "zebra bike", "{after:?}");
+    assert_eq!(
+        after[0].members,
+        ["zebra bike", "middle bike", "alpha bike"],
+        "{after:?}"
+    );
 
     let texts = vec!["I ride my zebra bike to work.".to_string()];
     let (_, _, off) = hints(&ready, &texts, 0, 0).await;

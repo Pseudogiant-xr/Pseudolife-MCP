@@ -1964,10 +1964,11 @@ impl Pass<'_> {
             // it and writes no literal the slot does not hold (#2352 A3).
             // A remove stays gated: with "Pixel 8" and "Pixel 9" current, a
             // remove the notes do not cite could retire the wrong one.
-            if !bad.is_empty()
-                && !(op.as_deref() == Some("add")
-                    && holds_member(&self.ready.cortex.snapshot(), &ent, &attr, &claim.value))
-            {
+            let exempt = || {
+                op.as_deref() == Some("add")
+                    && holds_member(&self.ready.cortex.snapshot(), &ent, &attr, &claim.value)
+            };
+            if !bad.is_empty() && !exempt() {
                 self.c.literal_flagged += 1;
                 if cfg.literal_gate == "enforce" {
                     self.c.literal_dropped += 1;
