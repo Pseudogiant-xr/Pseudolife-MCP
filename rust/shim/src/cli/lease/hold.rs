@@ -234,22 +234,39 @@ impl Notice {
             return;
         }
         let asked = self.launcher.as_deref();
-        let (peers, rows) =
-            match tokio::time::timeout_at(deadline, board.peers_and_rows(asked)).await {
-                Ok(Ok(reply)) => reply,
-                result => {
-                    let why = match result {
-                        Ok(Err(failure)) => failure.text,
-                        _ => "response timed out".into(),
-                    };
-                    say(&format!(
-                        "lease: could not list the peers to tell about {} ({})",
-                        repr(&self.name),
-                        view::clean_text(&why, 240)
-                    ));
-                    return;
-                }
-            };
+        let listing = tokio::time::timeout_at(deadline, board.peers_and_rows(asked));
+        // A hold that stops while its acquire notice is still listing peers
+        // goes straight to its release (which has its own notice), as the
+        // send loop below does, so a slow board cannot spend the release's
+        // time on the acquire notice.
+        let mut stopping = stopped.clone();
+        let listed = if event == "acquired" {
+            tokio::select! {
+                listed = listing => listed,
+                _ = async {
+                    if stopping.wait_for(Option::is_some).await.is_err() {
+                        std::future::pending::<()>().await;
+                    }
+                } => return,
+            }
+        } else {
+            listing.await
+        };
+        let (peers, rows) = match listed {
+            Ok(Ok(reply)) => reply,
+            result => {
+                let why = match result {
+                    Ok(Err(failure)) => failure.text,
+                    _ => "response timed out".into(),
+                };
+                say(&format!(
+                    "lease: could not list the peers to tell about {} ({})",
+                    repr(&self.name),
+                    view::clean_text(&why, 240)
+                ));
+                return;
+            }
+        };
         let candidate = self
             .launcher
             .as_deref()
@@ -573,6 +590,71 @@ pub async fn hold(args: Args) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn notice() -> Notice {
+        Notice {
+            name: "full-suite".into(),
+            launcher: Some("session-a".into()),
+            project: "p".into(),
+            worktree: "w".into(),
+            pid: 1,
+            expect: None,
+            held_since: 0.0,
+        }
+    }
+
+    /// #2390 review: a hold stopped while its acquire notice still waits on
+    /// a slow board's peer list goes on to its release at once, so the
+    /// release notice keeps its time; a release notice still waits for its
+    /// own list.
+    #[tokio::test]
+    async fn a_stopping_hold_does_not_wait_on_its_acquire_listing() {
+        use super::super::json::json;
+        let slow = Duration::from_millis(1_500);
+        let (board, bodies) = super::super::board::stub::board(
+            |_| {
+                (
+                    200,
+                    json!({"agents": [], "truncated": false, "episode_rows": 0}),
+                )
+            },
+            slow,
+            true,
+        )
+        .await;
+        let notice = notice();
+        let (stop, stopped) = watch::channel(None);
+        let announce = notice.announce(
+            &board,
+            "acquired",
+            Instant::now() + Duration::from_secs(30),
+            &stopped,
+        );
+        tokio::pin!(announce);
+        tokio::select! {
+            _ = &mut announce => panic!("the acquire notice ended before the stop"),
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+        }
+        stop.send(Some(Instant::now() + Duration::from_secs(20)))
+            .unwrap();
+        tokio::time::timeout(Duration::from_millis(500), announce)
+            .await
+            .expect("the acquire listing outlived the stop");
+        assert_eq!(bodies.lock().unwrap().len(), 1);
+
+        // Near-miss: the release notice, sent after the stop, waits for its
+        // list as before.
+        let started = Instant::now();
+        notice
+            .announce(
+                &board,
+                "released",
+                Instant::now() + Duration::from_secs(20),
+                &stopped,
+            )
+            .await;
+        assert!(started.elapsed() >= slow, "{:?}", started.elapsed());
+    }
     #[test]
     fn peer_selection_keeps_live_status_and_unexpired_clearers_only() {
         use super::super::json::json;
@@ -652,7 +734,11 @@ mod tests {
         let peer = json!({"agent_id":"peer-row","episode":"session-b","status":"gpu=held"});
         // The daemon is asked only when the page shows a live row with the
         // episode: a detached one or this holder's own row does not count.
-        assert!(visible(&[launcher.clone()], "holder-row", "session-a"));
+        assert!(visible(
+            std::slice::from_ref(&launcher),
+            "holder-row",
+            "session-a"
+        ));
         assert!(!visible(&[gone, peer], "holder-row", "session-a"));
         assert!(!visible(&[launcher], "launcher-row", "session-a"));
         // #2390 review: a second live row with the episode, idle and so off

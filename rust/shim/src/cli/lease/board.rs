@@ -531,14 +531,17 @@ impl Renewer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod stub {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// A board that answers each `agents` request with `answer(body)` and
-    /// keeps every request body it read.
-    async fn stub(
+    /// A board that answers each request with `answer(body)` after `delay`
+    /// and keeps every request body it read; `registered` signs the client
+    /// in as a registered run, as a hold is once its lease is held.
+    pub(crate) async fn board(
         answer: fn(&str) -> (u16, Value),
+        delay: Duration,
+        registered: bool,
     ) -> (Arc<Board>, Arc<std::sync::Mutex<Vec<String>>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -571,6 +574,7 @@ mod tests {
                 let body = String::from_utf8_lossy(&request[split..]).to_string();
                 let (status, reply) = answer(&body);
                 seen.lock().unwrap().push(body);
+                tokio::time::sleep(delay).await;
                 let reply = reply.to_string();
                 let _ = socket
                     .write_all(
@@ -589,12 +593,23 @@ mod tests {
             url: format!("http://127.0.0.1:{port}"),
             client: reqwest::Client::builder().no_proxy().build().unwrap(),
             session: Mutex::new(Session {
-                agent: None,
-                credential: None,
+                agent: registered.then(|| "stub-run".into()),
+                credential: registered.then(|| "stub-key".into()),
                 answered: false,
             }),
         });
         (board, bodies)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use stub::board as stub_board;
+    async fn stub(
+        answer: fn(&str) -> (u16, Value),
+    ) -> (Arc<Board>, Arc<std::sync::Mutex<Vec<String>>>) {
+        stub_board(answer, Duration::ZERO, false).await
     }
     fn page_and(rows: Value) -> Value {
         json!({"agents": [{"agent_id": "peer"}], "truncated": false, "episode_rows": rows})
