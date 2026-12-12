@@ -1000,7 +1000,7 @@ def test_the_served_rung_block_asks_for_one_receive_and_keeps_the_park():
     # Mail read once and then expired is no longer returned but still holds
     # the gate, so the way out cannot be limited to mail that expired unread.
     assert "expired unread" not in served
-    assert "read or not), park again or refine the park to end the turn" in served
+    assert "read or not, or was acked unread), park again or refine the park to end the turn" in served
     # Clearing the park is an update too, but it leaves no park, so the gate
     # then asks for one (final review of a0ac80aed): never "any park update".
     assert "any park update" not in served

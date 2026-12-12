@@ -2121,8 +2121,8 @@ async fn t3_a_ring_whose_originator_left_is_unattended() {
 /// then keeps the park, its set time and expiry untouched. Near-misses: a
 /// receive without ack, a blind ack of mail never returned, a ring whose
 /// message row is gone and a second ring each keep the block; a lapsed
-/// park is cleared by a status, park_reason null ends a live one, and a
-/// status after a done park clears it.
+/// park is cleared by a status, park_reason null ends a live one, a done
+/// status keeps a done park, and any other status after it clears it.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --t3-rings"]
 async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
@@ -2312,10 +2312,19 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
     assert!(lapsed.get("cleared_park").is_none(), "{lapsed}");
     assert_eq!(lapsed["park_reason"], Value::Null, "{lapsed}");
 
-    // A done park says nothing is left, so a status after it means work
-    // resumed: it clears the park and returns what it had, as before.
+    // A done park says nothing is left. A status that says done again is
+    // the routine report, not a signal: the park stands.
     f.call("update", json!({"park_reason": "done"}), &lh, "alice")
         .await;
+    let still_done = f
+        .call("update", json!({"status": "done: #1 merged"}), &lh, "alice")
+        .await;
+    assert!(still_done.get("cleared_park").is_none(), "{still_done}");
+    assert!(still_done["park_kept"].is_string(), "{still_done}");
+    assert_eq!(still_done["park_reason"], json!("done"), "{still_done}");
+
+    // Any other status after it means work resumed: it clears the park and
+    // returns what it had, as before.
     let resumed = f
         .call("update", json!({"status": "new work"}), &lh, "alice")
         .await;

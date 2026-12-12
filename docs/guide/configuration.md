@@ -2700,8 +2700,10 @@ for came, so a routine status while waiting is one short call. Such a park
 ends only by `park_reason` empty or null, a new park over it, or its
 `park_expires` (12 hours from when it was set unless given, at most 7 days),
 so a session that went back to work without clearing it shows the park
-until then at most. A `done` park says nothing is left, so a status after it
-means work resumed: it clears the park, and the result carries a `warning`
+until then at most. A `done` park says nothing is left: a status that says
+done again (a status the Stop hook reads as done) keeps it like any other,
+and any other status after it means work resumed: it clears the park, and
+the result carries a `warning`
 naming the cleared reason and saying to send the park fields with the
 status to stay parked, and a `cleared_park` object holding the five `park_*`
 values it had. A status over a lapsed park clears its record; a task or

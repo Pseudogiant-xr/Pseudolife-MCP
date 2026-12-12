@@ -53,8 +53,8 @@ read and acknowledged. Read it with memory_message receive and ack: true, and ac
 receive again only while a page comes back full (as many messages as its limit, 50 by \
 default). Your park stands; change it only if what you wait for changed (memory_agents \
 update park_reason=... park_needs=... park_clear_by=... park_resume=...). If receive no \
-longer returns that mail (it expired or was removed, read or not), park again or refine the \
-park to end the turn.";
+longer returns that mail (it expired or was removed, read or not, or was acked unread), \
+park again or refine the park to end the turn.";
 
 /// `PARK_GATE_T3_MESSAGE`: the block for unread mail with a T3 ring this
 /// turn must read (reasons `t3_mail` and, with the park ask after it,
