@@ -74,14 +74,19 @@ fn park_field<'a>(agent: &'a Value, field: &str) -> &'a Value {
         flat
     }
 }
-/// Whether `id` is the id this Claude Code process's own board row carries.
-/// The plugin's hooks keep `claude-<CLAUDE_PID>.host` in the digest
-/// directory: line 1 the hash of the id the process's shim registered under
-/// (its row's episode, fixed for the shim's life), line 2 the hash of the
-/// session the record is confirmed for. `/clear` and `/resume` move the id
-/// a tool shell inherits away from the shim's, and another live process may
-/// hold a row under the id moved to, so only an id both lines name is this
-/// process's own; no record (no plugin, another host) proves nothing.
+/// Whether this Claude Code process's host record names `id` on both lines,
+/// the test for the id its own board row carries. The plugin's hooks keep
+/// `claude-<CLAUDE_PID>.host` in the digest directory: line 1 the hash of
+/// the id they take the process's shim to have registered under (its row's
+/// episode, fixed for the shim's life), line 2 the hash of the session they
+/// last wrote the record for. `/clear` and `/resume` move the id a tool
+/// shell inherits away from the shim's, and another live process may hold a
+/// row under the id moved to; a move the hooks proved keeps the shim's id on
+/// line 1, so the lines differ. No record (no plugin, another host) proves
+/// nothing. Equal lines are not proof after a session start or switch whose
+/// record the hooks wrote without proof: they then write the new session's
+/// id on both lines although the shim may have registered under another
+/// (the #2390 residual, see `launcher`).
 fn own_claude_session(id: &str, lookup: &impl Fn(&str) -> Option<String>) -> bool {
     let Some(pid) = lookup("CLAUDE_PID")
         .filter(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
@@ -117,8 +122,8 @@ fn own_claude_session(id: &str, lookup: &impl Fn(&str) -> Option<String>) -> boo
 /// The board episode of the session that started this hold, from an identity
 /// the launcher already has: `PSEUDOLIFE_LEASE_LAUNCHER` (set by a launcher
 /// that crosses SSH or WSL), else the one host session id this process
-/// inherited (`CLAUDE_CODE_SESSION_ID`, only when `own_claude_session`
-/// confirms it, or `CODEX_THREAD_ID`). Both hosts
+/// inherited (`CLAUDE_CODE_SESSION_ID`, only when this process's host
+/// record names it on both lines, or `CODEX_THREAD_ID`). Both hosts
 /// present (a Claude id beside either Codex marker, `CODEX_THREAD_ID` or
 /// `CODEX_SESSION_ID`) means a session of one host started inside the other,
 /// so which one launched the run is unknown and nobody is identified;
@@ -135,14 +140,13 @@ fn launcher(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
     let codex = given("CODEX_THREAD_ID");
     let codex_marker = codex.is_some() || given("CODEX_SESSION_ID").is_some();
     match (given("CLAUDE_CODE_SESSION_ID"), codex) {
-        // Known residual (#2390 ruling C): after `claude --continue` the shim
-        // can register under a startup id no hook sees, while SessionStart
-        // confirms the record for the continued session's id. The record
-        // then names the inherited id on both lines although this process's
-        // row carries another, so a different live row carrying the
-        // continued id is skipped. The Stop gate and `wait-mail` key on the
-        // same record and misroute the same case; the identity-layer fix
-        // covering all three is #2399.
+        // Known residual (#2390, the conductor's ruling): after a session
+        // start or switch whose host record the hooks wrote without proof,
+        // the record names the inherited id on both lines although this
+        // process's row may carry another, so while a second live process
+        // runs that session id, its row is skipped. The Stop gate and
+        // `wait-mail` key on the same record and share the gap; the
+        // identity-layer fix covering all three is #2399.
         (Some(claude), None) if !codex_marker && own_claude_session(&claude, &lookup) => {
             Some(claude)
         }
@@ -929,14 +933,16 @@ mod tests {
         assert!(concerned(&launcher, "full-suite", "p", None, 100.0));
     }
 
-    /// #2390 ruling C pins the documented residual: after `claude --continue`
-    /// the shim's row carries a startup id ("r") no hook saw, SessionStart
-    /// confirmed the record for the continued session ("s"), and the tool
-    /// shell inherits "s". The record names "s" on both lines, so "s" is
-    /// taken as the launcher although this process's row carries "r". A fix
-    /// at the identity layer (#2399) changes this answer on purpose.
+    /// Pins the documented #2390 residual: after a session start or switch
+    /// the hooks could not prove, they write the new session's id ("s") on
+    /// both lines while this process's row may carry another ("r": a startup
+    /// id no hook saw, or the id before a switch whose handoff failed), and
+    /// the tool shell inherits "s". So "s" is taken as the launcher although
+    /// the row carries "r". A fix at the identity layer (#2399) changes this
+    /// answer on purpose; `tests/test_wsl_suite_launcher.py` drives the real
+    /// hook to the same record.
     #[test]
-    fn a_continue_startup_id_is_the_documented_residual() {
+    fn an_unproven_start_or_switch_is_the_documented_residual() {
         let digests = std::env::temp_dir().join(format!(
             "w2390-residual-{}-{}",
             std::process::id(),
@@ -963,7 +969,7 @@ mod tests {
     #[test]
     fn the_launcher_comes_from_one_unambiguous_identity() {
         // This process's host record, as the plugin's hooks write it:
-        // CLAUDE_PID 4242's shim registered under "c", confirmed for "c".
+        // CLAUDE_PID 4242's record names "c" on both lines.
         let digests = std::env::temp_dir().join(format!(
             "w2390-digests-{}-{}",
             std::process::id(),
@@ -1020,7 +1026,7 @@ mod tests {
         // shim registered under: another process may hold that row.
         record("s", "c");
         assert_eq!(from(&[("CLAUDE_CODE_SESSION_ID", "c")]), None);
-        // A record still confirmed for the session before the move.
+        // A record still written for the session before the move.
         record("c", "s");
         assert_eq!(from(&[("CLAUDE_CODE_SESSION_ID", "c")]), None);
         // A directory where the record should be.

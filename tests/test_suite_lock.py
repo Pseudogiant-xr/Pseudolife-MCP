@@ -1589,8 +1589,8 @@ def test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held(
                 # #2390: the launching session's id goes over too, so the
                 # run's `lease hold` does not mail that session.
                 "CLAUDE_CODE_SESSION_ID": "launching-session",
-                # ... and this process's host record confirms it is the id
-                # its own board row carries.
+                # ... and this process's host record names it on both
+                # lines.
                 "CLAUDE_PID": "4242",
                 "PSEUDOLIFE_DIGEST_DIR": str(digests),
                 "WSLENV": "KEEPME:PSEUDOLIFE_LEASES_HELD/u",

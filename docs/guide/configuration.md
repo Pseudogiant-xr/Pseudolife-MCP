@@ -953,17 +953,19 @@ A hold knows that session by the board `episode` its row carries, from
 `PSEUDOLIFE_LEASE_LAUNCHER` when set, else from the one host session id
 the hold inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). A
 Claude Code id counts only when the plugin's host record for the process
-(`claude-<CLAUDE_PID>.host` in the digest directory) names it both as the id
-the process's shim registered under and as the session it is confirmed for:
-`/clear` and `/resume` can move the id a tool shell inherits away from the
-one its own board row carries, and another process may hold a row under the
-id it moved to. Without the plugin, or after such a move, nobody is skipped.
-One case remains
+(`claude-<CLAUDE_PID>.host` in the digest directory) names it on both lines:
+line 1 the id the hooks take the process's shim to have registered under,
+line 2 the session they last wrote the record for. `/clear` and `/resume`
+can move the id a tool shell inherits away from the one its own board row
+carries, and another process may hold a row under the id it moved to; a
+move the hooks proved keeps the shim's id on line 1, so the lines differ
+and nobody is skipped, as without the plugin. The record is not proof
+after a session start or switch whose record the hooks wrote without proof
 ([#2399](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2399)):
-after `claude --continue` the shim can register under a startup id no hook
-sees while the record is confirmed for the continued session, so a
-different live row carrying that session's id is skipped. The Stop hook's
-park gate and `wait-mail` share that gap.
+they then write the new session's id on both lines although the shim may
+have registered under another, so while a second live process runs that
+session id, its row is skipped and not told. The Stop hook's park gate and
+`wait-mail` read the same record and share that gap.
 `ops/remote-suite.ps1` and `ops/wsl-suite.ps1` pass that id over SSH and
 into WSL as `PSEUDOLIFE_LEASE_LAUNCHER`, since neither carries the host's
 own variables. The session counts as identified only when the daemon
@@ -972,7 +974,7 @@ leaves out included (`agents` with `episode` also answers `episode_rows`,
 from the same snapshot as the list); when the hold has no id, or both hosts'
 ids (a session of one host started inside the other; Codex's
 `CODEX_SESSION_ID` counts as Codex, and names no episode alone), or a
-Claude Code id its host record does not confirm, or no row or more
+Claude Code id its host record does not name on both lines, or no row or more
 than one carries it, or no count comes back (a daemon older than this
 count, a failed request, after which the plain list is asked for), everyone
 the lease concerns is told, as before. A launching session parked with `park_clear_by` naming the lease

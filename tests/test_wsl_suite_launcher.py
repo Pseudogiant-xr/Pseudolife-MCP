@@ -1933,6 +1933,37 @@ def test_a_remote_run_names_the_session_that_started_it(tmp_path, given, launche
     assert exported == ([f"export PSEUDOLIFE_LEASE_LAUNCHER={quoted}"] if launcher else []), exported
 
 
+# #2390, the conductor's ruling: the documented residual, through the real
+# hook. A switch the hooks could not prove (here SessionEnd left no handoff)
+# writes the new session's id on both record lines while the shim's row still
+# carries the launch id, so the launcher names the session switched to.
+# Pinned so the identity-layer fix (#2399) changes it on purpose.
+@_LINUX_ONLY
+@_NEEDS_PWSH
+@_NEEDS_GIT
+def test_an_unproven_switch_names_the_session_switched_to(tmp_path):
+    from tests.hook_helpers import bash_run, isolated_env
+    digests = tmp_path / "digests"
+    digests.mkdir()
+    hook_env = isolated_env(tmp_path / "codex-home")
+    hook_env.update(PSEUDOLIFE_DIGEST_DIR=str(digests), CLAUDE_PID="4242",
+                    PSEUDOLIFE_MCP_DAEMON_URL="http://127.0.0.1:9")
+    start = Path(__file__).resolve().parents[1] / "plugin" / "hooks" / "coordination-start.sh"
+    for session, source in (("launched", "startup"), ("switched", "resume")):
+        bash_run(start, input=json.dumps({"session_id": session, "source": source}),
+                 env={**hook_env, "CLAUDE_CODE_SESSION_ID": session})
+    switched = hashlib.sha256(b"switched").hexdigest()
+    record = (digests / "claude-4242.host").read_text(encoding="utf-8").splitlines()
+    assert record[:2] == [switched, switched], record
+    script = tmp_path / "ssh-script"
+    proc, _, _ = _dispatch(tmp_path, SSH_SCRIPT=str(script),
+                           **_launcher_env({"CLAUDE_CODE_SESSION_ID": "switched"}, tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    exported = [line for line in script.read_text(encoding="utf-8").splitlines()
+                if "PSEUDOLIFE_LEASE_LAUNCHER" in line]
+    assert exported == ["export PSEUDOLIFE_LEASE_LAUNCHER='switched'"], exported
+
+
 @_LINUX_ONLY
 def test_wsl_suite_sh_refuses_a_full_run_while_this_pc_is_not_available(tmp_path):
     proc = _native_run(tmp_path, PSEUDOLIFE_SUITE_PC_UNAVAILABLE="no ~/.pseudolife-mcp/locks/pc-available")

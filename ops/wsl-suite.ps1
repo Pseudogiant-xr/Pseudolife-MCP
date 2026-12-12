@@ -110,12 +110,12 @@ $copy = @{}
 # counts as Codex), nothing goes over and the notice goes to everyone it
 # concerns, as before.
 # A Claude id names this process's own board row only when the plugin's
-# host record for CLAUDE_PID (line 1 the shim's registered id, line 2 the
-# session it is confirmed for, both hashed) names it twice: /clear and
-# /resume move the inherited id away from the row's (#2390).
-# Known residual (#2399): after claude --continue the record can confirm
-# the continued id while this process's row carries a startup id no hook
-# saw; the Stop gate and wait-mail share that gap.
+# host record for CLAUDE_PID (line 1 the id the hooks take the shim to have registered
+# under, line 2 the session they last wrote it for, both hashed) names it
+# twice: /clear and /resume move the inherited id away from the row's (#2390).
+# Known residual (#2399): after a session start or switch the hooks could
+# not prove, the record names the new id twice while this process's row may
+# carry another; the Stop gate and wait-mail share that gap.
 function Test-OwnClaudeSession([string]$id) {
     # Any failure (an unmapped drive, an unreadable record) proves nothing:
     # nobody is identified, and the run goes on.
