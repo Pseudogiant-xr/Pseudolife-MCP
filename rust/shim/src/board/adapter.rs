@@ -81,7 +81,10 @@ fn report_binding_overrun(file: &std::path::Path, late: Late) {
 /// replaces a newer one, also when a newer write's wait gave up while its
 /// job still runs. Each job records its own outcome when it ends, waited
 /// for or not: one that landed raises `landed`; one that failed gives back
-/// its claim on `queued`, so the same generation is written again.
+/// its claim on `queued`, so the same generation is written again. That
+/// give-back can lower `queued` while another write of the same generation
+/// is still queued, so an admitted route's job checks `landed` again when
+/// it runs, as master did, and skips a generation no newer than it.
 #[derive(Default)]
 pub(super) struct Generations {
     queued: AtomicI64,
@@ -96,7 +99,7 @@ pub(super) enum Bind {
     /// The job ran and says the binding holds the generation (or not).
     Done(bool),
     /// An admitted route's generation older than one queued, or no newer
-    /// than one that landed: nothing was queued.
+    /// than one that landed: nothing was written.
     Older,
     Failed(&'static str),
     /// Its wait gave up; with [`Late::Behind`] nothing was queued.
@@ -107,7 +110,8 @@ impl Generations {
     /// and await it within `bound`. `job` says whether the binding on disk
     /// now holds `generation`. `newer_only` (an admitted route's write)
     /// skips a generation older than one queued or no newer than one that
-    /// landed; the confirm step writes the offered one regardless.
+    /// landed, when it is queued and again when it runs; the confirm step
+    /// writes the offered one regardless.
     pub(super) async fn write(
         self: &Arc<Self>,
         path: &std::path::Path,
@@ -130,6 +134,9 @@ impl Generations {
             self.queued.fetch_max(generation, Ordering::AcqRel);
             let me = self.clone();
             state::offload(path, move || {
+                if newer_only && generation <= me.landed.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
                 let result = job();
                 if matches!(result, Ok(true)) {
                     me.landed.fetch_max(generation, Ordering::AcqRel);
@@ -142,11 +149,12 @@ impl Generations {
                         Ordering::Acquire,
                     );
                 }
-                result
+                result.map(Some)
             })
         };
         match wait_local(bound, path, queued).await {
-            Ok(Ok(holds)) => Bind::Done(holds),
+            Ok(Ok(Some(holds))) => Bind::Done(holds),
+            Ok(Ok(None)) => Bind::Older,
             Ok(Err(code)) => Bind::Failed(code),
             Err(late) => Bind::Late(late),
         }
@@ -1105,9 +1113,31 @@ pub(super) enum Closing<'a> {
         own: &'a [PathBuf],
         /// The files the session's next start rewrites.
         rewritten: &'a [PathBuf],
-        /// Whether the subagent markers' removal had finished.
-        markers_removed: bool,
+        /// How far the removal had got when the wait gave up.
+        removal: Removal,
+        /// The subagent markers' removal: `None` while it still runs, else
+        /// whether it removed every marker it found.
+        markers: Option<bool>,
     },
+}
+/// How far close's removal of the files beside the digest had got.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Removal {
+    /// Still queued behind the job that held the wait up.
+    Queued,
+    /// Running: it is the job that held the wait up.
+    Running,
+    /// Finished after the wait gave up.
+    Finished,
+}
+impl Removal {
+    fn load(progress: &std::sync::atomic::AtomicU8) -> Self {
+        match progress.load(Ordering::Acquire) {
+            0 => Self::Queued,
+            1 => Self::Running,
+            _ => Self::Finished,
+        }
+    }
 }
 /// One line per queue per process for a wait at close that gave up
 /// ([`close_line`]).
@@ -1117,9 +1147,11 @@ pub(super) fn report_close_once(queue: &std::path::Path, late: Late, closing: Cl
     }
 }
 /// What became of a wait at close on `queue` that gave up. The job it
-/// waited for still runs, and the process joins it when it exits; what close
-/// queued behind it runs once it ends if the process is still running then,
-/// and is dropped if it is not. A removal dropped so leaves this session's
+/// waited for still runs, and the process joins it when it exits (tokio's
+/// runtime drop joins running blocking tasks); what close queued behind it
+/// runs once it ends if the process is still running then, and is dropped
+/// if it is not. A removal that is itself the running job is therefore
+/// joined, and its files go. A removal dropped so leaves this session's
 /// files beside the digest as a killed shim would: the session's next start
 /// numbers its digest above them and rewrites the digest, `.agent` and the
 /// marker, and the next writes of the shim and the hooks replace `.seen`,
@@ -1144,7 +1176,8 @@ pub(super) fn close_line(queue: &std::path::Path, late: Late, closing: Closing) 
             always,
             own,
             rewritten,
-            markers_removed,
+            removal,
+            markers,
         } => {
             let names = |files: &[PathBuf]| {
                 files
@@ -1163,14 +1196,23 @@ pub(super) fn close_line(queue: &std::path::Path, late: Late, closing: Closing) 
                 ),
             };
             let rewritten = names(rewritten);
-            let markers = if markers_removed {
-                "were removed"
-            } else {
-                "are still being removed, and this process waits for that before it exits"
+            let removal = match removal {
+                Removal::Queued => format!(
+                    "the removal of this session's files there ({files}) is queued behind it and runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites {rewritten}"
+                ),
+                Removal::Running => format!(
+                    "that job is the removal of this session's files there ({files}), which finishes before this process exits: the exit waits for it on that disk if it must"
+                ),
+                Removal::Finished => format!(
+                    "the removal of this session's files there ({files}) has finished since"
+                ),
             };
-            format!(
-                "the removal of this session's files there ({files}) runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites {rewritten}; its subagent markers {markers}"
-            )
+            let markers = match markers {
+                Some(true) => "finished",
+                Some(false) => "finished without removing every marker it found",
+                None => "is still running, and this process waits for it before it exits",
+            };
+            format!("{removal}; the removal of its subagent markers {markers}")
         }
     };
     format!(
@@ -1192,21 +1234,30 @@ fn subagent_prefix(digest: &std::path::Path) -> String {
 /// queue: the shim writes no marker, so no write of its own needs ordering
 /// against the removal, and a write stuck on that queue cannot keep a closed
 /// session's markers, which hold back hints (`deliver_hint`), on disk.
-fn remove_subagent_markers(digest: &std::path::Path) {
+/// Whether it removed every marker it found (none counts).
+fn remove_subagent_markers(digest: &std::path::Path) -> bool {
     #[cfg(test)]
     state::slow_disk::markers_held(digest);
     let (Some(parent), prefix) = (digest.parent(), subagent_prefix(digest)) else {
-        return;
+        return true;
     };
     let Ok(entries) = std::fs::read_dir(parent) else {
-        return;
+        return false;
     };
-    for entry in entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
-    {
-        let _ = std::fs::remove_file(entry.path());
+    let mut every = true;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            every = false;
+            continue;
+        };
+        if entry.file_name().to_string_lossy().starts_with(&prefix)
+            && let Err(error) = std::fs::remove_file(entry.path())
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            every = false;
+        }
     }
+    every
 }
 /// Whether `queue` has not had a line of `kind` yet in this process.
 fn first_report(queue: &std::path::Path, kind: u8) -> bool {
@@ -3161,6 +3212,24 @@ impl Adapter {
         if self.closing.swap(true, Ordering::AcqRel) {
             return;
         }
+        // The subagent markers first, on a blocking task of their own,
+        // before any wait here (this adapter's tasks, the detach request,
+        // the digest's queue): the shim never writes a marker and nothing
+        // below reads one, so a give-up or a host that kills the shim during
+        // those waits cannot keep them, and the runtime joins the task when
+        // the process exits. Before this, `Board::close` has waited for its
+        // own tasks (cancelled first), the state file's queue (one local
+        // step at most) and the doorbell's close. The digest's removal below
+        // waits for this task, so the markers still go first, as on master.
+        let subagents = self.config.digest.clone().map(|digest| {
+            let (done, finished) = std::sync::mpsc::channel::<()>();
+            let task = tokio::task::spawn_blocking(move || {
+                let every = remove_subagent_markers(&digest);
+                drop(done);
+                every
+            });
+            (task, finished)
+        });
         self.cancel.cancel();
         self.tasks.close();
         self.tasks.wait().await;
@@ -3184,7 +3253,8 @@ impl Adapter {
                 .await;
             }
         }
-        if let Some(path) = &self.config.digest {
+        if let (Some(path), Some((subagents, subagents_removed))) = (&self.config.digest, subagents)
+        {
             let mut targets = vec![
                 path.clone(),
                 path.with_extension("seen"),
@@ -3216,21 +3286,16 @@ impl Adapter {
                 .into_iter()
                 .chain(marker.clone())
                 .collect::<Vec<_>>();
-            // The subagent markers first, as before, but on a blocking task
-            // of their own, started before any wait here: a give-up on the
-            // digest's queue cannot skip it, and the runtime joins it when
-            // the process exits. The rest waits for it on the digest's queue.
-            let (removed, subagents_removed) = std::sync::mpsc::channel::<()>();
-            let digest = path.clone();
-            let subagents = tokio::task::spawn_blocking(move || {
-                remove_subagent_markers(&digest);
-                drop(removed);
-            });
             // On the digest's queue, behind any write a cancelled task left
             // running, and bounded, so close never hangs on that disk. Past
-            // the bound it stays queued: it runs once that write ends, and
-            // the process leaves these files if it exits first (#2362).
+            // the bound, a removal still queued runs once that write ends, or
+            // is dropped with the process, which leaves these files (#2362);
+            // one already running is the job the wait gave up on, and the
+            // exit joins it. `progress` says which, for the line.
+            let progress = Arc::new(std::sync::atomic::AtomicU8::new(0));
+            let reached = progress.clone();
             let removal = state::offload(path, move || {
+                reached.store(1, Ordering::Release);
                 let _ = subagents_removed.recv();
                 match marker {
                     Some(marker) => {
@@ -3244,26 +3309,28 @@ impl Adapter {
                 for target in targets {
                     let _ = std::fs::remove_file(target);
                 }
+                reached.store(2, Ordering::Release);
                 Ok(())
             });
             let bound = Bound::step(self.local_step);
+            // A task that panicked counts as one that did not remove them all.
             let subagents = async {
                 match bound.step {
-                    Some(step) => tokio::time::timeout(step, subagents).await.is_ok(),
-                    None => {
-                        let _ = subagents.await;
-                        true
-                    }
+                    Some(step) => tokio::time::timeout(step, subagents)
+                        .await
+                        .ok()
+                        .map(|every| every.unwrap_or(false)),
+                    None => Some(subagents.await.unwrap_or(false)),
                 }
             };
-            let (removed, markers_removed) =
-                tokio::join!(wait_local(&bound, path, removal), subagents);
+            let (removed, markers) = tokio::join!(wait_local(&bound, path, removal), subagents);
             if let Err(late) = removed {
                 let files = Closing::Files {
                     always: &always,
                     own: &owned,
                     rewritten: &rewritten,
-                    markers_removed,
+                    removal: Removal::load(&progress),
+                    markers,
                 };
                 report_close_once(path, late, files);
             }

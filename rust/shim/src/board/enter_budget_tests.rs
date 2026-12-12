@@ -58,6 +58,21 @@ fn child_stderr(name: &str) -> Option<String> {
     Some(stderr)
 }
 
+/// A child-process test's child, killed when the parent test ends before
+/// the child exits. The child waits for a `release` file in the parent's
+/// folder, which the parent removes as it unwinds, so a parent assert that
+/// fails first would otherwise leave the child waiting for good.
+struct Child(std::process::Child);
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 fn digest_name() -> String {
     format!("{}.txt", identity::hex_hash(BANK))
 }
@@ -483,25 +498,32 @@ async fn a_network_timeout_names_the_request_in_flight() {
 }
 
 // F7: a re-entry (here a pruned address) spends the same network deadline
-// as the attempt that led to it: 3 s for the refused attach and 3 s for the
-// new registration each fit a 5 s deadline, both together do not, and the
-// 2 s left before the register request leave room for a loaded runner.
+// as the attempt that led to it: 3 s for the refused attach and 4.5 s for
+// the new registration each fit a 7 s deadline, both together do not.
+//
+// A real wait: the deadline must run out. Each request also has its own 5 s
+// limit (`request` in adapter.rs), so the register reply stays under it.
+// That reply cannot come before 7.5 s (the fixture holds it 4.5 s after the
+// request, which follows the 3 s attach), so that side has no race; the
+// register request has the 4 s from the attach reply to the deadline to be
+// sent, and its count says it was. The fixture's delays are server-side
+// sleeps (tests/board_fixture.rs).
 #[tokio::test]
 async fn a_re_entry_shares_the_one_network_deadline() {
     let fixture = Fixture::new(0);
     let home = Home::new();
     let config = adapter_config(&fixture, &home);
     Adapter::enter(config.clone()).await.unwrap().close().await;
-    let delay = Duration::from_secs(3);
     fixture.answer(
         "attach",
-        Answer::json(404, json!({"error":"instance_not_found"})).delayed(delay),
+        Answer::json(404, json!({"error":"instance_not_found"})).delayed(Duration::from_secs(3)),
     );
     fixture.answer(
         "register",
-        Answer::json(200, json!({"agent_id":"fixture-agent","credential":"k2"})).delayed(delay),
+        Answer::json(200, json!({"agent_id":"fixture-agent","credential":"k2"}))
+            .delayed(Duration::from_millis(4500)),
     );
-    let failure = match enter_within(config, Duration::from_secs(5), LONG).await {
+    let failure = match enter_within(config, Duration::from_secs(7), LONG).await {
         Ok(_) => panic!("the re-entry got a deadline of its own"),
         Err(failure) => failure,
     };
@@ -523,7 +545,7 @@ async fn close_behind_a_stuck_digest_job_returns_without_waiting() {
         );
         let key = identity::hex_hash(BANK);
         assert!(
-            stderr.contains(&format!("had already run over 60 s, so close did not wait for it; the removal of this session's files there ({key}.txt, {key}.seen, {key}.ring, {key}.turn, {key}.agent) runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites {key}.txt, {key}.agent; its subagent markers were removed. Fix: check that disk.")),
+            stderr.contains(&format!("had already run over 60 s, so close did not wait for it; the removal of this session's files there ({key}.txt, {key}.seen, {key}.ring, {key}.turn, {key}.agent) is queued behind it and runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites {key}.txt, {key}.agent; the removal of its subagent markers finished. Fix: check that disk.")),
             "{stderr}"
         );
         return;
@@ -547,7 +569,7 @@ async fn close_behind_a_stuck_digest_job_returns_without_waiting() {
 // ended, and never that it took a time it did not wait.
 #[test]
 fn each_late_kind_says_what_happened() {
-    use super::adapter::{Closing, Late, close_line};
+    use super::adapter::{Closing, Late, Removal, close_line};
     let queue = std::path::Path::new("/digests/k.txt");
     let bound = Duration::from_secs(10);
     let line = |late| close_line(queue, late, Closing::Writes);
@@ -558,7 +580,8 @@ fn each_late_kind_says_what_happened() {
     );
     // Condition 3: close's own removal names the files a give-up may leave,
     // those it removes only while they name this session, what the next
-    // start rewrites, and whether the subagent markers went.
+    // start rewrites, and how far it and the subagent markers' removal got:
+    // a removal still queued is dropped at exit, one running is joined.
     let files = |names: &[&str]| {
         names
             .iter()
@@ -570,26 +593,33 @@ fn each_late_kind_says_what_happened() {
         files(&["k.agent", "k.t3"]),
         files(&["k.txt", "k.agent", "k.t3"]),
     );
-    let removal = |markers_removed| {
+    let removal = |late, removal, markers| {
         close_line(
             queue,
-            Late::Behind(bound),
+            late,
             Closing::Files {
                 always: &always,
                 own: &own,
                 rewritten: &rewritten,
-                markers_removed,
+                removal,
+                markers,
             },
         )
     };
     assert_eq!(
-        removal(true),
-        "pseudolife-mcp: while this session closed, a board file job in /digests had already run over 10 s, so close did not wait for it; the removal of this session's files there (k.txt, k.seen, k.ring, k.turn, and k.agent, k.t3 while they name this session) runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites k.txt, k.agent, k.t3; its subagent markers were removed. Fix: check that disk."
+        removal(Late::Behind(bound), Removal::Queued, Some(true)),
+        "pseudolife-mcp: while this session closed, a board file job in /digests had already run over 10 s, so close did not wait for it; the removal of this session's files there (k.txt, k.seen, k.ring, k.turn, and k.agent, k.t3 while they name this session) is queued behind it and runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites k.txt, k.agent, k.t3; the removal of its subagent markers finished. Fix: check that disk."
+    );
+    // Review item 1: the removal is itself the job that ran over, so the
+    // exit joins it and its files go; nothing is left for the next start.
+    assert_eq!(
+        removal(Late::Over(bound), Removal::Running, None),
+        "pseudolife-mcp: while this session closed, a board file job in /digests was still running after the 10 s close waits; that job is the removal of this session's files there (k.txt, k.seen, k.ring, k.turn, and k.agent, k.t3 while they name this session), which finishes before this process exits: the exit waits for it on that disk if it must; the removal of its subagent markers is still running, and this process waits for it before it exits. Fix: check that disk."
     );
     assert!(
-        removal(false).contains("; its subagent markers are still being removed, and this process waits for that before it exits. Fix:"),
+        removal(Late::Over(bound), Removal::Finished, Some(false)).ends_with("; the removal of this session's files there (k.txt, k.seen, k.ring, k.turn, and k.agent, k.t3 while they name this session) has finished since; the removal of its subagent markers finished without removing every marker it found. Fix: check that disk."),
         "{}",
-        removal(false)
+        removal(Late::Over(bound), Removal::Finished, Some(false))
     );
     let behind = line(Late::Behind(bound));
     assert!(
@@ -1174,8 +1204,10 @@ async fn a_binding_write_held_up_is_reported_once() {
             .filter(|line| line.contains("route binding") || line.contains("t3-routes"))
             .collect::<Vec<_>>();
         assert_eq!(lines.len(), 1, "{stderr}");
+        // The cause: held up behind the job that outlasted its bound, not a
+        // failed write ("could not save") nor one that ran over itself.
         assert!(
-            lines[0].contains("is written again on the next re-attach or offer"),
+            lines[0].contains("is held up by a file job there that has run over 60 s (this session's T3 Code route binding); the board keeps ringing this session through its own listeners, and the binding is written again on the next re-attach or offer."),
             "{stderr}"
         );
         return;
@@ -1640,23 +1672,25 @@ fn a_process_exiting_after_a_close_give_up_leaves_exactly_the_named_files() {
     }
     use std::io::BufRead;
     let home = Home::new();
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            &format!("board::enter_budget_tests::{name}"),
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(CHILD, name)
-        .env(CHILD_HOME, &home.0)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = Child(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("board::enter_budget_tests::{name}"),
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, name)
+            .env(CHILD_HOME, &home.0)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
     let (lines, read) = std::sync::mpsc::channel();
     for stream in [
-        Box::new(child.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
-        Box::new(child.stderr.take().unwrap()),
+        Box::new(child.0.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
+        Box::new(child.0.stderr.take().unwrap()),
     ] {
         let lines = lines.clone();
         std::thread::spawn(move || {
@@ -1674,14 +1708,14 @@ fn a_process_exiting_after_a_close_give_up_leaves_exactly_the_named_files() {
         output.push(line);
     }
     // The write close gave up on still runs, so the process is still here.
-    assert!(child.try_wait().unwrap().is_none(), "{output:#?}");
+    assert!(child.0.try_wait().unwrap().is_none(), "{output:#?}");
     let given_up = output
         .iter()
         .filter(|line| line.contains("while this session closed, a board file job in"))
         .collect::<Vec<_>>();
     assert_eq!(given_up.len(), 1, "{output:#?}");
     assert!(
-        given_up[0].contains("had already run over 60 s, so close did not wait for it; the removal of this session's files there (digest.txt, digest.seen, digest.ring, digest.turn, and digest.agent, digest.t3 while they name this session) runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites digest.txt, digest.agent, digest.t3; its subagent markers were removed."),
+        given_up[0].contains("had already run over 60 s, so close did not wait for it; the removal of this session's files there (digest.txt, digest.seen, digest.ring, digest.turn, and digest.agent, digest.t3 while they name this session) is queued behind it and runs once it ends, unless this process exits first, which leaves them as a killed shim would: the session's next start numbers its digest above them and rewrites digest.txt, digest.agent, digest.t3; the removal of its subagent markers finished."),
         "{}",
         given_up[0]
     );
@@ -1694,7 +1728,7 @@ fn a_process_exiting_after_a_close_give_up_leaves_exactly_the_named_files() {
             Err(_) => panic!("the process did not exit: {output:#?}"),
         }
     }
-    let status = child.wait().unwrap();
+    let status = child.0.wait().unwrap();
     assert!(status.success(), "{output:#?}");
     assert!(
         output.iter().any(|line| line.contains("1 passed")),
@@ -1959,7 +1993,7 @@ fn the_shim_never_writes_a_subagent_marker() {
             ("board/adapter.rs", "subagent_prefix", "{}.sub-"),
             ("board/adapter.rs", "sweep_stale", ".sub-"),
         ]),
-        "a new literal could name a subagent marker; if the shim now writes one, close's removal of them needs the digest's queue order again"
+        "a new literal could name a subagent marker. If it only reads or removes markers, add it to the expected list in this test; if the shim now writes one, close's removal of them needs the digest's queue order again"
     );
     assert_eq!(
         prefix_calls,
@@ -1969,7 +2003,8 @@ fn the_shim_never_writes_a_subagent_marker() {
                 "board/adapter.rs".to_owned(),
                 "remove_subagent_markers".to_owned()
             ),
-        ]
+        ],
+        "a new caller builds a subagent marker's name. If it only reads or removes markers, add it to the expected list in this test; if the shim now writes one, close's removal of them needs the digest's queue order again"
     );
 }
 
@@ -2022,10 +2057,18 @@ fn the_marker_scan_reads_literals_past_near_misses() {
 // removal and the subagent markers' together, so it returns after one step,
 // not two; its line says the write was still running and that the markers
 // are still being removed, and they go once their step ends.
+//
+// A real wait: the step must run out. Close returns at STEP (20 s) and two
+// steps one after the other take 40 s, so the 30 s limit leaves 10 s each
+// way. The entry's own writes get STEP too, far above a healthy write: the
+// slowest `sync_all` measured on the Windows dev VM on 2026-10-19 took 3.1 s
+// (`Timing` in board.rs).
 #[tokio::test]
 async fn close_waiting_out_its_bound_says_the_markers_are_still_being_removed() {
-    /// Close's bound here: two of them one after the other outlast [`SOON`].
-    const STEP: Duration = Duration::from_secs(12);
+    /// Close's bound here.
+    const STEP: Duration = Duration::from_secs(20);
+    /// Past one step, short of two.
+    const LIMIT: Duration = Duration::from_secs(30);
     let name = "close_waiting_out_its_bound_says_the_markers_are_still_being_removed";
     if let Some(stderr) = child_stderr(name) {
         assert_eq!(
@@ -2034,11 +2077,11 @@ async fn close_waiting_out_its_bound_says_the_markers_are_still_being_removed() 
             "{stderr}"
         );
         assert!(
-            stderr.contains("was still running after the 12 s close waits; the removal of this session's files there (digest.txt, digest.seen, digest.ring, digest.turn, digest.agent) runs once it ends"),
+            stderr.contains("was still running after the 20 s close waits; the removal of this session's files there (digest.txt, digest.seen, digest.ring, digest.turn, digest.agent) is queued behind it and runs once it ends"),
             "{stderr}"
         );
         assert!(
-            stderr.contains("; its subagent markers are still being removed, and this process waits for that before it exits. Fix: check that disk."),
+            stderr.contains("; the removal of its subagent markers is still running, and this process waits for it before it exits. Fix: check that disk."),
             "{stderr}"
         );
         return;
@@ -2055,7 +2098,7 @@ async fn close_waiting_out_its_bound_says_the_markers_are_still_being_removed() 
     drop(job);
     running.await.unwrap();
     let markers = state::slow_disk::hold_markers(&digest);
-    tokio::time::timeout(SOON, adapter.close())
+    tokio::time::timeout(LIMIT, adapter.close())
         .await
         .expect("close waited its bound twice");
     assert!(home.0.join("digest.sub-child").exists());
@@ -2070,4 +2113,235 @@ async fn close_waiting_out_its_bound_says_the_markers_are_still_being_removed() 
     drop(release);
     state::drain(&digest).await;
     assert!(!digest.exists());
+}
+
+// Review round 3, item 3: a failed write gives its claim on `queued` back
+// while a second write of the same generation is still queued, so an older
+// generation passes the queue-time check and queues behind that second
+// write. Checked again when it runs, it no longer overwrites the newer
+// binding that landed ahead of it.
+#[tokio::test]
+async fn an_older_binding_queued_behind_a_failed_newer_one_does_not_overwrite_it() {
+    use super::adapter::{Bind, Bound, Generations, Late};
+    let home = Home::new();
+    let path = home.0.join("binding");
+    let generations = Arc::new(Generations::default());
+    // A start's total already used up: each write is queued and not waited.
+    let queue_only = Bound::with_total(LONG, Duration::ZERO);
+    let write = |generation: &'static str| {
+        let target = path.clone();
+        move || {
+            std::fs::write(&target, generation)
+                .map(|()| true)
+                .map_err(|_| "state_unavailable")
+        }
+    };
+    let queued = Bind::Late(Late::Spent(Duration::ZERO));
+    // Generation 4 queued and landed.
+    assert_eq!(
+        generations
+            .write(&path, 4, true, &Bound::step(Some(LONG)), write("4"))
+            .await,
+        Bind::Done(true)
+    );
+    // Hold the queue; queue generation 6 twice, a held job between them.
+    let (held, running, release) = gated_job(&path, || ());
+    drop(held);
+    running.await.unwrap();
+    assert_eq!(
+        generations
+            .write(&path, 6, true, &queue_only, || Err("state_unavailable"))
+            .await,
+        queued
+    );
+    let (between, between_running, release_between) = gated_job(&path, || ());
+    drop(between);
+    assert_eq!(
+        generations
+            .write(&path, 6, true, &queue_only, write("6"))
+            .await,
+        queued
+    );
+    // The first 6 fails and gives `queued` back to 4 while the second 6 is
+    // still queued; then generation 5 is asked for, and queued behind it.
+    drop(release);
+    between_running.await.unwrap();
+    let late = generations
+        .write(&path, 5, true, &queue_only, write("5"))
+        .await;
+    drop(release_between);
+    state::drain(&path).await;
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "6",
+        "generation 5 overwrote generation 6, which landed ahead of it ({late:?})"
+    );
+}
+
+// Review round 3, item 2: close starts the subagent markers' removal before
+// anything it waits on, here a detach request the daemon does not answer.
+//
+// A real bound: each request gives up after 5 s (`request` in adapter.rs),
+// so a removal started only after the detach would start 5 s after that
+// request was sent. The check below allows 3 s from the request's arrival
+// for a removal started before it to be seen, which takes a thread start.
+#[tokio::test]
+async fn close_removes_the_subagent_markers_before_it_waits_for_the_detach() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let adapter = enter_within(adapter_config(&fixture, &home), LONG, LONG)
+        .await
+        .unwrap();
+    let digest = home.0.join("digest.txt");
+    std::fs::write(home.0.join("digest.sub-child"), "child\n").unwrap();
+    let markers = state::slow_disk::hold_markers(&digest);
+    let (detach, mut detaching) = Answer::json(200, json!({})).gated();
+    fixture.answer("detach", detach);
+    let closing = tokio::spawn(async move { adapter.close().await });
+    tokio::time::timeout(SOON, detaching.wait())
+        .await
+        .expect("close sent no detach request");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while state::slow_disk::markers_reached(&digest) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the subagent markers' removal waited for the detach request");
+    markers.open();
+    tokio::time::timeout(SOON, async {
+        while home.0.join("digest.sub-child").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the subagent markers were not removed");
+    detaching.release();
+    tokio::time::timeout(SOON, closing)
+        .await
+        .expect("close did not return")
+        .unwrap();
+}
+
+// Review round 3, item 1: when the removal of the files beside the digest
+// is itself the job that outlasts close's bound (only its subagent markers'
+// step is held, nothing queued ahead of it), close says the exit waits for
+// it, and the process does: it ends only once the removal has run, and no
+// file beside the digest is left.
+//
+// A real wait: the step must run out. Close returns at STEP (20 s), and
+// LIMIT leaves 10 s beyond it; the entry's own writes get STEP too, far
+// above a healthy write (the slowest `sync_all` measured on the Windows dev
+// VM on 2026-10-19 took 3.1 s, `Timing` in board.rs).
+#[test]
+fn close_whose_own_removal_runs_over_says_the_exit_waits_for_it() {
+    const CLOSED: &str = "test: close returned";
+    const STEP: Duration = Duration::from_secs(20);
+    const LIMIT: Duration = Duration::from_secs(30);
+    let name = "close_whose_own_removal_runs_over_says_the_exit_waits_for_it";
+    if std::env::var(CHILD).ok().as_deref() == Some(name) {
+        let home = Home(std::env::var_os(CHILD_HOME).unwrap().into());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let fixture = Fixture::new(0);
+            let adapter = enter_within(t3_config(&fixture, &home), LONG, STEP)
+                .await
+                .unwrap();
+            let digest = home.0.join("digest.txt");
+            state::drain(&digest).await;
+            for extension in ["seen", "ring", "turn"] {
+                std::fs::write(digest.with_extension(extension), "1\n").unwrap();
+            }
+            std::fs::write(home.0.join("digest.sub-child"), "child\n").unwrap();
+            // The parent ends the hold by writing `release`.
+            let markers = state::slow_disk::hold_markers(&digest);
+            let release = home.0.join("release");
+            std::thread::spawn(move || {
+                while !release.exists() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                markers.open();
+            });
+            tokio::time::timeout(LIMIT, adapter.close())
+                .await
+                .expect("close waited past its bound");
+            eprintln!("{CLOSED}");
+        });
+        // The parent's folder: it removes it.
+        std::mem::forget(home);
+        drop(runtime);
+        return;
+    }
+    use std::io::BufRead;
+    let home = Home::new();
+    let mut child = Child(
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("board::enter_budget_tests::{name}"),
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, name)
+            .env(CHILD_HOME, &home.0)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let (lines, read) = std::sync::mpsc::channel();
+    for stream in [
+        Box::new(child.0.stdout.take().unwrap()) as Box<dyn std::io::Read + Send>,
+        Box::new(child.0.stderr.take().unwrap()),
+    ] {
+        let lines = lines.clone();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stream).lines() {
+                let _ = lines.send(line.unwrap_or_default());
+            }
+        });
+    }
+    drop(lines);
+    let mut output = Vec::new();
+    while output.last().is_none_or(|line: &String| line != CLOSED) {
+        let line = read
+            .recv_timeout(LIMIT + SOON)
+            .unwrap_or_else(|_| panic!("close did not return in time: {output:#?}"));
+        output.push(line);
+    }
+    // The removal is held, so the process is still here, joining it.
+    assert!(child.0.try_wait().unwrap().is_none(), "{output:#?}");
+    let given_up = output
+        .iter()
+        .filter(|line| line.contains("while this session closed, a board file job in"))
+        .collect::<Vec<_>>();
+    assert_eq!(given_up.len(), 1, "{output:#?}");
+    assert!(
+        given_up[0].ends_with("was still running after the 20 s close waits; that job is the removal of this session's files there (digest.txt, digest.seen, digest.ring, digest.turn, and digest.agent, digest.t3 while they name this session), which finishes before this process exits: the exit waits for it on that disk if it must; the removal of its subagent markers is still running, and this process waits for it before it exits. Fix: check that disk."),
+        "{}",
+        given_up[0]
+    );
+    assert!(home.0.join("digest.txt").exists());
+    std::fs::write(home.0.join("release"), "").unwrap();
+    loop {
+        match read.recv_timeout(SOON) {
+            Ok(line) => output.push(line),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(_) => panic!("the process did not exit: {output:#?}"),
+        }
+    }
+    let status = child.0.wait().unwrap();
+    assert!(status.success(), "{output:#?}");
+    assert!(
+        output.iter().any(|line| line.contains("1 passed")),
+        "{output:#?}"
+    );
+    assert_eq!(
+        names_with(&home.0, "digest."),
+        Vec::<String>::new(),
+        "the exit left files its running removal was to remove"
+    );
 }

@@ -1185,8 +1185,19 @@ pub(crate) mod slow_disk {
             .push((digest.to_owned(), latch.clone()));
         Gate(latch, &HOLDS)
     }
-    /// Wait while a [`hold_markers`] of `digest` is closed.
+    static REACHED: LazyLock<StdMutex<HashMap<PathBuf, usize>>> = LazyLock::new(Default::default);
+    /// How many removals of `digest`'s subagent markers have started.
+    pub(crate) fn markers_reached(digest: &Path) -> usize {
+        REACHED.lock().unwrap().get(digest).copied().unwrap_or(0)
+    }
+    /// Count a removal of `digest`'s subagent markers as started, then wait
+    /// while a [`hold_markers`] of `digest` is closed.
     pub(crate) fn markers_held(digest: &Path) {
+        *REACHED
+            .lock()
+            .unwrap()
+            .entry(digest.to_owned())
+            .or_default() += 1;
         let latch = HOLDS
             .lock()
             .unwrap()
