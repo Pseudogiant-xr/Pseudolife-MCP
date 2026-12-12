@@ -43,8 +43,9 @@ pub fn is_aggregate_value(value: &str) -> bool {
 }
 
 /// The words of a member value for `contained_members`: the runs of
-/// alphanumeric characters and `_` (Python's `\w`) in its normalised value,
-/// without the articles.
+/// Unicode alphanumeric characters and `_` in its normalised value, without
+/// the articles. Unlike Python's `\w`, a combining vowel sign (Devanagari,
+/// Thai) stays inside its word instead of splitting it.
 fn member_words(value: &str) -> BTreeSet<String> {
     norm_value(value)
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
@@ -387,10 +388,10 @@ impl CortexStore {
             return outcome("member_capped", None);
         }
         let contained = self.contained_members(&members, w.member);
-        if crate::mutants::active("mcp-set-add-contained-confirms") {
-            if let Some(&i) = contained.first() {
-                return outcome("member_confirmed", Some(i));
-            }
+        if crate::mutants::active("mcp-set-add-contained-confirms")
+            && let Some(&i) = contained.first()
+        {
+            return outcome("member_confirmed", Some(i));
         }
         self.dirty_slots.insert(key.clone());
         let mut rec = member_record(
@@ -563,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hydrated_member_without_an_embedding_never_dedups_by_cosine() {
+    fn a_hydrated_member_without_an_embedding_takes_a_different_value_beside_it() {
         let mut m = rec("box", "tags", "alpha");
         m.kind = "member".into();
         m.embedding = None;

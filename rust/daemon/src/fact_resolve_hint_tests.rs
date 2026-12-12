@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::labels::py_repr;
 use crate::read::fact_get::alias_tests::{alias, assistant_join, call, fixture_app};
 
-/// Members the 0.9 member dedup keeps apart. A member embeds as
+/// Values whose embeddings sit apart. A member embeds as
 /// `"{entity} {attribute} {member}"`, and the offline fixture embedder
 /// places a text only by its share of even and odd vocabulary ids (unknown
 /// words are odd; these four words are even). Against an all-unknown
@@ -131,7 +131,7 @@ async fn follow_add(
     value: &str,
     members: Option<&[&str]>,
     fails: &mut Vec<String>,
-) {
+) -> Value {
     let at = format!("add {value:?} at ({entity:?}, {attribute:?})");
     let added = call(
         app,
@@ -159,6 +159,7 @@ async fn follow_add(
             member_values(&got)
         ));
     }
+    added
 }
 
 #[tokio::test]
@@ -259,12 +260,16 @@ async fn following_a_resolve_hint_works_or_names_the_next_call() {
     )
     .await;
     assert_eq!(converted["action"], "member_added", "fixture: {converted}");
+    // "bronze" shares no word with the added member: nothing is listed.
+    if converted.get("contained_members").is_some() {
+        fails.push(format!("Lyra add lists a member: {converted}"));
+    }
     let calls = set_calls("Lyra Store", "tier", SHORT);
     let got = fact_get(&app, "Lyra Store", "tier").await;
     assert_eq!(got["record"]["kind"], "set", "fixture: {got}");
     check_set_hint("read Lyra tier", &got, &calls, &mut fails);
     check_refusal(&app, "Lyra Store", "tier", &calls, &mut fails).await;
-    follow_add(
+    let added = follow_add(
         &app,
         "Lyra Store",
         "tier",
@@ -273,6 +278,11 @@ async fn following_a_resolve_hint_works_or_names_the_next_call() {
         &mut fails,
     )
     .await;
+    // Through the real tool body: `LONG` holds every word of `SHORT`, so
+    // the add lists it, and the add is still a new member (#2285).
+    if added["contained_members"] != json!([LONG]) {
+        fails.push(format!("Lyra add of SHORT does not list LONG: {added}"));
+    }
 
     // The alias retry serves the canonical's settled scalar while the park
     // sits on a set slot under the typed name: the hint follows the
