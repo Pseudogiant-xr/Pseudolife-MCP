@@ -61,6 +61,327 @@ pub fn member_cosine(member: Option<&[f32]>, emb: &[f32]) -> f64 {
     f64::from(sum_products(m, emb) / denom)
 }
 
+/// Articles: a rewording may add, drop or swap one ("Owns a bicycle" is
+/// "Owns the bicycle").
+const MEMBER_ARTICLES: [&str; 3] = ["a", "an", "the"];
+
+/// Present-tense `be`/`do`/`have` and their class. A rewording may add or
+/// drop them ("Is a vegetarian" is "Vegetarian"), but two members that both
+/// have some must have the same classes at the same places ("Is a doctor"
+/// is not "Has a doctor"). Past and modal forms (was, did, had, will,
+/// could) stay content words, because they change the fact (#2285).
+#[rustfmt::skip]
+const MEMBER_AUXILIARIES: [(&str, &str); 10] = [
+    ("is", "is"), ("are", "is"), ("am", "is"), ("be", "be"), ("been", "been"),
+    ("being", "being"), ("do", "do"), ("does", "do"), ("has", "has"), ("have", "has"),
+];
+
+/// Possessive determiners and pronouns. A rewording may add or drop them
+/// ("Visits his parents" is "Visits parents"), but two members that both
+/// have some must have the same ones at the same places ("his dog" is not
+/// "her dog").
+#[rustfmt::skip]
+const MEMBER_POSSESSIVES: [&str; 12] = [
+    "his", "her", "hers", "their", "theirs", "my", "mine", "our", "ours", "your", "yours", "its",
+];
+
+/// Word forms that name the same thing: unit names, their plurals and their
+/// usual abbreviations, so "5 km" is "five kilometres", and "each" for
+/// "every". One-letter symbols ("m", "g", "h") are left out, because each
+/// names more than one unit (metres, minutes, million) and a false merge
+/// loses a fact. Only member dedup reads these; the scalar echo check keeps
+/// its own keys.
+#[rustfmt::skip]
+const MEMBER_FOLDS: [(&str, &str); 59] = [
+    ("each", "every"),
+    ("kilometre", "km"), ("kilometres", "km"), ("kilometer", "km"), ("kilometers", "km"),
+    ("metre", "meter"), ("metres", "meter"), ("meters", "meter"),
+    ("centimetre", "cm"), ("centimetres", "cm"), ("centimeter", "cm"), ("centimeters", "cm"),
+    ("millimetre", "mm"), ("millimetres", "mm"), ("millimeter", "mm"), ("millimeters", "mm"),
+    ("miles", "mile"), ("feet", "foot"), ("ft", "foot"), ("inches", "inch"),
+    ("kilogram", "kg"), ("kilograms", "kg"), ("kilo", "kg"), ("kilos", "kg"),
+    ("grams", "gram"), ("lbs", "lb"), ("pound", "lb"), ("pounds", "lb"),
+    ("litres", "litre"), ("liter", "litre"), ("liters", "litre"),
+    ("millilitre", "ml"), ("millilitres", "ml"), ("milliliter", "ml"), ("milliliters", "ml"),
+    ("seconds", "second"), ("sec", "second"), ("secs", "second"),
+    ("minutes", "minute"), ("min", "minute"), ("mins", "minute"),
+    ("hours", "hour"), ("hr", "hour"), ("hrs", "hour"),
+    ("days", "day"), ("weeks", "week"), ("months", "month"), ("years", "year"),
+    ("yr", "year"), ("yrs", "year"), ("decades", "decade"),
+    ("dollars", "dollar"), ("cents", "cent"), ("euros", "euro"),
+    ("degrees", "degree"),
+    ("tonnes", "tonne"), ("tons", "ton"), ("kms", "km"), ("kgs", "kg"),
+];
+
+/// A negated auxiliary written as one word, and the word it negates:
+/// "doesnt" is "does not", "cannot" is "can not".
+#[rustfmt::skip]
+const MEMBER_BARE_NEGATIONS: [(&str, &str); 21] = [
+    ("cannot", "can"), ("dont", "do"), ("doesnt", "does"), ("didnt", "did"), ("isnt", "is"),
+    ("arent", "are"), ("wasnt", "was"), ("werent", "were"), ("hasnt", "has"),
+    ("havent", "have"), ("hadnt", "had"), ("cant", "can"), ("couldnt", "could"),
+    ("wouldnt", "would"), ("shouldnt", "should"), ("wont", "will"), ("mustnt", "must"),
+    ("aint", "is"), ("neednt", "need"), ("mightnt", "might"), ("shant", "shall"),
+];
+
+/// The stem a "n't" contraction leaves before its `t` ("doesn't" tokenises
+/// to `doesn` and `t`, "can't" to `can` and `t`), and the word it negates.
+#[rustfmt::skip]
+const MEMBER_CONTRACTION_STEMS: [(&str, &str); 20] = [
+    ("don", "do"), ("doesn", "does"), ("didn", "did"), ("isn", "is"), ("aren", "are"),
+    ("wasn", "was"), ("weren", "were"), ("hasn", "has"), ("haven", "have"), ("hadn", "had"),
+    ("can", "can"), ("couldn", "could"), ("wouldn", "would"), ("shouldn", "should"),
+    ("won", "will"), ("mustn", "must"), ("ain", "is"), ("needn", "need"),
+    ("mightn", "might"), ("shan", "shall"),
+];
+
+/// What a word after an apostrophe stands for: "'ve" is "have", "'re" "are",
+/// "'m" "am" and "'s" "is" (or "has", or a possessive), all then dropped as
+/// function words; "'ll" is "will". "'d" (had or would) stays a word.
+#[rustfmt::skip]
+const MEMBER_APOSTROPHE_SUFFIXES: [(&str, &str); 5] = [
+    ("s", "is"), ("ve", "have"), ("re", "are"), ("m", "am"), ("ll", "will"),
+];
+
+/// The apostrophes a contraction is written with, typographic and mistyped
+/// ones included.
+const MEMBER_APOSTROPHES: [char; 5] = ['\'', '\u{2019}', '\u{2bc}', '\u{2018}', '\u{b4}'];
+
+/// Punctuation that only separates words: it makes no word of its own, but
+/// a spelled number does not join across it ("twenty, five" is not 25). A
+/// full stop or comma between digits, and a hyphen not between two letters,
+/// are symbols instead (`member_pieces`).
+#[rustfmt::skip]
+const MEMBER_BREAKS: [char; 22] = [
+    ',', ';', ':', '!', '?', '.', '"', '(', ')', '[', ']', '{', '}', '\u{201c}', '\u{201d}',
+    '\u{ab}', '\u{bb}', '\u{2026}', '\u{2013}', '\u{2014}', '\u{bf}', '\u{a1}',
+];
+
+fn lookup<'a>(table: &[(&'a str, &'a str)], t: &str) -> Option<&'a str> {
+    table.iter().find(|(k, _)| *k == t).map(|(_, v)| *v)
+}
+
+/// One piece of a member's text (`member_pieces`).
+#[derive(Debug, PartialEq)]
+enum Piece {
+    /// Letters or digits. `apos` when an apostrophe inside a word stands
+    /// right before it ("doesn't" is `doesn`, then `t`); `glued` when it was
+    /// split from the word before at a change between digit and letter
+    /// ("5a" is `5`, then a glued `a`, which is never a function word).
+    Word {
+        text: String,
+        apos: bool,
+        glued: bool,
+    },
+    /// A character that carries meaning and is a word of its own: a sign, a
+    /// currency, `#`, `%`, `/`, a decimal point or a hyphen next to a digit.
+    Symbol(char),
+    /// Separating punctuation (`MEMBER_BREAKS`).
+    Break,
+}
+
+/// A member's text in pieces: NFC, casefolded (`norm_value`), split on
+/// whitespace and punctuation and between a digit and a letter ("5km" is
+/// "5 km"). A combining mark stays in its word. A comma before exactly three
+/// digits groups a number ("5,000" is 5000); a hyphen between two letters
+/// only joins them ("twenty-five", like "twenty five").
+fn member_pieces(value: &str) -> Vec<Piece> {
+    use unicode_normalization::UnicodeNormalization;
+    use unicode_normalization::char::canonical_combining_class;
+    let chars: Vec<char> = norm_value(value).nfc().collect();
+    let digit = |i: usize| chars.get(i).is_some_and(|c| c.is_numeric());
+    let letter = |i: usize| chars.get(i).is_some_and(|c| c.is_alphabetic());
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let (mut apos, mut glued, mut pending_apos) = (false, false, false);
+    let flush = |cur: &mut String, out: &mut Vec<Piece>, apos: bool, glued: bool| {
+        if !cur.is_empty() {
+            out.push(Piece::Word {
+                text: std::mem::take(cur),
+                apos,
+                glued,
+            });
+        }
+    };
+    for (i, &c) in chars.iter().enumerate() {
+        let prev = i.checked_sub(1);
+        if c.is_alphanumeric() || (!cur.is_empty() && canonical_combining_class(c) != 0) {
+            // The word's own last character, not `prev`: a grouping comma
+            // stands between the digits of one number.
+            if c.is_alphanumeric() && cur.ends_with(|p: char| p.is_numeric() != c.is_numeric()) {
+                flush(&mut cur, &mut out, apos, glued);
+                (apos, glued) = (false, true);
+            } else if cur.is_empty() {
+                (apos, glued) = (pending_apos, false);
+            }
+            cur.push(c);
+            pending_apos = false;
+            continue;
+        }
+        let between_digits = prev.is_some_and(digit) && digit(i + 1);
+        if c == ',' && between_digits && (1..=3).all(|k| digit(i + k)) && !digit(i + 4) {
+            continue;
+        }
+        flush(&mut cur, &mut out, apos, glued);
+        pending_apos = false;
+        if c.is_whitespace() {
+            continue;
+        }
+        let in_word = prev.is_some_and(|p| chars[p].is_alphanumeric())
+            && chars.get(i + 1).is_some_and(|n| n.is_alphanumeric());
+        if MEMBER_APOSTROPHES.contains(&c) && in_word {
+            pending_apos = true;
+            continue;
+        }
+        if c == '-' && prev.is_some_and(letter) && letter(i + 1) {
+            continue;
+        }
+        let symbol = (between_digits && (c == ',' || c == '.'))
+            || (c == '.' && digit(i + 1))
+            || c == '-'
+            || !(MEMBER_BREAKS.contains(&c) || MEMBER_APOSTROPHES.contains(&c));
+        out.push(if symbol {
+            Piece::Symbol(c)
+        } else {
+            Piece::Break
+        });
+    }
+    flush(&mut cur, &mut out, apos, glued);
+    out
+}
+
+/// What a member states, for the dedup: its content words and symbols in
+/// order, repeats kept, and per place (one entry per word, then one for
+/// any after the last) the possessives and the auxiliaries that stood
+/// there. Articles are dropped; spelled cardinals become digits, a tens
+/// word and a unit one number ("twenty-five" is 25) and a number before
+/// "hundred" or "thousand" its product ("two hundred" is 200), only across
+/// whitespace or a hyphen; units and "each" are folded; a negation is the
+/// word `not` at its place ("doesn't" and "doesnt" are "does not").
+#[derive(Debug, PartialEq)]
+struct MemberContent {
+    words: Vec<String>,
+    possessives: Vec<Vec<String>>,
+    auxiliaries: Vec<Vec<String>>,
+}
+
+fn member_content(value: &str) -> MemberContent {
+    // Contractions and one-word negations to plain words first; `None` is a
+    // break, `Some((word, free))` a word that may be a function word when
+    // `free` (a glued piece never is).
+    let mut plain: Vec<Option<(String, bool)>> = Vec::new();
+    let word = |w: &str| Some((w.to_string(), true));
+    for piece in member_pieces(value) {
+        match piece {
+            Piece::Break => plain.push(None),
+            Piece::Symbol(c) => plain.push(Some((c.to_string(), false))),
+            Piece::Word { text, apos, glued } => {
+                if apos {
+                    let stem = match plain.last() {
+                        Some(Some((p, _))) => lookup(&MEMBER_CONTRACTION_STEMS, p),
+                        _ => None,
+                    };
+                    if text == "t"
+                        && let Some(base) = stem
+                    {
+                        plain.pop();
+                        plain.extend([word(base), word("not")]);
+                        continue;
+                    }
+                    if let Some(full) = lookup(&MEMBER_APOSTROPHE_SUFFIXES, &text) {
+                        plain.push(word(full));
+                        continue;
+                    }
+                }
+                match lookup(&MEMBER_BARE_NEGATIONS, &text).filter(|_| !glued) {
+                    Some(base) => plain.extend([word(base), word("not")]),
+                    None => plain.push(Some((text, !glued))),
+                }
+            }
+        }
+    }
+    let mut content = MemberContent {
+        words: Vec::new(),
+        possessives: Vec::new(),
+        auxiliaries: Vec::new(),
+    };
+    let (mut poss, mut aux): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    // The last word pushed, when it is a spelled number with nothing
+    // between it and here: its value and whether a unit may still join it.
+    let mut last_spelled: Option<(u64, bool)> = None;
+    for item in plain {
+        let Some((t, free)) = item else {
+            last_spelled = None;
+            continue;
+        };
+        if free {
+            if MEMBER_ARTICLES.contains(&t.as_str()) {
+                last_spelled = None;
+                continue;
+            }
+            if MEMBER_POSSESSIVES.contains(&t.as_str()) {
+                poss.push(t);
+                last_spelled = None;
+                continue;
+            }
+            if let Some(class) = lookup(&MEMBER_AUXILIARIES, &t) {
+                aux.push(class.to_string());
+                last_spelled = None;
+                continue;
+            }
+        }
+        let spelled =
+            lookup(&crate::dream::gates::SPELLED_NUMBERS, &t).and_then(|d| d.parse::<u64>().ok());
+        if let (Some(n), Some((prev, tens))) = (spelled, last_spelled) {
+            let joined = if tens && (1..=9).contains(&n) {
+                Some(prev + n)
+            } else if (n == 100 || n == 1000) && prev < n {
+                Some(prev * n)
+            } else {
+                None
+            };
+            if let (Some(v), Some(w)) = (joined, content.words.last_mut()) {
+                *w = v.to_string();
+                last_spelled = Some((v, false));
+                continue;
+            }
+        }
+        last_spelled = spelled.map(|n| (n, (20..=90).contains(&n) && n % 10 == 0));
+        content.words.push(match spelled {
+            Some(n) => n.to_string(),
+            None => lookup(&MEMBER_FOLDS, &t).map_or(t, str::to_string),
+        });
+        content.possessives.push(std::mem::take(&mut poss));
+        content.auxiliaries.push(std::mem::take(&mut aux));
+    }
+    content.possessives.push(poss);
+    content.auxiliaries.push(aux);
+    content
+}
+
+/// Whether one member's per-place possessives (or auxiliaries) fit the
+/// other's: a member with none fits any, and two that both have some must
+/// have the same at the same places ("his cat and the dog" is not "the cat
+/// and his dog").
+fn same_places(a: &[Vec<String>], b: &[Vec<String>]) -> bool {
+    let none = |s: &[Vec<String>]| s.iter().all(Vec::is_empty);
+    none(a) || none(b) || a == b
+}
+
+/// Whether two members state the same fact as far as their words show: the
+/// same content words and symbols in the same order (`member_content`), and
+/// possessives and auxiliaries that fit (`same_places`). A cosine
+/// near-match alone is not enough, since under the default embedder members
+/// that differ in one word ("Has a cat", "Has a dog"; "six" and "nine"
+/// months) embed at 0.92-0.98 once the entity and attribute are prefixed
+/// (#2285, measured through a daemon on 12 December 2026).
+pub fn same_member_content(a: &str, b: &str) -> bool {
+    let (a, b) = (member_content(a), member_content(b));
+    a.words == b.words
+        && same_places(&a.possessives, &b.possessives)
+        && same_places(&a.auxiliaries, &b.auxiliaries)
+}
+
 /// One member add, as `service.set_add` hands it to `add_member`.
 pub struct MemberWrite<'a> {
     pub entity: &'a str,
@@ -327,14 +648,20 @@ impl CortexStore {
                 self.convert_to_set(idx, &key, w);
             }
         }
-        // Dedup against the current members: the same normalised value, or
-        // an embedding at least MEMBER_DEDUP_COSINE close.
+        // Dedup against the current members: the same normalised value, or a
+        // restatement (`same_member_content`). The words decide; the cosine
+        // (at least MEMBER_DEDUP_COSINE, kept from Python) is a pre-filter
+        // that a restatement clears in practice, and it no longer confirms on
+        // its own (#2285: it merged members that differ in one word, and the
+        // new one was lost).
         let members = self.members.get(&key).cloned().unwrap_or_default();
         for &i in &members {
             let m = &self.records[i];
             let same_norm = norm_value(&m.value) == nv;
             let near = !crate::mutants::active("mcp-set-add-no-cosine-dedup")
-                && member_cosine(m.embedding.as_deref(), &w.embedding) >= MEMBER_DEDUP_COSINE;
+                && member_cosine(m.embedding.as_deref(), &w.embedding) >= MEMBER_DEDUP_COSINE
+                && (crate::mutants::active("mcp-set-add-no-content-check")
+                    || same_member_content(&m.value, w.member));
             if same_norm || near {
                 self.dirty_slots.insert(key.clone());
                 let m = &mut self.records[i];
@@ -568,7 +895,9 @@ mod tests {
         assert_eq!(r.action, "member_added");
         assert!(s.contenders_for("box", "tags").is_empty());
 
-        // A later member near the parked value: the add only confirms it.
+        // A member near the parked value that restates it ("the gamma"):
+        // adding the parked value then only confirms that member (a near
+        // member with other content words is a new member, #2285).
         assert_eq!(
             s.add_member(&join("gamma", one_hot(2), 4.0)).action,
             "contested"
@@ -576,7 +905,8 @@ mod tests {
         let mut near = one_hot(2);
         near[3] = 0.1;
         assert_eq!(
-            s.add_member(&add("box", "tags", "delta", near, 5.0)).action,
+            s.add_member(&add("box", "tags", "the gamma", near, 5.0))
+                .action,
             "member_added"
         );
         let r = s.add_member(&add("box", "tags", "gamma", one_hot(2), 6.0));
@@ -766,6 +1096,7 @@ mod tests {
             ("Team standup on Monday", "Team standup on Friday"),
             ("Lives in Melbourne", "Lives in Perth"),
             ("Feature flag enabled", "Feature flag disabled"),
+            ("Prefers dark roast coffee", "Prefers light roast coffee"),
         ] {
             assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
         }
@@ -788,6 +1119,23 @@ mod tests {
                 "Runs 5 km every morning",
                 "Runs five kilometres every morning",
             ),
+            ("Does not eat meat", "Doesn't eat meat"),
+            ("Runs each morning", "Runs every morning"),
+            (
+                "Runs 25 km every morning",
+                "Runs twenty-five kilometres every morning",
+            ),
+            ("Runs 5km every morning", "Runs 5 km every morning"),
+            (
+                "We have backed up the database",
+                "We've backed up the database",
+            ),
+            ("Looks after the dog", "Looks after his dog"),
+            (
+                "Walks 5,000 steps every morning",
+                "Walks 5000 steps every morning",
+            ),
+            ("Caf\u{e9} de Flore", "Cafe\u{301} de Flore"),
         ] {
             assert_eq!(
                 near_add(a, b),
@@ -797,20 +1145,33 @@ mod tests {
         }
     }
 
-    /// The exact normalised match confirms whatever the embedding says.
+    /// A near member that swaps one content word states another fact,
+    /// whatever kind of word it is (#2285's probes: 0.92-0.99 under real
+    /// slot names).
     #[test]
-    fn an_exact_member_confirms_even_at_a_distant_embedding() {
-        let mut s = CortexStore::default();
-        s.add_member(&add("Alex", "routines", "Runs 5 km", vec![1.0, 0.0], 1.0));
-        let r = s.add_member(&add(
-            "alex",
-            "Routines",
-            "  runs 5 KM ",
-            vec![0.0, 1.0],
-            2.0,
-        ));
-        assert_eq!(r.action, "member_confirmed");
-        assert_eq!(s.members("Alex", "routines").len(), 1);
+    fn near_members_that_swap_a_content_word_are_both_kept() {
+        for (a, b) in [
+            ("Prefers dark roast coffee", "Prefers light roast coffee"),
+            ("Has a cat", "Has a dog"),
+            ("Owns a red bicycle", "Owns a blue bicycle"),
+            ("Drinks tea every morning", "Drinks coffee every morning"),
+            ("Allergic to peanuts", "Allergic to shellfish"),
+            ("Plays guitar", "Plays piano"),
+            (
+                "Works from home on Fridays",
+                "Works from the office on Fridays",
+            ),
+            ("Likes spicy food", "Dislikes spicy food"),
+            ("Is vegetarian", "Was vegetarian"),
+            ("Flies to Sydney", "Flies from Sydney"),
+            ("Caf\u{e9} au lait", "Th\u{e9} au lait"),
+            (
+                "\u{30b3}\u{30fc}\u{30d2}\u{30fc}\u{304c}\u{597d}\u{304d}",
+                "\u{7d05}\u{8336}\u{304c}\u{597d}\u{304d}",
+            ),
+        ] {
+            assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
+        }
     }
 
     /// A near member that holds the same values in another order states
@@ -833,6 +1194,20 @@ mod tests {
         }
     }
 
+    /// Two different possessives at one place are two facts; one against
+    /// none is a rewording.
+    #[test]
+    fn near_members_with_different_possessives_are_both_kept() {
+        assert_eq!(
+            near_add("Looks after his dog", "Looks after her dog"),
+            [("member_added", 2); 2]
+        );
+        assert_eq!(
+            near_add("Looks after his dog", "Looks after the dog"),
+            [("member_confirmed", 1); 2]
+        );
+    }
+
     /// Symbols, auxiliaries and possessives that differ state different
     /// facts (the opener's review of #2285: each merged when they were
     /// dropped).
@@ -850,6 +1225,373 @@ mod tests {
         ] {
             assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
         }
+    }
+
+    /// The cosine is still a necessary condition: a restatement whose
+    /// embedding is below MEMBER_DEDUP_COSINE is a new member.
+    #[test]
+    fn a_restatement_at_a_distant_embedding_is_added() {
+        let mut s = CortexStore::default();
+        s.add_member(&add("Alex", "routines", "Runs 5 km", vec![1.0, 0.0], 1.0));
+        let r = s.add_member(&add(
+            "Alex",
+            "routines",
+            "Runs five kilometres",
+            vec![0.0, 1.0],
+            2.0,
+        ));
+        assert_eq!(r.action, "member_added");
+        assert_eq!(s.members("Alex", "routines").len(), 2);
+    }
+
+    /// A rewording that adds a content word is a second member: a duplicate
+    /// to tidy later, never a lost fact (the ruled trade-off, #2285).
+    #[test]
+    fn a_near_member_that_adds_a_content_word_is_added() {
+        assert_eq!(
+            near_add("Jellyfin media server", "Jellyfin media streaming server"),
+            [("member_added", 2); 2]
+        );
+    }
+
+    #[test]
+    fn member_content_drops_function_words_only() {
+        // Articles, a lone possessive and present-tense be/do/have.
+        for (a, b) in [
+            (
+                "Visits parents every six months",
+                "Visits his parents every six months",
+            ),
+            ("Owns bicycle", "Owns a bicycle"),
+            ("Owns the bicycle", "Owns an bicycle"),
+            ("Alex's bike", "Alex bike"),
+            ("Keeps keys in the drawer", "Keeps her keys in the drawer"),
+            ("Is a vegetarian", "Vegetarian"),
+            ("Has a cat", "cat"),
+            ("Have been to Japan", "To Japan"),
+        ] {
+            assert!(same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(same_member_content(b, a), "{b:?} / {a:?}");
+        }
+        // Near misses: past, modal and other content words count.
+        for (a, b) in [
+            ("Has a cat", "Had a cat"),
+            ("Does yoga", "Did yoga"),
+            ("Is vegetarian", "Was vegetarian"),
+            ("Travels in May", "Will travel in May"),
+            ("Owns a bicycle", "Owns a bicycle and a car"),
+            ("Flies to Sydney", "Flies from Sydney"),
+        ] {
+            assert!(!same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(!same_member_content(b, a), "{b:?} / {a:?}");
+        }
+    }
+
+    #[test]
+    fn member_content_folds_numbers_units_and_each() {
+        for (a, b) in [
+            (
+                "Visits parents every 6 months",
+                "Visits parents every six months",
+            ),
+            (
+                "Runs 5 km every morning",
+                "Runs five kilometres every morning",
+            ),
+            ("Runs 5 kilometers", "runs 5 KM"),
+            ("Sleeps 8 hours", "Sleeps eight hrs"),
+            ("Walks 2 miles daily", "Walks two mile daily"),
+            ("Runs each morning", "Runs every morning"),
+            ("Budget of twenty dollars", "Budget of 20 dollar"),
+            ("Runs 5km every morning", "Runs 5 km every morning"),
+        ] {
+            assert!(same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(same_member_content(b, a), "{b:?} / {a:?}");
+        }
+        for (a, b) in [
+            (
+                "Visits parents every six months",
+                "Visits parents every nine months",
+            ),
+            ("Runs 5 km", "Runs 10 km"),
+            ("Runs 5 km", "Runs 5 miles"),
+            ("Sleeps 8 hours", "Sleeps 8 minutes"),
+            ("Runs 2.5 km", "Runs 25 km"),
+            ("Backup runs daily", "Backup runs weekly"),
+            ("Team standup on Monday", "Team standup on Friday"),
+        ] {
+            assert!(!same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(!same_member_content(b, a), "{b:?} / {a:?}");
+        }
+    }
+
+    #[test]
+    fn member_content_keeps_different_possessives_apart() {
+        for (a, b) in [
+            ("Looks after his dog", "Looks after dog"),
+            ("Looks after his dog", "Looks after his dog"),
+            ("The dog is mine", "The dog"),
+        ] {
+            assert!(same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(same_member_content(b, a), "{b:?} / {a:?}");
+        }
+        for (a, b) in [
+            ("Looks after his dog", "Looks after her dog"),
+            (
+                "Keeps their keys in the drawer",
+                "Keeps her keys in the drawer",
+            ),
+            ("The dog is mine", "The dog is yours"),
+            ("My car", "Your car"),
+            // A possessive moved to another word.
+            ("Feeds his cat and the dog", "Feeds the cat and his dog"),
+        ] {
+            assert!(!same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(!same_member_content(b, a), "{b:?} / {a:?}");
+        }
+    }
+
+    #[test]
+    fn member_content_keeps_word_order_and_repeats() {
+        for (a, b) in [
+            ("Runs 5 km in 10 minutes", "Runs 10 km in 5 minutes"),
+            ("Meeting on 12/11", "Meeting on 11/12"),
+            ("Due 2026-11-12", "Due 2026-12-11"),
+            ("Runs 2.5 km", "Runs 5.2 km"),
+            ("Version 1.2", "Version 2.1"),
+            ("Version 1.2", "Version 12"),
+            ("Lost to Chelsea 2-1", "Lost to Chelsea 1-2"),
+            ("Flight from Sydney to Perth", "Flight from Perth to Sydney"),
+            ("Alice manages Bob", "Bob manages Alice"),
+            ("Bye", "Bye bye"),
+        ] {
+            assert!(!same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(!same_member_content(b, a), "{b:?} / {a:?}");
+        }
+        // The same words in the same order, other separators.
+        for (a, b) in [
+            (
+                "Flight from Sydney to Perth",
+                "Flight: from Sydney, to Perth",
+            ),
+            ("Lives in Perth", "Lives in Perth."),
+        ] {
+            assert!(same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(same_member_content(b, a), "{b:?} / {a:?}");
+        }
+    }
+
+    #[test]
+    fn member_content_keeps_symbols_that_carry_meaning() {
+        for (a, b) in [
+            ("Prefers C++", "Prefers C#"),
+            ("Prefers C++", "Prefers C"),
+            ("Timezone UTC+10", "Timezone UTC-10"),
+            ("Low of -5 degrees", "Low of 5 degrees"),
+            ("Costs $5", "Costs \u{20ac}5"),
+            ("Dose 2.5 mg", "Dose 2-5 mg"),
+            ("Takes 1/2 cup", "Takes 1.2 cup"),
+            ("Blood type A+", "Blood type A-"),
+            // A letter split from a number is never an article.
+            ("Apartment 5A", "Apartment 5"),
+            // Another separator between digits is another symbol.
+            ("Meeting on 12/11", "Meeting on 12-11"),
+            ("Scores 2,1", "Scores 21"),
+            // A combining mark stays in its word.
+            ("pe\u{301}che\u{301}", "pe\u{302}che"),
+        ] {
+            assert!(!same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(!same_member_content(b, a), "{b:?} / {a:?}");
+        }
+        for (a, b) in [
+            (
+                "Flight from Sydney to Perth",
+                "Flight: from Sydney, to Perth!",
+            ),
+            ("Walks 5,000 steps", "Walks 5000 steps"),
+            ("Population 1,234,567", "Population 1234567"),
+            ("Five thousand steps", "5,000 steps"),
+            ("Caf\u{e9} de Flore", "Cafe\u{301} de Flore"),
+            ("Twenty-five", "Twenty five"),
+            ("Runs 5km", "Runs 5 km"),
+        ] {
+            assert!(same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(same_member_content(b, a), "{b:?} / {a:?}");
+        }
+    }
+
+    #[test]
+    fn member_content_compares_auxiliaries_by_place() {
+        for (a, b) in [
+            ("Is a vegetarian", "Vegetarian"),
+            ("Has been promoted", "Promoted"),
+            ("Parents are visiting", "Parents is visiting"),
+            ("Does not eat meat", "Doesn't eat meat"),
+        ] {
+            assert!(same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(same_member_content(b, a), "{b:?} / {a:?}");
+        }
+        for (a, b) in [
+            ("Is a doctor", "Has a doctor"),
+            ("Is a manager", "Has a manager"),
+            ("Has been promoted", "Is being promoted"),
+            ("He's finished", "He has finished"),
+        ] {
+            assert!(!same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(!same_member_content(b, a), "{b:?} / {a:?}");
+        }
+    }
+
+    #[test]
+    fn member_content_expands_apostrophe_contractions() {
+        for (a, b) in [
+            (
+                "We have backed up the database",
+                "We've backed up the database",
+            ),
+            ("The backups are encrypted", "The backups're encrypted"),
+            ("I am home", "I\u{2019}m home"),
+            ("It is raining", "It's raining"),
+            ("We will travel", "We'll travel"),
+            ("Alex's bike", "Alex bike"),
+        ] {
+            assert!(same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(same_member_content(b, a), "{b:?} / {a:?}");
+        }
+        for (a, b) in [
+            // "'d" is had or would: a word of its own.
+            ("We'd left early", "We left early"),
+            // A suffix counts only after an apostrophe inside a word.
+            ("Plan S", "Plan"),
+            ("We ve backed up", "We backed up"),
+        ] {
+            assert!(!same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(!same_member_content(b, a), "{b:?} / {a:?}");
+        }
+    }
+
+    #[test]
+    fn member_content_joins_spelled_compound_numbers() {
+        for (a, b) in [
+            ("Runs twenty-five kilometres", "Runs 25 km"),
+            ("Twenty five", "25"),
+            ("Two hundred dollars", "200 dollars"),
+            ("Five thousand steps", "5000 steps"),
+            ("A hundred days", "100 days"),
+            ("Twenty-five thousand", "25000"),
+        ] {
+            assert!(same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(same_member_content(b, a), "{b:?} / {a:?}");
+        }
+        for (a, b) in [
+            ("Runs twenty-five km", "Runs 20 km"),
+            ("Runs twenty-five km", "Runs 5 km"),
+            ("Twenty five", "Five twenty"),
+            // Only a tens word takes a unit, and only a smaller number is
+            // multiplied: no other spelled run is summed.
+            ("Ten five", "15"),
+            ("One two three", "6"),
+            ("Thousand hundred", "100000"),
+            ("Two hundred fifty", "250"),
+            // Only across whitespace or a hyphen, with nothing dropped.
+            ("Kids aged twenty, five and two", "Kids aged 25 and 2"),
+            ("Twenty, a hundred", "2000"),
+            ("Twenty a hundred", "2000"),
+        ] {
+            assert!(!same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(!same_member_content(b, a), "{b:?} / {a:?}");
+        }
+    }
+
+    #[test]
+    fn member_content_compares_negation_at_its_place() {
+        for (a, b) in [
+            ("Does not eat meat", "Doesn't eat meat"),
+            ("Does not eat meat", "Doesn\u{2019}t eat meat"),
+            ("Does not eat meat", "Doesnt eat meat"),
+            ("Cannot swim", "Can't swim"),
+            ("Can not swim", "Cant swim"),
+            ("Will not travel", "Won't travel"),
+            ("Did not finish", "Didn't finish"),
+            ("Is not home", "Isn't home"),
+            ("Need not worry", "Neednt worry"),
+            ("Does not eat meat", "Doesn\u{b4}t eat meat"),
+            ("Does not eat meat", "Doesn\u{2018}t eat meat"),
+        ] {
+            assert!(same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(same_member_content(b, a), "{b:?} / {a:?}");
+        }
+        for (a, b) in [
+            ("Eats meat", "Does not eat meat"),
+            ("Eats meat", "Doesn't eat meat"),
+            ("Can swim", "Cannot swim"),
+            ("Will travel", "Won't travel"),
+            ("Feature flag enabled", "Feature flag not enabled"),
+            ("Coffee with sugar", "Coffee without sugar"),
+            // A contraction stem is folded only before its `t`.
+            ("Won the race", "Will the race"),
+            // The negation's place counts, not only its presence.
+            ("Eats fish but not meat", "Eats meat but not fish"),
+            ("Not lunch but dinner", "Lunch but not dinner"),
+            // Another negating word is another word.
+            ("Coffee without sugar", "Coffee no sugar"),
+        ] {
+            assert!(!same_member_content(a, b), "{a:?} / {b:?}");
+            assert!(!same_member_content(b, a), "{b:?} / {a:?}");
+        }
+    }
+
+    /// A dream adds members through the same `add_member` (dream/run.rs
+    /// calls `set_members::set_add` with `dream: true`): the same check.
+    #[test]
+    fn a_dream_member_add_takes_the_same_content_check() {
+        let (e1, e2) = near_pair();
+        let dream = |m: &'static str, emb: Vec<f32>, t: f64| {
+            let mut w = add("Alex", "routines", m, emb, t);
+            w.support = Some("agent".into());
+            w.dream = true;
+            w
+        };
+        let mut s = CortexStore::default();
+        let six = "Visits parents every six months";
+        assert_eq!(
+            s.add_member(&dream(six, e1.clone(), 1.0)).action,
+            "member_added"
+        );
+        let r = s.add_member(&dream("Visits parents every nine months", e2.clone(), 2.0));
+        assert_eq!(r.action, "member_added");
+        let r = s.add_member(&dream("Visits his parents every six months", e2, 3.0));
+        assert_eq!(r.action, "member_confirmed");
+        assert_eq!(s.records[r.record.unwrap()].value, six);
+        assert_eq!(s.members("Alex", "routines").len(), 2);
+    }
+
+    /// A dream's near confirm (same content, other words) adds no tier; its
+    /// exact confirm does, with the `dream:` mark. The `member_guards`
+    /// golden covered the near case with "wrench set", which now adds a
+    /// content word and so is a new member (#2285).
+    #[test]
+    fn a_dream_near_confirm_accumulates_no_tier() {
+        let (e1, e2) = near_pair();
+        let mut s = CortexStore::default();
+        s.add_member(&add("garage", "tools", "wrench", e1.clone(), 1.0));
+        let mut near = add("garage", "tools", "the wrench", e2, 2.0);
+        near.support = Some("user".into());
+        near.dream = true;
+        let r = s.add_member(&near);
+        assert_eq!(r.action, "member_confirmed");
+        let m = &s.records[r.record.unwrap()];
+        assert!(m.support.is_empty() && m.provenance.is_empty(), "{m:?}");
+        let mut exact = add("garage", "tools", "Wrench", e1, 3.0);
+        exact.support = Some("user".into());
+        exact.dream = true;
+        let r = s.add_member(&exact);
+        assert_eq!(r.action, "member_confirmed");
+        let m = &s.records[r.record.unwrap()];
+        assert_eq!(
+            (m.support.as_slice(), m.provenance.as_slice()),
+            (&["user".to_string()][..], &["dream:user".to_string()][..])
+        );
     }
 
     /// The cap fixture's tags ("tag-000" ... "tag-101") embed at 0.9 or
@@ -872,12 +1614,19 @@ mod tests {
         assert_eq!(s.members("cap box", "tags").len(), MAX_CURRENT_MEMBERS);
     }
 
-    /// Two different possessives at one place are two facts.
+    /// The exact normalised match confirms whatever the embedding says.
     #[test]
-    fn near_members_with_different_possessives_are_both_kept() {
-        assert_eq!(
-            near_add("Looks after his dog", "Looks after her dog"),
-            [("member_added", 2); 2]
-        );
+    fn an_exact_member_confirms_even_at_a_distant_embedding() {
+        let mut s = CortexStore::default();
+        s.add_member(&add("Alex", "routines", "Runs 5 km", vec![1.0, 0.0], 1.0));
+        let r = s.add_member(&add(
+            "alex",
+            "Routines",
+            "  runs 5 KM ",
+            vec![0.0, 1.0],
+            2.0,
+        ));
+        assert_eq!(r.action, "member_confirmed");
+        assert_eq!(s.members("Alex", "routines").len(), 1);
     }
 }

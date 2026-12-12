@@ -2043,44 +2043,39 @@
     "members_count": 2
    },
    {
-    "action": "member_confirmed",
-    "record": 2,
-    "members_count": 2
-   },
-   {
     "action": "member_added",
     "record": 4,
     "members_count": 3
    },
    {
-    "action": "member_invalid",
-    "record": null,
-    "members_count": 3
+    "action": "member_added",
+    "record": 5,
+    "members_count": 4
    },
    {
     "action": "member_invalid",
     "record": null,
-    "members_count": 3
+    "members_count": 4
+   },
+   {
+    "action": "member_invalid",
+    "record": null,
+    "members_count": 4
    },
    {
     "action": "member_removed",
-    "record": 4,
-    "members_count": 2
+    "record": 5,
+    "members_count": 3
    },
    {
     "action": "member_not_found",
     "record": null,
-    "members_count": 2
+    "members_count": 3
    },
    {
     "action": "member_not_found",
     "record": null,
     "members_count": 0
-   },
-   {
-    "action": "member_added",
-    "record": 5,
-    "members_count": 3
    },
    {
     "action": "member_added",
@@ -2088,22 +2083,27 @@
     "members_count": 4
    },
    {
+    "action": "member_added",
+    "record": 7,
+    "members_count": 5
+   },
+   {
     "action": "inserted",
-    "record": 7
+    "record": 8
    },
    {
     "action": "member_confirmed",
-    "record": 8,
+    "record": 9,
     "members_count": 1
    },
    {
     "action": "member_removed",
-    "record": 8,
+    "record": 9,
     "members_count": 0
    },
    {
     "action": "inserted",
-    "record": 9
+    "record": 10
    }
   ],
   "records": [
@@ -2184,7 +2184,7 @@
     "kind": "member",
     "confidence": 0.9,
     "asserted_at": 400.0,
-    "last_confirmed": 404.0,
+    "last_confirmed": 403.0,
     "supersedes_value": null,
     "superseded_by_value": null,
     "superseded_at": null,
@@ -2240,6 +2240,38 @@
     "embedding": [
      0.0,
      1.0,
+     0.0
+    ]
+   },
+   {
+    "entity": "Home Lab",
+    "attribute": "services",
+    "value": "Jellyfin streaming",
+    "polarity": "+",
+    "status": "current",
+    "kind": "member",
+    "confidence": 0.7,
+    "asserted_at": 404.0,
+    "last_confirmed": 404.0,
+    "supersedes_value": null,
+    "superseded_by_value": null,
+    "superseded_at": null,
+    "tx_time": 404.0,
+    "valid_time": 404.0,
+    "hlc_phys": 404000,
+    "hlc_logical": 0,
+    "writer_id": "writer-a",
+    "session_id": null,
+    "freshness_class": "evergreen",
+    "stance": null,
+    "authority": null,
+    "distortion_tolerance": null,
+    "support": [],
+    "provenance": [],
+    "slot_embedding": false,
+    "embedding": [
+     0.949999988079071,
+     0.31224989891052246,
      0.0
     ]
    },
@@ -2447,7 +2479,7 @@
      "garage",
      "tools"
     ],
-    9
+    10
    ]
   ],
   "members": [
@@ -2466,8 +2498,9 @@
     [
      2,
      3,
-     5,
-     6
+     4,
+     6,
+     7
     ]
    ]
   ],
@@ -14652,115 +14685,115 @@
     "members_count": 2
    },
    {
-    "action": "member_confirmed",
-    "record": 5,
-    "members_count": 2
-   },
-   {
-    "action": "member_confirmed",
-    "record": 5,
-    "members_count": 2
-   },
-   {
-    "action": "member_confirmed",
-    "record": 5,
-    "members_count": 2
-   },
-   {
-    "action": "member_confirmed",
-    "record": 5,
-    "members_count": 2
-   },
-   {
     "action": "member_added",
     "record": 7,
     "members_count": 3
    },
    {
-    "action": "member_remove_refused",
-    "record": 4,
+    "action": "member_confirmed",
+    "record": 5,
     "members_count": 3
+   },
+   {
+    "action": "member_confirmed",
+    "record": 5,
+    "members_count": 3
+   },
+   {
+    "action": "member_confirmed",
+    "record": 5,
+    "members_count": 3
+   },
+   {
+    "action": "member_added",
+    "record": 8,
+    "members_count": 4
    },
    {
     "action": "member_remove_refused",
     "record": 4,
-    "members_count": 3
+    "members_count": 4
    },
    {
     "action": "member_remove_refused",
     "record": 4,
-    "members_count": 3
+    "members_count": 4
+   },
+   {
+    "action": "member_remove_refused",
+    "record": 4,
+    "members_count": 4
    },
    {
     "action": "member_removed",
-    "record": 7,
-    "members_count": 2
+    "record": 8,
+    "members_count": 3
    },
    {
     "action": "member_removed",
     "record": 5,
-    "members_count": 1
+    "members_count": 2
    },
    {
     "action": "member_not_found",
     "record": null,
-    "members_count": 1
-   },
-   {
-    "action": "member_added",
-    "record": 8,
-    "members_count": 1
+    "members_count": 2
    },
    {
     "action": "member_added",
     "record": 9,
+    "members_count": 1
+   },
+   {
+    "action": "member_added",
+    "record": 10,
     "members_count": 2
    },
    {
     "action": "member_removed",
-    "record": 8,
+    "record": 9,
     "members_count": 1
    },
    {
     "action": "inserted",
-    "record": 10
+    "record": 11
    },
    {
     "action": "member_added",
-    "record": 12,
+    "record": 13,
     "members_count": 2
    },
    {
     "action": "inserted",
-    "record": 13
+    "record": 14
    },
    {
     "action": "member_added",
-    "record": 15,
+    "record": 16,
     "members_count": 2
    },
    {
     "action": "inserted",
-    "record": 16
+    "record": 17
    },
    {
     "action": "confirmed",
-    "record": 16,
-    "members_count": 0
-   },
-   {
-    "action": "contested",
     "record": 17,
     "members_count": 0
    },
    {
-    "action": "member_added",
+    "action": "contested",
     "record": 18,
-    "members_count": 1
+    "members_count": 0
    },
    {
     "action": "member_added",
     "record": 19,
+    "members_count": 1
+   },
+   {
+    "action": "member_added",
+    "record": 20,
     "members_count": 2
    }
   ],
@@ -15018,6 +15051,42 @@
      0.0,
      0.0,
      1.0
+    ]
+   },
+   {
+    "entity": "garage",
+    "attribute": "tools",
+    "value": "wrench set",
+    "polarity": "+",
+    "status": "current",
+    "kind": "member",
+    "confidence": 0.7,
+    "asserted_at": 1409.0,
+    "last_confirmed": 1409.0,
+    "supersedes_value": null,
+    "superseded_by_value": null,
+    "superseded_at": null,
+    "tx_time": 1409.0,
+    "valid_time": 1409.0,
+    "hlc_phys": 1409000,
+    "hlc_logical": 0,
+    "writer_id": "writer-a",
+    "session_id": null,
+    "freshness_class": "evergreen",
+    "stance": null,
+    "authority": null,
+    "distortion_tolerance": null,
+    "support": [
+     "user"
+    ],
+    "provenance": [
+     "dream:user"
+    ],
+    "slot_embedding": false,
+    "embedding": [
+     0.0,
+     0.9900000095367432,
+     0.14106740057468414
     ]
    },
    {
@@ -15474,7 +15543,7 @@
      "tank",
      "fish-count"
     ],
-    16
+    17
    ]
   ],
   "members": [
@@ -15484,8 +15553,8 @@
      "parts"
     ],
     [
-     14,
-     15
+     15,
+     16
     ]
    ],
    [
@@ -15494,8 +15563,8 @@
      "items"
     ],
     [
-     11,
-     12
+     12,
+     13
     ]
    ],
    [
@@ -15504,7 +15573,8 @@
      "tools"
     ],
     [
-     4
+     4,
+     7
     ]
    ],
    [
@@ -15513,8 +15583,8 @@
      "hosts"
     ],
     [
-     18,
-     19
+     19,
+     20
     ]
    ],
    [
@@ -15523,7 +15593,7 @@
      "books"
     ],
     [
-     9
+     10
     ]
    ]
   ],

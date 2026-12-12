@@ -294,9 +294,23 @@ current instead of one.
 ### Lifecycle
 
 `memory_set_add(entity, attribute, member)` adds a member or, if the same
-value (exact match or near-duplicate by embedding) is already current,
-*confirms* it — bumping `last_confirmed` and, if higher, confidence, rather
-than inserting a duplicate. `memory_set_remove(entity, attribute, member)`
+value is already current, *confirms* it — bumping `last_confirmed` and, if
+higher, confidence, rather than inserting a duplicate. The same value is an
+exact match, or a restatement: the same content words and symbols in the
+same order (its embedding must also be close, which a restatement is in
+practice). "Visits his parents every six months" confirms "Visits parents
+every six months", and "Runs five kilometres" confirms "Runs 5 km":
+articles, punctuation, a possessive or a present-tense *be*/*do*/*have*
+against none, number words against digits ("twenty-five", "25"; "5,000",
+"5000"), unit names against their usual abbreviations and the form of a
+negation or contraction ("does not", "doesn't"; "we have", "we've") do not
+count. Any other changed, added or moved word or symbol makes a new member,
+so "Has a dog" beside "Has a cat", "every nine months" beside "every six
+months", "his dog" beside "her dog", "Is a doctor" beside "Has a doctor",
+"C++" beside "C#" and "5 km in 10 minutes" beside "10 km in 5 minutes" are
+all kept, and a rewording that adds or swaps a word ("Jellyfin media
+streaming server" for "Jellyfin media server") shows as a second member.
+`memory_set_remove(entity, attribute, member)`
 retracts one current member. Neither call touches any other member of the
 slot. As with scalar supersession, nothing is hard-deleted: a removed member's
 row survives with `status: "removed"`, so re-adding the same value later is a
