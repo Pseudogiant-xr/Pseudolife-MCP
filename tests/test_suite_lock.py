@@ -1579,7 +1579,7 @@ def test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held(
         encoding="utf-8")
     env = {key: value for key, value in os.environ.items()
            if key not in ("WSLENV", "PSEUDOLIFE_LEASES_HELD_PIDS", "PSEUDOLIFE_LEASE_LAUNCHER",
-                          "CODEX_THREAD_ID")}
+                          "CODEX_THREAD_ID", "CODEX_SESSION_ID")}
     env.update({"PSEUDOLIFE_LEASES_HELD": "gpu,full-suite",
                 # #2390: the launching session's id goes over too, so the
                 # run's `lease hold` does not mail that session.

@@ -1866,13 +1866,16 @@ def test_a_direct_run_sends_the_reason_only_when_the_rule_applies(tmp_path, env,
 
 # #2390: the session that started a run is named to the run's `lease hold`
 # (PSEUDOLIFE_LEASE_LAUNCHER) so the hold does not mail it about its own run:
-# the given value, else the one host session id; none, or both, sends nothing.
+# the given value, else the one host session id; none, or both hosts (a Codex
+# CODEX_SESSION_ID counts as Codex, and names no episode alone), sends nothing.
 _LAUNCHER_CASES = [
     ({"PSEUDOLIFE_LEASE_LAUNCHER": "given", "CLAUDE_CODE_SESSION_ID": "claude",
       "CODEX_THREAD_ID": "codex"}, "given"),
     ({"CLAUDE_CODE_SESSION_ID": " claude "}, "claude"),
     ({"CODEX_THREAD_ID": "codex"}, "codex"),
     ({"CLAUDE_CODE_SESSION_ID": "claude", "CODEX_THREAD_ID": "codex"}, None),
+    ({"CLAUDE_CODE_SESSION_ID": "claude", "CODEX_SESSION_ID": "codex"}, None),
+    ({"CODEX_SESSION_ID": "codex"}, None),
     ({"PSEUDOLIFE_LEASE_LAUNCHER": " "}, None),
     ({}, None),
     ({"PSEUDOLIFE_LEASE_LAUNCHER": "it's"}, "it's"),
@@ -1881,7 +1884,7 @@ _LAUNCHER_CASES = [
 
 def _launcher_env(given: dict[str, str]) -> dict[str, str | None]:
     env: dict[str, str | None] = {"PSEUDOLIFE_LEASE_LAUNCHER": None, "CLAUDE_CODE_SESSION_ID": None,
-                                  "CODEX_THREAD_ID": None}
+                                  "CODEX_THREAD_ID": None, "CODEX_SESSION_ID": None}
     env.update(given)
     return env
 

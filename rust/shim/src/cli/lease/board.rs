@@ -224,7 +224,8 @@ impl Board {
     /// episode fails for any reason (a daemon older than the count refuses
     /// the parameter, any daemon refuses an episode no row can carry, a slow
     /// board times out), the page is fetched again without it and the count
-    /// is `None`, so the notices still go out and nobody is skipped.
+    /// is `None`, so nobody is skipped and the notices go out whenever the
+    /// plain page answers.
     pub async fn peers_and_rows(
         &self,
         episode: Option<&str>,

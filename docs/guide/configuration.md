@@ -957,8 +957,9 @@ into WSL as `PSEUDOLIFE_LEASE_LAUNCHER`, since neither carries the host's
 own variables. The session counts as identified only when the daemon
 reports exactly one live row carrying the id, idle rows the peer list
 leaves out included (`agents` with `episode` also answers `episode_rows`,
-from the same snapshot as the list); when the hold has no id, or both host
-ids (a session of one host started inside the other), or no row or more
+from the same snapshot as the list); when the hold has no id, or both hosts'
+ids (a session of one host started inside the other; Codex's
+`CODEX_SESSION_ID` counts as Codex, and names no episode alone), or no row or more
 than one carries it, or no count comes back (a daemon older than this
 count, a failed request, after which the plain list is asked for), everyone
 the lease concerns is told, as before. A launching session parked with `park_clear_by` naming the lease

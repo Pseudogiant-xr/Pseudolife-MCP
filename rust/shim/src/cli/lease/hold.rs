@@ -77,9 +77,11 @@ fn park_field<'a>(agent: &'a Value, field: &str) -> &'a Value {
 /// The board episode of the session that started this hold, from an identity
 /// the launcher already has: `PSEUDOLIFE_LEASE_LAUNCHER` (set by a launcher
 /// that crosses SSH or WSL), else the one host session id this process
-/// inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). Both host ids
-/// present means a session of one host started inside the other, so which
-/// one launched the run is unknown and nobody is identified.
+/// inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). Both hosts
+/// present (a Claude id beside either Codex marker, `CODEX_THREAD_ID` or
+/// `CODEX_SESSION_ID`) means a session of one host started inside the other,
+/// so which one launched the run is unknown and nobody is identified;
+/// `CODEX_SESSION_ID` alone names no board episode, so it identifies nobody.
 fn launcher(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
     let given = |key: &str| {
         lookup(key)
@@ -89,8 +91,11 @@ fn launcher(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
     if let Some(explicit) = given("PSEUDOLIFE_LEASE_LAUNCHER") {
         return Some(explicit);
     }
-    match (given("CLAUDE_CODE_SESSION_ID"), given("CODEX_THREAD_ID")) {
-        (Some(one), None) | (None, Some(one)) => Some(one),
+    let codex = given("CODEX_THREAD_ID");
+    let codex_marker = codex.is_some() || given("CODEX_SESSION_ID").is_some();
+    match (given("CLAUDE_CODE_SESSION_ID"), codex) {
+        (Some(claude), None) if !codex_marker => Some(claude),
+        (None, Some(thread)) => Some(thread),
         _ => None,
     }
 }
@@ -661,6 +666,67 @@ mod tests {
         assert!(started.elapsed() >= slow, "{:?}", started.elapsed());
         assert_eq!(bodies.lock().unwrap().len(), 1);
     }
+    /// #2390 final review: the notice itself skips the launcher's row only
+    /// when the daemon counts one row carrying its episode; two rows, no
+    /// count, or an older daemon refusing the parameter mail both, and the
+    /// peer is mailed every time. Off Windows, as `board::stub` says.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn the_notice_skips_the_launcher_only_on_a_count_of_one() {
+        use super::super::board::stub;
+        use super::super::json::{self, json};
+        fn page(rows: Value) -> (u16, Value) {
+            (
+                200,
+                json!({"agents": [
+                    {"agent_id":"launcher-row","episode":"session-a","project":"p","status":"suite=running"},
+                    {"agent_id":"peer-row","episode":"session-b","project":"p","status":"suite=running"}
+                ], "truncated": false, "episode_rows": rows}),
+            )
+        }
+        fn sent(body: &str) -> Option<(u16, Value)> {
+            body.contains("\"to\"").then(|| (200, json!({"ok": true})))
+        }
+        let cases: [(&str, Option<&str>, fn(&str) -> (u16, Value), &[&str]); 5] = [
+            ("one row", Some("session-a"), |b| sent(b).unwrap_or_else(|| page(json!(1))), &["peer-row"]),
+            ("two rows", Some("session-a"), |b| sent(b).unwrap_or_else(|| page(json!(2))), &["launcher-row", "peer-row"]),
+            ("no count", Some("session-a"), |b| sent(b).unwrap_or_else(|| page(Value::Null)), &["launcher-row", "peer-row"]),
+            ("older daemon", Some("session-a"), |b| {
+                sent(b).unwrap_or_else(|| {
+                    if b.contains("episode") {
+                        (400, json!({"error": "unexpected_parameter"}))
+                    } else {
+                        page(Value::Null)
+                    }
+                })
+            }, &["launcher-row", "peer-row"]),
+            ("no launcher", None, |b| sent(b).unwrap_or_else(|| page(json!(1))), &["launcher-row", "peer-row"]),
+        ];
+        let (_stop, stopped) = watch::channel(None);
+        for (case, launcher, answer, expected) in cases {
+            let notice = Notice {
+                name: "full-suite".into(),
+                launcher: launcher.map(str::to_owned),
+                project: "p".into(),
+                worktree: "w".into(),
+                pid: 1,
+                expect: None,
+                held_since: 0.0,
+            };
+            let (board, bodies) = stub::board(answer, Duration::ZERO, true).await;
+            notice
+                .announce(&board, "acquired", Instant::now() + Duration::from_secs(20), &stopped)
+                .await;
+            let told: Vec<String> = bodies
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|body| json::from_slice(body.as_bytes()).ok())
+                .filter_map(|body: Value| body["to"].as_str().map(str::to_owned))
+                .collect();
+            assert_eq!(told, expected, "{case}");
+        }
+    }
     #[test]
     fn peer_selection_keeps_live_status_and_unexpired_clearers_only() {
         use super::super::json::json;
@@ -738,8 +804,8 @@ mod tests {
             json!({"agent_id":"launcher-row","episode":"session-a","status":"suite=running"});
         let gone = json!({"agent_id":"gone-row","episode":"session-a","lifecycle":"detached"});
         let peer = json!({"agent_id":"peer-row","episode":"session-b","status":"gpu=held"});
-        // The daemon is asked only when the page shows a live row with the
-        // episode: a detached one or this holder's own row does not count.
+        // A launcher is a candidate only when the page shows a live row with
+        // the episode: a detached one or this holder's own row does not count.
         assert!(visible(
             std::slice::from_ref(&launcher),
             "holder-row",
@@ -804,6 +870,17 @@ mod tests {
         assert_eq!(
             from(&[("CLAUDE_CODE_SESSION_ID", "c"), ("CODEX_THREAD_ID", "x")]),
             None
+        );
+        // Either Codex marker counts as the other host; the session id
+        // alone names no board episode.
+        assert_eq!(
+            from(&[("CLAUDE_CODE_SESSION_ID", "c"), ("CODEX_SESSION_ID", "s")]),
+            None
+        );
+        assert_eq!(from(&[("CODEX_SESSION_ID", "s")]), None);
+        assert_eq!(
+            from(&[("CODEX_SESSION_ID", "s"), ("CODEX_THREAD_ID", "x")]).as_deref(),
+            Some("x")
         );
         assert_eq!(
             from(&[
