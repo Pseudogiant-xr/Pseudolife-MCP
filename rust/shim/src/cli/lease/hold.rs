@@ -639,7 +639,9 @@ mod tests {
         }
         stop.send(Some(Instant::now() + Duration::from_secs(20)))
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(10), announce)
+        // Well inside the board client's five-second request timeout, so a
+        // listing that was not cancelled cannot end in time by timing out.
+        tokio::time::timeout(Duration::from_secs(2), announce)
             .await
             .expect("the acquire listing outlived the stop");
 
