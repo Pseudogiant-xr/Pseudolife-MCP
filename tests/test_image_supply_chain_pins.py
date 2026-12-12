@@ -1,9 +1,11 @@
-"""The extractor image's inputs and the Rust daemon image's ONNX Runtime are pinned.
+"""The images we build and the images CI and tests run are pinned.
 
 A floating base tag or an unverified download lets the bytes a user builds
-change under the same Dockerfile. (The Rust daemon's own base images are
-not pinned here; they only have to name one Debian release.) Each guard has a near-miss test that feeds
-it the unpinned form and expects a refusal.
+change under the same Dockerfile. The extractor's inputs, the Rust daemon
+image's ONNX Runtime, every base image (by tag and digest) and every
+third-party image the tracked tree names are checked here; each guard has a
+test that feeds it the unpinned form and expects a refusal, and one that
+feeds it an equivalent form and expects it accepted.
 """
 import re
 from pathlib import Path
@@ -83,7 +85,7 @@ def assert_daemon_rust_ort_pinned(text):
 # until it is added here.
 DEBIAN_RELEASES = ("bookworm", "trixie", "forky")
 _RELEASE = "|".join(DEBIAN_RELEASES)
-_DIGEST = r"(?:@sha256:[0-9a-f]{64})?"
+_DIGEST = r"@sha256:[0-9a-f]{64}"
 DEBIAN_BASE = re.compile(
     rf"^(?:docker\.io/(?:library/)?)?(?:rust:[0-9.]+-(?P<rust>{_RELEASE})|debian:(?P<debian>{_RELEASE})-slim){_DIGEST}$")
 PGDG_SOURCE = re.compile(rf"https://apt\.postgresql\.org/pub/repos/apt/?\s+(?P<suite>{_RELEASE})-pgdg\s+main\b")
@@ -146,7 +148,7 @@ def assert_daemon_rust_one_debian_suite(text):
 
 
 def _current_release(text):
-    return re.search(rf"FROM debian:({_RELEASE})-slim\n", text).group(1)
+    return re.search(rf"FROM debian:({_RELEASE})-slim{_DIGEST}\n", text).group(1)
 
 
 def _other_release(text):
@@ -160,10 +162,16 @@ def test_daemon_rust_stages_share_one_debian_release():
 # Each takes the real file and the release it does not use. Every result
 # must differ from the input and be refused.
 SUITE_MUTATIONS = {
-    "builder-other": (r"FROM rust:([0-9.]+)-\w+ AS builder", r"FROM rust:\1-{other} AS builder"),
-    "builder-lowercase-other": (r"FROM rust:([0-9.]+)-\w+ AS builder", r"from rust:\1-{other} AS builder"),
-    "runtime-other": (r"FROM debian:\w+-slim\n", "FROM debian:{other}-slim\n"),
-    "inputs-other": (r"FROM debian:\w+-slim AS runtime-inputs", "FROM debian:{other}-slim AS runtime-inputs"),
+    "builder-other": (rf"FROM rust:([0-9.]+)-\w+({_DIGEST}) AS builder", r"FROM rust:\1-{other}\2 AS builder"),
+    "builder-lowercase-other": (rf"FROM rust:([0-9.]+)-\w+({_DIGEST}) AS builder", r"from rust:\1-{other}\2 AS builder"),
+    "runtime-other": (rf"FROM debian:\w+-slim({_DIGEST})\n", r"FROM debian:{other}-slim\1\n"),
+    "inputs-other": (rf"FROM debian:\w+-slim({_DIGEST}) AS runtime-inputs", r"FROM debian:{other}-slim\1 AS runtime-inputs"),
+    # Each base names its digest: a tag alone can move under the same text.
+    "builder-unpinned": (rf"FROM rust:([0-9.]+-\w+){_DIGEST} AS builder", r"FROM rust:\1 AS builder"),
+    "inputs-unpinned": (rf"FROM debian:(\w+-slim){_DIGEST} AS runtime-inputs", r"FROM debian:\1 AS runtime-inputs"),
+    "runtime-unpinned": (rf"FROM debian:(\w+-slim){_DIGEST}\n", r"FROM debian:\1\n"),
+    "runtime-short-digest": (r"(FROM debian:\w+-slim@sha256:)[0-9a-f]{64}\n", r"\g<1>8aa5a7bf5a19\n"),
+    "runtime-digest-without-tag": (rf"FROM debian:\w+-slim({_DIGEST})\n", r"FROM debian\1\n"),
     "runtime-pgdg-other": (r"(/usr/share/keyrings/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
                            r"\1{other}-pgdg"),
     "inputs-pgdg-other": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt )\w+-pgdg",
@@ -176,8 +184,8 @@ SUITE_MUTATIONS = {
                     r"printf 'Types: deb\\nURIs: https://apt.postgresql.org/pub/repos/apt\\nSuites: {other}-pgdg\\n'"),
     "shared-target-cache": (r"id=w3j-cargo-target-\w+,", "id=w3j-cargo-target,"),
     "other-target-cache": (r"id=w3j-cargo-target-\w+,", "id=w3j-cargo-target-{other},"),
-    "floating-base": (r"FROM debian:\w+-slim\n", "FROM debian:stable-slim\n"),
-    "unknown-from-flag": (r"FROM debian:(\w+)-slim\n", r"FROM --squash debian:\1-slim\n"),
+    "floating-base": (rf"FROM debian:\w+-slim({_DIGEST})\n", r"FROM debian:stable-slim\1\n"),
+    "unknown-from-flag": (rf"FROM debian:(\w+-slim{_DIGEST})\n", r"FROM --squash debian:\1\n"),
 }
 
 
@@ -193,14 +201,14 @@ def test_one_debian_release_guard_rejects_mixed_releases(mutation):
 
 # Forms Docker reads the same way: the guard must accept each one.
 SUITE_NEAR_MISSES = {
-    "lowercase-from": (r"FROM debian:(\w+)-slim\n", r"from debian:\1-slim\n"),
-    "digest-pinned-base": (r"FROM debian:(\w+)-slim\n", r"FROM debian:\1-slim@sha256:" + "0" * 64 + "\n"),
-    "platform-flag": (r"FROM rust:([0-9.]+-\w+) AS builder", r"FROM --platform=$BUILDPLATFORM rust:\1 AS builder"),
+    "lowercase-from": (rf"FROM debian:(\w+-slim{_DIGEST})\n", r"from debian:\1\n"),
+    "registry-prefixed-base": (rf"FROM debian:(\w+-slim{_DIGEST})\n", r"FROM docker.io/library/debian:\1\n"),
+    "platform-flag": (rf"FROM rust:([0-9.]+-\w+{_DIGEST}) AS builder", r"FROM --platform=$BUILDPLATFORM rust:\1 AS builder"),
     "mount-options-reordered": (r"--mount=type=cache,id=(w3j-cargo-target-\w+),target=/build/rust/target,sharing=locked",
                                 r"--mount=type=cache,target=/build/rust/target,sharing=locked,id=\1"),
     "apt-whitespace": (r"(/opt/pgdg/pgdg\.gpg\] https://apt\.postgresql\.org/pub/repos/apt) (\w+-pgdg) main",
                        r"\1  \2  main"),
-    "comment-quotes-another-release": (r"(FROM debian:\w+-slim\n)",
+    "comment-quotes-another-release": (rf"(FROM debian:\w+-slim{_DIGEST}\n)",
                                        "# was: deb https://apt.postgresql.org/pub/repos/apt {other}-pgdg main\n\\1"),
 }
 
@@ -214,7 +222,8 @@ def test_one_debian_release_guard_accepts_equivalent_forms(form):
     assert_daemon_rust_one_debian_suite(changed)
 
 
-PG_BASE = re.compile(rf"^FROM pgvector/pgvector:(\d+\.\d+\.\d+)-pg(\d+)-(?:{_RELEASE})$", re.MULTILINE)
+PG_BASE = re.compile(rf"^FROM (?P<image>pgvector/pgvector:(\d+\.\d+\.\d+)-pg(\d+)-(?:{_RELEASE})){_DIGEST}$",
+                     re.MULTILINE)
 
 
 def _postgres_base():
@@ -229,107 +238,338 @@ def test_postgres_image_names_its_debian_and_pgvector_releases():
     # newest pgvector. A bank's text indexes are sorted by the glibc it was
     # created under, so the release may change only as a planned collation
     # migration (#2225), and a pgvector release moves the harness goldens.
-    assert _postgres_base(), "ops/Dockerfile.pg must name pgvector, PostgreSQL major and Debian release"
+    # The digest keeps the base from moving under the same tag.
+    assert _postgres_base(), "ops/Dockerfile.pg must name pgvector, PostgreSQL major, Debian release and digest"
 
 
 @pytest.mark.parametrize("base", [
     "pgvector/pgvector:pg18", "pgvector/pgvector:pg18-bookworm", "pgvector/pgvector:0.8.7-pg18",
     "pgvector/pgvector:0.8.7-pg18-stable", "pgvector/pgvector:0.8-pg18-bookworm", "postgres:18-bookworm",
+    "pgvector/pgvector:0.8.7-pg18-bookworm", "pgvector/pgvector:0.8.7-pg18-bookworm@sha256:38681dc6eaf5",
+    "pgvector/pgvector@sha256:" + "a" * 64,
 ])
 def test_postgres_release_guard_rejects_a_floating_or_foreign_base(base):
     assert not PG_BASE.match(f"FROM {base}")
 
 
-# Every pgvector/pgvector image in the tree (CI services, harness defaults,
-# compose files, docs) is the one ops/Dockerfile.pg builds on, because a test
-# against an unpinned tag runs whatever upstream published last, not the
-# PostgreSQL, pgvector and glibc we ship. A reference is the image name not
-# followed by a path segment (the GitHub source URL is not an image).
-PGVECTOR_REF = re.compile(r"pgvector/pgvector(?![\w/.-])(?::[^\s\"'`()\[\],]*)?(?:@sha256:[0-9a-f]{64})?")
-# Exact (file, reference) pairs that are not images CI runs: dated records
-# that say what was true when written, and patterns or placeholders naming
-# the tag's shape. A new reference in any of these files is still checked.
-PGVECTOR_RECORDS = {
-    "CHANGELOG.md": {"pgvector/pgvector:pg18"},
-    "docs/specs/2026-06-10-v0.2-phase1-daemon-postgres-plan.md": {"pgvector/pgvector:pg16"},
-    "docs/specs/2026-06-22-graph-foundation-plan.md": {"pgvector/pgvector:pg16"},
-    "evals/data/judge_eval_20260816.json": {"pgvector/pgvector:pg16"},
-    "evals/results/judge-ladder-20260816.json": {"pgvector/pgvector:pg16"},
-    "evals/results/judge-ladder-caution-20260831.json": {"pgvector/pgvector:pg16"},
-    "evals/results/judge-ladder-effort-20260831.json": {"pgvector/pgvector:pg16"},
-    "evals/results/judge-ladder-qwen38-20260817.json": {"pgvector/pgvector:pg16"},
-    "evals/results/judge-ladder-qwen38-thinking-20260817.json": {"pgvector/pgvector:pg16"},
-    "evals/results/judge-ladder-qwen38-thinklow-20260817.json": {"pgvector/pgvector:pg16"},
-    "evals/results/judge-ladder-qwen38-thinklow-smoke-20260817.json": {"pgvector/pgvector:pg16"},
-    "evals/results/judge-ladder-qwen38-xhigh-20260817.json": {"pgvector/pgvector:pg16"},
-    "rust/daemon/harness/goldens/w2e-slots.json": {"pgvector/pgvector:pg16"},
-    "ops/Dockerfile.daemon-rust": {"pgvector/pgvector:<pgvector>-pgNN-<release>"},
-    "rust/daemon/test_container.py": {"pgvector/pgvector:"},
+# Every reference in the tracked tree to an image from these third-party
+# repositories names its tag and its digest, and one repository:tag names one
+# digest everywhere: CI services, compose files, Dockerfiles, and the test and
+# harness code hosted jobs run (`docker run`, `docker pull` inside a test),
+# which rust/ci/workflow_pins.py cannot see into. An image a tag names can
+# change under the same text; a digest cannot. This list is the repositories
+# the tree names today: an image from a repository not listed here, one on a
+# registry other than Docker Hub's spellings below, or a reference built from
+# pieces at run time, is outside this scan.
+THIRD_PARTY_REPOSITORIES = ("rust", "debian", "python", "pgvector/pgvector", "moby/buildkit", "curlimages/curl",
+                            "ghcr.io/ggml-org/llama.cpp")
+_REPOSITORY = "|".join(re.escape(name) for name in THIRD_PARTY_REPOSITORIES)
+# Docker Hub under each name it answers to, and Google's mirror of it.
+HUB_PREFIX = r"(?:(?:docker\.io|index\.docker\.io|registry-1\.docker\.io|mirror\.gcr\.io)/)?(?:library/)?"
+# A reference starts where no name, path or variable character precedes it
+# (`w3j-daemon-rust:prep` and `github.com/pgvector/pgvector` are not images),
+# or right after a `docker://` or `docker-image://` transport, may carry a
+# Docker Hub prefix, and ends where no path segment follows.
+IMAGE_REF = re.compile(
+    r"(?:(?<![\w.\-/@:$])|(?<=docker://)|(?<=docker-image://))" + HUB_PREFIX + r"(?:" + _REPOSITORY + r")(?![\w/.-])"
+    r"(?::[^\s\"'`()\[\],@\\;]*)?(?:@sha256:[0-9a-f]{64})?")
+PINNED_REF = re.compile(r"(?P<image>(?P<repository>[^\s:@]+):(?P<tag>[A-Za-z0-9_][A-Za-z0-9_.-]*))"
+                        r"@sha256:(?P<digest>[0-9a-f]{64})")
+# Every `<repository>:<tag>` of those repositories is read as an image. These
+# exact names are not images: the suite profiler's process labels
+# (`python:<module>`). They are passed only in docs and data (DATA_SUFFIXES);
+# in any other file they are refused like any reference. A new profiler label
+# fails once: add its exact name here.
+NOT_IMAGES = frozenset({"python:pip", "python:pytest", "python:pseudolife_memory.cli"})
+# Records are kept two ways. Docs and data (DATA_SUFFIXES) run nothing, and
+# their lines move whenever anyone edits above them (CHANGELOG.md at every
+# release fold), so IMAGE_RECORDS keys them by (file, reference) -> how many
+# times that file names it. Any other file may run what it names, so
+# LINE_RECORDS keys it by (file, reference) -> the exact text (stripped) of
+# each line allowed to hold it: a line with other text that holds it (a
+# mocked name swapped for a real pull) is checked like any reference, while
+# an edit elsewhere in the file changes nothing.
+DATA_SUFFIXES = frozenset({".md", ".json", ".jsonl", ".txt", ".csv", ".rst"})
+IMAGE_RECORDS = {
+    ("CHANGELOG.md", "curlimages/curl:8.23.0"): 1,
+    ("CHANGELOG.md", "ghcr.io/ggml-org/llama.cpp:server-b12767"): 1,
+    ("CHANGELOG.md", "pgvector/pgvector:pg18"): 1,
+    ("CHANGELOG.md", "python:3.12-slim"): 1,
+    ("docs/atlas/atlas.json", "debian:trixie-slim"): 1,
+    ("docs/atlas/atlas.json", "pgvector/pgvector:0.8.7-pg18-bookworm"): 1,
+    ("docs/specs/2026-06-10-v0.2-phase1-daemon-postgres-plan.md", "pgvector/pgvector:pg16"): 1,
+    ("docs/specs/2026-06-18-pluggable-llm-extraction-plan.md", "ghcr.io/ggml-org/llama.cpp:server"): 1,
+    ("docs/specs/2026-06-22-graph-foundation-plan.md", "pgvector/pgvector:pg16"): 1,
+    ("docs/superpowers/plans/2026-07-10-armbprime-slot-consistency.md", "ghcr.io/ggml-org/llama.cpp:server-cuda"): 1,
+    ("evals/data/judge_eval_20260816.json", "pgvector/pgvector:pg16"): 3,
+    ("evals/results/beam-100K-qwen-27b-chip12-b16.jsonl", "python:3.11-slim"): 34,
+    ("evals/results/beam-100K-qwen-27b-chip5-b16.jsonl", "python:3.11-slim"): 28,
+    ("evals/results/beam-100K-qwen-27b-digest-b16.jsonl", "python:3.11-slim"): 42,
+    ("evals/results/beam-100K-qwen-27b-p1-b16.jsonl", "python:3.11-slim"): 28,
+    ("evals/results/beam-100K-qwen-27b-raglite-smoke.jsonl", "python:3.11-slim"): 10,
+    ("evals/results/beam-100K-qwen-27b-refind-smoke.jsonl", "python:3.11-slim"): 9,
+    ("evals/results/beam-readersweep-opus-sweep.jsonl", "python:3.11-slim"): 4,
+    ("evals/results/beam-readersweep-opus-sweep.serve.jsonl", "python:3.11-slim"): 18,
+    ("evals/results/g2-installed-proofs-20261107/summary.json", "debian:bookworm"): 1,
+    ("evals/results/judge-ladder-20260816.json", "pgvector/pgvector:pg16"): 5,
+    ("evals/results/judge-ladder-caution-20260831.json", "pgvector/pgvector:pg16"): 2,
+    ("evals/results/judge-ladder-effort-20260831.json", "pgvector/pgvector:pg16"): 3,
+    ("evals/results/judge-ladder-qwen38-20260817.json", "pgvector/pgvector:pg16"): 1,
+    ("evals/results/judge-ladder-qwen38-thinking-20260817.json", "pgvector/pgvector:pg16"): 1,
+    ("evals/results/judge-ladder-qwen38-thinklow-20260817.json", "pgvector/pgvector:pg16"): 1,
+    ("evals/results/judge-ladder-qwen38-thinklow-smoke-20260817.json", "pgvector/pgvector:pg16"): 1,
+    ("evals/results/judge-ladder-qwen38-xhigh-20260817.json", "pgvector/pgvector:pg16"): 1,
+    ("rust/CUTOVER.md", "debian:trixie-slim"): 1,
+    ("rust/daemon/divergences/startup-and-configuration/shipped-python-3-12-unicode-15-against.md",
+     "python:3.12-slim"): 1,
+    ("rust/daemon/harness/goldens/w2e-slots.json", "pgvector/pgvector:pg16"): 2,
+    ("rust/daemon/spec.md", "python:3.12-slim"): 1,
+    ("rust/parity/maintainer-sent-native-candidate/_section.md", "python:3.12-slim"): 1,
 }
-# This file holds the refusal cases as data and runs no image.
-PGVECTOR_GUARD = "tests/test_image_supply_chain_pins.py"
+LINE_RECORDS = {
+    # The 7 November 2026 installed-proof harness, kept with its results; no job runs it.
+    ("evals/results/g2-installed-proofs-20261107/harness/Dockerfile.host", "debian:bookworm"): (
+        "FROM debian:bookworm",),
+    ("evals/results/g2-installed-proofs-20261107/harness/extract_summary.py", "debian:bookworm"): (
+        '"(debian:bookworm, docker-ce 29.9.3, nested cgroup v2), removed after each run; its own "',),
+    # A comment naming the form of ops/Dockerfile.pg's base.
+    ("ops/Dockerfile.daemon-rust", "pgvector/pgvector:<pgvector>-pgNN-<release>"): (
+        "# The bank server's PostgreSQL major (ops/Dockerfile.pg's pgvector/pgvector:<pgvector>-pgNN-<release>).",),
+    # A pattern that reads ops/Dockerfile.pg's base, not an image.
+    ("rust/daemon/test_container.py", "pgvector/pgvector:"): (
+        'server_major = re.search(r"(?m)^FROM pgvector/pgvector:[0-9.]+-pg(\\d+)-[a-z]+@sha256:[0-9a-f]{64}\\s*$", '
+        'server).group(1)',),
+}
+# These files hold refusal and acceptance cases for the image guards as data
+# and run no image.
+IMAGE_GUARDS = ("tests/test_image_supply_chain_pins.py", "tests/test_workflow_pins.py")
 
 
-def pgvector_refs_out_of_line(hits, shipped):
-    """(path, reference) pairs that neither name the shipped base nor are a known record."""
-    wrong = []
-    for path, ref in hits:
-        image = ref.split("@", 1)[0]
-        if image == shipped or path == PGVECTOR_GUARD or ref in PGVECTOR_RECORDS.get(path, ()):
+def _clean(ref):
+    """A reference as written, without the sentence punctuation that may end it."""
+    return ref.rstrip(".")
+
+
+def _repository_ref(ref):
+    """A reference without the Docker Hub prefix it may carry."""
+    return re.sub(r"^" + HUB_PREFIX, "", ref)
+
+
+def _names_an_image(ref):
+    """Whether a scan hit is a reference: a bare word (rust, debian, python)
+    or a `python:` key is not."""
+    return "/" in ref or "@" in ref or bool(_repository_ref(ref).partition(":")[2])
+
+
+def images_out_of_line(hits, whole_tree=False):
+    """What the tree scan refuses: (path, reference, why) for each hit
+    (path, the stripped text of its line, reference) that is not
+    `repository:tag@sha256:<digest>`, each repository:tag that names more
+    than one digest, and (for the whole tree's hits) each record the tree no
+    longer matches."""
+    wrong, digests, counts, lines = [], {}, {}, {}
+    for path, text, ref in hits:
+        if path in IMAGE_GUARDS:
             continue
-        wrong.append((path, ref))
+        data = Path(path).suffix in DATA_SUFFIXES
+        if data and ref in NOT_IMAGES:
+            continue
+        if data and (path, ref) in IMAGE_RECORDS:
+            counts[(path, ref)] = counts.get((path, ref), 0) + 1
+            continue
+        # A recorded line is allowed as many times as the record lists it; a
+        # copy beyond that is checked like any reference.
+        allowed = LINE_RECORDS.get((path, ref), ()).count(text)
+        if lines.get((path, ref, text), 0) < allowed:
+            lines[(path, ref, text)] = lines.get((path, ref, text), 0) + 1
+            continue
+        match = PINNED_REF.fullmatch(_repository_ref(ref))
+        if not match:
+            why = "names no tag and digest"
+            if ref in NOT_IMAGES or re.fullmatch(r"python:[a-z_][a-z0-9_.]*", ref):
+                why += " (a suite profiler label in a data file goes in NOT_IMAGES, by its exact name)"
+            wrong.append((path, ref, f"{why}, on the line `{text[:120]}`"))
+            continue
+        digests.setdefault(match["image"], {}).setdefault(match["digest"], []).append(path)
+    for image, seen in sorted(digests.items()):
+        if len(seen) > 1:
+            wrong.append((", ".join(sorted({p for paths in seen.values() for p in paths})), image,
+                          f"names {len(seen)} digests: {sorted(seen)}"))
+    for key, expected in sorted(IMAGE_RECORDS.items()):
+        if (whole_tree or key in counts) and counts.get(key, 0) != expected:
+            wrong.append((key[0], key[1], f"IMAGE_RECORDS expects {expected}, the tree has {counts.get(key, 0)}"))
+    if whole_tree:
+        for (path, ref), texts in sorted(LINE_RECORDS.items()):
+            for text in sorted(set(texts)):
+                if lines.get((path, ref, text), 0) != texts.count(text):
+                    wrong.append((path, ref, f"LINE_RECORDS expects it {texts.count(text)} time(s) on the line "
+                                             f"`{text}`, and the file has {lines.get((path, ref, text), 0)}"))
     return wrong
 
 
-def _tree_pgvector_refs():
+def _whys(hits, whole_tree=False):
+    """The reasons the tree scan gives for ``hits``."""
+    return [why for _, _, why in images_out_of_line(hits, whole_tree)]
+
+
+def _tree_image_refs():
     import subprocess
 
-    out = subprocess.run(["git", "grep", "-I", "-n", "-o", "-P", PGVECTOR_REF.pattern],
-                         cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
-    assert out.returncode in (0, 1), out.stderr
+    # Bytes, decoded here: text mode would turn a lone carriage return into a
+    # newline and split a record.
+    out = subprocess.run(["git", "grep", "-I", "-z", "-P", IMAGE_REF.pattern], cwd=ROOT, capture_output=True)
+    assert out.returncode in (0, 1), out.stderr.decode("utf-8", "replace")
+    return _grep_hits(out.stdout.decode("utf-8"))
+
+
+def _grep_hits(output):
+    """(path, stripped line text, reference) for each reference in `git grep
+    -z` output: one record per newline, `<path>\\0<line>`. Only a newline
+    ends a record, so a form feed or a Unicode line separator inside a line
+    cannot split one and hide what follows it."""
     hits = []
-    for line in out.stdout.splitlines():
-        path, _lineno, ref = line.split(":", 2)
-        hits.append((path, ref))
+    for record in output.split("\n"):
+        if not record:
+            continue
+        path, separator, text = record.partition("\0")
+        assert separator, f"a git grep record with no path separator: {record[:120]!r}"
+        for match in IMAGE_REF.finditer(text):
+            ref = _clean(match.group(0))
+            if _names_an_image(ref):
+                hits.append((path, text.strip(), ref))
     return hits
+
+
+def test_a_grep_record_is_split_only_at_a_newline():
+    output = "a.py\0x = 'debian:bookworm'\x0c y = 'python:3.12'\u2028 z = 'rust:1.94'\r w = 'debian:trixie'\r\nb.md\0debian:sid\n"
+    assert [(path, ref) for path, _, ref in _grep_hits(output)] == [
+        ("a.py", "debian:bookworm"), ("a.py", "python:3.12"), ("a.py", "rust:1.94"), ("a.py", "debian:trixie"),
+        ("b.md", "debian:sid")]
+    with pytest.raises(AssertionError, match="no path separator"):
+        _grep_hits("a.py: debian:bookworm\n")
+
+
+def test_every_third_party_image_in_the_tree_names_its_digest():
+    wrong = images_out_of_line(_tree_image_refs(), whole_tree=True)
+    assert not wrong, (
+        "these image references can change under the same text; name the tag and its digest "
+        "(`python rust/ci/workflow_pins.py write --image <repository>:<tag>` writes them), one digest per "
+        "repository:tag, or add a dated record to IMAGE_RECORDS (docs and data, by count) or LINE_RECORDS (any "
+        "other file, by the exact text of the line):\n"
+        + "\n".join(f"{path}: {ref}: {why}" for path, ref, why in wrong))
+
+
+def test_records_of_files_that_may_run_what_they_name_are_kept_by_line():
+    assert not [key for key in IMAGE_RECORDS if Path(key[0]).suffix not in DATA_SUFFIXES]
 
 
 def test_every_pgvector_image_in_the_tree_is_the_shipped_base():
     base = _postgres_base()
     assert base, "ops/Dockerfile.pg's base is not pinned"
     shipped = base.group(0).removeprefix("FROM ")
-    hits = _tree_pgvector_refs()
-    assert ("ops/Dockerfile.pg", shipped) in hits, "the scan did not find ops/Dockerfile.pg's base"
-    wrong = pgvector_refs_out_of_line(hits, shipped)
+    pgvector = [(path, _repository_ref(ref)) for path, text, ref in _tree_image_refs()
+                if _repository_ref(ref).startswith("pgvector/pgvector")
+                and path not in IMAGE_GUARDS and (path, ref) not in IMAGE_RECORDS
+                and text not in LINE_RECORDS.get((path, ref), ())]
+    assert ("ops/Dockerfile.pg", shipped) in pgvector, "the scan did not find ops/Dockerfile.pg's base"
+    wrong = [(path, ref) for path, ref in pgvector if ref != shipped]
     assert not wrong, (
         f"these pgvector/pgvector references are not ops/Dockerfile.pg's base {shipped}; "
-        f"name that tag (CI and tests run the PostgreSQL we ship): {wrong}")
+        f"name that image (CI and tests run the PostgreSQL we ship): {wrong}")
 
 
-SHIPPED_EXAMPLE = "pgvector/pgvector:0.8.7-pg18-bookworm"
+PINNED_EXAMPLE = "pgvector/pgvector:0.8.7-pg18-bookworm@sha256:" + "a" * 64
 
 
 @pytest.mark.parametrize("ref", [
-    "pgvector/pgvector", "pgvector/pgvector:latest", "pgvector/pgvector:pg18",
-    "pgvector/pgvector:pg18-bookworm", "pgvector/pgvector:0.8.7-pg18-trixie",
-    "docker.io/pgvector/pgvector:pg18",
+    "pgvector/pgvector", "pgvector/pgvector:latest", "pgvector/pgvector:0.8.7-pg18-bookworm",
+    "docker.io/pgvector/pgvector:pg18", "debian:trixie-slim", "docker.io/library/debian:trixie-slim",
+    "python:3.12-slim-bookworm", "rust:1.94-trixie", "moby/buildkit:buildx-stable-1",
+    "pgvector/pgvector@sha256:" + "a" * 64,
+    "library/debian:trixie-slim", "index.docker.io/library/python:3.12", "registry-1.docker.io/library/rust:1.94",
+    "mirror.gcr.io/library/debian:trixie-slim", "mirror.gcr.io/pgvector/pgvector:pg18", "python:latest",
+    "debian:bookworm", "debian:sid", "debian:stable", "rust:nightly", "python:pip-slim",
 ])
-def test_pgvector_scan_refuses_a_floating_or_disagreeing_reference(ref):
-    found = [m.group(0) for m in PGVECTOR_REF.finditer(f"    image: {ref}\n")]
-    assert found and pgvector_refs_out_of_line([(".github/workflows/x.yml", r) for r in found], SHIPPED_EXAMPLE)
+def test_image_scan_refuses_a_reference_without_tag_and_digest(ref):
+    found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(f"    image: {ref}\n")]
+    assert found == [ref]
+    assert all(_names_an_image(r) for r in found)
+    whys = _whys([("x.py", "line", r) for r in found])
+    assert whys and all(why.startswith("names no tag and digest") for why in whys), whys
+
+
+def test_image_scan_refuses_two_digests_for_one_tag():
+    other = PINNED_EXAMPLE.replace("a" * 64, "b" * 64)
+    assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", PINNED_EXAMPLE)]) == []
+    assert _whys([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", other)]) == [
+        f"names 2 digests: {sorted(['a' * 64, 'b' * 64])}"]
+    # A Docker Hub prefix, under any of its spellings, names the same image.
+    for prefix in ("docker.io/", "index.docker.io/", "mirror.gcr.io/"):
+        whys = _whys([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", prefix + other)])
+        assert len(whys) == 1 and whys[0].startswith("names 2 digests"), whys
+        assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", prefix + PINNED_EXAMPLE)]) == []
+
+
+def test_image_scan_refuses_a_stale_record():
+    record = next(iter(IMAGE_RECORDS))
+    whys = _whys([], whole_tree=True)  # every record expects at least one hit
+    assert whys and all(why.startswith("IMAGE_RECORDS expects") and why.endswith("the tree has 0")
+                        for why in whys if "IMAGE_RECORDS" in why), whys
+    assert _whys([(record[0], "x", record[1])] * (IMAGE_RECORDS[record] + 1)) == [
+        f"IMAGE_RECORDS expects {IMAGE_RECORDS[record]}, the tree has {IMAGE_RECORDS[record] + 1}"]
+    assert not images_out_of_line([(record[0], f"line {n}", record[1]) for n in range(IMAGE_RECORDS[record])])
+
+
+def test_a_line_record_covers_only_the_line_text_it_names():
+    (path, ref), texts = sorted(LINE_RECORDS.items())[0]
+    assert not images_out_of_line([(path, texts[0], ref)])
+    # The same file, reference and count on a line with other text: a mocked
+    # name swapped for a real pull, so it is checked like any reference.
+    assert _whys([(path, f"docker pull {ref}", ref)]) == [f"names no tag and digest, on the line `docker pull {ref}`"]
+    assert _whys([(path, texts[0], ref), (path, texts[0] + " # and one more", ref)]) == [
+        f"names no tag and digest, on the line `{texts[0]} # and one more`"]
+    # A recorded line the file no longer has is a stale record.
+    others = [(p, text, r) for (p, r), lines in LINE_RECORDS.items() for text in lines if (p, r) != (path, ref)]
+    data = [(p, "x", r) for (p, r), count in IMAGE_RECORDS.items() for _ in range(count)]
+    found = images_out_of_line(others + data, whole_tree=True)
+    assert [(p, r) for p, r, _ in found] == [(path, ref)] and "and the file has 0" in found[0][2]
+
+
+@pytest.mark.parametrize("name", sorted(NOT_IMAGES))
+def test_a_profiler_label_is_ignored_only_in_data(name):
+    assert images_out_of_line([("evals/results/suite-profile-x.json", "x", name)]) == []
+    found = images_out_of_line([("tests/test_x.py", f"run({name!r})", name)])
+    assert found and "NOT_IMAGES" in found[0][2]
+
+
+@pytest.mark.parametrize("ref", ["python:pip-slim", "python:pytest@sha256:" + "a" * 64, "python:pip3"])
+def test_a_near_miss_of_a_profiler_label_is_still_an_image(ref):
+    found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(f'"{ref}": 1')]
+    assert found == [ref] and _names_an_image(ref)
+    # Read as an image: unpinned, it is refused; pinned, it must agree with
+    # every other pin of its tag.
+    other = [("b.py", "b", ref.replace("a" * 64, "b" * 64))] if "@" in ref else []
+    whys = _whys([("evals/results/suite-profile-x.json", "x", ref)] + other)
+    expected = "names 2 digests" if "@" in ref else "names no tag and digest"
+    assert len(whys) == 1 and whys[0].startswith(expected), whys
 
 
 @pytest.mark.parametrize("text, refs", [
-    (f"image: {SHIPPED_EXAMPLE}\n", [SHIPPED_EXAMPLE]),
-    (f'"--postgres-image", "{SHIPPED_EXAMPLE}"', [SHIPPED_EXAMPLE]),
-    (f"image: {SHIPPED_EXAMPLE}@sha256:{'a' * 64}\n", [f"{SHIPPED_EXAMPLE}@sha256:{'a' * 64}"]),
+    (f"image: {PINNED_EXAMPLE}\n", [PINNED_EXAMPLE]),
+    (f'"--postgres-image", "{PINNED_EXAMPLE}"', [PINNED_EXAMPLE]),
+    (f'"debian:trixie-slim@sha256:{"c" * 64} python:3.12-slim-bookworm@sha256:{"d" * 64}"',
+     [f"debian:trixie-slim@sha256:{'c' * 64}", f"python:3.12-slim-bookworm@sha256:{'d' * 64}"]),
     ("https://github.com/pgvector/pgvector/archive/refs/tags/v0.8.7.tar.gz", []),
     ("see github.com/pgvector/pgvector.", []),
+    ("w3j-daemon-rust:prep pseudolife-daemon-rust:checkout ghcr.io/pseudogiant-xr/pseudolife-pg:18", []),
+    ("$RUST_IMAGE:tag ${debian}:x", []),
+    ("example/stand-in:1 example/python:3.12", []),
 ])
-def test_pgvector_scan_accepts_the_shipped_base_and_ignores_source_urls(text, refs):
-    found = [m.group(0) for m in PGVECTOR_REF.finditer(text)]
+def test_image_scan_reads_pinned_references_and_ignores_other_names(text, refs):
+    found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(text)]
+    found = [ref for ref in found if _names_an_image(ref)]
     assert found == refs
-    assert not pgvector_refs_out_of_line([("x", r) for r in found], SHIPPED_EXAMPLE)
+    assert not images_out_of_line([("x", "x", r) for r in found])
 
 
 def test_extractor_image_inputs_are_pinned():
@@ -371,7 +611,7 @@ def test_extractor_pin_guard_rejects_unpinned_inputs(mutation):
 
 DAEMON_MUTATIONS = {
     "pip-stage": (
-        r"FROM debian:\w+-slim AS runtime-inputs",
+        r"FROM debian:\w+-slim@sha256:[0-9a-f]{64} AS runtime-inputs",
         "FROM python:3.12-slim-bookworm AS runtime-inputs\nRUN pip install onnxruntime==1.27.0",
     ),
     "no-check": (r"\n    && echo \"\$\{sha\}[^\n]*", ""),
@@ -390,3 +630,34 @@ def test_daemon_rust_pin_guard_rejects_unverified_runtime(mutation):
     assert count == 1, mutation
     with pytest.raises(AssertionError):
         assert_daemon_rust_ort_pinned(mutated)
+
+
+# A reference behind a `docker://` (an Actions step, a skopeo source) or
+# `docker-image://` (a BuildKit named context) transport is still a reference.
+@pytest.mark.parametrize("text, ref", [
+    ("uses: docker://python:3.12", "python:3.12"),
+    ("--build-context base=docker-image://debian:trixie-slim", "debian:trixie-slim"),
+    ("skopeo copy docker://docker.io/library/rust:1.94 dir:out", "docker.io/library/rust:1.94"),
+])
+def test_image_scan_reads_a_reference_behind_a_docker_transport(text, ref):
+    found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(text)]
+    assert found == [ref]
+    assert _whys([("x.py", text, ref)]) == [f"names no tag and digest, on the line `{text}`"]
+
+
+def test_every_pinned_reference_the_scan_finds_is_one_report_and_write_see():
+    """A pin the scan accepts is one `report` checks and `write` moves."""
+    from rust.ci import workflow_pins
+
+    seen = {(pin.file, f"{pin.name}:{pin.tag}@sha256:{pin.digest}") for pin in workflow_pins.image_pins()}
+    missed = [(path, ref) for path, _, ref in _tree_image_refs()
+              if "@sha256:" in ref and path not in workflow_pins.IMAGE_PIN_EXEMPT and (path, ref) not in seen]
+    assert not missed, missed
+
+
+def test_a_line_record_allows_its_line_only_as_often_as_it_lists_it():
+    (path, ref), texts = next(iter(LINE_RECORDS.items()))
+    hits = [(path, text, ref) for text in texts]
+    assert not images_out_of_line(hits)
+    assert _whys(hits + [hits[0]]) == [f"names no tag and digest, on the line `{hits[0][1]}`"], \
+        "a copy of a recorded line was accepted"

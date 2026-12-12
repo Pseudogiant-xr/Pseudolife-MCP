@@ -174,7 +174,7 @@ class ContainerTests(unittest.TestCase):
         # image; pg_dump refuses a server newer than itself (#2099).
         dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
         server = (ROOT / "ops/Dockerfile.pg").read_text(encoding="utf-8")
-        server_major = re.search(r"(?m)^FROM pgvector/pgvector:[0-9.]+-pg(\d+)-[a-z]+\s*$", server).group(1)
+        server_major = re.search(r"(?m)^FROM pgvector/pgvector:[0-9.]+-pg(\d+)-[a-z]+@sha256:[0-9a-f]{64}\s*$", server).group(1)
         client_major = re.search(r"(?m)^ARG PG_CLIENT_MAJOR=(\d+)\s*$", dockerfile).group(1)
         self.assertEqual(client_major, server_major)
         fingerprint = re.search(r"(?m)^ARG PGDG_FINGERPRINT=([0-9A-F]{40})\s*$", dockerfile)
@@ -764,7 +764,7 @@ sys.exit(code)
 class PullRetryTest(unittest.TestCase):
     # The refusal the disposable-image job failed on (#2341).
     OUTAGE = ('Error response from daemon: unknown: failed to resolve reference '
-              '"docker.io/library/python:3.12-slim-bookworm": failed to authorize: failed to fetch oauth token: '
+              '"docker.io/example/stand-in:1": failed to authorize: failed to fetch oauth token: '
               'unexpected status from POST request to https://auth.docker.io/token: 504 Gateway Timeout\n')
 
     def pull(self, *outcomes):
@@ -773,14 +773,14 @@ class PullRetryTest(unittest.TestCase):
             script.write_text(FAKE_DOCKER, encoding="utf-8")
             state.write_text(json.dumps({"outcomes": outcomes, "calls": []}), encoding="utf-8")
             slept = []
-            result = pull("python:3.12-slim-bookworm", docker=(sys.executable, str(script), str(state)),
+            result = pull("example/stand-in:1", docker=(sys.executable, str(script), str(state)),
                           sleep=slept.append)
             return result, json.loads(state.read_text(encoding="utf-8"))["calls"], slept
 
     def test_a_registry_outage_is_retried_until_the_pull_succeeds(self):
         result, calls, slept = self.pull((1, self.OUTAGE), (0, ""))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, [["pull", "-q", "python:3.12-slim-bookworm"]] * 2)
+        self.assertEqual(calls, [["pull", "-q", "example/stand-in:1"]] * 2)
         self.assertEqual(slept, [5])
 
     def test_an_outage_that_outlasts_the_retries_fails_with_its_cause(self):
@@ -793,10 +793,10 @@ class PullRetryTest(unittest.TestCase):
     def test_a_missing_tag_fails_at_once(self):
         for stderr in (
                 # The classic store and the containerd image store.
-                "Error response from daemon: manifest for python:no-such-tag not found: "
+                "Error response from daemon: manifest for example/stand-in:no-such-tag not found: "
                 "manifest unknown: manifest unknown\n",
-                'Error response from daemon: failed to resolve reference "docker.io/library/python:no-such-tag": '
-                "docker.io/library/python:no-such-tag: not found\n",
+                'Error response from daemon: failed to resolve reference "docker.io/example/stand-in:no-such-tag": '
+                "docker.io/example/stand-in:no-such-tag: not found\n",
                 "Error response from daemon: pull access denied for no-such-image, repository does not exist "
                 "or may require 'docker login': denied: requested access to the resource is denied\n"):
             with self.subTest(stderr=stderr):
@@ -836,10 +836,13 @@ class OwnershipRepairOnRealEngineTest(unittest.TestCase):
     container running as 10001 with no capabilities. Every container and
     volume is disposable, named with this run's tag, and removed by name."""
 
-    # The bases of both daemon image families; PSEUDOLIFE_OWNERSHIP_TEST_IMAGES
-    # names others (the published images) to check their tools too.
+    # The bases of both daemon image families, by tag and digest (the debian
+    # one is ops/Dockerfile.daemon-rust's; tests/test_image_supply_chain_pins.py
+    # keeps them equal); PSEUDOLIFE_OWNERSHIP_TEST_IMAGES names others (the
+    # published images) to check their tools too.
     IMAGES = os.environ.get("PSEUDOLIFE_OWNERSHIP_TEST_IMAGES",
-                            "debian:trixie-slim python:3.12-slim-bookworm").split()
+                            "debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 "
+                            "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64").split()
     ENTRY = ROOT / "ops/provision-daemon-models.sh"
 
     def setUp(self):

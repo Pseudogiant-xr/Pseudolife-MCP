@@ -18,10 +18,15 @@
 # It names the pgvector release too, because the unversioned tags move to
 # each new pgvector release (1.0.0 on 8 December 2026) while the harness
 # goldens record this one, so a pgvector upgrade is its own change; the
-# upgrade below still brings in PostgreSQL's minor releases. Every other
-# use of this image in the tree (CI services, harness defaults) names this
-# same tag, which tests/test_image_supply_chain_pins.py checks.
-FROM pgvector/pgvector:0.8.7-pg18-bookworm
+# upgrade below still brings in PostgreSQL's minor releases.
+# The digest after the tag is what the tag named when it was pinned, so a
+# build no longer follows the tag: it moves only when the pin is refreshed
+# (`python rust/ci/workflow_pins.py report`, then `write --refresh-images`),
+# and the release's pg_image_identity check still refuses a base on other
+# collation libraries. Every other use of this image in the tree (CI
+# services, harness defaults) names this same tag and digest, which
+# tests/test_image_supply_chain_pins.py checks.
+FROM pgvector/pgvector:0.8.7-pg18-bookworm@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
 
 # Patch base-image OS packages. Only updates Debian libraries — the Postgres
 # server, the pgvector extension, and the data (which lives in the external
