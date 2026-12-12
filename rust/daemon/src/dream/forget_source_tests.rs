@@ -1367,6 +1367,55 @@ async fn a_compaction_after_a_forget_keeps_what_a_rollback_restores_from() {
     compaction_keeps_what_a_rollback_restores_from(true).await;
 }
 
+/// Compaction keeps history only for the runs a rollback can still
+/// replay: a run still going, and the committed runs after the newest
+/// failed one. A failed run refuses a rollback of every run before it, so
+/// their history ages out as before.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn compaction_keeps_no_history_for_runs_a_failed_run_put_out_of_reach() {
+    let (_svc, ready) = fixture_service().await;
+    let mut ids = Vec::new();
+    for status in ["committed", "failed", "committed", "running"] {
+        let id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+        if status != "running" {
+            finish_run_row(&ready, id, status, Some(0.0), 0, json!({}))
+                .await
+                .unwrap();
+        }
+        ids.push(id);
+    }
+    let started = |id: i64| {
+        let ready = ready.clone();
+        async move {
+            crate::txn::with_client(ready.storage.client(), |c| async move {
+                c.query_one("SELECT started_at FROM dream_runs WHERE id = $1", &[&id])
+                    .await
+            })
+            .await
+            .unwrap()
+            .get::<_, f64>(0)
+        }
+    };
+    let mut want = vec![started(ids[2]).await, started(ids[3]).await];
+    let mut got: Vec<f64> = crate::dream::rollback::replayable_windows(&ready)
+        .await
+        .unwrap()
+        .iter()
+        .map(|w| w.0)
+        .collect();
+    want.sort_by(f64::total_cmp);
+    got.sort_by(f64::total_cmp);
+    assert_eq!(got, want);
+    let windows = crate::dream::rollback::replayable_windows(&ready)
+        .await
+        .unwrap();
+    assert!(
+        windows.iter().any(|w| w.1 == f64::INFINITY),
+        "the running one"
+    );
+}
+
 /// The same through a settled contender's re-park: a contender note A
 /// alone supplied, settled when a run from note B made its value current,
 /// is not parked again by the rollback, and the answer names it.

@@ -97,6 +97,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::a_promotion_from_a_forgotten_note_resolves_nothing",
     "dream::run::preimage_tests::forget_sources::a_compaction_before_a_forget_keeps_what_a_rollback_restores_from",
     "dream::run::preimage_tests::forget_sources::a_compaction_after_a_forget_keeps_what_a_rollback_restores_from",
+    "dream::run::preimage_tests::forget_sources::compaction_keeps_no_history_for_runs_a_failed_run_put_out_of_reach",
     "dream::run::preimage_tests::forget_sources::with_traces_off_a_claim_whose_note_was_forgotten_mid_pass_writes_nothing",
     "dream::run::preimage_tests::forget_sources::a_quarantine_promotion_from_a_note_forgotten_mid_pass_promotes_nothing",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
