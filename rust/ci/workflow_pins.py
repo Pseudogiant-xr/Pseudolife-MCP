@@ -101,7 +101,8 @@ is that container's own environment.
 In a docker command, a word the shell rewrites before docker sees it (a
 variable or substitution, a ``${{ }}`` expression, a glob, a brace or tilde
 expansion, a PowerShell splat) is never read as the literal it looks like,
-and a command named by one is refused in any step. Where docker reads its
+and a command named by one is refused in any step (a PowerShell statement
+that starts with a splat is a parse error, so it runs nothing). Where docker reads its
 options, one the shell may split or expand is refused, since it may become
 several words, options among them; one the shell keeps whole is accepted as
 the value of an option that cannot choose an image (``-e``, ``--name``, a
@@ -2688,10 +2689,10 @@ def _docker_shape(scanner: _Scanner, dialect: str, read: _Read):
                                   "leave it unset, or rename it; a setting this guard reads, or knows cannot change "
                                   "which image runs, joins DOCKER_SETTINGS_ALLOWED in rust/ci/workflow_pins.py with "
                                   "its reason"))
-        if not docker_step or id(command) in printed:
-            continue
+        if not docker_step:
+            continue  # a printed line's head (echo, printf) trips none of these
         _, rest = _strip(words)
-        if rest and (rest[0].dynamic or rest[0].expands):
+        if rest and rest[0].dynamic:  # an expanding one is refused in any step
             read.findings.append((line, f"`{rest[0].text}` names a command by a word this guard cannot read, in a "
                                         "step that runs docker",
                                   "name the command literally, or move it to a step that does not run docker"))

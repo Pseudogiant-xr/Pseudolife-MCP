@@ -3016,6 +3016,13 @@ def r7_reasons(tmp_path, shell: str, script: str, runs_on: str = "ubuntu-latest"
     ("bash", f'docker run --rm --mount "$M" {PINNED} true', "", "a --mount this guard cannot read"),
     # PowerShell's stop-parsing token passes the rest of the line unread.
     ("pwsh", f"docker run --% --rm {PINNED} true", "", NOT_FLAT),
+    # An option's separate value is read where docker reads its options too.
+    ("bash", "docker build -t app:prep -f $DF ops", "", "may become several words"),
+    ("bash", f"docker run --platform $P --rm {PINNED} true", "", "may become several words"),
+    # A command, or a script a shell runs, named by a word the shell rewrites.
+    ("bash", "{cd,ls} x", "", "names a command by a word the shell rewrites"),
+    ("bash", "bash ops/scri?.sh", "", "reads a script this guard cannot place in the checkout"),
+    ("bash", "sh {ops,rust}/x.sh", "", "reads a script this guard cannot place in the checkout"),
 ])
 def test_a_word_the_shell_may_rewrite_is_not_read_as_its_literal(tmp_path, shell, script, env, why):
     found = r7_reasons(tmp_path, shell, script, env=env)
@@ -3045,6 +3052,7 @@ def test_a_compose_build_argument_name_it_cannot_read_is_refused(tmp_path):
     ("bash", f"docker run --rm {PINNED} ls *.txt ~ {{a,b}}"),  # the container's own arguments
     ("bash", f"docker buildx create --driver-opt image={PINNED},network=host"),
     ("bash", f"docker run --rm --mount type=bind,source=/tmp,target=/x {PINNED} true"),
+    ("bash", f"docker run --rm --mount 'type=bind,\"source=/tmp/a,b\",target=/x' {PINNED} true"),
     ("pwsh", f"docker run --rm {PINNED} true"),
     ("bash", "ls ~/ *.txt"),
 ])
@@ -3170,6 +3178,10 @@ def test_a_docker_command_a_nested_shell_runs_is_refused_however_spelt(tmp_path,
     ("bash", "docker --version"),
     ("bash", "docker -v"),
     ("bash", "echo $docker_config"),
+    # A path component or a file name is not a setting.
+    ("bash", "ls ops/DOCKER_FILES/"),
+    ("bash", "cat DOCKER_NOTES.md"),
+    ("bash", "ls BUILDKIT_x-y"),
 ])
 def test_a_legitimate_step_is_not_refused_for_a_cause_it_does_not_have(tmp_path, shell, script):
     assert r7_reasons(tmp_path, shell, script) == []
@@ -3180,6 +3192,10 @@ def test_a_legitimate_step_is_not_refused_for_a_cause_it_does_not_have(tmp_path,
     ("bash", "export docker_host=tcp://example.com:2375", "windows-latest"),
     ("pwsh", "Set-Item env:\\DOCKER_HOST tcp://example.com:2375", "ubuntu-latest"),
     ("bash", "export DOCKER_HOST=tcp://example.com:2375", "ubuntu-latest"),
+    # After printf's escape letter, and in text a nested shell unescapes.
+    ("bash", "printf 'x\\nDOCKER_HOST=tcp://example.com:2375\\n' >> \"$GITHUB_ENV\"", "ubuntu-latest"),
+    ("bash", "bash -c 'export \\DOCKER_HOST=tcp://example.com:2375'", "ubuntu-latest"),
+    ("bash", "bash <<'EOF'\nexport \\DOCKER_HOST=tcp://example.com:2375\nEOF", "ubuntu-latest"),
 ])
 def test_a_docker_setting_is_refused_in_the_case_its_runner_reads(tmp_path, shell, script, runs_on):
     found = r7_reasons(tmp_path, shell, script, runs_on=runs_on)
