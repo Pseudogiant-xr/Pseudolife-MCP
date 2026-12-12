@@ -90,13 +90,26 @@ impl Args {
 
 /// `{action, entity, attribute, member, members_count}` echoing the raw
 /// arguments: the service answer of `set_add` and `set_remove`.
-fn answer(entity: &str, attribute: &str, member: &str, action: &str, count: usize) -> Value {
+fn answer(
+    entity: &str,
+    attribute: &str,
+    member: &str,
+    action: &str,
+    count: usize,
+    contained: &[String],
+) -> Value {
     let mut out = Map::new();
     out.insert("action".into(), json!(action));
     out.insert("entity".into(), json!(entity));
     out.insert("attribute".into(), json!(attribute));
     out.insert("member".into(), json!(member));
     out.insert("members_count".into(), json!(count));
+    // The current members whose words contain or are contained in an
+    // added one's (`MemberOutcome::contained`), for the caller to judge;
+    // left out when there are none.
+    if !contained.is_empty() {
+        out.insert("contained_members".into(), json!(contained));
+    }
     Value::Object(out)
 }
 
@@ -268,6 +281,7 @@ pub(crate) async fn set_add(
         &a.member,
         outcome.action,
         count,
+        &outcome.contained,
     ))
 }
 
@@ -307,6 +321,7 @@ pub(crate) async fn set_remove(
         &a.member,
         outcome.action,
         count,
+        &[],
     ))
 }
 
@@ -344,15 +359,26 @@ mod tests {
         assert!(remove.origin.is_none() && !remove.dream);
         // The service answer carries no note; the MCP tool adds it, as
         // `_noted` does, without replacing one already there.
-        let out = answer("Box", "tags", "x", "member_remove_refused", 1);
+        let out = answer("Box", "tags", "x", "member_remove_refused", 1, &[]);
         assert!(out.get("note").is_none());
         assert_eq!(
             noted(out)["note"],
             json!(set_note("member_remove_refused").unwrap())
         );
-        let mut kept = answer("Box", "tags", "x", "member_invalid", 0);
+        let mut kept = answer("Box", "tags", "x", "member_invalid", 0, &[]);
         kept["note"] = json!("kept");
         assert_eq!(noted(kept)["note"], json!("kept"));
+        // An add's contained members ride on the answer, only when there
+        // are some (#2285).
+        assert!(out_contained(&[]).get("contained_members").is_none());
+        assert_eq!(
+            out_contained(&["Visits parents".to_string()])["contained_members"],
+            json!(["Visits parents"])
+        );
+    }
+
+    fn out_contained(contained: &[String]) -> Value {
+        answer("Box", "tags", "x", "member_added", 2, contained)
     }
 
     #[test]
@@ -360,7 +386,7 @@ mod tests {
         struct A;
         impl A {
             fn answer(&self, action: &str, n: usize) -> Value {
-                noted(answer("Box", "tags", " ", action, n))
+                noted(answer("Box", "tags", " ", action, n, &[]))
             }
         }
         let a = A;

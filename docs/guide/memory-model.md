@@ -295,21 +295,22 @@ current instead of one.
 
 `memory_set_add(entity, attribute, member)` adds a member or, if the same
 value is already current, *confirms* it — bumping `last_confirmed` and, if
-higher, confidence, rather than inserting a duplicate. The same value is an
-exact match, or a restatement: the same content words and symbols in the
-same order (its embedding must also be close, which a restatement is in
-practice). "Visits his parents every six months" confirms "Visits parents
-every six months", and "Runs five kilometres" confirms "Runs 5 km":
-articles, punctuation, a possessive or a present-tense *be*/*do*/*have*
-against none, number words against digits ("twenty-five", "25"; "5,000",
-"5000"), unit names against their usual abbreviations and the form of a
-negation or contraction ("does not", "doesn't"; "we have", "we've") do not
-count. Any other changed, added or moved word or symbol makes a new member,
-so "Has a dog" beside "Has a cat", "every nine months" beside "every six
-months", "his dog" beside "her dog", "Is a doctor" beside "Has a doctor",
-"C++" beside "C#" and "5 km in 10 minutes" beside "10 km in 5 minutes" are
-all kept, and a rewording that adds or swaps a word ("Jellyfin media
-streaming server" for "Jellyfin media server") shows as a second member.
+higher, confidence, rather than inserting a duplicate. The same value means
+the same text, ignoring case and leading or trailing whitespace: the store
+does not judge whether two wordings mean the same thing, so "Visits his
+parents" beside "Visits parents", or "5 km" beside "five kilometres", are
+two members. An add lists, as `contained_members`, up to three current
+members whose words all appear in the new one, or that hold all of its
+words (articles, case and punctuation aside; fewest differing words
+first): "gravel" beside "gravel bike", but also "wrench" beside "wrench
+set", a different item. If one names the same item, keep the fuller
+wording and remove the other with `memory_set_remove`; if they are
+different items, do nothing. The list is information only and changes
+nothing. A remove carries nothing over to the member you keep (its
+confirmations, support and provenance stay with the removed row's
+history), and the list misses any rewording that changes a word: a number
+spelled out ("6" and "six"), a contraction ("does not" and "doesn't"),
+or a synonym.
 `memory_set_remove(entity, attribute, member)`
 retracts one current member. Neither call touches any other member of the
 slot. As with scalar supersession, nothing is hard-deleted: a removed member's

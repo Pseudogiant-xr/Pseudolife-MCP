@@ -1604,7 +1604,7 @@ mod tests {
     /// date parts or score digits are not an echo. RED on master (the keys
     /// compare as sets); found in the #2285 review, fixed separately.
     #[test]
-    #[ignore = "is_compression_echo compares measured keys as sets; fix tracked separately (#2285 review)"]
+    #[ignore = "is_compression_echo compares measured keys as sets; fix tracked in #2357"]
     fn a_shorter_value_that_reorders_its_numbers_is_not_an_echo() {
         for (new, cur) in [
             (
