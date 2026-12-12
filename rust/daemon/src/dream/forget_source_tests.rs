@@ -800,7 +800,7 @@ async fn a_rollback_restores_the_sources_a_value_had() {
     ] {
         assert_eq!(
             resident(&ready, "user", attribute),
-            [want.clone()],
+            std::slice::from_ref(&want),
             "{attribute}: {rolled}"
         );
         assert_eq!(

@@ -88,7 +88,6 @@ async fn forget(
     scope: &str,
     a: &Map<String, Value>,
 ) -> Result<Value, ToolError> {
-    let cfg = &svc.config.memory;
     let mut out = match scope {
         "memory" => delete(svc, ready, a).await?,
         _ => {
