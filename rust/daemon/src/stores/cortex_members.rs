@@ -679,4 +679,109 @@ mod tests {
         assert!(log.get("dropped_freshness_class").is_none());
         assert_eq!(s.members("Box", "Owner").len(), 2);
     }
+
+    /// Two embeddings at cosine 0.95, above `MEMBER_DEDUP_COSINE`: under the
+    /// default embedder, members that differ in one value word embed this
+    /// close once the entity and attribute are prefixed (#2285).
+    fn near_pair() -> (Vec<f32>, Vec<f32>) {
+        (vec![1.0, 0.0], vec![0.95, 0.312_249_9])
+    }
+
+    /// Adds `first` then `second` at the near pair's cosine, in that order
+    /// and reversed; returns the second add's action and the member count
+    /// for each order.
+    fn near_add(first: &str, second: &str) -> [(&'static str, usize); 2] {
+        let (e1, e2) = near_pair();
+        assert!(member_cosine(Some(&e1), &e2) >= MEMBER_DEDUP_COSINE);
+        [(first, second), (second, first)].map(|(a, b)| {
+            let mut s = CortexStore::default();
+            assert_eq!(
+                s.add_member(&add("Alex", "routines", a, e1.clone(), 1.0))
+                    .action,
+                "member_added"
+            );
+            let r = s.add_member(&add("Alex", "routines", b, e2.clone(), 2.0));
+            (r.action, s.members("Alex", "routines").len())
+        })
+    }
+
+    /// #2285: a near member that changes the number is a new member; a
+    /// rewording of the first is still a confirmation.
+    #[test]
+    fn a_near_member_that_changes_a_spelled_number_is_added() {
+        let (e1, e2) = near_pair();
+        let mut s = CortexStore::default();
+        let six = "Visits parents every six months";
+        s.add_member(&add("Alex", "routines", six, e1.clone(), 1.0));
+        let r = s.add_member(&add(
+            "Alex",
+            "routines",
+            "Visits parents every nine months",
+            e2.clone(),
+            2.0,
+        ));
+        assert_eq!(r.action, "member_added");
+        assert_eq!(s.members("Alex", "routines").len(), 2);
+        let r = s.add_member(&add(
+            "Alex",
+            "routines",
+            "Visits his parents every six months",
+            e1,
+            3.0,
+        ));
+        assert_eq!(r.action, "member_confirmed");
+        assert_eq!(s.records[r.record.unwrap()].value, six);
+        assert_eq!(s.members("Alex", "routines").len(), 2);
+    }
+
+    #[test]
+    fn a_near_member_that_changes_a_digit_is_added() {
+        assert_eq!(
+            near_add("Runs 5 km every morning", "Runs 10 km every morning"),
+            [("member_added", 2); 2]
+        );
+    }
+
+    /// Every pair of #2285's table that states two different facts. Each
+    /// merged at 0.9 through a daemon on master (claim cosines 0.956-0.984,
+    /// "Alex" / "notes rNN" slots, Linux dev box, 12 December 2026).
+    #[test]
+    fn near_members_that_state_different_facts_are_both_kept() {
+        for (a, b) in [
+            ("Visits parents every six months", "Visits parents every nine months"),
+            ("Parents stay for about six months", "Parents stay for nine months"),
+            ("Runs 5 km every morning", "Runs 10 km every morning"),
+            ("Runs five kilometres every morning", "Runs ten kilometres every morning"),
+            ("Backup runs daily", "Backup runs weekly"),
+            ("Budget of 200 dollars", "Budget of 500 dollars"),
+            ("Team standup on Monday", "Team standup on Friday"),
+            ("Lives in Melbourne", "Lives in Perth"),
+            ("Feature flag enabled", "Feature flag disabled"),
+        ] {
+            assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
+        }
+    }
+
+    /// The near-misses of #2285: a rewording, and a number written as a
+    /// word beside the same number as digits, stay one member.
+    #[test]
+    fn near_members_that_restate_the_same_fact_are_confirmed() {
+        for (a, b) in [
+            ("Visits parents every six months", "Visits his parents every six months"),
+            ("Visits parents every 6 months", "Visits parents every six months"),
+            ("Runs 5 km every morning", "Runs five kilometres every morning"),
+        ] {
+            assert_eq!(near_add(a, b), [("member_confirmed", 1); 2], "{a:?} / {b:?}");
+        }
+    }
+
+    /// The exact normalised match confirms whatever the embedding says.
+    #[test]
+    fn an_exact_member_confirms_even_at_a_distant_embedding() {
+        let mut s = CortexStore::default();
+        s.add_member(&add("Alex", "routines", "Runs 5 km", vec![1.0, 0.0], 1.0));
+        let r = s.add_member(&add("alex", "Routines", "  runs 5 KM ", vec![0.0, 1.0], 2.0));
+        assert_eq!(r.action, "member_confirmed");
+        assert_eq!(s.members("Alex", "routines").len(), 1);
+    }
 }
