@@ -764,7 +764,7 @@ sys.exit(code)
 class PullRetryTest(unittest.TestCase):
     # The refusal the disposable-image job failed on (#2341).
     OUTAGE = ('Error response from daemon: unknown: failed to resolve reference '
-              '"docker.io/library/python:3.12-slim-bookworm": failed to authorize: failed to fetch oauth token: '
+              '"docker.io/example/stand-in:1": failed to authorize: failed to fetch oauth token: '
               'unexpected status from POST request to https://auth.docker.io/token: 504 Gateway Timeout\n')
 
     def pull(self, *outcomes):
@@ -773,14 +773,14 @@ class PullRetryTest(unittest.TestCase):
             script.write_text(FAKE_DOCKER, encoding="utf-8")
             state.write_text(json.dumps({"outcomes": outcomes, "calls": []}), encoding="utf-8")
             slept = []
-            result = pull("python:3.12-slim-bookworm", docker=(sys.executable, str(script), str(state)),
+            result = pull("example/stand-in:1", docker=(sys.executable, str(script), str(state)),
                           sleep=slept.append)
             return result, json.loads(state.read_text(encoding="utf-8"))["calls"], slept
 
     def test_a_registry_outage_is_retried_until_the_pull_succeeds(self):
         result, calls, slept = self.pull((1, self.OUTAGE), (0, ""))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls, [["pull", "-q", "python:3.12-slim-bookworm"]] * 2)
+        self.assertEqual(calls, [["pull", "-q", "example/stand-in:1"]] * 2)
         self.assertEqual(slept, [5])
 
     def test_an_outage_that_outlasts_the_retries_fails_with_its_cause(self):
@@ -793,10 +793,10 @@ class PullRetryTest(unittest.TestCase):
     def test_a_missing_tag_fails_at_once(self):
         for stderr in (
                 # The classic store and the containerd image store.
-                "Error response from daemon: manifest for python:no-such-tag not found: "
+                "Error response from daemon: manifest for example/stand-in:no-such-tag not found: "
                 "manifest unknown: manifest unknown\n",
-                'Error response from daemon: failed to resolve reference "docker.io/library/python:no-such-tag": '
-                "docker.io/library/python:no-such-tag: not found\n",
+                'Error response from daemon: failed to resolve reference "docker.io/example/stand-in:no-such-tag": '
+                "docker.io/example/stand-in:no-such-tag: not found\n",
                 "Error response from daemon: pull access denied for no-such-image, repository does not exist "
                 "or may require 'docker login': denied: requested access to the resource is denied\n"):
             with self.subTest(stderr=stderr):

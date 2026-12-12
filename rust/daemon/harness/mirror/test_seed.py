@@ -304,7 +304,7 @@ sys.stderr.write(stderr)
 sys.exit(code)
 """
 # The refusal the disposable-image job failed on (#2341).
-OUTAGE = ('Error response from daemon: unknown: failed to resolve reference "docker.io/library/python:3.12-slim-bookworm": '
+OUTAGE = ('Error response from daemon: unknown: failed to resolve reference "docker.io/example/stand-in:1": '
           'failed to authorize: failed to fetch oauth token: unexpected status from POST request to '
           'https://auth.docker.io/token: 504 Gateway Timeout\n')
 MISSING_TAG = ("Error response from daemon: manifest for example/no-such-image:latest not found: "
@@ -323,11 +323,11 @@ def test_the_throwaway_image_pull_retries_only_a_registry_or_network_refusal(tmp
     script.write_text(FAKE_DOCKER, encoding="utf-8")
     state.write_text(json.dumps({"outcomes": outcomes, "calls": []}), encoding="utf-8")
     waits = []
-    result = _pull("pgvector/pgvector:0.8.7-pg18-bookworm", docker=(sys.executable, str(script), str(state)),
+    result = _pull("example/stand-in:2", docker=(sys.executable, str(script), str(state)),
                    sleep=waits.append)
     assert result.returncode == code, result.stderr
     assert json.loads(state.read_text(encoding="utf-8"))["calls"] == [
-        ["pull", "-q", "pgvector/pgvector:0.8.7-pg18-bookworm"]] * calls
+        ["pull", "-q", "example/stand-in:2"]] * calls
     assert waits == slept
     if code:
         assert outcomes[0][1] in result.stderr
