@@ -220,32 +220,24 @@ impl Board {
     }
     /// The peer page and, when `episode` is given, the daemon's count of the
     /// live rows besides this one that carry it (idle rows included), both
-    /// from one database snapshot so they agree. A daemon that predates the
-    /// count refuses the parameter, and any daemon refuses an episode no row
-    /// can carry (blank, control characters, over 120 characters): the page
-    /// is then fetched without it and the count is `None`.
+    /// from one database snapshot so they agree. When the request with the
+    /// episode fails for any reason (a daemon older than the count refuses
+    /// the parameter, any daemon refuses an episode no row can carry, a slow
+    /// board times out), the page is fetched again without it and the count
+    /// is `None`, so the notices still go out and nobody is skipped.
     pub async fn peers_and_rows(
         &self,
         episode: Option<&str>,
     ) -> Result<(Vec<Value>, Option<i64>), Failure> {
-        let Some(episode) = episode else {
-            return Ok((self.agents_page().await?.0, None));
-        };
-        match self
-            .post("agents", json!({"limit":50,"episode":episode}), true, 5)
-            .await
+        if let Some(episode) = episode
+            && let Ok(reply) = self
+                .post("agents", json!({"limit":50,"episode":episode}), true, 5)
+                .await
+            && let Ok(peers) = page(&reply)
         {
-            Ok(reply) => Ok((page(&reply)?, reply["episode_rows"].as_i64())),
-            Err(failure)
-                if matches!(
-                    failure.code.as_deref(),
-                    Some("unexpected_parameter" | "invalid_episode")
-                ) =>
-            {
-                Ok((self.agents_page().await?.0, None))
-            }
-            Err(failure) => Err(failure),
+            return Ok((peers, reply["episode_rows"].as_i64()));
         }
+        Ok((self.agents_page().await?.0, None))
     }
     /// A message that rings a recipient parked on `clears`.
     pub async fn send_clearing(
@@ -592,17 +584,26 @@ mod tests {
                     .await;
             }
         });
-        let board = connected(format!("http://127.0.0.1:{port}"), "token").unwrap();
+        // Never through a proxy the host's environment names.
+        let board = Arc::new(Board {
+            url: format!("http://127.0.0.1:{port}"),
+            client: reqwest::Client::builder().no_proxy().build().unwrap(),
+            session: Mutex::new(Session {
+                agent: None,
+                credential: None,
+                answered: false,
+            }),
+        });
         (board, bodies)
     }
     fn page_and(rows: Value) -> Value {
         json!({"agents": [{"agent_id": "peer"}], "truncated": false, "episode_rows": rows})
     }
 
-    /// #2390: the page and the count come back in one request; a daemon
-    /// that refuses the episode (one older than the count, or an episode no
-    /// row can carry) still gives the page, with no count, so nobody is
-    /// skipped; any other failure is the page's own failure.
+    /// #2390: the page and the count come back in one request; when that
+    /// request fails (a daemon older than the count, an episode no row can
+    /// carry, a server error) the plain page is asked for, with no count, so
+    /// nobody is skipped; only the plain page's own failure fails the list.
     #[tokio::test]
     async fn the_launcher_count_rides_on_the_page_and_its_absence_skips_nobody() {
         let (board, bodies) = stub(|_| (200, page_and(json!(1)))).await;
@@ -643,9 +644,21 @@ mod tests {
             assert!(!sent[1].contains("episode"), "{refusal}: {sent:?}");
         }
 
+        let (board, bodies) = stub(|body| {
+            if body.contains("episode") {
+                (500, json!({"error": "internal"}))
+            } else {
+                (200, page_and(Value::Null))
+            }
+        })
+        .await;
+        let (peers, rows) = board.peers_and_rows(Some("session-a")).await.unwrap();
+        assert_eq!((peers.len(), rows), (1, None));
+        assert_eq!(bodies.lock().unwrap().len(), 2);
+
         let (board, bodies) = stub(|_| (500, json!({"error": "internal"}))).await;
         assert!(board.peers_and_rows(Some("session-a")).await.is_err());
-        assert_eq!(bodies.lock().unwrap().len(), 1);
+        assert_eq!(bodies.lock().unwrap().len(), 2);
     }
     #[test]
     fn refused_and_transient_never_echo_arbitrary_error_text() {

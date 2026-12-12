@@ -959,8 +959,9 @@ reports exactly one live row carrying the id, idle rows the peer list
 leaves out included (`agents` with `episode` also answers `episode_rows`,
 from the same snapshot as the list); when the hold has no id, or both host
 ids (a session of one host started inside the other), or no row or more
-than one carries it, or the daemon gives no count (one older than this
-count), everyone the lease concerns is told, as before. A launching session parked with `park_clear_by` naming the lease
+than one carries it, or no count comes back (a daemon older than this
+count, a failed request, after which the plain list is asked for), everyone
+the lease concerns is told, as before. A launching session parked with `park_clear_by` naming the lease
 asked for the notices and gets them while that park stands.
 
 `lease list` shows each board lease (holder, purpose, age, expected end,
