@@ -2150,7 +2150,9 @@ impl Pass<'_> {
             self.c.literal_dropped += 1;
             return Ok(());
         }
-        if confirm_only {
+        // Only a confirm counts: the store can answer an exempt add with
+        // another action (`member_invalid`) before it reaches the confirm.
+        if confirm_only && action == "member_confirmed" {
             self.c.literal_exempt_confirmed += 1;
         }
         self.c.bump(&action);

@@ -67,6 +67,35 @@ fn hint_on(svc: &Service) -> DreamConfig {
     cfg
 }
 
+/// How many traces cite the stored memory `src`.
+async fn traces_of(ready: &Ready, src: i64) -> i64 {
+    crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query_one(
+            "SELECT count(*) FROM memory_traces WHERE entry_id = $1",
+            &[&src],
+        )
+        .await
+    })
+    .await
+    .unwrap()
+    .get(0)
+}
+
+/// Whether the graph holds an entity node for `name`.
+async fn has_entity(ready: &Ready, name: &str) -> bool {
+    let canonical = crate::storage::graph::norm_name(name);
+    crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query_opt(
+            "SELECT id FROM entities WHERE canonical = $1",
+            &[&canonical],
+        )
+        .await
+    })
+    .await
+    .unwrap()
+    .is_some()
+}
+
 fn current(ready: &Ready, attribute: &str) -> Vec<String> {
     ready
         .cortex
@@ -289,6 +318,144 @@ async fn the_literal_gate_exemption_is_off_with_the_hint() {
     counters_tail(&mut m, &on.c, true);
     assert_eq!(m["literal_exempt_confirmed"], json!(1));
     assert_eq!(current(&ready, "consoles"), ["Switch 2"]);
+}
+
+/// Under `literal_gate = "log"` nothing is dropped, so nothing is exempt:
+/// with the hint on, an uncited add of an exact member is an ordinary add,
+/// flagged, confirmed and traced like any other.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn under_the_log_gate_an_exact_member_add_is_an_ordinary_add() {
+    let (svc, ready) = fixture_service().await;
+    seed(&svc, &ready, "consoles", "Switch 2").await;
+    let caller = caller();
+    let mut log = hint_on(&svc);
+    log.literal_gate = "log".into();
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.cfg = &log;
+    let note = "I still play my Switch every weekend.";
+    let src = entry(&ready, note).await;
+    pass.batch_text = note.into();
+    let known = HashSet::new();
+    let mut new_entities = Vec::new();
+    pass.claim(
+        &claim("user", "consoles", " switch 2 ", Some("add")),
+        Some(src),
+        None,
+        &known,
+        &mut new_entities,
+    )
+    .await
+    .unwrap();
+    assert_eq!((pass.c.literal_flagged, pass.c.literal_dropped), (1, 0));
+    assert_eq!(pass.c.literal_exempt_confirmed, 0);
+    assert_eq!(
+        pass.c.tally["member_confirmed"],
+        json!(1),
+        "{:?}",
+        pass.c.tally
+    );
+    assert!(svc.config.memory.traces_enabled);
+    assert_eq!(pass.c.traces, 1);
+    assert_eq!(traces_of(&ready, src).await, 1);
+}
+
+/// With the hint on, a cited add is not exempt and keeps its trace: only
+/// the exempt confirm skips one.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn with_the_hint_on_a_cited_add_still_traces() {
+    let (svc, ready) = fixture_service().await;
+    // Another slot's member, so the bank holds an embedding to size by.
+    seed(&svc, &ready, "phones", "Pixel 8").await;
+    let caller = caller();
+    let on = hint_on(&svc);
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.cfg = &on;
+    let note = "Bought a Switch 2 today.";
+    let src = entry(&ready, note).await;
+    pass.batch_text = note.into();
+    let known = HashSet::new();
+    let mut new_entities = Vec::new();
+    pass.claim(
+        &claim("user", "consoles", "Switch 2", Some("add")),
+        Some(src),
+        None,
+        &known,
+        &mut new_entities,
+    )
+    .await
+    .unwrap();
+    assert_eq!(pass.c.tally["member_added"], json!(1), "{:?}", pass.c.tally);
+    assert_eq!(pass.c.literal_exempt_confirmed, 0);
+    assert_eq!(pass.c.traces, 1);
+    assert_eq!(traces_of(&ready, src).await, 1);
+}
+
+/// An exempt confirm that hits mints no entity node either: the member is
+/// written to the store alone, so its subject has no node, and the
+/// confirm leaves it that way.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_exempt_confirm_that_hits_mints_no_entity() {
+    let (svc, ready) = fixture_service().await;
+    let subject = "Quillon Vantrel";
+    // Another slot's member, so the bank holds an embedding to size by.
+    seed(&svc, &ready, "phones", "Pixel 8").await;
+    let embedding: std::sync::Arc<[f32]> = vec![0.0_f32; dim(&ready)].into();
+    let added = ready.cortex.write(|c| {
+        c.add_member(&crate::stores::cortex_members::MemberWrite {
+            entity: subject,
+            attribute: "consoles",
+            member: "Switch 2",
+            embedding: embedding.clone(),
+            confidence: 0.7,
+            now: 1000.0,
+            hlc: (0, 0),
+            writer_id: None,
+            session_id: None,
+            support: None,
+            provenance: Vec::new(),
+            dream: false,
+            confirm_only: false,
+        })
+    });
+    assert_eq!(added.action, "member_added");
+    crate::fact_set::save_cortex(&svc, &ready).await.unwrap();
+    assert!(!has_entity(&ready, subject).await);
+
+    let caller = caller();
+    let on = hint_on(&svc);
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.cfg = &on;
+    let note = "Quillon still plays the Switch.";
+    let src = entry(&ready, note).await;
+    pass.batch_text = note.into();
+    let known = HashSet::new();
+    let mut new_entities = Vec::new();
+    pass.claim(
+        &claim(subject, "consoles", "switch 2", Some("add")),
+        Some(src),
+        None,
+        &known,
+        &mut new_entities,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        pass.c.tally["member_confirmed"],
+        json!(1),
+        "{:?}",
+        pass.c.tally
+    );
+    assert_eq!(pass.c.literal_exempt_confirmed, 1);
+    assert!(
+        !has_entity(&ready, subject).await,
+        "an exempt confirm minted the entity node"
+    );
 }
 
 /// A confirm-only add that finds no current member equal to its value

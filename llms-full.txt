@@ -4381,8 +4381,9 @@ are checked against the pull's source notes: a fabricated number or
 identifier is dropped and counted under the default
 `memory.dream.literal_gate = "enforce"` (since 2026-08-02), or merely
 counted under `"log"`. Under `"enforce"`, and only while the members hint
-is on (`memory.dream.known_members_window` above 0; it is off by default),
-one claim is exempt: an add to a list (op `add`) that names a current item
+is on (`memory.dream.known_members_window` above 0; it is off by default,
+and it has not been measured, so leave it at 0 until the release notes say
+otherwise), one claim is exempt: an add to a list (op `add`) that names a current item
 of that same list exactly, case and surrounding spaces aside, because
 confirming it writes nothing the list does not hold ("Switch 2" from a note
 saying "I still play my Switch"). It only confirms: if the item was removed
