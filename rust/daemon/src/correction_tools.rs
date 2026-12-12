@@ -1004,6 +1004,17 @@ fn reinstatement_request(
     })
 }
 
+/// An entry this call made live again is no longer forgotten (#2377): a
+/// forget that retired it as a digest put it in `forgotten_entries`, and a
+/// claim or carry settled after the reinstatement names a live entry.
+fn live_again(ws: &mut crate::episodes::WriteState, result: &Value) {
+    if result["changed_by_this_call"] == json!(true)
+        && let Some(id) = result["entry_id"].as_i64()
+    {
+        ws.forgotten_entries.remove(&id);
+    }
+}
+
 fn digest(value: &str) -> String {
     hex::encode(Sha256::digest(value.as_bytes()))
 }
@@ -1031,13 +1042,13 @@ fn mcp_memory_reinstate<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> To
 }
 
 /// `service.reinstate` (`service.py:2681-2807`).
-async fn reinstate(
+pub(crate) async fn reinstate(
     ready: &Arc<Ready>,
     cfg: &MemoryConfig,
     args: &Map<String, Value>,
     decided_by: &str,
 ) -> Result<Value, ToolError> {
-    let _ws = ready.write.lock().await;
+    let mut ws = ready.write.lock().await;
     let req = reinstatement_request(args, decided_by)?;
     let client = ready.storage.client();
     // PostgreSQL is authoritative for admission and replay: the target's row
@@ -1068,7 +1079,9 @@ async fn reinstate(
         if sha != req.sha256 {
             return Err(ToolError::Invalid("operation_conflict".into()));
         }
-        return reinstate_entry(client, &req).await.map(extras);
+        let result = reinstate_entry(client, &req).await?;
+        live_again(&mut ws, &result);
+        return Ok(extras(result));
     }
 
     {
@@ -1100,6 +1113,7 @@ async fn reinstate(
     }
 
     let result = reinstate_entry(client, &req).await?;
+    live_again(&mut ws, &result);
     // The post-commit read Python publishes: the row is live again.
     if !crate::mutants::active("mcp-reinstate-resident-stale") {
         let mut bank = ready.bank.write().expect("bank lock");

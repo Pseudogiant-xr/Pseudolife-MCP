@@ -318,7 +318,7 @@ pub struct WriteState {
     /// The entries `memory_forget` deleted, and the digests it retired, in
     /// this process (#2377), so a writer settling a source it read before
     /// the forget can tell a forgotten note from one the capacity limit
-    /// dropped. Only a read
+    /// dropped; `memory_reinstate` takes out an entry it makes live again. Only a read
     /// started before a forget and written after it needs this, and both
     /// run in one process, so it is never persisted.
     pub forgotten_entries: std::collections::HashSet<i64>,

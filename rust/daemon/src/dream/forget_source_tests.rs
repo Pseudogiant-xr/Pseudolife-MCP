@@ -2004,12 +2004,21 @@ async fn forgetting_what_a_note_was_compacted_into_leaves_its_facts_alone() {
 /// Final review B2: a digest the forget retires stays as a superseded row,
 /// yet counts as forgotten, so where digests are dream input (not the
 /// default; `memory.dream.exclude_sources` without "digest") a claim a pass
-/// pulled from it before the forget writes nothing.
+/// pulled from it before the forget writes nothing. Once `memory_reinstate`
+/// makes it live again, a claim from it is written as before.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_claim_from_a_digest_the_forget_retired_writes_nothing() {
     let (svc, ready) = fixture_service().await;
     let caller = caller();
+    // One open episode, so the note and its digest share the session a
+    // forget of the note retires digests by.
+    ready
+        .write
+        .lock()
+        .await
+        .log
+        .start_session("fixture session".into(), None);
     let note = "Bought Wingspan at the weekend.";
     store_note(&svc, &ready, &caller, note).await;
     let digest = "Session digest: bought Wingspan.";
@@ -2051,6 +2060,53 @@ async fn a_claim_from_a_digest_the_forget_retired_writes_nothing() {
     assert_eq!(resident(&ready, "user", "board games"), []);
     assert_eq!(stored(&ready, "user", "board games").await, []);
     names_no_forgotten_entry(&ready, &[d].into()).await;
+
+    // Reinstated, the digest is a live source again.
+    let sha = |v: &str| hex::encode(<sha2::Sha256 as sha2::Digest>::digest(v.as_bytes()));
+    let (at, by) = {
+        let bank = ready.bank.read().expect("bank lock");
+        let e = bank.entries.iter().find(|e| e.id == d).expect("digest row");
+        (
+            e.superseded_at.expect("retired"),
+            e.superseded_by_text.clone().expect("retired by text"),
+        )
+    };
+    let mut args = Map::new();
+    for (k, v) in [
+        ("entry_id", json!(d)),
+        (
+            "operation_id",
+            json!("0f1e2d3c-4b5a-4968-8776-655443322110"),
+        ),
+        ("expected_text_sha256", json!(sha(digest))),
+        ("expected_source_sha256", json!(sha("digest"))),
+        ("expected_superseded_at", json!(at)),
+        ("expected_superseded_by_text_sha256", json!(sha(&by))),
+        ("evidence_packet_sha256", json!(sha("evidence"))),
+        ("reviewer_ids", json!(["fixture-reviewer"])),
+        ("reason", json!("restored for the test")),
+    ] {
+        args.insert(k.into(), v);
+    }
+    let out = crate::correction_tools::reinstate(&ready, &svc.config.memory, &args, "fixture")
+        .await
+        .unwrap();
+    assert_eq!(out["changed_by_this_call"], true, "{out}");
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = super::pass(&svc, &ready, &caller, run_id);
+    pass.batch_text = digest.into();
+    pass.claim(&c, Some(d), None, &HashSet::new(), &mut Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        pass.c.tally.get("source_forgotten"),
+        None,
+        "{:?}",
+        pass.c.tally
+    );
+    let want = [live("Wingspan", "current", known(&[d], false))];
+    assert_eq!(resident(&ready, "user", "board games"), want);
+    assert_eq!(stored(&ready, "user", "board games").await, want);
 }
 
 /// Item 1 of the second review, rollback route: a forget that lands after
