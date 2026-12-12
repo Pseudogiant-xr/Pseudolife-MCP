@@ -49,7 +49,9 @@ impl CortexStore {
     /// now)`: re-park the contender a write of `value` inside `[since,
     /// until]` settled; None when there is nothing to restore (no such
     /// record, a contender already parked, or `value` current again at the
-    /// slot, scalar or member).
+    /// slot, scalar or member). `Err(value)` when the record it would
+    /// re-park fails `eligible` (its provenance), which leaves it as it is.
+    #[allow(clippy::too_many_arguments)]
     pub fn restore_settled_contender(
         &mut self,
         entity: &str,
@@ -58,11 +60,12 @@ impl CortexStore {
         since: f64,
         until: Option<f64>,
         now: f64,
-    ) -> Option<usize> {
+        eligible: &dyn Fn(&[String]) -> bool,
+    ) -> Result<Option<usize>, String> {
         let key = (norm_key(entity), norm_key(attribute));
         let want = norm_value(value);
         if self.active_contender(&key).is_some() {
-            return None;
+            return Ok(None);
         }
         let cur = self
             .current
@@ -70,14 +73,14 @@ impl CortexStore {
             .copied()
             .filter(|&i| self.records[i].status == "current");
         if cur.is_some_and(|i| norm_value(&self.records[i].value) == want) {
-            return None;
+            return Ok(None);
         }
         if self
             .members(entity, attribute)
             .iter()
             .any(|m| norm_value(&m.value) == want)
         {
-            return None;
+            return Ok(None);
         }
         let at_slot: Vec<usize> = (0..self.records.len())
             .filter(|&i| self.records[i].key == key && norm_value(&self.records[i].value) == want)
@@ -100,7 +103,12 @@ impl CortexStore {
                 best = Some(i);
             }
         }
-        let i = best?;
+        let Some(i) = best else {
+            return Ok(None);
+        };
+        if !eligible(&self.records[i].provenance) {
+            return Err(self.records[i].value.clone());
+        }
         let r = &mut self.records[i];
         r.status = "contested".into();
         r.superseded_at = None;
@@ -124,6 +132,6 @@ impl CortexStore {
             session_id: None,
         };
         self.log_row(&anchor, &row);
-        Some(i)
+        Ok(Some(i))
     }
 }

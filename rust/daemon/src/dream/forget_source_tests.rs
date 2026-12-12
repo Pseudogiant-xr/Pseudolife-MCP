@@ -1016,14 +1016,25 @@ async fn roll_back(svc: &Arc<Service>, ready: &Arc<Ready>) -> Value {
         .unwrap()
 }
 
-/// The conductor's sequence, replaced-scalar route: note A supplies a
-/// value, a run from note B replaces it, A is forgotten (the value it
-/// supplied is history by then) and the run is rolled back. The value
-/// comes back naming no deleted note: with no source left it is unknown,
-/// so the next forget that touches its slot names it.
+/// The outcomes of a rollback's answer, one per journal row.
+fn outcomes(rolled: &Value) -> Vec<String> {
+    rolled["details"]
+        .as_array()
+        .expect("details")
+        .iter()
+        .map(|d| d["outcome"].as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+/// #2387, replaced-scalar route: note A supplies a value, a run from note
+/// B replaces it, A is forgotten (the value it supplied is history by
+/// then) and the run is rolled back. The value A alone supplied does not
+/// come back: the run's own value goes as an insert's reversal takes it,
+/// the slot ends empty, as the forget would have left it, and the answer
+/// says why.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_rollback_after_a_forget_brings_back_a_replaced_value_naming_no_deleted_note() {
+async fn a_rollback_after_a_forget_does_not_bring_back_a_replaced_value_only_that_note_supplied() {
     let (svc, ready) = fixture_service().await;
     let caller = caller();
     let a_note = "Root was the game of the month.";
@@ -1060,37 +1071,194 @@ async fn a_rollback_after_a_forget_brings_back_a_replaced_value_naming_no_delete
         [pair("Root", "superseded")]
     );
     let rolled = roll_back(&svc, &ready).await;
+    assert_eq!(outcomes(&rolled), ["partial:source_forgotten"], "{rolled}");
+    assert_eq!(rolled["partial"], json!(1), "{rolled}");
+    assert_eq!(
+        resident(&ready, "user", "game of the month"),
+        [],
+        "{rolled}"
+    );
+    assert_eq!(
+        stored(&ready, "user", "game of the month").await,
+        [],
+        "{rolled}"
+    );
+    assert_eq!(
+        marked(&ready, "game of the month"),
+        [pair("Root", "superseded")],
+        "{rolled}"
+    );
+    marks_agree(&ready).await;
+    names_no_forgotten_entry(&ready, &[a].into()).await;
+}
+
+/// A near miss of #2387: a rollback after a forget still restores a value
+/// another note still supplies; it comes back naming only that note.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_after_a_forget_restores_a_value_another_note_still_supplies() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Root was the game of the month.";
+    let c_note = "Root, the game of the month, is great.";
+    let b_note = "Splendor is the game of the month now.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let c = store_note(&svc, &ready, &caller, c_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    dream(
+        &svc,
+        &ready,
+        a_note,
+        a,
+        &[scalar("game of the month", "Root", 0.5)],
+    )
+    .await;
+    dream(
+        &svc,
+        &ready,
+        c_note,
+        c,
+        &[scalar("game of the month", "Root", 0.5)],
+    )
+    .await;
+    dream(
+        &svc,
+        &ready,
+        b_note,
+        b,
+        &[scalar("game of the month", "Splendor", 0.9)],
+    )
+    .await;
+    forget(&svc, &ready, a_note).await;
+    assert_eq!(marked(&ready, "game of the month"), []);
+    let rolled = roll_back(&svc, &ready).await;
+    assert_eq!(outcomes(&rolled), ["reverted"], "{rolled}");
+    let want = [live("Root", "current", known(&[c], false))];
+    assert_eq!(
+        resident(&ready, "user", "game of the month"),
+        want,
+        "{rolled}"
+    );
+    assert_eq!(
+        stored(&ready, "user", "game of the month").await,
+        want,
+        "{rolled}"
+    );
+}
+
+/// A near miss of #2387: a value written before the fix carries no tokens,
+/// so no forget marks it, and a rollback restores it as before (the
+/// old-record rule).
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_after_a_forget_restores_a_value_written_before_the_fix() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Root was the game of the month.";
+    let b_note = "Splendor is the game of the month now.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    dream(
+        &svc,
+        &ready,
+        a_note,
+        a,
+        &[scalar("game of the month", "Root", 0.5)],
+    )
+    .await;
+    dream(
+        &svc,
+        &ready,
+        b_note,
+        b,
+        &[scalar("game of the month", "Splendor", 0.9)],
+    )
+    .await;
+    as_written_before_the_fix(&svc, &ready).await;
+    forget(&svc, &ready, a_note).await;
+    assert_eq!(marked(&ready, "game of the month"), []);
+    let rolled = roll_back(&svc, &ready).await;
+    assert_eq!(outcomes(&rolled), ["reverted"], "{rolled}");
     let want = [live("Root", "current", Attribution::Unknown)];
     assert_eq!(
         resident(&ready, "user", "game of the month"),
         want,
         "{rolled}"
     );
-    // What the rollback restored carries the mark, in both halves: what a
-    // later change needs to decline it (#2387).
-    assert_eq!(
-        marked(&ready, "game of the month"),
-        [pair("Root", "current"), pair("Root", "superseded")],
-        "{rolled}"
-    );
-    marks_agree(&ready).await;
     assert_eq!(
         stored(&ready, "user", "game of the month").await,
         want,
         "{rolled}"
     );
-    names_no_forgotten_entry(&ready, &[a].into()).await;
-
-    let out = forget(&svc, &ready, b_note).await;
-    assert_eq!(named_kept(&out), ["user/game of the month/Root"], "{out}");
 }
 
-/// The same through the member-remove replay: a member note A supplied,
-/// removed by a run from note B, comes back after A is forgotten and the
-/// run is rolled back, naming no deleted note.
+/// A near miss of #2387: a note the capacity limit dropped is no forget,
+/// so the value it supplied comes back, naming no deleted note (its source
+/// no longer known).
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_rollback_after_a_forget_brings_back_a_removed_member_naming_no_deleted_note() {
+async fn a_rollback_restores_a_value_whose_note_the_capacity_limit_dropped() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Root was the game of the month.";
+    let b_note = "Splendor is the game of the month now.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    dream(
+        &svc,
+        &ready,
+        a_note,
+        a,
+        &[scalar("game of the month", "Root", 0.5)],
+    )
+    .await;
+    dream(
+        &svc,
+        &ready,
+        b_note,
+        b,
+        &[scalar("game of the month", "Splendor", 0.9)],
+    )
+    .await;
+    evict(&ready, a).await;
+    let rolled = roll_back(&svc, &ready).await;
+    assert_eq!(outcomes(&rolled), ["reverted"], "{rolled}");
+    let want = [live("Root", "current", Attribution::Unknown)];
+    assert_eq!(
+        resident(&ready, "user", "game of the month"),
+        want,
+        "{rolled}"
+    );
+    assert_eq!(
+        stored(&ready, "user", "game of the month").await,
+        want,
+        "{rolled}"
+    );
+    // The restored record names no dropped note (its attribution above is
+    // unknown); history keeps its tokens, as no forget touched it.
+    assert_eq!(marked(&ready, "game of the month"), [], "{rolled}");
+}
+
+/// Drops entry `id` as the capacity limit does: its row and its resident
+/// copy go, nothing else changes.
+async fn evict(ready: &Ready, id: i64) {
+    let _ws = ready.write.lock().await;
+    crate::txn::run(ready.storage.client(), |c| async move {
+        crate::store::delete_evicted_rows(c, id, "conversation", false).await
+    })
+    .await
+    .unwrap();
+    let mut bank = ready.bank.write().expect("bank lock");
+    let i = bank.entries.iter().position(|e| e.id == id).expect("entry");
+    bank.remove(i);
+}
+
+/// The same through the member-remove replay: a member note A alone
+/// supplied, removed by a run from note B, stays removed after A is
+/// forgotten and the run is rolled back.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_after_a_forget_does_not_bring_back_a_removed_member_only_that_note_supplied() {
     let (svc, ready) = fixture_service().await;
     let caller = caller();
     let a_note = "Bought Root at the weekend.";
@@ -1111,28 +1279,24 @@ async fn a_rollback_after_a_forget_brings_back_a_removed_member_naming_no_delete
     forget(&svc, &ready, a_note).await;
     assert_eq!(marked(&ready, "board games"), [pair("Root", "removed")]);
     let rolled = roll_back(&svc, &ready).await;
-    let want = [live("Root", "current", Attribution::Unknown)];
-    assert_eq!(resident(&ready, "user", "board games"), want, "{rolled}");
+    assert_eq!(outcomes(&rolled), ["partial:source_forgotten"], "{rolled}");
+    assert_eq!(resident(&ready, "user", "board games"), [], "{rolled}");
+    assert_eq!(stored(&ready, "user", "board games").await, [], "{rolled}");
     assert_eq!(
         marked(&ready, "board games"),
-        [pair("Root", "current"), pair("Root", "removed")],
+        [pair("Root", "removed")],
         "{rolled}"
     );
     marks_agree(&ready).await;
-    assert_eq!(
-        stored(&ready, "user", "board games").await,
-        want,
-        "{rolled}"
-    );
     names_no_forgotten_entry(&ready, &[a].into()).await;
 }
 
 /// The same through a settled contender's re-park: a contender note A
-/// supplied, settled when a run from note B made its value current, is
-/// parked again by the rollback, naming no deleted note.
+/// alone supplied, settled when a run from note B made its value current,
+/// is not parked again by the rollback, and the answer names it.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_rollback_after_a_forget_re_parks_a_settled_contender_naming_no_deleted_note() {
+async fn a_rollback_after_a_forget_does_not_re_park_a_contender_only_that_note_supplied() {
     let (svc, ready) = fixture_service().await;
     let caller = caller();
     let a_note = "Catan might be my favourite game.";
@@ -1160,19 +1324,17 @@ async fn a_rollback_after_a_forget_re_parks_a_settled_contender_naming_no_delete
     );
 
     forget(&svc, &ready, a_note).await;
-    let before = marked(&ready, "favourite game");
     let rolled = roll_back(&svc, &ready).await;
-    let want = [
-        live("Azul", "current", hand()),
-        live("Catan", "contested", Attribution::Unknown),
-    ];
+    let want = [live("Azul", "current", hand())];
     assert_eq!(resident(&ready, "user", "favourite game"), want, "{rolled}");
-    // The re-parked contender, which only A supplied, says so.
-    assert!(
-        marked(&ready, "favourite game").contains(&pair("Catan", "contested")),
-        "before the rollback {before:?}, after {:?}: {rolled}",
-        marked(&ready, "favourite game")
+    let detail = &rolled["details"][0];
+    assert_eq!(detail["contender_not_restored"], json!("Catan"), "{rolled}");
+    assert_eq!(
+        detail["contender_not_restored_reason"],
+        json!("source_forgotten"),
+        "{rolled}"
     );
+    assert!(detail.get("contender_restored").is_none(), "{rolled}");
     marks_agree(&ready).await;
     assert_eq!(
         stored(&ready, "user", "favourite game").await,
@@ -1180,6 +1342,79 @@ async fn a_rollback_after_a_forget_re_parks_a_settled_contender_naming_no_delete
         "{rolled}"
     );
     names_no_forgotten_entry(&ready, &[a].into()).await;
+}
+
+/// The conversion unwind after a forget: a scalar note A alone supplied,
+/// turned into a set by a run from note B, does not come back. The member
+/// the conversion made of it carries A's token, so the forget retires it
+/// with the history; the unwind then finds no survivor to turn back and
+/// restores nothing.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_after_a_forget_does_not_unwind_a_conversion_into_that_notes_value() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Azul is the game I own.";
+    let b_note = "Bought Everdell too.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    dream(
+        &svc,
+        &ready,
+        a_note,
+        a,
+        &[scalar("games owned", "Azul", 0.5)],
+    )
+    .await;
+    dream(&svc, &ready, b_note, b, &[add("games owned", "Everdell")]).await;
+    assert_eq!(
+        resident(&ready, "user", "games owned"),
+        [
+            live("Azul", "current", known(&[a], false)),
+            live("Everdell", "current", known(&[b], false)),
+        ]
+    );
+    forget(&svc, &ready, a_note).await;
+    let rolled = roll_back(&svc, &ready).await;
+    assert_eq!(resident(&ready, "user", "games owned"), [], "{rolled}");
+    assert_eq!(stored(&ready, "user", "games owned").await, [], "{rolled}");
+    names_no_forgotten_entry(&ready, &[a].into()).await;
+    marks_agree(&ready).await;
+}
+
+/// The near miss of the conversion unwind (Codex): the converted member was
+/// confirmed by hand after the run, so the forget keeps it, and the unwind
+/// brings the scalar back with that hand mark, not an empty slot.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_after_a_forget_unwinds_a_conversion_a_hand_confirm_backs() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Azul is the game I own.";
+    let b_note = "Bought Everdell too.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    dream(
+        &svc,
+        &ready,
+        a_note,
+        a,
+        &[scalar("games owned", "Azul", 0.5)],
+    )
+    .await;
+    dream(&svc, &ready, b_note, b, &[add("games owned", "Everdell")]).await;
+    set_add(&svc, &ready, "games owned", "Azul", Source::Hand).await;
+    forget(&svc, &ready, a_note).await;
+    let rolled = roll_back(&svc, &ready).await;
+    let want = [live("Azul", "current", hand())];
+    assert_eq!(resident(&ready, "user", "games owned"), want, "{rolled}");
+    assert_eq!(
+        stored(&ready, "user", "games owned").await,
+        want,
+        "{rolled}"
+    );
+    names_no_forgotten_entry(&ready, &[a].into()).await;
+    marks_agree(&ready).await;
 }
 
 /// One call of an MCP tool, as the daemon serves it.
@@ -1525,8 +1760,8 @@ async fn forgetting_what_a_note_was_compacted_into_leaves_its_facts_alone() {
 
 /// Item 1 of the second review, rollback route: a forget that lands after
 /// a rollback read the displaced value's sources and before it writes
-/// them never lets the deleted note's token back in. The value comes back
-/// with no source left, marked, in both halves.
+/// them never lets the deleted note's token back in, and the value that
+/// note alone supplied is not restored (#2387), in both halves.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_forget_between_a_rollbacks_read_and_its_write_never_restores_the_token() {
@@ -1553,7 +1788,7 @@ async fn a_forget_between_a_rollbacks_read_and_its_write_never_restores_the_toke
     )
     .await;
 
-    let (reached, go) = crate::dream::rollback::gap::install();
+    let (reached, go) = crate::dream::rollback::gap::install("rollback-read");
     let (rolled, out) = tokio::join!(roll_back(&svc, &ready), async {
         reached.notified().await;
         let out = forget(&svc, &ready, a_note).await;
@@ -1561,23 +1796,18 @@ async fn a_forget_between_a_rollbacks_read_and_its_write_never_restores_the_toke
         out
     });
     names_nothing_kept(&out);
-    let want = [live("Root", "current", Attribution::Unknown)];
+    assert_eq!(outcomes(&rolled), ["partial:source_forgotten"], "{rolled}");
     assert_eq!(
         resident(&ready, "user", "game of the month"),
-        want,
+        [],
         "{rolled}"
     );
     assert_eq!(
         stored(&ready, "user", "game of the month").await,
-        want,
+        [],
         "{rolled}"
     );
     names_no_forgotten_entry(&ready, &[a].into()).await;
-    assert!(
-        marked(&ready, "game of the month").contains(&pair("Root", "current")),
-        "{:?}: {rolled}",
-        marked(&ready, "game of the month")
-    );
     marks_agree(&ready).await;
 }
 
@@ -1601,26 +1831,17 @@ async fn a_forget_between_a_member_replays_read_and_its_write_never_restores_the
     )
     .await;
 
-    let (reached, go) = crate::dream::rollback::gap::install();
+    let (reached, go) = crate::dream::rollback::gap::install("rollback-read");
     let (rolled, _) = tokio::join!(roll_back(&svc, &ready), async {
         reached.notified().await;
         let out = forget(&svc, &ready, a_note).await;
         go.notify_one();
         out
     });
-    let want = [live("Root", "current", Attribution::Unknown)];
-    assert_eq!(resident(&ready, "user", "board games"), want, "{rolled}");
-    assert_eq!(
-        stored(&ready, "user", "board games").await,
-        want,
-        "{rolled}"
-    );
+    assert_eq!(outcomes(&rolled), ["partial:source_forgotten"], "{rolled}");
+    assert_eq!(resident(&ready, "user", "board games"), [], "{rolled}");
+    assert_eq!(stored(&ready, "user", "board games").await, [], "{rolled}");
     names_no_forgotten_entry(&ready, &[a].into()).await;
-    assert!(
-        marked(&ready, "board games").contains(&pair("Root", "current")),
-        "{:?}: {rolled}",
-        marked(&ready, "board games")
-    );
     marks_agree(&ready).await;
 }
 
@@ -1637,6 +1858,7 @@ async fn a_claim_whose_note_was_forgotten_mid_pass_writes_nothing_and_is_counted
     let b_note = "Bought Azul at the weekend.";
     let a = store_note(&svc, &ready, &caller, a_note).await;
     let b = store_note(&svc, &ready, &caller, b_note).await;
+    set_add(&svc, &ready, "board games", "Catan", Source::Hand).await;
     let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
     let mut pass = pass(&svc, &ready, &caller, run_id);
     pass.batch_text = a_note.into();
@@ -1647,6 +1869,7 @@ async fn a_claim_whose_note_was_forgotten_mid_pass_writes_nothing_and_is_counted
     for (c, src) in [
         (claim("user", "board games", "Wingspan", Some("add")), a),
         (claim("user", "favourite game", "Wingspan", None), a),
+        (claim("user", "board games", "Catan", Some("remove")), a),
         (claim("user", "board games", "Azul", Some("add")), b),
     ] {
         pass.claim(&c, Some(src), None, &seen, &mut new_entities)
@@ -1655,22 +1878,97 @@ async fn a_claim_whose_note_was_forgotten_mid_pass_writes_nothing_and_is_counted
     }
     assert_eq!(
         pass.c.tally.get("source_forgotten"),
-        Some(&json!(2)),
+        Some(&json!(3)),
         "{:?}",
         pass.c.tally
     );
-    assert_eq!(
-        resident(&ready, "user", "board games"),
-        [live("Azul", "current", known(&[b], false))]
-    );
-    assert_eq!(
-        stored(&ready, "user", "board games").await,
-        [live("Azul", "current", known(&[b], false))]
-    );
+    // A's retraction removed nothing either.
+    let want = [
+        live("Azul", "current", known(&[b], false)),
+        live("Catan", "current", hand()),
+    ];
+    assert_eq!(resident(&ready, "user", "board games"), want);
+    assert_eq!(stored(&ready, "user", "board games").await, want);
     assert_eq!(resident(&ready, "user", "favourite game"), []);
     assert_eq!(stored(&ready, "user", "favourite game").await, []);
     names_no_forgotten_entry(&ready, &[a].into()).await;
     assert_eq!(pass.c.traces, 1, "only B's claim traced");
     let journal = journal_rows(&ready, run_id).await;
     assert_eq!(journal.len(), 1, "only B's claim journaled: {journal:?}");
+}
+
+/// #2378: a forget that lands after a claim's write and before its trace
+/// leaves the pass running. The trace is not written (its entry is gone),
+/// the forget has already dealt with the record the claim wrote, and the
+/// claim returns no error.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_forget_between_a_claims_write_and_its_trace_leaves_the_pass_running() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Bought Wingspan at the weekend.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.batch_text = a_note.into();
+    let seen = HashSet::new();
+    let mut new_entities = Vec::new();
+    let c = claim("user", "board games", "Wingspan", Some("add"));
+    let (reached, go) = crate::dream::rollback::gap::install("trace-write");
+    let (claimed, _) = tokio::join!(
+        pass.claim(&c, Some(a), None, &seen, &mut new_entities),
+        async {
+            reached.notified().await;
+            let out = forget(&svc, &ready, a_note).await;
+            go.notify_one();
+            out
+        }
+    );
+    claimed.expect("the claim survives a forget of its note before its trace");
+    assert_eq!(
+        pass.c.tally.get("member_added"),
+        Some(&json!(1)),
+        "{:?}",
+        pass.c.tally
+    );
+    assert_eq!(pass.c.traces, 0);
+    assert_eq!(resident(&ready, "user", "board games"), []);
+    assert_eq!(stored(&ready, "user", "board games").await, []);
+    names_no_forgotten_entry(&ready, &[a].into()).await;
+    marks_agree(&ready).await;
+}
+
+/// The quarantine's promotion settles its claim's note too: an accept
+/// from a note no longer in the bank resolves nothing, and the contender
+/// stays parked.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_promotion_from_a_forgotten_note_resolves_nothing() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Catan might be my favourite game.";
+    let c_note = "Catan is my favourite game, surely.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let c = store_note(&svc, &ready, &caller, c_note).await;
+    fact_set(&svc, &ready, "favourite game", "Azul", "agent", 0.9).await;
+    let mut user_claim = claim("user", "favourite game", "Catan", None);
+    user_claim.origin = "user".into();
+    dream(&svc, &ready, a_note, a, &[(user_claim, 0.7)]).await;
+    let want = [
+        live("Azul", "current", hand()),
+        live("Catan", "contested", known(&[a], false)),
+    ];
+    assert_eq!(resident(&ready, "user", "favourite game"), want);
+    forget(&svc, &ready, c_note).await;
+    let mut r = crate::fact_resolve::ResolveArgs::new("user", "favourite game", true);
+    r.dream = true;
+    r.expect_value = Some("Catan".into());
+    r.source = Source::Entry(c);
+    let out = crate::fact_resolve::cortex_resolve(&svc, &ready, r)
+        .await
+        .unwrap();
+    assert_eq!(out["resolved"], json!(false), "{out}");
+    assert_eq!(out["reason"], json!("source_forgotten"), "{out}");
+    assert_eq!(resident(&ready, "user", "favourite game"), want);
+    assert_eq!(stored(&ready, "user", "favourite game").await, want);
 }

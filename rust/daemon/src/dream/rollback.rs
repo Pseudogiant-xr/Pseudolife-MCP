@@ -171,6 +171,19 @@ fn newest<'a>(recs: impl Iterator<Item = &'a CortexRecord>) -> Option<&'a Cortex
     best
 }
 
+/// The outcome of a reversal whose displaced value is not restored because
+/// every note it came from was forgotten (#2387).
+const SOURCE_FORGOTTEN: &str = "partial:source_forgotten";
+
+/// What `restore_contender` did with the contender the reverted write had
+/// settled.
+enum Contender {
+    None,
+    Restored(String),
+    /// Every note it came from was forgotten: left as it was (#2387).
+    Declined(String),
+}
+
 /// The run-window context the tier recovery reads.
 struct Window {
     started_at: f64,
@@ -440,13 +453,27 @@ impl Replay<'_> {
 
     /// `_rewrite_prev(row)`: rewrite the previous value through the normal
     /// write path (resolving a contest it raises), then its tiers.
-    async fn rewrite_prev(&self, row: &Slot) -> Result<String, ToolError> {
+    /// `also`: the sources of a member the value lives on as (the conversion
+    /// unwind), joined to the displaced record's, so a source that backed it
+    /// since (a hand confirm) is restored with it.
+    async fn rewrite_prev(&self, row: &Slot, also: &[String]) -> Result<String, ToolError> {
         let (tiers, carried) = {
             let _ws = self.ready.write.lock().await;
-            (self.prev_tiers(row), self.prev_sources(row))
+            let carried = match self.prev_sources(row) {
+                Source::Carry(mut tokens) => {
+                    for t in also {
+                        if !tokens.contains(t) {
+                            tokens.push(t.clone());
+                        }
+                    }
+                    Source::Carry(tokens)
+                }
+                other => other,
+            };
+            (self.prev_tiers(row), carried)
         };
         #[cfg(test)]
-        gap::pause().await;
+        gap::pause("rollback-read").await;
         let stance = self.prev_stance(row).await;
         let authority = self.prev_label(row, true).await;
         let distortion = self.prev_label(row, false).await;
@@ -465,6 +492,20 @@ impl Replay<'_> {
             a,
         )
         .await?;
+        if res.get("action").and_then(Value::as_str) == Some("source_forgotten") {
+            // Every note the displaced value came from was forgotten (#2387):
+            // it is not restored, and the run's own value goes as an
+            // insert's reversal takes it, so the slot ends as the forget
+            // would have left it.
+            let _ws = self.ready.write.lock().await;
+            if self.current_holding(row, row.written()).is_some() {
+                let now = episodes::now();
+                self.ready
+                    .cortex
+                    .write(|s| s.retire_current(&row.entity, &row.attribute, now));
+            }
+            return Ok(SOURCE_FORGOTTEN.into());
+        }
         let mut own: HashSet<String> = [row.prev_support_or_agent()].into();
         if res.get("action").and_then(Value::as_str) == Some("contested") {
             // Rollback is explicit authority: a low-confidence previous
@@ -489,12 +530,28 @@ impl Replay<'_> {
     }
 
     /// `_restore_contender(row)`: re-park a contender the reverted write
-    /// settled, in the run's window or this rollback's.
-    async fn restore_contender(&self, row: &Slot) -> Option<String> {
+    /// settled, in the run's window or this rollback's. One whose notes
+    /// were all forgotten is not re-parked (#2387).
+    async fn restore_contender(&self, row: &Slot) -> Result<Contender, ToolError> {
         if crate::mutants::active("mcp-dream-rollback-contender-lost") {
-            return None;
+            return Ok(Contender::None);
         }
-        let _ws = self.ready.write.lock().await;
+        let ws = self.ready.write.lock().await;
+        let ids: Vec<i64> = {
+            let want = norm_value(row.written());
+            let snap = self.ready.cortex.snapshot();
+            let named: BTreeSet<i64> = snap
+                .records_for(&row.entity, &row.attribute)
+                .into_iter()
+                .filter(|&i| norm_value(&snap.records[i].value) == want)
+                .flat_map(|i| crate::stores::sources::named_entries(&snap.records[i].provenance))
+                .collect();
+            named.into_iter().collect()
+        };
+        let states = crate::fact_set::entry_states(self.ready, &ws, ids).await?;
+        let live = |e: i64| states.get(&e) == Some(&crate::stores::sources::EntryState::Live);
+        let eligible = |prov: &[String]| !crate::stores::sources::forgotten_only(prov, live);
+        let mut declined = None;
         let now = episodes::now();
         let (since, until, rb) = (
             self.window.started_at,
@@ -502,26 +559,33 @@ impl Replay<'_> {
             self.window.rollback_started,
         );
         let i = self.ready.cortex.write(|s| {
-            s.restore_settled_contender(
-                &row.entity,
-                &row.attribute,
-                row.written(),
-                since,
-                until,
-                now,
-            )
-            .or_else(|| {
-                s.restore_settled_contender(
+            for (since, until) in [(since, until), (rb, None)] {
+                match s.restore_settled_contender(
                     &row.entity,
                     &row.attribute,
                     row.written(),
-                    rb,
-                    None,
+                    since,
+                    until,
                     now,
-                )
-            })
-        })?;
-        Some(self.ready.cortex.snapshot().records[i].value.clone())
+                    &eligible,
+                ) {
+                    Ok(Some(i)) => return Some(i),
+                    Ok(None) => {}
+                    Err(value) => {
+                        declined = Some(value);
+                        return None;
+                    }
+                }
+            }
+            None
+        });
+        Ok(match (i, declined) {
+            (Some(i), _) => {
+                Contender::Restored(self.ready.cortex.snapshot().records[i].value.clone())
+            }
+            (None, Some(value)) => Contender::Declined(value),
+            (None, None) => Contender::None,
+        })
     }
 
     /// `_restore_confirmed_tiers(row)`.
@@ -588,9 +652,9 @@ impl Replay<'_> {
         }
     }
 
-    /// One journal row's reversal: `(outcome, contender restored)`.
-    async fn reverse(&self, row: &Slot) -> Result<(String, Option<String>), ToolError> {
-        let mut restored = None;
+    /// One journal row's reversal: `(outcome, contender)`.
+    async fn reverse(&self, row: &Slot) -> Result<(String, Contender), ToolError> {
+        let mut restored = Contender::None;
         let outcome = if row.action == "contested" {
             // The snapshot is released before the resolve, whose store write
             // would otherwise copy the whole store to keep it.
@@ -640,18 +704,18 @@ impl Replay<'_> {
             match row.action.as_str() {
                 "inserted" if row.prev_status.is_none() => {
                     let o = self.retire(row).await;
-                    restored = self.restore_contender(row).await;
+                    restored = self.restore_contender(row).await?;
                     o
                 }
                 "superseded" => {
-                    let o = self.rewrite_prev(row).await?;
-                    restored = self.restore_contender(row).await;
+                    let o = self.rewrite_prev(row, &[]).await?;
+                    restored = self.restore_contender(row).await?;
                     o
                 }
                 // The reversal of a two-man promotion restores the previous
                 // current; one onto an empty slot reverses like an insert.
                 "quarantine_promoted" if row.prev_status.is_none() => self.retire(row).await,
-                "quarantine_promoted" => self.rewrite_prev(row).await?,
+                "quarantine_promoted" => self.rewrite_prev(row, &[]).await?,
                 _ => "skipped:no_reversal".into(),
             }
         } else if row.action == "member_added" {
@@ -665,29 +729,35 @@ impl Replay<'_> {
             if row.prev_kind.as_deref() == Some("scalar")
                 && row.prev_value.as_deref().is_some_and(|v| !v.is_empty())
             {
-                let survivors: Vec<String> = {
+                let (survivors, survivor_sources): (Vec<String>, Vec<String>) = {
                     let _ws = self.ready.write.lock().await;
                     let snap = self.ready.cortex.snapshot();
-                    snap.members(&row.entity, &row.attribute)
-                        .iter()
-                        .map(|m| norm_value(&m.value))
-                        .collect()
+                    let members = snap.members(&row.entity, &row.attribute);
+                    (
+                        members.iter().map(|m| norm_value(&m.value)).collect(),
+                        members
+                            .iter()
+                            .flat_map(|m| crate::stores::sources::source_tokens(&m.provenance))
+                            .collect(),
+                    )
                 };
                 if survivors == [norm_value(row.prev())] {
                     // The sole survivor is the converted scalar: unwind the
-                    // one-way scalar-to-set conversion.
+                    // one-way scalar-to-set conversion. The scalar comes back
+                    // with the member's sources too, so one that backed it
+                    // since the conversion (a hand confirm) keeps it (#2377).
                     set_remove(
                         self.svc,
                         self.ready,
                         SetRemoveArgs::new(&row.entity, &row.attribute, row.prev()),
                     )
                     .await?;
-                    o = self.rewrite_prev(row).await?;
+                    o = self.rewrite_prev(row, &survivor_sources).await?;
                 } else {
                     o = "partial:set_retained".into();
                 }
             }
-            restored = self.restore_contender(row).await;
+            restored = self.restore_contender(row).await?;
             o
         } else if row.action == "member_removed" {
             let (tiers, carried) = {
@@ -695,7 +765,7 @@ impl Replay<'_> {
                 (self.prev_tiers(row), self.prev_sources(row))
             };
             #[cfg(test)]
-            gap::pause().await;
+            gap::pause("rollback-read").await;
             let mut a = SetAddArgs::new(&row.entity, &row.attribute, row.prev());
             a.confidence = row.prev_confidence_or();
             a.origin = Some(row.prev_support_or_agent());
@@ -708,6 +778,11 @@ impl Replay<'_> {
                 a,
             )
             .await?;
+            if res.get("action").and_then(Value::as_str) == Some("source_forgotten") {
+                // Every note the removed member came from was forgotten
+                // (#2387): it stays removed.
+                return Ok((SOURCE_FORGOTTEN.into(), restored));
+            }
             {
                 let _ws = self.ready.write.lock().await;
                 if let Some(rec) = self.member_holding(row, row.prev()) {
@@ -814,7 +889,10 @@ pub(crate) async fn rollback(
                     row.seq,
                     super::judge::err_text(&e)
                 );
-                (format!("partial:error:{}", error_class(&e)), None)
+                (
+                    format!("partial:error:{}", error_class(&e)),
+                    Contender::None,
+                )
             }
         };
         let bucket = outcome.split(':').next().unwrap_or("").to_string();
@@ -828,8 +906,18 @@ pub(crate) async fn rollback(
         detail.insert("attribute".into(), json!(row.attribute));
         detail.insert("action".into(), json!(row.action));
         detail.insert("outcome".into(), json!(outcome));
-        if let Some(r) = restored {
-            detail.insert("contender_restored".into(), json!(r));
+        match restored {
+            Contender::Restored(r) => {
+                detail.insert("contender_restored".into(), json!(r));
+            }
+            Contender::Declined(r) => {
+                detail.insert("contender_not_restored".into(), json!(r));
+                detail.insert(
+                    "contender_not_restored_reason".into(),
+                    json!("source_forgotten"),
+                );
+            }
+            Contender::None => {}
         }
         details.push(Value::Object(detail));
     }
@@ -885,28 +973,38 @@ mod error_tests {
     }
 }
 
-/// A test seam between a rollback's read of a displaced record's sources
-/// and its write (#2377): a test installs it, waits for `reached`, runs a
-/// forget while the rollback holds no lock, then lets it go on. It fires
-/// once, then is gone; nothing else ever installs it.
+/// Test seams between a read and the write that acts on it (#2377): a
+/// test installs one by name, waits for `reached`, runs a forget while the
+/// paused writer holds no lock, then lets it go on. `rollback-read` sits
+/// between a rollback's read of a displaced record's sources and its write;
+/// `trace-write` between a dream claim's write and its trace. Each fires
+/// once, at its own site only, then is gone; nothing else installs one.
 #[cfg(test)]
 pub(crate) mod gap {
     use std::sync::{Arc, Mutex};
 
     use tokio::sync::Notify;
 
-    static HOOK: Mutex<Option<(Arc<Notify>, Arc<Notify>)>> = Mutex::new(None);
+    type Hook = (&'static str, Arc<Notify>, Arc<Notify>);
 
-    /// Arms the seam: `(reached, go)`.
-    pub(crate) fn install() -> (Arc<Notify>, Arc<Notify>) {
-        let pair = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-        *HOOK.lock().expect("gap hook") = Some(pair.clone());
-        pair
+    static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+
+    /// Arms the seam at `site`: `(reached, go)`.
+    pub(crate) fn install(site: &'static str) -> (Arc<Notify>, Arc<Notify>) {
+        let (reached, go) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        *HOOK.lock().expect("gap hook") = Some((site, reached.clone(), go.clone()));
+        (reached, go)
     }
 
-    pub(super) async fn pause() {
-        let hook = HOOK.lock().expect("gap hook").take();
-        if let Some((reached, go)) = hook {
+    pub(crate) async fn pause(site: &'static str) {
+        let hook = {
+            let mut slot = HOOK.lock().expect("gap hook");
+            match slot.as_ref() {
+                Some((at, _, _)) if *at == site => slot.take(),
+                _ => None,
+            }
+        };
+        if let Some((_, reached, go)) = hook {
             reached.notify_one();
             go.notified().await;
         }

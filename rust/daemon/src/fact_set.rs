@@ -255,14 +255,44 @@ async fn embed_now(
 /// reads anything.
 pub(crate) async fn settle_source(
     ready: &Ready,
+    ws: &crate::episodes::WriteState,
     source: crate::stores::sources::Source,
 ) -> Result<crate::stores::sources::Settled, ToolError> {
-    use crate::stores::sources::{EntryState, entries_named, settle};
+    use crate::stores::sources::{entries_named, settle};
     let ids = entries_named(&source);
-    if ids.is_empty() {
-        return Ok(crate::stores::sources::Settled::Write(source));
+    let states = entry_states(ready, ws, ids).await?;
+    Ok(settle(source, |id| state_of(&states, ws, id)))
+}
+
+/// One entry's state from [`entry_states`]: absent from PostgreSQL is
+/// forgotten when a forget in this process deleted it, otherwise gone (the
+/// capacity limit dropped it).
+pub(crate) fn state_of(
+    states: &HashMap<i64, crate::stores::sources::EntryState>,
+    ws: &crate::episodes::WriteState,
+    id: i64,
+) -> crate::stores::sources::EntryState {
+    use crate::stores::sources::EntryState;
+    match states.get(&id) {
+        Some(s) => *s,
+        None if ws.forgotten_entries.contains(&id) => EntryState::Forgotten,
+        None => EntryState::Gone,
     }
-    let found: HashMap<i64, bool> = crate::txn::with_client(ready.storage.client(), |c| {
+}
+
+/// What PostgreSQL holds now of each of `ids`, the caller holding the
+/// write lock (`_ws`, its guard): live or superseded; an entry absent from
+/// the map is no longer in the bank ([`state_of`]). No query for no ids.
+pub(crate) async fn entry_states(
+    ready: &Ready,
+    _ws: &crate::episodes::WriteState,
+    ids: Vec<i64>,
+) -> Result<HashMap<i64, crate::stores::sources::EntryState>, ToolError> {
+    use crate::stores::sources::EntryState;
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = crate::txn::with_client(ready.storage.client(), |c| {
         let ids = &ids;
         async move {
             c.query(
@@ -273,20 +303,29 @@ pub(crate) async fn settle_source(
         }
     })
     .await
-    .map_err(internal)?
-    .iter()
-    .map(|r| (r.get(0), r.get(1)))
-    .collect();
-    Ok(settle(source, |id| match found.get(&id) {
-        None => EntryState::Gone,
-        Some(true) => EntryState::Superseded,
-        Some(false) => EntryState::Live,
-    }))
+    .map_err(internal)?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let superseded: bool = r.get(1);
+            let state = if superseded {
+                EntryState::Superseded
+            } else {
+                EntryState::Live
+            };
+            (r.get::<_, i64>(0), state)
+        })
+        .collect())
 }
 
 /// The answer of a dream write whose note a forget removed before the
 /// write lock was taken: nothing was written (the pass counts it).
-pub(crate) fn source_forgotten(entity: &str, attribute: &str, value: &str, entry: i64) -> Value {
+pub(crate) fn source_forgotten(
+    entity: &str,
+    attribute: &str,
+    value: &str,
+    entry: Option<i64>,
+) -> Value {
     json!({
         "action": "source_forgotten",
         "entity": entity,
@@ -338,7 +377,7 @@ pub(crate) async fn cortex_write(
     let slot_embedding = embed(ready, slot_text).await?;
     let db = ready.storage.client();
     let mut ws = ready.write.lock().await;
-    let source = match settle_source(ready, a.source.clone()).await? {
+    let source = match settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,
         crate::stores::sources::Settled::Forgotten(id) => {
             return Ok(source_forgotten(&a.entity, &a.attribute, &a.value, id));

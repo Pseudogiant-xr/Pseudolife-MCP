@@ -145,7 +145,7 @@ pub(crate) async fn delete(
             .then_some(threshold);
     let tag_norm = opt_str(a, "tag").map(|t| py_strip(t).to_lowercase());
 
-    let ws = ready.write.lock().await;
+    let mut ws = ready.write.lock().await;
     // Match first, mutate second, bands in configured order.
     let matches: Vec<Doomed> = {
         let bank = ready.bank.read().expect("bank lock");
@@ -213,15 +213,19 @@ pub(crate) async fn delete(
             "hint": "pass confirm_bulk=true to remove them",
         }));
     }
-    let (retained, lessons_retired, facts_retired, kept_unattributed) = if matches.is_empty() {
-        (HashSet::new(), false, Vec::new(), Vec::new())
-    } else {
-        forget_entries(svc, ready, &ws, &matches).await?
-    };
+    let (retained, lessons_retired, facts_retired, kept_unattributed, forgotten) =
+        if matches.is_empty() {
+            (HashSet::new(), false, Vec::new(), Vec::new(), Vec::new())
+        } else {
+            forget_entries(svc, ready, &ws, &matches).await?
+        };
     let removed: Vec<&Doomed> = matches
         .iter()
         .filter(|d| !retained.contains(&d.id))
         .collect();
+    // The entries and digests this forget removed or retired, so a writer
+    // that read a token before it can tell them from a capacity drop.
+    ws.forgotten_entries.extend(forgotten);
     {
         let gone: HashSet<i64> = removed.iter().map(|d| d.id).collect();
         let mut bank = ready.bank.write().expect("bank lock");
@@ -601,7 +605,7 @@ async fn forget_entries(
     ready: &Arc<Ready>,
     ws: &WriteState,
     matches: &[Doomed],
-) -> Result<(HashSet<i64>, bool, Vec<Value>, Vec<Value>), ToolError> {
+) -> Result<(HashSet<i64>, bool, Vec<Value>, Vec<Value>, Vec<i64>), ToolError> {
     let root_of = |episode_id: Option<&str>| -> Option<String> {
         let mut ep = episode_id.and_then(|id| ws.log.get(id))?;
         let mut seen = HashSet::new();
@@ -638,7 +642,7 @@ async fn forget_entries(
         .map(|d| d.id)
         .collect();
     if ids.is_empty() {
-        return Ok((HashSet::new(), false, Vec::new(), Vec::new()));
+        return Ok((HashSet::new(), false, Vec::new(), Vec::new(), Vec::new()));
     }
     let client = ready.storage.client();
     let matched: HashSet<i64> = matches.iter().map(|d| d.id).collect();
@@ -770,6 +774,7 @@ async fn forget_entries(
         changed.lessons_retired,
         plan.named,
         plan.kept_unattributed,
+        forgotten_ids,
     ))
 }
 

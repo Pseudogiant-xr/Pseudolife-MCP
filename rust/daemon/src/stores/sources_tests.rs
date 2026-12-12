@@ -397,15 +397,19 @@ fn a_carried_mark_lands_only_on_the_record_a_rollback_creates() {
 
 #[test]
 fn a_write_settles_its_source_against_the_entries_still_there() {
+    // 1: deleted by a forget in this process; 3: dropped at the capacity
+    // limit (gone, not forgotten); 5: superseded.
     let state = |id: i64| match id {
-        1 => EntryState::Gone,
+        1 => EntryState::Forgotten,
+        3 => EntryState::Gone,
         5 => EntryState::Superseded,
         _ => EntryState::Live,
     };
     let carry = |t: &[&str]| Source::Carry(t.iter().map(|t| t.to_string()).collect());
     // A dream claim from a forgotten note writes nothing; from a live or a
     // superseded one, as before.
-    assert_eq!(settle(Source::Entry(1), state), Settled::Forgotten(1));
+    assert_eq!(settle(Source::Entry(1), state), Settled::Forgotten(Some(1)));
+    assert_eq!(settle(Source::Entry(3), state), Settled::Forgotten(Some(3)));
     for id in [2, 5] {
         assert_eq!(
             settle(Source::Entry(id), state),
@@ -417,15 +421,53 @@ fn a_write_settles_its_source_against_the_entries_still_there() {
         assert!(entries_named(&s).is_empty());
         assert_eq!(settle(s.clone(), state), Settled::Write(s));
     }
-    // A carry loses a gone entry's token; left with no live source it is
-    // marked, as the forget would have left it.
+    // A carry that loses its last live source to a gone entry is one whose
+    // sources were all forgotten: not restored (#2387), as one a forget
+    // already stripped and marked is not.
     assert_eq!(
-        settle(carry(&["user", "entry:1"]), state),
-        Settled::Write(carry(&["user", "sources_forgotten"]))
+        settle(carry(&["entry:1"]), state),
+        Settled::Forgotten(Some(1))
     );
     assert_eq!(
         settle(carry(&["entry:1", "entry:5"]), state),
-        Settled::Write(carry(&["entry:5", "sources_forgotten"]))
+        Settled::Forgotten(Some(1))
+    );
+    assert_eq!(
+        settle(carry(&["sources_forgotten"]), state),
+        Settled::Forgotten(None)
+    );
+    assert_eq!(
+        settle(carry(&["entry:1", "entry:3"]), state),
+        Settled::Forgotten(Some(1))
+    );
+    // A note the capacity limit dropped is no forget: its token goes, the
+    // record is not marked, and it is restored as before.
+    assert_eq!(
+        settle(carry(&["entry:3"]), state),
+        Settled::Write(carry(&[]))
+    );
+    assert_eq!(
+        settle(carry(&["entry:3", "entry:5"]), state),
+        Settled::Write(carry(&["entry:5"]))
+    );
+    assert_eq!(
+        settle(carry(&["entry:5", "sources_forgotten"]), state),
+        Settled::Forgotten(None)
+    );
+    // A marked carry something backs again is restored with the mark: a
+    // live entry (a correction undone), a hand write, an unknown source.
+    for backed in [["entry:2"], ["hand"], ["unattributed"]] {
+        let mut t = vec!["sources_forgotten"];
+        t.extend(backed);
+        assert_eq!(settle(carry(&t), state), Settled::Write(carry(&t)));
+    }
+    // A record written before the tokens (no mark, no marker), or one whose
+    // only entry is superseded but which no forget touched, is restored as
+    // before: the mark alone says a forget emptied it.
+    assert_eq!(settle(carry(&[]), state), Settled::Write(carry(&[])));
+    assert_eq!(
+        settle(carry(&["entry:5"]), state),
+        Settled::Write(carry(&["entry:5"]))
     );
     // Near misses: another live entry, a hand mark, an unknown set, or no
     // gone entry at all: only the gone token leaves.

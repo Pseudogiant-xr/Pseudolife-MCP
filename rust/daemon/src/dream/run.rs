@@ -42,8 +42,8 @@ const MAX_BATCH_FAILURES: u32 = 3;
 /// `_dream_hints`' `vocab_limit`.
 const VOCAB_LIMIT: usize = 120;
 /// Actions that stored nothing: no journal row, not a carrier.
-/// `source_forgotten`: the claim's note was forgotten while the pass ran,
-/// so the writer wrote nothing (#2377).
+/// `source_forgotten`: the claim's note left the bank while the pass ran
+/// (a forget, or the capacity limit), so the writer wrote nothing (#2377).
 const NOTHING_STORED: [&str; 5] = [
     "member_invalid",
     "member_capped",
@@ -1275,6 +1275,11 @@ async fn add_trace(ready: &Ready, en: &str, an: &str, entry: i64) -> Result<bool
                 &[&entry],
             )
             .await?;
+        // A forget (or the capacity limit) removed the entry after the
+        // claim's write: no trace names it, and the pass goes on (#2378).
+        let Some(source) = source else {
+            return Ok(false);
+        };
         let row = c
             .query_opt(
                 "INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
@@ -1284,9 +1289,7 @@ async fn add_trace(ready: &Ready, en: &str, an: &str, entry: i64) -> Result<bool
                 &[&en, &an, &entry, &t],
             )
             .await?;
-        if let Some(s) = source
-            && let Some(at) = s.get::<_, Option<f64>>(0)
-        {
+        if let Some(at) = source.get::<_, Option<f64>>(0) {
             c.execute(
                 "INSERT INTO memory_trace_invalidations (entity_norm, attribute_norm, \
                  source_entry_id, invalidated_at, cause) \
@@ -2021,6 +2024,7 @@ impl Pass<'_> {
                 a.origin = Some(origin.clone());
                 a.dream = true;
                 a.before_write = before_write.clone();
+                a.source = source.clone();
                 crate::set_members::set_remove(self.svc, self.ready, a).await?
             }
             None => {
@@ -2153,6 +2157,8 @@ impl Pass<'_> {
         if skip {
             return Ok(());
         }
+        #[cfg(test)]
+        super::rollback::gap::pause("trace-write").await;
         if self.svc.config.memory.traces_enabled
             && let Some(sid) = src_id
             && add_trace(self.ready, &ent_norm, &attr_norm, sid).await?

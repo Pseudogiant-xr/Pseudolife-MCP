@@ -149,7 +149,7 @@ pub(crate) async fn cortex_resolve(
     a: ResolveArgs,
 ) -> Result<Value, ToolError> {
     let ws = ready.write.lock().await;
-    let source = match crate::fact_set::settle_source(ready, a.source.clone()).await? {
+    let source = match crate::fact_set::settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,
         crate::stores::sources::Settled::Forgotten(_) => {
             return Ok(a.unresolved("source_forgotten"));

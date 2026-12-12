@@ -16,13 +16,17 @@
 //!   when no marker is left; still known when it names an entry that is
 //!   superseded but not forgotten). It records why, so a record whose every
 //!   note was forgotten can be told from one written before the tokens
-//!   existed. Nothing removes it. A rollback carries it onto the record it
-//!   creates, never into an existing record, so it never reaches a record a
-//!   live source backs.
+//!   existed. Nothing removes it. A rollback never restores a record whose
+//!   sources were all forgotten ([`forgotten_only`]); one that has a live
+//!   source again carries the mark onto the record it creates, never into
+//!   an existing record.
 //!
 //! A writer settles its source under the write lock ([`settle`]), the lock
-//! every forget holds throughout: a token naming an entry a forget has
-//! removed is never stamped, whatever was read before the lock.
+//! every forget holds throughout: a token naming an entry no longer in the
+//! bank (forgotten, or dropped at the capacity limit) is never stamped,
+//! whatever was read before the lock, and neither a dream claim from such an
+//! entry nor a rollback of a record whose sources were all forgotten writes
+//! anything.
 //!
 //! A record's source set is **known** when it carries at least one marker
 //! (`entry:<id>` or `hand`) and no `unattributed`; otherwise it is
@@ -264,7 +268,11 @@ pub enum EntryState {
     Live,
     /// Present but superseded: no longer a live source, never stripped.
     Superseded,
-    /// Gone from the bank: a forget (or a delete) removed it.
+    /// Deleted by a forget this process ran.
+    Forgotten,
+    /// No longer in the bank, not by a forget this process ran: the
+    /// capacity limit dropped it (or a forget before a restart, whose
+    /// tokens that forget already stripped).
     Gone,
 }
 
@@ -273,8 +281,10 @@ pub enum EntryState {
 pub enum Settled {
     /// Write with this source.
     Write(Source),
-    /// A dream claim whose note is gone: write nothing.
-    Forgotten(i64),
+    /// Write nothing: a dream claim whose note is gone (its id), or a
+    /// rollback carrying a record whose sources were all forgotten (the
+    /// first entry this settle found gone, if any).
+    Forgotten(Option<i64>),
 }
 
 /// The entries `source` names: those a writer checks before stamping.
@@ -288,33 +298,47 @@ pub fn entries_named(source: &Source) -> Vec<i64> {
 
 /// Settles a write's source against what the bank holds now, under the
 /// write lock (`state` answers for each of [`entries_named`]): a claim from
-/// an entry that is gone writes nothing; a carried record loses the tokens
+/// an entry that is gone writes nothing. A carried record loses the tokens
 /// of gone entries and, when that leaves it with no live source by the
 /// forget's own rule ([`left_unsourced`]), gains `sources_forgotten`, as
-/// the forget would have left it. Any other source is written as it is.
+/// the forget would have left it; a carried record whose sources were then
+/// all forgotten ([`forgotten_only`]) is not restored. Any other source is
+/// written as it is.
 pub fn settle(source: Source, state: impl Fn(i64) -> EntryState) -> Settled {
+    let absent = |e: i64| matches!(state(e), EntryState::Forgotten | EntryState::Gone);
     match source {
-        Source::Entry(id) if state(id) == EntryState::Gone => Settled::Forgotten(id),
+        Source::Entry(id) if absent(id) => Settled::Forgotten(Some(id)),
         Source::Carry(tokens) => {
-            let gone: BTreeSet<i64> = named_entries(&tokens)
+            let forgotten: BTreeSet<i64> = named_entries(&tokens)
                 .into_iter()
-                .filter(|&e| state(e) == EntryState::Gone)
+                .filter(|&e| state(e) == EntryState::Forgotten)
                 .collect();
-            if gone.is_empty() {
-                return Settled::Write(Source::Carry(tokens));
-            }
-            let unsourced = left_unsourced(&tokens, &gone, |e| state(e) == EntryState::Live);
-            let mut kept: Vec<String> = tokens
-                .into_iter()
-                .filter(|t| !entry_id(t).is_some_and(|e| gone.contains(&e)))
-                .collect();
-            if unsourced {
+            let mut kept = tokens;
+            if !forgotten.is_empty()
+                && left_unsourced(&kept, &forgotten, |e| state(e) == EntryState::Live)
+            {
                 mark_sources_forgotten(&mut kept);
+            }
+            // A dropped entry's token goes whatever dropped it; only a
+            // forget's marks the record.
+            kept.retain(|t| !entry_id(t).is_some_and(absent));
+            if forgotten_only(&kept, |e| state(e) == EntryState::Live) {
+                return Settled::Forgotten(forgotten.first().copied());
             }
             Settled::Write(Source::Carry(kept))
         }
         other => Settled::Write(other),
     }
+}
+
+/// Whether a record's sources were all forgotten: a forget marked it
+/// `sources_forgotten`, and nothing has backed it since (no `hand`, no
+/// `unattributed`, no entry that is live). A record written before the
+/// tokens carries no mark and is never one, so the old-record rule keeps it.
+pub fn forgotten_only(provenance: &[String], live: impl Fn(i64) -> bool) -> bool {
+    sources_forgotten(provenance)
+        && !provenance.iter().any(|t| t == HAND || t == UNATTRIBUTED)
+        && !named_entries(provenance).into_iter().any(live)
 }
 
 /// Whether forgetting `forgotten` leaves the record with no live source at

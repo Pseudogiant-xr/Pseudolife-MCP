@@ -170,6 +170,10 @@ pub(crate) struct SetRemoveArgs {
     pub origin: Option<String>,
     pub dream: bool,
     pub before_write: Option<BeforeWrite>,
+    /// The dream retraction's note (#2377): settled under the write lock,
+    /// so a retraction whose note was forgotten mid-pass removes nothing.
+    /// `Source::None` (every other caller) is never checked.
+    pub source: crate::stores::sources::Source,
 }
 
 impl SetRemoveArgs {
@@ -181,6 +185,7 @@ impl SetRemoveArgs {
             origin: None,
             dream: false,
             before_write: None,
+            source: crate::stores::sources::Source::None,
         }
     }
 }
@@ -245,7 +250,7 @@ pub(crate) async fn set_add(
     let embedding = embed(ready, claim).await?;
     let db = ready.storage.client();
     let ws = ready.write.lock().await;
-    let source = match crate::fact_set::settle_source(ready, a.source.clone()).await? {
+    let source = match crate::fact_set::settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,
         crate::stores::sources::Settled::Forgotten(id) => {
             return Ok(crate::fact_set::source_forgotten(
@@ -311,6 +316,16 @@ pub(crate) async fn set_remove(
     a: SetRemoveArgs,
 ) -> Result<Value, ToolError> {
     let ws = ready.write.lock().await;
+    if let crate::stores::sources::Settled::Forgotten(id) =
+        crate::fact_set::settle_source(ready, &ws, a.source.clone()).await?
+    {
+        return Ok(crate::fact_set::source_forgotten(
+            &a.entity,
+            &a.attribute,
+            &a.member,
+            id,
+        ));
+    }
     let now = episodes::now();
     let outcome = ready.cortex.write(|s| {
         if let Some(look) = &a.before_write {

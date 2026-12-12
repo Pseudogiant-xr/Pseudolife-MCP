@@ -315,6 +315,13 @@ pub struct WriteState {
     /// `_entity_kind_cache`: `entity_kinds` (entity_norm -> kind), read on the
     /// first `freshness_class="auto"` fact write and kept for the process.
     pub entity_kinds: Option<HashMap<String, String>>,
+    /// The entries `memory_forget` deleted, and the digests it retired, in
+    /// this process (#2377), so a writer settling a source it read before
+    /// the forget can tell a forgotten note from one the capacity limit
+    /// dropped. Only a read
+    /// started before a forget and written after it needs this, and both
+    /// run in one process, so it is never persisted.
+    pub forgotten_entries: std::collections::HashSet<i64>,
 }
 
 fn duration(raw: Option<&str>, default: f64) -> Result<f64, String> {
