@@ -530,7 +530,10 @@ impl Renewer {
     }
 }
 
-#[cfg(test)]
+/// A loopback board for the lease tests. They run off Windows only: what
+/// they test is platform-neutral, and a hosted windows-latest test resting on
+/// real sockets and timing needs 20 clean stress runs first (CLAUDE.md).
+#[cfg(all(test, not(windows)))]
 pub(crate) mod stub {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -605,12 +608,13 @@ pub(crate) mod stub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stub::board as stub_board;
+    #[cfg(not(windows))]
     async fn stub(
         answer: fn(&str) -> (u16, Value),
     ) -> (Arc<Board>, Arc<std::sync::Mutex<Vec<String>>>) {
-        stub_board(answer, Duration::ZERO, false).await
+        stub::board(answer, Duration::ZERO, false).await
     }
+    #[cfg(not(windows))]
     fn page_and(rows: Value) -> Value {
         json!({"agents": [{"agent_id": "peer"}], "truncated": false, "episode_rows": rows})
     }
@@ -619,6 +623,7 @@ mod tests {
     /// request fails (a daemon older than the count, an episode no row can
     /// carry, a server error) the plain page is asked for, with no count, so
     /// nobody is skipped; only the plain page's own failure fails the list.
+    #[cfg(not(windows))]
     #[tokio::test]
     async fn the_launcher_count_rides_on_the_page_and_its_absence_skips_nobody() {
         let (board, bodies) = stub(|_| (200, page_and(json!(1)))).await;

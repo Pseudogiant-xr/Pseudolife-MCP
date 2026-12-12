@@ -591,8 +591,16 @@ pub async fn hold(args: Args) -> i32 {
 mod tests {
     use super::*;
 
-    fn notice() -> Notice {
-        Notice {
+    /// #2390 review: a hold stopped while its acquire notice still waits on
+    /// a slow board's peer list goes on to its release at once, so the
+    /// release notice keeps its time; a release notice still waits for its
+    /// own list. Off Windows, as `board::stub` says.
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn a_stopping_hold_does_not_wait_on_its_acquire_listing() {
+        use super::super::board::stub;
+        use super::super::json::json;
+        let notice = Notice {
             name: "full-suite".into(),
             launcher: Some("session-a".into()),
             project: "p".into(),
@@ -600,50 +608,45 @@ mod tests {
             pid: 1,
             expect: None,
             held_since: 0.0,
-        }
-    }
-
-    /// #2390 review: a hold stopped while its acquire notice still waits on
-    /// a slow board's peer list goes on to its release at once, so the
-    /// release notice keeps its time; a release notice still waits for its
-    /// own list.
-    #[tokio::test]
-    async fn a_stopping_hold_does_not_wait_on_its_acquire_listing() {
-        use super::super::json::json;
-        let slow = Duration::from_millis(1_500);
-        let (board, bodies) = super::super::board::stub::board(
-            |_| {
-                (
-                    200,
-                    json!({"agents": [], "truncated": false, "episode_rows": 0}),
-                )
-            },
-            slow,
-            true,
-        )
-        .await;
-        let notice = notice();
+        };
+        let empty = |_: &str| {
+            (
+                200,
+                json!({"agents": [], "truncated": false, "episode_rows": 0}),
+            )
+        };
+        // The answer is held far past the stop, so only cancelling ends the
+        // listing in time.
+        let (board, bodies) = stub::board(empty, Duration::from_secs(30), true).await;
         let (stop, stopped) = watch::channel(None);
         let announce = notice.announce(
             &board,
             "acquired",
-            Instant::now() + Duration::from_secs(30),
+            Instant::now() + Duration::from_secs(60),
             &stopped,
         );
         tokio::pin!(announce);
+        let in_flight = async {
+            while bodies.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
         tokio::select! {
             _ = &mut announce => panic!("the acquire notice ended before the stop"),
-            _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+            seen = tokio::time::timeout(Duration::from_secs(10), in_flight) => {
+                seen.expect("the stub never received the acquire listing");
+            }
         }
         stop.send(Some(Instant::now() + Duration::from_secs(20)))
             .unwrap();
-        tokio::time::timeout(Duration::from_millis(500), announce)
+        tokio::time::timeout(Duration::from_secs(10), announce)
             .await
             .expect("the acquire listing outlived the stop");
-        assert_eq!(bodies.lock().unwrap().len(), 1);
 
         // Near-miss: the release notice, sent after the stop, waits for its
         // list as before.
+        let slow = Duration::from_millis(300);
+        let (board, bodies) = stub::board(empty, slow, true).await;
         let started = Instant::now();
         notice
             .announce(
@@ -654,6 +657,7 @@ mod tests {
             )
             .await;
         assert!(started.elapsed() >= slow, "{:?}", started.elapsed());
+        assert_eq!(bodies.lock().unwrap().len(), 1);
     }
     #[test]
     fn peer_selection_keeps_live_status_and_unexpired_clearers_only() {
