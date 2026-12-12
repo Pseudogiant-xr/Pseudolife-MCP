@@ -2693,11 +2693,14 @@ it is a new park, with the 12-hour default counted from then and none of
 the lapsed park's `park_needs`, `park_clear_by` or `park_resume` carried
 over.
 
-A plain status update while parked clears the record, since a session that
-is working is not parked. When that park was standing, its result carries a
-`warning` naming the cleared reason and saying to send the park fields with
-the status to stay parked, and a `cleared_park` object holding the five
-`park_*` values it had; a task or `children` update leaves it. A park set or
+A plain status update keeps a standing park, with its set time and expiry
+unchanged, and its result carries `park_kept`, a line naming the reason and
+how to clear it, so a routine status is one short call. A park ends only by
+`park_reason` empty or null, a new park over it, or its `park_expires` (12
+hours from when it was set unless given, at most 7 days), so a session that
+went back to work without clearing it shows the park until then at most. A
+status over a lapsed park clears its record; a task or `children` update
+leaves either. A park set or
 refined from a T3 Code session carries a `warning` too (schema v60), saying
 that T3 Code releases the session two minutes after its turn ends and that
 mail then waits for its next turn: a Claude session's line names the
@@ -3218,10 +3221,13 @@ also capped (below, and by the daemon's `wake` caps under
   without another update unless the session received a `rung` delivery
   after the turn started: then the park must have been set strictly after
   the newest such delivery, or the gate answers `block` with
-  `rung_since_park`, even if an earlier update occurred this turn, and the
-  block text asks the session to read that mail first (`memory_message
-  receive`) and then re-park: the ring can land after the session last
-  looked.
+  `rung_since_park`, even if an earlier update occurred this turn, until
+  each such delivery's message has been both returned by a receive and
+  acknowledged. One `memory_message receive` with `ack: true` does both, and
+  the turn then ends with the park as it stands; an `ack` of mail no receive
+  returned does not count, and a delivery whose message is gone still needs
+  a new park. The block text asks the session to read that mail first: the
+  ring can land after the session last looked.
   Delivery means the wake decision's `created_at`, not its staggered
   `ring_at` or the adapter's `served_at`; mail to another session and
   other wake decisions do not invalidate the park. The hook then ends

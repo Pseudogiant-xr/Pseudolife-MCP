@@ -983,6 +983,18 @@ def test_the_served_park_gate_prompt_names_the_followup_distinction():
     assert served == GATE_MESSAGE
 
 
+def test_the_served_rung_block_asks_for_one_receive_and_keeps_the_park():
+    """#2393: after mail rang a parked session, the daemon's block names the
+    one call that ends the turn (a receive with ack, which returns the text)
+    and says the park stands, instead of asking for a receive, an ack and a
+    re-park; the gate then allows ``parked``
+    (t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park)."""
+    served = str_const("PARK_GATE_RUNG_MESSAGE", ROOT / "rust" / "daemon" / "src" / "board" / "http.rs")
+    assert "memory_message receive and ack: true" in served
+    assert "Your park stands" in served
+    assert "then ack each message_id" not in served
+
+
 def test_the_hooks_own_park_prompt_matches_the_served_one():
     """stop-wake.sh shows its own copy when the daemon's block carries no
     text; since the watcher listens while the session is open, neither copy

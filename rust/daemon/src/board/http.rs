@@ -47,11 +47,11 @@ while this session stays open, and a Codex thread needs its doorbell active; \
 without either, record that you are reachable on your next turn.";
 
 /// `PARK_GATE_RUNG_MESSAGE`: the block for mail that rang after the park
-/// (reason `rung_since_park`).
-pub const PARK_GATE_RUNG_MESSAGE: &str = "Before ending: board mail rang for you after your last park. Read it first \
-(memory_message receive, then ack each message_id) and act on it; then update your \
-board status and park to match (memory_agents update park_reason=... park_needs=... \
-park_clear_by=... park_resume=...), or set a done status if nothing is left.";
+/// and is not yet read and acknowledged (reason `rung_since_park`, #2393).
+pub const PARK_GATE_RUNG_MESSAGE: &str = "Before ending: board mail rang for you after your last park and is unread. \
+Read it with memory_message receive and ack: true, and act on it. Your park stands; \
+change it only if what you wait for changed (memory_agents update park_reason=... \
+park_needs=... park_clear_by=... park_resume=...).";
 
 /// `PARK_GATE_T3_MESSAGE`: the block for unread mail with a T3 ring this
 /// turn must read (reasons `t3_mail` and, with the park ask after it,
