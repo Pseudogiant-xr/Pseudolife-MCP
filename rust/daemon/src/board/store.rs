@@ -29,22 +29,26 @@ pub const PARK_REASONS: [&str; 6] = [
     "needs_resource",
     "waiting_peer",
 ];
-/// What an update result says when a status without park fields cleared a
-/// standing `done` park (`PARK_CLEARED_WARNING` in Python's storage): a done
-/// session that reports anything but done is working again (#2393).
+/// What an update result says when an update without park fields cleared a
+/// standing park (`PARK_CLEARED_WARNING` in Python's storage): since #2393
+/// that is only a task other than the stored one, which means work resumed.
 pub fn park_cleared_warning(reason: &str) -> String {
     format!(
-        "This status cleared your park ({reason}): after a done park, a status that \
-         does not say done, or a new task, means you are working again. To stay parked, send \
-         park_reason (and park_needs, park_clear_by, park_resume) with the status; \
-         cleared_park holds what it had."
+        "This update cleared your park ({reason}): a new task means you are working \
+         again. To stay parked, send park_reason (and park_needs, park_clear_by, \
+         park_resume) with it; cleared_park holds what it had."
     )
 }
 /// What an update result says in `park_kept` when a status without park
-/// fields left a standing park in place (#2393: any park but a `done` one
-/// under a status that does not say done or comes with a new task), so a
-/// routine status line while waiting is one short call.
+/// fields left a standing park in place (#2393: no status text ends a park),
+/// so a routine status line while parked is one short call. A `done` park
+/// is told how to end it when work resumes, since nothing else will.
 pub fn park_kept_line(reason: &str) -> String {
+    if reason == "done" {
+        return "Your park (done) stands. When you resume work, send park_reason \"\" \
+                or your new task to end it."
+            .into();
+    }
     format!(
         "Your park ({reason}) stands. If what you waited for came, send park_reason \
          \"\" to clear it or park again."
@@ -1283,6 +1287,9 @@ impl Store {
         let now = now();
         let recorded = row.park_reason.is_some();
         let parked = wake::live_park(&row, now).is_some();
+        let new_task = fields
+            .iter()
+            .any(|(k, v)| k == "task" && v.as_str() != Some(row.task.as_str()));
         let set = |fields: &mut Vec<(String, Value)>, k: &str, v: Value| {
             if let Some(slot) = fields.iter_mut().find(|(key, _)| key == k) {
                 slot.1 = v;
@@ -1359,29 +1366,18 @@ impl Store {
                     ));
                 }
             }
-        } else if has(&fields, "status") && recorded {
+        } else if recorded && (has(&fields, "status") || new_task) {
             let reason = row.park_reason.as_deref().unwrap_or_default();
-            let field = |key: &str| {
-                fields
-                    .iter()
-                    .find(|(k, _)| k == key)
-                    .and_then(|(_, v)| v.as_str())
-            };
-            // A done session that says done again, on the task it had, is
-            // still done; a new task means work resumed, whatever the
-            // status's first word ("Finished X; starting Y").
-            let still_done = field("status").is_some_and(done_status)
-                && field("task").is_none_or(|task| task == row.task);
-            if parked && (reason != "done" || still_done) {
-                // A status alone keeps a standing park, its set time and
-                // expiry untouched (#2393): a session waiting on something
-                // reports progress without leaving the wait. Only
-                // park_reason null, a new park or the expiry ends it.
+            if parked && !new_task {
+                // No status text ends a park, `done` included (#2393): a
+                // session reports progress, or says done again, without
+                // leaving it, its set time and expiry untouched. Only
+                // park_reason null, a new park, a new task or the expiry
+                // ends a live park.
                 kept = Some(park_kept_line(reason));
             } else {
-                // A lapsed park no longer stands, and a done park says
-                // nothing is left, so a status after it that does not say
-                // done, or comes with a new task, means work resumed.
+                // A lapsed park no longer stands, and a task other than the
+                // stored one, with or without a status, means work resumed.
                 cleared(&mut fields);
                 if parked {
                     // The park is gone once this commits: return it, so

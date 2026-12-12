@@ -2135,7 +2135,7 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
         .await;
     f.call(
         "update",
-        json!({"park_reason": "waiting_peer", "park_needs": "a review",
+        json!({"task": "upkeep", "park_reason": "waiting_peer", "park_needs": "a review",
                "park_clear_by": "anyone", "park_resume": "merge it"}),
         &lh,
         "alice",
@@ -2229,6 +2229,18 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
     assert_eq!(status["park_reason"], json!("waiting_peer"), "{status}");
     assert_eq!(park(&f.rows(park_sql, &[&l]).await[0]), held);
     assert_eq!(gate(since).await, parked);
+    // Near-miss: the same task resent is no new task; the park stands.
+    let same = f
+        .call(
+            "update",
+            json!({"status": "still reviewing", "task": "upkeep"}),
+            &lh,
+            "alice",
+        )
+        .await;
+    assert!(same["park_kept"].is_string(), "{same}");
+    assert!(same.get("cleared_park").is_none(), "{same}");
+    assert_eq!(park(&f.rows(park_sql, &[&l]).await[0]), held);
 
     // Near-miss: a second ring blocks again until it too is read and
     // acknowledged.
@@ -2313,19 +2325,34 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
     assert!(lapsed.get("cleared_park").is_none(), "{lapsed}");
     assert_eq!(lapsed["park_reason"], Value::Null, "{lapsed}");
 
-    // A done park says nothing is left. A status that says done again is
-    // the routine report, not a signal: the park stands.
+    // A done park says nothing is left, and no status text ends it (the
+    // conductor's ruling on #2393): done-shaped, in other words, or saying
+    // work goes on, on the task it had or with none sent, the park stands
+    // and its kept line says how to end it on resuming.
     f.call("update", json!({"park_reason": "done"}), &lh, "alice")
         .await;
-    let still_done = f
-        .call("update", json!({"status": "done: #1 merged"}), &lh, "alice")
-        .await;
-    assert!(still_done.get("cleared_park").is_none(), "{still_done}");
-    assert!(still_done["park_kept"].is_string(), "{still_done}");
-    assert_eq!(still_done["park_reason"], json!("done"), "{still_done}");
+    let done_held = park(&f.rows(park_sql, &[&l]).await[0]);
+    for body in [
+        json!({"status": "done: #1 merged"}),
+        json!({"status": "#2401 merged; nothing left"}),
+        json!({"status": "Done with the review; now fixing CI"}),
+        json!({"status": "done again", "task": "upkeep"}),
+    ] {
+        let kept = f.call("update", body.clone(), &lh, "alice").await;
+        assert!(kept.get("cleared_park").is_none(), "{body} {kept}");
+        assert!(
+            kept["park_kept"]
+                .as_str()
+                .is_some_and(|line| line.contains("When you resume work")),
+            "{body} {kept}"
+        );
+        assert_eq!(kept["park_reason"], json!("done"), "{body} {kept}");
+        assert_eq!(park(&f.rows(park_sql, &[&l]).await[0]), done_held, "{body}");
+    }
 
-    // Near-miss: a done-shaped status that comes with a new task is work
-    // resumed (Codex on 337a43086): it clears the done park.
+    // A task other than the stored one means work resumed, whatever the
+    // status says (Codex on 337a43086): it clears the done park and returns
+    // what it had.
     let new_task = f
         .call(
             "update",
@@ -2340,19 +2367,48 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
         json!("done"),
         "{new_task}"
     );
+    assert!(
+        new_task["warning"]
+            .as_str()
+            .is_some_and(|line| line.contains("a new task")),
+        "{new_task}"
+    );
+    assert_eq!(new_task["park_reason"], Value::Null, "{new_task}");
+
+    // A new task alone, with no status, ends a done park too.
     f.call("update", json!({"park_reason": "done"}), &lh, "alice")
         .await;
-
-    // Any other status after it means work resumed: it clears the park and
-    // returns what it had, as before.
-    let resumed = f
-        .call("update", json!({"status": "new work"}), &lh, "alice")
+    let task_only = f
+        .call("update", json!({"task": "release"}), &lh, "alice")
         .await;
-    assert!(resumed.get("park_kept").is_none(), "{resumed}");
     assert_eq!(
-        resumed["cleared_park"]["park_reason"],
+        task_only["cleared_park"]["park_reason"],
         json!("done"),
-        "{resumed}"
+        "{task_only}"
     );
-    assert_eq!(resumed["park_reason"], Value::Null, "{resumed}");
+    assert_eq!(task_only["park_reason"], Value::Null, "{task_only}");
+
+    // And a new task ends a waiting park: the ruling names it for any live
+    // park.
+    f.call(
+        "update",
+        json!({"park_reason": "waiting_peer", "park_needs": "a review"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    let waiting = f
+        .call(
+            "update",
+            json!({"status": "on the hotfix now", "task": "hotfix"}),
+            &lh,
+            "alice",
+        )
+        .await;
+    assert_eq!(
+        waiting["cleared_park"]["park_reason"],
+        json!("waiting_peer"),
+        "{waiting}"
+    );
+    assert_eq!(waiting["park_reason"], Value::Null, "{waiting}");
 }

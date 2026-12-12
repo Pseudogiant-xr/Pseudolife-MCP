@@ -1576,10 +1576,9 @@ update` (the conductor's ruling under the maintainer's delegation of
   the result's existing `warning` field carries one line from the table
   below.
 - Today the daemon fills `warning` only when a plain status clears a park
-  (`rust/daemon/src/board/store.rs`; since #2393 that is only a `done`
-  park under a status that does not say done or comes with a new task,
-  and a plain status over any
-  other live park keeps it and says so in `park_kept`). An update that sends park fields
+  (`rust/daemon/src/board/store.rs`; since #2393 a plain status keeps a
+  live park and says so in `park_kept`, and it is an update that brings a
+  new task that clears one and fills `warning`). An update that sends park fields
   never takes that branch, so the two never meet. An explicit
   `park_reason: null` clears the park through the park-field branch and
   gets no line, because no park is set.
@@ -2032,10 +2031,9 @@ Each test is watched RED before its fix. Near-miss cases are marked
     `duplicate_route` row's, an Antigravity row's (`host_kind = t3`, no
     `codex` key, no `ring`), and an update with `park_reason: null`, which
     clears the park and gets no line. A plain status that clears a park
-    still returns only today's cleared-park warning (since #2393 only a
-    `done` park under a status that does not say done or comes with a new
-    task; otherwise it keeps
-    the park and says so in `park_kept`).
+    still returns only today's cleared-park warning (since #2393 only an
+    update that brings a new task clears a live park; a plain status keeps
+    it and says so in `park_kept`).
 
 ### Phase 2a: T3 rings
 

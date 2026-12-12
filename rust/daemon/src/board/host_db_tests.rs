@@ -376,6 +376,18 @@ async fn host_identity_through_dispatch() {
             .is_some_and(|l| l.contains("stands")),
         "{kept}"
     );
+    // Near-miss (6a): an update that clears a standing park (a new task,
+    // #2393) gets today's cleared-park warning, not the T3 line.
+    let cleared = f
+        .call(
+            "update",
+            json!({"status": "working", "task": "a new task"}),
+            &rh,
+            "alice",
+        )
+        .await;
+    assert_ne!(cleared["warning"], json!(PARK_T3_CLAUDE), "{cleared}");
+    assert!(cleared.get("cleared_park").is_some(), "{cleared}");
 
     // The route lock serialises admission: while another transaction holds
     // a route's lock, an attach naming that route waits for it, so two
