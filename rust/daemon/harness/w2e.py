@@ -142,7 +142,8 @@ out-of-process backfill fills). With ``"after_stop": true`` it runs once
 the seeding daemon has stopped, for ``facts`` rows: the Python daemon's
 exit flush rewrites ``facts`` from its resident cortex and would drop rows
 it never loaded (the set-cap scenario's hundred members, with NULL
-embeddings so that no cosine decides the cap).
+embeddings so that the Python oracle's member cosine confirm, which the
+Rust daemon no longer has (#2285), could not decide the cap).
 
 An operation may be ``external(statement)``: a write by another process,
 run on both banks between two calls (its result is not compared, only what
@@ -364,7 +365,7 @@ MUTANTS = ["store-tags-raw", "store-skip-session-episode", "store-no-hint", "sto
            "mcp-fact-set-no-correction-signal", "mcp-fact-set-no-entity-mint",
            # memory_set_add / memory_set_remove (spec SA1-SA11): caught by
            # the set-* scenarios.
-           "mcp-set-add-no-convert", "mcp-set-add-no-cosine-dedup", "mcp-set-remove-noop",
+           "mcp-set-add-no-convert", "mcp-set-remove-noop",
            # memory_fact_resolve (spec FR1-FR8): caught by the fact-resolve-*
            # scenarios.
            "mcp-fact-resolve-no-user-tier", "mcp-fact-resolve-reject-noop",
@@ -984,8 +985,10 @@ SCENARIOS.update({
 
 # memory_set_add / memory_set_remove (spec SA1-SA11). Every branch the MCP
 # tools reach. A member's embedding is that of "{entity} {attribute}
-# {member}"; the cosines quoted below were measured with the daemon's
-# Qwen3-Embedding-0.6B (fp32 torch, CPU), all far from the 0.9 dedup line.
+# {member}". Only the same normalised text confirms a member; no cosine
+# decides one (#2285). The cosines quoted below were measured with the
+# daemon's Qwen3-Embedding-0.6B (fp32 torch, CPU) for the Python oracle,
+# whose 0.9 member cosine confirm the Rust daemon no longer has.
 SET_CAP_MEMBERS = (
     "INSERT INTO facts (entity, attribute, entity_norm, attribute_norm, value, status, "
     "confidence, asserted_at, last_confirmed, kind, value_norm) "
@@ -1009,7 +1012,8 @@ SCENARIOS.update({
             set_add("home lab", "Services", "Pi-hole DNS ad blocker", [sess("sa-a")]),
             # the old scalar's value is a member now: confirmed by value
             set_add("Home Lab", "services", "  jellyfin MEDIA server "),
-            # confirmed by cosine (0.99 to the converted member)
+            # confirmed by cosine (0.99 to the converted member) in the Python
+            # oracle; the Rust daemon adds it and lists the member (#2285)
             set_add("Home Lab", "services", "Jellyfin media streaming server"),
             # added (cosine 0.81 and 0.67 to the two members)
             set_add("Home Lab", "services", "Nextcloud file sync"),
@@ -1056,7 +1060,7 @@ SCENARIOS.update({
             # confirm above already marked it dirty)
             set_remove("cap box", "tags", "tag-000"),
             set_add("Cap Box", "tags", "volcanic basalt sample"),
-            # cosine 0.66 to the one embedded member: capped again
+            # a new value at a full slot: capped again
             set_add("cap box", "tags", "medieval lute tablature"),
         ],
     },
@@ -1069,9 +1073,9 @@ SCENARIOS.update({
 # (protect_provenance is on by default), and memory_set_add's aggregate park.
 # A contender with no current scalar exists only once memory_set_add has
 # converted the scalar it was parked against; removing every member then
-# leaves it parked at a slot with neither a current scalar nor members. The
-# member cosines (measured as for the set-* scenarios) sit far below the 0.9
-# dedup line: 0.81 (Home Lab), 0.81 (Garden Shed), 0.80 (Bike Rack).
+# leaves it parked at a slot with neither a current scalar nor members. Each
+# member added here is a different text from the slot's others, so it is
+# added: only the same text confirms a member (#2285).
 SCENARIOS.update({
     "fact-resolve-scalar": {
         "config": None,

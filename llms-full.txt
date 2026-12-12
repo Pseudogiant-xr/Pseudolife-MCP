@@ -2835,9 +2835,26 @@ current instead of one.
 ### Lifecycle
 
 `memory_set_add(entity, attribute, member)` adds a member or, if the same
-value (exact match or near-duplicate by embedding) is already current,
-*confirms* it — bumping `last_confirmed` and, if higher, confidence, rather
-than inserting a duplicate. `memory_set_remove(entity, attribute, member)`
+value is already current, *confirms* it — bumping `last_confirmed` and, if
+higher, confidence, rather than inserting a duplicate. The same value means
+the same text, ignoring case and leading or trailing whitespace: the store
+does not judge whether two wordings mean the same thing, so "Visits his
+parents" beside "Visits parents", or "5 km" beside "five kilometres", are
+two members. An add lists, as `contained_members`, up to three current
+members whose words all appear in the new one, or that hold all of its
+words (articles, case and punctuation aside; fewest differing words
+first): "gravel" beside "gravel bike", but also "wrench" beside "wrench
+set", a different item. If one names the same item, keep the fuller
+wording and remove the other with `memory_set_remove`; if they are
+different items, do nothing. The list is information only and changes
+nothing. A remove carries nothing over to the member you keep (its
+confirmations, support and provenance stay with the removed row's
+history), and the list misses any rewording that changes a word: a number
+spelled out ("6" and "six"), a contraction ("does not" and "doesn't"),
+or a synonym.
+It also names a different item where an article is a value ("Plan A"
+beside "Plan B") or a number has a separator ("5 km" beside "2.5 km").
+`memory_set_remove(entity, attribute, member)`
 retracts one current member. Neither call touches any other member of the
 slot. As with scalar supersession, nothing is hard-deleted: a removed member's
 row survives with `status: "removed"`, so re-adding the same value later is a
@@ -3063,7 +3080,7 @@ The record tells a value the dream consolidated apart from one written
 directly by a `dream:<tier>` provenance mark. The dream adds the mark when
 it is the write that first gives a fact that tier; a direct
 write at the tier clears it, so a direct confirmation (of a member too, by
-exact or near-duplicate value) protects the value from then on. A scalar
+exact value) protects the value from then on. A scalar
 converted into a set keeps every support tier and its marks. Only the dream
 writes a mark: a `dream:` token in a caller's provenance or `source` tag is
 dropped.

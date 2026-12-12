@@ -104,7 +104,7 @@ impl ResolveArgs {
             "The slot holds a set, so a contender cannot replace its value. To keep the \
              parked value, add it as a member, which settles it: memory_set_add({slot}, \
              member={}). To drop it: memory_fact_resolve({slot}, accept=False). An add that \
-             answers member_confirmed (a near-identical member already holds the value) \
+             answers member_confirmed (a member with the same text already holds the value) \
              leaves the contender parked, so discard it; one that answers member_capped (the \
              set is full) leaves it parked until a member is removed or it is discarded.",
             py_repr(value)

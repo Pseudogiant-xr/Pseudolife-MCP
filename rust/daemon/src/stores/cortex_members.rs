@@ -10,6 +10,7 @@
 //! ported for the dream's member ops, which reach them through
 //! `set_members::set_add` and `set_members::set_remove`.
 
+use std::collections::BTreeSet;
 use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
@@ -22,8 +23,10 @@ use super::cortex_write::{
 };
 use crate::labels::Resolved;
 
-/// `MEMBER_DEDUP_COSINE` (`cortex.py:157`).
-pub const MEMBER_DEDUP_COSINE: f64 = 0.9;
+/// The most current members an add lists in `contained_members`.
+pub const MAX_CONTAINED_MEMBERS: usize = 3;
+/// The words `member_words` leaves out.
+const ARTICLES: [&str; 3] = ["a", "an", "the"];
 /// `MAX_CURRENT_MEMBERS` (`cortex.py:162`).
 pub const MAX_CURRENT_MEMBERS: usize = 100;
 /// The converted scalar's `superseded_by_value` (`cortex.py:939`).
@@ -39,26 +42,20 @@ pub fn is_aggregate_value(value: &str) -> bool {
     AGGREGATE_VALUE.is_match(value.trim_matches(py_isspace))
 }
 
-/// The sum of float32 products, accumulated in f64 and rounded once to
-/// f32: torch's float32 `dot` and `norm` run a BLAS reduction (FMA, its own
-/// summation order) that this cannot reproduce; f64 accumulation lands
-/// within one f32 step of it (measured on 2,000 unit 1024-vectors: 37%
-/// identical, the rest at most 4.5e-8 apart in the cosine).
-fn sum_products(a: &[f32], b: &[f32]) -> f32 {
-    a.iter()
-        .zip(b)
-        .map(|(&x, &y)| f64::from(x * y))
-        .sum::<f64>() as f32
-}
-
-/// The dedup cosine (`cortex.py:975-977`): float32 `m @ e / (m.norm() *
-/// e.norm() + 1e-12)`, or 0.0 when the member has no embedding.
-pub fn member_cosine(member: Option<&[f32]>, emb: &[f32]) -> f64 {
-    let Some(m) = member else {
-        return 0.0;
-    };
-    let denom = sum_products(m, m).sqrt() * sum_products(emb, emb).sqrt() + 1e-12_f32;
-    f64::from(sum_products(m, emb) / denom)
+/// The words of a member value for `contained_members`: the runs of
+/// Unicode alphanumeric characters and `_` in its normalised value, without
+/// the articles. Alphanumeric means Alphabetic or Numeric, so a combining
+/// mark that is Other_Alphabetic (most vowel signs, such as Devanagari
+/// U+093F or Thai U+0E34) stays inside its word, while any other combining
+/// mark splits it: a decomposed Latin accent (U+0301), the Devanagari virama
+/// (U+094D) and Thai tone marks (U+0E48) end the word, so "cafe\u{301}"
+/// has the word "cafe" and "\u{915}\u{94D}\u{937}" has two words.
+fn member_words(value: &str) -> BTreeSet<String> {
+    norm_value(value)
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty() && !ARTICLES.contains(w))
+        .map(str::to_string)
+        .collect()
 }
 
 /// One member add, as `service.set_add` hands it to `add_member`.
@@ -119,15 +116,23 @@ impl MemberWrite<'_> {
 }
 
 /// `WriteResult` of a member write: the action and the record it names,
-/// None for a record Python never stores (invalid, capped, not found).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// None for a record Python never stores (invalid, capped, not found), and
+/// for `member_added` the values of the current members whose words contain
+/// or are contained in the new one's (`contained_members`), which the
+/// answer reports and nothing in the store reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberOutcome {
     pub action: &'static str,
     pub record: Option<usize>,
+    pub contained: Vec<String>,
 }
 
 fn outcome(action: &'static str, record: Option<usize>) -> MemberOutcome {
-    MemberOutcome { action, record }
+    MemberOutcome {
+        action,
+        record,
+        contained: Vec::new(),
+    }
 }
 
 /// The fields `_insert_member` (`cortex.py:1034`) gives a member row that
@@ -327,24 +332,25 @@ impl CortexStore {
                 self.convert_to_set(idx, &key, w);
             }
         }
-        // Dedup against the current members: the same normalised value, or
-        // an embedding at least MEMBER_DEDUP_COSINE close.
+        // Dedup against the current members: only the same normalised value
+        // confirms. Python also confirmed on a claim-embedding cosine of 0.9
+        // (`MEMBER_DEDUP_COSINE`, `cortex.py:157`), but under the default
+        // embedder members that state different facts and differ in one word
+        // score 0.92-0.99 once the entity and attribute are prefixed ("every
+        // six months" and "every nine months", "Has a cat" and "Has a dog";
+        // measured through a daemon on a Linux dev box, 12 December 2026),
+        // and the new member was lost (#2285). No cosine decides or suggests
+        // anything about a member.
         let members = self.members.get(&key).cloned().unwrap_or_default();
         for &i in &members {
-            let m = &self.records[i];
-            let same_norm = norm_value(&m.value) == nv;
-            let near = !crate::mutants::active("mcp-set-add-no-cosine-dedup")
-                && member_cosine(m.embedding.as_deref(), &w.embedding) >= MEMBER_DEDUP_COSINE;
-            if same_norm || near {
+            if norm_value(&self.records[i].value) == nv {
                 self.dirty_slots.insert(key.clone());
                 let m = &mut self.records[i];
                 m.last_confirmed = w.now;
                 union_prov(m, &w.provenance);
-                // The confirming tier accumulates (a dream confirm only on
-                // an exact match); an assistant corroboration never does.
-                if let Some(sup) = sup.filter(|s| *s != "assistant")
-                    && (same_norm || !w.dream)
-                {
+                // The confirming tier accumulates; an assistant
+                // corroboration never does.
+                if let Some(sup) = sup.filter(|s| *s != "assistant") {
                     mark_tier(m, sup, w.dream);
                     add_unique(&mut m.support, sup);
                 }
@@ -385,6 +391,12 @@ impl CortexStore {
             );
             return outcome("member_capped", None);
         }
+        let contained = self.contained_members(&members, w.member);
+        if crate::mutants::active("mcp-set-add-contained-confirms")
+            && let Some(&i) = contained.first()
+        {
+            return outcome("member_confirmed", Some(i));
+        }
         self.dirty_slots.insert(key.clone());
         let mut rec = member_record(
             w.entity,
@@ -405,7 +417,45 @@ impl CortexStore {
         mark_new_record(&mut rec, sup, w.dream);
         let i = self.push_member(rec);
         self.settle_matching_contender(&key, i, &w.as_fact(None));
-        outcome("member_added", Some(i))
+        MemberOutcome {
+            contained: contained
+                .into_iter()
+                .map(|c| self.records[c].value.clone())
+                .collect(),
+            ..outcome("member_added", Some(i))
+        }
+    }
+
+    /// The `members` whose words (`member_words`) are a proper subset or a
+    /// proper superset of `member`'s: fewest differing words first, then the
+    /// most recently confirmed, then by value; at most
+    /// `MAX_CONTAINED_MEMBERS`. Information for the caller, who may judge
+    /// one the same item; nothing in the store reads it (#2285).
+    fn contained_members(&self, members: &[usize], member: &str) -> Vec<usize> {
+        if crate::mutants::active("mcp-set-add-no-contained-members") {
+            return Vec::new();
+        }
+        let new = member_words(member);
+        if new.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<(usize, usize)> = members
+            .iter()
+            .filter_map(|&i| {
+                let old = member_words(&self.records[i].value);
+                let nested =
+                    !old.is_empty() && old != new && (old.is_subset(&new) || new.is_subset(&old));
+                nested.then(|| (old.symmetric_difference(&new).count(), i))
+            })
+            .collect();
+        hits.sort_by(|a, b| {
+            let (ra, rb) = (&self.records[a.1], &self.records[b.1]);
+            a.0.cmp(&b.0)
+                .then(rb.last_confirmed.total_cmp(&ra.last_confirmed))
+                .then_with(|| ra.value.cmp(&rb.value))
+        });
+        hits.truncate(MAX_CONTAINED_MEMBERS);
+        hits.into_iter().map(|(_, i)| i).collect()
     }
 
     /// `remove_member` (`cortex.py:1083-1135`): retract the first current
@@ -518,16 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn cosine_is_float32_and_zero_without_an_embedding() {
-        // Python: 0.9000000357627869 for these float32 vectors.
-        let c = member_cosine(Some(&[0.9, 0.435_889_9]), &[1.0, 0.0]);
-        assert_eq!(c, 0.900_000_035_762_786_9);
-        assert_eq!(member_cosine(None, &[1.0, 0.0]), 0.0);
-        assert_eq!(member_cosine(Some(&[0.0, 0.0]), &[0.0, 0.0]), 0.0);
-    }
-
-    #[test]
-    fn a_hydrated_member_without_an_embedding_never_dedups_by_cosine() {
+    fn a_hydrated_member_without_an_embedding_takes_a_different_value_beside_it() {
         let mut m = rec("box", "tags", "alpha");
         m.kind = "member".into();
         m.embedding = None;
@@ -539,11 +580,11 @@ mod tests {
     }
 
     /// What the set hint's add does to a parked value (#2270): a new member
-    /// settles the contender; an add that only confirms a near-identical
-    /// member, or is capped, leaves it parked, which is why the hint and
-    /// the `slot_holds_set` refusal also offer the discard.
+    /// with the parked value settles the contender; a capped add leaves it
+    /// parked, which is why the hint and the `slot_holds_set` refusal also
+    /// offer the discard.
     #[test]
-    fn an_add_of_the_parked_value_settles_it_unless_it_only_confirms_or_is_capped() {
+    fn an_add_of_the_parked_value_settles_it_unless_it_is_capped() {
         let one_hot = |i: usize| {
             let mut v = vec![0.0; MAX_CURRENT_MEMBERS + 2];
             v[i] = 1.0;
@@ -568,24 +609,27 @@ mod tests {
         assert_eq!(r.action, "member_added");
         assert!(s.contenders_for("box", "tags").is_empty());
 
-        // A later member near the parked value: the add only confirms it.
+        // A member near the parked value ("the gamma") is a member of its
+        // own and settles nothing; adding the parked value itself is a new
+        // member, which settles it (only an equal value confirms, #2285).
+        // Their words are equal, so neither lists the other.
         assert_eq!(
             s.add_member(&join("gamma", one_hot(2), 4.0)).action,
             "contested"
         );
         let mut near = one_hot(2);
         near[3] = 0.1;
+        let r = s.add_member(&add("box", "tags", "the gamma", near, 5.0));
         assert_eq!(
-            s.add_member(&add("box", "tags", "delta", near, 5.0)).action,
-            "member_added"
+            (r.action, r.contained),
+            ("member_added", Vec::<String>::new())
         );
-        let r = s.add_member(&add("box", "tags", "gamma", one_hot(2), 6.0));
-        assert_eq!(r.action, "member_confirmed");
         assert_eq!(s.contenders_for("box", "tags").len(), 1);
-        let got = s
-            .resolve("box", "tags", false, 7.0, "user", None, false, None)
-            .unwrap();
-        assert_eq!(got.action, "contested");
+        let r = s.add_member(&add("box", "tags", "gamma", one_hot(2), 6.0));
+        assert_eq!(
+            (r.action, r.contained),
+            ("member_added", Vec::<String>::new())
+        );
         assert!(s.contenders_for("box", "tags").is_empty());
 
         // A full set: the add is capped and the contender stays.
@@ -678,5 +722,483 @@ mod tests {
         assert_eq!(log["dropped_authority"], json!("directive"));
         assert!(log.get("dropped_freshness_class").is_none());
         assert_eq!(s.members("Box", "Owner").len(), 2);
+    }
+
+    /// Two embeddings at cosine 0.95, above the 0.9 at which Python merged
+    /// two members: under the default embedder, members that differ in one
+    /// value word embed this close once the entity and attribute are
+    /// prefixed (#2285).
+    fn near_pair() -> (Vec<f32>, Vec<f32>) {
+        (vec![1.0, 0.0], vec![0.95, 0.312_249_9])
+    }
+
+    /// Adds `first` then `second` at the near pair's cosine, in that order
+    /// and reversed; returns the second add's action and the member count
+    /// for each order, and checks that neither add lists the other: these
+    /// pairs state different facts.
+    fn near_add(first: &str, second: &str) -> [(&'static str, usize); 2] {
+        near_add_listed(first, second).map(|(action, n, listed)| {
+            assert!(listed.is_empty(), "{first:?} / {second:?}: {listed:?}");
+            (action, n)
+        })
+    }
+
+    /// `near_add`, with the second add's `contained` and no check of it.
+    fn near_add_listed(first: &str, second: &str) -> [(&'static str, usize, Vec<String>); 2] {
+        let (e1, e2) = near_pair();
+        [(first, second), (second, first)].map(|(a, b)| {
+            let mut s = CortexStore::default();
+            assert_eq!(
+                s.add_member(&add("Alex", "routines", a, e1.clone(), 1.0))
+                    .action,
+                "member_added"
+            );
+            let r = s.add_member(&add("Alex", "routines", b, e2.clone(), 2.0));
+            (r.action, s.members("Alex", "routines").len(), r.contained)
+        })
+    }
+
+    /// #2285: a near member that changes the number is a new member, and so
+    /// is a rewording; an add lists the members whose words it contains.
+    #[test]
+    fn a_near_member_that_changes_a_spelled_number_is_added() {
+        let (e1, e2) = near_pair();
+        let mut s = CortexStore::default();
+        let six = "Visits parents every six months";
+        let nine = "Visits parents every nine months";
+        s.add_member(&add("Alex", "routines", six, e1.clone(), 1.0));
+        let r = s.add_member(&add("Alex", "routines", nine, e2.clone(), 2.0));
+        assert_eq!(
+            (r.action, r.contained),
+            ("member_added", Vec::<String>::new())
+        );
+        let r = s.add_member(&add(
+            "Alex",
+            "routines",
+            "Visits his parents every six months",
+            e1,
+            3.0,
+        ));
+        assert_eq!(r.action, "member_added");
+        assert_eq!(r.contained, [six]);
+        assert_eq!(s.members("Alex", "routines").len(), 3);
+    }
+
+    #[test]
+    fn a_near_member_that_changes_a_digit_is_added() {
+        assert_eq!(
+            near_add("Runs 5 km every morning", "Runs 10 km every morning"),
+            [("member_added", 2); 2]
+        );
+    }
+
+    /// Every pair of #2285's table that states two different facts. Each
+    /// merged at 0.9 through a daemon on master (claim cosines 0.956-0.984,
+    /// "Alex" / "notes rNN" slots, Linux dev box, 12 December 2026).
+    #[test]
+    fn near_members_that_state_different_facts_are_both_kept() {
+        for (a, b) in [
+            (
+                "Visits parents every six months",
+                "Visits parents every nine months",
+            ),
+            (
+                "Parents stay for about six months",
+                "Parents stay for nine months",
+            ),
+            ("Runs 5 km every morning", "Runs 10 km every morning"),
+            (
+                "Runs five kilometres every morning",
+                "Runs ten kilometres every morning",
+            ),
+            ("Backup runs daily", "Backup runs weekly"),
+            ("Budget of 200 dollars", "Budget of 500 dollars"),
+            ("Team standup on Monday", "Team standup on Friday"),
+            ("Lives in Melbourne", "Lives in Perth"),
+            ("Feature flag enabled", "Feature flag disabled"),
+            ("Prefers dark roast coffee", "Prefers light roast coffee"),
+        ] {
+            assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
+        }
+    }
+
+    /// A rewording that adds words is a second member, and each add lists
+    /// the other, so the caller can keep the fuller wording and remove the
+    /// other: #2285's "his parents", and the rewordings the replay of the
+    /// repository's set_add corpora turned up (op-probe bikes, the Jellyfin
+    /// scenarios).
+    #[test]
+    fn a_rewording_that_adds_words_is_a_second_member_and_listed() {
+        for (a, b) in [
+            (
+                "Visits parents every six months",
+                "Visits his parents every six months",
+            ),
+            ("Jellyfin media server", "Jellyfin media streaming server"),
+            ("gravel bike", "gravel"),
+            ("commuter bike", "commuter"),
+            (" JELLYFIN ", "Jellyfin streaming"),
+        ] {
+            let [ab, ba] = near_add_listed(a, b);
+            assert_eq!(
+                ab,
+                ("member_added", 2, vec![a.to_string()]),
+                "{a:?} / {b:?}"
+            );
+            assert_eq!(
+                ba,
+                ("member_added", 2, vec![b.to_string()]),
+                "{b:?} / {a:?}"
+            );
+        }
+    }
+
+    /// A rewording that changes a word is a second member that lists
+    /// nothing: the store does not judge meaning.
+    #[test]
+    fn a_rewording_that_changes_a_word_is_a_second_member_unlisted() {
+        for (a, b) in [
+            (
+                "Visits parents every 6 months",
+                "Visits parents every six months",
+            ),
+            (
+                "Runs 5 km every morning",
+                "Runs five kilometres every morning",
+            ),
+            ("Does not eat meat", "Doesn't eat meat"),
+        ] {
+            assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
+        }
+    }
+
+    /// A different item whose words contain an existing member's is listed
+    /// and still added: the list is a hint the caller must judge ("wrench
+    /// set" beside "wrench"). One that only embeds near is not listed.
+    #[test]
+    fn a_different_item_that_contains_a_member_is_listed_and_added() {
+        let (e1, e2) = near_pair();
+        let mut s = CortexStore::default();
+        s.add_member(&add("garage", "tools", "wrench", e1.clone(), 1.0));
+        let r = s.add_member(&add("garage", "tools", "wrench set", e2.clone(), 2.0));
+        assert_eq!(
+            (r.action, r.contained),
+            ("member_added", vec!["wrench".to_string()])
+        );
+        let r = s.add_member(&add("garage", "tools", "pliers", e2, 3.0));
+        assert_eq!(
+            (r.action, r.contained),
+            ("member_added", Vec::<String>::new())
+        );
+        assert_eq!(s.members("garage", "tools").len(), 3);
+    }
+
+    /// A near member that swaps one content word states another fact,
+    /// whatever kind of word it is (#2285's probes: 0.92-0.99 under real
+    /// slot names).
+    #[test]
+    fn near_members_that_swap_a_content_word_are_both_kept() {
+        for (a, b) in [
+            ("Prefers dark roast coffee", "Prefers light roast coffee"),
+            ("Has a cat", "Has a dog"),
+            ("Owns a red bicycle", "Owns a blue bicycle"),
+            ("Drinks tea every morning", "Drinks coffee every morning"),
+            ("Allergic to peanuts", "Allergic to shellfish"),
+            ("Plays guitar", "Plays piano"),
+            (
+                "Works from home on Fridays",
+                "Works from the office on Fridays",
+            ),
+            ("Likes spicy food", "Dislikes spicy food"),
+            ("Is vegetarian", "Was vegetarian"),
+            ("Flies to Sydney", "Flies from Sydney"),
+            ("Caf\u{e9} au lait", "Th\u{e9} au lait"),
+            (
+                "\u{30b3}\u{30fc}\u{30d2}\u{30fc}\u{304c}\u{597d}\u{304d}",
+                "\u{7d05}\u{8336}\u{304c}\u{597d}\u{304d}",
+            ),
+        ] {
+            assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
+        }
+    }
+
+    /// A near member that holds the same values in another order states
+    /// another fact (the conductor's review of #2285).
+    #[test]
+    fn near_members_that_reorder_values_are_both_kept() {
+        for (a, b) in [
+            ("Runs 5 km in 10 minutes", "Runs 10 km in 5 minutes"),
+            ("Meeting on 12/11", "Meeting on 11/12"),
+            ("Due 2026-11-12", "Due 2026-12-11"),
+            ("Runs 2.5 km", "Runs 5.2 km"),
+            ("Version 1.2", "Version 2.1"),
+            ("Lost to Chelsea 2-1", "Lost to Chelsea 1-2"),
+            ("Flight from Sydney to Perth", "Flight from Perth to Sydney"),
+            ("Alice manages Bob", "Bob manages Alice"),
+            ("Eats fish but not meat", "Eats meat but not fish"),
+        ] {
+            assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
+        }
+    }
+
+    /// Two different possessives at one place are two facts.
+    #[test]
+    fn near_members_with_different_possessives_are_both_kept() {
+        assert_eq!(
+            near_add("Looks after his dog", "Looks after her dog"),
+            [("member_added", 2); 2]
+        );
+    }
+
+    /// Symbols, auxiliaries and moved possessives that differ state
+    /// different facts (the opener's review of #2285).
+    #[test]
+    fn near_members_whose_symbols_or_auxiliaries_differ_are_both_kept() {
+        for (a, b) in [
+            ("Prefers C++", "Prefers C#"),
+            ("Timezone UTC+10", "Timezone UTC-10"),
+            ("Costs $5", "Costs \u{20ac}5"),
+            ("Blood type A+", "Blood type A-"),
+            ("Apartment 5A", "Apartment 5"),
+            ("Is a doctor", "Has a doctor"),
+            ("Feeds his cat and the dog", "Feeds the cat and his dog"),
+            ("Kids aged twenty, five and two", "Kids aged 25 and 2"),
+        ] {
+            assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
+        }
+    }
+
+    /// S1 of the ruling: an add confirms a member only when their normalised
+    /// values are equal, whatever the embedding (here identical).
+    #[test]
+    fn only_an_equal_normalised_value_confirms() {
+        for (a, b, same) in [
+            ("Runs 5 km", "  runs 5 KM ", true),
+            ("Stra\u{df}e", "STRASSE", true),
+            ("Runs 5 km", "Runs 5 km.", false),
+            ("Runs 5 km", "Runs 5  km", false),
+            ("wrench", "the wrench", false),
+        ] {
+            let mut s = CortexStore::default();
+            s.add_member(&add("Alex", "routines", a, vec![1.0, 0.0], 1.0));
+            let r = s.add_member(&add("Alex", "routines", b, vec![1.0, 0.0], 2.0));
+            assert_eq!(norm_value(a) == norm_value(b), same, "{a:?} / {b:?}");
+            let want = if same {
+                ("member_confirmed", 1)
+            } else {
+                ("member_added", 2)
+            };
+            assert_eq!(
+                (r.action, s.members("Alex", "routines").len()),
+                want,
+                "{a:?} / {b:?}"
+            );
+        }
+    }
+
+    /// An add lists the current members whose words are a proper subset or
+    /// superset of its own: fewest differing words first, then the most
+    /// recently confirmed, then by value, at most `MAX_CONTAINED_MEMBERS`.
+    /// Equal word sets, wordless values and other words are not listed, and
+    /// the list changes nothing.
+    #[test]
+    fn an_add_lists_contained_members_in_a_fixed_order_and_at_most_three() {
+        let mut s = CortexStore::default();
+        for (m, t) in [
+            ("road bike", 1.0),
+            ("red bike", 2.0),
+            ("red road bike frame", 3.0),
+            ("bike", 4.0),
+            ("blue bike", 5.0),
+            ("bike road red", 6.0),
+            ("the", 7.0),
+        ] {
+            let r = s.add_member(&add("Box", "bikes", m, vec![1.0, 0.0], t));
+            assert_eq!(r.action, "member_added", "{m}");
+        }
+        // Confirming "road bike" makes it the most recently confirmed.
+        let r = s.add_member(&add("Box", "bikes", "Road Bike", vec![1.0, 0.0], 8.0));
+        assert_eq!((r.action, r.contained.len()), ("member_confirmed", 0));
+        let before = s.members("Box", "bikes").len();
+        let r = s.add_member(&add("Box", "bikes", "a red road bike", vec![1.0, 0.0], 9.0));
+        assert_eq!(r.action, "member_added");
+        // One word apart: road bike (8), red road bike frame (3), red bike
+        // (2); "bike" is two words apart and past the bound; "bike road
+        // red" holds the same words; "blue bike" and "the" are not nested.
+        assert_eq!(
+            r.contained,
+            ["road bike", "red road bike frame", "red bike"]
+        );
+        assert_eq!(s.members("Box", "bikes").len(), before + 1);
+
+        // Equal distance and time: by value.
+        let mut s = CortexStore::default();
+        for m in ["zeta road", "alpha road"] {
+            s.add_member(&add("Box", "roads", m, vec![1.0, 0.0], 1.0));
+        }
+        let r = s.add_member(&add("Box", "roads", "alpha zeta road", vec![1.0, 0.0], 2.0));
+        assert_eq!(r.contained, ["alpha road", "zeta road"]);
+        // A wordless add lists nothing.
+        let r = s.add_member(&add("Box", "roads", "--", vec![1.0, 0.0], 3.0));
+        assert_eq!((r.action, r.contained.len()), ("member_added", 0));
+    }
+
+    /// S4 of the ruling: a dream's add (`dream: true`, as dream/run.rs passes
+    /// through `set_members::set_add`) takes the same rule as a direct one,
+    /// and lists the same members.
+    #[test]
+    fn a_dream_member_add_takes_the_same_rule() {
+        let (e1, e2) = near_pair();
+        for dream in [false, true] {
+            let at = |m: &'static str, emb: Vec<f32>, t: f64| {
+                let mut w = add("Alex", "routines", m, emb, t);
+                w.support = Some("agent".into());
+                w.dream = dream;
+                w
+            };
+            let mut s = CortexStore::default();
+            let six = "Visits parents every six months";
+            assert_eq!(
+                s.add_member(&at(six, e1.clone(), 1.0)).action,
+                "member_added"
+            );
+            let r = s.add_member(&at("Visits his parents every six months", e2.clone(), 2.0));
+            assert_eq!(
+                (r.action, r.contained),
+                ("member_added", vec![six.to_string()]),
+                "{dream}"
+            );
+            let r = s.add_member(&at("Visits parents every nine months", e2.clone(), 2.5));
+            assert_eq!(
+                (r.action, r.contained),
+                ("member_added", Vec::<String>::new()),
+                "{dream}"
+            );
+            let r = s.add_member(&at("visits parents every SIX months", e2.clone(), 3.0));
+            assert_eq!(r.action, "member_confirmed", "{dream}");
+            assert_eq!(s.records[r.record.unwrap()].value, six);
+            assert_eq!(s.members("Alex", "routines").len(), 3, "{dream}");
+        }
+    }
+
+    /// A dream's exact confirm accumulates its tier with the `dream:` mark.
+    /// The `member_guards` golden covered a near dream confirm with "wrench
+    /// set", which is now a new member that lists "wrench" (#2285).
+    #[test]
+    fn a_dream_exact_confirm_accumulates_its_tier() {
+        let (e1, e2) = near_pair();
+        let mut s = CortexStore::default();
+        s.add_member(&add("garage", "tools", "wrench", e1.clone(), 1.0));
+        let mut near = add("garage", "tools", "wrench set", e2, 2.0);
+        near.support = Some("user".into());
+        near.dream = true;
+        let r = s.add_member(&near);
+        assert_eq!(
+            (r.action, r.contained),
+            ("member_added", vec!["wrench".to_string()])
+        );
+        let mut exact = add("garage", "tools", "Wrench", e1, 3.0);
+        exact.support = Some("user".into());
+        exact.dream = true;
+        let r = s.add_member(&exact);
+        assert_eq!(r.action, "member_confirmed");
+        let m = &s.records[r.record.unwrap()];
+        assert_eq!(
+            (m.support.as_slice(), m.provenance.as_slice()),
+            (&["user".to_string()][..], &["dream:user".to_string()][..])
+        );
+    }
+
+    /// The cap fixture's tags ("tag-000" ... "tag-101") embed at 0.9 or
+    /// more to each other under the default embedder: the cosine alone
+    /// collapsed all of them into "tag-000". Each is a distinct member now,
+    /// up to the cap, and none lists another (#2285).
+    #[test]
+    fn distinct_tags_at_one_embedding_fill_the_set_to_the_cap() {
+        let mut s = CortexStore::default();
+        for i in 0..MAX_CURRENT_MEMBERS + 2 {
+            let tag = format!("tag-{i:03}");
+            let r = s.add_member(&add("cap box", "tags", &tag, vec![1.0, 0.0], i as f64));
+            let want = if i < MAX_CURRENT_MEMBERS {
+                "member_added"
+            } else {
+                "member_capped"
+            };
+            assert_eq!(r.action, want, "{tag}");
+            assert!(r.contained.is_empty(), "{tag}: {:?}", r.contained);
+        }
+        assert_eq!(s.members("cap box", "tags").len(), MAX_CURRENT_MEMBERS);
+    }
+
+    /// A capped add stores nothing and lists nothing, even when its words
+    /// contain a member's ("tag-000 extra" holds "tag" and "000"); the cap
+    /// fixture's own tags never nest, so this is the case that checks it.
+    #[test]
+    fn a_capped_add_lists_nothing_even_when_its_words_nest() {
+        let mut s = CortexStore::default();
+        for i in 0..MAX_CURRENT_MEMBERS {
+            let tag = format!("tag-{i:03}");
+            s.add_member(&add("cap box", "tags", &tag, vec![1.0, 0.0], i as f64));
+        }
+        let r = s.add_member(&add(
+            "cap box",
+            "tags",
+            "tag-000 extra",
+            vec![1.0, 0.0],
+            500.0,
+        ));
+        assert_eq!(r.action, "member_capped");
+        assert!(r.contained.is_empty(), "{:?}", r.contained);
+    }
+
+    /// A removed member is never listed: only current members are compared.
+    /// The member still current beside it is listed as before.
+    #[test]
+    fn a_removed_member_is_never_listed() {
+        let mut s = CortexStore::default();
+        s.add_member(&add("Alex", "kit", "gravel", vec![1.0, 0.0], 1.0));
+        s.add_member(&add("Alex", "kit", "wrench", vec![0.0, 1.0], 2.0));
+        let r = s.remove_member("Alex", "kit", "gravel", 3.0, None, false);
+        assert_eq!(r.action, "member_removed");
+        let r = s.add_member(&add("Alex", "kit", "gravel bike", vec![1.0, 0.0], 4.0));
+        assert_eq!(r.action, "member_added");
+        assert!(r.contained.is_empty(), "{:?}", r.contained);
+        let r = s.add_member(&add("Alex", "kit", "wrench set", vec![0.0, 1.0], 5.0));
+        assert_eq!(r.contained, ["wrench"]);
+    }
+
+    /// The word split is Rust's `is_alphanumeric` (Alphabetic or Numeric)
+    /// plus `_`: a vowel sign that is Other_Alphabetic stays in its word,
+    /// any other combining mark ends it. A decomposed accent is dropped
+    /// ("cafe\u{301}" has the word "cafe"), the Devanagari virama splits
+    /// a conjunct in two, and a trailing Thai tone mark is dropped.
+    #[test]
+    fn member_words_split_where_a_combining_mark_is_not_alphabetic() {
+        let words = |v: &str| member_words(v).into_iter().collect::<Vec<_>>();
+        assert_eq!(words("Cafe\u{301} au lait"), ["au", "cafe", "lait"]);
+        assert_eq!(words("caf\u{e9}"), ["caf\u{e9}"]);
+        assert_eq!(
+            words("\u{915}\u{93f}\u{924}\u{93e}\u{92c}"),
+            ["\u{915}\u{93f}\u{924}\u{93e}\u{92c}"]
+        );
+        assert_eq!(words("\u{915}\u{94d}\u{937}"), ["\u{915}", "\u{937}"]);
+        assert_eq!(words("\u{e44}\u{e21}\u{e48}"), ["\u{e44}\u{e21}"]);
+        assert_eq!(words("\u{e01}\u{e34}\u{e19}"), ["\u{e01}\u{e34}\u{e19}"]);
+    }
+
+    /// The exact normalised match confirms whatever the embedding says.
+    #[test]
+    fn an_exact_member_confirms_even_at_a_distant_embedding() {
+        let mut s = CortexStore::default();
+        s.add_member(&add("Alex", "routines", "Runs 5 km", vec![1.0, 0.0], 1.0));
+        let r = s.add_member(&add(
+            "alex",
+            "Routines",
+            "  runs 5 KM ",
+            vec![0.0, 1.0],
+            2.0,
+        ));
+        assert_eq!(r.action, "member_confirmed");
+        assert_eq!(s.members("Alex", "routines").len(), 1);
     }
 }

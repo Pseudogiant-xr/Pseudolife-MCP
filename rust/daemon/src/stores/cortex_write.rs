@@ -1600,6 +1600,26 @@ mod tests {
         }
     }
 
+    /// A shorter value that moves its numbers changes the fact: swapped
+    /// date parts or score digits are not an echo. RED on master (the keys
+    /// compare as sets); found in the #2285 review, fixed separately.
+    #[test]
+    #[ignore = "is_compression_echo compares measured keys as sets; fix tracked in #2357"]
+    fn a_shorter_value_that_reorders_its_numbers_is_not_an_echo() {
+        for (new, cur) in [
+            (
+                "Meeting due 2026-12-11",
+                "Meeting is due on 2026-11-12 please",
+            ),
+            (
+                "Lost to Chelsea 1-2 at home",
+                "Lost to Chelsea 2-1 at home last season",
+            ),
+        ] {
+            assert!(!is_compression_echo(new, cur), "{new:?} vs {cur:?}");
+        }
+    }
+
     #[test]
     fn the_echo_quantity_words_cover_every_spelled_number() {
         for (word, _) in crate::dream::gates::SPELLED_NUMBERS {
@@ -1793,7 +1813,9 @@ mod tests {
     /// (`cortex_members.rs`); op `resolve` replays `resolve`
     /// (`cortex_resolve.rs`), whose None answer is a null action. The
     /// dream and quarantine inputs are optional keys, absent meaning the
-    /// neutral value the MCP tools pass.
+    /// neutral value the MCP tools pass. The members and member_guards
+    /// sequences were re-recorded from this daemon when #2285 removed the
+    /// member cosine confirm, so they are Rust regression snapshots.
     const GOLDEN: &str = include_str!("../../harness/goldens/w2e-cortex-write.json");
 
     fn label(v: &Value) -> Resolved {
