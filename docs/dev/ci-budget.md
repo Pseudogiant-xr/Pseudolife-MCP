@@ -196,24 +196,33 @@ the jobs that install the file show whether the closure is complete.
 
 Container images are pinned the same way, by tag and the digest of the
 tag's multi-platform index (`<repository>:<tag>@sha256:<digest>`): each
-base a tracked Dockerfile builds from, each image a job's `services:` or
-`container:` starts, each image a `docker run`, `compose` or `buildx`
-command starts, and the BuildKit image `docker/setup-buildx-action` runs the
-release builds in (its `driver-opts`). The guard also accepts an image this
-repository publishes, one an earlier step of the same job built and loaded,
-and in a Dockerfile `scratch`, an earlier stage, or a build argument whose
-default is one of those or a local tag `LOCAL_IMAGES` lists. A build is read
-from its Dockerfile in the checkout, whatever the file is called, with the
-build arguments it passes, and one the guard cannot read is refused, as is
-one that chooses its BuildKit frontend (`BUILDKIT_SYNTAX`) or generates an
-SBOM, whose scanner is an image a tag chooses. A compose service with both
-`build:` and `image:` pulls that image first unless `pull_policy: build` or
-`never`, `--build` or the `build` subcommand says it is built instead.
+base a tracked Dockerfile builds from (`DOCKERFILE_RECORDS` exempts one
+dated evidence file that no job builds), each image a job's `services:`
+(each written as an image or as a mapping) or `container:` starts, each
+image a `docker run`, `compose` or `buildx` command starts, and the
+BuildKit image `docker/setup-buildx-action` runs the release builds in (its
+`driver-opts`). Where a word the guard cannot read (a variable, `"$@"`, an
+expression) decides whether a command pulls an image or which file it
+reads, the guard refuses the command or takes the case where the image is
+pulled or the directory has moved; a shell function's commands are read
+where the function is called, with the call's words. The guard also
+accepts an image this repository publishes, one an earlier step of the same
+job built and loaded, and in a Dockerfile `scratch`, an earlier stage, or a
+build argument whose default is one of those or a local tag `LOCAL_IMAGES`
+lists. A build is read from its Dockerfile in the checkout, whatever the
+file is called, with the build arguments it passes, and one the guard
+cannot read is refused, as is one that chooses its BuildKit frontend
+(`BUILDKIT_SYNTAX`) or generates an SBOM, whose scanner is an image a tag
+chooses. A compose service with both `build:` and `image:` pulls that image
+first unless `pull_policy: build` or `never`, `--build`, `--pull never` or
+`--pull build`, or the `build` subcommand says it is built instead, and
+`compose pull --ignore-buildable` skips it.
 `tests/test_image_supply_chain_pins.py` scans the tracked tree for the
-third-party repositories it lists, so an image named inside a test's code
-carries its digest too, and one `repository:tag` names one digest
-everywhere. A pinned build no longer follows its base tags, so the pins
-move only when someone moves them:
+third-party repositories it lists, so an image of one of those repositories
+named inside a test's code carries its digest too, and for those
+repositories one `repository:tag` names one digest everywhere. A pinned
+build no longer follows its base tags, so the pins move only when someone
+moves them:
 
 ```bash
 python rust/ci/workflow_pins.py report                     # every pin beside what upstream names now; exit 1 when one moved or could not be checked
@@ -233,8 +242,8 @@ pinned under more than one tag, all before it writes any file (with
 `--refresh-actions` too, before any action pin), then prints each change.
 A moved PostgreSQL base
 still meets the release workflow's collation check
-(`rust/ci/pg_image_identity.py` against `ops/pg-image-identity.json`), which
-refuses a PostgreSQL image whose OS release, C or ICU library or major
-differs from the published one. The OS packages a Dockerfile upgrades at
+(`rust/ci/pg_image_identity.py`), which refuses a PostgreSQL image whose
+OS release, C library, ICU library or PostgreSQL major differs from the line
+`ops/pg-image-identity.json` records. The OS packages a Dockerfile upgrades at
 build time (`apt-get upgrade` in `ops/Dockerfile.pg` and the daemon image's
 final stage) still come from the distribution on the day of the build.

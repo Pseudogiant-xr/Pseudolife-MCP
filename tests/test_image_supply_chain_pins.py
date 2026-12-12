@@ -407,6 +407,11 @@ def images_out_of_line(hits, whole_tree=False):
     return wrong
 
 
+def _whys(hits, whole_tree=False):
+    """The reasons the tree scan gives for ``hits``."""
+    return [why for _, _, why in images_out_of_line(hits, whole_tree)]
+
+
 def _tree_image_refs():
     import subprocess
 
@@ -489,23 +494,29 @@ def test_image_scan_refuses_a_reference_without_tag_and_digest(ref):
     found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(f"    image: {ref}\n")]
     assert found == [ref]
     assert all(_names_an_image(r) for r in found)
-    assert images_out_of_line([("x.py", "line", r) for r in found])
+    whys = _whys([("x.py", "line", r) for r in found])
+    assert whys and all(why.startswith("names no tag and digest") for why in whys), whys
 
 
 def test_image_scan_refuses_two_digests_for_one_tag():
     other = PINNED_EXAMPLE.replace("a" * 64, "b" * 64)
     assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", PINNED_EXAMPLE)]) == []
-    assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", other)])
+    assert _whys([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", other)]) == [
+        f"names 2 digests: {sorted(['a' * 64, 'b' * 64])}"]
     # A Docker Hub prefix, under any of its spellings, names the same image.
     for prefix in ("docker.io/", "index.docker.io/", "mirror.gcr.io/"):
-        assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", prefix + other)])
+        whys = _whys([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", prefix + other)])
+        assert len(whys) == 1 and whys[0].startswith("names 2 digests"), whys
         assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", prefix + PINNED_EXAMPLE)]) == []
 
 
 def test_image_scan_refuses_a_stale_record():
     record = next(iter(IMAGE_RECORDS))
-    assert images_out_of_line([], whole_tree=True)  # every record expects at least one hit
-    assert images_out_of_line([(record[0], "x", record[1])] * (IMAGE_RECORDS[record] + 1))
+    whys = _whys([], whole_tree=True)  # every record expects at least one hit
+    assert whys and all(why.startswith("IMAGE_RECORDS expects") and why.endswith("the tree has 0")
+                        for why in whys if "IMAGE_RECORDS" in why), whys
+    assert _whys([(record[0], "x", record[1])] * (IMAGE_RECORDS[record] + 1)) == [
+        f"IMAGE_RECORDS expects {IMAGE_RECORDS[record]}, the tree has {IMAGE_RECORDS[record] + 1}"]
     assert not images_out_of_line([(record[0], f"line {n}", record[1]) for n in range(IMAGE_RECORDS[record])])
 
 
@@ -514,8 +525,9 @@ def test_a_line_record_covers_only_the_line_text_it_names():
     assert not images_out_of_line([(path, texts[0], ref)])
     # The same file, reference and count on a line with other text: a mocked
     # name swapped for a real pull, so it is checked like any reference.
-    assert images_out_of_line([(path, f"docker pull {ref}", ref)])
-    assert images_out_of_line([(path, texts[0], ref), (path, texts[0] + " # and one more", ref)])
+    assert _whys([(path, f"docker pull {ref}", ref)]) == [f"names no tag and digest, on the line `docker pull {ref}`"]
+    assert _whys([(path, texts[0], ref), (path, texts[0] + " # and one more", ref)]) == [
+        f"names no tag and digest, on the line `{texts[0]} # and one more`"]
     # A recorded line the file no longer has is a stale record.
     others = [(p, text, r) for (p, r), lines in LINE_RECORDS.items() for text in lines if (p, r) != (path, ref)]
     data = [(p, "x", r) for (p, r), count in IMAGE_RECORDS.items() for _ in range(count)]
@@ -537,7 +549,9 @@ def test_a_near_miss_of_a_profiler_label_is_still_an_image(ref):
     # Read as an image: unpinned, it is refused; pinned, it must agree with
     # every other pin of its tag.
     other = [("b.py", "b", ref.replace("a" * 64, "b" * 64))] if "@" in ref else []
-    assert images_out_of_line([("evals/results/suite-profile-x.json", "x", ref)] + other)
+    whys = _whys([("evals/results/suite-profile-x.json", "x", ref)] + other)
+    expected = "names 2 digests" if "@" in ref else "names no tag and digest"
+    assert len(whys) == 1 and whys[0].startswith(expected), whys
 
 
 @pytest.mark.parametrize("text, refs", [
@@ -628,7 +642,7 @@ def test_daemon_rust_pin_guard_rejects_unverified_runtime(mutation):
 def test_image_scan_reads_a_reference_behind_a_docker_transport(text, ref):
     found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(text)]
     assert found == [ref]
-    assert images_out_of_line([("x.py", text, ref)])
+    assert _whys([("x.py", text, ref)]) == [f"names no tag and digest, on the line `{text}`"]
 
 
 def test_every_pinned_reference_the_scan_finds_is_one_report_and_write_see():
@@ -645,4 +659,5 @@ def test_a_line_record_allows_its_line_only_as_often_as_it_lists_it():
     (path, ref), texts = next(iter(LINE_RECORDS.items()))
     hits = [(path, text, ref) for text in texts]
     assert not images_out_of_line(hits)
-    assert images_out_of_line(hits + [hits[0]]), "a copy of a recorded line was accepted"
+    assert _whys(hits + [hits[0]]) == [f"names no tag and digest, on the line `{hits[0][1]}`"], \
+        "a copy of a recorded line was accepted"

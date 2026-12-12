@@ -21,7 +21,8 @@ action tag, an unpinned ``pip install``, an unchecked download) is pinned:
   after it); anything else is refused, because a list of known-bad
   installers is never complete;
 - every container image a tracked Dockerfile builds from, a job starts
-  (``services:``, ``container:``), a ``docker run``, ``compose`` or
+  (``services:``, each an image or a mapping, and ``container:``, read
+  past a ``docker://`` as the runner reads them), a ``docker run``, ``compose`` or
   ``buildx`` command starts or reads, or ``setup-buildx-action`` runs its
   build in, is named ``<repository>:<tag>@sha256:<index digest>``, is an
   image this repository publishes, or was built and loaded by an earlier
@@ -35,6 +36,18 @@ action tag, an unpinned ``pip install``, an unchecked download) is pinned:
   change) is refused, as is one that chooses its BuildKit frontend
   (``BUILDKIT_SYNTAX``) or runs an SBOM scanner image (the accepted gaps
   below name what it does not read).
+
+One rule covers what it cannot read: where a word this guard cannot read
+(a variable, ``"$@"``, an expression) decides whether an image is pulled or
+which file is read, it refuses, or takes the case where the image is pulled
+or the directory has moved. So a compose subcommand or option it cannot read
+counts every service as pulled; a shell function's docker commands and
+directory changes are read where the function is called, in the directory
+the shell is in then, with the call's words for ``"$@"`` and ``$1`` to
+``$9`` (an exit handler's when the script ends); a directory change anywhere
+in a loop's body moves the whole loop; a removal of images it cannot read
+ends every build's credit; and ``BUILDX_BUILDER`` named anywhere in the file
+outside a comment counts as another builder.
 
 The guard reads the parsed workflow (each job's and step's ``uses:`` and
 each ``run:`` script, split into commands the way its shell splits them)
@@ -149,6 +162,7 @@ multi-platform index, never one platform's manifest.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import posixpath
@@ -578,6 +592,11 @@ class Command:
     call: bool = False  # PowerShell's & or . call operator runs its first word as a command
     piped: bool = False  # its standard input is the previous command's output
     array: bool = False  # the whole body of a PowerShell @( ), whose values are data
+    function: str | None = None  # the function whose body holds it: it runs where that function is called
+    loops: tuple = ()  # the loops whose bodies hold it, outermost first
+
+
+_LOOP_IDS = itertools.count(1)
 
 
 class _Scanner:
@@ -594,6 +613,72 @@ class _Scanner:
         self.case_pattern = False  # bash: the next words up to `)` are a case pattern, not a command
         self.expanding = False  # reading only the substitutions of text the shell expands
         self.functions: set[str] = set()
+        # The bodies open at this point, innermost last: ("function", name),
+        # ("loop", id) or ("block", None); `pending` is what the next body
+        # opened belongs to (a function's name, or a loop's header).
+        self.blocks: list[tuple[str, object]] = []
+        self.pending: tuple[str, object] | None = None
+
+    # bodies: which function or loop a command runs in
+    def open_block(self):
+        kind, name = self.pending or ("block", None)
+        if kind == "loop":
+            name = next(_LOOP_IDS)
+        self.blocks.append((kind, name))
+        self.pending = None
+
+    def close_block(self, kinds: tuple):
+        for index in range(len(self.blocks) - 1, -1, -1):
+            if self.blocks[index][0] in kinds:
+                del self.blocks[index:]
+                return
+
+    def context(self) -> tuple[str | None, tuple]:
+        function = next((name for kind, name in reversed(self.blocks) if kind == "function"), None)
+        return function, tuple(name for kind, name in self.blocks if kind == "loop")
+
+    def adopt(self, commands: list[Command]):
+        """Place the commands an inner scan read (a substitution) in the
+        bodies this one is inside."""
+        function, loops = self.context()
+        for command in commands:
+            command.function = command.function or function
+            command.loops = loops + command.loops
+
+    def track(self):
+        """Open and close bodies at the words that start the command ending
+        now: bash's `{`, `}`, loop headers and `done`; PowerShell's function
+        and loop headers (its braces are read as separators)."""
+        words = self.words
+        plain = [not word.dynamic and not word.quoted for word in words]
+        if self.dialect == "pwsh":
+            if words and plain[0]:
+                head = words[0].text.lower()
+                if head in ("function", "filter") and len(words) >= 2:
+                    self.pending = ("function", words[1].text)
+                elif head in ("foreach", "for", "while", "do", "until") or head in BLOCK_RUNNERS:
+                    self.pending = ("loop", None)
+            return
+        index = 0
+        if len(words) >= 2 and plain[0] and words[0].text == "function" and not words[1].dynamic:
+            self.pending, index = ("function", words[1].text.removesuffix("()")), 2
+        elif words and self.pending is not None and not (plain[0] and words[0].text == "{"):
+            self.pending = None  # a body other than `{ ... }` (a subshell): read where it stands
+        while index < len(words) and plain[index]:
+            word = words[index].text
+            if word == "{":
+                self.open_block()
+            elif word == "}":
+                self.close_block(("function", "block"))
+            elif word in ("for", "while", "until", "select"):
+                self.pending = ("loop", None)
+                self.open_block()
+                break
+            elif word == "done":
+                self.close_block(("loop",))
+            elif word not in SHELL_KEYWORDS:
+                break
+            index += 1
 
     # words and commands
     def add(self, text: str, dynamic: bool = False, quoted: bool = False):
@@ -633,9 +718,12 @@ class _Scanner:
                 return
             if head == "esac":
                 self.case_pattern = False
+        if self.words and not self.expanding:
+            self.track()
         if self.words or self.redirects:
+            function, loops = self.context()
             self.commands.append(Command(self.words, self.command_line, None, self.redirects, call=self.call,
-                                         piped=self.piped, array=self.array))
+                                         piped=self.piped, array=self.array, function=function, loops=loops))
             self.piped = False
         self.words, self.redirects, self.call = [], [], False
         if piped:
@@ -650,6 +738,7 @@ class _Scanner:
         inner = _Scanner(body, dialect or self.dialect, self.line)
         inner.array = array
         inner.run()
+        self.adopt(inner.commands)
         self.commands.extend(inner.commands)
         self.functions |= inner.functions
         self.line += body.count("\n")
@@ -743,6 +832,7 @@ class _Scanner:
                                                                and not self.words[0].quoted)):
                 self.end_word()
                 self.functions.add(self.words[0].text)  # name() { ...: a definition, not a call
+                self.pending = ("function", self.words[0].text)
                 self.words = []
                 self.i += 2
             elif c == ")" and (self.case_pattern or (len(self.words) >= 3 and self.words[0].text == "case"
@@ -821,6 +911,7 @@ class _Scanner:
             else:
                 inner.line += c == "\n"
                 inner.i += 1
+        self.adopt(inner.commands)
         self.commands.extend(inner.commands)
         self.functions |= inner.functions
 
@@ -1000,6 +1091,10 @@ class _Scanner:
                 self.i += 1
             elif c in ";|(){}&":
                 self.end_list()
+                if c == "{":
+                    self.open_block()
+                elif c == "}":
+                    self.close_block(("function", "loop", "block"))
                 self.i += 2 if s[self.i:self.i + 2] in ("&&", "||") else 1
             elif c in "<>":
                 self.redirect()
@@ -1625,6 +1720,10 @@ class _Read:
     dialect: str = "bash"
     moved: bool = False
     file_text: str = ""  # the whole workflow or action file the script is in
+    bodies: dict = field(default_factory=dict)  # function name -> [(command, dialect)] of its body
+    traps: list = field(default_factory=list)  # (line, (dialect, text)) of exit handlers, read as the script ends
+    in_body: bool = False  # reading a function's body where it is defined, not where it runs
+    calls: int = 0  # how many function calls deep the reading is
 
 
 def _read_commands(text: str, dialect: str, directory: str, root: Path, read: _Read, offset: int = 0):
@@ -1639,7 +1738,140 @@ def _read_commands(text: str, dialect: str, directory: str, root: Path, read: _R
         read.findings.append((offset, f"the script defines a function named {function!r}, which hides the command "
                                       "this guard reads under that name", "give the function another name"))
     for command in commands:
-        _read_one(command, offset + command.line, directory, root, read, dialect)
+        if command.function is not None:
+            read.bodies.setdefault(command.function, []).append((command, dialect))
+    saved_traps, read.traps = read.traps, []
+    outer, loops = read.in_body, set()
+    for command in commands:
+        # A directory change anywhere in a loop's body moves the paths of its
+        # next pass, so the whole loop is read as moved.
+        for loop in command.loops:
+            if loop not in loops:
+                loops.add(loop)
+                if any(loop in other.loops and _changes_directory(other.words, read, dialect) for other in commands):
+                    read.moved = True
+        # A function's body runs where the function is called: its docker
+        # commands are read there (_call), not where it is defined.
+        read.in_body = outer or command.function is not None
+        try:
+            _read_one(command, offset + command.line, directory, root, read, dialect)
+        finally:
+            read.in_body = outer
+    traps, read.traps = read.traps, saved_traps
+    for line, (trap_dialect, trap_text) in traps:  # an exit handler runs when the script ends
+        _read_commands(trap_text, trap_dialect, directory, root, read, line)
+
+
+# A function's positional words, read from the call: "$@" and $1 to $9.
+POSITIONAL_ALL = {"$@", "${@}"}
+POSITIONAL_UNQUOTED = {"$*", "${*}"}
+POSITIONAL_ONE = re.compile(r"\$(?:([1-9])|\{([1-9])\})")
+MAX_CALL_DEPTH = 8
+
+
+def _function_body(name: str, read: _Read, dialect: str) -> list | None:
+    if name in read.bodies:
+        return read.bodies[name]
+    if dialect == "pwsh":  # PowerShell names are case-insensitive
+        return next((body for key, body in read.bodies.items() if key.lower() == name.lower()), None)
+    return None
+
+
+def _changes_directory(words: list[Word], read: _Read, dialect: str, depth: int = 0) -> bool:
+    """Whether a command changes the shell's directory, itself or through a
+    function it calls."""
+    _, words = _strip(words)
+    if not words or words[0].dynamic:
+        return False
+    name = _basename(words[0].text)
+    if name in DIRECTORY_CHANGES:
+        return True
+    body = _function_body(name, read, dialect) if depth < MAX_CALL_DEPTH else None
+    return any(_changes_directory(command.words, read, inner, depth + 1) for command, inner in body or ())
+
+
+def _positional(words: list[Word], arguments: list[Word]) -> list[Word]:
+    """A body command's words with "$@" and $1 to $9 replaced by the call's."""
+    replaced = []
+    for word in words:
+        if word.dynamic and (word.text in POSITIONAL_ALL or (not word.quoted and word.text in POSITIONAL_UNQUOTED)):
+            replaced.extend(arguments)
+            continue
+        match = POSITIONAL_ONE.fullmatch(word.text) if word.dynamic else None
+        if match:
+            number = int(match[1] or match[2])
+            if number <= len(arguments):
+                replaced.append(arguments[number - 1])
+            continue
+        replaced.append(word)
+    return replaced
+
+
+def _call(name: str, arguments: list[Word], line: int, directory: str, root: Path, read: _Read, dialect: str):
+    """Read the docker commands and directory changes of a function's body
+    where the function is called, in the directory the shell is in then,
+    with the call's words for "$@" and $1 to $9 (a body that shifts or sets
+    them keeps them unread)."""
+    body = _function_body(name, read, dialect)
+    if not body:
+        return
+    if read.calls >= MAX_CALL_DEPTH:
+        read.findings.append((line, f"`{name}` calls functions more than {MAX_CALL_DEPTH} deep, deeper than this "
+                                    "guard follows, so the docker commands it reaches cannot be read",
+                              "call the docker command from a shallower function"))
+        return
+    unread = any((_strip(command.words)[1] or [Word("")])[0].text in ("shift", "set", "getopts")
+                 for command, _ in body)
+    read.calls += 1
+    try:
+        for command, inner in body:
+            words = command.words if unread or inner != "bash" else _positional(command.words, arguments)
+            _replay(words, line, directory, root, read, inner)
+    finally:
+        read.calls -= 1
+
+
+def _replay(words: list[Word], line: int, directory: str, root: Path, read: _Read, dialect: str):
+    """One command of a called function's body, for what it does to images
+    and to the directory; its other checks were made where it is defined."""
+    _, words = _strip(words)
+    if not words or words[0].dynamic:
+        return
+    name = "." if words[0].text == "." else _basename(words[0].text)
+    arguments = words[1:]
+    if _function_body(name, read, dialect) is not None:
+        _call(name, arguments, line, directory, root, read, dialect)
+    elif name in DIRECTORY_CHANGES:
+        read.moved = True
+    elif name in WRAPPER_OPTIONS:
+        start = _wrapped(name, arguments)
+        if isinstance(start, int):
+            changes = WRAPPER_DIRECTORY_OPTIONS.get(name, ())
+            moves = any(word.text in changes or word.text.split("=", 1)[0] in changes
+                        or (word.text[:2] in changes and not word.text.startswith("--"))
+                        for word in arguments[:start])
+            saved = read.moved
+            read.moved = saved or moves
+            try:
+                _replay(arguments[start:], line, directory, root, read, dialect)
+            finally:
+                if moves:
+                    read.moved = saved
+    elif name == "docker":
+        program, rest, refusal = _program(name, arguments)
+        if refusal:
+            read.findings.append((line, *refusal))
+        elif program:
+            _docker_images(program, rest, line, directory, root, read)
+    else:
+        nested = _nested(name, arguments, Command(words, 0), read)
+        if isinstance(nested, tuple) and len(nested) == 2 and nested[0] in ("bash", "pwsh"):
+            try:
+                commands = scan(nested[1], nested[0])
+            except ScanError:
+                return  # refused where the body is defined
+            for command in commands:
+                _replay(command.words, line, directory, root, read, nested[0])
 
 
 def _recognised() -> set[str]:
@@ -1732,8 +1964,10 @@ def _read_one(command: Command, line: int, directory: str, root: Path, read: _Re
         return
     name = "." if first.text == "." else _basename(first.text)
     arguments = words[1:]
-    if name in read.functions:
-        return  # a function the script defines, read where it is defined
+    if name in read.functions or _function_body(name, read, dialect) is not None:
+        if not read.in_body:  # a call inside a body runs when that body runs
+            _call(name, arguments, line, directory, root, read, dialect)
+        return  # the function's other commands are read where it is defined
     if name in TEXT_RUNNERS:
         read.findings.append((line, *TEXT_RUNNERS[name]))
         return
@@ -1755,7 +1989,10 @@ def _read_one(command: Command, line: int, directory: str, root: Path, read: _Re
     nested = _nested(name, arguments, command, read)
     if nested is not None:
         if isinstance(nested, tuple) and len(nested) == 2 and nested[0] in ("bash", "pwsh"):
-            _read_commands(nested[1], nested[0], directory, root, read, line)
+            if name == "trap":
+                read.traps.append((line, nested))  # the handler runs when the script ends
+            else:
+                _read_commands(nested[1], nested[0], directory, root, read, line)
         elif nested:
             read.findings.append((line, nested, "run it as a step command of its own"))
         return
@@ -1794,7 +2031,7 @@ def _read_one(command: Command, line: int, directory: str, root: Path, read: _Re
                                   "check the lease alone (`pseudolife-mcp lease check --json <lease>`) and run the "
                                   "command on a line of its own"))
             return
-        if name == "docker" and program:
+        if name == "docker" and program and not read.in_body:
             _docker_images(program, rest, line, directory, root, read)
         why = _fetch(program, rest) if program else None
         if why:
@@ -2277,20 +2514,20 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
         job_built = built if built is not None and number == 0 else set(built or ())
         for line, kind, image, where in read.images:
             if kind == "built":
-                job_built.add(image)
+                job_built.add(local_image(image))
                 continue
             if kind == "removed":
-                job_built.discard(image)
+                job_built.discard(local_image(image))
                 continue
             if kind == "removed-all":
                 job_built.clear()
                 continue
             if kind == "retag":
                 source, target = image
-                if source in job_built or image_refusal(source) is None:
-                    job_built.add(target)
+                if local_image(source) in job_built or image_refusal(source) is None:
+                    job_built.add(local_image(target))
                 else:
-                    job_built.discard(target)
+                    job_built.discard(local_image(target))
                 continue
             findings.extend(_script_image_finding(file, _physical_line(script, source_lines, line, ""), where, image,
                                                   kind, job_built))
@@ -2455,7 +2692,7 @@ def check_local_action(item: Uses, file: str, root: Path, seen: set) -> list[Fin
     environment: list = []
     try:
         using, uses, scripts = action_parts(text, environment)
-    except yaml.YAMLError as error:
+    except (yaml.YAMLError, RecursionError) as error:
         return [Finding(action_file, 1, f"{action_file} is not YAML this guard can read ({error})",
                         "fix the action file")]
     source_lines = text.splitlines()
@@ -2638,9 +2875,21 @@ REFRESH = ("name it as <repository>:<tag>@sha256:<digest of its multi-platform i
            "<repository>:<tag>` moves every pin of that repository later")
 
 
+def local_image(ref: str) -> str:
+    """The name Docker stores an image under: a Docker Hub spelling folded
+    to its short form (`docker.io/library/app` is `app`), and `:latest` added
+    to a name with no tag. Build credit is kept and compared in this form."""
+    if "@" in ref or "$" in ref:
+        return ref
+    name, colon, tag = ref.rpartition(":")
+    if not colon or "/" in tag:
+        name, tag = ref, "latest"
+    return f"{hub_repository(name)}:{tag}"
+
+
 def image_refusal(ref: str, built: set | frozenset = frozenset()) -> str | None:
     """Why ``ref`` is not an image this guard accepts, or None."""
-    if PINNED_IMAGE.fullmatch(ref) or OWN_IMAGE.fullmatch(ref) or ref in built:
+    if PINNED_IMAGE.fullmatch(ref) or OWN_IMAGE.fullmatch(ref) or (built and local_image(ref) in built):
         return None
     if "${{" in ref or EXPRESSION_MARK in ref:
         return "a ${{ }} expression names it, so this guard cannot tell what runs"
@@ -2652,14 +2901,21 @@ def image_refusal(ref: str, built: set | frozenset = frozenset()) -> str | None:
 
 
 TAG_MOVES = "its tag can move to another image under the same text"
+UNREAD_WORD = "is a word this guard cannot read"
 
 
 def _script_image_finding(file: str, line: int, where: str, ref: str, kind: str, built) -> list[Finding]:
-    """The refusal of an image a docker or compose command starts ("uses")
-    or fetches from a registry ("pulls"), naming the cause."""
+    """The refusal of an image a docker or compose command starts ("uses"),
+    fetches from a registry ("pulls"), or may fetch because a word this guard
+    cannot read decides it (("may-pull", word)), naming the cause."""
     why = image_refusal(ref, built if kind == "uses" else frozenset())
     if why is None:
         return []
+    if isinstance(kind, tuple):
+        return [Finding(file, line, f"{where} `{ref}`: `{kind[1]}` {UNREAD_WORD}, and it decides whether this "
+                                    f"command pulls the image, so the image counts as pulled: {why}",
+                        "write the subcommand and its options literally (a function's \"$@\" is read from each "
+                        f"call), or, for a registry image, {REFRESH}")]
     if why != TAG_MOVES:
         return [Finding(file, line, f"{where} `{ref}`: {why}", REFRESH)]
     if kind == "uses":
@@ -2667,7 +2923,7 @@ def _script_image_finding(file: str, line: int, where: str, ref: str, kind: str,
                                     f"Docker pulls it by its tag, and {TAG_MOVES}",
                         f"build and load it in an earlier step of this job (`docker build -t {ref}`, or "
                         f"`docker buildx build --load -t {ref}`), or, for a registry image, {REFRESH}")]
-    if ref in built:
+    if local_image(ref) in built:
         return [Finding(file, line, f"{where} `{ref}`: this command fetches it from a registry even though an "
                                     f"earlier step built it, and {TAG_MOVES}",
                         "run the built image without fetching it (drop `--pull always`, the pull policy or the "
@@ -2743,7 +2999,8 @@ def _dockerfile_lines(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
     # BuildKit splits only at a newline (and drops a carriage return before
     # it): a form feed or Unicode line separator is part of its line.
     lines = [line.removesuffix("\r") for line in text.removeprefix("\ufeff").split("\n")]
-    index, in_header = 0, True
+    # BuildKit drops a first `#!` line before it reads parser directives.
+    index, in_header = (1 if lines[0].startswith("#!") else 0), True
     while index < len(lines):
         raw = lines[index]
         stripped = raw.strip()
@@ -2985,8 +3242,24 @@ def check_workflow_images(text: str, file: str, root: Path = ROOT) -> list[Findi
         container = job.get("container")
         nodes = [("the job container", container if isinstance(container, yaml.ScalarNode)
                   else _mapping(container).get("image"))]
-        nodes += [(f"the service {name!r}", _mapping(service).get("image"))
-                  for name, service in _mapping(job.get("services")).items()]
+        # The runner reads a service as an image string or a mapping with
+        # `image:`, and `services:` itself may be an expression.
+        services = job.get("services")
+        if services is not None and not isinstance(services, yaml.MappingNode) \
+                and not (isinstance(services, yaml.ScalarNode) and services.tag.endswith(":null")):
+            findings.append(Finding(file, services.start_mark.line + 1,
+                                    f"the services of job {job_id!r} are not a mapping this guard can read (an "
+                                    "expression or another node), so the images they start cannot be checked",
+                                    "write each service out under `services:`, its image named by tag and digest"))
+        for name, service in _mapping(services).items():
+            if isinstance(service, yaml.ScalarNode):
+                nodes.append((f"the service {name!r}", service))
+            elif isinstance(service, yaml.MappingNode):
+                nodes.append((f"the service {name!r}", _mapping(service).get("image")))
+            else:
+                findings.append(Finding(file, service.start_mark.line + 1,
+                                        f"the service {name!r} in job {job_id!r} is not an image or a mapping this "
+                                        "guard can read", "write it as an image reference or a mapping with `image:`"))
         for where, node in nodes:
             if node is None:
                 continue
@@ -2995,8 +3268,9 @@ def check_workflow_images(text: str, file: str, root: Path = ROOT) -> list[Findi
                 findings.append(Finding(file, node.start_mark.line + 1, f"{where} in job {job_id!r} is not a plain "
                                                                         "image reference", REFRESH))
                 continue
+            # The runner strips a `docker://` prefix and reads the image after it.
             findings.extend(_image_finding(file, node.start_mark.line + 1, f"{where} in job {job_id!r}",
-                                           value.strip()))
+                                           value.strip().removeprefix("docker://")))
         findings.extend(step_images(job.get("steps"), file, f"job {job_id!r}", root))
     return findings
 
@@ -3092,9 +3366,10 @@ BUILD_FLAGS = {"--pull", "--no-cache", "-q", "--quiet", "--load", "--rm", "--for
 COMPOSE_VALUES = {"-p", "--project-name", "-f", "--file", "--env-file", "--profile", "--project-directory",
                   "--progress", "--ansi", "--parallel"}
 COMPOSE_FLAGS = {"--dry-run", "--compatibility"}
-# Compose subcommands that start, create or pull nothing.
+# Compose subcommands that create or pull nothing (`start` and `restart` run
+# containers that already exist).
 COMPOSE_READ_ONLY = {"down", "logs", "config", "ps", "exec", "stop", "rm", "kill", "ls", "top", "port", "images",
-                     "version", "events", "cp", "pause", "unpause", "wait", "attach", "stats"}
+                     "version", "events", "cp", "pause", "unpause", "wait", "attach", "stats", "start", "restart"}
 IMAGETOOLS_VALUES = {"-t", "--tag", "--format", "--annotation", "--prefer-index", "--builder"}
 IMAGETOOLS_FLAGS = {"--raw", "--append", "--dry-run"}
 BUILDX_READ_ONLY = {"version", "ls", "inspect", "use", "rm", "stop", "du", "prune"}
@@ -3304,13 +3579,15 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         outputs = options.get("-o", []) + options.get("--output", [])
         load_flag = any(word.text == "--load" for word in rest)
         tags = options.get("-t", []) + options.get("--tag", [])
-        if loads and tags and not load_flag and re.search(r"\bBUILDX_BUILDER\b", read.file_text):
+        if loads and tags and not load_flag and re.search(r"\bBUILDX_BUILDER\b",
+                                                           UNCOMMENTED.sub("", read.file_text)):
             # A plain `docker build` runs on the engine's default builder, which
             # loads what it builds, unless BUILDX_BUILDER names another one
-            # (https://docs.docker.com/build/builders/).
-            refuse("`docker build` runs on the builder BUILDX_BUILDER names, which this file sets, and a builder "
-                   "other than the engine's default keeps what it builds in its cache instead of loading it",
-                   "pass --load")
+            # (https://docs.docker.com/build/builders/). Where the file names
+            # it, this guard takes it that the build runs elsewhere.
+            refuse("`docker build` may run on another builder: this file names BUILDX_BUILDER outside a comment, "
+                   "and a builder other than the engine's default keeps what it builds in its cache instead of "
+                   "loading it", "pass --load")
         loads = (loads or load_flag) and not outputs
         for word in tags:
             if word.dynamic:
@@ -3343,8 +3620,11 @@ def _image_changes(action: str, arguments: list[Word], line: int, read: _Read):
     image: an earlier build of that tag is no longer what the tag names."""
     words = [word for word in arguments if not word.text.startswith("-") or word.quoted]
     if action == "prune":
-        if any(word.text in ("-a", "--all") or (word.text.startswith("-") and not word.text.startswith("--")
-                                                 and "a" in word.text) for word in arguments):
+        # --all removes every image no container uses; a word this guard
+        # cannot read may be --all.
+        if any(word.dynamic or word.text in ("-a", "--all")
+               or (word.text.startswith("--all=") and word.text.split("=", 1)[1].lower() not in ("false", "0"))
+               or re.fullmatch(r"-[A-Za-z]*a[A-Za-z]*", word.text) for word in arguments):
             read.images.append((line, "removed-all", "", "docker image prune --all"))
         return
     if action == "tag":
@@ -3362,6 +3642,49 @@ def _image_changes(action: str, arguments: list[Word], line: int, read: _Read):
 
 # `pull_policy` values that use an image already present without fetching it.
 COMPOSE_LOCAL_POLICIES = {None, "missing", "if_not_present", "never"}
+# Compose subcommands that may create or pull a service's container, read here;
+# any other subcommand outside COMPOSE_READ_ONLY is refused.
+COMPOSE_STARTS = {"up", "run", "create", "pull", "build", "scale", "watch"}
+# Options of those subcommands that take a value (`--pull`'s is read).
+COMPOSE_OPTION_VALUES = {"-e", "--env", "--env-from-file", "--entrypoint", "--name", "-u", "--user", "-w",
+                         "--workdir", "-v", "--volume", "-p", "--publish", "-l", "--label", "--pull", "--cap-add",
+                         "--cap-drop", "-t", "--timeout", "--wait-timeout", "--scale", "--exit-code-from",
+                         "--attach", "--no-attach", "--policy"}
+UNCOMMENTED = re.compile(r"(?m)(?:^|[ \t])#.*$")
+
+
+class _ComposeLoader(yaml.SafeLoader):
+    """Compose's YAML: `!reset` empties a key and `!override` replaces it
+    when files are merged; a file judged on its own reads them as that."""
+
+
+def _compose_value(loader, node):
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_scalar(node)
+
+
+_ComposeLoader.add_constructor("!reset", lambda loader, node: None)
+_ComposeLoader.add_constructor("!override", _compose_value)
+
+
+def _compose_unread(words: list[Word]) -> str | None:
+    """The first of compose's own option words this guard cannot read (a
+    variable, "$@", an expression), other than the value of an option that
+    takes one; such a word may be `--pull always`."""
+    for number, word in enumerate(words):
+        if not word.dynamic:
+            continue
+        option, equals, _ = word.text.partition("=")
+        if word.text.startswith("-") and equals and "$" not in option and option in COMPOSE_OPTION_VALUES:
+            continue
+        previous = words[number - 1] if number else None
+        if previous is not None and not previous.dynamic and previous.text in COMPOSE_OPTION_VALUES:
+            continue
+        return word.text
+    return None
 
 
 def _compose_images(rest: list[Word], line: int, directory: str, root: Path, read: _Read, refuse):
@@ -3388,23 +3711,49 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
                    "drop it, or teach rust/ci/workflow_pins.py COMPOSE_VALUES or COMPOSE_FLAGS")
             return
     subcommand = rest[index] if index < len(rest) else None
-    if subcommand is not None and not subcommand.dynamic and subcommand.text in COMPOSE_READ_ONLY:
+    if subcommand is None:
+        return  # compose prints its help
+    tail = rest[index + 1:]
+    action = None if subcommand.dynamic else subcommand.text
+    if action == "down":
+        # `down --rmi` removes the services' images, so a tag a step built is
+        # gone; a word this guard cannot read may be --rmi.
+        if any(word.dynamic or word.text == "--rmi" or word.text.startswith("--rmi=") for word in tail):
+            read.images.append((line, "removed-all", "", "docker compose down --rmi"))
+        return
+    if action in COMPOSE_READ_ONLY:
+        return
+    if action is not None and action not in COMPOSE_STARTS:
+        refuse(f"`docker compose {action}` is not a subcommand this guard reads",
+               f"use one of {', '.join(sorted(COMPOSE_STARTS | COMPOSE_READ_ONLY))}, or teach "
+               "rust/ci/workflow_pins.py COMPOSE_STARTS or COMPOSE_READ_ONLY what it does")
         return
     if not files:
         refuse("`docker compose` that may start or pull images reads a compose file it does not name",
                "name the compose file with -f")
         return
-    after = [word.text for word in rest[index + 1:]]
-    action = subcommand.text if subcommand is not None and not subcommand.dynamic else None
     if action == "run":
-        # `run` passes everything after the service to the container: only
-        # the options before the first other word are compose's.
-        own = []
-        for text_word in after:
-            if not text_word.startswith("-"):
+        # `run` passes everything after the service to the container: compose's
+        # own options are the ones before it, with their values.
+        own, position = [], 0
+        while position < len(tail):
+            word = tail[position]
+            if word.dynamic:
+                own.append(word)  # an option or the service: this guard cannot tell which
                 break
-            own.append(text_word)
-        after = own
+            if not word.text.startswith("-") or word.quoted:
+                break
+            own.append(word)
+            if "=" not in word.text and word.text in COMPOSE_OPTION_VALUES and position + 1 < len(tail):
+                own.append(tail[position + 1])
+                position += 2
+                continue
+            position += 1
+        tail = own
+    # A subcommand, or one of its options, that this guard cannot read may
+    # pull every service: each is judged as pulled.
+    unread = subcommand.text if action is None else (None if action == "build" else _compose_unread(tail))
+    after = [word.text for word in tail]
     # `--pull` on `up`, `run` or `create`: `always` (or a duration) fetches
     # every service's image; `never` and `build` fetch none; `missing`, the
     # default, fetches one that is not present.
@@ -3449,8 +3798,8 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
             refuse(*unreadable)
             continue
         try:
-            document = yaml.safe_load(compose_text) or {}
-        except yaml.YAMLError as error:
+            document = yaml.load(compose_text, Loader=_ComposeLoader) or {}
+        except (yaml.YAMLError, RecursionError) as error:
             refuse(f"`{word.text}` is not YAML this guard can read ({error})", "fix the compose file")
             continue
         if not isinstance(document, dict):
@@ -3478,6 +3827,10 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
                 refuse(f"{where} has a `pull_policy` this guard cannot read", "write `pull_policy:` as one value")
                 continue
             buildable = build is not None and build is not False  # `build: {}` is the default context
+            if image is not None and not isinstance(image, str):
+                refuse(f"{where} has an `image:` this guard cannot read (`{image!r}`)",
+                       "write `image:` as a quoted string")
+                continue
             if buildable:
                 if base is None:
                     refuse(f"{where} builds from a context relative to a project directory this guard cannot read",
@@ -3489,7 +3842,9 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
                 continue  # `compose build` builds; it starts and pulls nothing
             # A `--pull` on the command overrides the file's pull_policy.
             effective = policy_flag if policy_flag is not None else policy
-            if action == "pull":
+            if unread is not None:
+                kind = ("may-pull", unread)
+            elif action == "pull":
                 if buildable and "--ignore-buildable" in after:
                     continue
                 kind = "pulls"
@@ -3499,7 +3854,7 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
                 continue
             else:
                 kind = "uses"
-            if not isinstance(image, str):
+            if image is None:
                 if buildable:
                     continue  # compose names the image it builds after the project and service
                 refuse(f"{where} names no image this guard can read",
@@ -3554,7 +3909,7 @@ def check_workflow(path: Path, root: Path = ROOT, used: set | None = None) -> li
         return [Finding(file, 1, *unreadable)]
     try:
         yaml.compose(text, Loader=yaml.SafeLoader)
-    except yaml.YAMLError as error:
+    except (yaml.YAMLError, RecursionError) as error:
         return [Finding(file, 1, f"{file} is not YAML this guard can read ({error})", "fix the workflow")]
     source_lines = text.splitlines()  # line numbers for findings only
     environment: list = []

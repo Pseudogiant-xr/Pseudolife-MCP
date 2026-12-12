@@ -2094,3 +2094,272 @@ def test_write_refuses_one_repository_named_twice_under_two_spellings(tmp_path, 
         pins.main(["write", "--image", "debian:a", "--image", "docker.io/library/debian:b"],
                   upstream=FakeRegistry(), root=image_root(tmp_path))
     assert "twice" in capsys.readouterr().err
+
+
+# --- review round 5 ---------------------------------------------------------------
+#
+# One rule: where this guard cannot read a word that decides whether an image is
+# pulled or which file is read (a variable, "$@", a function's body, a loop), it
+# refuses, or takes the pulling or the moved case.
+
+BUILT_APP = "docker build -t app:local -f ops/ok.df ops\n"
+HELPER = 'compose() {\n  docker compose -f ops/compose-build-string.yml "$@"\n}\n'
+UNREAD = "is a word this guard cannot read"
+
+ROUND5 = {
+    **COMPOSE_ROUND4,
+    "ops/compose-image-number.yml": "services:\n  app:\n    build: .\n    image: 3\n",
+    "ops/compose-image-bool.yml": "services:\n  app:\n    build: .\n    image: yes\n",
+    "ops/compose-scalar.yml": "just text\n",
+    "ops/compose-list.yml": "- a\n- b\n",
+    "ops/compose-reset.yml": f"services:\n  app:\n    build: !reset null\n    image: {PINNED}\n"
+                             "    ports: !reset []\n    environment: !override\n      A: '1'\n",
+    "ops/compose-reset-image.yml": "services:\n  app:\n    image: !reset null\n",
+    "ops/compose-deep.yml": "services: " + "[" * 3000 + "]" * 3000 + "\n",
+}
+
+
+# A function's "$@" is read from each call; a word this guard cannot read where
+# compose reads its subcommand or options makes every service count as pulled.
+@pytest.mark.parametrize(("script", "why"), [
+    (BUILT_APP + HELPER + "compose up --pull always -d", "fetches it from a registry even though an earlier step"),
+    (BUILT_APP + HELPER + "compose pull", "fetches it from a registry even though an earlier step"),
+    (BUILT_APP + HELPER + "compose run --pull always --rm app true", "fetches it from a registry even though"),
+    ('m() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\nm up -d', "`postgres:18`"),
+    # A function that calls a function that calls compose.
+    ('inner() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\nouter() {\n  inner "$@"\n}\nouter up -d',
+     "`postgres:18`"),
+    ('m() { docker compose -f ops/compose-mixed.yml "$1" -d; }\nm up', "`postgres:18`"),
+    (BUILT_APP + "SUB=pull\ndocker compose -f ops/compose-build-string.yml $SUB", UNREAD),
+    (BUILT_APP + "FLAGS='--pull always'\ndocker compose -f ops/compose-build-string.yml up $FLAGS -d", UNREAD),
+    (BUILT_APP + 'docker compose -f ops/compose-build-string.yml run "$SERVICE" true', UNREAD),
+    (BUILT_APP + 'docker compose -f ops/compose-build-string.yml "$@"', UNREAD),
+    # A helper whose positional words this guard cannot follow keeps them unread.
+    (BUILT_APP + 'c() {\n  shift\n  docker compose -f ops/compose-build-string.yml "$@"\n}\nc x up -d', UNREAD),
+    ("docker compose -f ops/compose-mixed.yml frob", "is not a subcommand this guard reads"),
+])
+def test_a_word_that_decides_what_compose_pulls_is_read_or_taken_as_pulling(tmp_path, script, why):
+    found = run_reasons(tmp_path, script, ROUND5)
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("script", [
+    BUILT_APP + HELPER + "compose up --no-build --wait\ncompose logs\ncompose down --volumes",
+    BUILT_APP + HELPER + "compose run --rm --no-deps app true",
+    # A helper nobody calls runs nothing.
+    'unused() {\n  docker compose -f ops/compose-mixed.yml "$@"\n}\n',
+    # Words after `run`'s service are the container's own.
+    BUILT_APP + 'docker compose -f ops/compose-build-string.yml run --rm app "$@"',
+    BUILT_APP + 'docker compose -f ops/compose-build-string.yml logs "$SERVICE"',
+    "docker compose -f ops/compose-mixed.yml start",
+    "docker compose -f ops/compose-mixed.yml restart db",
+    # `run`'s own options take values before the service.
+    BUILT_APP + "docker compose -f ops/compose-build-string.yml run --pull never --rm app true",
+    "docker compose -f ops/compose-build-pull.yml run -e X=1 --build app true",
+    "docker compose -f ops/compose-build-pull.yml run --name probe -w /src --build app true",
+])
+def test_compose_forms_this_guard_reads_whole_pass(tmp_path, script):
+    assert run_reasons(tmp_path, script, ROUND5) == []
+
+
+# A directory change is followed in the order the shell runs it: a loop's next
+# pass, a function called after a cd, and an exit handler.
+@pytest.mark.parametrize(("script", "shell"), [
+    ("for d in a b; do\n  docker build -t example/app:1 -f x.df .\n  cd sub\ndone", "bash"),
+    ("while true; do\n  docker build -f x.df .\n  cd sub\ndone", "bash"),
+    ("b() {\n  docker build -t example/app:1 -f x.df .\n}\ncd sub\nb", "bash"),
+    ("cleanup() {\n  docker build -f x.df .\n}\ntrap cleanup EXIT\ncd sub", "bash"),
+    ("go() {\n  cd sub\n}\nfor d in a b; do\n  docker build -f x.df .\n  go\ndone", "bash"),
+    ("function B { docker build -f x.df . }\ncd sub\nB", "pwsh"),
+    ("foreach ($d in 'a', 'b') { docker build -f x.df .; cd sub }", "pwsh"),
+    ("Get-ChildItem | ForEach-Object { docker build -f x.df .; Set-Location sub }", "pwsh"),
+])
+def test_a_directory_change_is_followed_in_the_order_the_shell_runs_it(tmp_path, script, shell):
+    found = run_reasons(tmp_path, script, CD_FILES, f"  shell: {shell}\n")
+    assert any("follows a directory change" in reason for reason in found), found
+
+
+@pytest.mark.parametrize(("script", "shell"), [
+    ("for d in a b; do\n  docker build -f x.df .\ndone\ncd sub", "bash"),
+    ("b() {\n  docker build -t example/app:1 -f x.df .\n}\nb\ncd sub", "bash"),
+    ("function B { docker build -f x.df . }\nB", "pwsh"),
+])
+def test_a_directory_change_after_the_build_keeps_its_paths(tmp_path, script, shell):
+    assert run_reasons(tmp_path, script, CD_FILES, f"  shell: {shell}\n") == []
+
+
+# A build inside a function counts where the function runs, not where it is
+# defined.
+@pytest.mark.parametrize(("script", "why"), [
+    ("b() {\n  docker build -t app:prep -f ops/ok.df ops\n}\ndocker run --rm app:prep true",
+     "no earlier step of this job built and loaded `app:prep`"),
+    ("docker run --rm app:prep true\nb() {\n  docker build -t app:prep -f ops/ok.df ops\n}\nb",
+     "no earlier step of this job built and loaded `app:prep`"),
+])
+def test_a_build_in_a_function_counts_only_where_it_is_called(tmp_path, script, why):
+    found = run_reasons(tmp_path, script, BUILD_FILES)
+    assert any(why in reason for reason in found), found
+
+
+def test_a_build_in_a_called_function_is_credited(tmp_path):
+    script = "b() {\n  docker build -t app:prep -f ops/ok.df ops\n}\nb\ndocker run --rm app:prep true"
+    assert run_reasons(tmp_path, script, BUILD_FILES) == []
+
+
+# Build credit follows the name Docker stores, under every spelling of it.
+@pytest.mark.parametrize("script", [
+    "docker build -t app -f ops/ok.df ops\ndocker image rm app:latest\ndocker run --rm app true",
+    "docker build -t app:local -f ops/ok.df ops\ndocker image rm docker.io/library/app:local\n"
+    "docker run --rm app:local true",
+    "docker build -t app:prep -f ops/ok.df ops\ndocker image prune --all=true -f\ndocker run --rm app:prep true",
+    "docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml down --rmi all\n"
+    "docker run --rm app:local true",
+    "docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml down --rmi=local\n"
+    "docker run --rm app:local true",
+    'docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml down $FLAGS\n'
+    "docker run --rm app:local true",
+])
+def test_a_removal_under_any_spelling_ends_the_credit(tmp_path, script):
+    found = run_reasons(tmp_path, script, BUILD_FILES)
+    assert any("no earlier step of this job built and loaded" in reason for reason in found), found
+
+
+@pytest.mark.parametrize("script", [
+    "docker build -t app -f ops/ok.df ops\ndocker run --rm app:latest true",
+    "docker build -t docker.io/library/app:1 -f ops/ok.df ops\ndocker run --rm app:1 true",
+    "docker build -t app:1 -f ops/ok.df ops\ndocker run --rm index.docker.io/library/app:1 true",
+    "docker build -t app:prep -f ops/ok.df ops\ndocker image prune --all=false -f\ndocker run --rm app:prep true",
+    "docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml down --volumes\n"
+    "docker run --rm app:local true",
+])
+def test_a_build_keeps_its_credit_under_another_spelling(tmp_path, script):
+    assert run_reasons(tmp_path, script, BUILD_FILES) == []
+
+
+# BuildKit drops a first `#!` line before it reads parser directives.
+def test_a_shebang_line_does_not_hide_the_syntax_directive():
+    text = f"#!/usr/bin/env -S docker build -f\n# syntax=docker/dockerfile:1\nFROM {PINNED}\n"
+    found = [finding.reason for finding in pins.check_dockerfile(text, "x.df")]
+    assert any("the `# syntax=` frontend `docker/dockerfile:1`" in reason for reason in found), found
+    pinned = f"#!/usr/bin/env -S docker build -f\n# syntax=docker/dockerfile:1@sha256:{DIGEST}\nFROM {PINNED}\n"
+    assert pins.check_dockerfile(pinned, "x.df") == []
+
+
+# A buildable compose service's `image:` that is not a string, a compose file
+# that is not a mapping, and compose's own YAML tags.
+@pytest.mark.parametrize(("script", "why"), [
+    ("docker compose -f ops/compose-image-number.yml up --build -d", "has an `image:` this guard cannot read"),
+    ("docker compose -f ops/compose-image-bool.yml up --build -d", "has an `image:` this guard cannot read"),
+    ("docker compose -f ops/compose-scalar.yml up -d", "is not a mapping of compose keys"),
+    ("docker compose -f ops/compose-list.yml up -d", "is not a mapping of compose keys"),
+    ("docker compose -f ops/compose-reset-image.yml up -d", "names no image this guard can read"),
+    ("docker compose -f ops/compose-deep.yml up -d", "is not YAML this guard can read"),
+])
+def test_a_compose_file_this_guard_cannot_read_is_named(tmp_path, script, why):
+    found = run_reasons(tmp_path, script, ROUND5)
+    assert any(why in reason for reason in found), found
+
+
+def test_compose_reset_and_override_tags_are_read(tmp_path):
+    assert run_reasons(tmp_path, "docker compose -f ops/compose-reset.yml up -d", ROUND5) == []
+
+
+# A job's service may be an image string, and `docker://` names the same image.
+@pytest.mark.parametrize(("services", "why"), [
+    ("      db: postgres:16\n", "the service 'db' in job 'build' `postgres:16`: its tag can move"),
+    ("      db: ${{ matrix.db }}\n", "a ${{ }} expression names it"),
+    ("      db:\n        image: docker://postgres:16\n", "`postgres:16`: its tag can move"),
+])
+def test_a_job_service_written_as_a_string_is_judged(tmp_path, services, why):
+    jobs = "jobs:\n  build:\n    runs-on: ubuntu-latest\n    services:\n" + services + "    steps:\n      - run: true\n"
+    found = reasons(make_root(tmp_path, "", jobs=jobs))
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize(("node", "why"), [
+    ("    services: ${{ fromJSON(inputs.services) }}\n", "the services of job 'build' are not a mapping"),
+    ("    services:\n      - postgres:16\n", "the services of job 'build' are not a mapping"),
+    ("    services:\n      db: [postgres:16]\n", "the service 'db' in job 'build' is not an image or a mapping"),
+])
+def test_job_services_this_guard_cannot_read_are_refused(tmp_path, node, why):
+    jobs = "jobs:\n  build:\n    runs-on: ubuntu-latest\n" + node + "    steps:\n      - run: true\n"
+    found = reasons(make_root(tmp_path, "", jobs=jobs))
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("node", [
+    f"    services:\n      db: {PINNED}\n",
+    f"    services:\n      db: docker://{PINNED}\n",
+    f"    services:\n      db:\n        image: docker://{PINNED}\n",
+    f"    container: docker://{PINNED}\n",
+    f"    container:\n      image: docker://{PINNED}\n",
+])
+def test_a_pinned_job_image_passes_in_every_form_the_runner_reads(tmp_path, node):
+    jobs = "jobs:\n  build:\n    runs-on: ubuntu-latest\n" + node + "    steps:\n      - run: true\n"
+    assert reasons(make_root(tmp_path, "", jobs=jobs)) == []
+
+
+# BUILDX_BUILDER counts only outside a comment, and the refusal says what it saw.
+def test_buildx_builder_in_a_comment_leaves_a_plain_build_loaded(tmp_path):
+    steps = ("      - run: |\n          # BUILDX_BUILDER is not set here\n"
+             "          docker build -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n")
+    assert reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps))) == []
+
+
+def test_buildx_builder_refusal_names_what_it_saw(tmp_path):
+    steps = ("      - run: |\n          docker build -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n"
+             "        env:\n          BUILDX_BUILDER: builder\n")
+    found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps)))
+    assert any("names BUILDX_BUILDER outside a comment" in reason for reason in found), found
+    assert not any("which this file sets" in reason for reason in found), found
+
+
+# YAML nested past Python's recursion limit is a finding, never a crash.
+def test_deeply_nested_yaml_is_a_finding(tmp_path):
+    deep = "[" * 3000 + "]" * 3000
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text(f"on: push\njobs: {deep}\n", encoding="utf-8")
+    assert any("is not YAML this guard can read" in reason for reason in reasons(tmp_path))
+    action = {".github/actions/deep/action.yml": f"runs: {deep}\n"}
+    found = reasons(make_root(tmp_path / "a", "- uses: ./.github/actions/deep\n", action))
+    assert any("is not YAML this guard can read" in reason for reason in found), found
+
+
+# The registry client itself refuses a redirect: a local server answers 302.
+def test_the_registry_client_does_not_follow_a_redirect():
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            if self.path == "/moved":
+                self.send_response(200)
+                self.send_header("Docker-Content-Digest", "sha256:" + "a" * 64)
+                self.end_headers()
+                return
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/moved")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(RuntimeError, match="redirect"):
+            pins._registry_head(f"http://127.0.0.1:{server.server_port}/v2/x/manifests/1", None)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_write_image_reads_its_target_under_any_docker_hub_spelling(tmp_path):
+    root = make_root(tmp_path, "", {"ops/Dockerfile.a": f"FROM debian:trixie-slim@sha256:{DIGEST}\n",
+                                    "ops/Dockerfile.b": f"FROM docker.io/library/debian:trixie-slim@sha256:{DIGEST}\n"})
+    upstream = FakeRegistry({("debian", "trixie"): (DIGEST_C, INDEX),
+                             ("docker.io/library/debian", "trixie"): (DIGEST_C, INDEX)})
+    assert pins.write_images(upstream, {"docker.io/library/debian": "trixie"}, False, root, out=io.StringIO()) == 2
+    assert (root / "ops/Dockerfile.a").read_text() == f"FROM debian:trixie@sha256:{DIGEST_C}\n"
