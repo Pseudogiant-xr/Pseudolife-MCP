@@ -1575,3 +1575,66 @@ def test_main_write_help_says_what_each_image_flag_moves(capsys):
         pins.main(["write", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert "the digest its own tag names now" in text and "every pin of that repository" in text
+
+
+# --- review round 2: heredocs as BuildKit reads them, compose build keys and pulls --
+
+@pytest.mark.parametrize(("text", "why"), [
+    (f'FROM {PINNED}\nRUN echo "<<EOF"\nFROM ubuntu:latest\nEOF\n', "its tag can move"),
+    (f"FROM {PINNED}\nRUN echo '<<EOF' x\nFROM ubuntu:latest\n", "its tag can move"),
+    (f"FROM {PINNED}\nRUN echo a<<EOF\nFROM ubuntu:latest\nEOF\n", "its tag can move"),
+    (f"FROM {PINNED}\nRUN cat <<EOF\nno end\n", "has no closing `EOF` line"),
+])
+def test_a_heredoc_is_only_what_buildkit_reads_as_one(text, why):
+    found = dockerfile_reasons(text)
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("text", [
+    f"FROM {PINNED}\nRUN 3<<EOF cat <&3\nfrom x\nEOF\n",
+    f"FROM {PINNED}\nRUN cat <<EOF > /etc/x\nfrom x\nEOF\n",
+])
+def test_a_heredoc_buildkit_reads_is_data(text):
+    assert dockerfile_reasons(text) == []
+
+
+COMPOSE_ROUND2 = {
+    **BUILD_FILES,
+    "ops/compose-cache.yml": "services:\n  app:\n    build:\n      context: .\n      cache_from:\n"
+                             "        - type=registry,ref=example.com/cache\n    image: app:local\n",
+    "ops/compose-unknown-key.yml": "services:\n  app:\n    build:\n      context: .\n      frobnicate: 1\n"
+                                   "    image: app:local\n",
+    "ops/compose-daily.yml": "services:\n  app:\n    image: app:prep\n    pull_policy: daily\n",
+    "ops/compose-missing.yml": "services:\n  app:\n    image: app:prep\n    pull_policy: missing\n",
+    "ops/sub/compose-second.yml": "services:\n  app:\n    build:\n      context: .\n      dockerfile: base.df\n"
+                                  "    image: app:local\n",
+    "ops/sub/compose-string.yml": "services:\n  app:\n    build: .\n    image: app:local\n",
+}
+
+
+@pytest.mark.parametrize(("script", "why"), [
+    ("docker compose -f ops/compose-cache.yml up", "`build.cache_from`"),
+    ("docker compose -f ops/compose-unknown-key.yml up", "`build.frobnicate`"),
+    ("docker compose -f ops/compose-build-string.yml up --pull always", "its tag can move"),
+    ("docker compose -f ops/compose-build-string.yml up --pull=always", "its tag can move"),
+    ("docker compose -f ops/compose-build-string.yml run --pull always app true", "its tag can move"),
+    ("docker build -t app:prep -f ops/ok.df ops\ndocker compose -f ops/compose-daily.yml up", "its tag can move"),
+    ("docker build -t app:prep -f ops/ok.df ops\ndocker compose -f ops/compose-missing.yml up --pull always",
+     "its tag can move"),
+    # A second file's build context is the first file's directory, not its own.
+    ("docker compose -f ops/compose.yml -f ops/sub/compose-second.yml up", "builds from ops/base.df:1"),
+    ('docker compose --project-directory "$OTHER" -f ops/compose-build-string.yml up', "cannot read"),
+])
+def test_compose_builds_and_pulls_are_read_as_compose_reads_them(tmp_path, script, why):
+    found = reasons(make_root(tmp_path, f"- run: |\n{textwrap.indent(script, '    ')}\n", COMPOSE_ROUND2))
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("script", [
+    "docker compose -f ops/compose-build-string.yml up --pull never",
+    "docker compose -f ops/compose-build-string.yml up --pull missing --wait",
+    "docker build -t app:prep -f ops/ok.df ops\ndocker compose -f ops/compose-missing.yml up",
+    "docker compose --project-directory ops -f ops/sub/compose-string.yml up",  # ops/Dockerfile
+])
+def test_compose_forms_that_build_from_the_checkout_or_pull_nothing_pass(tmp_path, script):
+    assert reasons(make_root(tmp_path, f"- run: |\n{textwrap.indent(script, '    ')}\n", COMPOSE_ROUND2)) == []

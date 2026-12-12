@@ -259,9 +259,8 @@ def test_postgres_release_guard_rejects_a_floating_or_foreign_base(base):
 # which rust/ci/workflow_pins.py cannot see into. An image a tag names can
 # change under the same text; a digest cannot. This list is the repositories
 # the tree names today: an image from a repository not listed here, one on a
-# registry other than Docker Hub's spellings below, a single-name image
-# (rust, debian, python) whose tag starts with none of SINGLE_NAME_TAGS, or a
-# reference built from pieces at run time, is outside this scan.
+# registry other than Docker Hub's spellings below, or a reference built from
+# pieces at run time, is outside this scan.
 THIRD_PARTY_REPOSITORIES = ("rust", "debian", "python", "pgvector/pgvector", "moby/buildkit", "curlimages/curl",
                             "ghcr.io/ggml-org/llama.cpp")
 _REPOSITORY = "|".join(re.escape(name) for name in THIRD_PARTY_REPOSITORIES)
@@ -275,17 +274,20 @@ IMAGE_REF = re.compile(
     r"(?::[^\s\"'`()\[\],@\\;]*)?(?:@sha256:[0-9a-f]{64})?")
 PINNED_REF = re.compile(r"(?P<image>(?P<repository>[^\s:@]+):(?P<tag>[A-Za-z0-9_][A-Za-z0-9_.-]*))"
                         r"@sha256:(?P<digest>[0-9a-f]{64})")
-# The tags a single-name image's tag starts with (a version, or a release or
-# variant word): `python:pip` or `python:pytest` in a profile is a key, not
-# an image.
-SINGLE_NAME_TAGS = re.compile(r"(?i)(?:\d|latest|slim|alpine|bookworm|trixie|bullseye|buster|sid|stable|testing|"
-                              r"unstable|nightly|rc|beta|windowsservercore|nanoserver)")
+# Every `<repository>:<tag>` of those repositories is read as an image. These
+# exact names are not images: the suite profiler's process labels
+# (`python:<module>`). They are passed only in docs and data (DATA_SUFFIXES);
+# in any other file they are refused like any reference. A new profiler label
+# fails once: add its exact name here.
+NOT_IMAGES = frozenset({"python:pip", "python:pytest", "python:pseudolife_memory.cli"})
 # Records are kept two ways. Docs and data (DATA_SUFFIXES) run nothing, and
 # their lines move whenever anyone edits above them (CHANGELOG.md at every
 # release fold), so IMAGE_RECORDS keys them by (file, reference) -> how many
 # times that file names it. Any other file may run what it names, so
-# LINE_RECORDS keys it by exact file, line and reference: one more, or one
-# moved, is checked like any other reference.
+# LINE_RECORDS keys it by (file, reference) -> the exact text (stripped) of
+# each line allowed to hold it: a line with other text that holds it (a
+# mocked name swapped for a real pull) is checked like any reference, while
+# an edit elsewhere in the file changes nothing.
 DATA_SUFFIXES = frozenset({".md", ".json", ".jsonl", ".txt", ".csv", ".rst"})
 IMAGE_RECORDS = {
     ("CHANGELOG.md", "curlimages/curl:8.23.0"): 1,
@@ -325,12 +327,17 @@ IMAGE_RECORDS = {
 }
 LINE_RECORDS = {
     # The 7 November 2026 installed-proof harness, kept with its results; no job runs it.
-    ("evals/results/g2-installed-proofs-20261107/harness/Dockerfile.host", 4, "debian:bookworm"),
-    ("evals/results/g2-installed-proofs-20261107/harness/extract_summary.py", 95, "debian:bookworm"),
+    ("evals/results/g2-installed-proofs-20261107/harness/Dockerfile.host", "debian:bookworm"): (
+        "FROM debian:bookworm",),
+    ("evals/results/g2-installed-proofs-20261107/harness/extract_summary.py", "debian:bookworm"): (
+        '"(debian:bookworm, docker-ce 29.9.3, nested cgroup v2), removed after each run; its own "',),
     # A comment naming the form of ops/Dockerfile.pg's base.
-    ("ops/Dockerfile.daemon-rust", 13, "pgvector/pgvector:<pgvector>-pgNN-<release>"),
+    ("ops/Dockerfile.daemon-rust", "pgvector/pgvector:<pgvector>-pgNN-<release>"): (
+        "# The bank server's PostgreSQL major (ops/Dockerfile.pg's pgvector/pgvector:<pgvector>-pgNN-<release>).",),
     # A pattern that reads ops/Dockerfile.pg's base, not an image.
-    ("rust/daemon/test_container.py", 177, "pgvector/pgvector:"),
+    ("rust/daemon/test_container.py", "pgvector/pgvector:"): (
+        'server_major = re.search(r"(?m)^FROM pgvector/pgvector:[0-9.]+-pg(\\d+)-[a-z]+@sha256:[0-9a-f]{64}\\s*$", '
+        'server).group(1)',),
 }
 # These files hold refusal and acceptance cases for the image guards as data
 # and run no image.
@@ -348,33 +355,36 @@ def _repository_ref(ref):
 
 
 def _names_an_image(ref):
-    """Whether a scan hit is an image reference: a bare word (rust, debian,
-    python) or a `python:` key is not, nor is a single-name repository with
-    a tag no image of it carries (`python:pip`)."""
-    name, _, tag = _repository_ref(ref).partition(":")
-    if "/" not in ref and "@" not in ref and not tag:
-        return False
-    return "/" in name or not tag or bool(SINGLE_NAME_TAGS.match(tag))
+    """Whether a scan hit is a reference: a bare word (rust, debian, python)
+    or a `python:` key is not."""
+    return "/" in ref or "@" in ref or bool(_repository_ref(ref).partition(":")[2])
 
 
 def images_out_of_line(hits, whole_tree=False):
     """What the tree scan refuses: (path, reference, why) for each hit
-    (path, line, reference) that is not `repository:tag@sha256:<digest>`,
-    each repository:tag that names more than one digest, and (for the whole
-    tree's hits) each record the tree no longer matches."""
+    (path, the stripped text of its line, reference) that is not
+    `repository:tag@sha256:<digest>`, each repository:tag that names more
+    than one digest, and (for the whole tree's hits) each record the tree no
+    longer matches."""
     wrong, digests, counts, lines = [], {}, {}, set()
-    for path, line, ref in hits:
+    for path, text, ref in hits:
         if path in IMAGE_GUARDS:
             continue
-        if Path(path).suffix in DATA_SUFFIXES and (path, ref) in IMAGE_RECORDS:
+        data = Path(path).suffix in DATA_SUFFIXES
+        if data and ref in NOT_IMAGES:
+            continue
+        if data and (path, ref) in IMAGE_RECORDS:
             counts[(path, ref)] = counts.get((path, ref), 0) + 1
             continue
-        if (path, line, ref) in LINE_RECORDS:
-            lines.add((path, line, ref))
+        if text in LINE_RECORDS.get((path, ref), ()):
+            lines.add((path, ref, text))
             continue
         match = PINNED_REF.fullmatch(_repository_ref(ref))
         if not match:
-            wrong.append((f"{path}:{line}", ref, "names no tag and digest"))
+            why = "names no tag and digest"
+            if ref in NOT_IMAGES or re.fullmatch(r"python:[a-z_][a-z0-9_.]*", ref):
+                why += " (a suite profiler label in a data file goes in NOT_IMAGES, by its exact name)"
+            wrong.append((path, ref, f"{why}, on the line `{text[:120]}`"))
             continue
         digests.setdefault(match["image"], {}).setdefault(match["digest"], []).append(path)
     for image, seen in sorted(digests.items()):
@@ -385,23 +395,27 @@ def images_out_of_line(hits, whole_tree=False):
         if (whole_tree or key in counts) and counts.get(key, 0) != expected:
             wrong.append((key[0], key[1], f"IMAGE_RECORDS expects {expected}, the tree has {counts.get(key, 0)}"))
     if whole_tree:
-        for path, line, ref in sorted(LINE_RECORDS - lines):
-            wrong.append((f"{path}:{line}", ref, "LINE_RECORDS expects it at that line, and the tree has none there"))
+        for (path, ref), texts in sorted(LINE_RECORDS.items()):
+            for text in texts:
+                if (path, ref, text) not in lines:
+                    wrong.append((path, ref, f"LINE_RECORDS expects it on the line `{text}`, which the file no "
+                                             "longer has"))
     return wrong
 
 
 def _tree_image_refs():
     import subprocess
 
-    out = subprocess.run(["git", "grep", "-I", "-n", "-o", "-P", IMAGE_REF.pattern],
+    out = subprocess.run(["git", "grep", "-I", "-z", "-P", IMAGE_REF.pattern],
                          cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
     assert out.returncode in (0, 1), out.stderr
     hits = []
     for line in out.stdout.splitlines():
-        path, lineno, ref = line.split(":", 2)
-        ref = _clean(ref)
-        if _names_an_image(ref):
-            hits.append((path, int(lineno), ref))
+        path, _, text = line.partition("\0")
+        for match in IMAGE_REF.finditer(text):
+            ref = _clean(match.group(0))
+            if _names_an_image(ref):
+                hits.append((path, text.strip(), ref))
     return hits
 
 
@@ -410,7 +424,8 @@ def test_every_third_party_image_in_the_tree_names_its_digest():
     assert not wrong, (
         "these image references can change under the same text; name the tag and its digest "
         "(`python rust/ci/workflow_pins.py write --image <repository>:<tag>` writes them), one digest per "
-        "repository:tag, or add a dated record to IMAGE_RECORDS (docs and data) or LINE_RECORDS:\n"
+        "repository:tag, or add a dated record to IMAGE_RECORDS (docs and data, by count) or LINE_RECORDS (any "
+        "other file, by the exact text of the line):\n"
         + "\n".join(f"{path}: {ref}: {why}" for path, ref, why in wrong))
 
 
@@ -422,10 +437,10 @@ def test_every_pgvector_image_in_the_tree_is_the_shipped_base():
     base = _postgres_base()
     assert base, "ops/Dockerfile.pg's base is not pinned"
     shipped = base.group(0).removeprefix("FROM ")
-    pgvector = [(path, _repository_ref(ref)) for path, line, ref in _tree_image_refs()
+    pgvector = [(path, _repository_ref(ref)) for path, text, ref in _tree_image_refs()
                 if _repository_ref(ref).startswith("pgvector/pgvector")
                 and path not in IMAGE_GUARDS and (path, ref) not in IMAGE_RECORDS
-                and (path, line, ref) not in LINE_RECORDS]
+                and text not in LINE_RECORDS.get((path, ref), ())]
     assert ("ops/Dockerfile.pg", shipped) in pgvector, "the scan did not find ops/Dockerfile.pg's base"
     wrong = [(path, ref) for path, ref in pgvector if ref != shipped]
     assert not wrong, (
@@ -443,40 +458,61 @@ PINNED_EXAMPLE = "pgvector/pgvector:0.8.7-pg18-bookworm@sha256:" + "a" * 64
     "pgvector/pgvector@sha256:" + "a" * 64,
     "library/debian:trixie-slim", "index.docker.io/library/python:3.12", "registry-1.docker.io/library/rust:1.94",
     "mirror.gcr.io/library/debian:trixie-slim", "mirror.gcr.io/pgvector/pgvector:pg18", "python:latest",
-    "debian:bookworm",
+    "debian:bookworm", "debian:sid", "debian:stable", "rust:nightly", "python:pip-slim",
 ])
 def test_image_scan_refuses_a_reference_without_tag_and_digest(ref):
     found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(f"    image: {ref}\n")]
     assert found == [ref]
     assert all(_names_an_image(r) for r in found)
-    assert images_out_of_line([("x.py", 1, r) for r in found])
+    assert images_out_of_line([("x.py", "line", r) for r in found])
 
 
 def test_image_scan_refuses_two_digests_for_one_tag():
     other = PINNED_EXAMPLE.replace("a" * 64, "b" * 64)
-    assert images_out_of_line([("a.yml", 1, PINNED_EXAMPLE), ("b.py", 1, PINNED_EXAMPLE)]) == []
-    assert images_out_of_line([("a.yml", 1, PINNED_EXAMPLE), ("b.py", 1, other)])
+    assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", PINNED_EXAMPLE)]) == []
+    assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", other)])
     # A Docker Hub prefix, under any of its spellings, names the same image.
     for prefix in ("docker.io/", "index.docker.io/", "mirror.gcr.io/"):
-        assert images_out_of_line([("a.yml", 1, PINNED_EXAMPLE), ("b.py", 1, prefix + other)])
-        assert images_out_of_line([("a.yml", 1, PINNED_EXAMPLE), ("b.py", 1, prefix + PINNED_EXAMPLE)]) == []
+        assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", prefix + other)])
+        assert images_out_of_line([("a.yml", "a", PINNED_EXAMPLE), ("b.py", "b", prefix + PINNED_EXAMPLE)]) == []
 
 
 def test_image_scan_refuses_a_stale_record():
     record = next(iter(IMAGE_RECORDS))
     assert images_out_of_line([], whole_tree=True)  # every record expects at least one hit
-    assert images_out_of_line([(record[0], 1, record[1])] * (IMAGE_RECORDS[record] + 1))
-    assert not images_out_of_line([(record[0], line, record[1]) for line in range(IMAGE_RECORDS[record])])
+    assert images_out_of_line([(record[0], "x", record[1])] * (IMAGE_RECORDS[record] + 1))
+    assert not images_out_of_line([(record[0], f"line {n}", record[1]) for n in range(IMAGE_RECORDS[record])])
 
 
-def test_a_line_record_covers_only_its_own_line():
-    path, line, ref = sorted(LINE_RECORDS)[0]
-    assert not images_out_of_line([(path, line, ref)])
-    assert images_out_of_line([(path, line + 1, ref)])  # moved, or one more
-    others = [hit for hit in LINE_RECORDS if hit != (path, line, ref)]
-    data = [(p, 1, r) for (p, r), count in IMAGE_RECORDS.items() for _ in range(count)]
-    assert [why for _, _, why in images_out_of_line(others + data, whole_tree=True)] == [
-        "LINE_RECORDS expects it at that line, and the tree has none there"]
+def test_a_line_record_covers_only_the_line_text_it_names():
+    (path, ref), texts = sorted(LINE_RECORDS.items())[0]
+    assert not images_out_of_line([(path, texts[0], ref)])
+    # The same file, reference and count on a line with other text: a mocked
+    # name swapped for a real pull, so it is checked like any reference.
+    assert images_out_of_line([(path, f"docker pull {ref}", ref)])
+    assert images_out_of_line([(path, texts[0], ref), (path, texts[0] + " # and one more", ref)])
+    # A recorded line the file no longer has is a stale record.
+    others = [(p, text, r) for (p, r), lines in LINE_RECORDS.items() for text in lines if (p, r) != (path, ref)]
+    data = [(p, "x", r) for (p, r), count in IMAGE_RECORDS.items() for _ in range(count)]
+    found = images_out_of_line(others + data, whole_tree=True)
+    assert [(p, r) for p, r, _ in found] == [(path, ref)] and "no longer has" in found[0][2]
+
+
+@pytest.mark.parametrize("name", sorted(NOT_IMAGES))
+def test_a_profiler_label_is_ignored_only_in_data(name):
+    assert images_out_of_line([("evals/results/suite-profile-x.json", "x", name)]) == []
+    found = images_out_of_line([("tests/test_x.py", f"run({name!r})", name)])
+    assert found and "NOT_IMAGES" in found[0][2]
+
+
+@pytest.mark.parametrize("ref", ["python:pip-slim", "python:pytest@sha256:" + "a" * 64, "python:pip3"])
+def test_a_near_miss_of_a_profiler_label_is_still_an_image(ref):
+    found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(f'"{ref}": 1')]
+    assert found == [ref] and _names_an_image(ref)
+    # Read as an image: unpinned, it is refused; pinned, it must agree with
+    # every other pin of its tag.
+    other = [("b.py", "b", ref.replace("a" * 64, "b" * 64))] if "@" in ref else []
+    assert images_out_of_line([("evals/results/suite-profile-x.json", "x", ref)] + other)
 
 
 @pytest.mark.parametrize("text, refs", [
@@ -488,14 +524,13 @@ def test_a_line_record_covers_only_its_own_line():
     ("see github.com/pgvector/pgvector.", []),
     ("w3j-daemon-rust:prep pseudolife-daemon-rust:checkout ghcr.io/pseudogiant-xr/pseudolife-pg:18", []),
     ("$RUST_IMAGE:tag ${debian}:x", []),
-    ('{"python:pip": 3, "python:pytest": 1, "python:pseudolife_memory.cli": 2, "rust:analyzer": 0}', []),
     ("example/stand-in:1 example/python:3.12", []),
 ])
 def test_image_scan_reads_pinned_references_and_ignores_other_names(text, refs):
     found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(text)]
     found = [ref for ref in found if _names_an_image(ref)]
     assert found == refs
-    assert not images_out_of_line([("x", 1, r) for r in found])
+    assert not images_out_of_line([("x", "x", r) for r in found])
 
 
 def test_extractor_image_inputs_are_pinned():

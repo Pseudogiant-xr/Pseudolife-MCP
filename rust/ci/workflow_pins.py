@@ -88,10 +88,12 @@ reads:
   ``tests/test_image_supply_chain_pins.py`` covers the third-party
   repositories it lists), a reference built from pieces at run time, a
   compose file a step writes under ``$RUNNER_TEMP/`` and how compose merges
-  several files, a build step an ``if:`` skips (its tag still counts as
-  built for the job's later steps), which platforms a pinned index covers,
-  and the runner's own Docker engine and BuildKit; the OS packages a
-  Dockerfile's ``apt-get upgrade`` installs at build time;
+  several files' settings for one service (each file is judged on its own;
+  build contexts resolve from the project directory, as compose resolves
+  them), a build step an ``if:`` skips (its tag still counts as built for
+  the job's later steps), which platforms a pinned index covers, and the
+  runner's own Docker engine and BuildKit; the OS packages a Dockerfile's
+  ``apt-get upgrade`` installs at build time;
 - the Python patch version ``setup-python`` installs, the Rust toolchain
   ``rustup`` installs from rust-toolchain.toml, OS package managers, and the
   ``cargo`` and ``npm`` builds' resolution from their lock files;
@@ -2509,8 +2511,10 @@ def check_versions(installs: list[PipInstall], file: str, job: str, root: Path,
 # A build (`docker build`, a compose service's `build:`,
 # docker/build-push-action) is read only from a Dockerfile of the checkout,
 # named literally or under `$GITHUB_WORKSPACE/`, whatever its file name; a
-# remote context, standard input, an inline Dockerfile, extra named contexts
-# and a build argument that chooses a base are refused.
+# remote context, standard input, an inline Dockerfile, extra named contexts,
+# a registry cache (`cache-from`, compose `cache_from`) and a build argument
+# that chooses a base are refused. A pull (`compose pull`, `--pull always`, a
+# `pull_policy` that fetches) is judged on its own name, never as built.
 # Anything else is refused. Named gaps: an image named inside a checkout
 # script's code (tests/test_image_supply_chain_pins.py scans the tree for
 # the third-party repositories it lists), a reference built from pieces at
@@ -2558,7 +2562,14 @@ WORKSPACE = re.compile(r"\$(?:\{GITHUB_WORKSPACE\}|GITHUB_WORKSPACE)/")
 DOCKERFILE_INSTRUCTIONS = frozenset({
     "FROM", "RUN", "CMD", "LABEL", "MAINTAINER", "EXPOSE", "ENV", "ADD", "COPY", "ENTRYPOINT", "VOLUME", "USER",
     "WORKDIR", "ARG", "ONBUILD", "STOPSIGNAL", "HEALTHCHECK", "SHELL"})
-HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)([\"']?)([A-Za-z_][\w.-]*)\2")
+# A heredoc as BuildKit reads one: a shell word of a RUN, COPY or ADD that
+# starts with `<<` (or a file descriptor and `<<`), not inside quotes.
+HEREDOC = re.compile(r"\d*<<(?!<)(-?)([\"']?)([A-Za-z_][\w.-]*)\2")
+# Compose `build:` keys that choose nothing a build runs from; any other key
+# (`cache_from`, `dockerfile_inline`, `additional_contexts`, ...) is refused.
+COMPOSE_BUILD_KEYS = frozenset({"context", "dockerfile", "args", "target", "labels", "network", "shm_size",
+                                "extra_hosts", "isolation", "privileged", "secrets", "ssh", "tags", "platforms",
+                                "no_cache", "pull", "ulimits", "entitlements"})
 REFRESH = ("name it as <repository>:<tag>@sha256:<digest of its multi-platform index> (`docker buildx imagetools "
            "inspect <repository>:<tag>` prints it); `python rust/ci/workflow_pins.py write --image "
            "<repository>:<tag>` moves every pin of that repository later")
@@ -2604,6 +2615,29 @@ def tracked_files(root: Path) -> list[str]:
                   if path.is_file() and ".git" not in path.relative_to(root).parts)
 
 
+def _shell_words(text: str) -> list[str]:
+    """``text`` split into words at unquoted blanks, each as written (quotes
+    kept), so a word's first character says whether it starts quoted."""
+    words, current, quote, escaped = [], "", None, False
+    for character in text:
+        if escaped:
+            current, escaped = current + character, False
+        elif character == "\\" and quote != "'":
+            current, escaped = current + character, True
+        elif quote:
+            current += character
+            quote = None if character == quote else quote
+        elif character in "\"'":
+            current, quote = current + character, character
+        elif character.isspace():
+            if current:
+                words.append(current)
+            current = ""
+        else:
+            current += character
+    return words + ([current] if current else [])
+
+
 def _dockerfile_lines(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str, str]]]:
     """(instructions as (line, text) with continuations joined and comments
     dropped, parser directives as (line, key, value))."""
@@ -2638,13 +2672,20 @@ def _dockerfile_lines(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
         instructions.append((start, joined))
         if joined.split(" ", 1)[0].upper() in ("RUN", "COPY", "ADD"):
             # A heredoc's body is data for the instruction, not Dockerfile
-            # lines: skip each body to its terminator, in order.
-            for dash, _, word in HEREDOC.findall(joined):
+            # lines: skip each body to its terminator, in order. A body that
+            # never ends is refused, rather than taking the rest of the file.
+            for word in _shell_words(joined)[1:]:
+                match = HEREDOC.match(word)
+                if not match:
+                    continue
+                dash, terminator = match[1], match[3]
                 while index < len(lines):
                     body = lines[index].rstrip()
                     index += 1
-                    if (body.lstrip("\t") if dash else body) == word:
+                    if (body.lstrip("\t") if dash else body) == terminator:
                         break
+                else:
+                    instructions.append((start, f"\0heredoc {terminator}"))
     return instructions, directives
 
 
@@ -2691,7 +2732,12 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
         keyword, _, rest = instruction.partition(" ")
         keyword = keyword.upper()
         words = rest.split()
-        if keyword not in DOCKERFILE_INSTRUCTIONS:
+        if instruction.startswith("\0heredoc "):
+            terminator = instruction.split(" ", 1)[1]
+            findings.append(Finding(file, line, f"a heredoc here has no closing `{terminator}` line, so this guard "
+                                                "cannot tell where the Dockerfile's instructions start again",
+                                    f"end the heredoc with a line `{terminator}`"))
+        elif keyword not in DOCKERFILE_INSTRUCTIONS:
             findings.append(Finding(file, line, f"`{instruction.split(' ', 1)[0]}` is not a Dockerfile instruction "
                                                 "this guard knows, so it cannot tell what the line builds from",
                                     "fix the instruction's spelling"))
@@ -3112,8 +3158,12 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         _compose_images(rest, line, directory, root, read, refuse)
 
 
+# `pull_policy` values that use an image already present without fetching it.
+COMPOSE_LOCAL_POLICIES = {None, "missing", "if_not_present", "never"}
+
+
 def _compose_images(rest: list[Word], line: int, directory: str, root: Path, read: _Read, refuse):
-    files, index = [], 0
+    files, index, project = [], 0, None
     while index < len(rest):
         word, text = rest[index], rest[index].text
         if not text.startswith("-") or word.quoted:
@@ -3126,6 +3176,8 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
                 return
             if name in ("-f", "--file"):
                 files.append(given)
+            elif name == "--project-directory":
+                project = given
             index += 1 if equals else 2
         elif text in COMPOSE_FLAGS:
             index += 1
@@ -3140,9 +3192,23 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
         refuse("`docker compose` that may start or pull images reads a compose file it does not name",
                "name the compose file with -f")
         return
-    # `compose pull` fetches a buildable service's image too, unless told not to.
-    pulls = subcommand is not None and subcommand.text == "pull" and not any(
-        word.text == "--ignore-buildable" for word in rest[index + 1:])
+    after = [word.text for word in rest[index + 1:]]
+    # `compose pull` fetches a buildable service's image too, unless told not
+    # to; `up`, `run` or `create --pull always` fetches every service's image.
+    policy_flag = next((value.split("=", 1)[1] if "=" in value else (after[number + 1] if number + 1 < len(after) else "")
+                        for number, value in enumerate(after) if value == "--pull" or value.startswith("--pull=")),
+                       None)
+    pulls_all = policy_flag not in (None, "never", "missing", "build")
+    pulls = pulls_all or (subcommand is not None and subcommand.text == "pull" and "--ignore-buildable" not in after)
+    # Compose resolves every file's relative paths from the project directory:
+    # --project-directory, else the first file's directory.
+    if project is not None:
+        base = checkout_path(project.text, project.dynamic, directory)
+    else:
+        first = files[0]
+        base = None if first.dynamic and re.match(r"\$(?:\{RUNNER_TEMP\}|RUNNER_TEMP)/", first.text) else (
+            None if checkout_path(first.text, first.dynamic, directory) is None
+            else posixpath.dirname(checkout_path(first.text, first.dynamic, directory)))
     for word in files:
         if word.dynamic and re.match(r"\$(?:\{RUNNER_TEMP\}|RUNNER_TEMP)/", word.text):
             continue  # a file a step writes: a named gap (see the module comment)
@@ -3165,7 +3231,6 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
             refuse(f"`include:` in {word.text} pulls in compose files this guard does not read",
                    "name each compose file with -f")
         services = document.get("services") if isinstance(document, dict) else None
-        base = posixpath.dirname(relative)
         for service, body in (services or {}).items():
             body = body if isinstance(body, dict) else {}
             where = f"the service {service!r} in {word.text}"
@@ -3175,32 +3240,40 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
                        "read here", "write the service's settings out in this file")
                 continue
             build = body.get("build")
+            policy = body.get("pull_policy")
             if build not in (None, False, "", {}):
-                for reason, fix in _compose_build(build, base, where, root):
-                    refuse(reason, fix)
-                policy = body.get("pull_policy")
+                if base is None:
+                    refuse(f"{where} builds from a context relative to a project directory this guard cannot read",
+                           "name the first compose file, or --project-directory, literally")
+                else:
+                    for reason, fix in _compose_build(build, base, where, root):
+                        refuse(reason, fix)
                 if not pulls and policy in (None, "build", "never"):
                     continue
             if not isinstance(image, str):
                 refuse(f"{where} names no image this guard can read",
                        "give it `image: <repository>:<tag>@sha256:<digest>` or a `build:`")
                 continue
-            read.images.append((line, "pulls" if pulls or body.get("pull_policy") == "always" else "uses", image,
-                                where))
+            fetches = pulls or policy not in COMPOSE_LOCAL_POLICIES
+            read.images.append((line, "pulls" if fetches else "uses", image, where))
 
 
 def _compose_build(build, base: str, where: str, root: Path) -> list[tuple[str, str]]:
     """The refusals of one compose service's `build:` (a context string or a
-    mapping), relative to the compose file's directory ``base``."""
+    mapping), relative to the project directory ``base``."""
     if isinstance(build, str):
         build = {"context": build}
     if not isinstance(build, dict):
         return [(f"{where} has a `build:` this guard cannot read", "write `build:` as a context or a mapping")]
     refusals = []
-    for key in ("dockerfile_inline", "additional_contexts"):
-        if key in build:
+    for key in sorted(set(build) - COMPOSE_BUILD_KEYS):
+        if key in ("dockerfile_inline", "additional_contexts"):
             refusals.append((f"{where} sets `build.{key}`, which builds from something other than a Dockerfile of "
                              "the checkout", "build from a Dockerfile of the checkout"))
+        else:
+            refusals.append((f"{where} sets `build.{key}`, which this guard does not read (`cache_from` can "
+                             "supply a build's layers from a registry)",
+                             "drop it, or teach rust/ci/workflow_pins.py COMPOSE_BUILD_KEYS what it does"))
     context = str(build.get("context", "."))
     if REMOTE_CONTEXT.search(context):
         return refusals + [(f"{where} builds from a remote context `{context}`", "build from the checkout")]
