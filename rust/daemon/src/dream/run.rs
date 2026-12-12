@@ -2057,7 +2057,15 @@ impl Pass<'_> {
                 a.dream = true;
                 a.confirm_only = confirm_only;
                 a.before_write = before_write.clone();
-                a.source = source.clone();
+                // A confirm-only add names no source: its note does not
+                // state the member (the literal gate found it uncited), so
+                // stamping the note would keep the member through a forget
+                // of the note that did supply it (#2377).
+                a.source = if confirm_only {
+                    crate::stores::sources::Source::None
+                } else {
+                    source.clone()
+                };
                 crate::set_members::set_add(
                     self.svc,
                     self.ready,

@@ -909,6 +909,46 @@ async fn an_unsourced_claim_leaves_the_member_it_confirms_unknown() {
     assert_eq!(named_kept(&out), ["user/board games/Wingspan"], "{out}");
 }
 
+/// A claim the literal gate let through only because it names a current
+/// member (#2352's exemption) confirms that member without naming its note,
+/// which does not state it: forgetting the note that did supply the member
+/// still retires it.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn an_exempt_confirm_does_not_keep_a_member_through_a_forget_of_its_note() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let a_note = "Bought a Switch 2 at the weekend.";
+    // No digit: the gate finds "Switch 2" uncited here.
+    let b_note = "I still play my Switch every evening.";
+    let a = store_note(&svc, &ready, &caller, a_note).await;
+    let b = store_note(&svc, &ready, &caller, b_note).await;
+    dream(&svc, &ready, a_note, a, &[add("consoles", "Switch 2")]).await;
+
+    let mut on = svc.config.dream.clone();
+    on.known_members_window = 30;
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.cfg = &on;
+    pass.batch_text = b_note.into();
+    let (c, _) = add("consoles", "switch 2");
+    pass.claim(&c, Some(b), None, &HashSet::new(), &mut Vec::new())
+        .await
+        .unwrap();
+    finish_run_row(&ready, run_id, "committed", Some(0.0), 1, json!({}))
+        .await
+        .unwrap();
+    assert_eq!(pass.c.literal_exempt_confirmed, 1, "{:?}", pass.c.tally);
+    let want = [live("Switch 2", "current", known(&[a], false))];
+    assert_eq!(resident(&ready, "user", "consoles"), want);
+    assert_eq!(stored(&ready, "user", "consoles").await, want);
+
+    let out = forget(&svc, &ready, a_note).await;
+    assert_eq!(resident(&ready, "user", "consoles"), [], "{out}");
+    assert_eq!(stored(&ready, "user", "consoles").await, [], "{out}");
+    assert_eq!(marked(&ready, "consoles"), [pair("Switch 2", "retired")]);
+}
+
 /// The ruling's B2, B3 and B5: a rollback restores what a run displaced
 /// (a replaced scalar, a converted scalar, a removed member) with the
 /// sources it had, never a hand mark of its own, and leaves a confirm's
