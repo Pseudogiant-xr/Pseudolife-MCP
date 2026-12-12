@@ -586,8 +586,8 @@ Five rows above are summaries. The rest of what those tools do:
     carries its `parent_agent_id`.
   - The park record says why the session stopped, what clears it, who can,
     and what to do then. A plain status keeps it, except that one which
-    does not say done clears a `done` park; `park_reason` empty clears any
-    park, and every listed
+    does not say done, or comes with a new task, clears a `done` park;
+    `park_reason` empty clears any park, and every listed
     row carries it.
 - `claim`/`release` take or free an advisory `lease`, or an advisory claim
   on one exact repository file: `worktree` + relative `path` through the

@@ -6,9 +6,9 @@
   ends when you send `park_reason` empty (null over HTTP), park again, or it
   expires (12 hours unless set, at most 7 days), so once what you waited for
   has come, clear it or park again. A `done` park is kept too while the
-  status itself says done (`done`, `completed`, `finished` and the like);
-  any other status after a `done` park still clears it, with the same
-  `warning` and `cleared_park` as before. The
+  status itself says done (`done`, `completed`, `finished` and the like)
+  and the update brings no new task; any other status after a `done` park
+  still clears it, with the same `warning` and `cleared_park` as before. The
   board audit's park-clear counts change meaning with this: a status no
   longer ends a waiting park. While such a park stands, the board decides
   mail to the session as for any waiting park, so mail the park does not

@@ -2122,7 +2122,8 @@ async fn t3_a_ring_whose_originator_left_is_unattended() {
 /// receive without ack, a blind ack of mail never returned, a ring whose
 /// message row is gone and a second ring each keep the block; a lapsed
 /// park is cleared by a status, park_reason null ends a live one, a done
-/// status keeps a done park, and any other status after it clears it.
+/// status on the same task keeps a done park, and a done status with a new
+/// task or any other status after it clears it.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --t3-rings"]
 async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
@@ -2322,6 +2323,25 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
     assert!(still_done.get("cleared_park").is_none(), "{still_done}");
     assert!(still_done["park_kept"].is_string(), "{still_done}");
     assert_eq!(still_done["park_reason"], json!("done"), "{still_done}");
+
+    // Near-miss: a done-shaped status that comes with a new task is work
+    // resumed (Codex on 337a43086): it clears the done park.
+    let new_task = f
+        .call(
+            "update",
+            json!({"status": "Finished the review; starting the migration", "task": "migration"}),
+            &lh,
+            "alice",
+        )
+        .await;
+    assert!(new_task.get("park_kept").is_none(), "{new_task}");
+    assert_eq!(
+        new_task["cleared_park"]["park_reason"],
+        json!("done"),
+        "{new_task}"
+    );
+    f.call("update", json!({"park_reason": "done"}), &lh, "alice")
+        .await;
 
     // Any other status after it means work resumed: it clears the park and
     // returns what it had, as before.
