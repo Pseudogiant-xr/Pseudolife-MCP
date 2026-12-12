@@ -142,7 +142,8 @@ struct LastRun {
     quarantined: Option<u64>,
     /// Members the run added beside a current member whose words contain
     /// or are contained in theirs (`contained_members`, #2365): possible
-    /// duplicates. 0 when none; null when the run gave no result.
+    /// duplicates. Reported exactly when `claims` is: 0 when none, null when
+    /// the run ended without counting its claims.
     member_added_with_contained: Option<u64>,
     hold_phase: Option<String>,
     error: Option<String>,
@@ -304,12 +305,13 @@ fn ended(result: &Result<Map<String, Value>, ToolError>) -> Ended {
         pulled: count(m, "pulled"),
         claims: count(m, "claims"),
         quarantined: count(m, "quarantined"),
-        // The result carries the count only when it is not 0. A failed run
-        // reports none, even one whose result carries it (an acknowledgement
-        // failure), because that batch is pulled again and counted then.
-        member_added_with_contained: error
-            .is_none()
-            .then(|| count(m, "member_added_with_contained").unwrap_or(0)),
+        // The result carries the count only when it is not 0, so a result
+        // that counted its claims reports 0 for none. A failed run whose
+        // writes stayed (an acknowledgement failure) reports its count too:
+        // the batch pulled again finds those members current and confirms
+        // them, so this is the only run that sees the adds.
+        member_added_with_contained: count(m, "claims")
+            .map(|_| count(m, "member_added_with_contained").unwrap_or(0)),
         hold_phase: m
             .get("hold_phase")
             .and_then(Value::as_str)
@@ -515,6 +517,16 @@ mod tests {
         let flight = f.begin(Trigger::Sweep, 30.0).unwrap();
         flight.finish(&Ok(ok(json!({"pulled": 0, "claims": 0,
                                     "error": "dream_tracking_error"}))));
+        assert_eq!(f.view().1["member_added_with_contained"], json!(0));
+        // An acknowledgement failure kept its writes: its adds are reported,
+        // because the batch pulled again only confirms them.
+        let flight = f.begin(Trigger::Sweep, 40.0).unwrap();
+        let kept = json!({"pulled": 2, "claims": 2, "error": "commit_failed",
+                          "acknowledgement_failed": true, "member_added_with_contained": 1});
+        flight.finish(&Ok(ok(kept)));
+        assert_eq!(f.view().1["member_added_with_contained"], json!(1));
+        let flight = f.begin(Trigger::Sweep, 50.0).unwrap();
+        flight.finish(&Ok(ok(json!({"error": "internal"}))));
         assert_eq!(f.view().1["member_added_with_contained"], json!(null));
     }
 

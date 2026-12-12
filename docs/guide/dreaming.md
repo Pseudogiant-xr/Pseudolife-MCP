@@ -235,8 +235,8 @@ list (op `add`) that names a current item of that same list exactly, case
 and surrounding spaces aside, because confirming it writes nothing the list
 does not hold ("Switch 2" from a note saying "I still play my Switch"). It
 only confirms: if the item was removed in the meantime, nothing is written
-and the claim counts as dropped. It records no trace, so forgetting that
-note later leaves the list alone. A removal is never exempt, so "sold my
+and the claim counts as dropped. The confirm itself records no trace, so
+it never makes that note the list's source. A removal is never exempt, so "sold my
 Pixel" with "Pixel 8" and "Pixel 9" listed removes neither.
 The corpus is the whole batch's note union by default — derived sums and
 cross-note values are measured false-drop classes under per-note gating.
@@ -776,8 +776,9 @@ daemon restart forgets them):
   error, whose cause stays in the daemon log. `member_added_with_contained`
   counts the members the run added beside a current member whose words
   contain or are contained in theirs ("visits parents weekly" beside
-  "visits parents"): possible duplicates to look at, 0 when there were
-  none, `null` when the run failed.
+  "visits parents"): possible duplicates to look at. It is reported
+  whenever `claims` is, a failed run whose writes stayed included: 0 when
+  there were none, `null` when the run ended without counting its claims.
 
 The record is cleared by the guard that holds the flight, however the pass
 ends, so `running` never outlives the run. The Console's Observatory shows
