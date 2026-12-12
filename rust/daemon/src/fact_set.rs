@@ -94,6 +94,10 @@ pub(crate) struct CortexWriteArgs {
     pub raw: Map<String, Value>,
     pub confidence: f64,
     pub provenance: Vec<String>,
+    /// Who the write speaks for (#2377): `Hand` only from the MCP, REST
+    /// and Console bindings, the claim's entry from the dream, a carried
+    /// record from a rollback, none otherwise. Never inferred from `dream`.
+    pub source: crate::stores::sources::Source,
     /// As passed; `_norm_support` runs in the store.
     pub support: Option<String>,
     pub episode: Option<String>,
@@ -118,6 +122,7 @@ impl CortexWriteArgs {
             raw: Map::new(),
             confidence: 0.7,
             provenance: Vec::new(),
+            source: Default::default(),
             support: None,
             episode: None,
             freshness_class: "auto".into(),
@@ -149,6 +154,7 @@ impl CortexWriteArgs {
         w.freshness_class = text("freshness_class", "auto");
         w.authority = LabelArg::Requested(Some(text("authority", "auto")));
         w.distortion_tolerance = LabelArg::Requested(Some(text("distortion_tolerance", "auto")));
+        w.source = crate::stores::sources::Source::Hand;
         w
     }
 }
@@ -240,6 +246,95 @@ async fn embed_now(
     Ok(Arc::from(row))
 }
 
+/// Settles a write's source (`stores::sources::settle`) against the
+/// entries PostgreSQL holds now. The caller holds the write lock, which
+/// every forget holds from its first read to its last write, so an entry
+/// a forget removed is gone here and one it did not is not (#2377): a
+/// token read before the lock is never stamped for an entry forgotten
+/// since. Only a source naming entries (a dream claim, a rollback carry)
+/// reads anything.
+pub(crate) async fn settle_source(
+    ready: &Ready,
+    ws: &crate::episodes::WriteState,
+    source: crate::stores::sources::Source,
+) -> Result<crate::stores::sources::Settled, ToolError> {
+    use crate::stores::sources::{entries_named, settle};
+    let ids = entries_named(&source);
+    let states = entry_states(ready, ws, ids).await?;
+    Ok(settle(source, |id| state_of(&states, ws, id)))
+}
+
+/// One entry's state from [`entry_states`]: an entry a forget in this
+/// process deleted, or retired as a digest (whose row stays, superseded),
+/// is forgotten; otherwise absent from PostgreSQL is gone (the capacity
+/// limit dropped it).
+pub(crate) fn state_of(
+    states: &HashMap<i64, crate::stores::sources::EntryState>,
+    ws: &crate::episodes::WriteState,
+    id: i64,
+) -> crate::stores::sources::EntryState {
+    use crate::stores::sources::EntryState;
+    if ws.forgotten_entries.contains(&id) {
+        return EntryState::Forgotten;
+    }
+    states.get(&id).copied().unwrap_or(EntryState::Gone)
+}
+
+/// What PostgreSQL holds now of each of `ids`, the caller holding the
+/// write lock (`_ws`, its guard): live or superseded; an entry absent from
+/// the map is no longer in the bank ([`state_of`]). No query for no ids.
+pub(crate) async fn entry_states(
+    ready: &Ready,
+    _ws: &crate::episodes::WriteState,
+    ids: Vec<i64>,
+) -> Result<HashMap<i64, crate::stores::sources::EntryState>, ToolError> {
+    use crate::stores::sources::EntryState;
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = crate::txn::with_client(ready.storage.client(), |c| {
+        let ids = &ids;
+        async move {
+            c.query(
+                "SELECT id, superseded_at IS NOT NULL FROM entries WHERE id = ANY($1)",
+                &[ids],
+            )
+            .await
+        }
+    })
+    .await
+    .map_err(internal)?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let superseded: bool = r.get(1);
+            let state = if superseded {
+                EntryState::Superseded
+            } else {
+                EntryState::Live
+            };
+            (r.get::<_, i64>(0), state)
+        })
+        .collect())
+}
+
+/// The answer of a dream write whose note a forget removed before the
+/// write lock was taken: nothing was written (the pass counts it).
+pub(crate) fn source_forgotten(
+    entity: &str,
+    attribute: &str,
+    value: &str,
+    entry: Option<i64>,
+) -> Value {
+    json!({
+        "action": "source_forgotten",
+        "entity": entity,
+        "attribute": attribute,
+        "value": value,
+        "source_entry_id": entry,
+    })
+}
+
 /// `service.cortex_write` (`service.py:3916-4040`): the label resolution and
 /// both embeddings (which depend on the arguments alone) before the write
 /// lock, then under it (the Python service lock) from the freshness lookup
@@ -282,6 +377,12 @@ pub(crate) async fn cortex_write(
     let slot_embedding = embed(ready, slot_text).await?;
     let db = ready.storage.client();
     let mut ws = ready.write.lock().await;
+    let source = match settle_source(ready, &ws, a.source.clone()).await? {
+        crate::stores::sources::Settled::Write(s) => s,
+        crate::stores::sources::Settled::Forgotten(id) => {
+            return Ok(source_forgotten(&a.entity, &a.attribute, &a.value, id));
+        }
+    };
     let freshness_class = if a.freshness_class == "auto" {
         let kind = entity_kind(&mut ws, db, &a.entity).await?;
         crate::freshness::resolve_class(kind.as_deref(), &norm_key(&a.attribute)).to_string()
@@ -316,6 +417,7 @@ pub(crate) async fn cortex_write(
         authority,
         distortion_tolerance: distortion,
         provenance: a.provenance.clone(),
+        source,
         stance: a.stance.clone(),
         force_contend: a.force_contend,
         dream: a.dream,
@@ -399,6 +501,36 @@ pub(crate) async fn ensure_subject_entity(
     Ok(None)
 }
 
+/// The slot half of [`save_cortex`]: rewrite every dirty slot (or only
+/// those of them in `only`), then clear the marks of the slots written and
+/// record their new row ids. A failure keeps every mark, so the next save
+/// retries.
+pub(crate) async fn save_slots(
+    ready: &Ready,
+    only: Option<&std::collections::BTreeSet<crate::stores::cortex::SlotKey>>,
+) -> anyhow::Result<()> {
+    let snap = ready.cortex.snapshot();
+    let slots: std::collections::BTreeSet<_> = match only {
+        Some(only) => snap.dirty_slots.intersection(only).cloned().collect(),
+        None => snap.dirty_slots.clone(),
+    };
+    if slots.is_empty() {
+        return Ok(());
+    }
+    let rows = crate::stores::cortex_sync::sync_slots(ready.storage.client(), &snap, slots).await;
+    drop(snap);
+    let synced = rows?;
+    ready.cortex.write(|s| {
+        for key in &synced.slots {
+            s.dirty_slots.remove(key);
+        }
+        for &(i, id) in &synced.ids {
+            s.records[i].id = id;
+        }
+    });
+    Ok(())
+}
+
 /// `_save_cortex` (`service.py:3746`): the per-slot sync. A failure counts
 /// in `persist_errors` and surfaces as an internal error (Python's
 /// `PersistenceError`); marks persisted before it are cleared, the rest kept.
@@ -428,18 +560,7 @@ pub(crate) async fn save_cortex(svc: &Service, ready: &Ready) -> Result<(), Tool
             .unwrap_or_else(|| format!("{e:#}"));
         internal_cause(PersistenceError(message))
     };
-    let snap = ready.cortex.snapshot();
-    let rows = crate::stores::cortex_sync::sync_slot_rows(db, &snap).await;
-    drop(snap);
-    let synced = rows.map_err(fail)?;
-    ready.cortex.write(|s| {
-        for key in &synced.slots {
-            s.dirty_slots.remove(key);
-        }
-        for &(i, id) in &synced.ids {
-            s.records[i].id = id;
-        }
-    });
+    save_slots(ready, None).await.map_err(fail)?;
     let snap = ready.cortex.snapshot();
     let meta = crate::stores::cortex_sync::sync_meta(db, &snap).await;
     drop(snap);
@@ -501,6 +622,27 @@ mod tests {
         }
         let d = CortexWriteArgs::new("db", "host", "a");
         assert_eq!((d.confidence, d.support), (0.7, None));
+        // A deliberate write (#2377): the hand mark, which no other caller
+        // of `CortexWriteArgs::new` (the dream, a rollback replay) gets.
+        assert_eq!(a.source, crate::stores::sources::Source::Hand);
+        assert_eq!(d.source, crate::stores::sources::Source::None);
+    }
+
+    /// A forget's deleted entries and retired digests are forgotten
+    /// whatever PostgreSQL still holds of them (a retired digest's row
+    /// stays, superseded); any other absent entry is gone.
+    #[test]
+    fn an_entry_the_forget_removed_or_retired_is_forgotten_whatever_its_row_says() {
+        use crate::stores::sources::EntryState;
+        let states = HashMap::from([(7, EntryState::Superseded), (8, EntryState::Live)]);
+        let mut ws = crate::episodes::WriteState::default();
+        ws.forgotten_entries.extend([7, 9]);
+        assert_eq!(state_of(&states, &ws, 7), EntryState::Forgotten);
+        assert_eq!(state_of(&states, &ws, 9), EntryState::Forgotten);
+        assert_eq!(state_of(&states, &ws, 8), EntryState::Live);
+        assert_eq!(state_of(&states, &ws, 10), EntryState::Gone);
+        ws.forgotten_entries.clear();
+        assert_eq!(state_of(&states, &ws, 7), EntryState::Superseded);
     }
 
     #[test]

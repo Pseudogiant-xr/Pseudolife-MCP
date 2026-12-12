@@ -418,6 +418,7 @@ async fn an_exempt_confirm_that_hits_mints_no_entity() {
             session_id: None,
             support: None,
             provenance: Vec::new(),
+            source: Default::default(),
             dream: false,
             confirm_only: false,
         })

@@ -286,9 +286,21 @@ impl CortexStore {
     /// non-live records (superseded, retired, removed set members), rebuild
     /// the indexes and mark the purged slots dirty, with any slot the
     /// rebuild's self-healing demoted. Returns the purge count.
-    pub(crate) fn compact(&mut self, keep: i64, min_age_days: f64, now: f64) -> usize {
+    ///
+    /// A record that left the live set inside one of `replayable` (the
+    /// windows of the dream runs a rollback can still replay,
+    /// `dream::rollback::replayable_windows`) is kept: a rollback restores
+    /// from it, and only it says which notes supplied the value and whether
+    /// a forget left it with none (#2377).
+    pub(crate) fn compact(
+        &mut self,
+        keep: i64,
+        min_age_days: f64,
+        now: f64,
+        replayable: &[(f64, f64)],
+    ) -> usize {
         let before = self.records.len();
-        let purged = crate::maintenance::compact_records(
+        let purged = crate::maintenance::compact_records_sparing(
             &mut self.records,
             // Grouped by the record's key, as Python's `r.key` and this
             // store's slot sync select it, not the stored norm columns: a
@@ -305,6 +317,10 @@ impl CortexStore {
             keep,
             min_age_days,
             now,
+            |r| {
+                r.superseded_at
+                    .is_some_and(|at| replayable.iter().any(|&(lo, hi)| lo <= at && at <= hi))
+            },
         );
         let count = before - self.records.len();
         if count == 0 {
@@ -829,7 +845,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         store.reindex();
-        let purged = store.compact(2, 30.0, now);
+        let purged = store.compact(2, 30.0, now, &[]);
         // Kept: the two newest non-live (11.5 and 11); 10 and 9 are old.
         assert_eq!(purged, 2);
         let values: Vec<&str> = store.records.iter().map(|r| r.value.as_str()).collect();
@@ -840,7 +856,7 @@ pub(crate) mod tests {
         assert_eq!(store.current[&server], 2, "the index follows the shift");
         // A second pass finds nothing.
         store.dirty_slots.clear();
-        assert_eq!(store.compact(2, 30.0, now), 0);
+        assert_eq!(store.compact(2, 30.0, now, &[]), 0);
         assert!(store.dirty_slots.is_empty());
     }
 
@@ -862,7 +878,7 @@ pub(crate) mod tests {
             ..Default::default()
         };
         store.reindex();
-        assert_eq!(store.compact(1, 30.0, now), 1);
+        assert_eq!(store.compact(1, 30.0, now, &[]), 1);
         let dirty: Vec<&SlotKey> = store.dirty_slots.iter().collect();
         assert_eq!(dirty, [store.records[0].key()]);
     }
