@@ -135,6 +135,14 @@ fn launcher(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
     let codex = given("CODEX_THREAD_ID");
     let codex_marker = codex.is_some() || given("CODEX_SESSION_ID").is_some();
     match (given("CLAUDE_CODE_SESSION_ID"), codex) {
+        // Known residual (#2390 ruling C): after `claude --continue` the shim
+        // can register under a startup id no hook sees, while SessionStart
+        // confirms the record for the continued session's id. The record
+        // then names the inherited id on both lines although this process's
+        // row carries another, so a different live row carrying the
+        // continued id is skipped. The Stop gate and `wait-mail` key on the
+        // same record and misroute the same case; the identity-layer fix
+        // covering all three is #2399.
         (Some(claude), None) if !codex_marker && own_claude_session(&claude, &lookup) => {
             Some(claude)
         }
@@ -920,6 +928,38 @@ mod tests {
         ));
         assert!(concerned(&launcher, "full-suite", "p", None, 100.0));
     }
+
+    /// #2390 ruling C pins the documented residual: after `claude --continue`
+    /// the shim's row carries a startup id ("r") no hook saw, SessionStart
+    /// confirmed the record for the continued session ("s"), and the tool
+    /// shell inherits "s". The record names "s" on both lines, so "s" is
+    /// taken as the launcher although this process's row carries "r". A fix
+    /// at the identity layer (#2399) changes this answer on purpose.
+    #[test]
+    fn a_continue_startup_id_is_the_documented_residual() {
+        let digests = std::env::temp_dir().join(format!(
+            "w2390-residual-{}-{}",
+            std::process::id(),
+            view::now().to_bits()
+        ));
+        std::fs::create_dir_all(&digests).unwrap();
+        let hash = |id: &str| crate::board::identity::hex_hash(id.as_bytes());
+        std::fs::write(
+            digests.join("claude-4242.host"),
+            format!("{}\n{}\n", hash("s"), hash("s")),
+        )
+        .unwrap();
+        let dir = digests.to_string_lossy().into_owned();
+        let found = launcher(move |key| match key {
+            "CLAUDE_CODE_SESSION_ID" => Some("s".into()),
+            "CLAUDE_PID" => Some("4242".into()),
+            "PSEUDOLIFE_DIGEST_DIR" => Some(dir.clone()),
+            _ => None,
+        });
+        assert_eq!(found.as_deref(), Some("s"));
+        std::fs::remove_dir_all(&digests).unwrap();
+    }
+
     #[test]
     fn the_launcher_comes_from_one_unambiguous_identity() {
         // This process's host record, as the plugin's hooks write it:

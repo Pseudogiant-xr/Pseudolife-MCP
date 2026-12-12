@@ -7338,10 +7338,15 @@ the hold inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). A
 Claude Code id counts only when the plugin's host record for the process
 (`claude-<CLAUDE_PID>.host` in the digest directory) names it both as the id
 the process's shim registered under and as the session it is confirmed for:
-`/clear`, `/resume` and `claude --continue` can move the id a tool shell
-inherits away from the one its own board row carries, and another process
-may hold a row under the id it moved to. Without the plugin, or after such
-a move, nobody is skipped.
+`/clear` and `/resume` can move the id a tool shell inherits away from the
+one its own board row carries, and another process may hold a row under the
+id it moved to. Without the plugin, or after such a move, nobody is skipped.
+One case remains
+([#2399](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2399)):
+after `claude --continue` the shim can register under a startup id no hook
+sees while the record is confirmed for the continued session, so a
+different live row carrying that session's id is skipped. The Stop hook's
+park gate and `wait-mail` share that gap.
 `ops/remote-suite.ps1` and `ops/wsl-suite.ps1` pass that id over SSH and
 into WSL as `PSEUDOLIFE_LEASE_LAUNCHER`, since neither carries the host's
 own variables. The session counts as identified only when the daemon
