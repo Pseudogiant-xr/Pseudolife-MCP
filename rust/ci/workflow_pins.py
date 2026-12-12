@@ -107,8 +107,10 @@ is that container's own environment.
 
 In a docker command, a word the shell rewrites before docker sees it (a
 variable or substitution, a ``${{ }}`` expression, a glob, a brace or tilde
-expansion, a PowerShell splat) is never read as the literal it looks like,
-and a command named by one is refused in any step (a PowerShell statement
+expansion, a PowerShell splat) is never read as the literal it looks like
+(but an image this repository publishes, ``ghcr.io/<owner>/pseudolife-*``
+with ``${OWNER_LC}`` as the owner or a variable in its tag or digest, which
+is accepted unresolved, since its own images stay by tag), and a command named by one is refused in any step (a PowerShell statement
 that starts with a splat is a parse error, so it runs nothing). Where
 docker reads its options, one the shell may split, or expand into several
 words (any rewrite but a leading tilde), is refused, since it may become
@@ -138,8 +140,9 @@ word, only from a line whose ``#`` is in the first column, past a first
 whitespace, but not past a ``#!`` line; builder flags (``--from=``, ``--mount=``,
 ``--platform=``) with their quotes and escapes taken out and their names
 matched exactly; a mount spec as one CSV record with lower-cased keys (one
-this guard cannot read as CSV is refused); and a stage's own ``ARG``
-default as the value its ``COPY --from`` and mount sources expand.
+this guard cannot read as CSV is refused); and a variable in a ``COPY
+--from`` or mount ``from=`` refused, as BuildKit refuses it (its parser
+expands no variable there).
 
 Commands other than docker are read where they stand, a function's body
 where it is defined and a nested shell's text where it is passed.
@@ -218,7 +221,9 @@ reads:
   ``buildkitd.toml``), which the file-a-step-writes gap above covers, a command
   named by a word this guard cannot read in a step that runs no docker
   (``VARIABLE_PROGRAMS`` and ``VARIABLE_COMMANDS`` still bound what it may
-  be), which platforms a pinned index covers, and the runner's own Docker
+  be), which platforms a pinned index covers (and whether a digest written
+  by hand names an index at all: ``check`` is offline, so only ``report``
+  and ``write`` ask the registry), and the runner's own Docker
   engine and BuildKit; the OS packages a Dockerfile's ``apt-get upgrade``
   installs at build time;
 - the Python patch version ``setup-python`` installs, the Rust toolchain
@@ -575,7 +580,10 @@ def _steps(steps_node, job_id: str, shell: str | None, directory: str, runs_on: 
             env = {key: _scalar(value) for key, value in _mapping(step.get("env")).items()}
             tolerant = step.get("continue-on-error")
             fallible = tolerant is not None and (_scalar(tolerant) or "").strip().lower() != "false"
-            after_failure = bool(STATUS_FUNCTION.search(_text(step.get("if"))))
+            # An expression's string literal is text ('' inside one reads
+            # here as two literals side by side, which is the same text).
+            condition = re.sub(r"'[^']*'", "''", _text(step.get("if")))
+            after_failure = bool(STATUS_FUNCTION.search(condition))
             scripts.append(Script(step["run"].value, step["run"], _scalar(step.get("shell")) or shell,
                                   _scalar(step.get("working-directory")) or directory, job_id, name, runs_on, env,
                                   fallible, after_failure))
@@ -3273,7 +3281,9 @@ UNREAD_WORD = "is a word this guard cannot read"
 def _script_image_finding(file: str, line: int, where: str, ref: str, kind: str, built,
                           cause: str | None = None) -> list[Finding]:
     """The refusal of an image a docker or compose command starts ("uses"),
-    fetches from a registry ("pulls"), or may fetch because a word this guard
+    fetches from a registry ("pulls"), reads only from a registry ("reads":
+    `buildx imagetools create`, the docker-container driver's image), or may
+    fetch because a word this guard
     cannot read decides it (("may-pull", word)), naming the cause: with
     ``cause``, why an earlier command's build of it earned no credit."""
     why = image_refusal(ref, built if kind == "uses" else frozenset())
@@ -3297,6 +3307,9 @@ def _script_image_finding(file: str, line: int, where: str, ref: str, kind: str,
                                     f"Docker pulls it by its tag, and {TAG_MOVES}",
                         f"build and load it in an earlier step of this job (`docker build -t {ref}`, or "
                         f"`docker buildx build --load -t {ref}`), or, for a registry image, {REFRESH}")]
+    if kind == "reads" and local_image(ref) in built:
+        return [Finding(file, line, f"{where} `{ref}`: this command reads only from a registry, never the images "
+                                    f"an earlier step built, and {TAG_MOVES}", REFRESH)]
     if local_image(ref) in built:
         return [Finding(file, line, f"{where} `{ref}`: this command fetches it from a registry even though an "
                                     f"earlier step built it, and {TAG_MOVES}",
@@ -3540,9 +3553,6 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
             findings.append(Finding(file, line, f"the parser directive `# {key}=` is one this guard does not read",
                                     "drop it (an `escape=` directive changes how every line is read)"))
     global_args: dict[str, str | None] = {}
-    # A stage's own ARGs: `ARG NAME=default` there sets the value its COPY
-    # --from and mount sources expand, and `ARG NAME` takes the global one.
-    stage_args: dict[str, str | None] = {}
     aliases: set[str] = set()
     stages = 0
     seen_from = False
@@ -3553,17 +3563,14 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
             return
         if lowered in aliases or (not stage and ref.isdigit() and int(ref) < stages):
             return
-        variable = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", ref)
-        if variable and not stage and variable[1] in stage_args:
-            name, value = variable[1], stage_args[variable[1]]
-            if value is None:
-                findings.append(Finding(file, line, f"{where} `{ref}`: ARG {name} has no default, so the image "
-                                                    "comes from whoever runs the build",
-                                        f"give ARG {name} a default pinned by digest, or one of LOCAL_IMAGES"))
-            elif image_refusal(value) is not None and value not in LOCAL_IMAGES and value.lower() not in aliases:
-                findings.append(Finding(file, line, f"{where} `{ref}`: ARG {name}'s default `{value}`: "
-                                                    f"{image_refusal(value)}", REFRESH))
+        if not stage and re.search(r"\$.", ref):
+            # BuildKit v0.35.2 refuses it: COPY --from in dockerfile2llb's
+            # toCommand, a mount's from= in instructions/commands_runmount.go.
+            findings.append(Finding(file, line, f"{where} `{ref}`: BuildKit does not expand a variable there, "
+                                                "so the build fails", "name a stage instead: `FROM ${ARG} AS <name>` "
+                                                "with the ARG declared before the first FROM, then `--from=<name>`"))
             return
+        variable = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", ref)
         if variable:
             name = variable[1]
             if name not in global_args:
@@ -3605,11 +3612,8 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
                 name, equals, default = word.partition("=")
                 if not seen_from:
                     global_args[name] = default.strip("\"'") if equals else None
-                else:
-                    stage_args[name] = default.strip("\"'") if equals else global_args.get(name)
         elif keyword == "FROM":
             seen_from = True
-            stage_args = {}
             for flag in flags:
                 if flag.partition("=")[0] != "--platform":
                     findings.append(Finding(file, line, f"`FROM {flag}` is an option this guard does not read",
@@ -3648,20 +3652,15 @@ def check_dockerfile(text: str, file: str) -> list[Finding]:
 
 
 def dockerfile_base_args(text: str) -> set[str]:
-    """The build arguments a Dockerfile's FROM, COPY --from or mount source
-    names: a `--build-arg` for one of them chooses an image."""
+    """The build arguments a Dockerfile's FROM names: a `--build-arg` for one
+    of them chooses an image (BuildKit expands none in a COPY or mount
+    source, and the guard refuses one there)."""
     instructions, _ = _dockerfile_lines(text)
     refs = []
     for _, instruction in instructions:
         keyword, _, rest = instruction.partition(" ")
-        flags, arguments = _builder_flags(rest)
         if keyword.upper() == "FROM":
-            refs += arguments.split()[:1]
-        refs += [flag.split("=", 1)[1] for flag in flags if flag.startswith("--from=")]
-        for flag in flags:
-            if flag.startswith("--mount="):
-                refs += [value for key, _, value in (field.partition("=") for field in _csv_fields(flag[8:]) or [])
-                         if key.lower() == "from"]
+            refs += _builder_flags(rest)[1].split()[:1]
     return {match[1] for ref in refs if (match := re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", ref))}
 
 
@@ -4039,7 +4038,7 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
             # imagetools reads its sources from a registry, never from the
             # engine's images, so a tag an earlier step built is fetched too.
             for word in positional:  # the sources; -t names where the copy goes
-                starts(word, "`docker buildx imagetools create` copies", "pulls")
+                starts(word, "`docker buildx imagetools create` copies", "reads")
             return
         elif name == "create":
             parsed = _options(rest, {"--driver", "--driver-opt", "--name", "--buildkitd-flags", "--platform",
@@ -4069,7 +4068,7 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
             # to a local one only when the pull fails (buildx v0.39.1,
             # driver/docker-container/driver.go), so a build does not stand in.
             for image in images:
-                read.images.append((line, "pulls", image, "the BuildKit image `docker buildx create` starts"))
+                read.images.append((line, "reads", image, "the BuildKit image `docker buildx create` starts"))
             return
         elif name in BUILDX_READ_ONLY:
             return

@@ -258,9 +258,10 @@ def test_postgres_release_guard_rejects_a_floating_or_foreign_base(base):
 # harness code hosted jobs run (`docker run`, `docker pull` inside a test),
 # which rust/ci/workflow_pins.py cannot see into. An image a tag names can
 # change under the same text; a digest cannot. This list is the repositories
-# the tree names today: an image from a repository not listed here, one on a
-# registry other than Docker Hub's spellings below, or a reference built from
-# pieces at run time, is outside this scan.
+# the shipped Dockerfiles, CI and hosted tests pull; an image from a
+# repository not listed here (a hand-run probe's, or a test's synthetic
+# workflow data), one on a registry other than Docker Hub's spellings below,
+# or a reference built from pieces at run time, is outside this scan.
 THIRD_PARTY_REPOSITORIES = ("rust", "debian", "python", "pgvector/pgvector", "moby/buildkit", "curlimages/curl",
                             "ghcr.io/ggml-org/llama.cpp")
 _REPOSITORY = "|".join(re.escape(name) for name in THIRD_PARTY_REPOSITORIES)
@@ -477,6 +478,20 @@ def test_every_pgvector_image_in_the_tree_is_the_shipped_base():
         f"these pgvector/pgvector references are not ops/Dockerfile.pg's base {shipped}; "
         f"name that image (CI and tests run the PostgreSQL we ship): {wrong}")
 
+
+
+def test_the_postgres_base_is_outside_the_bundle_an_update_compares():
+    # Release-mode update recreates PostgreSQL only when Compose's config hash
+    # over the downloaded bundle changes, so ops/Dockerfile.pg's pin reaches no
+    # user until a release builds a new pseudolife-pg image from it.
+    from rust.ci.release_assets import BUNDLE_FILES
+
+    shim = (ROOT / "rust/shim/src/cli/update/release.rs").read_text(encoding="utf-8")
+    listed = re.search(r"pub\(crate\) const COMPOSE_FILES: \[&str; \d+\] = \[(.*?)\];", shim, re.S)
+    assert listed, "release.rs no longer lists the bundle as COMPOSE_FILES"
+    names = re.findall(r'"([^"]+)"', listed[1])
+    assert "Dockerfile.extractor" in names and "Dockerfile.extractor" in BUNDLE_FILES
+    assert "Dockerfile.pg" not in names and "Dockerfile.pg" not in BUNDLE_FILES
 
 PINNED_EXAMPLE = "pgvector/pgvector:0.8.7-pg18-bookworm@sha256:" + "a" * 64
 

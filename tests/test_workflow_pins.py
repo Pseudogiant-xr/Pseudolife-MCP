@@ -3080,9 +3080,9 @@ def r7_job(steps: str) -> str:
     (f"- run: |\n    trap 'exit 0' ERR\n    {BUILT_PREP}- run: docker run --rm app:prep true\n", LATER),
     (f"- run: |\n    trap 'exit 0' EXIT\n    {BUILT_PREP}    docker run --rm app:prep true\n", LATER),
     (f"- run: {BUILT_PREP}- run: docker buildx imagetools create -t example.com/x:1 app:prep\n",
-     "fetches it from a registry even though an earlier step built it"),
+     "reads only from a registry, never the images an earlier step built"),
     (f"- run: {BUILT_PREP}- run: docker buildx create --driver-opt image=app:prep\n",
-     "fetches it from a registry even though an earlier step built it"),
+     "reads only from a registry, never the images an earlier step built"),
     (f"- run: {BUILT_PREP}- run: docker run --rm --platform linux/arm64 app:prep true\n",
      "fetches it from a registry even though an earlier step built it"),
     (f"- run: {BUILT_PREP}- run: docker compose -f ops/compose-platform.yml up -d\n",
@@ -3105,9 +3105,13 @@ def test_a_build_keeps_its_credit_where_a_failure_would_stop_the_use(tmp_path, s
     assert reasons(make_root(tmp_path, "", R7_FILES, jobs=r7_job(steps))) == []
 
 
+NO_EXPANSION = "BuildKit does not expand a variable there"
+
+
 # Class 3: a Dockerfile is read as BuildKit (v0.35.2) reads it: the syntax
 # directive's first word, builder flags with their quotes and escapes taken
-# out, mount specs as CSV with lower-cased keys, and a stage's own ARGs.
+# out, mount specs as CSV with lower-cased keys, and no variable in a COPY or
+# mount source, which BuildKit refuses.
 @pytest.mark.parametrize(("text", "why"), [
     ("# syntax=docker/dockerfile:1 --frontend-arg\nFROM scratch\n", "`# syntax=` frontend `docker/dockerfile:1`"),
     ("#syntax = docker/dockerfile:1   \nFROM scratch\n", "`# syntax=` frontend `docker/dockerfile:1`"),
@@ -3123,10 +3127,13 @@ def test_a_build_keeps_its_credit_where_a_failure_would_stop_the_use(tmp_path, s
     (f"FROM {PINNED}\nRUN --mount=type=bind,from=a\\\"b,target=/x true\n", "a `RUN --mount` this guard cannot read"),
     (f"FROM \"--platform=linux/amd64\" {PINNED}\n", "not a FROM this guard reads"),
     (f"FROM --plat\\form=linux/amd64 ubuntu:latest\n", "its tag can move"),
-    (f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE=ubuntu:latest\nCOPY --from=${{BASE}} /a /b\n",
-     "ARG BASE's default `ubuntu:latest`"),
+    (f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE=ubuntu:latest\nCOPY --from=${{BASE}} /a /b\n", NO_EXPANSION),
     (f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE=ubuntu:latest\nRUN --mount=from=$BASE,target=/x true\n",
-     "ARG BASE's default `ubuntu:latest`"),
+     NO_EXPANSION),
+    # BuildKit refuses a variable there whatever the ARG holds.
+    (f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE\nCOPY --from=${{BASE}} /a /b\n", NO_EXPANSION),
+    (f"ARG BASE={PINNED}\nFROM {PINNED}\nCOPY --from=$BASE /a /b\n", NO_EXPANSION),
+    (f"FROM {PINNED}\nARG BASE={PINNED}\nRUN --mount=type=bind,from=${{BASE}},target=/x true\n", NO_EXPANSION),
 ])
 def test_a_dockerfile_is_read_as_buildkit_reads_it(text, why):
     found = dockerfile_reasons(text)
@@ -3142,7 +3149,8 @@ def test_a_dockerfile_is_read_as_buildkit_reads_it(text, why):
     f"# check=error=true\n# note=x\n# syntax=docker/dockerfile:1\nFROM {PINNED}\n",  # after an unknown key
     f"FROM {PINNED} AS base\nRUN --mount=type=bind,\"from=base\",target=/x true\n",
     f"FROM {PINNED}\nRUN --mount=type=cache,target=/root/.cache,sharing=locked true\n",
-    f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE\nCOPY --from=${{BASE}} /a /b\n",
+    # The workaround BuildKit names: a stage from the global ARG, then its name.
+    f"ARG BASE={PINNED}\nFROM ${{BASE}} AS base\nFROM {PINNED}\nCOPY --from=base /a /b\n",
 ])
 def test_a_dockerfile_buildkit_reads_as_pinned_passes(text):
     assert dockerfile_reasons(text) == []
@@ -3214,17 +3222,16 @@ def test_a_step_that_runs_docker_still_refuses_what_moves_or_changes_its_lines(t
     assert any(MOVES in reason or LATER in reason for reason in found), found
 
 
-# A build argument chooses the image a Dockerfile builds from wherever
-# BuildKit reads that argument as a source: an escaped `--from` flag or a
-# mount's `from` key, as much as a FROM line.
+# BuildKit expands no variable in a COPY or mount source, however the flag
+# or key is spelt, so a build of such a Dockerfile is refused for that cause.
 @pytest.mark.parametrize("dockerfile", [
     f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE\nCOPY --fr\\om=${{BASE}} /a /b\n",
     f"ARG BASE={PINNED}\nFROM {PINNED}\nARG BASE\nRUN --mount=type=bind,FROM=$BASE,target=/x true\n",
 ])
-def test_a_build_argument_a_flag_or_mount_reads_is_judged(tmp_path, dockerfile):
+def test_a_variable_source_however_spelt_is_refused(tmp_path, dockerfile):
     files = {**R7_FILES, "ops/flag.df": dockerfile}
     found = run_reasons(tmp_path, "docker build --build-arg BASE=ubuntu:latest -f ops/flag.df ops", files)
-    assert any("chooses the image ARG BASE builds from" in reason for reason in found), found
+    assert any(NO_EXPANSION in reason for reason in found), found
 
 
 def test_docker_build_names_more_than_one_dockerfile_is_refused(tmp_path):
@@ -3405,3 +3412,41 @@ def test_a_fetch_of_a_built_image_names_every_way_to_stop_it(tmp_path, use):
     found = findings(make_root(tmp_path, "", R7_FILES, jobs=r7_job(f"- run: {BUILT_PREP}- run: {use}\n")))
     fixes = [finding.fix for finding in found if "even though an earlier step built it" in finding.reason]
     assert fixes and all("`--pull never`" in fix and "`pull_policy: never`" in fix for fix in fixes), found
+
+
+# A status function named inside an expression's string literal is text,
+# not a call: the step keeps GitHub's implicit success() check.
+@pytest.mark.parametrize(("condition", "refused"), [
+    ("contains(github.event.head_commit.message, 'always()')", False),
+    ("contains(github.event.head_commit.message, 'it''s failure()')", False),
+    ("always() && contains(github.ref, 'main')", True),
+    ("contains(github.ref, 'main') || cancelled()", True),
+])
+def test_a_status_function_only_quoted_in_a_condition_keeps_the_credit(tmp_path, condition, refused):
+    steps = f"- run: {BUILT_PREP}- if: \"${{{{ {condition} }}}}\"\n  run: docker run --rm app:prep true\n"
+    found = reasons(make_root(tmp_path, "", R7_FILES, jobs=r7_job(steps)))
+    assert any(AFTER_FAILURE_CAUSE in reason for reason in found) == refused, found
+    assert refused or found == [], found
+
+
+AFTER_FAILURE_CAUSE = "calls always(), failure() or cancelled()"
+
+
+# A command that reads only from a registry has no local-image mode, so its
+# refusal of a built tag gives the registry fix alone.
+@pytest.mark.parametrize("use", [
+    "docker buildx imagetools create -t example.com/x:1 app:prep",
+    "docker buildx create --driver-opt image=app:prep",
+])
+def test_a_registry_only_read_of_a_built_tag_gives_the_registry_fix(tmp_path, use):
+    found = findings(make_root(tmp_path, "", R7_FILES, jobs=r7_job(f"- run: {BUILT_PREP}- run: {use}\n")))
+    fetches = [finding for finding in found if "app:prep" in finding.reason]
+    assert fetches and all("reads only from a registry" in finding.reason and finding.fix == pins.REFRESH
+                           for finding in fetches), found
+
+
+# Only a FROM line builds from a build argument: one a RUN line reads is
+# passed freely.
+def test_a_build_argument_only_a_run_line_reads_passes(tmp_path):
+    files = {**R7_FILES, "ops/tool.df": f"FROM {PINNED}\nARG TOOL\nRUN $TOOL --version\n"}
+    assert run_reasons(tmp_path, "docker build --build-arg TOOL=curl -f ops/tool.df ops", files) == []
