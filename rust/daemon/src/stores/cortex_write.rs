@@ -1600,6 +1600,26 @@ mod tests {
         }
     }
 
+    /// A shorter value that moves its numbers changes the fact: swapped
+    /// date parts or score digits are not an echo. RED on master (the keys
+    /// compare as sets); found in the #2285 review, fixed separately.
+    #[test]
+    #[ignore = "is_compression_echo compares measured keys as sets; fix tracked separately (#2285 review)"]
+    fn a_shorter_value_that_reorders_its_numbers_is_not_an_echo() {
+        for (new, cur) in [
+            (
+                "Meeting due 2026-12-11",
+                "Meeting is due on 2026-11-12 please",
+            ),
+            (
+                "Lost to Chelsea 1-2 at home",
+                "Lost to Chelsea 2-1 at home last season",
+            ),
+        ] {
+            assert!(!is_compression_echo(new, cur), "{new:?} vs {cur:?}");
+        }
+    }
+
     #[test]
     fn the_echo_quantity_words_cover_every_spelled_number() {
         for (word, _) in crate::dream::gates::SPELLED_NUMBERS {

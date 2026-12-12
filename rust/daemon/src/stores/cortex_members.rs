@@ -748,10 +748,19 @@ mod tests {
     #[test]
     fn near_members_that_state_different_facts_are_both_kept() {
         for (a, b) in [
-            ("Visits parents every six months", "Visits parents every nine months"),
-            ("Parents stay for about six months", "Parents stay for nine months"),
+            (
+                "Visits parents every six months",
+                "Visits parents every nine months",
+            ),
+            (
+                "Parents stay for about six months",
+                "Parents stay for nine months",
+            ),
             ("Runs 5 km every morning", "Runs 10 km every morning"),
-            ("Runs five kilometres every morning", "Runs ten kilometres every morning"),
+            (
+                "Runs five kilometres every morning",
+                "Runs ten kilometres every morning",
+            ),
             ("Backup runs daily", "Backup runs weekly"),
             ("Budget of 200 dollars", "Budget of 500 dollars"),
             ("Team standup on Monday", "Team standup on Friday"),
@@ -767,11 +776,24 @@ mod tests {
     #[test]
     fn near_members_that_restate_the_same_fact_are_confirmed() {
         for (a, b) in [
-            ("Visits parents every six months", "Visits his parents every six months"),
-            ("Visits parents every 6 months", "Visits parents every six months"),
-            ("Runs 5 km every morning", "Runs five kilometres every morning"),
+            (
+                "Visits parents every six months",
+                "Visits his parents every six months",
+            ),
+            (
+                "Visits parents every 6 months",
+                "Visits parents every six months",
+            ),
+            (
+                "Runs 5 km every morning",
+                "Runs five kilometres every morning",
+            ),
         ] {
-            assert_eq!(near_add(a, b), [("member_confirmed", 1); 2], "{a:?} / {b:?}");
+            assert_eq!(
+                near_add(a, b),
+                [("member_confirmed", 1); 2],
+                "{a:?} / {b:?}"
+            );
         }
     }
 
@@ -780,8 +802,82 @@ mod tests {
     fn an_exact_member_confirms_even_at_a_distant_embedding() {
         let mut s = CortexStore::default();
         s.add_member(&add("Alex", "routines", "Runs 5 km", vec![1.0, 0.0], 1.0));
-        let r = s.add_member(&add("alex", "Routines", "  runs 5 KM ", vec![0.0, 1.0], 2.0));
+        let r = s.add_member(&add(
+            "alex",
+            "Routines",
+            "  runs 5 KM ",
+            vec![0.0, 1.0],
+            2.0,
+        ));
         assert_eq!(r.action, "member_confirmed");
         assert_eq!(s.members("Alex", "routines").len(), 1);
+    }
+
+    /// A near member that holds the same values in another order states
+    /// another fact (the conductor's review of #2285: comparing content as a
+    /// set merged each of these).
+    #[test]
+    fn near_members_that_reorder_values_are_both_kept() {
+        for (a, b) in [
+            ("Runs 5 km in 10 minutes", "Runs 10 km in 5 minutes"),
+            ("Meeting on 12/11", "Meeting on 11/12"),
+            ("Due 2026-11-12", "Due 2026-12-11"),
+            ("Runs 2.5 km", "Runs 5.2 km"),
+            ("Version 1.2", "Version 2.1"),
+            ("Lost to Chelsea 2-1", "Lost to Chelsea 1-2"),
+            ("Flight from Sydney to Perth", "Flight from Perth to Sydney"),
+            ("Alice manages Bob", "Bob manages Alice"),
+            ("Eats fish but not meat", "Eats meat but not fish"),
+        ] {
+            assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
+        }
+    }
+
+    /// Symbols, auxiliaries and possessives that differ state different
+    /// facts (the opener's review of #2285: each merged when they were
+    /// dropped).
+    #[test]
+    fn near_members_whose_symbols_or_auxiliaries_differ_are_both_kept() {
+        for (a, b) in [
+            ("Prefers C++", "Prefers C#"),
+            ("Timezone UTC+10", "Timezone UTC-10"),
+            ("Costs $5", "Costs \u{20ac}5"),
+            ("Blood type A+", "Blood type A-"),
+            ("Apartment 5A", "Apartment 5"),
+            ("Is a doctor", "Has a doctor"),
+            ("Feeds his cat and the dog", "Feeds the cat and his dog"),
+            ("Kids aged twenty, five and two", "Kids aged 25 and 2"),
+        ] {
+            assert_eq!(near_add(a, b), [("member_added", 2); 2], "{a:?} / {b:?}");
+        }
+    }
+
+    /// The cap fixture's tags ("tag-000" ... "tag-101") embed at 0.9 or
+    /// more to each other under the default embedder: the cosine alone
+    /// collapsed all of them into "tag-000". Each is a distinct member now,
+    /// up to the cap (#2285).
+    #[test]
+    fn distinct_tags_at_one_embedding_fill_the_set_to_the_cap() {
+        let mut s = CortexStore::default();
+        for i in 0..MAX_CURRENT_MEMBERS + 2 {
+            let tag = format!("tag-{i:03}");
+            let r = s.add_member(&add("cap box", "tags", &tag, vec![1.0, 0.0], i as f64));
+            let want = if i < MAX_CURRENT_MEMBERS {
+                "member_added"
+            } else {
+                "member_capped"
+            };
+            assert_eq!(r.action, want, "{tag}");
+        }
+        assert_eq!(s.members("cap box", "tags").len(), MAX_CURRENT_MEMBERS);
+    }
+
+    /// Two different possessives at one place are two facts.
+    #[test]
+    fn near_members_with_different_possessives_are_both_kept() {
+        assert_eq!(
+            near_add("Looks after his dog", "Looks after her dog"),
+            [("member_added", 2); 2]
+        );
     }
 }
