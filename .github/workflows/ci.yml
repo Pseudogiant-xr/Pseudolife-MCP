@@ -131,7 +131,7 @@ jobs:
       batch_passed: ${{ steps.batch.outputs.passed }}
       push_passed: ${{ steps.push.outputs.passed }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 2
 
@@ -282,14 +282,14 @@ jobs:
         if: ${{ contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         run: echo "batch passed guards on the same tree; skipping its steps"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: ${{ !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         with:
           # A pull request's merge commit and its base parent: the pull
           # request checks below read the net diff between them.
           fetch-depth: 2
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         if: ${{ !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         with:
           python-version: "3.11"
@@ -299,9 +299,7 @@ jobs:
       # The test tooling only (rust/ci/requirements-tests.txt).
       - name: Install the test tooling
         if: ${{ !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
-        run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt
+        run: pip install -r rust/ci/requirements-tests.txt
 
       - name: Tree-wide guards
         if: ${{ needs.scope.outputs.docs != 'docs' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
@@ -316,6 +314,8 @@ jobs:
         # package-free production-bank guard decides as the frozen
         # package's does; no other job collects rust/harness_support.
         # Catch Rust workflow/harness drift on the PR that introduces it.
+        # tests/test_workflow_pins.py keeps every action pinned by commit sha
+        # and every hashed pip install hash-checked, offline.
         run: >-
           python -m pytest -q
           tests/test_release_ux.py tests/test_eval_evidence.py tests/test_retained_evals.py
@@ -325,7 +325,7 @@ jobs:
           tests/test_schema_version.py
           tests/test_changelog_fragments.py tests/test_wall_clock_budgets.py
           "tests/test_disposable_database_guard.py::test_every_reap_and_full_bank_truncate_is_guarded_first"
-          tests/test_installer_bash32.py
+          tests/test_installer_bash32.py tests/test_workflow_pins.py
           rust/harness_support/test_database_guard.py
           tests/test_integrate_script.py::test_every_pytest_path_of_the_rust_job_is_in_the_rust_harness
           tests/test_integrate_script.py::test_the_rust_harness_run_mirrors_ci_and_what_the_suite_skips
@@ -410,9 +410,9 @@ jobs:
       PSEUDOLIFE_TEST_DATABASE_URL: postgresql://pseudolife:pseudolife@127.0.0.1:5433/pseudolife_memory_test
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: pip
@@ -425,15 +425,13 @@ jobs:
       # tooling, and the retained evals' tests need scikit-learn. The few
       # tests that still need the frozen package run in their own step below.
       - name: Install the test tooling
-        run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt
+        run: pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-evals.txt
 
       # The installer tests run a native client built from this commit:
       # PSEUDOLIFE_NATIVE_TEST_BINARY names it, and with
       # PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1 a test that needs it fails
       # instead of skipping. Unset locally, those tests skip or stub.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.94.0
       - name: Keep only the pinned Rust toolchain
@@ -465,7 +463,7 @@ jobs:
       # Read-only reuse of the Rust job's cache (rust.yml), as its fixtures
       # job does: shared-key "rust" is the key rust-cache derives for the job
       # id rust, and the toolchain set above matches that job's.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         # rust-cache hashes the CARGO*/RUST* environment into the restore key
         # itself: these are rust.yml's workflow env, or the key never meets
         # the Rust job's (tests/test_ci_native_client.py compares them).
@@ -510,7 +508,7 @@ jobs:
 
       - name: Upload test diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-diagnostics
           path: ci-results/
@@ -539,9 +537,9 @@ jobs:
     timeout-minutes: 51
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: pip
@@ -552,9 +550,12 @@ jobs:
       # The test tooling and the embedded PostgreSQL's wheel, never the
       # deleted frozen package or torch.
       - name: Install the test tooling
+        # The hashed file first, in a pip command of its own: one hash puts
+        # the whole command in hash-checking mode.
         run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt
+          pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-postgres.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pip install -r rust/ci/requirements-tests.txt
 
       - name: Record the runner image and CPU count
         # The same step as the parity shards' in rust.yml, so the two compare.
@@ -579,7 +580,7 @@ jobs:
       # PSEUDOLIFE_NATIVE_TEST_BINARY names it, and with
       # PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1 a test that needs it fails
       # instead of skipping. Unset locally, those tests skip or stub.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.94.0
       - name: Keep only the pinned Rust toolchain
@@ -611,7 +612,7 @@ jobs:
       # Read-only reuse of the Rust job's cache (rust.yml), as its fixtures
       # job does: shared-key "rust" is the key rust-cache derives for the job
       # id rust, and the toolchain set above matches that job's.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         # rust-cache hashes the CARGO*/RUST* environment into the restore key
         # itself: these are rust.yml's workflow env, or the key never meets
         # the Rust job's (tests/test_ci_native_client.py compares them).
@@ -791,7 +792,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-lite-windows-results
           path: ci-results/
@@ -813,9 +814,9 @@ jobs:
     timeout-minutes: 37
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: pip
@@ -826,9 +827,11 @@ jobs:
       # The test tooling and the embedded PostgreSQL's wheel, never the
       # deleted frozen package or torch.
       - name: Install the test tooling
+        # The hashed file first, in a pip command of its own: one hash puts
+        # the whole command in hash-checking mode.
         run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt
+          pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-postgres.txt
+          pip install -r rust/ci/requirements-tests.txt
 
       - name: Check the shell under test is macOS's bash 3.2
         # The hooks run under the system bash, which macOS ships as 3.2. A
@@ -842,7 +845,7 @@ jobs:
       # PSEUDOLIFE_NATIVE_TEST_BINARY names it, and with
       # PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1 a test that needs it fails
       # instead of skipping. Unset locally, those tests skip or stub.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.94.0
       - name: Keep only the pinned Rust toolchain
@@ -876,7 +879,7 @@ jobs:
       # and the weekly run), since a pull request's or batch's save is scoped
       # to that ref, which nothing else reads, and would only churn the
       # cache quota; other runs restore master's entry or build cold.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         env:
           CARGO_TERM_COLOR: always
           CARGO_BUILD_JOBS: 4
@@ -949,9 +952,9 @@ jobs:
     timeout-minutes: 70
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: pip
@@ -962,9 +965,12 @@ jobs:
       # The test tooling and the embedded PostgreSQL's wheel, never the
       # deleted frozen package or torch.
       - name: Install the test tooling
+        # The hashed file first, in a pip command of its own: one hash puts
+        # the whole command in hash-checking mode.
         run: |
-          python -m pip install -U pip
-          pip install -r rust/ci/requirements-tests.txt -r rust/ci/requirements-postgres.txt
+          pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-postgres.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pip install -r rust/ci/requirements-tests.txt
 
       - name: Record the runner image and CPU count
         # The same step as the parity shards' in rust.yml, so the two compare.
@@ -989,7 +995,7 @@ jobs:
       # PSEUDOLIFE_NATIVE_TEST_BINARY names it, and with
       # PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1 a test that needs it fails
       # instead of skipping. Unset locally, those tests skip or stub.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.94.0
       - name: Keep only the pinned Rust toolchain
@@ -1021,7 +1027,7 @@ jobs:
       # Read-only reuse of the Rust job's cache (rust.yml), as its fixtures
       # job does: shared-key "rust" is the key rust-cache derives for the job
       # id rust, and the toolchain set above matches that job's.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         # rust-cache hashes the CARGO*/RUST* environment into the restore key
         # itself: these are rust.yml's workflow env, or the key never meets
         # the Rust job's (tests/test_ci_native_client.py compares them).
@@ -1116,7 +1122,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: test-windows-nightly-results
           path: ci-results/
@@ -1136,9 +1142,9 @@ jobs:
         working-directory: frontend
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
           cache: npm

@@ -2,27 +2,27 @@
   "schema": 1,
   "workflows": {
     "ci.yml": {
-      "frontend": "a44cb313ac27cab7",
-      "guards": "517c3b6e8a2c7b45",
-      "scope": "690678d14e188358",
-      "test": "16ed15d57786eb69",
-      "test-lite-macos": "4a59891038564e48",
-      "test-lite-windows": "fc921c6e13d52807"
+      "frontend": "bd4d8278fea3653d",
+      "guards": "220e2cc9ed058839",
+      "scope": "b433f14bc8ee4ec1",
+      "test": "6d3685c5e2e74096",
+      "test-lite-macos": "f6700bd5ba7797f1",
+      "test-lite-windows": "99f1e9287cd4b6f2"
     },
     "codeql.yml": {
-      "analyze": "c6ee1dcf849c7ed3"
+      "analyze": "d5d95baaa8592f21"
     },
     "rust.yml": {
-      "candidate": "51dbfd4803609820",
-      "candidate-harness": "72a82014ba55c4ce",
-      "daemon-image": "899e45d0a63226ce",
-      "fixtures": "17b3f6468b874a1d",
+      "candidate": "f10a1c2e97ed30d3",
+      "candidate-harness": "94f7500db59b1142",
+      "daemon-image": "a8cb2b02f923763f",
+      "fixtures": "8605d730b4b1879e",
       "parity": "c428e1b1e849620d",
-      "parity-checks": "43d41404d8b5285a",
-      "parity-pool": "743ed0bdc6621552",
+      "parity-checks": "2bec531290d89612",
+      "parity-pool": "01797f659d40450f",
       "parity-windows": "f2a5a7104f953158",
-      "rust": "aac3f81c3c1700d2",
-      "scope": "4cf83c9463b5fdd6"
+      "rust": "79bea9165374a775",
+      "scope": "db84d7439c22e9df"
     }
   }
 }

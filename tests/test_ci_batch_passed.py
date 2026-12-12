@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from ops import ci_batch_passed as batch
+from rust.ci.workflow_pins import pinned_action, uses_action
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -440,7 +441,7 @@ def test_both_scope_jobs_ask_on_a_master_push_only(name, scope_id):
     assert shlex.split(step["run"]) == ["python3", "ops/ci_batch_passed.py", "--workflow",
                                         f".github/workflows/{name}", "--github-output", "$GITHUB_OUTPUT",
                                         *extra]
-    checkout = next(s for s in scope["steps"] if s.get("uses") == "actions/checkout@v4")
+    checkout = next(s for s in scope["steps"] if uses_action(s, "actions/checkout"))
     assert scope["steps"].index(checkout) < scope["steps"].index(step)
 
 
@@ -492,7 +493,7 @@ def test_rust_skips_only_the_image_check_and_parity_pairs():
 # a check in decide() turns them red, not only the unit cases.
 
 GUARDS_MARKER = "The merged batch passed guards on this tree"
-GUARDS_WORK = ["actions/checkout@v4", "actions/setup-python@v5",
+GUARDS_WORK = ["actions/checkout", "actions/setup-python",
                "Install the test tooling", "Tree-wide guards",
                "Live tests that read rust/ files"]
 # guards on a Rust-only batch: both steps a batch merge's push runs passed.
@@ -573,7 +574,7 @@ def guards_steps_that_run(passed, outputs=None):
         result = ScopeOutputs("push", ["scope"], set()).run(condition_text(step.get("if", "true")))
         assert result in (True, False), (step, result)
         if result:
-            ran.append(step.get("name") or step.get("uses"))
+            ran.append(step.get("name") or pinned_action(step.get("uses")) or step.get("uses"))
     return ran
 
 
@@ -676,7 +677,7 @@ def test_a_failed_or_empty_scope_runs_every_guards_step(outputs):
     assert guards_steps_that_run([], outputs) == GUARDS_WORK
 
 
-SETUP = ["actions/checkout@v4", "actions/setup-python@v5", "Install the test tooling"]
+SETUP = ["actions/checkout", "actions/setup-python", "Install the test tooling"]
 
 
 @pytest.mark.parametrize("outputs, expected", [

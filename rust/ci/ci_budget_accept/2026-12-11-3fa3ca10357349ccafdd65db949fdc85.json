@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "fixtures",
+  "before": "17b3f6468b874a1d",
+  "fingerprint": "8605d730b4b1879e",
+  "reason": "Each action is pinned to the full commit sha its tag resolved to on 12 December 2026 (read from the GitHub API), so the job runs the same action code. Nothing else in the job changes, so its cost holds."
+}
