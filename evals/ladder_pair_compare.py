@@ -155,14 +155,16 @@ def compare_rung(pre: dict, post: dict) -> dict:
         if tpre.get(k) != tpost.get(k):
             diffs[f"consolidation.{k}"] = {"pre": tpre.get(k), "post": tpost.get(k)}
     spre, spost = set_probe_metrics(pre), set_probe_metrics(post)
-    for k in SET_METRICS:
+    for k in (*SET_METRICS, "unmapped"):
         if spre[k] != spost[k]:
             diffs[f"set_probe.{k}"] = {"pre": spre[k], "post": spost[k]}
+    if set_probe_digest(pre) != set_probe_digest(post):
+        diffs["set_probe.digest"] = {"pre": set_probe_digest(pre), "post": set_probe_digest(post)}
     return {
         "status": {"pre": pre.get("status"), "post": post.get("status")},
         "metrics": {m: {"pre": pre.get(m), "post": post.get(m)} for m in METRICS},
         "consolidation": {k: {"pre": tpre.get(k), "post": tpost.get(k)} for k in TALLY},
-        "set_probe": {k: {"pre": spre[k], "post": spost[k]} for k in SET_METRICS},
+        "set_probe": {k: {"pre": spre[k], "post": spost[k]} for k in (*SET_METRICS, "unmapped")},
         "timing": {t: {"pre": pre.get(t), "post": post.get(t)} for t in TIMING},
         "differences": diffs,
         "identical": (not diffs and pre.get("status") == "ok"
@@ -186,8 +188,28 @@ def load_naive(*trees: str) -> tuple[str, dict]:
 
 
 def set_probe_metrics(r: dict) -> dict:
+    """The probe's totals, plus how many members no gold form names: a
+    ``members_lost`` beside unmapped members may be a wording the forms lack,
+    which a person must read before trusting the loss."""
     probe = r.get("set_probe")
-    return {m: probe.get(m) if isinstance(probe, dict) else None for m in SET_METRICS}
+    if not isinstance(probe, dict):
+        return {m: None for m in (*SET_METRICS, "unmapped")}
+    unmapped = probe.get("unmapped")
+    return {**{m: probe.get(m) for m in SET_METRICS},
+            "unmapped": len(unmapped) if isinstance(unmapped, list) else None}
+
+
+def set_probe_digest(r: dict):
+    """Which probes an arm ran, from the instrument ``ladder_sweep.py`` stamps."""
+    instrument = r.get("instrument")
+    return instrument.get("set_probes_sha256") if isinstance(instrument, dict) else None
+
+
+def set_probe_comparable(pre: dict, post: dict) -> bool:
+    """Both arms ran the same probes to a result. Totals from different probe
+    sets, or from an arm that ran none, say nothing about the change."""
+    return (all(type(set_probe_metrics(arm)["members_lost"]) is int for arm in (pre, post))
+            and set_probe_digest(pre) == set_probe_digest(post))
 
 
 def clears_ladder(r: dict, naive: dict) -> list[str]:
@@ -226,8 +248,10 @@ def threshold_rung(pre: dict, post: dict, naive: dict) -> dict:
         regressions.append("post.stale_leak_vs_pre")
     if post.get("gold_recoverable", 0.0) < pre.get("gold_recoverable", 0.0):
         regressions.append("post.gold_recoverable_vs_pre")
-    lost_pre, lost_post = (set_probe_metrics(arm)["members_lost"] for arm in (pre, post))
-    if lost_post is None or (lost_pre is not None and lost_post > lost_pre):
+    if not set_probe_comparable(pre, post):
+        # Not a measured regression, and never a pass: the arms cannot be compared.
+        regressions.append("set_probe.not_comparable")
+    elif set_probe_metrics(post)["members_lost"] > set_probe_metrics(pre)["members_lost"]:
         regressions.append("post.set_probe.members_lost_vs_pre")
 
     ok = pre.get("status") == "ok" and post.get("status") == "ok"
@@ -329,7 +353,8 @@ def main() -> int:
             "set_probe.members_lost == 0 — applied to "
             "BOTH arms; plus post.stale_leak <= pre.stale_leak, "
             "post.gold_recoverable >= pre.gold_recoverable and "
-            "post.set_probe.members_lost <= pre.set_probe.members_lost. The "
+            "post.set_probe.members_lost <= pre.set_probe.members_lost, "
+            "both arms having run the same set probes. The "
             "consolidation tally and the set probe's duplicate, stale and "
             "lost-detail counts are reported beside the pre arm, not gated.")
         verdict["naive"] = {

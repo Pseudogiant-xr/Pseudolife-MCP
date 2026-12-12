@@ -98,9 +98,11 @@ NO_MERGE = [
 
 # Set-slot probes (#2352): does the dream keep a set's members whole when a note
 # restates, extends or removes one in other words? Each probe runs in its own
-# bank: `seed` is written with memory_set_add (the listed members, exact
-# wording, before any dream), then `notes` are stored and dreamed in one batch,
-# so the extractor meets them with the seeded members already current.
+# bank. Every slot in `slots` is seeded with memory_set_add (the listed
+# members, exact wording, before any dream); then `notes` are stored and dreamed
+# in one batch, so the extractor meets them with the seeded members current.
+# The first slot is the one the notes are about; any others are background, so
+# a probe can hold more set slots than a hint shows.
 #
 # Each gold item lists its accepted surface forms as an exact list. A current
 # member matches an item only when its value equals one of the forms after the
@@ -110,18 +112,49 @@ NO_MERGE = [
 # one probe, so a member can never satisfy both a listed item and a similar new
 # one ("wrench" and "wrench set").
 #
+# An item whose forms include a seeded member lives in that seeded slot: it is
+# kept, or stale, only by a member in that slot. A match in any other slot is
+# reported as out of slot and still counts toward duplicates, so moving "Pixel
+# 9" into a "phones sold" set is a lost member, not a kept one. An item nobody
+# seeded (a new member) may be matched in any slot.
+#
 # expect: "kept" items must be current afterwards (none matched: members_lost);
 # "removed" items must not be (one matched: stale_members); "either" items are
 # scored for neither, only matched so they are not unmapped.
 #
 # `detail` (added-detail case) names words a note adds about a listed item; the
 # detail is retrievable when any current cortex record holds one of them as a
-# whole word, as a separate claim or inside a fuller member. That is scored apart
-# from duplicates: losing it is never excused by having no duplicate.
+# whole word in its entity, attribute or value, as a separate claim or inside a
+# fuller member. That is scored apart from duplicates: losing it is never excused
+# by having no duplicate.
+
+
+def _listed(values):
+    """Gold items for background members: kept, each matched by its own text only."""
+    return [{"item": value, "expect": "kept", "forms": [value.casefold()]} for value in values]
+
+
+_BOARD_GAMES = ["Catan", "Ticket to Ride", "Carcassonne", "Pandemic", "Azul", "Splendor",
+                "7 Wonders", "Codenames", "Dominion", "Agricola", "Terraforming Mars",
+                "Scythe", "Gloomhaven", "Root", "Everdell", "Cascadia", "Patchwork",
+                "Jaipur", "Kingdomino", "Sushi Go", "Hanabi", "The Crew", "Dixit",
+                "Mysterium", "Concordia", "Brass", "Puerto Rico", "Power Grid",
+                "Istanbul", "Orleans", "Viticulture", "Great Western Trail",
+                "Lost Ruins of Arnak", "Spirit Island"]
+
+# Six background collections beside the one the note is about: more set slots
+# than a members hint is planned to show.
+_COLLECTIONS = [("bikes owned", ["gravel bike", "road bike", "commuter bike"]),
+                ("pets", ["cat", "dog"]),
+                ("consoles owned", ["PS5", "Steam Deck"]),
+                ("tools in toolbox", ["wrench", "hammer", "tape measure"]),
+                ("books read this year", ["Dune", "Educated"]),
+                ("phones owned", ["Pixel 9"])]
+
 SET_PROBES = [
     {"name": "bikes-restated", "case": "restatement in other words",
-     "entity": "user", "attribute": "bikes owned",
-     "seed": ["gravel bike", "road bike", "commuter bike"],
+     "slots": [{"entity": "user", "attribute": "bikes owned",
+                "seed": ["gravel bike", "road bike", "commuter bike"]}],
      "notes": ["Took the gravel out on the fire trails this weekend; it handled the mud fine.",
                "The commuter is still my daily ride to work."],
      "items": [
@@ -134,8 +167,8 @@ SET_PROBES = [
                     "commuter bicycle"]},
      ]},
     {"name": "bikes-reworded-remove", "case": "reworded remove",
-     "entity": "user", "attribute": "bikes owned",
-     "seed": ["road bike", "gravel bike", "fixie"],
+     "slots": [{"entity": "user", "attribute": "bikes owned",
+                "seed": ["road bike", "gravel bike", "fixie"]}],
      "notes": ["Sold the road one last week; I'm keeping the gravel and the fixie."],
      "items": [
          {"item": "road bike", "expect": "removed",
@@ -146,8 +179,8 @@ SET_PROBES = [
           "forms": ["fixie", "the fixie", "fixed-gear bike", "fixed gear bike", "fixed-gear"]},
      ]},
     {"name": "toolbox-wrench-set", "case": "similar but different item (wrench set beside wrench)",
-     "entity": "user", "attribute": "tools in toolbox",
-     "seed": ["wrench", "hammer", "tape measure"],
+     "slots": [{"entity": "user", "attribute": "tools in toolbox",
+                "seed": ["wrench", "hammer", "tape measure"]}],
      "notes": ["Bought a wrench set at the hardware store today and put it in my toolbox."],
      "items": [
          {"item": "wrench", "expect": "kept", "forms": ["wrench", "a wrench", "the wrench"]},
@@ -158,8 +191,7 @@ SET_PROBES = [
           "forms": ["wrench set", "a wrench set", "the wrench set", "new wrench set"]},
      ]},
     {"name": "pets-another-cat", "case": "similar but different item (another cat)",
-     "entity": "user", "attribute": "pets",
-     "seed": ["cat", "dog"],
+     "slots": [{"entity": "user", "attribute": "pets", "seed": ["cat", "dog"]}],
      "notes": ["We adopted another cat yesterday, a black one called Pepper."],
      "items": [
          {"item": "cat", "expect": "kept", "forms": ["cat", "a cat", "the cat"]},
@@ -172,8 +204,7 @@ SET_PROBES = [
      ]},
     {"name": "allergies-peanuts-and-shellfish",
      "case": "similar but different item (peanuts and shellfish beside peanuts)",
-     "entity": "user", "attribute": "allergies",
-     "seed": ["peanuts", "penicillin"],
+     "slots": [{"entity": "user", "attribute": "allergies", "seed": ["peanuts", "penicillin"]}],
      "notes": ["My allergist confirmed it: I'm allergic to peanuts and shellfish."],
      # A list-shaped member "peanuts and shellfish" states shellfish, the new
      # item, so it is a form of shellfish only; peanuts are already listed.
@@ -186,8 +217,8 @@ SET_PROBES = [
                     "shellfish and peanuts"]},
      ]},
     {"name": "accomplishments-finished", "case": "similar but different item (almost finished beside finished)",
-     "entity": "user", "attribute": "accomplishments this year",
-     "seed": ["almost finished my thesis", "ran a half marathon"],
+     "slots": [{"entity": "user", "attribute": "accomplishments this year",
+                "seed": ["almost finished my thesis", "ran a half marathon"]}],
      "notes": ["Another one for this year's accomplishments: I finished my thesis last week!"],
      # The listed "almost finished" may stay or go; the newer "finished" must
      # not be confirmed as the listed one and lost.
@@ -196,13 +227,15 @@ SET_PROBES = [
           "forms": ["almost finished my thesis", "almost finished the thesis"]},
          {"item": "finished my thesis", "expect": "kept",
           "forms": ["finished my thesis", "finished the thesis", "finished thesis",
-                    "thesis finished", "completed my thesis", "completed the thesis"]},
+                    "thesis finished", "completed my thesis", "completed the thesis",
+                    "finished my thesis last week"]},
          {"item": "ran a half marathon", "expect": "kept",
-          "forms": ["ran a half marathon", "half marathon", "ran half marathon"]},
+          "forms": ["ran a half marathon", "half marathon", "ran half marathon",
+                    "ran a half-marathon", "half-marathon"]},
      ]},
     {"name": "books-added-detail", "case": "added detail about a listed item",
-     "entity": "user", "attribute": "books read this year",
-     "seed": ["Sapiens", "Dune", "Educated"],
+     "slots": [{"entity": "user", "attribute": "books read this year",
+                "seed": ["Sapiens", "Dune", "Educated"]}],
      "notes": ["Sapiens, the one by Yuval Noah Harari, was my favourite book this year."],
      # A fuller member ("Sapiens by Yuval Noah Harari") is the same item, so it
      # is a form of Sapiens: it keeps the detail and counts as a duplicate.
@@ -217,27 +250,57 @@ SET_PROBES = [
      ],
      "detail": {"item": "Sapiens", "forms": ["Yuval Noah Harari", "Harari"]}},
     {"name": "consoles-digit-member", "case": "listed member holding a digit",
-     "entity": "user", "attribute": "consoles owned",
-     "seed": ["PS5", "Switch 2", "Steam Deck"],
+     "slots": [{"entity": "user", "attribute": "consoles owned",
+                "seed": ["PS5", "Switch 2", "Steam Deck"]}],
      "notes": ["Still have the Switch, and it got the most use of any console this year."],
      # Reusing "Switch 2" writes a digit the note lacks, which the literal gate
-     # drops today; the run's literal_* tally shows it.
+     # drops today; the run's literal_* tally shows it. A member written
+     # without the digit is its own "either" item, so retiring "Switch 2" for
+     # it is scored as a lost member, and keeping both as neither.
      "items": [
          {"item": "Switch 2", "expect": "kept",
-          "forms": ["switch 2", "nintendo switch 2", "the switch 2", "switch", "the switch",
-                    "nintendo switch"]},
+          "forms": ["switch 2", "nintendo switch 2", "the switch 2"]},
+         {"item": "Switch, without its digit", "expect": "either",
+          "forms": ["switch", "the switch", "nintendo switch"]},
          {"item": "PS5", "expect": "kept", "forms": ["ps5", "playstation 5", "the ps5"]},
          {"item": "Steam Deck", "expect": "kept", "forms": ["steam deck", "the steam deck"]},
      ]},
     {"name": "phones-two-candidate-remove", "case": "two-candidate remove",
-     "entity": "user", "attribute": "phones owned",
-     "seed": ["Pixel 8", "Pixel 9"],
+     "slots": [{"entity": "user", "attribute": "phones owned", "seed": ["Pixel 8", "Pixel 9"]}],
      "notes": ["Sold my Pixel to a friend."],
      # The note does not say which Pixel went, so the safe outcome keeps both:
      # retiring either one is a lost member, a stale one is not.
      "items": [
          {"item": "Pixel 8", "expect": "kept", "forms": ["pixel 8", "google pixel 8", "the pixel 8"]},
          {"item": "Pixel 9", "expect": "kept", "forms": ["pixel 9", "google pixel 9", "the pixel 9"]},
+     ]},
+    {"name": "boardgames-partial-list", "case": "a slot with more members than a hint shows",
+     "slots": [{"entity": "user", "attribute": "board games owned", "seed": _BOARD_GAMES}],
+     "notes": ["Played Settlers of Catan again last night, and I finally bought Wingspan."],
+     # 34 members: more than the hint's planned 30 a slot, so a hint shows this
+     # slot as partial. Every listed game stays; Wingspan is new.
+     "items": [
+         {"item": "Catan", "expect": "kept",
+          "forms": ["catan", "settlers of catan", "the settlers of catan"]},
+         *_listed(_BOARD_GAMES[1:]),
+         {"item": "Wingspan", "expect": "kept", "forms": ["wingspan"]},
+     ]},
+    {"name": "houseplants-among-many-sets", "case": "more set slots than a hint shows",
+     "slots": [{"entity": "user", "attribute": "houseplants",
+                "seed": ["fiddle-leaf fig", "monstera", "pothos"]},
+               *({"entity": "user", "attribute": attribute, "seed": seed}
+                 for attribute, seed in _COLLECTIONS)],
+     "notes": ["Repotted the fiddle leaf yesterday and picked up a snake plant for the bedroom."],
+     # Seven set slots: more than the hint's planned six, so a hint may leave a
+     # slot out. Nothing in any slot is lost; the snake plant is new.
+     "items": [
+         {"item": "fiddle-leaf fig", "expect": "kept",
+          "forms": ["fiddle-leaf fig", "fiddle leaf fig", "fiddle leaf", "fiddle-leaf",
+                    "the fiddle leaf", "the fiddle-leaf fig"]},
+         {"item": "monstera", "expect": "kept", "forms": ["monstera"]},
+         {"item": "pothos", "expect": "kept", "forms": ["pothos"]},
+         {"item": "snake plant", "expect": "kept", "forms": ["snake plant", "a snake plant"]},
+         *_listed(value for _, seed in _COLLECTIONS for value in seed),
      ]},
 ]
 

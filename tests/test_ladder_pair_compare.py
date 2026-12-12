@@ -41,7 +41,7 @@ TALLY = {"pulled": 26, "claims": 16, "inserted": 16, "superseded": 0,
 # Every rung now carries the set probe's totals (#2352); a rung without them
 # does not clear, so the fixture rung holds a clean result.
 SET_PROBE = {"members_lost": 0, "duplicate_members": 0, "stale_members": 0,
-             "details_lost": 0}
+             "details_lost": 0, "unmapped": []}
 
 
 def _rung(gold=1.0, stale=0.0, tokens=13.4, **kw):
@@ -430,9 +430,54 @@ def test_an_arm_without_a_set_probe_does_not_clear(monkeypatch, tmp_path):
                 {"qwen-27b-t-post.json": bare},
                 "--mode", "threshold", "--rungs", "qwen-27b")
     r = v["rungs"]["qwen-27b"]
-    assert "post.set_probe.members_lost" in r["failed_checks"]
-    assert "post.set_probe.members_lost_vs_pre" in r["failed_checks"]
-    assert v["gate"] == "FAIL"
+    assert r["failed_checks"] == ["post.set_probe.members_lost",
+                                  "set_probe.not_comparable"]
+    assert (v["gate"], v["no_regression_gate"]) == ("FAIL", "FAIL")
+
+
+def test_a_pre_arm_without_a_set_probe_never_passes_the_regression_gate(
+        monkeypatch, tmp_path):
+    """A saved pre arm from before the probe says nothing about whether the
+    change lost members, so the pair is not comparable, not a pass."""
+    bare = _rung()
+    del bare["set_probe"]
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": bare},
+                {"qwen-27b-t-post.json": _rung(
+                    set_probe={**SET_PROBE, "members_lost": 2})},
+                "--mode", "threshold", "--rungs", "qwen-27b")
+    r = v["rungs"]["qwen-27b"]
+    assert "set_probe.not_comparable" in r["failed_checks"]
+    assert v["no_regression_gate"] == "FAIL"
+
+
+def test_arms_that_ran_different_probes_are_not_comparable(monkeypatch,
+                                                           tmp_path):
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": _rung(
+                    instrument={"set_probes_sha256": "a" * 64})},
+                {"qwen-27b-t-post.json": _rung(
+                    instrument={"set_probes_sha256": "b" * 64})},
+                "--mode", "threshold", "--rungs", "qwen-27b")
+    r = v["rungs"]["qwen-27b"]
+    assert r["failed_checks"] == ["set_probe.not_comparable"]
+    assert r["differences"]["set_probe.digest"] == {"pre": "a" * 64,
+                                                    "post": "b" * 64}
+    assert (r["cleared"], v["gate"], v["no_regression_gate"]) == (
+        False, "FAIL", "FAIL")
+
+
+def test_unmapped_members_are_counted_beside_the_set_probe_totals(
+        monkeypatch, tmp_path):
+    odd = {"probe": "p", "entity": "user", "attribute": "a", "value": "v"}
+    _, v = _run(monkeypatch, tmp_path,
+                {"qwen-27b-t-pre.json": _rung()},
+                {"qwen-27b-t-post.json": _rung(
+                    set_probe={**SET_PROBE, "members_lost": 1,
+                               "unmapped": [odd]})},
+                "--mode", "threshold", "--rungs", "qwen-27b")
+    assert v["rungs"]["qwen-27b"]["set_probe"]["unmapped"] == {"pre": 0,
+                                                               "post": 1}
 
 
 def test_identity_mode_compares_the_set_probe_too(monkeypatch, tmp_path):

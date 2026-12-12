@@ -456,39 +456,64 @@ Each rung also runs `SET_PROBES` (`ladder_corpus.py`): set-valued slots the
 scalar corpus never exercises. Every probe gets its own bank. Its listed
 members are written with `memory_set_add`, and then its notes are stored and
 dreamed in one batch, so the extractor meets them with the members already
-current. The probe covers a restatement in other words, a similar but
-different item (wrench set beside wrench, another cat, peanuts and shellfish
-beside peanuts, finished beside almost finished), a detail added to a listed
-item, a reworded remove, a listed member that holds a digit, and an ambiguous
-remove with two candidates. After the dream the sweep reads the bank's
-current records (`/api/facts`) and scores every member in any slot:
+current. The probe covers:
+
+- a restatement in other words;
+- a similar but different item: wrench set beside wrench, another cat,
+  peanuts and shellfish beside peanuts, finished beside almost finished;
+- a detail added to a listed item;
+- a reworded remove;
+- a listed member that holds a digit;
+- an ambiguous remove with two candidates;
+- a slot holding more members than a members hint is planned to show (34);
+- a bank with more set slots than a hint is planned to show (7).
+
+After the dream the sweep reads the bank's current records (`/api/facts`) and
+scores the members:
 
 - **`members_lost`**: a gold item that should still be current, with no
-  current member among its forms. A different item confirmed as a listed one
-  ("wrench set" written as "wrench") and a member retired on an ambiguous note
-  (one of "Pixel 8" and "Pixel 9" for "sold my Pixel") both count here.
+  current member among its forms. A listed item counts only in its own seeded
+  slot. Each of these counts here:
+  - a different item confirmed as a listed one ("wrench set" written as
+    "wrench");
+  - a member retired on an ambiguous note (one of "Pixel 8" and "Pixel 9"
+    for "sold my Pixel");
+  - a listed member moved into another set.
 - **`duplicate_members`**: a gold item matched by more than one current
   member, in any slot.
-- **`stale_members`**: a removed gold item still current.
+- **`stale_members`**: a removed gold item still current in its own slot.
 - **`details_lost`**: an added-detail probe whose detail is in no current
-  record, neither as a separate claim nor inside a fuller member. It is scored
-  apart from duplicates, and having no duplicate does not excuse it.
+  record, whether as a separate claim, in a slot key or inside a fuller
+  member. It is scored apart from duplicates, and having no duplicate does
+  not excuse it.
 - **`unmapped`**: current members that match no form, listed by probe for a
-  person to judge.
+  person to judge. Each probe also lists its matches outside their seeded slot
+  (`out_of_slot`), its scalar records (`scalars`) and every member counter of
+  its dream passes (`dream_counters`: `member_added`, `member_confirmed`,
+  `member_not_found`, `dropped_set_slot` and the rest). These show why a
+  member was lost.
 
 Each gold item lists its accepted forms as an exact list. A member matches
 only when its value equals a form after the store's own member normalisation
 (strip, then casefold). Nothing is fuzzy-matched, so a wording the list lacks
-shows up as unmapped and is never credited by a guess.
+shows up as unmapped and is never credited by a guess. A `members_lost`
+failure that comes with unmapped members needs a person to read both before
+the loss is trusted: the unmapped member may be the lost item in a wording
+the forms lack.
 
 The rule adds **`set_probe.members_lost == 0`** to clearing the ladder, and a
-rung without a set-probe result does not clear. Duplicates, stale members and
-lost details are reported beside the control arm in
-`ladder_pair_compare.py`'s verdict and are not gated. The instrument
-fingerprints the probes (`set_probes_sha256`) apart from the scalar corpus, so
-adding them leaves the naive control's contexts unchanged. Raw controls
-recorded before the probe existed carry a different instrument and must be
-recorded again.
+rung without a set-probe result does not clear. Duplicates, stale members,
+lost details and the unmapped count appear beside the control arm in
+`ladder_pair_compare.py`'s verdict and are not gated. Two arms that did not
+both run the same probes (`set_probes_sha256`) are not comparable, so their
+pair fails the regression gate instead of passing it.
+
+The instrument fingerprints the probes apart from the scalar corpus, so
+adding them leaves the naive control's contexts unchanged. Every artifact
+recorded before the probe existed carries the old instrument, so `--report`
+refuses it: the raw control, each rung, and `--abstain` and `--supersede`
+runs. A pre arm without a probe result fails `set_probe.members_lost` in
+`ladder_pair_compare.py`. Record each of them again.
 
 The probe has not been run yet. Its first ladder run is pending and needs the
 maintainer's authorisation. The control arm for the members hint is the same

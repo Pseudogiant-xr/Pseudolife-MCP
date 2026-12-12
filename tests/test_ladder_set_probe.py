@@ -63,15 +63,27 @@ def test_no_form_names_two_items_of_one_probe():
 def test_every_seeded_member_is_a_form_of_one_gold_item():
     for p in SET_PROBES:
         forms = {f.strip().casefold() for item in p["items"] for f in item["forms"]}
-        assert all(seed.strip().casefold() in forms for seed in p["seed"]), p["name"]
+        seeds = [value for slot in p["slots"] for value in slot["seed"]]
+        assert all(seed.strip().casefold() in forms for seed in seeds), p["name"]
+        assert len({seed.strip().casefold() for seed in seeds}) == len(seeds), p["name"]
         assert {item["expect"] for item in p["items"]} <= {"kept", "removed", "either"}
-        assert p["notes"] and p["entity"] and p["attribute"]
+        assert p["notes"] and all(slot["entity"] and slot["attribute"] for slot in p["slots"])
 
 
-def test_the_probes_have_their_own_fingerprint_beside_the_scalar_corpus():
-    """The probes are kept out of the scalar CORPUS, so the naive control and
-    the PAIRS metrics do not move; the instrument names them separately."""
-    assert not set(ladder.CORPUS) & {n for p in SET_PROBES for n in p["notes"]}
+def test_the_probe_holds_slots_larger_and_more_numerous_than_a_hint_shows():
+    """A members hint is planned to show at most 30 members a slot and six
+    slots, so a partial slot and an omitted slot both need a probe (M6)."""
+    assert max(len(slot["seed"]) for p in SET_PROBES for slot in p["slots"]) > 30
+    assert max(len(p["slots"]) for p in SET_PROBES) > 6
+
+
+def test_the_scalar_corpus_and_its_fingerprint_did_not_move():
+    """The probes stay out of the scalar CORPUS, so the naive control and the
+    PAIRS metrics are measured on the same inputs as before the probe."""
+    assert ladder.instrument_inputs()["corpus_sha256"] == (
+        "3dc8788b631d3e5f468215a9d8ba7f5f2c4f9de3e747340b74f76139e76a9d83")
+    assert ladder.CORPUS == [*(p["initial"] for p in ladder.PAIRS), *ladder.DISTRACTORS,
+                             *(p["update"] for p in ladder.PAIRS)]
     assert ladder.instrument_inputs()["set_probes_sha256"] == ladder.fingerprint(SET_PROBES)
 
 
@@ -114,6 +126,36 @@ def test_one_item_under_two_slot_keys_is_a_duplicate_too():
     result = score("bikes-restated", [member("gravel bike"), member("Gravel bike", "bicycles"),
                                       member("road bike"), member("commuter bike")])
     assert result["duplicate_members"] == 1
+    assert result["out_of_slot"] == [{"item": "gravel bike", "entity": "user",
+                                      "attribute": "bicycles", "value": "Gravel bike"}]
+
+
+def test_a_listed_member_is_kept_only_in_its_own_slot():
+    """M4 by another route: "Pixel 9" moved into a "phones sold" set has left
+    the phones the user owns."""
+    result = score("phones-two-candidate-remove", [member("Pixel 8", "phones owned"),
+                                                   member("Pixel 9", "phones sold")])
+    assert result["lost_items"] == ["Pixel 9"]
+    assert [row["attribute"] for row in result["out_of_slot"]] == ["phones sold"]
+
+
+def test_the_seeded_slot_matches_by_the_store_slot_key():
+    result = score("phones-two-candidate-remove", [member("Pixel 8", "Phones_Owned"),
+                                                   member("Pixel 9", " phones-owned ", "User")])
+    assert (result["members_lost"], result["out_of_slot"]) == (0, [])
+
+
+def test_a_removed_member_filed_in_another_slot_is_not_stale():
+    records = [member("gravel bike"), member("fixie"), member("road bike", "bikes sold")]
+    result = score("bikes-reworded-remove", records)
+    assert (result["members_lost"], result["stale_members"]) == (0, 0)
+    assert [row["attribute"] for row in result["out_of_slot"]] == ["bikes sold"]
+
+
+def test_a_new_member_may_land_in_any_slot():
+    records = [member(v, "tools in toolbox") for v in ("wrench", "hammer", "tape measure")]
+    result = score("toolbox-wrench-set", records + [member("wrench set", "tools")])
+    assert (result["members_lost"], result["out_of_slot"]) == (0, [])
 
 
 def test_a_removed_item_still_current_is_a_stale_member():
@@ -163,12 +205,24 @@ def test_a_member_no_form_names_is_unmapped_for_a_person():
 
 
 def test_only_members_count_as_members():
-    """A scalar holding an item's text is not a member of the set."""
+    """A scalar holding an item's text is not a member of the set; it is
+    listed so a person can see the item was filed as a plain fact."""
     records = [member("peanuts", "allergies"), member("penicillin", "allergies"),
                scalar("user", "shellfish allergy", "shellfish")]
     result = score("allergies-peanuts-and-shellfish", records)
     assert result["lost_items"] == ["shellfish"]
     assert result["unmapped"] == []
+    assert result["scalars"] == [{"entity": "user", "attribute": "shellfish allergy",
+                                  "value": "shellfish"}]
+
+
+def test_a_listed_digit_member_replaced_by_its_digitless_wording_is_lost():
+    attribute = "consoles owned"
+    replaced = score("consoles-digit-member", [member(v, attribute) for v in ("PS5", "Switch", "Steam Deck")])
+    assert replaced["lost_items"] == ["Switch 2"]
+    both = score("consoles-digit-member", [member(v, attribute)
+                                           for v in ("PS5", "Switch 2", "Switch", "Steam Deck")])
+    assert (both["members_lost"], both["duplicate_members"], both["unmapped"]) == (0, 0, [])
 
 
 def test_added_detail_scores_retrievable_apart_from_duplicates():
@@ -180,6 +234,8 @@ def test_added_detail_scores_retrievable_apart_from_duplicates():
     assert (fuller["detail_retrievable"], fuller["duplicate_members"]) == (True, 1)
     keyed_by_author = score("books-added-detail", listed + [scalar("Yuval Noah Harari", "books", "Sapiens")])
     assert keyed_by_author["detail_retrievable"] is True
+    in_attribute = score("books-added-detail", listed + [member("Sapiens", "books by Harari")])
+    assert in_attribute["detail_retrievable"] is True
 
 
 def test_a_lost_detail_is_not_excused_by_having_no_duplicate():
@@ -250,15 +306,19 @@ class ProbeBank:
         self.records = records
         self.members = members
         self.operations = []
-        self.seeded = []
+        self.seeded = {}
 
     def tool(self, name, **args):
         self.operations.append((name, args))
+        key = (args.get("entity"), args.get("attribute"))
         if name == "memory_set_add":
-            self.seeded.append(args["member"])
+            self.seeded.setdefault(key, []).append(args["member"])
             return {"action": "member_added"}
+        if name == "memory_dream":
+            return {"pulled": 1, "member_added": 2, "member_not_found": 1, "errored": False,
+                    "cursor": 1.5}
         assert name == "memory_fact_get"
-        values = self.seeded if self.members is None else self.members
+        values = self.seeded.get(key, []) if self.members is None else self.members
         return {"record": {"kind": "set", "members": [{"value": v} for v in values]}}
 
     def store(self, text):
@@ -270,7 +330,7 @@ class ProbeBank:
                 "entries": self.records}
 
 
-def test_each_probe_seeds_its_members_then_dreams_its_notes_in_its_own_bank(monkeypatch):
+def test_each_probe_seeds_its_slots_then_dreams_its_notes_in_its_own_bank(monkeypatch):
     banks = []
     drains = []
 
@@ -282,7 +342,8 @@ def test_each_probe_seeds_its_members_then_dreams_its_notes_in_its_own_bank(monk
 
     def drain(tool, *, stored):
         drains.append(stored)
-        tool.__self__.operations.append(("dream", stored))
+        tool("memory_dream", action="run", limit=100)
+        tool("memory_dream", action="run", limit=100)
         return {"claims": 1, "literal_dropped": 1}
 
     monkeypatch.setattr(ladder, "drain_dream", drain)
@@ -291,17 +352,23 @@ def test_each_probe_seeds_its_members_then_dreams_its_notes_in_its_own_bank(monk
     assert drains == [len(p["notes"]) for p in SET_PROBES]
     for (config, extractor, bank), p in zip(banks, SET_PROBES, strict=True):
         assert (config, extractor) == ({"cfg": 1}, "extractor")
-        key = {"entity": p["entity"], "attribute": p["attribute"]}
+        seeding = []
+        for slot in p["slots"]:
+            key = {"entity": slot["entity"], "attribute": slot["attribute"]}
+            seeding += [("memory_set_add", {**key, "member": m}) for m in slot["seed"]]
+            seeding.append(("memory_fact_get", {**key, "verbose": True}))
         assert bank.operations == [
-            *(("memory_set_add", {**key, "member": m}) for m in p["seed"]),
-            ("memory_fact_get", {**key, "verbose": True}),
+            *seeding,
             *(("store", note) for note in p["notes"]),
-            ("dream", len(p["notes"])),
+            ("memory_dream", {"action": "run", "limit": 100}),
+            ("memory_dream", {"action": "run", "limit": 100}),
             ("get", "/api/facts", {"limit": ladder.FACTS_LIMIT}),
         ]
     first = measured["probes"][0]
     assert first["name"] == SET_PROBES[0]["name"]
     assert first["consolidation"] == {"claims": 1, "literal_dropped": 1}
+    # Every integer count of every dream pass, summed; flags and the cursor are not counts.
+    assert first["dream_counters"] == {"pulled": 2, "member_added": 4, "member_not_found": 2}
     assert measured["members_lost"] == sum(
         sum(item["expect"] == "kept" and item["item"] != "gravel bike" for item in p["items"])
         for p in SET_PROBES)
@@ -329,6 +396,15 @@ def test_a_truncated_fact_listing_stops_the_probe(monkeypatch):
     monkeypatch.setattr(ladder, "drain_dream", lambda *a, **kw: {})
     with pytest.raises(BenchError, match="truncated"):
         ladder.set_probes(open_bank, {}, "extractor")
+
+
+def test_the_report_carries_the_probe_totals_and_survives_a_null_probe():
+    measured = {"members_lost": 1, "duplicate_members": 0, "stale_members": 0, "details_lost": 0,
+                "unmapped": [{"probe": "p", "entity": "user", "attribute": "a", "value": "v"}]}
+    assert ladder.report_set_probe({"set_probe": measured}) == {
+        "members_lost": 1, "duplicate_members": 0, "stale_members": 0, "details_lost": 0,
+        "unmapped": 1}
+    assert ladder.report_set_probe({"set_probe": None})["members_lost"] is None
 
 
 def test_a_rung_carries_the_set_probe_and_repeats_must_agree_on_it():

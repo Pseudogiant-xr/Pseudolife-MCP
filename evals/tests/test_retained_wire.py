@@ -127,8 +127,9 @@ def test_ladder_uses_rust_dream_results_and_separate_raw_control(setup, monkeypa
     # adds, read back from the bank's fact listing as kind "member" records.
     sold = "[2024/11/03] user: Sold the road one; took the gravel out and bought a fixie."
     monkeypatch.setattr(ladder, "SET_PROBES", [{
-        "name": "wire-set", "case": "wire", "entity": "user", "attribute": "bikes owned",
-        "seed": ["gravel bike", "road bike"], "notes": [sold],
+        "name": "wire-set", "case": "wire",
+        "slots": [{"entity": "user", "attribute": "bikes owned", "seed": ["gravel bike", "road bike"]}],
+        "notes": [sold],
         "items": [{"item": "gravel bike", "expect": "kept", "forms": ["gravel bike", "the gravel"]},
                   {"item": "road bike", "expect": "removed", "forms": ["road bike"]},
                   {"item": "fixie", "expect": "kept", "forms": ["fixie"]}]}])
@@ -147,5 +148,7 @@ def test_ladder_uses_rust_dream_results_and_separate_raw_control(setup, monkeypa
     probe = result["set_probe"]
     assert (probe["members_lost"], probe["duplicate_members"], probe["stale_members"],
             probe["details_lost"], probe["unmapped"]) == (0, 1, 0, 0, [])
+    counters = probe["probes"][0]["dream_counters"]
+    assert (counters.get("member_removed"), counters.get("member_added")) == (1, 2), counters
     (duplicate,) = probe["probes"][0]["duplicates"]
     assert (duplicate["item"], sorted(duplicate["members"])) == ("gravel bike", ["gravel bike", "the gravel"])

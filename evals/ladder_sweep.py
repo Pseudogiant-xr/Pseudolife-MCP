@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import re
 from statistics import fmean
 import sys
 from time import perf_counter
@@ -132,36 +133,56 @@ def member_key(value):
     return value.strip().casefold()
 
 
+def slot_key(entity, attribute):
+    """The store's slot key (`norm_key`): casefolded, separator runs folded to one dash."""
+    return tuple(re.sub(r"[\s._\-/]+", "-", text.strip().casefold()).strip("-")
+                 for text in (entity, attribute))
+
+
 def score_set_probe(probe, records):
     """Score one probe's bank after its dream from the current cortex records it serves.
 
     Only records of kind "member" are members. A member matches a gold item when its
-    normalised value equals one of the item's forms; there is no fuzzy matching.
+    normalised value equals one of the item's forms; there is no fuzzy matching. An item
+    holding a seeded member is kept or stale only through a member in its seeded slot.
     """
+    seeded = {member_key(value): slot_key(slot["entity"], slot["attribute"])
+              for slot in probe["slots"] for value in slot["seed"]}
+    homes = [next((seeded[member_key(f)] for f in item["forms"] if member_key(f) in seeded), None)
+             for item in probe["items"]]
     owner = {member_key(form): index for index, item in enumerate(probe["items"])
              for form in item["forms"]}
     matched = [[] for _ in probe["items"]]
-    unmapped = []
+    at_home = [[] for _ in probe["items"]]
+    unmapped, out_of_slot, scalars = [], [], []
     for record in records:
+        row = {key: record[key] for key in ("entity", "attribute", "value")}
         if record.get("kind") != "member":
+            scalars.append(row)
             continue
         index = owner.get(member_key(record["value"]))
         if index is None:
-            unmapped.append({key: record[key] for key in ("entity", "attribute", "value")})
+            unmapped.append(row)
+            continue
+        matched[index].append(record["value"])
+        home = homes[index]
+        if home is None or slot_key(record["entity"], record["attribute"]) == home:
+            at_home[index].append(record["value"])
         else:
-            matched[index].append(record["value"])
-    items = list(zip(probe["items"], matched, strict=True))
-    lost = [item["item"] for item, values in items if item["expect"] == "kept" and not values]
-    stale = [item["item"] for item, values in items if item["expect"] == "removed" and values]
-    duplicates = [{"item": item["item"], "members": values} for item, values in items if len(values) > 1]
+            out_of_slot.append({"item": probe["items"][index]["item"], **row})
+    items = list(zip(probe["items"], matched, at_home, strict=True))
+    lost = [item["item"] for item, _, home in items if item["expect"] == "kept" and not home]
+    stale = [item["item"] for item, _, home in items if item["expect"] == "removed" and home]
+    duplicates = [{"item": item["item"], "members": values} for item, values, _ in items if len(values) > 1]
     detail = probe.get("detail")
     retrievable = None if detail is None else any(
         value_present(record.get(field) or "", form)
-        for record in records for field in ("entity", "value") for form in detail["forms"])
+        for record in records for field in ("entity", "attribute", "value") for form in detail["forms"])
     return {"members_lost": len(lost), "lost_items": lost,
             "duplicate_members": len(duplicates), "duplicates": duplicates,
             "stale_members": len(stale), "stale_items": stale,
-            "unmapped": unmapped, "detail_retrievable": retrievable}
+            "unmapped": unmapped, "out_of_slot": out_of_slot, "scalars": scalars,
+            "detail_retrievable": retrievable}
 
 
 def set_measure(results):
@@ -182,17 +203,45 @@ def current_records(bank):
     return listing["entries"]
 
 
+def counting(tool, counters):
+    """`tool`, adding every integer count of each dream result into `counters`.
+
+    drain_dream keeps only the ladder's shared tallies; the member actions
+    (member_added, member_confirmed, member_not_found, dropped_set_slot and the
+    rest) are what tell a person why a probe lost a member.
+    """
+    def call(name, **args):
+        result = tool(name, **args)
+        if name == "memory_dream":
+            for key, value in result.items():
+                if type(value) is int:
+                    counters[key] = counters.get(key, 0) + value
+        return result
+    return call
+
+
 def run_set_probe(bank, probe):
-    key = {"entity": probe["entity"], "attribute": probe["attribute"]}
-    for value in probe["seed"]:
-        bank.tool("memory_set_add", **key, member=value)
-    record = bank.tool("memory_fact_get", **key, verbose=True).get("record") or {}
-    if sorted(m.get("value") for m in record.get("members", [])) != sorted(probe["seed"]):
-        raise BenchError(f"the Rust bank did not admit the {probe['name']} seed members exactly")
+    for slot in probe["slots"]:
+        key = {"entity": slot["entity"], "attribute": slot["attribute"]}
+        for value in slot["seed"]:
+            bank.tool("memory_set_add", **key, member=value)
+        record = bank.tool("memory_fact_get", **key, verbose=True).get("record") or {}
+        if sorted(m.get("value") for m in record.get("members", [])) != sorted(slot["seed"]):
+            raise BenchError(f"the Rust bank did not admit the {probe['name']} seed members exactly")
     ingest(bank, probe["notes"])
-    tally = drain_dream(bank.tool, stored=len(probe["notes"]))
+    counters = {}
+    tally = drain_dream(counting(bank.tool, counters), stored=len(probe["notes"]))
     return {"name": probe["name"], "case": probe["case"], "consolidation": tally,
-            **score_set_probe(probe, current_records(bank))}
+            "dream_counters": counters, **score_set_probe(probe, current_records(bank))}
+
+
+def report_set_probe(row):
+    """A rung's probe totals for the report, with the count of unmapped members beside
+    them: a lost member next to an unmapped one may be a wording the forms lack."""
+    probe = row.get("set_probe") if isinstance(row.get("set_probe"), dict) else {}
+    unmapped = probe.get("unmapped")
+    return {**{key: probe.get(key) for key in SET_METRICS},
+            "unmapped": len(unmapped) if isinstance(unmapped, list) else None}
 
 
 def set_probes(open_bank, config, extractor):
@@ -230,7 +279,7 @@ def report(paths):
         failures[name] = clears_ladder(row, metrics)
         cells = row.get("replicates", [row])
         results.append({"rung": name, **{key: row[key] for key in metrics}, "failed": failures[name],
-                        "set_probe": {key: row.get("set_probe", {}).get(key) for key in SET_METRICS},
+                        "set_probe": report_set_probe(row),
                         "quarantined_per_cell": [cell.get("consolidation", {}).get("quarantined", 0)
                                                  for cell in cells]})
     return {"instrument": instrument, "control_sha256": control["control_sha256"],
