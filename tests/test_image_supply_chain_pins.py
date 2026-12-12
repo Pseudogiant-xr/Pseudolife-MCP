@@ -268,9 +268,10 @@ _REPOSITORY = "|".join(re.escape(name) for name in THIRD_PARTY_REPOSITORIES)
 HUB_PREFIX = r"(?:(?:docker\.io|index\.docker\.io|registry-1\.docker\.io|mirror\.gcr\.io)/)?(?:library/)?"
 # A reference starts where no name, path or variable character precedes it
 # (`w3j-daemon-rust:prep` and `github.com/pgvector/pgvector` are not images),
-# may carry a Docker Hub prefix, and ends where no path segment follows.
+# or right after a `docker://` or `docker-image://` transport, may carry a
+# Docker Hub prefix, and ends where no path segment follows.
 IMAGE_REF = re.compile(
-    r"(?<![\w.\-/@:$])" + HUB_PREFIX + r"(?:" + _REPOSITORY + r")(?![\w/.-])"
+    r"(?:(?<![\w.\-/@:$])|(?<=docker://)|(?<=docker-image://))" + HUB_PREFIX + r"(?:" + _REPOSITORY + r")(?![\w/.-])"
     r"(?::[^\s\"'`()\[\],@\\;]*)?(?:@sha256:[0-9a-f]{64})?")
 PINNED_REF = re.compile(r"(?P<image>(?P<repository>[^\s:@]+):(?P<tag>[A-Za-z0-9_][A-Za-z0-9_.-]*))"
                         r"@sha256:(?P<digest>[0-9a-f]{64})")
@@ -612,3 +613,26 @@ def test_daemon_rust_pin_guard_rejects_unverified_runtime(mutation):
     assert count == 1, mutation
     with pytest.raises(AssertionError):
         assert_daemon_rust_ort_pinned(mutated)
+
+
+# A reference behind a `docker://` (an Actions step, a skopeo source) or
+# `docker-image://` (a BuildKit named context) transport is still a reference.
+@pytest.mark.parametrize("text, ref", [
+    ("uses: docker://python:3.12", "python:3.12"),
+    ("--build-context base=docker-image://debian:trixie-slim", "debian:trixie-slim"),
+    ("skopeo copy docker://docker.io/library/rust:1.94 dir:out", "docker.io/library/rust:1.94"),
+])
+def test_image_scan_reads_a_reference_behind_a_docker_transport(text, ref):
+    found = [_clean(m.group(0)) for m in IMAGE_REF.finditer(text)]
+    assert found == [ref]
+    assert images_out_of_line([("x.py", text, ref)])
+
+
+def test_every_pinned_reference_the_scan_finds_is_one_report_and_write_see():
+    """A pin the scan accepts is one `report` checks and `write` moves."""
+    from rust.ci import workflow_pins
+
+    seen = {(pin.file, f"{pin.name}:{pin.tag}@sha256:{pin.digest}") for pin in workflow_pins.image_pins()}
+    missed = [(path, ref) for path, _, ref in _tree_image_refs()
+              if "@sha256:" in ref and path not in workflow_pins.IMAGE_PIN_EXEMPT and (path, ref) not in seen]
+    assert not missed, missed

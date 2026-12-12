@@ -31,8 +31,10 @@ action tag, an unpinned ``pip install``, an unchecked download) is pinned:
   ``docker/build-push-action``) is read from its Dockerfile in the checkout,
   whatever the file is called, with the build arguments it passes; one this
   guard cannot read (standard input, a remote or Git context, an inline
-  Dockerfile, extra named contexts) is refused (the accepted gaps below name
-  what it does not read).
+  Dockerfile, extra named contexts, a relative path after a directory
+  change) is refused, as is one that chooses its BuildKit frontend
+  (``BUILDKIT_SYNTAX``) or runs an SBOM scanner image (the accepted gaps
+  below name what it does not read).
 
 The guard reads the parsed workflow (each job's and step's ``uses:`` and
 each ``run:`` script, split into commands the way its shell splits them)
@@ -91,9 +93,10 @@ reads:
   several files' settings for one service (each file is judged on its own;
   build contexts resolve from the project directory, as compose resolves
   them), a build step an ``if:`` skips (its tag still counts as built for
-  the job's later steps), which platforms a pinned index covers, and the
-  runner's own Docker engine and BuildKit; the OS packages a Dockerfile's
-  ``apt-get upgrade`` installs at build time;
+  the job's later steps), ``BUILDX_BUILDER`` set outside the file a plain
+  ``docker build`` is in (a composite action's caller), which platforms a
+  pinned index covers, and the runner's own Docker engine and BuildKit; the
+  OS packages a Dockerfile's ``apt-get upgrade`` installs at build time;
 - the Python patch version ``setup-python`` installs, the Rust toolchain
   ``rustup`` installs from rust-toolchain.toml, OS package managers, and the
   ``cargo`` and ``npm`` builds' resolution from their lock files;
@@ -116,7 +119,10 @@ asked, and never commits or pushes:
         now (GitHub API), each hashed requirement's version, PyPI's
         newest version and whether PyPI's files for the pinned version
         still have the pinned hashes, and each image pin beside the digest
-        its tag names now (an anonymous registry HEAD, which is not a pull)
+        its tag names now (an anonymous registry HEAD, which is not a pull);
+        a lookup that fails is printed UNRESOLVED and the report goes on,
+        and it exits 1 when any pin moved, differs, is not an index or
+        could not be resolved
     python rust/ci/workflow_pins.py write --action actions/checkout@v5
         point every use of that action at the commit v5 resolves to now
     python rust/ci/workflow_pins.py write --refresh-actions
@@ -1375,7 +1381,10 @@ def check_pip(arguments: list[Word], directory: str, root: Path,
         path = root / file
         if not path.is_file():
             return (f"requirement file {file} does not exist", "point -r at the checked-in file")
-        parsed = parse_requirements(path.read_text(encoding="utf-8"))
+        requirement_text, unreadable = read_checkout_text(path, file)
+        if unreadable:
+            return unreadable
+        parsed = parse_requirements(requirement_text)
         if parsed.errors:
             number, why = parsed.errors[0]
             return (f"{file}:{number}: {why}", "pin one exact version per line, with its --hash lines")
@@ -1613,6 +1622,7 @@ class _Read:
     text: str = ""  # the step's whole script, for resolving PowerShell variables
     dialect: str = "bash"
     moved: bool = False
+    file_text: str = ""  # the whole workflow or action file the script is in
 
 
 def _read_commands(text: str, dialect: str, directory: str, root: Path, read: _Read, offset: int = 0):
@@ -1981,7 +1991,7 @@ def _resolve_pwsh(text: str, name: str, before: int, depth: int = 0) -> set[str]
         return other
     if len(assignments) != 1:
         return f"${name} is assigned {len(assignments)} times in this script, so its value at the call is not known"
-    lines = text.splitlines()
+    lines = text.split("\n")  # indexed by counting newlines, so split only at one
     number = text.count("\n", 0, assignments[0])
     assignment = re.fullmatch(rf"\s*\${re.escape(name)}\s*=\s*(?P<value>.+?)\s*", lines[number], re.I)
     if not assignment or ";" in assignment["value"]:
@@ -2226,7 +2236,7 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
                         "import only modules PYTHON_IMPORTS lists, or run a checked-in script")] if why else []
     findings = []
     for number, dialect in enumerate(dialects):
-        read = _Read(text=script.text, dialect=dialect)
+        read = _Read(text=script.text, dialect=dialect, file_text="\n".join(source_lines))
         _read_commands(script.text, dialect, script.directory, root, read)
         for line, reason, fix in read.findings:
             findings.append(Finding(file, _physical_line(script, source_lines, line, ""), reason, fix))
@@ -2255,8 +2265,8 @@ def check_script(script: Script, source_lines: list[str], file: str, root: Path,
             if kind == "built":
                 job_built.add(image)
                 continue
-            findings.extend(_image_finding(file, _physical_line(script, source_lines, line, ""), where, image,
-                                           job_built if kind == "uses" else frozenset()))
+            findings.extend(_script_image_finding(file, _physical_line(script, source_lines, line, ""), where, image,
+                                                  kind, job_built))
         if installs is not None and number == 0:
             for line, environment, files in read.installs:
                 installs.append(PipInstall(environment, files, not any(f in ACCEPTED_GAP_FILES for f in files),
@@ -2412,9 +2422,15 @@ def check_local_action(item: Uses, file: str, root: Path, seen: set) -> list[Fin
     if action_file in seen:
         return []
     seen.add(action_file)
-    text = path.read_text(encoding="utf-8")
+    text, unreadable = read_checkout_text(path, action_file)
+    if unreadable:
+        return [Finding(action_file, 1, *unreadable)]
     environment: list = []
-    using, uses, scripts = action_parts(text, environment)
+    try:
+        using, uses, scripts = action_parts(text, environment)
+    except yaml.YAMLError as error:
+        return [Finding(action_file, 1, f"{action_file} is not YAML this guard can read ({error})",
+                        "fix the action file")]
     source_lines = text.splitlines()
     findings = check_environment(environment, action_file)
     for key in merge_keys(yaml.compose(text, Loader=yaml.SafeLoader)):
@@ -2467,7 +2483,10 @@ def check_versions(installs: list[PipInstall], file: str, job: str, root: Path,
     findings, hashed = [], {}
     for install in installs:
         for name in install.files:
-            requirements = parse_requirements((root / name).read_text(encoding="utf-8")).requirements
+            requirement_text, unreadable = read_checkout_text(root / name, name)
+            if unreadable:
+                continue  # check_pip refused it
+            requirements = parse_requirements(requirement_text).requirements
             for requirement in requirements:
                 if install.hashed:
                     hashed[(install.environment, requirement.key)] = (requirement.version, name)
@@ -2512,18 +2531,29 @@ def check_versions(installs: list[PipInstall], file: str, job: str, root: Path,
 # docker/build-push-action) is read only from a Dockerfile of the checkout,
 # named literally or under `$GITHUB_WORKSPACE/`, whatever its file name; a
 # remote context, standard input, an inline Dockerfile, extra named contexts,
-# a registry cache (`cache-from`, compose `cache_from`) and a build argument
-# that chooses a base are refused. A pull (`compose pull`, `--pull always`, a
-# `pull_policy` that fetches) is judged on its own name, never as built.
+# a registry cache (`cache-from`, compose `cache_from`), a build argument
+# that chooses a base or the frontend (`BUILDKIT_SYNTAX`), an SBOM (its
+# scanner is an image a tag chooses) and a relative path after a directory
+# change are refused. A plain `docker build` runs on the engine's default
+# builder, which loads what it builds, unless BUILDX_BUILDER (or
+# setup-buildx-action's `install: true`) sends it elsewhere
+# (https://docs.docker.com/build/builders/). A pull (`compose pull`,
+# `--pull always`, a `pull_policy` that fetches) is judged on its own name,
+# never as built. A compose service with both `build:` and `image:` pulls
+# that image first under compose's default `pull_policy: missing`, so it is
+# judged unless `pull_policy: build|never`, `--build`, `--pull never|build`
+# or the `build` subcommand shows it is built instead.
 # Anything else is refused. Named gaps: an image named inside a checkout
 # script's code (tests/test_image_supply_chain_pins.py scans the tree for
 # the third-party repositories it lists), a reference built from pieces at
 # run time, a compose file a step writes under `$RUNNER_TEMP/` (and how
 # compose merges several files), what an action other than the ones
 # ACTION_IMAGES and build-push-action pulls by default, a build step that
-# an `if:` skips (its tag is still credited to the job's later steps), and
-# which platforms a pinned index covers (`report` checks only that a digest
-# names an index, because listing its platforms would spend a pull).
+# an `if:` skips (its tag is still credited to the job's later steps),
+# BUILDX_BUILDER set outside the file a plain `docker build` is in (a
+# composite action's caller), and which platforms a pinned index covers
+# (`report` checks only that a digest names an index, because listing its
+# platforms would spend a pull).
 
 IMAGE_NAME = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?::[0-9]+)?(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*"
 IMAGE_TAG = r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"
@@ -2588,7 +2618,31 @@ def image_refusal(ref: str, built: set | frozenset = frozenset()) -> str | None:
         return "a variable names it, so this guard cannot tell what runs"
     if "@sha256:" in ref:
         return "it names a digest without the tag it was pinned from, or a digest that is not 64 hex characters"
-    return "its tag can move to another image under the same text"
+    return TAG_MOVES
+
+
+TAG_MOVES = "its tag can move to another image under the same text"
+
+
+def _script_image_finding(file: str, line: int, where: str, ref: str, kind: str, built) -> list[Finding]:
+    """The refusal of an image a docker or compose command starts ("uses")
+    or fetches from a registry ("pulls"), naming the cause."""
+    why = image_refusal(ref, built if kind == "uses" else frozenset())
+    if why is None:
+        return []
+    if why != TAG_MOVES:
+        return [Finding(file, line, f"{where} `{ref}`: {why}", REFRESH)]
+    if kind == "uses":
+        return [Finding(file, line, f"{where} `{ref}`: no earlier step of this job built and loaded `{ref}`, so "
+                                    f"Docker pulls it by its tag, and {TAG_MOVES}",
+                        f"build and load it in an earlier step of this job (`docker build -t {ref}`, or "
+                        f"`docker buildx build --load -t {ref}`), or, for a registry image, {REFRESH}")]
+    if ref in built:
+        return [Finding(file, line, f"{where} `{ref}`: this command fetches it from a registry even though an "
+                                    f"earlier step built it, and {TAG_MOVES}",
+                        "run the built image without fetching it (drop `--pull always`, the pull policy or the "
+                        f"`pull` command), or, for a registry image, {REFRESH}")]
+    return [Finding(file, line, f"{where} `{ref}`: {why}", REFRESH)]
 
 
 def _image_finding(file: str, line: int, where: str, ref: str, built=frozenset()) -> list[Finding]:
@@ -2601,6 +2655,17 @@ def _image_finding(file: str, line: int, where: str, ref: str, built=frozenset()
 def _dockerfile_name(path: str) -> bool:
     name = PurePosixPath(path).name.lower()
     return name.startswith(("dockerfile", "containerfile")) or name.endswith((".dockerfile", ".containerfile"))
+
+
+def read_checkout_text(path: Path, file: str) -> tuple[str | None, tuple[str, str] | None]:
+    """(text, None), or (None, (reason, fix)) when ``file`` is not UTF-8:
+    every file this guard opens is read here, so a bad one is a finding
+    that names it rather than a crash."""
+    try:
+        return path.read_bytes().decode("utf-8"), None
+    except UnicodeDecodeError as error:
+        return None, (f"{file} is not UTF-8 text ({error.reason} at byte {error.start}), so this guard cannot "
+                      "read it", f"save {file} as UTF-8")
 
 
 def tracked_files(root: Path) -> list[str]:
@@ -2645,7 +2710,9 @@ def _dockerfile_lines(text: str) -> tuple[list[tuple[int, str]], list[tuple[int,
     """(instructions as (line, text) with continuations joined and comments
     dropped, parser directives as (line, key, value))."""
     directives, instructions = [], []
-    lines = text.removeprefix("\ufeff").splitlines()
+    # BuildKit splits only at a newline (and drops a carriage return before
+    # it): a form feed or Unicode line separator is part of its line.
+    lines = [line.removesuffix("\r") for line in text.removeprefix("\ufeff").split("\n")]
     index, in_header = 0, True
     while index < len(lines):
         raw = lines[index]
@@ -2827,12 +2894,14 @@ def build_refusals(dockerfile: str, arguments: dict[str, str | None], where: str
     if not path.is_file():
         return [(f"{where} builds from {dockerfile}, a Dockerfile the checkout does not have",
                  "build from a Dockerfile of the checkout")]
-    text = path.read_text(encoding="utf-8")
+    text, unreadable = read_checkout_text(path, dockerfile)
+    if unreadable:
+        return [(f"{where}: {unreadable[0]}", unreadable[1])]
+    refusals = _frontend_refusals(arguments, where)
     found = check_dockerfile(text, dockerfile)
     if found:
-        return [(f"{where} builds from {dockerfile}:{found[0].line}, which this guard refuses: {found[0].reason}",
-                 found[0].fix)]
-    refusals = []
+        return refusals + [(f"{where} builds from {dockerfile}:{found[0].line}, which this guard refuses: "
+                            f"{found[0].reason}", found[0].fix)]
     for name in sorted(dockerfile_base_args(text) & set(arguments)):
         value = arguments[name]
         if value is None or image_refusal(value) is not None and value not in LOCAL_IMAGES:
@@ -2842,13 +2911,31 @@ def build_refusals(dockerfile: str, arguments: dict[str, str | None], where: str
     return refusals
 
 
+def _frontend_refusals(arguments: dict[str, str | None], where: str) -> list[tuple[str, str]]:
+    """BUILDKIT_SYNTAX chooses the frontend image the build runs, as a
+    `# syntax=` directive does: only a pinned image is accepted."""
+    if "BUILDKIT_SYNTAX" not in arguments:
+        return []
+    value = arguments["BUILDKIT_SYNTAX"]
+    if value is not None and image_refusal(value) is None:
+        return []
+    return [(f"{where} passes BUILDKIT_SYNTAX={value if value is not None else '<unreadable>'}, which chooses the "
+             "BuildKit frontend image the build runs, as `# syntax=` does",
+             "drop it, or pass a pinned <repository>:<tag>@sha256:<digest> literally")]
+
+
+SBOM = ("generates an SBOM, which runs a scanner image (docker/buildkit-syft-scanner unless a generator is named) "
+        "that a tag chooses")
+
+
 def check_dockerfiles(root: Path = ROOT) -> list[Finding]:
     findings = []
     tracked = tracked_files(root)
     for path in tracked:
         if not _dockerfile_name(path) or path in DOCKERFILE_RECORDS:
             continue
-        findings.extend(check_dockerfile((root / path).read_text(encoding="utf-8"), path))
+        text, unreadable = read_checkout_text(root / path, path)
+        findings.extend([Finding(path, 1, *unreadable)] if unreadable else check_dockerfile(text, path))
     for path in sorted(set(DOCKERFILE_RECORDS) - set(tracked)):
         findings.append(Finding("rust/ci/workflow_pins.py", 1, f"DOCKERFILE_RECORDS lists {path}, which the "
                                                                "checkout no longer has",
@@ -2900,9 +2987,16 @@ def step_images(steps, file: str, where: str, root: Path = ROOT) -> list[Finding
         line = step["uses"].start_mark.line + 1
         if action == "docker/setup-buildx-action" and (_scalar(inputs.get("driver")) or "").strip() == "docker":
             continue
+        install = inputs.get("install")
+        if action == "docker/setup-buildx-action" and install is not None and \
+                (_scalar(install) or "").strip().lower() != "false":
+            findings.append(Finding(file, line, f"`{action}` in {where} sets `install: true`, which sends a plain "
+                                                "`docker build` to this builder, and it keeps what it builds in its "
+                                                "cache instead of loading it",
+                                    "drop `install` (deprecated) and use `docker buildx build --load`"))
         value = _scalar(inputs.get(ACTION_IMAGES[action])) or ""
         if action == "docker/setup-buildx-action":
-            images = [option.split("=", 1)[1] for line_text in value.splitlines()
+            images = [option.split("=", 1)[1] for line_text in re.split(r"\r?\n", value)
                       for option in line_text.split(",") if option.strip().startswith("image=")]
             images = [image.strip() for image in images]
         else:
@@ -2926,6 +3020,10 @@ def _build_push_refusals(inputs: dict, where: str, root: Path) -> list[tuple[str
     if "build-contexts" in inputs:
         refusals.append((f"{name} sets `build-contexts`, which can name other images or sources for the build",
                          "build from the one context"))
+    sbom = (_scalar(inputs.get("sbom")) or "").strip().lower() if "sbom" in inputs else "false"
+    attests = (_scalar(inputs.get("attests")) or "").lower() if "attests" in inputs else ""
+    if sbom not in ("false", "") or "sbom" in attests:
+        refusals.append((f"{name} {SBOM}", "drop `sbom:` and any `type=sbom` attestation"))
     context = (_scalar(inputs.get("context")) or "").strip()
     if not context:
         return refusals + [(f"{name} names no context, so it builds from the Git context of the commit, which "
@@ -2940,7 +3038,7 @@ def _build_push_refusals(inputs: dict, where: str, root: Path) -> list[tuple[str
         return refusals + [(f"{name} names its context or Dockerfile by something this guard cannot read",
                             "name both literally, as paths of the checkout")]
     arguments = {}
-    for entry in (_scalar(inputs.get("build-args")) or "").splitlines():
+    for entry in re.split(r"\r?\n", _scalar(inputs.get("build-args")) or ""):
         key, equals, value = entry.strip().partition("=")
         if key:
             arguments[key] = value if equals and "${{" not in value and "$" not in value else None
@@ -3021,6 +3119,24 @@ def _image_word(word: Word, read: _Read, line: int) -> str | None:
     if other or len(writes) != 1 or writes[0][2] is None or writes[0][0] >= line:
         return None
     return writes[0][2]
+
+
+def _docker_path(word: Word, directory: str, read: _Read, what: str) -> str | tuple[str, str] | None:
+    """The checkout path a docker or compose path word names, as pip's
+    `-r` is read: a `$GITHUB_WORKSPACE/` path anywhere, a relative one only
+    before any directory change and under a literal working directory;
+    (reason, fix) when it is relative to a directory this guard cannot
+    place; None when it names no path of the checkout."""
+    text = word.text.replace("\\", "/")
+    if word.dynamic or "$" in text:
+        return checkout_path(word.text, word.dynamic, ".")
+    if read.moved:
+        return (f"{what} `{word.text}` follows a directory change this guard does not follow",
+                "name it under $GITHUB_WORKSPACE/, or set the step's working-directory instead of changing directory")
+    if "$" in directory or EXPRESSION_MARK in directory:
+        return (f"the step's working-directory {directory!r} is an expression, so {what} `{word.text}` cannot be "
+                "found", "give the step a literal working-directory, or name the path under $GITHUB_WORKSPACE/")
+    return checkout_path(word.text, False, directory)
 
 
 def _docker_images(program: str, rest: list[Word], line: int, directory: str, root: Path, read: _Read):
@@ -3127,11 +3243,18 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         if len(files) > 1:
             refuse("`docker build` names more than one Dockerfile", "name one with -f")
             return
+        for word in options.get("--sbom", []):
+            if word.text.lower() != "false":
+                refuse(f"`docker build --sbom={word.text}` {SBOM}", "drop --sbom")
+        placed = _docker_path(files[0] if files else context, directory, read,
+                              "`docker build -f`" if files else "`docker build`'s context")
+        if isinstance(placed, tuple):
+            refuse(*placed)
+            return
         if files:
-            dockerfile = checkout_path(files[0].text, files[0].dynamic, directory)
+            dockerfile = placed
         else:
-            context_path = checkout_path(context.text, context.dynamic, directory)
-            dockerfile = None if context_path is None else posixpath.join(context_path, "Dockerfile")
+            dockerfile = None if placed is None else posixpath.join(placed, "Dockerfile")
         if dockerfile is None:
             refuse(f"`docker build` names its Dockerfile by a path this guard cannot read "
                    f"(`{files[0].text if files else context.text}`)",
@@ -3144,8 +3267,17 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         for reason, fix in build_refusals(dockerfile, arguments, "`docker build`", root):
             refuse(reason, fix)
         outputs = options.get("-o", []) + options.get("--output", [])
-        loads = (loads or any(word.text == "--load" for word in rest)) and not outputs
-        for word in options.get("-t", []) + options.get("--tag", []):
+        load_flag = any(word.text == "--load" for word in rest)
+        tags = options.get("-t", []) + options.get("--tag", [])
+        if loads and tags and not load_flag and re.search(r"\bBUILDX_BUILDER\b", read.file_text):
+            # A plain `docker build` runs on the engine's default builder, which
+            # loads what it builds, unless BUILDX_BUILDER names another one
+            # (https://docs.docker.com/build/builders/).
+            refuse("`docker build` runs on the builder BUILDX_BUILDER names, which this file sets, and a builder "
+                   "other than the engine's default keeps what it builds in its cache instead of loading it",
+                   "pass --load")
+        loads = (loads or load_flag) and not outputs
+        for word in tags:
             if word.dynamic:
                 refuse(f"`docker build -t {word.text}` tags an image by a name this guard cannot read",
                        "name the tag literally")
@@ -3204,26 +3336,38 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
                "name the compose file with -f")
         return
     after = [word.text for word in rest[index + 1:]]
-    # `compose pull` fetches a buildable service's image too, unless told not
-    # to; `up`, `run` or `create --pull always` fetches every service's image.
+    action = subcommand.text if subcommand is not None and not subcommand.dynamic else None
+    # `--pull` on `up`, `run` or `create`: `always` (or a duration) fetches
+    # every service's image; `never` and `build` fetch none; `missing`, the
+    # default, fetches one that is not present.
     policy_flag = next((value.split("=", 1)[1] if "=" in value else (after[number + 1] if number + 1 < len(after) else "")
                         for number, value in enumerate(after) if value == "--pull" or value.startswith("--pull=")),
                        None)
-    pulls_all = policy_flag not in (None, "never", "missing", "build")
-    pulls = pulls_all or (subcommand is not None and subcommand.text == "pull" and "--ignore-buildable" not in after)
+    pulls_all = action not in ("pull", "build") and policy_flag not in (None, "never", "missing", "build")
+    # A buildable service is shown not to be pulled only by `pull_policy:
+    # build` or `never`, `--build`, `--pull never|build`, or the `build`
+    # subcommand; `compose pull --ignore-buildable` skips only buildable ones.
+    builds_instead = action == "build" or "--build" in after or policy_flag in ("never", "build")
+    temporary = re.compile(r"\$(?:\{RUNNER_TEMP\}|RUNNER_TEMP)/")
     # Compose resolves every file's relative paths from the project directory:
     # --project-directory, else the first file's directory.
+    base = None
     if project is not None:
-        base = checkout_path(project.text, project.dynamic, directory)
-    else:
-        first = files[0]
-        base = None if first.dynamic and re.match(r"\$(?:\{RUNNER_TEMP\}|RUNNER_TEMP)/", first.text) else (
-            None if checkout_path(first.text, first.dynamic, directory) is None
-            else posixpath.dirname(checkout_path(first.text, first.dynamic, directory)))
+        placed = _docker_path(project, directory, read, "`docker compose --project-directory`")
+        if isinstance(placed, tuple):
+            refuse(*placed)
+            return
+        base = placed
+    elif not (files[0].dynamic and temporary.match(files[0].text)):
+        placed = _docker_path(files[0], directory, read, "`docker compose -f`")
+        base = None if not isinstance(placed, str) else posixpath.dirname(placed)
     for word in files:
-        if word.dynamic and re.match(r"\$(?:\{RUNNER_TEMP\}|RUNNER_TEMP)/", word.text):
+        if word.dynamic and temporary.match(word.text):
             continue  # a file a step writes: a named gap (see the module comment)
-        relative = checkout_path(word.text, word.dynamic, directory)
+        relative = _docker_path(word, directory, read, "`docker compose -f`")
+        if isinstance(relative, tuple):
+            refuse(*relative)
+            continue
         if relative is None:
             refuse(f"`docker compose -f {word.text}` names a compose file by a path this guard cannot read",
                    "name it literally, or under $GITHUB_WORKSPACE/")
@@ -3233,15 +3377,26 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
             refuse(f"`docker compose -f {word.text}` names a file the checkout does not have",
                    "name a compose file of the checkout")
             continue
+        compose_text, unreadable = read_checkout_text(path, word.text)
+        if unreadable:
+            refuse(*unreadable)
+            continue
         try:
-            document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            document = yaml.safe_load(compose_text) or {}
         except yaml.YAMLError as error:
             refuse(f"`{word.text}` is not YAML this guard can read ({error})", "fix the compose file")
             continue
-        if isinstance(document, dict) and "include" in document:
+        if not isinstance(document, dict):
+            refuse(f"{word.text} is not a mapping of compose keys this guard can read", "fix the compose file")
+            continue
+        if "include" in document:
             refuse(f"`include:` in {word.text} pulls in compose files this guard does not read",
                    "name each compose file with -f")
-        services = document.get("services") if isinstance(document, dict) else None
+        services = document.get("services")
+        if services is not None and not isinstance(services, dict):
+            refuse(f"`services:` in {word.text} is not a mapping of services this guard can read",
+                   "write `services:` as a mapping of service names")
+            continue
         for service, body in (services or {}).items():
             body = body if isinstance(body, dict) else {}
             where = f"the service {service!r} in {word.text}"
@@ -3252,21 +3407,36 @@ def _compose_images(rest: list[Word], line: int, directory: str, root: Path, rea
                 continue
             build = body.get("build")
             policy = body.get("pull_policy")
-            if build not in (None, False, "", {}):
+            if policy is not None and not isinstance(policy, str):
+                refuse(f"{where} has a `pull_policy` this guard cannot read", "write `pull_policy:` as one value")
+                continue
+            buildable = build not in (None, False, "", {})
+            if buildable:
                 if base is None:
                     refuse(f"{where} builds from a context relative to a project directory this guard cannot read",
                            "name the first compose file, or --project-directory, literally")
                 else:
                     for reason, fix in _compose_build(build, base, where, root):
                         refuse(reason, fix)
-                if not pulls and policy in (None, "build", "never"):
+            if action == "build" and not buildable:
+                continue  # `compose build` builds; it starts and pulls nothing
+            if action == "pull":
+                if buildable and "--ignore-buildable" in after:
                     continue
+                kind = "pulls"
+            elif pulls_all or policy not in COMPOSE_LOCAL_POLICIES | {"build"}:
+                kind = "pulls"
+            elif buildable and (builds_instead or policy in ("build", "never")):
+                continue
+            else:
+                kind = "uses"
             if not isinstance(image, str):
+                if buildable:
+                    continue  # compose names the image it builds after the project and service
                 refuse(f"{where} names no image this guard can read",
                        "give it `image: <repository>:<tag>@sha256:<digest>` or a `build:`")
                 continue
-            fetches = pulls or policy not in COMPOSE_LOCAL_POLICIES
-            read.images.append((line, "pulls" if fetches else "uses", image, where))
+            read.images.append((line, kind, image, where))
 
 
 def _compose_build(build, base: str, where: str, root: Path) -> list[tuple[str, str]]:
@@ -3277,7 +3447,7 @@ def _compose_build(build, base: str, where: str, root: Path) -> list[tuple[str, 
     if not isinstance(build, dict):
         return [(f"{where} has a `build:` this guard cannot read", "write `build:` as a context or a mapping")]
     refusals = []
-    for key in sorted(set(build) - COMPOSE_BUILD_KEYS):
+    for key in sorted(set(build) - COMPOSE_BUILD_KEYS, key=str):
         if key in ("dockerfile_inline", "additional_contexts"):
             refusals.append((f"{where} sets `build.{key}`, which builds from something other than a Dockerfile of "
                              "the checkout", "build from a Dockerfile of the checkout"))
@@ -3305,9 +3475,15 @@ def _compose_build(build, base: str, where: str, root: Path) -> list[tuple[str, 
 
 
 def check_workflow(path: Path, root: Path = ROOT, used: set | None = None) -> list[Finding]:
-    text = path.read_text(encoding="utf-8")
     file = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
-    source_lines = text.splitlines()
+    text, unreadable = read_checkout_text(path, file)
+    if unreadable:
+        return [Finding(file, 1, *unreadable)]
+    try:
+        yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError as error:
+        return [Finding(file, 1, f"{file} is not YAML this guard can read ({error})", "fix the workflow")]
+    source_lines = text.splitlines()  # line numbers for findings only
     environment: list = []
     uses, scripts = workflow_parts(text, environment)
     findings = check_environment(environment, file)
@@ -3415,7 +3591,10 @@ MANIFEST_ACCEPT = ", ".join([*sorted(INDEX_TYPES), "application/vnd.oci.image.ma
                              "application/vnd.docker.distribution.manifest.v2+json"])
 # The guard's own tests name synthetic pins; they are not pins to refresh.
 IMAGE_PIN_EXEMPT = frozenset({"tests/test_workflow_pins.py", "tests/test_image_supply_chain_pins.py"})
-IMAGE_PIN = re.compile(r"(?<![\w./:@-])" + PINNED_IMAGE.pattern + r"(?![0-9a-f])")
+# A pin starts where no name, path or registry character precedes it, or
+# right after a `docker://` or `docker-image://` transport.
+IMAGE_PIN = re.compile(r"(?:(?<![\w./:@-])|(?<=docker://)|(?<=docker-image://))" + PINNED_IMAGE.pattern
+                       + r"(?![0-9a-f])")
 
 
 def manifest_url(name: str, tag: str) -> str:
@@ -3636,19 +3815,30 @@ def report(upstream: Upstream, root: Path = ROOT, out=sys.stdout) -> int:
     """Print every pin beside what upstream says now; 1 when any differs."""
     moved = 0
     seen = {}
+    # Every lookup that fails is printed UNRESOLVED and counted, and the
+    # report goes on: one upstream's failure must not hide the other pins.
     for pin in action_pins(root):
         key = (pin.repository, pin.ref)
         if key not in seen:
-            seen[key] = upstream.resolve(pin.repository, pin.ref)
-        now = seen[key]
-        state = "same" if now == pin.sha else f"MOVED to {now}"
-        moved += now != pin.sha
+            try:
+                seen[key] = (upstream.resolve(pin.repository, pin.ref), None)
+            except Exception as error:
+                seen[key] = (None, f"{type(error).__name__}: {error}")
+        now, error = seen[key]
+        state = f"UNRESOLVED ({error})" if now is None else ("same" if now == pin.sha else f"MOVED to {now}")
+        moved += state != "same"
         print(f"action  {pin.file}:{pin.line}  {pin.action}  {pin.ref}  {pin.sha}  {state}", file=out)
     for path in hashed_files(root):
         file = path.relative_to(root).as_posix()
         for requirement in parse_requirements(path.read_text(encoding="utf-8")).requirements:
-            files = upstream.hashes(requirement.name, requirement.version)
-            latest = upstream.latest(requirement.name)
+            try:
+                files = upstream.hashes(requirement.name, requirement.version)
+                latest = upstream.latest(requirement.name)
+            except Exception as error:
+                moved += 1
+                print(f"package {file}:{requirement.line}  {requirement.name}=={requirement.version}  "
+                      f"UNRESOLVED ({type(error).__name__}: {error})", file=out)
+                continue
             hashes = "hashes same" if sorted(requirement.hashes) == files else "HASHES DIFFER from PyPI"
             newer = "" if latest == requirement.version else f"; PyPI's newest is {latest}"
             moved += hashes != "hashes same"
@@ -3796,12 +3986,16 @@ def main(argv=None, upstream: Upstream | None = None, root: Path = ROOT) -> int:
         if not ACTION.fullmatch(value):
             parser.error(f"--action {value!r} is not owner/repo[/path]@ref")
         name, ref = value.rsplit("@", 1)
+        if name in targets:
+            parser.error(f"--action names {name} twice; name each action once")
         targets[name] = ref
     versions = {}
     for value in args.requirement:
         name, separator, version = value.partition("==")
         if not separator or not name or not version:
             parser.error(f"--requirement {value!r} is not name==version")
+        if canonical(name) in versions:
+            parser.error(f"--requirement names {name} twice; name each package once")
         versions[canonical(name)] = version
     files = [path if path.is_absolute() else root / path for path in args.hash_file]
     images = {}
@@ -3809,6 +4003,8 @@ def main(argv=None, upstream: Upstream | None = None, root: Path = ROOT) -> int:
         match = IMAGE_TARGET.fullmatch(value)
         if not match:
             parser.error(f"--image {value!r} is not repository:tag (the digest is what write looks up)")
+        if match["name"] in images:
+            parser.error(f"--image names {match['name']} twice; name each repository once")
         images[match["name"]] = match["tag"]
     if images and args.refresh_images:
         parser.error("--image and --refresh-images move different sets of pins; pass one")

@@ -1061,15 +1061,18 @@ def image_job(body: str, steps: str = "      - run: echo hi\n") -> str:
     (f"    services:\n      postgres:\n        image: {PINNED}\n", False),
     (f"    container: {PINNED}\n", False),
     (f"    container:\n      image: {OWN}\n", False),
-    ("    services:\n      postgres:\n        image: pgvector/pgvector:pg18\n", True),
-    ("    container: python:3.12\n", True),
-    ("    container:\n      image: python:3.12\n", True),
-    ("    container:\n      image: ${{ matrix.image }}\n", True),
-    (f"    services:\n      postgres:\n        image: postgres@sha256:{DIGEST}\n", True),
+    ("    services:\n      postgres:\n        image: pgvector/pgvector:pg18\n", "its tag can move"),
+    ("    container: python:3.12\n", "its tag can move"),
+    ("    container:\n      image: python:3.12\n", "its tag can move"),
+    ("    container:\n      image: ${{ matrix.image }}\n", "a ${{ }} expression names it"),
+    (f"    services:\n      postgres:\n        image: postgres@sha256:{DIGEST}\n", "without the tag it was pinned from"),
 ])
 def test_a_job_container_or_service_names_its_image_by_tag_and_digest(tmp_path, body, refused):
     found = reasons(make_root(tmp_path, "", jobs=image_job(body)))
-    assert bool(found) == refused, found
+    if refused is False:
+        assert found == [], found
+    else:
+        assert any(refused in reason for reason in found), found
 
 
 BUILDX = f"docker/setup-buildx-action@{SHA} # v3"
@@ -1082,16 +1085,22 @@ QEMU = f"docker/setup-qemu-action@{SHA} # v3"
     (f"      - uses: {BUILDX}\n        with:\n          driver-opts: |\n            network=host\n"
      f"            image=moby/buildkit:v0.35.2@sha256:{DIGEST}\n", False),
     (f"      - uses: {BUILDX}\n        with:\n          driver: docker\n", False),
-    (f"      - uses: {BUILDX}\n", True),
-    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: network=host\n", True),
-    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: image=moby/buildkit:buildx-stable-1\n", True),
-    (f"      - uses: {QEMU}\n", True),
-    (f"      - uses: {QEMU}\n        with:\n          image: tonistiigi/binfmt@sha256:{DIGEST}\n", True),
+    (f"      - uses: {BUILDX}\n", "starts the image its own default names"),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: network=host\n",
+     "starts the image its own default names"),
+    (f"      - uses: {BUILDX}\n        with:\n          driver-opts: image=moby/buildkit:buildx-stable-1\n",
+     "its tag can move"),
+    (f"      - uses: {QEMU}\n", "starts the image its own default names"),
+    (f"      - uses: {QEMU}\n        with:\n          image: tonistiigi/binfmt@sha256:{DIGEST}\n",
+     "without the tag it was pinned from"),
     (f"      - uses: {QEMU}\n        with:\n          image: tonistiigi/binfmt:qemu-v9@sha256:{DIGEST}\n", False),
 ])
 def test_an_action_that_starts_an_image_is_given_one_pinned_by_digest(tmp_path, step, refused):
     found = reasons(make_root(tmp_path, "", jobs=image_job("", step)))
-    assert bool(found) == refused, found
+    if refused is False:
+        assert found == [], found
+    else:
+        assert any(refused in reason for reason in found), found
 
 
 IMAGE_COMPOSE = {
@@ -1110,9 +1119,10 @@ IMAGE_COMPOSE = {
     f"docker run --rm {OWN} version",
     'docker run --rm "ghcr.io/${OWNER_LC}/pseudolife-pg:18-${VERSION}" true',
     f'image="{PINNED}"\ndocker run --rm "$image" true',
-    "docker compose -f ops/compose.yml up --wait",
+    "docker compose -f ops/compose.yml up --build --wait",
     "docker compose -f ops/compose-bad.yml down",
     "docker compose -p x -f ops/compose-bad.yml logs",
+    'docker build -t app:local -f ops/Dockerfile ops\n'
     'compose() {\n  docker compose -p x -f ops/compose.yml -f "$RUNNER_TEMP/extra.yml" "$@"\n}\ncompose up',
     f"docker build --build-arg BASE={PINNED} --build-arg GIT_SHA=\"$GITHUB_SHA\" -f ops/Dockerfile.base ops",
     "docker build --progress=plain -f ops/Dockerfile.base -t app:prep .",
@@ -1417,9 +1427,9 @@ def test_a_build_is_trusted_only_when_this_guard_read_its_dockerfile(tmp_path, s
     "docker buildx build --load -t app:prep -f ops/ok.df ops\ndocker run --rm app:prep true",
     "docker build -t app:prep -f ops/ok.df ops\ndocker run --rm --pull never app:prep true",
     "docker build -t app:prep ops\ndocker run --rm app:prep true",  # ops/Dockerfile, read by default
-    "docker compose -f ops/compose-build-ok.yml up --wait",
-    "docker compose -f ops/compose-build-string.yml up --wait",
-    'docker compose -f ops/compose.yml -f "$RUNNER_TEMP/overlay.yml" up -d',  # a step-written overlay: a named gap
+    "docker compose -f ops/compose-build-ok.yml up --build --wait",
+    "docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml up --wait",
+    'docker compose -f ops/compose.yml -f "$RUNNER_TEMP/overlay.yml" up --build -d',  # a step-written overlay: a named gap
     "docker buildx imagetools inspect python:3.12",  # reads metadata, starts nothing
     f"docker buildx imagetools create -t example.com/mirror/python:3.12 {PINNED}",
 ])
@@ -1636,9 +1646,277 @@ def test_compose_builds_and_pulls_are_read_as_compose_reads_them(tmp_path, scrip
 
 @pytest.mark.parametrize("script", [
     "docker compose -f ops/compose-build-string.yml up --pull never",
-    "docker compose -f ops/compose-build-string.yml up --pull missing --wait",
     "docker build -t app:prep -f ops/ok.df ops\ndocker compose -f ops/compose-missing.yml up",
-    "docker compose --project-directory ops -f ops/sub/compose-string.yml up",  # ops/Dockerfile
+    "docker compose --project-directory ops -f ops/sub/compose-string.yml up --build",  # ops/Dockerfile
 ])
 def test_compose_forms_that_build_from_the_checkout_or_pull_nothing_pass(tmp_path, script):
     assert reasons(make_root(tmp_path, f"- run: |\n{textwrap.indent(script, '    ')}\n", COMPOSE_ROUND2)) == []
+
+
+# --- review round 4 ---------------------------------------------------------------
+
+def run_reasons(tmp_path, script: str, files: dict, extra: str = "") -> list[str]:
+    return reasons(make_root(tmp_path, f"- run: |\n{textwrap.indent(script, '    ')}\n{extra}", files))
+
+
+COMPOSE_ROUND4 = {
+    **COMPOSE_ROUND2,
+    "ops/compose-policy-build.yml": "services:\n  app:\n    build: .\n    image: python:3.12\n    pull_policy: build\n",
+    "ops/compose-policy-never.yml": "services:\n  app:\n    build: .\n    image: python:3.12\n    pull_policy: never\n",
+    "ops/compose-no-image.yml": "services:\n  app:\n    build: .\n",
+    "ops/compose-mixed.yml": "services:\n  db:\n    image: postgres:18\n  app:\n    build: .\n    image: python:3.12\n",
+    "ops/compose-daily-free.yml": "services:\n  app:\n    image: app:prep\n  other:\n    build: .\n    image: python:3.12\n",
+    "ops/compose-mixed-ok.yml": f"services:\n  db:\n    image: {PINNED}\n  app:\n    build: .\n    image: python:3.12\n",
+}
+
+
+# Compose's default pull_policy is `missing`: a service with both `build:` and
+# `image:` pulls that image first when it is not present, and builds only when
+# the pull fails. Only `pull_policy: build` or `never`, `--build`, `--pull
+# never` or the `build` subcommand say it is not pulled.
+@pytest.mark.parametrize(("script", "why"), [
+    ("docker compose -f ops/compose-build-pull.yml up -d", "its tag can move"),
+    ("docker compose -f ops/compose-build-pull.yml run --rm app true", "its tag can move"),
+    ("docker compose -f ops/compose-build-pull.yml create", "its tag can move"),
+    ("docker compose -f ops/compose-build-string.yml up -d", "no earlier step of this job built and loaded `app:local`"),
+    ("docker compose -f ops/compose-build-string.yml up --pull missing -d", "no earlier step of this job built"),
+    ("docker compose -f ops/compose-mixed.yml pull --ignore-buildable", "`postgres:18`"),
+    # `--ignore-buildable` skips only the buildable service: the other is pulled, even under a tag a step built.
+    ("docker build -t app:prep -f ops/ok.df ops\ndocker compose -f ops/compose-daily-free.yml pull --ignore-buildable",
+     "fetches it from a registry even though an earlier step built it"),
+    ("docker compose -f ops/compose-mixed.yml pull", "`python:3.12`"),
+])
+def test_a_buildable_compose_service_is_judged_unless_it_is_shown_not_to_pull(tmp_path, script, why):
+    found = run_reasons(tmp_path, script, COMPOSE_ROUND4)
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize("script", [
+    "docker compose -f ops/compose-build-pull.yml up --build -d",
+    "docker compose -f ops/compose-build-pull.yml up --pull never -d",
+    "docker compose -f ops/compose-build-pull.yml build",
+    "docker compose -f ops/compose-mixed.yml build",  # builds app; starts and pulls nothing
+    "docker compose -f ops/compose-policy-build.yml up -d",
+    "docker compose -f ops/compose-policy-never.yml up -d",
+    "docker compose -f ops/compose-no-image.yml up -d",  # compose names and builds the image itself
+    "docker compose -f ops/compose-mixed-ok.yml pull --ignore-buildable",
+    "docker build -t app:local -f ops/ok.df ops\ndocker compose -f ops/compose-build-string.yml up -d",
+])
+def test_a_buildable_compose_service_that_is_built_not_pulled_passes(tmp_path, script):
+    assert run_reasons(tmp_path, script, COMPOSE_ROUND4) == []
+
+
+CD_FILES = {
+    **BUILD_FILES,
+    "x.df": f"FROM {PINNED}\n",
+    "sub/x.df": "FROM ubuntu:latest\n",
+    "sub/compose.yml": "services:\n  db:\n    image: postgres:18\n",
+    "compose.yml": f"services:\n  db:\n    image: {PINNED}\n",
+}
+
+
+# A docker or compose path after a directory change, or under a working
+# directory this guard cannot read, is refused with that cause.
+@pytest.mark.parametrize(("script", "extra", "why"), [
+    ("cd sub\ndocker build -t example/app:1 -f x.df .\ndocker run --rm example/app:1 true", "",
+     "follows a directory change"),
+    ("cd sub\ndocker build -t example/app:1 .", "", "follows a directory change"),
+    ("cd ops\ndocker build -f Dockerfile.base .", "", "follows a directory change"),
+    ("pushd sub\ndocker compose -f compose.yml up -d", "", "follows a directory change"),
+    ('cd ops\ndocker compose --project-directory . -f "$GITHUB_WORKSPACE/ops/compose.yml" up --build -d', "",
+     "follows a directory change"),
+    ("docker build -f ops/ok.df .", "  working-directory: ${{ matrix.dir }}\n", "is an expression"),
+    ("docker compose -f compose.yml up -d", "  working-directory: ${{ matrix.dir }}\n", "is an expression"),
+])
+def test_a_docker_path_after_a_directory_change_is_refused_with_its_cause(tmp_path, script, extra, why):
+    found = run_reasons(tmp_path, script, CD_FILES, extra)
+    assert any(why in reason for reason in found), found
+    assert not any("the checkout does not have" in reason for reason in found), found
+
+
+@pytest.mark.parametrize(("script", "extra"), [
+    ("docker build -t app:prep -f ops/ok.df ops\ncd ops\ndocker run --rm app:prep true", ""),
+    ('cd ops\ndocker build -t app:prep -f "$GITHUB_WORKSPACE/ops/ok.df" .\ndocker run --rm app:prep true', ""),
+    ('cd ops\ndocker compose -f "$GITHUB_WORKSPACE/compose.yml" up -d', ""),
+    ("docker build -t app:prep -f ok.df .\ndocker run --rm app:prep true", "  working-directory: ops\n"),
+])
+def test_a_docker_path_this_guard_can_place_passes(tmp_path, script, extra):
+    assert run_reasons(tmp_path, script, CD_FILES, extra) == []
+
+
+# Every file the guard opens is read before its shape or encoding is used: a
+# bad one is a finding that names it, never a crash.
+@pytest.mark.parametrize(("files", "script", "why"), [
+    ({"ops/c.yml": "services:\n  - db\n"}, "docker compose -f ops/c.yml up -d", "`services:` in ops/c.yml"),
+    ({"ops/c.yml": "services:\n  db:\n    image: x\n    pull_policy: [always]\n"},
+     "docker compose -f ops/c.yml up -d", "`pull_policy`"),
+    ({"ops/c.yml": "services:\n  app:\n    build:\n      context: .\n      frob: 1\n      1: x\n    image: x:1\n"},
+     "docker compose -f ops/c.yml up --build -d", "`build.1`"),
+    ({"ops/c.yml": b"services:\n  db:\n    image: caf\xe9\n"}, "docker compose -f ops/c.yml up -d", "not UTF-8"),
+    ({"ops/x.df": b"# caf\xe9\nFROM python:3.12\n"}, "docker build -f ops/x.df ops", "not UTF-8"),
+    ({"ops/req.txt": b"# caf\xe9\n"}, "pip install --require-hashes -r ops/req.txt", "not UTF-8"),
+])
+def test_a_file_the_guard_cannot_read_is_a_finding_not_a_crash(tmp_path, files, script, why):
+    root = make_root(tmp_path, f"- run: |\n{textwrap.indent(script, '    ')}\n")
+    for path, content in files.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(content if isinstance(content, bytes) else content.encode())
+    found = [finding.reason for finding in pins.check(root)]
+    assert any(why in reason for reason in found), found
+
+
+def test_a_tracked_dockerfile_workflow_or_action_that_is_not_utf8_is_a_finding(tmp_path):
+    root = make_root(tmp_path, "- uses: ./.github/actions/a\n", {".github/actions/a/action.yml": "runs:\n  using: composite\n  steps: []\n"})
+    (root / "ops").mkdir()
+    (root / "ops/Dockerfile.latin").write_bytes(b"# caf\xe9\nFROM scratch\n")
+    (root / ".github/workflows/latin.yml").write_bytes(b"on: push\n# caf\xe9\njobs: {}\n")
+    (root / ".github/actions/a/action.yml").write_bytes(b"# caf\xe9\nruns:\n  using: composite\n  steps: []\n")
+    found = [(finding.file, finding.reason) for finding in pins.check(root)]
+    for file in ("ops/Dockerfile.latin", ".github/workflows/latin.yml", ".github/actions/a/action.yml"):
+        assert any(where == file and "not UTF-8" in reason for where, reason in found), found
+
+
+def test_a_workflow_that_is_not_yaml_is_a_finding(tmp_path):
+    root = make_root(tmp_path, "- run: echo hi\n")
+    (root / ".github/workflows/broken.yml").write_text("on: push\njobs: [\n", encoding="utf-8")
+    found = [(finding.file, finding.reason) for finding in pins.check(root)]
+    assert any(file == ".github/workflows/broken.yml" and "not YAML" in reason for file, reason in found), found
+
+
+# A local tag that nothing built is refused for that cause.
+@pytest.mark.parametrize(("script", "why"), [
+    ("docker run --rm app:prep true", "no earlier step of this job built and loaded `app:prep`"),
+    ("docker build -t app:prep -f ops/ok.df ops\ndocker run --rm --pull always app:prep true",
+     "fetches it from a registry even though an earlier step built it"),
+])
+def test_an_image_nothing_built_is_refused_with_the_true_cause(tmp_path, script, why):
+    found = run_reasons(tmp_path, script, BUILD_FILES)
+    assert any(why in reason for reason in found), found
+
+
+# A plain `docker build` runs on the engine's default builder, which loads
+# what it builds, whatever builder `docker buildx use` or setup-buildx-action
+# selected (https://docs.docker.com/build/builders/); BUILDX_BUILDER and the
+# action's `install: true` send it to another builder, which does not.
+def test_a_plain_docker_build_after_setup_buildx_is_still_loaded(tmp_path):
+    steps = (f"      - uses: {BUILDX}\n        with:\n          driver-opts: image=moby/buildkit:v0.35.2@sha256:{DIGEST}\n"
+             "      - run: |\n          docker build -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n")
+    assert reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps))) == []
+
+
+@pytest.mark.parametrize(("steps", "why"), [
+    ("      - run: |\n          docker build -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n"
+     "        env:\n          BUILDX_BUILDER: builder\n", "BUILDX_BUILDER"),
+    ('      - run: echo "BUILDX_BUILDER=builder" >> "$GITHUB_ENV"\n'
+     "      - run: |\n          docker build -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n",
+     "BUILDX_BUILDER"),
+    (f"      - uses: {BUILDX}\n        with:\n          install: true\n"
+     f"          driver-opts: image=moby/buildkit:v0.35.2@sha256:{DIGEST}\n", "`install: true`"),
+    ("      - run: docker build --builder b -t app:prep -f ops/ok.df ops\n", "an option this guard does not read"),
+    ("      - run: docker buildx install\n", "not a subcommand this guard reads"),
+])
+def test_a_plain_build_sent_to_another_builder_is_refused(tmp_path, steps, why):
+    found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps)))
+    assert any(why in reason for reason in found), found
+
+
+def test_a_plain_build_with_load_may_run_under_buildx_builder(tmp_path):
+    steps = ("      - run: |\n          docker build --load -t app:prep -f ops/ok.df ops\n          docker run --rm app:prep true\n"
+             "        env:\n          BUILDX_BUILDER: builder\n")
+    assert reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", steps))) == []
+
+
+# BuildKit splits a Dockerfile only at a newline: a form feed, file separator
+# or Unicode line separator is part of its line.
+@pytest.mark.parametrize("text", [
+    f"FROM {PINNED}\nRUN echo a\x0cFROM ubuntu:latest\n",
+    f"FROM {PINNED}\nRUN echo a FROM ubuntu:latest\n",
+    f"FROM {PINNED}\nRUN echo a\x1cFROM ubuntu:latest\n",
+    f"FROM {PINNED}\r\nRUN echo a\r\n",
+])
+def test_a_dockerfile_is_split_into_lines_only_at_a_newline(text):
+    assert dockerfile_reasons(text) == []
+
+
+def test_build_args_and_driver_opts_are_split_only_at_a_newline(tmp_path):
+    step = (f"      - uses: docker/build-push-action@{SHA} # v6\n        with:\n          context: ops\n"
+            "          file: ops/Dockerfile.base\n          build-args: \"GIT=1\\fBASE=ubuntu:latest\"\n")
+    found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", step)))
+    assert not any("ARG BASE" in reason for reason in found), found
+
+
+# BUILDKIT_SYNTAX chooses the frontend image, as `# syntax=` does, and an SBOM
+# runs a scanner image a tag chooses.
+@pytest.mark.parametrize(("script", "why"), [
+    ("docker build --build-arg BUILDKIT_SYNTAX=docker/dockerfile:1 -f ops/ok.df ops", "BUILDKIT_SYNTAX"),
+    ("docker build --build-arg BUILDKIT_SYNTAX -f ops/ok.df ops", "BUILDKIT_SYNTAX"),
+    ("docker compose -f ops/c-syntax.yml up --build -d", "BUILDKIT_SYNTAX"),
+    ("docker compose -f ops/c-syntax-list.yml up --build -d", "BUILDKIT_SYNTAX"),
+    ("docker build --sbom=true -f ops/ok.df ops", "SBOM"),
+    ("docker buildx build --sbom=generator=example/scanner:1 -f ops/ok.df ops", "SBOM"),
+])
+def test_a_build_that_chooses_its_frontend_or_scanner_image_is_refused(tmp_path, script, why):
+    files = {**BUILD_FILES,
+             "ops/c-syntax.yml": "services:\n  app:\n    build:\n      context: .\n      dockerfile: ok.df\n"
+                                 "      args:\n        BUILDKIT_SYNTAX: docker/dockerfile:1\n",
+             "ops/c-syntax-list.yml": "services:\n  app:\n    build:\n      context: .\n      dockerfile: ok.df\n"
+                                      "      args:\n        - BUILDKIT_SYNTAX=docker/dockerfile:1\n"}
+    found = run_reasons(tmp_path, script, files)
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize(("with_", "why"), [
+    ("context: ops\n          file: ops/ok.df\n          build-args: |\n            BUILDKIT_SYNTAX=docker/dockerfile:1\n",
+     "BUILDKIT_SYNTAX"),
+    ("context: ops\n          file: ops/ok.df\n          sbom: true\n", "SBOM"),
+    ("context: ops\n          file: ops/ok.df\n          attests: type=sbom\n", "SBOM"),
+    (f"context: ops\n          file: ops/ok.df\n          build-args: |\n            BUILDKIT_SYNTAX=docker/dockerfile:1@sha256:{DIGEST}\n",
+     None),
+    ("context: ops\n          file: ops/ok.df\n          sbom: false\n          provenance: mode=max\n", None),
+    ("context: ops\n          file: ops/ok.df\n          attests: type=provenance,mode=max\n", None),
+])
+def test_build_push_action_may_not_choose_its_frontend_or_scanner_image(tmp_path, with_, why):
+    step = f"      - uses: docker/build-push-action@{SHA} # v6\n        with:\n          {with_}"
+    found = reasons(make_root(tmp_path, "", BUILD_FILES, jobs=image_job("", step)))
+    if why is None:
+        assert found == [], found
+    else:
+        assert any(why in reason for reason in found), found
+
+
+def test_a_pinned_frontend_build_argument_passes(tmp_path):
+    script = f"docker build --build-arg BUILDKIT_SYNTAX=docker/dockerfile:1@sha256:{DIGEST} -f ops/ok.df ops"
+    assert run_reasons(tmp_path, script, BUILD_FILES) == []
+
+
+# A `docker://` or `docker-image://` reference is an image pin `report` and
+# `write` see.
+def test_image_pins_include_a_reference_behind_a_docker_transport(tmp_path):
+    root = make_root(tmp_path, "", {"ops/a.txt": f"docker://{PINNED}\ndocker-image://{PINNED_B}\n"})
+    assert [(pin.name, pin.tag) for pin in pins.image_pins(root)] == [("python", "3.12-slim"),
+                                                                      ("debian", "trixie-slim")]
+
+
+# report goes on past any lookup it cannot make, so one failure hides no pin.
+def test_report_goes_on_past_an_action_or_package_it_cannot_resolve(tmp_path):
+    root = image_root(tmp_path)
+    (root / "rust/ci").mkdir(parents=True, exist_ok=True)
+    (root / "rust/ci/requirements-x.txt").write_text(f"pyyaml==6.0.4 --hash=sha256:{DIGEST}\n", encoding="utf-8")
+    upstream = FakeRegistry({("python", "3.12-slim"): (DIGEST, INDEX), ("debian", "trixie-slim"): (DIGEST_B, INDEX),
+                             ("moby/buildkit", "buildx-stable-1"): (DIGEST, INDEX)})  # no action ref, no package
+    out = io.StringIO()
+    assert pins.report(upstream, root, out) == 1
+    text = out.getvalue()
+    assert "docker/setup-buildx-action" in text and "UNRESOLVED" in text, text
+    assert len([line for line in text.splitlines() if line.startswith("image")]) == 4, text
+
+
+@pytest.mark.parametrize("argv", [
+    ["write", "--image", "python:3.13-slim", "--image", "python:3.14-slim"],
+    ["write", "--action", "docker/setup-buildx-action@v3", "--action", "docker/setup-buildx-action@v4"],
+    ["write", "--requirement", "pyyaml==6.0.4", "--requirement", "PyYAML==6.0.5"],
+])
+def test_write_refuses_one_target_named_twice(tmp_path, argv, capsys):
+    with pytest.raises(SystemExit):
+        pins.main(argv, upstream=FakeRegistry(), root=image_root(tmp_path))
+    assert "twice" in capsys.readouterr().err

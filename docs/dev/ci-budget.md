@@ -204,7 +204,11 @@ repository publishes, one an earlier step of the same job built and loaded,
 and in a Dockerfile `scratch`, an earlier stage, or a build argument whose
 default is one of those or a local tag `LOCAL_IMAGES` lists. A build is read
 from its Dockerfile in the checkout, whatever the file is called, with the
-build arguments it passes, and one the guard cannot read is refused.
+build arguments it passes, and one the guard cannot read is refused, as is
+one that chooses its BuildKit frontend (`BUILDKIT_SYNTAX`) or generates an
+SBOM, whose scanner is an image a tag chooses. A compose service with both
+`build:` and `image:` pulls that image first unless `pull_policy: build` or
+`never`, `--build` or the `build` subcommand says it is built instead.
 `tests/test_image_supply_chain_pins.py` scans the tracked tree for the
 third-party repositories it lists, so an image named inside a test's code
 carries its digest too, and one `repository:tag` names one digest
@@ -212,17 +216,22 @@ everywhere. A pinned build no longer follows its base tags, so the pins
 move only when someone moves them:
 
 ```bash
-python rust/ci/workflow_pins.py report                     # every image pin beside what its tag names now; exit 1 when one moved
-python rust/ci/workflow_pins.py write --refresh-images     # every pin to the digest its own tag names now
+python rust/ci/workflow_pins.py report                     # every pin beside what upstream names now; exit 1 when one moved or could not be checked
+python rust/ci/workflow_pins.py write --refresh-images     # every image pin to the digest its own tag names now
 python rust/ci/workflow_pins.py write --image <repository>:<tag>   # every pin of one repository to that tag
 python rust/ci/workflow_pins.py check                      # offline: the guard over the rewritten files
 ```
 
 `report` asks each registry by an anonymous HEAD request, which is not a
-pull and spends no credential, and names a pin it cannot resolve and goes
-on; `write` resolves every digest, and refuses one that names a single
-platform's manifest rather than an index, before it writes any file (with
-`--refresh-actions` too, before any action pin), then prints each change. A moved PostgreSQL base
+pull and spends no credential. It prints a pin whose lookup fails (an
+action, a package or an image) as UNRESOLVED and goes on, and it exits 1
+when any pin moved, its hashes differ, its digest no longer names a
+multi-platform index, or it could not be resolved. `write` resolves every
+digest, refuses one that names a single platform's manifest rather than an
+index, and refuses `--image` naming one repository twice or a repository
+pinned under more than one tag, all before it writes any file (with
+`--refresh-actions` too, before any action pin), then prints each change.
+A moved PostgreSQL base
 still meets the release workflow's collation check
 (`rust/ci/pg_image_identity.py` against `ops/pg-image-identity.json`), which
 refuses a PostgreSQL image whose OS release, C or ICU library or major
