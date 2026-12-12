@@ -178,15 +178,15 @@ fn mcp_memory_fact_set<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
 }
 
 /// The most of a value `memory_fact_set` echoes back (#2392): long enough to
-/// recognise the text, short next to the multi-kilobyte handoffs the plugin
-/// has sessions rewrite every turn.
+/// recognise the text, short next to the multi-kilobyte session handoffs
+/// the plugin asks sessions to keep current.
 const ECHO_MAX_BYTES: usize = 200;
 
 /// `memory_fact_set`'s answer without echoing long values back in full
 /// (#2392): the value the caller just sent, and the previous value it
 /// replaced (`supersedes_value`, also on a `contested` answer's `current`),
 /// are cut to [`ECHO_MAX_BYTES`] with `…` and their full length in bytes as
-/// `<field>_bytes`; `memory_history` still serves every version whole. A
+/// `<field>_bytes`; `memory_history` still returns them whole. A
 /// `contested` answer keeps both competing values whole, since the caller
 /// acts on their difference, and a value that is not what was sent (a
 /// `confirmed` near-duplicate keeps the stored one) is kept whole too. REST
@@ -584,13 +584,22 @@ mod tests {
         assert!(answer["superseded_by_value"].is_null());
         assert!(answer.get("superseded_by_value_bytes").is_none());
 
-        // A cut never splits a character.
-        let wide = "é".repeat(400);
+        // A cut never splits a character: byte 200 falls inside the first
+        // "é", so the cut steps back to the 199 bytes before it.
+        let wide = format!("{}{}", "a".repeat(ECHO_MAX_BYTES - 1), "é".repeat(100));
         let mut answer = json!({"action": "inserted", "value": wide});
         trim_echo(&mut answer, &wide);
-        let value = answer["value"].as_str().unwrap();
-        assert!(value.len() <= ECHO_MAX_BYTES + "…".len(), "{value}");
-        assert_eq!(answer["value_bytes"], 800);
+        assert_eq!(
+            answer["value"],
+            format!("{}…", "a".repeat(ECHO_MAX_BYTES - 1))
+        );
+        assert_eq!(answer["value_bytes"], ECHO_MAX_BYTES - 1 + 200);
+
+        // A verbatim rewrite the bank confirms is the value sent: cut too.
+        let same = long("s");
+        let mut answer = json!({"action": "confirmed", "value": same});
+        trim_echo(&mut answer, &same);
+        assert_eq!(answer["value_bytes"], 3_500);
 
         // Near-miss: values at the bound, and a stored value that is not the
         // one sent, come back whole with no lengths.
