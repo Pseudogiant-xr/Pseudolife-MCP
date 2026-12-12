@@ -2001,6 +2001,58 @@ async fn forgetting_what_a_note_was_compacted_into_leaves_its_facts_alone() {
     }
 }
 
+/// Final review B2: a digest the forget retires stays as a superseded row,
+/// yet counts as forgotten, so where digests are dream input (not the
+/// default; `memory.dream.exclude_sources` without "digest") a claim a pass
+/// pulled from it before the forget writes nothing.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_claim_from_a_digest_the_forget_retired_writes_nothing() {
+    let (svc, ready) = fixture_service().await;
+    let caller = caller();
+    let note = "Bought Wingspan at the weekend.";
+    store_note(&svc, &ready, &caller, note).await;
+    let digest = "Session digest: bought Wingspan.";
+    let mut args = Map::new();
+    args.insert("text".into(), json!(digest));
+    args.insert("source".into(), json!("digest"));
+    crate::store::memory_store(&svc, &ready, &svc.config.memory, &caller, "fixture", &args)
+        .await
+        .unwrap();
+    let d = ready
+        .bank
+        .read()
+        .expect("bank lock")
+        .entries
+        .iter()
+        .find(|e| e.text == digest && e.source == "digest")
+        .map(|e| e.id)
+        .expect("the digest was stored");
+    let run_id = start_run(&ready, 0.0, 0, "fixture").await.unwrap();
+    let mut pass = pass(&svc, &ready, &caller, run_id);
+    pass.batch_text = digest.into();
+    // Forgetting the note retires its session's digest after the pass
+    // pulled it.
+    forget(&svc, &ready, note).await;
+    assert!(
+        !live_digests(&ready).contains(&d),
+        "the digest was not retired"
+    );
+    let (c, _) = add("board games", "Wingspan");
+    pass.claim(&c, Some(d), None, &HashSet::new(), &mut Vec::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        pass.c.tally.get("source_forgotten"),
+        Some(&json!(1)),
+        "{:?}",
+        pass.c.tally
+    );
+    assert_eq!(resident(&ready, "user", "board games"), []);
+    assert_eq!(stored(&ready, "user", "board games").await, []);
+    names_no_forgotten_entry(&ready, &[d].into()).await;
+}
+
 /// Item 1 of the second review, rollback route: a forget that lands after
 /// a rollback read the displaced value's sources and before it writes
 /// them never lets the deleted note's token back in, and the value that

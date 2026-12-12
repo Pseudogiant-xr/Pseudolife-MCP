@@ -76,6 +76,7 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::a_forget_that_cannot_save_its_slots_deletes_nothing_and_counts_it",
     "dream::run::preimage_tests::forget_sources::an_unsourced_claim_leaves_the_member_it_confirms_unknown",
     "dream::run::preimage_tests::forget_sources::an_exempt_confirm_does_not_keep_a_member_through_a_forget_of_its_note",
+    "dream::run::preimage_tests::forget_sources::a_claim_from_a_digest_the_forget_retired_writes_nothing",
     "dream::run::preimage_tests::forget_sources::a_rollback_restores_the_sources_a_value_had",
     "dream::run::preimage_tests::forget_sources::a_rollback_after_a_forget_does_not_bring_back_a_replaced_value_only_that_note_supplied",
     "dream::run::preimage_tests::forget_sources::a_rollback_after_a_forget_does_not_bring_back_a_removed_member_only_that_note_supplied",

@@ -264,20 +264,20 @@ pub(crate) async fn settle_source(
     Ok(settle(source, |id| state_of(&states, ws, id)))
 }
 
-/// One entry's state from [`entry_states`]: absent from PostgreSQL is
-/// forgotten when a forget in this process deleted it, otherwise gone (the
-/// capacity limit dropped it).
+/// One entry's state from [`entry_states`]: an entry a forget in this
+/// process deleted, or retired as a digest (whose row stays, superseded),
+/// is forgotten; otherwise absent from PostgreSQL is gone (the capacity
+/// limit dropped it).
 pub(crate) fn state_of(
     states: &HashMap<i64, crate::stores::sources::EntryState>,
     ws: &crate::episodes::WriteState,
     id: i64,
 ) -> crate::stores::sources::EntryState {
     use crate::stores::sources::EntryState;
-    match states.get(&id) {
-        Some(s) => *s,
-        None if ws.forgotten_entries.contains(&id) => EntryState::Forgotten,
-        None => EntryState::Gone,
+    if ws.forgotten_entries.contains(&id) {
+        return EntryState::Forgotten;
     }
+    states.get(&id).copied().unwrap_or(EntryState::Gone)
 }
 
 /// What PostgreSQL holds now of each of `ids`, the caller holding the
@@ -626,6 +626,23 @@ mod tests {
         // of `CortexWriteArgs::new` (the dream, a rollback replay) gets.
         assert_eq!(a.source, crate::stores::sources::Source::Hand);
         assert_eq!(d.source, crate::stores::sources::Source::None);
+    }
+
+    /// A forget's deleted entries and retired digests are forgotten
+    /// whatever PostgreSQL still holds of them (a retired digest's row
+    /// stays, superseded); any other absent entry is gone.
+    #[test]
+    fn an_entry_the_forget_removed_or_retired_is_forgotten_whatever_its_row_says() {
+        use crate::stores::sources::EntryState;
+        let states = HashMap::from([(7, EntryState::Superseded), (8, EntryState::Live)]);
+        let mut ws = crate::episodes::WriteState::default();
+        ws.forgotten_entries.extend([7, 9]);
+        assert_eq!(state_of(&states, &ws, 7), EntryState::Forgotten);
+        assert_eq!(state_of(&states, &ws, 9), EntryState::Forgotten);
+        assert_eq!(state_of(&states, &ws, 8), EntryState::Live);
+        assert_eq!(state_of(&states, &ws, 10), EntryState::Gone);
+        ws.forgotten_entries.clear();
+        assert_eq!(state_of(&states, &ws, 7), EntryState::Superseded);
     }
 
     #[test]
