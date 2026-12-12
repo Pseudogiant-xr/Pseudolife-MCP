@@ -226,6 +226,7 @@ async fn a_send_during_a_bank_handover_stamps_past_the_other_writer() {
         .get(0);
     // The probe runs on the next initialization even inside its interval.
     ready.storage.forget_probe();
+    let writer = ready.storage.clone();
     drop(ready);
 
     // This process's session ends; another writer takes the lease, moves
@@ -242,12 +243,17 @@ async fn a_send_during_a_bank_handover_stamps_past_the_other_writer() {
             .await
             .unwrap()
             .get(0);
-        if alive == 0 {
+        // Until the client has seen its session end too: a FATAL that reaches
+        // it only after the forced probe's `SELECT 1` is read as that query's
+        // error while the client still looks open, and the probe then keeps
+        // the dead session (#2338).
+        if alive == 0 && writer.client().is_closed() {
             break;
         }
         assert!(attempt < 500, "the terminated session never ended");
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    drop(writer);
     let key = crate::storage::WRITER_LEASE_KEY;
     side.execute("SELECT pg_advisory_lock(hashtextextended($1, 0))", &[&key])
         .await
