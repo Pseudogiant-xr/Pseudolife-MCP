@@ -163,15 +163,68 @@ fn mcp_memory_fact_set<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Too
         };
         let writer = call.ident.writer.clone();
         let args = CortexWriteArgs::bind(call.args);
+        let sent = args.value.clone();
         // Python's body runs on a worker thread a disconnecting client cannot
         // stop; an admitted write runs to completion in its own task.
         let r2 = ready.clone();
-        ready
+        let mut answer = ready
             .writes
             .spawn(async move { cortex_write(&svc, &r2, &caller, writer, args).await })
             .await
-            .map_err(internal_cause)?
+            .map_err(internal_cause)??;
+        trim_echo(&mut answer, &sent);
+        Ok(answer)
     })
+}
+
+/// The most of a value `memory_fact_set` echoes back (#2392): long enough to
+/// recognise the text, short next to the multi-kilobyte handoffs the plugin
+/// has sessions rewrite every turn.
+const ECHO_MAX_BYTES: usize = 200;
+
+/// `memory_fact_set`'s answer without echoing long values back in full
+/// (#2392): the value the caller just sent, and the previous value it
+/// replaced (`supersedes_value`, also on a `contested` answer's `current`),
+/// are cut to [`ECHO_MAX_BYTES`] with `…` and their full length in bytes as
+/// `<field>_bytes`; `memory_history` still serves every version whole. A
+/// `contested` answer keeps both competing values whole, since the caller
+/// acts on their difference, and a value that is not what was sent (a
+/// `confirmed` near-duplicate keeps the stored one) is kept whole too. REST
+/// and the dream's writes call `cortex_write` and keep the full record.
+fn trim_echo(answer: &mut Value, sent: &str) {
+    let Some(map) = answer.as_object_mut() else {
+        return;
+    };
+    let contested = map.get("action").and_then(Value::as_str) == Some("contested");
+    if !contested && map.get("value").and_then(Value::as_str) == Some(sent) {
+        shorten(map, "value");
+    }
+    for field in ["supersedes_value", "superseded_by_value"] {
+        shorten(map, field);
+    }
+    if let Some(current) = map.get_mut("current").and_then(Value::as_object_mut) {
+        for field in ["supersedes_value", "superseded_by_value"] {
+            shorten(current, field);
+        }
+    }
+}
+
+/// `map[field]` cut to [`ECHO_MAX_BYTES`] on a character boundary, with its
+/// full length beside it, when it is a longer string.
+fn shorten(map: &mut Map<String, Value>, field: &str) {
+    let Some(text) = map.get(field).and_then(Value::as_str) else {
+        return;
+    };
+    if text.len() <= ECHO_MAX_BYTES {
+        return;
+    }
+    let mut end = ECHO_MAX_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let (short, bytes) = (format!("{}…", &text[..end]), text.len());
+    map.insert(field.into(), json!(short));
+    map.insert(format!("{field}_bytes"), json!(bytes));
 }
 
 /// `_entity_kind_map().get(_norm_key(entity))`: `entity_kinds` is read once
@@ -481,6 +534,10 @@ async fn emit_correction_signal(
 }
 
 #[cfg(test)]
+#[path = "fact_set_echo_tests.rs"]
+mod echo_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -501,6 +558,68 @@ mod tests {
         }
         let d = CortexWriteArgs::new("db", "host", "a");
         assert_eq!((d.confidence, d.support), (0.7, None));
+    }
+
+    /// #2392: a long value written over a long value answers with the
+    /// action, the slot and both lengths in a bounded answer; short values
+    /// and a contested answer's competing values come back whole.
+    #[test]
+    fn a_long_rewrite_answers_its_kind_and_lengths_not_the_text() {
+        let long = |c: &str| c.repeat(3_500);
+        let (new, old) = (long("n"), long("o"));
+        let mut answer = json!({
+            "action": "superseded", "entity": "session:ab", "attribute": "handoff",
+            "value": new, "supersedes_value": old, "superseded_by_value": null,
+        });
+        trim_echo(&mut answer, &new);
+        assert!(answer.to_string().len() < 700, "{answer}");
+        assert_eq!(answer["action"], "superseded");
+        assert_eq!(
+            (&answer["entity"], &answer["attribute"]),
+            (&json!("session:ab"), &json!("handoff"))
+        );
+        assert_eq!(answer["value_bytes"], 3_500);
+        assert_eq!(answer["supersedes_value_bytes"], 3_500);
+        assert_eq!(answer["value"], format!("{}…", "n".repeat(ECHO_MAX_BYTES)));
+        assert!(answer["superseded_by_value"].is_null());
+        assert!(answer.get("superseded_by_value_bytes").is_none());
+
+        // A cut never splits a character.
+        let wide = "é".repeat(400);
+        let mut answer = json!({"action": "inserted", "value": wide});
+        trim_echo(&mut answer, &wide);
+        let value = answer["value"].as_str().unwrap();
+        assert!(value.len() <= ECHO_MAX_BYTES + "…".len(), "{value}");
+        assert_eq!(answer["value_bytes"], 800);
+
+        // Near-miss: values at the bound, and a stored value that is not the
+        // one sent, come back whole with no lengths.
+        let edge = "x".repeat(ECHO_MAX_BYTES);
+        let kept = long("k");
+        let mut answer = json!({"action": "confirmed", "value": kept, "supersedes_value": edge});
+        trim_echo(&mut answer, &long("s"));
+        assert_eq!(answer["value"], json!(kept));
+        assert_eq!(answer["supersedes_value"], json!(edge));
+        assert!(
+            answer.get("value_bytes").is_none() && answer.get("supersedes_value_bytes").is_none()
+        );
+    }
+
+    /// #2392: a contested answer still shows both values whole, the parked
+    /// one and the current winner, so the caller can tell them apart even
+    /// when they share a long prefix.
+    #[test]
+    fn a_contested_answer_keeps_both_values_whole() {
+        let shared = "h".repeat(3_000);
+        let (mine, theirs) = (format!("{shared} mine"), format!("{shared} theirs"));
+        let mut answer = json!({
+            "action": "contested", "value": mine, "supersedes_value": null,
+            "current": {"value": theirs, "supersedes_value": "o".repeat(3_000)},
+        });
+        trim_echo(&mut answer, &mine);
+        assert_eq!(answer["value"], json!(mine));
+        assert_eq!(answer["current"]["value"], json!(theirs));
+        assert_eq!(answer["current"]["supersedes_value_bytes"], 3_000);
     }
 
     #[test]
