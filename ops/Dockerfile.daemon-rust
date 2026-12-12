@@ -6,9 +6,13 @@
 # library CVEs unfixed, and the daemon keeps no on-disk state tied to the
 # distribution, so moving it needs no migration (the bank server's image,
 # ops/Dockerfile.pg, does: its collations come from its own glibc).
+# Each base names its tag and the digest the tag named when it was pinned,
+# so a build no longer follows the tag; `python rust/ci/workflow_pins.py
+# report` shows when a tag has moved, and `write --refresh-images` moves the
+# pins. The apt upgrade in the final stage still runs at build time.
 # The bank server's PostgreSQL major (ops/Dockerfile.pg's pgvector/pgvector:<pgvector>-pgNN-<release>).
 ARG PG_CLIENT_MAJOR=18
-FROM rust:1.94-trixie AS builder
+FROM rust:1.94-trixie@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c AS builder
 WORKDIR /build
 COPY rust /build/rust
 # Build settings for aws-lc (operating-system seeded random source, #1688).
@@ -30,7 +34,7 @@ RUN --mount=type=cache,id=w3j-cargo-registry,target=/usr/local/cargo/registry,sh
 RUN PSEUDOLIFE_DAEMON_PDFIUM_DIR=/opt/pdfium /pseudolife-daemon provision pdfium \
     && chmod -R a+rX /opt/pdfium
 
-FROM debian:trixie-slim AS runtime-inputs
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS runtime-inputs
 # The ONNX Runtime 1.27.0 CPU wheel from PyPI is used only as a source of its
 # native library, never torch/CUDA, and needs no Python: a wheel is a zip.
 # Each hash is that wheel's PyPI SHA-256; bump both URLs, both hashes and
@@ -82,7 +86,7 @@ RUN apt-get update \
     && cp "/usr/lib/postgresql/${PG_CLIENT_MAJOR}/bin/pg_dump" /opt/pgdg/pg_dump \
     && rm -rf /tmp/pgdg.asc /var/lib/apt/lists/*
 
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ARG PG_CLIENT_MAJOR
 COPY --from=runtime-inputs /opt/pgdg/pgdg.gpg /usr/share/keyrings/pgdg.gpg
 # libpq5 from the same repository: pg_dump needs at least its own major's.

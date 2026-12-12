@@ -174,7 +174,7 @@ class ContainerTests(unittest.TestCase):
         # image; pg_dump refuses a server newer than itself (#2099).
         dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
         server = (ROOT / "ops/Dockerfile.pg").read_text(encoding="utf-8")
-        server_major = re.search(r"(?m)^FROM pgvector/pgvector:[0-9.]+-pg(\d+)-[a-z]+\s*$", server).group(1)
+        server_major = re.search(r"(?m)^FROM pgvector/pgvector:[0-9.]+-pg(\d+)-[a-z]+@sha256:[0-9a-f]{64}\s*$", server).group(1)
         client_major = re.search(r"(?m)^ARG PG_CLIENT_MAJOR=(\d+)\s*$", dockerfile).group(1)
         self.assertEqual(client_major, server_major)
         fingerprint = re.search(r"(?m)^ARG PGDG_FINGERPRINT=([0-9A-F]{40})\s*$", dockerfile)
@@ -836,10 +836,13 @@ class OwnershipRepairOnRealEngineTest(unittest.TestCase):
     container running as 10001 with no capabilities. Every container and
     volume is disposable, named with this run's tag, and removed by name."""
 
-    # The bases of both daemon image families; PSEUDOLIFE_OWNERSHIP_TEST_IMAGES
-    # names others (the published images) to check their tools too.
+    # The bases of both daemon image families, by tag and digest (the debian
+    # one is ops/Dockerfile.daemon-rust's; tests/test_image_supply_chain_pins.py
+    # keeps them equal); PSEUDOLIFE_OWNERSHIP_TEST_IMAGES names others (the
+    # published images) to check their tools too.
     IMAGES = os.environ.get("PSEUDOLIFE_OWNERSHIP_TEST_IMAGES",
-                            "debian:trixie-slim python:3.12-slim-bookworm").split()
+                            "debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 "
+                            "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64").split()
     ENTRY = ROOT / "ops/provision-daemon-models.sh"
 
     def setUp(self):

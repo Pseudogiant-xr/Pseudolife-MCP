@@ -4,7 +4,7 @@ name: w3j-container-prep
 services:
   postgres:
     # ops/Dockerfile.pg's base, so tests run the PostgreSQL we ship (a guard keeps them equal).
-    image: pgvector/pgvector:0.8.7-pg18-bookworm
+    image: pgvector/pgvector:0.8.7-pg18-bookworm@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782
     environment:
       POSTGRES_USER: w3j
       POSTGRES_PASSWORD: w3j-disposable

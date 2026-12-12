@@ -1539,7 +1539,7 @@ def test_image_job_proves_cached_models_without_network_and_retains_result():
     require_command(commands(proof["run"]), ("python", "rust/daemon/harness/image_model_proof.py"),
                     ("--image", "--postgres-image", "--models", "--out"))
     assert "w3j-daemon-rust:prep" in proof["run"]
-    assert "pgvector/pgvector:0.8.7-pg18-bookworm" in proof["run"]
+    assert "--postgres-image pgvector/pgvector:0.8.7-pg18-bookworm@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782 " in proof["run"]
     assert '"$RUNNER_TEMP/daemon-models"' in proof["run"]
     upload = next(step for step in steps if step.get("name") == "Retain network-disabled model proof")
     assert upload["if"] == "always() && steps.image-inputs.outputs.needed == 'true'"

@@ -350,7 +350,7 @@ def throwaway_pg():
                                   "start Docker with Linux containers (on Windows, Docker Desktop "
                                   "switched to Linux containers) and rerun; this case needs a "
                                   "throwaway PostgreSQL it can administer")
-    image = os.environ.get("PSEUDOLIFE_MIRROR_TEST_PG_IMAGE", "pgvector/pgvector:0.8.7-pg18-bookworm")
+    image = os.environ.get("PSEUDOLIFE_MIRROR_TEST_PG_IMAGE", "pgvector/pgvector:0.8.7-pg18-bookworm@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782")
     # `docker run` would pull a missing image itself, without a retry (#2341);
     # an image already here, a locally built one included, is used as it is.
     if subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=60).returncode:
