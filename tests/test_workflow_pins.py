@@ -3061,6 +3061,21 @@ def r7_reasons(tmp_path, shell: str, script: str, runs_on: str = "ubuntu-latest"
     ("bash", f'M=type=bind,source=/tmp,target=/x\ndocker run --rm --mount $M {PINNED} true', "",
      "may become several words"),
     ("bash", 'docker build -t "$T" -f ops/ok.df ops', "", "tags an image by a name this guard cannot read"),
+    # Only an assignment the shell keeps as written is read: an expansion,
+    # a substitution or a tilde after a colon in its value may hold commas,
+    # another field or another name when the step runs.
+    ("bash", f'M=type=bind,source=$X,target=/x\ndocker run --rm --mount "$M" {PINNED} true', "",
+     "a --mount this guard cannot read"),
+    # (A substitution already makes the step one this guard does not read.)
+    ("bash", f'M=$(cat mount.txt)\ndocker run --rm --mount "$M" {PINNED} true', "", "it holds a substitution"),
+    ("bash", f'M=type=bind,source=/a:~/b,target=/x\ndocker run --rm --mount "$M" {PINNED} true', "",
+     "a --mount this guard cannot read"),
+    ("bash", f'OPT=image={PINNED},network=$NET\ndocker buildx create --driver-opt "$OPT"', "",
+     "a --driver-opt this guard cannot read"),
+    ("bash", 'T=app:$V\ndocker build -t "$T" -f ops/ok.df ops', "", "tags an image by a name this guard cannot read"),
+    # This repository's own image names are accepted unresolved only as images.
+    ("bash", f'docker run --rm --mount "ghcr.io/${{OWNER_LC}}/pseudolife-a" {PINNED} true', "",
+     "a --mount this guard cannot read"),
     # A PowerShell assignment is never read as its literal, here as for an image.
     ("pwsh", f"$m = 'type=bind,source=/tmp,target=/x'\ndocker run --rm --mount \"$m\" {PINNED} true", "",
      "a --mount this guard cannot read"),
@@ -3111,6 +3126,8 @@ def test_a_compose_build_argument_name_it_cannot_read_is_refused(tmp_path):
     ("bash", f'M=type=bind,source=/tmp,target=/x\ndocker run --rm --mount "$M" {PINNED} true'),
     ("bash", f'OPT=image={PINNED},network=host\ndocker buildx create --driver-opt "$OPT"'),
     ("bash", 'T=app:prep\ndocker build -t "$T" -f ops/ok.df ops\ndocker run --rm "$T" true'),
+    # bash expands no glob or brace in an assignment's value.
+    ("bash", f'M=type=bind,source=/tmp/a*,target=/x\ndocker run --rm --mount "$M" {PINNED} true'),
     # Quoted, a PowerShell environment read is always one argument.
     ("pwsh", f'docker run --rm -e "$env:CONTAINER_ENV" {PINNED} true'),
 ])

@@ -124,8 +124,9 @@ the value of an option that cannot choose an image (``-e``, ``--name``, a
 compose project name, a build argument the Dockerfile does not build from),
 counts as pulling where it decides a pull (``--pull``), must resolve where
 it names an image to start, a tag a build gives, a ``--mount`` or
-``--driver-opt`` (a bash variable assigned once from a literal before the
-command; a PowerShell one is never read), or a file or a context (a path
+``--driver-opt`` (a bash variable assigned once before the command from a
+value the shell passes as written, with no expansion, substitution or
+tilde; a PowerShell one is never read), or a file or a context (a path
 under ``$GITHUB_WORKSPACE/``), or is refused, and
 where it names an image to remove or retag ends every build's credit. A
 build argument's name must be literal wherever a build is read
@@ -1891,7 +1892,10 @@ class _Read:
     fetches: list = field(default_factory=list)  # (index, line, command, arguments, why)
     commands: list = field(default_factory=list)  # every command with words, in order
     functions: set = field(default_factory=set)
-    variables: list = field(default_factory=list)  # (line, name, value or None when not a plain literal)
+    # (line, name, value or None when not a plain assignment, whether the
+    # shell passes that value as written: no expansion, substitution, glob or
+    # tilde in it)
+    variables: list = field(default_factory=list)
     variable_uses: list = field(default_factory=list)  # (line, variable text, arguments) of variable-named commands
     images: list = field(default_factory=list)  # (line, "built" | "uses", image, where) of docker commands, in order
     text: str = ""  # the step's whole script, for resolving PowerShell variables
@@ -2012,17 +2016,22 @@ def _read_one(command: Command, line: int, directory: str, root: Path, read: _Re
     head = words[0]
     if dialect == "bash" and not head.dynamic and not head.quoted and head.text in ("for", "select") \
             and len(words) >= 3 and words[2].text == "in":
-        read.variables.append((line, words[1].text, None))
+        read.variables.append((line, words[1].text, None, False))
         return  # a loop's words are data; their substitutions are read already
     if not head.dynamic and not head.quoted and head.text.lower() in ("function", "filter"):
         return  # a declaration; scan_functions collected its name
     assignments, words = _strip(words)
+    leading = command.words[:len(command.words) - len(words)]
     for assignment in assignments:
         name, _, value = assignment.partition("=")
-        read.variables.append((line, name.lstrip("$"), value if not words else None))
+        # bash expands a tilde at the start of a value and after a colon, but
+        # no glob or brace in an assignment.
+        source = next((word for word in leading if word.text == assignment), None)
+        literal = source is not None and not source.dynamic and "~" not in value
+        read.variables.append((line, name.lstrip("$"), value if not words else None, literal))
     if dialect == "pwsh" and len(command.words) >= 2 and command.words[0].dynamic \
             and command.words[1].text in ("=", "+="):
-        read.variables.append((line, command.words[0].text.lstrip("$"), None))
+        read.variables.append((line, command.words[0].text.lstrip("$"), None, False))
     if not words:
         return
     read.commands.append((line, words))
@@ -4011,6 +4020,24 @@ def _driver_images(options: list[tuple[str, str | None]]) -> tuple[str | None, l
     return (", ".join(images) if len(images) > 1 else None), images
 
 
+def _literal_word(word: Word, read: _Read, line: int) -> str | None:
+    """The text docker receives for a word it reads as fields (a --mount, a
+    --driver-opt) or a tag: the word's own text, or the value a plain bash
+    variable was assigned once before this line from a word the shell passes
+    as written; None when this guard cannot tell. This repository's own image
+    names are not accepted unresolved here, as they are as images."""
+    if not word.dynamic:
+        return word.text
+    match = re.fullmatch(r"\$\{?([A-Za-z_]\w*)\}?", word.text)
+    if not match:
+        return None
+    other, _ = _other_use(read.text, match[1], read.dialect)
+    writes = [entry for entry in read.variables if entry[1] == match[1]]
+    if other or len(writes) != 1 or writes[0][2] is None or not writes[0][3] or writes[0][0] >= line:
+        return None
+    return writes[0][2]
+
+
 def _docker_path(word: Word, directory: str, read: _Read, what: str) -> str | tuple[str, str] | None:
     """The checkout path a docker or compose path word names, as pip's
     `-r` is read: a `$GITHUB_WORKSPACE/` path anywhere, a relative one only
@@ -4104,10 +4131,11 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
                 return
             # buildx reads each --driver-opt as one CSV record of key=value
             # fields (csvToMap); a word this guard cannot read (a variable is
-            # read only as the literal it was assigned once), a record Go's
-            # CSV refuses or a second image= could name another image.
+            # read only as the literal it was assigned once, _literal_word), a
+            # record Go's CSV refuses or a second image= could name another
+            # image.
             unread, images = _driver_images(
-                [(word.text, _image_word(word, read, line)) for word in options.get("--driver-opt", [])])
+                [(word.text, _literal_word(word, read, line)) for word in options.get("--driver-opt", [])])
             if unread is not None:
                 refuse(f"`docker buildx create` passes a --driver-opt this guard cannot read (`{unread}`), which "
                        "may name the BuildKit image it starts",
@@ -4185,7 +4213,7 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
         # refused wherever it is set (check_docker_settings).
         loads = (loads or load_flag) and not outputs
         for word in tags:
-            tag = _image_word(word, read, line)
+            tag = _literal_word(word, read, line)
             if tag is None:
                 refuse(f"`docker build -t {word.text}` tags an image by a name this guard cannot read",
                        "name the tag literally, or through a bash variable assigned once from a literal")
@@ -4202,8 +4230,9 @@ def _docker_images(program: str, rest: list[Word], line: int, directory: str, ro
             refuse(f"`docker {sub}` names no image", "name the image")
             return
         for word in options.get("--mount", []):
-            # A variable assigned once from a literal is read as that literal.
-            mount = _image_word(word, read, line)
+            # A variable assigned once from a literal is read as that literal
+            # (_literal_word).
+            mount = _literal_word(word, read, line)
             fields = None if mount is None else _csv_fields(mount)
             if fields is None:
                 refuse(f"`docker run --mount {word.text}` is a --mount this guard cannot read, and a mount can name "
