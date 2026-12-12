@@ -74,10 +74,51 @@ fn park_field<'a>(agent: &'a Value, field: &str) -> &'a Value {
         flat
     }
 }
+/// Whether `id` is the id this Claude Code process's own board row carries.
+/// The plugin's hooks keep `claude-<CLAUDE_PID>.host` in the digest
+/// directory: line 1 the hash of the id the process's shim registered under
+/// (its row's episode, fixed for the shim's life), line 2 the hash of the
+/// session the record is confirmed for. `/clear` and `/resume` move the id
+/// a tool shell inherits away from the shim's, and another live process may
+/// hold a row under the id moved to, so only an id both lines name is this
+/// process's own; no record (no plugin, another host) proves nothing.
+fn own_claude_session(id: &str, lookup: &impl Fn(&str) -> Option<String>) -> bool {
+    let Some(pid) = lookup("CLAUDE_PID")
+        .filter(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
+    else {
+        return false;
+    };
+    let root = lookup("PSEUDOLIFE_DIGEST_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            crate::credentials::python_home_with(|key| lookup(key).map(Into::into))
+                .join(".pseudolife-mcp")
+                .join("digests")
+        });
+    let Ok(root) = crate::credentials::expand_user(&root) else {
+        return false;
+    };
+    let record = root.join(format!("claude-{pid}.host"));
+    if !std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.is_file()) {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(&record) else {
+        return false;
+    };
+    let mut raw = Vec::new();
+    if std::io::Read::read_to_end(&mut std::io::Read::take(file, 256), &mut raw).is_err() {
+        return false;
+    }
+    let key = crate::board::identity::hex_hash(id.as_bytes());
+    let mut lines = raw.split(|b| *b == b'\n');
+    lines.next() == Some(key.as_bytes()) && lines.next() == Some(key.as_bytes())
+}
 /// The board episode of the session that started this hold, from an identity
 /// the launcher already has: `PSEUDOLIFE_LEASE_LAUNCHER` (set by a launcher
 /// that crosses SSH or WSL), else the one host session id this process
-/// inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). Both hosts
+/// inherited (`CLAUDE_CODE_SESSION_ID`, only when `own_claude_session`
+/// confirms it, or `CODEX_THREAD_ID`). Both hosts
 /// present (a Claude id beside either Codex marker, `CODEX_THREAD_ID` or
 /// `CODEX_SESSION_ID`) means a session of one host started inside the other,
 /// so which one launched the run is unknown and nobody is identified;
@@ -94,7 +135,9 @@ fn launcher(lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
     let codex = given("CODEX_THREAD_ID");
     let codex_marker = codex.is_some() || given("CODEX_SESSION_ID").is_some();
     match (given("CLAUDE_CODE_SESSION_ID"), codex) {
-        (Some(claude), None) if !codex_marker => Some(claude),
+        (Some(claude), None) if !codex_marker && own_claude_session(&claude, &lookup) => {
+            Some(claude)
+        }
         (None, Some(thread)) => Some(thread),
         _ => None,
     }
@@ -879,11 +922,33 @@ mod tests {
     }
     #[test]
     fn the_launcher_comes_from_one_unambiguous_identity() {
+        // This process's host record, as the plugin's hooks write it:
+        // CLAUDE_PID 4242's shim registered under "c", confirmed for "c".
+        let digests = std::env::temp_dir().join(format!(
+            "w2390-digests-{}-{}",
+            std::process::id(),
+            view::now().to_bits()
+        ));
+        std::fs::create_dir_all(&digests).unwrap();
+        let hash = |id: &str| crate::board::identity::hex_hash(id.as_bytes());
+        let record = |shim: &str, session: &str| {
+            std::fs::write(
+                digests.join("claude-4242.host"),
+                format!("{}\n{}\n", hash(shim), hash(session)),
+            )
+            .unwrap();
+        };
+        record("c", "c");
+        let dir = digests.to_string_lossy().into_owned();
         let from = |pairs: &[(&str, &str)]| {
-            let pairs: Vec<(String, String)> = pairs
+            let mut pairs: Vec<(String, String)> = pairs
                 .iter()
                 .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
                 .collect();
+            pairs.push(("PSEUDOLIFE_DIGEST_DIR".into(), dir.clone()));
+            if !pairs.iter().any(|(key, _)| key == "CLAUDE_PID") {
+                pairs.push(("CLAUDE_PID".into(), "4242".into()));
+            }
             launcher(move |key| {
                 pairs
                     .iter()
@@ -896,6 +961,34 @@ mod tests {
             from(&[("CLAUDE_CODE_SESSION_ID", " c ")]).as_deref(),
             Some("c")
         );
+        // #2390 final review: a Claude id counts only when this process's
+        // host record names it on both lines. No record, another process's
+        // pid, or no pid proves nothing.
+        assert_eq!(
+            from(&[("CLAUDE_CODE_SESSION_ID", "c"), ("CLAUDE_PID", "4243")]),
+            None
+        );
+        assert_eq!(
+            from(&[("CLAUDE_CODE_SESSION_ID", "c"), ("CLAUDE_PID", "")]),
+            None
+        );
+        assert_eq!(
+            from(&[("CLAUDE_CODE_SESSION_ID", "c"), ("CLAUDE_PID", "42x")]),
+            None
+        );
+        // After /clear or /resume the inherited id moved away from the id the
+        // shim registered under: another process may hold that row.
+        record("s", "c");
+        assert_eq!(from(&[("CLAUDE_CODE_SESSION_ID", "c")]), None);
+        // A record still confirmed for the session before the move.
+        record("c", "s");
+        assert_eq!(from(&[("CLAUDE_CODE_SESSION_ID", "c")]), None);
+        // A directory where the record should be.
+        std::fs::remove_file(digests.join("claude-4242.host")).unwrap();
+        std::fs::create_dir(digests.join("claude-4242.host")).unwrap();
+        assert_eq!(from(&[("CLAUDE_CODE_SESSION_ID", "c")]), None);
+        std::fs::remove_dir(digests.join("claude-4242.host")).unwrap();
+        record("c", "c");
         assert_eq!(from(&[("CODEX_THREAD_ID", "x")]).as_deref(), Some("x"));
         // A session of one host started inside the other: unknown.
         assert_eq!(
@@ -929,6 +1022,7 @@ mod tests {
             ]),
             None
         );
+        std::fs::remove_dir_all(&digests).unwrap();
     }
     #[test]
     fn probe_current_process_is_read_only() {

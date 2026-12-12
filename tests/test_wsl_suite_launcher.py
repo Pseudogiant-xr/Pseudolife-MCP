@@ -1868,10 +1868,15 @@ def test_a_direct_run_sends_the_reason_only_when_the_rule_applies(tmp_path, env,
 # (PSEUDOLIFE_LEASE_LAUNCHER) so the hold does not mail it about its own run:
 # the given value, else the one host session id; none, or both hosts (a Codex
 # CODEX_SESSION_ID counts as Codex, and names no episode alone), sends nothing.
+# A Claude id counts only when this process's host record (the plugin hooks'
+# claude-<CLAUDE_PID>.host) names it on both lines; "_record" writes one.
 _LAUNCHER_CASES = [
     ({"PSEUDOLIFE_LEASE_LAUNCHER": "given", "CLAUDE_CODE_SESSION_ID": "claude",
       "CODEX_THREAD_ID": "codex"}, "given"),
-    ({"CLAUDE_CODE_SESSION_ID": " claude "}, "claude"),
+    ({"CLAUDE_CODE_SESSION_ID": " claude ", "_record": ("claude", "claude")}, "claude"),
+    ({"CLAUDE_CODE_SESSION_ID": "claude"}, None),
+    ({"CLAUDE_CODE_SESSION_ID": "claude", "_record": ("shim", "claude")}, None),
+    ({"CLAUDE_CODE_SESSION_ID": "claude", "_record": ("claude", "before")}, None),
     ({"CODEX_THREAD_ID": "codex"}, "codex"),
     ({"CLAUDE_CODE_SESSION_ID": "claude", "CODEX_THREAD_ID": "codex"}, None),
     ({"CLAUDE_CODE_SESSION_ID": "claude", "CODEX_SESSION_ID": "codex"}, None),
@@ -1882,9 +1887,17 @@ _LAUNCHER_CASES = [
 ]
 
 
-def _launcher_env(given: dict[str, str]) -> dict[str, str | None]:
+def _launcher_env(given: dict, tmp_path) -> dict[str, str | None]:
     env: dict[str, str | None] = {"PSEUDOLIFE_LEASE_LAUNCHER": None, "CLAUDE_CODE_SESSION_ID": None,
-                                  "CODEX_THREAD_ID": None, "CODEX_SESSION_ID": None}
+                                  "CODEX_THREAD_ID": None, "CODEX_SESSION_ID": None,
+                                  "CLAUDE_PID": "4242", "PSEUDOLIFE_DIGEST_DIR": str(tmp_path / "digests")}
+    given = dict(given)
+    record = given.pop("_record", None)
+    if record is not None:
+        digests = tmp_path / "digests"
+        digests.mkdir(exist_ok=True)
+        lines = [hashlib.sha256(part.encode()).hexdigest() for part in record]
+        (digests / "claude-4242.host").write_text("\n".join(lines) + "\n", encoding="utf-8")
     env.update(given)
     return env
 
@@ -1894,7 +1907,7 @@ def _launcher_env(given: dict[str, str]) -> dict[str, str | None]:
 @_NEEDS_GIT
 @pytest.mark.parametrize("given, launcher", _LAUNCHER_CASES)
 def test_a_wsl_run_names_the_session_that_started_it(tmp_path, given, launcher):
-    proc, call = _direct_wsl(tmp_path, **_launcher_env(given))
+    proc, call = _direct_wsl(tmp_path, **_launcher_env(given, tmp_path))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     lines = call.splitlines()
     wslenv = next(line for line in lines if line.startswith("wslenv=")).split("=", 1)[1].split(":")
@@ -1909,7 +1922,7 @@ def test_a_wsl_run_names_the_session_that_started_it(tmp_path, given, launcher):
 @pytest.mark.parametrize("given, launcher", _LAUNCHER_CASES)
 def test_a_remote_run_names_the_session_that_started_it(tmp_path, given, launcher):
     script = tmp_path / "ssh-script"
-    proc, _, _ = _dispatch(tmp_path, SSH_SCRIPT=str(script), **_launcher_env(given))
+    proc, _, _ = _dispatch(tmp_path, SSH_SCRIPT=str(script), **_launcher_env(given, tmp_path))
     assert proc.returncode == 0, proc.stdout + proc.stderr
     exported = [line for line in script.read_text(encoding="utf-8").splitlines()
                 if "PSEUDOLIFE_LEASE_LAUNCHER" in line]

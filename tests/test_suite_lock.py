@@ -13,6 +13,7 @@ import collections
 import errno
 import importlib.util
 import io
+import hashlib
 import json
 import os
 import queue
@@ -1577,6 +1578,10 @@ def test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held(
         "}\n"
         f"& {_ps_quote(ROOT / 'ops' / 'wsl-suite.ps1')}\n",
         encoding="utf-8")
+    digests = tmp_path / "digests"
+    digests.mkdir()
+    key = hashlib.sha256(b"launching-session").hexdigest()
+    (digests / "claude-4242.host").write_text(f"{key}\n{key}\n", encoding="utf-8")
     env = {key: value for key, value in os.environ.items()
            if key not in ("WSLENV", "PSEUDOLIFE_LEASES_HELD_PIDS", "PSEUDOLIFE_LEASE_LAUNCHER",
                           "CODEX_THREAD_ID", "CODEX_SESSION_ID")}
@@ -1584,6 +1589,10 @@ def test_wsl_suite_forwards_a_lease_marker_only_while_its_windows_lock_is_held(
                 # #2390: the launching session's id goes over too, so the
                 # run's `lease hold` does not mail that session.
                 "CLAUDE_CODE_SESSION_ID": "launching-session",
+                # ... and this process's host record confirms it is the id
+                # its own board row carries.
+                "CLAUDE_PID": "4242",
+                "PSEUDOLIFE_DIGEST_DIR": str(digests),
                 "WSLENV": "KEEPME:PSEUDOLIFE_LEASES_HELD/u",
                 "PSEUDOLIFE_LEASE_LOCK_DIR": str(leases),
                 "PSEUDOLIFE_WSL_SUITE_SOURCE": "worktree",

@@ -25,8 +25,10 @@ suite=queued or gpu=, or parked until this lease clears), and releases both when
 PID exits. A status match skips the session that started the run when the daemon
 counts exactly one live board row, idle or not, carrying the episode
 PSEUDOLIFE_LEASE_LAUNCHER names, else the one host session id this process
-inherited (CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID) with no id of the other
-host (CODEX_SESSION_ID counts as Codex's).
+inherited (CLAUDE_CODE_SESSION_ID, when the plugin's host record for
+CLAUDE_PID confirms it is the id the process's own board row carries, or
+CODEX_THREAD_ID) with no id of the other host (CODEX_SESSION_ID counts as
+Codex's).
 It never stops PID. A lock another process holds is waited for, polled every
 2 s; --timeout 0 gives up at once.
 

@@ -951,7 +951,14 @@ The status match skips the session that started the run, whose status
 shows `suite=running`, `suite=queued` or `gpu=` because of this very run.
 A hold knows that session by the board `episode` its row carries, from
 `PSEUDOLIFE_LEASE_LAUNCHER` when set, else from the one host session id
-the hold inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`).
+the hold inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). A
+Claude Code id counts only when the plugin's host record for the process
+(`claude-<CLAUDE_PID>.host` in the digest directory) names it both as the id
+the process's shim registered under and as the session it is confirmed for:
+`/clear`, `/resume` and `claude --continue` can move the id a tool shell
+inherits away from the one its own board row carries, and another process
+may hold a row under the id it moved to. Without the plugin, or after such
+a move, nobody is skipped.
 `ops/remote-suite.ps1` and `ops/wsl-suite.ps1` pass that id over SSH and
 into WSL as `PSEUDOLIFE_LEASE_LAUNCHER`, since neither carries the host's
 own variables. The session counts as identified only when the daemon
@@ -959,7 +966,8 @@ reports exactly one live row carrying the id, idle rows the peer list
 leaves out included (`agents` with `episode` also answers `episode_rows`,
 from the same snapshot as the list); when the hold has no id, or both hosts'
 ids (a session of one host started inside the other; Codex's
-`CODEX_SESSION_ID` counts as Codex, and names no episode alone), or no row or more
+`CODEX_SESSION_ID` counts as Codex, and names no episode alone), or a
+Claude Code id its host record does not confirm, or no row or more
 than one carries it, or no count comes back (a daemon older than this
 count, a failed request, after which the plain list is asked for), everyone
 the lease concerns is told, as before. A launching session parked with `park_clear_by` naming the lease

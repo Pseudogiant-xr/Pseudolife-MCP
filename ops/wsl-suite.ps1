@@ -109,12 +109,29 @@ $copy = @{}
 # session id this process has; with none, or both hosts (CODEX_SESSION_ID
 # counts as Codex), nothing goes over and the notice goes to everyone it
 # concerns, as before.
+# A Claude id names this process's own board row only when the plugin's
+# host record for CLAUDE_PID (line 1 the shim's registered id, line 2 the
+# session it is confirmed for, both hashed) names it twice: /clear and
+# /resume move the inherited id away from the row's (#2390).
+function Test-OwnClaudeSession([string]$id) {
+    $claudePid = "$env:CLAUDE_PID"
+    if ($claudePid -notmatch '^[0-9]+$') { return $false }
+    $dir = "$env:PSEUDOLIFE_DIGEST_DIR"
+    if (-not $dir) { $dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.pseudolife-mcp/digests' }
+    $record = Join-Path $dir "claude-$claudePid.host"
+    $item = Get-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+    if (-not $item -or $item.PSIsContainer -or $item.LinkType) { return $false }
+    $lines = @(Get-Content -LiteralPath $record -TotalCount 2 -ErrorAction SilentlyContinue)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $key = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($id)) | ForEach-Object { $_.ToString('x2') })
+    return ($lines.Count -eq 2 -and $lines[0] -ceq $key -and $lines[1] -ceq $key)
+}
 $launcher = "$env:PSEUDOLIFE_LEASE_LAUNCHER".Trim()
 if (-not $launcher) {
     $claudeSession = "$env:CLAUDE_CODE_SESSION_ID".Trim()
     $codexThread = "$env:CODEX_THREAD_ID".Trim()
     $codexMarker = [bool]$codexThread -or [bool]"$env:CODEX_SESSION_ID".Trim()
-    if ($claudeSession -and -not $codexMarker) { $launcher = $claudeSession }
+    if ($claudeSession -and -not $codexMarker) { if (Test-OwnClaudeSession $claudeSession) { $launcher = $claudeSession } }
     elseif ($codexThread -and -not $claudeSession) { $launcher = $codexThread }
 }
 if ($launcher) {
