@@ -275,6 +275,11 @@ impl Host {
                 if w.fault == "state-unreadable" {
                     return (1, String::new());
                 }
+                if w.fault == "state-unreadable-briefly" && w.generation < 4 {
+                    // Docker answers again after four failed reads.
+                    w.generation += 1;
+                    return (1, String::new());
+                }
                 if w.fault == "healthy-later" {
                     // Docker's probe passes after a few polls.
                     w.generation += 1;
@@ -1408,4 +1413,13 @@ fn an_unreadable_state_is_named_not_waited_on() {
     let message = result.unwrap_err().message;
     assert!(message.contains("could not report the state"), "{message}");
     assert!(run.host.events().is_empty());
+}
+
+#[test]
+fn a_briefly_unreadable_state_is_read_again() {
+    let run = Run::new();
+    run.host.set(|w| w.fault = "state-unreadable-briefly");
+    let (_, result) = run.stage(false, false);
+    result.unwrap();
+    assert_eq!(run.host.events(), ["others"]);
 }

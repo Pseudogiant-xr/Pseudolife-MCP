@@ -428,8 +428,10 @@ impl Stage {
     /// stopped; `true` only when this run started it. An unreadable state is
     /// never taken for stopped.
     fn start_if_stopped(&self, u: &mut Update, id: &str) -> Result<bool> {
+        // A Docker that stops answering for a moment gets the health wait's
+        // budget before its silence is the refusal.
         let mut state = u.postgres_state();
-        for _ in 0..3 {
+        for _ in 0..u.o.health_retries.saturating_mul(4) {
             if !state.1.is_empty() {
                 break;
             }
