@@ -315,8 +315,6 @@ impl Stage {
             )));
         }
         let id = container["Id"].as_str().unwrap_or("").to_owned();
-        // Running first: the keep step pauses it, and the checks exec in it.
-        self.running(u, &id)?;
         let anchor = self.anchor(u, &config, &container)?;
         // Only a build moves the tag; a start leaves it to whoever moved it.
         let tag = Tag::of(&config, self.build, &id, &anchor);
@@ -399,8 +397,10 @@ impl Stage {
     /// Starts a stopped container (the one recorded, never a new one), and
     /// waits until it serves, as the daemon's `service_healthy` dependency
     /// made the stack's `up` wait (a server in crash recovery runs before it
-    /// accepts connections).
-    fn running(&self, u: &mut Update, id: &str) -> Result<()> {
+    /// accepts connections). `false` when its healthcheck fails while the
+    /// server accepts connections: enough to back it up and replace it (an
+    /// override a rerun corrects), never to keep it.
+    fn running(&self, u: &mut Update, id: &str) -> Result<bool> {
         let (_, status, _) = u.postgres_state();
         if status != "running" {
             u.step(format!(
@@ -416,16 +416,14 @@ impl Stage {
         for poll in 0..polls {
             let (now, status, health) = u.postgres_state();
             if now == id && status == "running" && matches!(health.as_str(), "healthy" | "") {
-                return Ok(());
+                return Ok(true);
             }
-            // A broken healthcheck (an override a rerun corrects) is no
-            // reason to stop while the server itself accepts connections.
             if now == id
                 && status == "running"
                 && health == "unhealthy"
                 && u.docker_call(&["exec", PG_CONTAINER, "pg_isready", "-q"]).0 == 0
             {
-                return Ok(());
+                return Ok(false);
             }
             if poll + 1 < polls {
                 std::thread::sleep(std::time::Duration::from_millis(u.o.health_delay_ms));
@@ -481,6 +479,19 @@ impl Stage {
         // data (a data directory off its volume, a dump left in /tmp). The
         // container is paused from that check to the end of the copy, so
         // nothing (a backup's dump) is written in between.
+        let kept = |u: &Update| {
+            let (code, out) = u.docker_call(&["image", "inspect", "-f", "{{.Id}}", &name]);
+            let kept = last(&out);
+            if code != 0 || !kept.starts_with("sha256:") {
+                return Err(failed());
+            }
+            Ok(kept)
+        };
+        // A stopped container takes no writes: it is copied as it is.
+        if container["State"]["Running"].as_bool() != Some(true) {
+            Self::copy(u, id, &name, &failed)?;
+            return kept(u);
+        }
         let Some((copied, unpaused)) =
             u.postgres_paused(id, |u| Self::copy(u, id, &name, &failed))?
         else {
@@ -492,12 +503,7 @@ impl Stage {
             )));
         }
         copied?;
-        let (code, out) = u.docker_call(&["image", "inspect", "-f", "{{.Id}}", &name]);
-        let kept = last(&out);
-        if code != 0 || !kept.starts_with("sha256:") {
-            return Err(failed());
-        }
-        Ok(kept)
+        kept(u)
     }
 
     /// The paused container's copy, made only when `docker diff` lists
@@ -544,6 +550,7 @@ impl Stage {
     }
 
     fn postgres(&self, u: &mut Update, config: &Value, id: &str, anchor: &str) -> Result<()> {
+        let healthy = self.running(u, id)?;
         let running = crate::cli::update::engine::inspect(u, PG_CONTAINER).map_err(|_| {
             UpdateError::new(format!(
                 "Docker could not describe the {PG_CONTAINER} container (docker inspect); check docker info, then rerun the installer. Nothing else was started."
@@ -574,6 +581,11 @@ impl Stage {
             ),
         };
         let Some(why) = why else {
+            if !healthy {
+                return Err(UpdateError::new(format!(
+                    "the {PG_CONTAINER} container is not healthy (its healthcheck fails), and this run would keep it as it is; see docker logs {PG_CONTAINER}, then rerun the installer. Nothing else was started."
+                )));
+            }
             u.step("PostgreSQL container unchanged; leaving it as it is");
             return self.others(u, id);
         };

@@ -78,6 +78,7 @@ fn container(id: &str, image: &str) -> Value {
             },
             "Env": [format!("PGDATA={PGDATA}"), "PG_MAJOR=18"],
         },
+        "State": {"Running": true},
         "Mounts": [{"Type": "volume", "Name": BANK, "Destination": "/var/lib/postgresql"}],
     })
 }
@@ -381,6 +382,7 @@ impl Host {
                 "--no-deps",
                 PG_SERVICE,
             ] => w.dry.clone(),
+            ["compose", .., "build"] if w.fault == "build-fails" => (1, "build failed".into()),
             ["compose", .., "build"] => {
                 if w.fault == "moves-after-probe" {
                     w.fault = "move-on-next-inspect";
@@ -811,8 +813,10 @@ fn an_image_the_containerd_store_dropped_is_kept_from_its_container_once() {
     // The refusal points the service tag at the kept copy.
     assert_eq!(run.host.tag(), KEPT_IMAGE);
     run.host.set(|w| w.image_facts = BOOKWORM.into());
-    let (_, result) = run.stage(true, false);
+    let (u, result) = run.stage(true, false);
     result.unwrap();
+    // The first run made the copy; this one reuses it.
+    assert_eq!(u.cleanup_scopes, 0);
     assert_eq!(
         run.host.events(),
         [
@@ -1171,33 +1175,60 @@ fn a_paused_postgres_is_refused_before_anything_changes() {
 }
 
 #[test]
-fn a_server_that_accepts_connections_is_not_held_by_a_broken_healthcheck() {
+fn a_broken_healthcheck_allows_a_move_but_never_keeps_postgres() {
+    // The server accepts connections but its healthcheck fails: a rerun
+    // that replaces it (with a corrected override) goes on; one that would
+    // keep it refuses, as the daemon's service_healthy dependency did.
+    let run = Run::new();
+    run.host.set(|w| {
+        w.health = "unhealthy".into();
+        w.fault = "accepts";
+        w.dry = (0, RECREATE.into());
+    });
+    let (_, result) = run.stage(false, false);
+    result.unwrap();
+    assert_eq!(
+        run.host.events(),
+        ["backup", "rollback-tag", "recreate", "others"]
+    );
     let run = Run::new();
     run.host.set(|w| {
         w.health = "unhealthy".into();
         w.fault = "accepts";
     });
     let (_, result) = run.stage(false, false);
-    result.unwrap();
-    assert_eq!(run.host.events(), ["others"]);
+    let message = result.unwrap_err().message;
+    assert!(message.contains("is not healthy"), "{message}");
+    assert!(run.host.events().is_empty());
 }
 
 #[test]
-fn the_copy_is_unpaused_as_cleanup_and_a_stopped_container_starts_first() {
-    // A stopped container cannot be paused: it is started (as the stack's
-    // up would) before the keep step. The unpause runs in update's cleanup
-    // scope, where a pending interrupt is set aside.
+fn a_stopped_container_is_copied_as_it_is_and_started_after_the_build() {
+    // A stopped container takes no writes: no pause, and it starts only
+    // after the build, so a failed build leaves it stopped.
     let run = Run::new();
     run.host.set(|w| {
         w.dropped = true;
         w.status = "exited".into();
         w.health = String::new();
+        w.container.as_mut().unwrap()["State"] = json!({"Running": false});
     });
     let (u, result) = run.stage(true, false);
     result.unwrap();
-    assert_eq!(
-        run.host.events()[..5],
-        ["start", "pause", "commit", "unpause", "build"]
+    assert_eq!(run.host.events(), ["commit", "build", "start", "others"]);
+    assert_eq!(u.cleanup_scopes, 0);
+    let run = Run::new();
+    run.host.set(|w| {
+        w.status = "exited".into();
+        w.health = String::new();
+        w.fault = "build-fails";
+    });
+    let (_, result) = run.stage(true, false);
+    assert!(
+        result
+            .unwrap_err()
+            .message
+            .contains("docker compose build failed")
     );
-    assert_eq!(u.cleanup_scopes, 1);
+    assert!(!run.host.events().contains(&"start".to_owned()));
 }

@@ -101,6 +101,25 @@ impl Guard {
     }
 }
 
+/// Runs `f` as inside an owned signal scope, for a test that sets a pending
+/// interrupt: nested guards install no handler and re-raise nothing.
+#[cfg(test)]
+pub(super) fn in_test_scope<T>(f: impl FnOnce() -> T) -> T {
+    let _command = COMMAND.lock().unwrap_or_else(|e| e.into_inner());
+    RECEIVED.store(0, Ordering::Relaxed);
+    DEPTH.set(DEPTH.get() + 1);
+    let result = f();
+    DEPTH.set(DEPTH.get() - 1);
+    RECEIVED.store(0, Ordering::Relaxed);
+    result
+}
+
+/// A pending interrupt, as the handler records one (tests only).
+#[cfg(test)]
+pub(super) fn set_pending_for_test(signal: i32) {
+    RECEIVED.store(signal, Ordering::Relaxed);
+}
+
 pub(super) fn cancelled() -> bool {
     CANCELLED.load(Ordering::Relaxed)
 }

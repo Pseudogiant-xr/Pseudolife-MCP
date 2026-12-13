@@ -2398,3 +2398,40 @@ fn update_wording_is_unchanged_by_the_installer_hint() {
         "{message}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn the_installer_copy_is_unpaused_with_an_interrupt_pending() {
+    // The real command runner starts no command while an interrupt is
+    // pending: the unpause after the installer's copy (issue #2363) runs as
+    // cleanup, so an interrupt during the copy cannot leave PostgreSQL paused.
+    use std::os::unix::fs::PermissionsExt;
+    let dir = seams::temp_root().join(format!("pl-unpause-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("calls.log");
+    let docker = dir.join("docker");
+    fs::write(
+        &docker,
+        format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut u = Update::new(Options::default());
+    u.docker = docker.to_string_lossy().into_owned();
+    let outcome = signals::in_test_scope(|| {
+        u.postgres_paused("pg-id", |u| {
+            signals::set_pending_for_test(libc::SIGINT);
+            u.docker_call(&["commit", "pg-id"]).0
+        })
+    });
+    let calls = fs::read_to_string(&log).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    // The copy, started after the interrupt, never ran; the unpause did.
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        ["pause pg-id", "unpause pg-id"]
+    );
+    let (copied, unpaused) = outcome.unwrap().unwrap();
+    assert_eq!(copied, 128 + libc::SIGINT);
+    assert!(unpaused);
+}
