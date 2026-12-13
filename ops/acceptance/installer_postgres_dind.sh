@@ -90,7 +90,7 @@ YAML
         stale=$(image_id "$STALE") && real=$(image_id "$BASE") && [ -n "$stale" ] && [ "$stale" != "$real" ] &&
             [ "$(docker image inspect -f '{{index .Config.Labels "org.pseudolife.acceptance"}}' "$STALE")" = "$STALE_LABEL" ]
     }
-    check "stale stand-in: the shipped base plus a label, with its own image id" stand_in
+    check "stale stand-in: its own image id, and the label" stand_in
     docker tag "$STALE" "$BASE"
     co="$work/co"
     compose=(-p pseudolife-mcp --env-file "$co/ops/.env" -f "$co/ops/docker-compose.yml" -f "$co/ops/docker-compose.override.yml")
@@ -131,8 +131,9 @@ YAML
     check "unchanged rerun: the keep tag names the running image" \
         [ "$(docker image inspect -f '{{.Id}}' pseudolife-pg:18-installer-running)" = "$(pg_image)" ]
 
-    # 3. W230's stale base: the checkout's base is newer than the local tag,
-    #    so the build gives PostgreSQL a new image that Compose would move to.
+    # 3. W230's stale base: the local base tag names the stand-in, not the
+    #    shipped base the checkout's build pulls, so the build gives
+    #    PostgreSQL a new image that Compose would move to.
     #    First an older installer's build moves the running image's last
     #    name, as on a host this fix has not run on yet: the containerd store
     #    drops an image a build moves its last name off, and the installer
