@@ -415,21 +415,24 @@ impl Stage {
         // Docker's own verdict is waited for over the whole budget: a server
         // can accept connections before the next scheduled probe says so.
         let polls = u.o.health_retries.saturating_mul(4).max(1);
-        let mut accepting = false;
+        let mut state = (String::new(), String::new(), String::new());
         for poll in 0..polls {
-            let (now, status, health) = u.postgres_state();
+            state = u.postgres_state();
+            let (now, status, health) = &state;
             if now == id && status == "running" && matches!(health.as_str(), "healthy" | "") {
                 return Ok(true);
             }
-            accepting = now == id
-                && status == "running"
-                && health == "unhealthy"
-                && u.docker_call(&["exec", PG_CONTAINER, "pg_isready", "-q"]).0 == 0;
             if poll + 1 < polls {
                 std::thread::sleep(std::time::Duration::from_millis(u.o.health_delay_ms));
             }
         }
-        if accepting {
+        // Docker stayed with "unhealthy": one probe of the server itself.
+        let (now, status, health) = &state;
+        if now == id
+            && status == "running"
+            && health == "unhealthy"
+            && u.docker_call(&["exec", PG_CONTAINER, "pg_isready", "-q"]).0 == 0
+        {
             return Ok(false);
         }
         Err(UpdateError::new(format!(
@@ -499,13 +502,23 @@ impl Stage {
                 let (code, out) = u.docker_call(&["inspect", "-f", format, id]);
                 (code == 0).then(|| last(&out))
             };
+            // Made under this run's own name, and given the kept name only
+            // once it is known good: another run may already use that one.
+            let draft = format!(
+                "{name}-{}",
+                &uuid::Uuid::new_v4().simple().to_string()[..12]
+            );
             let before = started(u);
-            Self::copy(u, id, &name, &failed)?;
-            if before.is_none()
-                || started(u) != before
-                || !before.as_deref().unwrap_or("").starts_with("false|")
-            {
-                let _ = u.docker_call(&["image", "rm", &name]);
+            Self::copy(u, id, &draft, &failed)?;
+            let good = before.is_some()
+                && started(u) == before
+                && before.as_deref().unwrap_or("").starts_with("false|");
+            if good && u.docker_call(&["tag", &draft, &name]).0 != 0 {
+                let _ = u.docker_call(&["image", "rm", &draft]);
+                return Err(failed());
+            }
+            let _ = u.docker_call(&["image", "rm", &draft]);
+            if !good {
                 return Err(UpdateError::new(format!(
                     "{PG_CONTAINER} was started while the installer kept a copy of it, so the copy could hold data written meanwhile and was removed; rerun the installer. Nothing else was started."
                 )));

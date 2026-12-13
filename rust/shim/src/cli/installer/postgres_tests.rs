@@ -225,12 +225,13 @@ impl Host {
                 (0, w.renamed.clone().unwrap_or_default())
             }
             ["exec", PG_CONTAINER, "pg_isready", "-q"] => {
-                if w.fault == "accepts-then-healthy" {
-                    // Docker's next probe passes.
-                    w.health = "healthy".into();
-                }
+                w.events.push("pg_isready".into());
                 (
-                    if w.fault.starts_with("accepts") { 0 } else { 1 },
+                    if w.fault == "accepts" || w.fault == "healthy-later" {
+                        0
+                    } else {
+                        1
+                    },
                     String::new(),
                 )
             }
@@ -268,6 +269,13 @@ impl Host {
                 None => (1, "[]\n".into()),
             },
             ["inspect", "-f", format, PG_CONTAINER] if format.contains("State.Status") => {
+                if w.fault == "healthy-later" {
+                    // Docker's probe passes after a few polls.
+                    w.generation += 1;
+                    if w.generation > 2 {
+                        w.health = "healthy".into();
+                    }
+                }
                 match &w.container {
                     Some(c) => (
                         0,
@@ -293,9 +301,15 @@ impl Host {
                     }
                 ),
             ),
-            ["image", "rm", ANCHOR] => {
-                w.events.push("rm-copy".into());
-                w.committed = None;
+            ["image", "rm", draft] if draft.starts_with(ANCHOR) && *draft != ANCHOR => {
+                w.events.push("rm-draft".into());
+                if w.fault == "started-meanwhile" {
+                    w.committed = None;
+                }
+                (0, String::new())
+            }
+            ["tag", draft, ANCHOR] if draft.starts_with(ANCHOR) => {
+                w.events.push("publish-copy".into());
                 (0, String::new())
             }
             ["inspect", "-f", "{{.Id}}|{{.Image}}", PG_CONTAINER] => match &w.container {
@@ -322,8 +336,8 @@ impl Host {
                 "--change",
                 "ENV POSTGRES_PASSWORD=",
                 id,
-                ANCHOR,
-            ] => {
+                to,
+            ] if to.starts_with(ANCHOR) => {
                 // A running container is paused for its copy; a stopped one
                 // takes no writes.
                 let running = w.container.as_ref().unwrap()["State"]["Running"] == json!(true);
@@ -1162,7 +1176,7 @@ fn an_unhealthy_postgres_is_refused_before_anything_starts() {
     let (_, result) = run.stage(false, false);
     let message = result.unwrap_err().message;
     assert!(message.contains("is not healthy"), "{message}");
-    assert!(run.host.events().is_empty());
+    assert_eq!(run.host.events(), ["pg_isready"]);
 }
 
 #[test]
@@ -1226,7 +1240,7 @@ fn a_broken_healthcheck_allows_a_move_but_never_keeps_postgres() {
     result.unwrap();
     assert_eq!(
         run.host.events(),
-        ["backup", "rollback-tag", "recreate", "others"]
+        ["pg_isready", "backup", "rollback-tag", "recreate", "others"]
     );
     let run = Run::new();
     run.host.set(|w| {
@@ -1236,7 +1250,7 @@ fn a_broken_healthcheck_allows_a_move_but_never_keeps_postgres() {
     let (_, result) = run.stage(false, false);
     let message = result.unwrap_err().message;
     assert!(message.contains("is not healthy"), "{message}");
-    assert!(run.host.events().is_empty());
+    assert_eq!(run.host.events(), ["pg_isready"]);
 }
 
 #[test]
@@ -1252,7 +1266,17 @@ fn a_stopped_container_is_copied_as_it_is_and_started_after_the_build() {
     });
     let (u, result) = run.stage(true, false);
     result.unwrap();
-    assert_eq!(run.host.events(), ["commit", "build", "start", "others"]);
+    assert_eq!(
+        run.host.events(),
+        [
+            "commit",
+            "publish-copy",
+            "rm-draft",
+            "build",
+            "start",
+            "others"
+        ]
+    );
     assert_eq!(u.cleanup_scopes, 0);
     let run = Run::new();
     run.host.set(|w| {
@@ -1286,7 +1310,7 @@ fn a_copy_of_a_container_started_meanwhile_is_removed() {
         message.contains("was started while the installer kept a copy"),
         "{message}"
     );
-    assert_eq!(run.host.events(), ["commit", "rm-copy"]);
+    assert_eq!(run.host.events(), ["commit", "rm-draft"]);
 }
 
 #[test]
@@ -1296,7 +1320,7 @@ fn docker_health_is_waited_for_before_the_connections_fallback() {
     let run = Run::new();
     run.host.set(|w| {
         w.health = "unhealthy".into();
-        w.fault = "accepts-then-healthy";
+        w.fault = "healthy-later";
     });
     let (_, result) = run.stage(false, false);
     result.unwrap();
