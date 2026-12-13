@@ -1624,6 +1624,10 @@ impl Store {
         let limit = params.get("limit").cloned().unwrap_or(json!(MAX_PAGE));
         let project = params.get("project").filter(|v| !v.is_null());
         let task = params.get("task").filter(|v| !v.is_null());
+        let episode = match params.get("episode").filter(|v| !v.is_null()) {
+            Some(v) => Some(check_value(v, 120, "episode", false)?.to_string()),
+            None => None,
+        };
         self.roster(
             client,
             Some(principal),
@@ -1632,6 +1636,7 @@ impl Store {
             task,
             &limit,
             true,
+            episode.as_deref(),
         )
         .await
     }
@@ -1646,6 +1651,7 @@ impl Store {
         task: Option<&Value>,
         limit: &Value,
         settle_leases: bool,
+        episode: Option<&str>,
     ) -> Result<Value> {
         let page = check_limit(limit)?;
         if let Some(v) = project {
@@ -1672,8 +1678,34 @@ impl Store {
             append(&tx, events, now, None).await?;
             super::db::commit(tx).await?;
         }
-        self.roster_read(&*client, viewer, agent_id, project, task, page)
-            .await
+        let Some(episode) = episode else {
+            return self
+                .roster_read(&*client, viewer, agent_id, project, task, page)
+                .await;
+        };
+        // The page and how many live rows besides the caller carry this
+        // episode (idle or not, in any project), from one snapshot so they
+        // agree: a lease holder skips the session that started its run only
+        // when this count is one (#2390), and the page alone leaves idle
+        // rows out.
+        let tx = client.transaction().await?;
+        tx.batch_execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .await?;
+        let mut out = self
+            .roster_read(&tx, viewer, agent_id, project, task, page)
+            .await?;
+        let rows: i64 = tx
+            .query_one(
+                "SELECT count(*) FROM coordination_agents WHERE agent_id<>$1 \
+                 AND credential_hash IS NOT NULL AND episode=$2 \
+                 AND lifecycle IN ('attached','registered')",
+                &[&agent_id, &episode],
+            )
+            .await?
+            .get(0);
+        super::db::commit(tx).await?;
+        out["episode_rows"] = json!(rows);
+        Ok(out)
     }
 
     /// The read half of `_roster`: agents, idle count, status ages and the

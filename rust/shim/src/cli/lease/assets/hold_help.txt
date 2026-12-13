@@ -22,8 +22,17 @@ options:
 The hold takes the OS lock first (the process already owns the resource), then
 mirrors it on the board, tells the peers the lease concerns (status suite=running,
 suite=queued or gpu=, or parked until this lease clears), and releases both when
-PID exits. It never stops PID. A lock another process holds is waited for, polled
-every 2 s; --timeout 0 gives up at once.
+PID exits. A status match skips the session that started the run when the daemon
+counts exactly one live board row, idle or not, carrying the episode
+PSEUDOLIFE_LEASE_LAUNCHER names, else the one host session id this process
+inherited (CLAUDE_CODE_SESSION_ID, when the plugin's host record for
+CLAUDE_PID names it on both lines, or CODEX_THREAD_ID) with no id of the
+other host (CODEX_SESSION_ID counts as Codex's). After a session start or
+switch the hooks could not prove, that record can name an id another live
+process's board row carries (the id its shim started under, even after it
+moved on to another session), and that process is then not told (#2399).
+It never stops PID. A lock another process holds is waited for, polled every
+2 s; --timeout 0 gives up at once.
 
 exit codes: 0 PID ended (or was already gone); 2 usage error; 71 lock file
 unusable; 75 --timeout expired before the lock was taken; 128+N stopped by

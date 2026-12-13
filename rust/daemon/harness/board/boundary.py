@@ -100,6 +100,9 @@ SELECTIONS: dict[str, Selection] = {
     "host-identity": Selection(
         "board::host_db_tests::host_identity_through_dispatch", True, True,
         "attach's host, the redacted list, receipts by sender and the park result"),
+    "episode-rows": Selection(
+        "board::host_db_tests::episode_rows_counts_live_rows_idle_or_not", True, True,
+        "agents counts the live rows carrying an episode, idle ones included (#2390)"),
     "t3-rings": Selection(
         "board::t3_db_tests::", False, True,
         "the T3 ring agreement, turn counters and T3 rings (board wake phase 2a)"),
@@ -111,7 +114,7 @@ SELECTIONS: dict[str, Selection] = {
 # the parity steps. A new selection joins CI by its name here.
 CI: tuple[str, ...] = (
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
-    "host-identity", "t3-rings",
+    "host-identity", "episode-rows", "t3-rings",
 )
 # Registered selections CI leaves out, each with the reason.
 NOT_IN_CI: dict[str, str] = {}

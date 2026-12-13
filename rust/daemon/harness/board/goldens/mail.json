@@ -742,7 +742,7 @@
     "content-type": "application/json; charset=utf-8"
    },
    "json": {
-    "detail": "agents does not take wait_seconds; it takes limit, project, task",
+    "detail": "agents does not take wait_seconds; it takes episode, limit, project, task",
     "error": "unexpected_parameter"
    },
    "status": 400

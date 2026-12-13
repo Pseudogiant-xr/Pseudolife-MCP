@@ -103,6 +103,50 @@ if (-not $env:PSEUDOLIFE_MCP_TOKEN -and $env:PSEUDOLIFE_MCP_TOKEN_FILE) {
     $paths = @('PSEUDOLIFE_MCP_TOKEN_FILE/p')
 }
 $copy = @{}
+# The board episode of the session that started this run, so the run's
+# `lease hold` does not mail that session about its own run (#2390). The
+# rule is `lease hold`'s own: PSEUDOLIFE_LEASE_LAUNCHER, else the one host
+# session id this process has; with none, or both hosts (CODEX_SESSION_ID
+# counts as Codex), nothing goes over and the notice goes to everyone it
+# concerns, as before.
+# A Claude id names this process's own board row only when the plugin's
+# host record for CLAUDE_PID (line 1 the id the hooks take the shim to have registered
+# under, line 2 the session they last wrote it for, both hashed) names it
+# twice: /clear and /resume move the inherited id away from the row's (#2390).
+# Known residual (#2399): after a session start or switch the hooks could
+# not prove, the record names the new id twice while this process's row may
+# carry another, so a live row carrying that id (the id its shim started
+# under, even after its process moved on) is not told; the Stop gate and
+# wait-mail share that gap.
+function Test-OwnClaudeSession([string]$id) {
+    # Any failure (an unmapped drive, an unreadable record) proves nothing:
+    # nobody is identified, and the run goes on.
+    try {
+        $claudePid = "$env:CLAUDE_PID"
+        if ($claudePid -notmatch '^[0-9]+$') { return $false }
+        $dir = "$env:PSEUDOLIFE_DIGEST_DIR"
+        if (-not $dir) { $dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) '.pseudolife-mcp/digests' }
+        $record = Join-Path $dir "claude-$claudePid.host"
+        $item = Get-Item -LiteralPath $record -Force -ErrorAction SilentlyContinue
+        if (-not $item -or $item.PSIsContainer -or $item.LinkType) { return $false }
+        $lines = @(Get-Content -LiteralPath $record -TotalCount 2 -ErrorAction SilentlyContinue)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $key = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($id)) | ForEach-Object { $_.ToString('x2') })
+        return ($lines.Count -eq 2 -and $lines[0] -ceq $key -and $lines[1] -ceq $key)
+    } catch { return $false }
+}
+$launcher = "$env:PSEUDOLIFE_LEASE_LAUNCHER".Trim()
+if (-not $launcher) {
+    $claudeSession = "$env:CLAUDE_CODE_SESSION_ID".Trim()
+    $codexThread = "$env:CODEX_THREAD_ID".Trim()
+    $codexMarker = [bool]$codexThread -or [bool]"$env:CODEX_SESSION_ID".Trim()
+    if ($claudeSession -and -not $codexMarker) { if (Test-OwnClaudeSession $claudeSession) { $launcher = $claudeSession } }
+    elseif ($codexThread -and -not $claudeSession) { $launcher = $codexThread }
+}
+if ($launcher) {
+    $copy['PSEUDOLIFE_LEASE_LAUNCHER'] = $launcher
+    $forward += @('PSEUDOLIFE_LEASE_LAUNCHER')
+}
 # Whether a full run may use this PC (the header): while
 # PSEUDOLIFE_SUITE_PC_UNAVAILABLE carries the reason, ops/wsl-suite.sh refuses
 # the default full run and tests/conftest.py any other full one.
