@@ -364,10 +364,28 @@ async fn host_identity_through_dispatch() {
     // Admitted again: a new generation (it never decreases).
     let back = f.attach(&r2h, "alice", 'e', Some(route())).await;
     assert_eq!(back["host"], json!({"kind": "t3", "generation": 2}));
-    // Near-miss (6a): a plain status update clearing a standing park gets
-    // today's cleared-park warning, not the T3 line.
-    let cleared = f
+    // Near-miss (6a): a plain status update over a standing park keeps it
+    // (#2393) and says so in park_kept, with no T3 line.
+    let kept = f
         .call("update", json!({"status": "working"}), &rh, "alice")
+        .await;
+    assert!(kept.get("warning").is_none(), "{kept}");
+    assert!(kept.get("cleared_park").is_none(), "{kept}");
+    assert!(
+        kept["park_kept"]
+            .as_str()
+            .is_some_and(|l| l.contains("stands")),
+        "{kept}"
+    );
+    // Near-miss (6a): an update that clears a standing park (a new task,
+    // #2393) gets today's cleared-park warning, not the T3 line.
+    let cleared = f
+        .call(
+            "update",
+            json!({"status": "working", "task": "a new task"}),
+            &rh,
+            "alice",
+        )
         .await;
     assert_ne!(cleared["warning"], json!(PARK_T3_CLAUDE), "{cleared}");
     assert!(cleared.get("cleared_park").is_some(), "{cleared}");

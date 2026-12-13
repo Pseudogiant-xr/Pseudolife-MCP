@@ -2114,3 +2114,343 @@ async fn t3_a_ring_whose_originator_left_is_unattended() {
     assert!(marked[0].get::<_, Option<f64>>(0).is_some());
     let _ = s;
 }
+
+/// #2393: the end of a turn with one rung message and a held park takes one
+/// board call. A `receive ack=true` returns the text and acknowledges it,
+/// after which the gate allows `parked` without a re-park; a status update
+/// then keeps the park, its set time and expiry untouched. Near-misses: a
+/// receive without ack, a blind ack of mail never returned, a ring whose
+/// message row is gone and a second ring each keep the block; a lapsed
+/// park is cleared by a status, park_reason null ends a live one, a done
+/// status on the same task keeps a done park, and a done status with a new
+/// task or any other status after it clears it.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let (_, sh) = executor(&f, "sender", '1').await;
+    let (l, lh) = f.register("alice", "listener", claude()).await;
+    f.call("attach", json!({"attachment_id": tag('2')}), &lh, "alice")
+        .await;
+    f.call(
+        "update",
+        json!({"task": "upkeep", "park_reason": "waiting_peer", "park_needs": "a review",
+               "park_clear_by": "anyone", "park_resume": "merge it"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    f.rows(
+        "UPDATE coordination_agents SET wake_enabled=true WHERE agent_id=$1",
+        &[&l],
+    )
+    .await;
+    type Park = (
+        Option<String>,
+        String,
+        String,
+        String,
+        Option<f64>,
+        Option<f64>,
+    );
+    let park = |row: &tokio_postgres::Row| -> Park {
+        (
+            row.get(0),
+            row.get(1),
+            row.get(2),
+            row.get(3),
+            row.get(4),
+            row.get(5),
+        )
+    };
+    let park_sql = "SELECT park_reason,park_needs,park_clear_by,park_resume,park_set_at,\
+                    park_expires FROM coordination_agents WHERE agent_id=$1";
+    let held = park(&f.rows(park_sql, &[&l]).await[0]);
+    let since = crate::board::store::now();
+    let gate = |since: f64| f.gate(&l, '2', None, None, Some(since));
+    let blocked = json!({"gate": "block", "reason": "rung_since_park"});
+    let parked = json!({"gate": "allow", "reason": "parked"});
+
+    let rung = f.call("send", mail(&l, "upkeep-one"), &sh, "alice").await;
+    assert_eq!(rung["wake"]["decision"], json!("rung"), "{rung}");
+    let id = rung["message_id"].as_str().unwrap().to_string();
+    assert_eq!(gate(since).await, blocked);
+
+    // Near-miss: a blind ack of mail no receive returned keeps the block.
+    f.call("ack", json!({"message_id": id}), &lh, "alice").await;
+    assert_eq!(gate(since).await, blocked);
+    f.rows(
+        "UPDATE coordination_messages SET acknowledged_at=NULL WHERE message_id=$1",
+        &[&id],
+    )
+    .await;
+
+    // Near-miss: a receive without ack returns the text but keeps the block.
+    let read = f.call("receive", json!({}), &lh, "alice").await;
+    assert_eq!(read["messages"][0]["message_id"], json!(id), "{read}");
+    assert_eq!(gate(since).await, blocked);
+
+    // The one board call: receive with ack returns the text and acknowledges
+    // it, and the turn may end with the park as it was.
+    let one = f.call("receive", json!({"ack": true}), &lh, "alice").await;
+    assert_eq!(
+        one["messages"][0]["text"],
+        json!("t3 ring test upkeep-one"),
+        "{one}"
+    );
+    let acked = f
+        .rows(
+            "SELECT acknowledged_at FROM coordination_messages WHERE message_id=$1",
+            &[&id],
+        )
+        .await;
+    assert!(acked[0].get::<_, Option<f64>>(0).is_some());
+    assert_eq!(gate(since).await, parked);
+    assert_eq!(park(&f.rows(park_sql, &[&l]).await[0]), held);
+
+    // A status alone keeps the park, says so, and moves neither its set
+    // time nor its expiry; the gate still allows.
+    let status = f
+        .call(
+            "update",
+            json!({"status": "reviewing the reply"}),
+            &lh,
+            "alice",
+        )
+        .await;
+    assert!(
+        status["park_kept"]
+            .as_str()
+            .is_some_and(|line| line.contains("waiting_peer")),
+        "{status}"
+    );
+    assert!(status.get("cleared_park").is_none(), "{status}");
+    assert_eq!(status["park_reason"], json!("waiting_peer"), "{status}");
+    assert_eq!(park(&f.rows(park_sql, &[&l]).await[0]), held);
+    assert_eq!(gate(since).await, parked);
+    // Near-miss: the same task resent is no new task; the park stands.
+    let same = f
+        .call(
+            "update",
+            json!({"status": "still reviewing", "task": "upkeep"}),
+            &lh,
+            "alice",
+        )
+        .await;
+    assert!(same["park_kept"].is_string(), "{same}");
+    assert!(same.get("cleared_park").is_none(), "{same}");
+    assert_eq!(park(&f.rows(park_sql, &[&l]).await[0]), held);
+
+    // Near-miss: a second ring blocks again until it too is read and
+    // acknowledged.
+    let again = f.call("send", mail(&l, "upkeep-two"), &sh, "alice").await;
+    assert_eq!(again["wake"]["decision"], json!("rung"), "{again}");
+    assert_eq!(gate(since).await, blocked);
+    f.call("receive", json!({"ack": true}), &lh, "alice").await;
+    assert_eq!(gate(since).await, parked);
+
+    // Near-miss: a ring whose message row is gone still blocks; a new park
+    // after it is what clears it, as before.
+    let gone = f.call("send", mail(&l, "upkeep-gone"), &sh, "alice").await;
+    assert_eq!(gone["wake"]["decision"], json!("rung"), "{gone}");
+    f.rows(
+        "DELETE FROM coordination_messages WHERE message_id=$1",
+        &[&gone["message_id"].as_str().unwrap()],
+    )
+    .await;
+    assert_eq!(gate(since).await, blocked);
+    f.call(
+        "update",
+        json!({"park_needs": "a second review"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    assert_eq!(gate(since).await, parked);
+
+    // Near-miss: mail a receive returned that expired before its ack is no
+    // longer returned, yet still blocks; a new park after it clears it, as
+    // the block text says.
+    let lapsing = f
+        .call("send", mail(&l, "upkeep-lapsing"), &sh, "alice")
+        .await;
+    assert_eq!(lapsing["wake"]["decision"], json!("rung"), "{lapsing}");
+    let lapsing_id = lapsing["message_id"].as_str().unwrap().to_string();
+    let seen = f.call("receive", json!({}), &lh, "alice").await;
+    assert_eq!(
+        seen["messages"][0]["message_id"],
+        json!(lapsing_id),
+        "{seen}"
+    );
+    f.rows(
+        "UPDATE coordination_messages SET expires_at=$1 WHERE message_id=$2",
+        &[&(crate::board::store::now() - 1.0), &lapsing_id],
+    )
+    .await;
+    let after = f.call("receive", json!({}), &lh, "alice").await;
+    assert_eq!(after["messages"], json!([]), "{after}");
+    assert_eq!(gate(since).await, blocked);
+    f.call(
+        "update",
+        json!({"park_needs": "a third review"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    assert_eq!(gate(since).await, parked);
+
+    // A new park over a live one replaces it and keeps that park's expiry,
+    // since it gives none (the guide says so).
+    let replaced = f
+        .call(
+            "update",
+            json!({"park_reason": "blocked", "park_needs": "CI"}),
+            &lh,
+            "alice",
+        )
+        .await;
+    assert_eq!(replaced["park_reason"], json!("blocked"), "{replaced}");
+    assert_eq!(park(&f.rows(park_sql, &[&l]).await[0]).5, held.5);
+
+    // park_reason null ends a live park; a status over a lapsed one tidies
+    // its record away.
+    let cleared = f
+        .call("update", json!({"park_reason": null}), &lh, "alice")
+        .await;
+    assert_eq!(cleared["park_reason"], Value::Null, "{cleared}");
+    f.call(
+        "update",
+        json!({"park_reason": "blocked", "park_needs": "CI"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    f.rows(
+        "UPDATE coordination_agents SET park_expires=$1 WHERE agent_id=$2",
+        &[&(crate::board::store::now() - 1.0), &l],
+    )
+    .await;
+    let lapsed = f
+        .call("update", json!({"status": "back at it"}), &lh, "alice")
+        .await;
+    assert!(lapsed.get("park_kept").is_none(), "{lapsed}");
+    assert!(lapsed.get("cleared_park").is_none(), "{lapsed}");
+    assert_eq!(lapsed["park_reason"], Value::Null, "{lapsed}");
+
+    // A done park says nothing is left, and no status text ends it (the
+    // conductor's ruling on #2393): done-shaped, in other words, or saying
+    // work goes on, on the task it had or with none sent, the park stands
+    // and its kept line says how to end it on resuming.
+    f.call("update", json!({"park_reason": "done"}), &lh, "alice")
+        .await;
+    let done_held = park(&f.rows(park_sql, &[&l]).await[0]);
+    for body in [
+        json!({"status": "done: #1 merged"}),
+        json!({"status": "#2401 merged; nothing left"}),
+        json!({"status": "Done with the review; now fixing CI"}),
+        json!({"status": "done again", "task": "upkeep"}),
+    ] {
+        let kept = f.call("update", body.clone(), &lh, "alice").await;
+        assert!(kept.get("cleared_park").is_none(), "{body} {kept}");
+        assert!(
+            kept["park_kept"]
+                .as_str()
+                .is_some_and(|line| line.contains("When you resume work")),
+            "{body} {kept}"
+        );
+        assert_eq!(kept["park_reason"], json!("done"), "{body} {kept}");
+        assert_eq!(park(&f.rows(park_sql, &[&l]).await[0]), done_held, "{body}");
+    }
+
+    // A task other than the stored one means work resumed, whatever the
+    // status says (Codex on 337a43086): it clears the done park and returns
+    // what it had.
+    let new_task = f
+        .call(
+            "update",
+            json!({"status": "Finished the review; starting the migration", "task": "migration"}),
+            &lh,
+            "alice",
+        )
+        .await;
+    assert!(new_task.get("park_kept").is_none(), "{new_task}");
+    assert_eq!(
+        new_task["cleared_park"]["park_reason"],
+        json!("done"),
+        "{new_task}"
+    );
+    assert!(
+        new_task["warning"]
+            .as_str()
+            .is_some_and(|line| line.contains("a new task")),
+        "{new_task}"
+    );
+    assert_eq!(new_task["park_reason"], Value::Null, "{new_task}");
+
+    // A new task alone, with no status, ends a done park too.
+    f.call("update", json!({"park_reason": "done"}), &lh, "alice")
+        .await;
+    let task_only = f
+        .call("update", json!({"task": "release"}), &lh, "alice")
+        .await;
+    assert_eq!(
+        task_only["cleared_park"]["park_reason"],
+        json!("done"),
+        "{task_only}"
+    );
+    assert_eq!(task_only["park_reason"], Value::Null, "{task_only}");
+
+    // And a new task ends a waiting park: the ruling names it for any live
+    // park.
+    f.call(
+        "update",
+        json!({"park_reason": "waiting_peer", "park_needs": "a review"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    let waiting = f
+        .call(
+            "update",
+            json!({"status": "on the hotfix now", "task": "hotfix"}),
+            &lh,
+            "alice",
+        )
+        .await;
+    assert_eq!(
+        waiting["cleared_park"]["park_reason"],
+        json!("waiting_peer"),
+        "{waiting}"
+    );
+    assert_eq!(waiting["park_reason"], Value::Null, "{waiting}");
+
+    // Near-miss (Codex on 3b703df0f): a new task alone over a lapsed park
+    // leaves its record, so the Stop hook's gate does not count it as this
+    // turn's status or park update and still blocks a stale done status.
+    f.call(
+        "update",
+        json!({"status": "done: shipped", "park_reason": "done"}),
+        &lh,
+        "alice",
+    )
+    .await;
+    f.rows(
+        "UPDATE coordination_agents SET park_expires=$1 WHERE agent_id=$2",
+        &[&(crate::board::store::now() - 1.0), &l],
+    )
+    .await;
+    let turn = crate::board::store::now();
+    let later = f
+        .call("update", json!({"task": "later"}), &lh, "alice")
+        .await;
+    assert!(later.get("cleared_park").is_none(), "{later}");
+    assert_eq!(
+        f.rows(park_sql, &[&l]).await[0].get::<_, Option<String>>(0),
+        Some("done".into())
+    );
+    assert_eq!(
+        gate(turn).await,
+        json!({"gate": "block", "reason": "not_updated_this_turn"})
+    );
+}
