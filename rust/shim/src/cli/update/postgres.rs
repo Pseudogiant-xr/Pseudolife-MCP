@@ -267,16 +267,26 @@ pub(crate) struct Settled {
 impl Settled {
     /// " PostgreSQL's previous container, if it is wanted back: ..." or
     /// " To bring it back by hand: ...", empty when it is back.
-    pub(crate) fn by_hand_line(&self) -> String {
+    pub(crate) fn by_hand_line(&self, u: &Update) -> String {
+        let back = u.restored(
+            "PostgreSQL's previous container back",
+            "PostgreSQL back on its previous image",
+        );
         match &self.by_hand {
             Some(how) if self.kept && self.check.is_some() => format!(
-                " The daemon was not confirmed healthy on it: check that {} answers, and if it does not, bring PostgreSQL's previous container back with:\n      {how}",
+                " The daemon was not confirmed healthy on it: check that {} answers, and if it does not, bring {back} with:\n      {how}",
                 self.check.as_deref().unwrap_or_default()
             ),
             Some(how) if self.kept => {
-                format!(" PostgreSQL's previous container, if it is wanted back:\n      {how}")
+                format!(
+                    " {}, if it is wanted back:\n      {how}",
+                    u.restored(
+                        "PostgreSQL's previous container",
+                        "PostgreSQL on its previous image"
+                    )
+                )
             }
-            Some(how) => format!(" To bring PostgreSQL's previous container back by hand, {how}"),
+            Some(how) => format!(" To bring {back} by hand, {how}"),
             None => String::new(),
         }
     }
@@ -1281,8 +1291,9 @@ impl Update {
         // Written before the recreate, so an interrupted or killed run still
         // leaves the way back on screen and in the report.
         self.step(format!(
-            "PostgreSQL rollback overlay: {}; to bring the previous container back: {restore}",
-            overlay.display()
+            "PostgreSQL rollback overlay: {}; to bring {} back: {restore}",
+            overlay.display(),
+            self.restored("the previous container", "the previous image")
         ));
         self.step(format!(
             "recreating the PostgreSQL container on {}{} (same bank volume; the daemon waits)...",
@@ -1319,7 +1330,7 @@ impl Update {
                 UpdateError::new(format!(
                     "the update was interrupted after PostgreSQL came up healthy on this release's definition (same cluster), and {}; the daemon was not changed.{}",
                     settled.outcome,
-                    settled.by_hand_line()
+                    settled.by_hand_line(self)
                 ))
             }
             Err(error) => error,
@@ -1368,7 +1379,8 @@ impl Update {
         // Its log can hold bank data (a failed statement's values): the
         // report only points to it.
         self.warn(format!(
-            "the new PostgreSQL container did not come up: {why}; restoring the previous one (docker logs {PG_CONTAINER} shows why)..."
+            "the new PostgreSQL container did not come up: {why}; restoring {} (docker logs {PG_CONTAINER} shows why)...",
+            self.restored("the previous one", "PostgreSQL on its previous image")
         ));
         self.report.rollback["postgres"] = rollback.clone();
         let back = self.postgres_restore(plan, restore_args, None).why;
@@ -1381,12 +1393,23 @@ impl Update {
             );
             return (
                 Err(UpdateError::new(format!(
-                    "PostgreSQL did not start on this release's definition ({why}), and restoring its previous container failed too ({back}). The bank volume is unchanged and the backup above holds it. Bring the previous container back with:\n      {restore}\nthen rerun {rerun}; the daemon was not changed"
+                    "PostgreSQL did not start on this release's definition ({why}), and restoring {} failed too ({back}). The bank volume is unchanged and the backup above holds it. Bring {} with:\n      {restore}\nthen rerun {rerun}; the daemon was not changed",
+                    self.restored("its previous container", "PostgreSQL on its previous image"),
+                    self.restored(
+                        "the previous container back",
+                        "PostgreSQL back on its previous image"
+                    )
                 ))),
                 signal,
             );
         }
-        self.step("the previous PostgreSQL container is running again and healthy (same cluster)");
+        self.step(format!(
+            "{} is running again and healthy (same cluster)",
+            self.restored(
+                "the previous PostgreSQL container",
+                "PostgreSQL on its previous image"
+            )
+        ));
         self.report.postgres =
             Some(json!({"state": "restored", "detail": why, "rollback": rollback}));
         let daemon = match self.daemon_after_postgres(daemon_id) {
@@ -1405,7 +1428,8 @@ impl Update {
         };
         (
             Err(UpdateError::new(format!(
-                "PostgreSQL did not start on this release's definition ({why}); its previous container is running again and healthy, and the daemon was not changed.{daemon} Nothing else was deployed. See docker logs {PG_CONTAINER} for the restored server, and report the cause above at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues before rerunning {rerun}"
+                "PostgreSQL did not start on this release's definition ({why}); {} is running again and healthy, and the daemon was not changed.{daemon} Nothing else was deployed. See docker logs {PG_CONTAINER} for the restored server, and report the cause above at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues before rerunning {rerun}",
+                self.restored("its previous container", "PostgreSQL on its previous image")
             ))),
             signal,
         )
@@ -1547,10 +1571,20 @@ impl Update {
                 // A hash an interrupt cut short says nothing about the files.
                 let interrupted = hash.is_none() && self.postgres_interrupted();
                 let why = if interrupted {
-                    "the update was interrupted while it checked the files the previous container was created from".to_owned()
+                    format!(
+                        "the update was interrupted while it checked {}",
+                        self.restored(
+                            "the files the previous container was created from",
+                            "the compose files and env file this run read"
+                        )
+                    )
                 } else {
                     format!(
-                        "the compose files or env file the previous {PG_SERVICE} container was created from changed since this run read them, so it was not recreated from them"
+                        "the compose files or env file {} changed since this run read them, so it was not recreated from them",
+                        self.restored(
+                            &format!("the previous {PG_SERVICE} container was created from"),
+                            &format!("that define {PG_SERVICE}")
+                        )
                     )
                 };
                 return Err(PutBack {
@@ -1673,11 +1707,15 @@ impl Update {
             "the daemon did not report healthy on it"
         };
         if cut {
-            self.warn("the update was interrupted before the daemon reported healthy on this release's PostgreSQL definition; restoring the previous PostgreSQL container...");
+            self.warn(format!(
+                "the update was interrupted before the daemon reported healthy on this release's PostgreSQL definition; restoring {}...",
+                self.restored("the previous PostgreSQL container", "PostgreSQL on its previous image")
+            ));
         } else {
             self.warn(format!(
-                "the daemon did not recover on this release's PostgreSQL definition: {}; restoring the previous PostgreSQL container...",
-                detail.lines().next().unwrap_or("")
+                "the daemon did not recover on this release's PostgreSQL definition: {}; restoring {}...",
+                detail.lines().next().unwrap_or(""),
+                self.restored("the previous PostgreSQL container", "PostgreSQL on its previous image")
             ));
         }
         let rollback = self.report.rollback["postgres"].clone();
@@ -1692,9 +1730,12 @@ impl Update {
             && self.postgres_interrupted()
         {
             self.step(if refused.upped_from.is_some() {
-                "the put-back was interrupted after the previous container was recreated; waiting for it to report healthy once more (interrupt again to stop it)"
+                format!(
+                    "the put-back was interrupted after {}; waiting for it to report healthy once more (interrupt again to stop it)",
+                    self.restored("the previous container was recreated", "PostgreSQL was recreated on its previous image")
+                )
             } else {
-                "the put-back was interrupted; running it once more (interrupt again to stop it)"
+                "the put-back was interrupted; running it once more (interrupt again to stop it)".to_owned()
             });
             let upped_from = refused.upped_from.clone();
             back = self.postgres_cleanup(|u| u.postgres_put_back(plan, upped_from));
@@ -1713,6 +1754,7 @@ impl Update {
             }));
             // A restore from files that changed would recreate something
             // else: those go back first.
+            let files = self.restored("it was created from", "this run read");
             let by_hand = restore.map(|restore| {
                 if unconfirmed {
                     format!(
@@ -1720,7 +1762,7 @@ impl Update {
                     )
                 } else if refused.files_changed {
                     format!(
-                        "put back the compose files and env file it was created from, then run:\n      {restore}"
+                        "put back the compose files and env file {files}, then run:\n      {restore}"
                     )
                 } else {
                     format!("run:\n      {restore}")
@@ -1731,11 +1773,19 @@ impl Update {
                 restored: false,
                 outcome: if unconfirmed {
                     format!(
-                        "{cause}, and PostgreSQL's previous container was recreated, but the update was interrupted before it was confirmed healthy on the same cluster; the bank volume is unchanged and the backup above holds it"
+                        "{cause}, and {}, but the update was interrupted before it was confirmed healthy on the same cluster; the bank volume is unchanged and the backup above holds it",
+                        self.restored(
+                            "PostgreSQL's previous container was recreated",
+                            "PostgreSQL was recreated on its previous image"
+                        )
                     )
                 } else {
                     format!(
-                        "{cause}, and restoring PostgreSQL's previous container failed too ({why}); the bank volume is unchanged and the backup above holds it"
+                        "{cause}, and restoring {} failed too ({why}); the bank volume is unchanged and the backup above holds it",
+                        self.restored(
+                            "PostgreSQL's previous container",
+                            "PostgreSQL on its previous image"
+                        )
                     )
                 },
                 by_hand,
@@ -1767,7 +1817,11 @@ impl Update {
             kept: false,
             restored: true,
             outcome: format!(
-                "{cause}, so PostgreSQL's previous container is restored (same cluster) and {daemon}"
+                "{cause}, so {} (same cluster) and {daemon}",
+                self.restored(
+                    "PostgreSQL's previous container is restored",
+                    "PostgreSQL is restored on its previous image"
+                )
             ),
             by_hand: None,
             signal: 0,

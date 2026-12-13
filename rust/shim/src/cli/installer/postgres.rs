@@ -786,9 +786,9 @@ impl Stage {
                 id => format!("image {}", short(id)),
             };
             let back = match u.postgres_put_back(&plan, None) {
-                Ok(()) => "its previous container is running again".to_owned(),
+                Ok(()) => "it is running on its previous image again".to_owned(),
                 Err(failed) => format!(
-                    "bringing its previous container back failed too ({}); bring it back with:\n      {restore}\n",
+                    "bringing it back on its previous image failed too ({}); bring it back with:\n      {restore}\n",
                     failed.why
                 ),
             };
@@ -799,7 +799,7 @@ impl Stage {
         }
         self.others(u, &now, stop)?;
         u.step(format!(
-            "PostgreSQL's previous container, if it is wanted back:\n      {restore}"
+            "PostgreSQL on its previous image, if it is wanted back:\n      {restore}"
         ));
         Ok(())
     }

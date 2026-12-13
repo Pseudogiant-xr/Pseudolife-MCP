@@ -861,13 +861,27 @@ fn a_failed_recreate_restores_the_previous_image_and_starts_nothing_else() {
         w.dry = (0, RECREATE.into());
         w.comes_healthy = false;
     });
-    let (_, result) = run.stage(true, false);
+    let (u, result) = run.stage(true, false);
     let message = result.unwrap_err().message;
     assert!(
-        message.contains("previous container is running again"),
+        message.contains("; PostgreSQL on its previous image is running again and healthy, and the daemon was not changed."),
         "{message}"
     );
     assert!(message.contains("rerunning the installer"), "{message}");
+    // The restore runs the current compose files with the previous image, so
+    // no line says the previous container comes back.
+    let steps = u.report.steps.join("\n");
+    for words in [
+        "; to bring the previous image back: ",
+        "; restoring PostgreSQL on its previous image (docker logs",
+        "PostgreSQL on its previous image is running again and healthy (same cluster)",
+    ] {
+        assert!(steps.contains(words), "{words}: {steps}");
+    }
+    assert!(
+        !format!("{message}{steps}").contains("previous container"),
+        "{message}{steps}"
+    );
     assert_eq!(
         run.host.events(),
         [
@@ -1272,7 +1286,7 @@ fn postgres_on_an_unchecked_image_is_put_back() {
         "{message}"
     );
     assert!(
-        message.contains("previous container is running again"),
+        message.contains("; it is running on its previous image again."),
         "{message}"
     );
     let events = run.host.events();

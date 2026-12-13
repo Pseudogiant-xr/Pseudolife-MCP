@@ -711,6 +711,16 @@ impl Update {
     pub(crate) fn rerun(&self) -> &'static str {
         self.rerun_hint.unwrap_or("pseudolife-mcp update")
     }
+    /// Update's words for what a PostgreSQL restore brings back, or the
+    /// installer's: its restore runs the current compose files with the
+    /// previous image, so settings a rerun changed stay (issue #2363).
+    pub(crate) fn restored<'a>(&self, update: &'a str, installer: &'a str) -> &'a str {
+        if self.rerun_hint.is_some() {
+            installer
+        } else {
+            update
+        }
+    }
     /// The backup refusals' offer of `--no-backup`, which only update has.
     pub(crate) fn no_backup_offer(&self) -> &'static str {
         if self.rerun_hint.is_some() {

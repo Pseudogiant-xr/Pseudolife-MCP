@@ -1597,13 +1597,13 @@ impl Update {
                 format!(
                     "the update was interrupted after PostgreSQL moved to this release's definition, and {}.{}",
                     settled.outcome,
-                    settled.by_hand_line()
+                    settled.by_hand_line(self)
                 )
             } else {
                 format!(
                     "PostgreSQL moved to this release's definition, but {}.{}",
                     settled.outcome,
-                    settled.by_hand_line()
+                    settled.by_hand_line(self)
                 )
             };
             if settled.restored {
@@ -2208,14 +2208,14 @@ impl Update {
                             "{}\nPostgreSQL is on this release's definition already and {}; the daemon was not moved.{}",
                             error.message,
                             settled.outcome,
-                            settled.by_hand_line()
+                            settled.by_hand_line(self)
                         )
                     } else {
                         format!(
                             "{}\nPostgreSQL moved to this release's definition, but {}; the daemon was not moved.{}",
                             error.message,
                             settled.outcome,
-                            settled.by_hand_line()
+                            settled.by_hand_line(self)
                         )
                     };
                     if settled.signal != 0 {
