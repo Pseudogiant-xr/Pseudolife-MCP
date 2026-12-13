@@ -41,6 +41,9 @@ use std::{
 
 const USAGE: &str = "usage: pseudolife-mcp installer postgres --plan start|build --repo REPO --env-file FILE --override FILE [--overlay FILE]...";
 const RERUN: &str = "the installer";
+/// The refusal for a stopped PostgreSQL container whose image is gone and
+/// has no kept copy: only a running container is paused and copied.
+const STOPPED_IMAGE_GONE: &str = "The image PostgreSQL's stopped container was created from is no longer on this host (the containerd image store drops it once a build moves its tag), and the installer keeps a copy for rollback only of a running container, which it pauses while it copies; start it (docker start pseudolife-mcp-postgres), then rerun the installer.";
 /// Names the container an image kept with `docker commit` was copied from.
 const ANCHOR_LABEL: &str = "io.pseudolife.installer.container";
 
@@ -497,8 +500,7 @@ impl Stage {
         // copied: the installer does not start and stop PostgreSQL itself.
         if container["State"]["Running"].as_bool() != Some(true) {
             return Err(UpdateError::new(format!(
-                "{} PostgreSQL was not changed.",
-                super::preflight::STOPPED_IMAGE_GONE
+                "{STOPPED_IMAGE_GONE} PostgreSQL was not changed."
             )));
         }
         let Some((copied, unpaused)) =

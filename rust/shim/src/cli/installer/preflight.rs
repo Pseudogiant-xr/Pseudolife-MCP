@@ -606,10 +606,6 @@ fn check_daemon_authority(
     Ok(())
 }
 
-/// The refusal for a stopped PostgreSQL container whose image is gone and
-/// has no kept copy (`installer postgres` says the same at stage 7).
-pub(super) const STOPPED_IMAGE_GONE: &str = "The image PostgreSQL's stopped container was created from is no longer on this host (the containerd image store drops it once a build moves its tag), and the installer keeps a copy for rollback only of a running container, which it pauses while it copies; start it (docker start pseudolife-mcp-postgres), then rerun the installer.";
-
 /// The refusal for a paused PostgreSQL container (`installer postgres`
 /// says the same at stage 7).
 pub(super) const PAUSED: &str = "PostgreSQL's container pseudolife-mcp-postgres is paused. An installer run pauses it for a few seconds while it keeps a copy of it, and one stopped in those seconds leaves it paused (issue #2363); nothing reaches the bank until it is unpaused. If no other installer run is under way, run docker unpause pseudolife-mcp-postgres, then rerun the installer. Nothing changed.";
@@ -744,31 +740,6 @@ pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()>
             && c["State"]["Paused"].as_bool() == Some(true)
     }) {
         return refuse(PAUSED);
-    }
-    // A stopped PostgreSQL whose image an older build let the containerd
-    // store drop, with no kept copy: stage 7 cannot make its rollback image,
-    // so the installer says so before anything on the host changes.
-    for c in &containers {
-        let ours_pg = c["Name"].as_str() == Some("/pseudolife-mcp-postgres")
-            && label(c, "com.docker.compose.project") == Some(PROJECT);
-        let (Some(image), Some(id)) = (c["Image"].as_str(), c["Id"].as_str()) else {
-            continue;
-        };
-        if !ours_pg
-            || running(c)
-            || host
-                .docker(&["image", "inspect", "-f", "{{.Id}}", image], None, None)
-                .is_ok()
-        {
-            continue;
-        }
-        let filter = format!("label=io.pseudolife.installer.container={id}");
-        let kept = host
-            .docker(&["images", "-q", "--filter", &filter], None, None)
-            .is_ok_and(|out| !out.trim().is_empty());
-        if !kept {
-            return refuse(format!("{STOPPED_IMAGE_GONE} Nothing changed."));
-        }
     }
     let (recorded, managed) = environment(host, env_file)?;
     let values = resolved_environment(host, repo, env_file)?;
