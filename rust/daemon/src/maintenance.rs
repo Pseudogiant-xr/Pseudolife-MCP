@@ -22,10 +22,24 @@ pub fn compact_records<T>(
     min_age_days: f64,
     now: f64,
 ) -> std::collections::BTreeSet<(String, String)> {
+    compact_records_sparing(records, view, keep, min_age_days, now, |_| false)
+}
+
+/// [`compact_records`], keeping every victim `spared` names: the cortex
+/// spares the history a dream rollback can still restore from (#2377).
+pub fn compact_records_sparing<T>(
+    records: &mut Vec<T>,
+    view: impl for<'a> Fn(&'a T) -> CompactRecord<'a>,
+    keep: i64,
+    min_age_days: f64,
+    now: f64,
+    spared: impl Fn(&T) -> bool,
+) -> std::collections::BTreeSet<(String, String)> {
     let victims: HashSet<usize> = {
         let views: Vec<CompactRecord<'_>> = records.iter().map(&view).collect();
         compaction_victims(&views, keep, min_age_days, now)
             .into_iter()
+            .filter(|&i| !spared(&records[i]))
             .collect()
     };
     let mut purged = std::collections::BTreeSet::new();
@@ -209,5 +223,30 @@ mod tests {
         assert_eq!(compaction_victims(&rows, 2, 0.0, 15.0), vec![2, 3]);
         assert_eq!(compaction_victims(&rows, 0, 0.0, 10.0), Vec::<usize>::new());
         assert_eq!(compaction_victims(&rows, -1, -1.0, 15.0), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn a_spared_victim_stays_and_the_rest_still_go() {
+        let mut records = vec![
+            ("superseded", 10.0),
+            ("superseded", 20.0),
+            ("removed", 30.0),
+        ];
+        let purged = compact_records_sparing(
+            &mut records,
+            |r| CompactRecord {
+                entity_norm: "e",
+                attribute_norm: "a",
+                status: r.0,
+                superseded_at: Some(r.1),
+                asserted_at: 0.0,
+            },
+            0,
+            0.0,
+            100.0,
+            |r| (15.0..=25.0).contains(&r.1),
+        );
+        assert_eq!(records, [("superseded", 20.0)]);
+        assert_eq!(purged.len(), 1, "the slot still purged");
     }
 }

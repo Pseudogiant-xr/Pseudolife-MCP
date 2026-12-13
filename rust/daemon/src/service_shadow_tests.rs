@@ -477,6 +477,7 @@ async fn db_autosave_saves_dirty_canonical_slots() {
         authority: crate::labels::Resolved::Inherit,
         distortion_tolerance: crate::labels::Resolved::Inherit,
         provenance: Vec::new(),
+        source: Default::default(),
         stance: None,
         force_contend: false,
         dream: false,
@@ -499,9 +500,15 @@ async fn db_autosave_saves_dirty_canonical_slots() {
              WHERE entity_norm = 'hosta' AND status = 'current'",
         )
         .await;
-    let retired = ready
-        .cortex
-        .write(|c| c.retire_unsupported("hosta", "engine", 7, 2000.0));
+    let retired = ready.cortex.write(|c| {
+        let key = crate::stores::cortex::slot_key("hosta", "engine");
+        let retire: Vec<(usize, i64)> = (0..c.records.len())
+            .filter(|&i| c.records[i].key == key && c.records[i].status == "current")
+            .map(|i| (i, 7))
+            .collect();
+        c.retire_records(&retire, 2000.0);
+        retire.len()
+    });
     assert_eq!(retired, 1);
     // A write whose save failed: in the store, dirty, not in the bank.
     ready
@@ -820,6 +827,7 @@ async fn db_compaction_stops_after_a_save_loses_its_commit() {
                 authority: crate::labels::Resolved::Inherit,
                 distortion_tolerance: crate::labels::Resolved::Inherit,
                 provenance: Vec::new(),
+                source: Default::default(),
                 stance: None,
                 force_contend: false,
                 dream: false,
