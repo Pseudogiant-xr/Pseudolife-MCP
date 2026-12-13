@@ -18,11 +18,12 @@
 # (the container is replaced with no backup), which is how the test was
 # watched red. Prints PASS/FAIL per check; exits 1 when any check failed.
 set -u
-# None of the caller's own settings reach this run: ops/backup.sh copies its
-# dumps to PSEUDOLIFE_BACKUP_MIRROR and rotates them by
+# None of the caller's own PSEUDOLIFE_ settings reach this run: ops/backup.sh
+# copies its dumps to PSEUDOLIFE_BACKUP_MIRROR and rotates them by
 # PSEUDOLIFE_BACKUP_MIRROR_KEEP, and the client reads other PSEUDOLIFE_
-# settings. This runs before the script exports its own (DOCKER_HOST and
-# PSEUDOLIFE_MCP_DATA_DIR, per store), so only those apply.
+# settings. This runs before the script exports its own PSEUDOLIFE_MCP_DATA_DIR
+# per store. Other variables (DOCKER_CONTEXT, DOCKER_CONFIG, COMPOSE_*) are
+# not cleared; DOCKER_HOST is set per store to the throwaway daemon.
 while IFS= read -r var; do unset "$var"; done < <(compgen -e | grep '^PSEUDOLIFE_')
 checkout=$(cd "$1" && pwd) || exit 2
 binary=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")

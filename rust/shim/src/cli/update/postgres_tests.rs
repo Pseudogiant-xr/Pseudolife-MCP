@@ -2474,8 +2474,9 @@ fn the_installer_copy_is_unpaused_with_an_interrupt_pending() {
     let (copied, unpaused) = outcome.unwrap();
     assert_eq!(copied, 128 + libc::SIGINT);
     assert!(unpaused);
-    // An interrupt that lands at the pause call: the pause reports a
-    // failure, and the run undoes no pause it cannot prove is its own.
+    // An interrupt already pending when the pause would run: the pause never
+    // starts and reports a failure, and the run undoes no pause it cannot
+    // prove is its own.
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         &docker,

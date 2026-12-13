@@ -719,10 +719,16 @@ impl Stage {
         if let Some(differ) = u.postgres_probe(&plan)? {
             return Err(UpdateError::new(differ.installer_text(&plan.image)));
         }
-        if u.docker_call(&["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER])
-            .0
-            != 0
-        {
+        // "Missing" is only a listing that succeeded and named no container:
+        // a read that fails is refused, never taken for missing.
+        let filter = format!("name=^{DAEMON_CONTAINER}$");
+        let (code, out) = u.docker_call(&["ps", "-aq", "--filter", &filter]);
+        if code != 0 {
+            return Err(UpdateError::new(
+                "Docker could not list the daemon's container (docker ps failed), so the installer created nothing; PostgreSQL was not changed. Rerun the installer once Docker answers.",
+            ));
+        }
+        if out.trim().is_empty() {
             // The backup checks the daemon's container (its free space, its
             // state volume): with none, it is created first, not started, so
             // no daemon runs on the bank before the backup.

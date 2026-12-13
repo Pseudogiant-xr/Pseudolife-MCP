@@ -350,6 +350,13 @@ impl Host {
             ["inspect", "-f", "{{json .Config.Env}}", PG_CONTAINER] => {
                 (0, json!([format!("PGDATA={PGDATA}")]).to_string())
             }
+            ["ps", "-aq", "--filter", filter] if *filter == "name=^pseudolife-mcp-daemon$" => {
+                match (w.fault, w.daemon) {
+                    ("daemon-list-fails", _) => (1, "Cannot connect to the Docker daemon".into()),
+                    (_, true) => (0, "daemon-id\n".into()),
+                    (_, false) => (0, String::new()),
+                }
+            }
             ["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER] | ["inspect", DAEMON_CONTAINER] => {
                 if w.daemon {
                     (0, json!([{"Id": "daemon-id"}]).to_string())
@@ -777,6 +784,24 @@ fn a_failed_backup_leaves_postgres_and_the_daemon_as_they_were() {
         run.host.events(),
         ["build", "backup", "put-back", "build", "backup", "put-back"]
     );
+}
+
+#[test]
+fn a_daemon_listing_that_fails_is_refused_not_taken_for_missing() {
+    let run = Run::new();
+    run.host.set(|w| {
+        w.dry = (0, RECREATE.into());
+        w.fault = "daemon-list-fails";
+    });
+    let (_, result) = run.stage(true, false);
+    let message = result.unwrap_err().message;
+    assert!(
+        message.starts_with("Docker could not list the daemon's container"),
+        "{message}"
+    );
+    // Nothing created, backed up or moved; the tag is pointed back.
+    assert_eq!(run.host.events(), ["build", "put-back"]);
+    assert_eq!(run.host.container_id().as_deref(), Some("old"));
 }
 
 #[test]
