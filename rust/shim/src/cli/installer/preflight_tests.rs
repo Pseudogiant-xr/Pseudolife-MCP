@@ -1294,3 +1294,25 @@ fn a_paused_postgres_is_named_first_with_its_fix() {
     fake.containers.push(c);
     fake.check().unwrap();
 }
+
+#[test]
+fn a_stopped_local_postgres_left_behind_does_not_block_a_rerun() {
+    // A stack moved to an external database can keep its old, stopped local
+    // PostgreSQL container, whose image may be gone: preflight does not
+    // refuse it (stage 7 decides, from the stack's own services, issue
+    // #2363). Any Docker call about its image would fail this fixture.
+    let mut fake = Fake::new();
+    fake.write_env("POSTGRES_PASSWORD=fixture-password\n");
+    let mut c = ours("postgres");
+    c["State"]["Running"] = json!(false);
+    c["Image"] = json!("sha256:gone");
+    fake.containers.push(c);
+    fake.check().unwrap();
+    assert!(
+        !fake
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c[0] == "image" || c[0] == "images")
+    );
+}
