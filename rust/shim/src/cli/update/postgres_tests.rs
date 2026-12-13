@@ -2397,6 +2397,26 @@ fn update_wording_is_unchanged_by_the_installer_hint() {
             && message.ends_with(" already names another image; choose a new --rollback-tag suffix or pass --force-rollback-tag. Nothing was deployed"),
         "{message}"
     );
+    // Messages naming what to rerun through `Update::rerun`, read through
+    // update's own plan and apply, with no installer hint set.
+    let (layout, host) = standard();
+    host.set(|s| s.owner = "0".into());
+    let mut u = update(&host, &layout);
+    let message = plan(&mut u, &layout).unwrap_err().message;
+    assert!(
+        message.starts_with("PostgreSQL's data directory ")
+            && message.ends_with(", then rerun pseudolife-mcp update"),
+        "{message}"
+    );
+    let (layout, host) = standard();
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    assert!(u.postgres_pull(&plan).unwrap());
+    host.set(|s| s.release_hash = Some("3333333333333333cccc".into()));
+    assert_eq!(
+        u.postgres_apply(&plan, "daemon-id").unwrap_err().message,
+        "the compose files or env file pseudolife-pg is defined by changed during the backup; rerun pseudolife-mcp update. Nothing was deployed"
+    );
 }
 
 #[cfg(unix)]

@@ -528,9 +528,17 @@ impl Run {
             env: Environment::new(),
             build,
             repo: PathBuf::from("checkout"),
-            backup: Some(Box::new(move |_u: &mut Update| {
+            backup: Some(Box::new(move |u: &mut Update| {
                 let mut w = host.0.lock().unwrap();
                 w.events.push("backup".into());
+                if w.fault == "backup-script-missing" {
+                    // update's own checkout backup, in a checkout without one.
+                    drop(w);
+                    let repo = std::path::Path::new("no-such-checkout");
+                    return u
+                        .project_backup(repo, PG_CONTAINER, DAEMON_CONTAINER, "u", "d")
+                        .map(|_| ());
+                }
                 // What can change while the backup runs.
                 match w.fault {
                     "container-changed" => {
@@ -999,6 +1007,9 @@ fn every_shared_refusal_names_the_installer_and_moves_nothing() {
         "identity",
         "image-pgdata",
         "facts",
+        "facts-unread",
+        "facts-partial",
+        "backup-script-missing",
         "rollback-exists",
         "tag-fails",
         "overlay",
@@ -1013,6 +1024,9 @@ fn every_shared_refusal_names_the_installer_and_moves_nothing() {
             let c = w.container.as_mut().unwrap();
             match fault {
                 "facts" => w.image_facts = TRIXIE.into(),
+                // The image's probe printed nothing, or no ICU library.
+                "facts-unread" => w.image_facts = String::new(),
+                "facts-partial" => w.image_facts = BOOKWORM.replace("icu=libicuuc.so.72\n", ""),
                 "restore-fails" => w.comes_healthy = false,
                 "pgdata-missing" => c["Config"]["Env"] = json!(["PG_MAJOR=18"]),
                 "mounts" => c["Mounts"][0]["Name"] = json!("another-volume"),
@@ -1024,6 +1038,13 @@ fn every_shared_refusal_names_the_installer_and_moves_nothing() {
             .err()
             .unwrap_or_else(|| panic!("{fault}: no refusal"))
             .message;
+        let arm = match fault {
+            "facts-unread" => "the installer could not read the OS release",
+            "facts-partial" => "does not report its ICU library; the installer moves",
+            "backup-script-missing" => "the checkout backup script is missing",
+            _ => "",
+        };
+        assert!(message.contains(arm), "{fault}: {message}");
         for update_only in [
             "pseudolife-mcp update",
             "--no-backup",

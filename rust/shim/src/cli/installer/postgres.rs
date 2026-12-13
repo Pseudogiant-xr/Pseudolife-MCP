@@ -19,13 +19,13 @@
 //! answer that cannot be read counts as "would replace". A rerun that would
 //! not replace it takes no backup and leaves the container as it is.
 //!
-//! When it refuses before the recreate, PostgreSQL's container is the one it
-//! found, in the state it found it (one this run started is stopped again), the
-//! PostgreSQL service's image tag points at the image that container runs
-//! again (so a reboot or a hand `up` cannot pick the unchecked build), no
-//! other container was started or recreated (a missing daemon's container
-//! may have been created, not started), and the installer records no
-//! success, so its next run checks again.
+//! When it refuses before the recreate and before the other services' `up`,
+//! PostgreSQL's container is the one it found, in the state it found it (one
+//! this run started is stopped again), the PostgreSQL service's image tag
+//! points at the image that container runs again (so a reboot or a hand `up`
+//! cannot pick the unchecked build), no other container was started or
+//! recreated (a missing daemon's container may have been created, not
+//! started), and the installer records no success, so its next run checks again.
 use super::state::compose_args;
 use crate::cli::update::{
     DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, UpdateError,
