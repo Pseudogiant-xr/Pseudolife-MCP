@@ -425,94 +425,66 @@ prove are yours.
   the target area first and report memory-vs-file mismatches as findings;
   the session that owns the work corrects memory (`memory_fact_set` +
   `memory_outcome`), a reviewer only reports.
-- **Every PR gets a review pass before the merge click** (`/code-review`
-  medium, or a reviewer subagent over the branch diff); green CI does not
-  replace it.
-- **Every review pass of a diff touching anything but docs and ordinary
-  tests** (source in any language, scripts, hooks, workflows, dependency
-  and lock files, `tests/conftest.py` and shared test helpers) **also runs a
-  Codex second review** in the background over the same diff, `codex exec
-  review --base <its base> -m gpt-6.2-sol -c
-  model_reasoning_effort='"high"' -o "$OUT.md" > "$OUT.log" 2>&1` (`$OUT`
-  per pass outside the tree, named by the reviewed short sha;
-  `--uncommitted` pre-commit, `--commit <sha>` for one commit), because one
-  model family misses what another catches; docs-only diffs and test-only
-  diffs (ordinary `tests/test_*.py` and test data) skip it.
-- Pin model and effort on the command line and check the log header names
-  both, and stop a run early only by its own process tree ("Stopping
-  processes").
-- Verify each Codex finding against the code and record both reviews in
-  the PR (or commit body), each finding labelled by source with your
-  verdict, disagreements surfaced rather than silently resolved; a missing,
-  signed-out or failed Codex run is recorded as a single-reviewer pass.
-- A declined or deferred review finding is also recorded in a commit
-  message on the branch (cause, effect, reason), because `codex exec
-  review` reads the commits, never the pull request body.
-- **The review-pass and Codex rules bind only the session that owns the
-  PR** (the opener,
-  the forwarder, or the maintainer's session taking up an outside PR): a
-  reviewer of any kind reviews the diff it was given, starts no other
-  review, subagent or Codex run, and does not call its own pass
-  single-reviewer.
-- When Codex authored and owns the PR, one fresh `gpt-6.2-sol` review at
-  high effort or above meets both passes, since a second same-model pass
-  adds little independence for its cost; a Claude session that owns or
-  forwards it still runs both.
-- **Under a conductor, the opener owns its pull request to a clean review:**
-  it hands over only when a fresh reviewer subagent over the whole diff at the
-  final head (after a text-only fix, over that fix alone) reports nothing
-  blocking, every fix round included and each fix round's commits also given
-  the Codex second review (for a Codex-owned PR, the one fresh review above
-  serves as both), because most findings after a first review sit in the fix's
-  own code.
-- **A finding blocks only when** it breaks something the change must keep
-  true, leaves an acceptance point unmet, makes a public statement false or
-  lacks required evidence; anything else is a note or a new issue, for every
-  reviewer, the Codex second review included, and the conductor alike, because
-  a bar that moves never converges.
-- **A worker decides its design** inside what its brief says must hold, and
-  records each choice and each declined finding in the pull request; it asks
-  first only before changing user-visible behaviour, what must hold, policy
-  text or the schema, or doing anything that could lose data, because asking
-  leave for a recordable choice costs a round and moves the design to whoever
-  answers.
-- **The conductor checks a handover's evidence, not its code** (what must
-  hold, each path that could break it and its test, the clean review at the
-  final head, CI), and commissions one independent review of the code, once,
-  at the final head and without a further Codex run, only for a change that
-  can lose data, crosses a security boundary, acts for the maintainer, changes
-  the schema or rests on locking, because a second line-by-line reviewer on
-  every round only moves the author's work to the conductor.
-- **A send-back names what is broken and one reproducer, never the fix, and a
-  second send-back of one pull request goes to the maintainer as a choice**
-  (split it, change the approach, reassign it), because a third round of the
-  same kind rarely ends differently.
-- **A third final review that is not clean stops the worker:** before any
-  fix it sends the conductor the findings, their classes and its options, and
-  the conductor brings the maintainer the choice (split it, change the
-  approach, accept a stated gap), because each fix made under review seeds the
-  next finding.
-- **The final review starts after hosted checks are green, and a fix that
-  only rewords text after a review clean on code gets a review of that diff
-  alone,** because a pending check or a second whole-diff read costs a round
-  and finds nothing new.
-- **A fix commit gets its Codex review only after its touched and dependent
-  tests have passed on it,** because a fix reviewed before it was tested buys
-  a review round for a defect its tests would have caught.
-- **On a second Codex finding in one mechanism, stop patching:** list every
-  state it can be in and who else can change it, then cover them in one commit
-  or replace it with a refusal that names its fix, because each patch made to
-  a reviewer's suggested remedy seeds the next finding.
-- **A note saying the code does what a must-hold forbids is not closed by
-  rewording docs:** fix it, or ask the conductor to accept a named residual,
-  because the next reviewer classes the same fact as blocking.
-- **A final review first follows the state:** for each step that reads state
-  and acts on it later, and each process or container the change starts,
-  stops, pauses or copies, the reviewer says what an interrupt, a second run,
-  a scheduled job or the operator can do in between, and where an outside
-  system's answer (Docker, the operating system, PostgreSQL) can differ from
-  the truth, because an audit of tests and text against what must hold misses
-  what another actor does between a check and an action.
+- **Every PR gets an independent review of the tested branch diff before
+  merge**, with the current requirements, accepted exceptions, base, head,
+  proposed PR text and validation evidence.
+- **The PR owner arranges the review** and reviewers launch no further
+  reviews.
+- Pair the primary reviewer with Codex over the same diff for Claude-owned or
+  forwarded work except docs and ordinary tests alone, because the two
+  families catch different defects.
+- Scripts, hooks, workflows, dependency files, lock files, `conftest.py` and
+  shared test helpers count as code.
+- For a PR authored and owned by Codex, one fresh independent Sol review at
+  high effort or above covers both roles.
+- **Under a conductor**, for data loss, security boundaries, maintainer
+  authority, schema or locking, the conductor commissions one of the
+  independent reviewers in that round to trace the affected operation through
+  concurrent changes, interruptions, partial failure and recovery.
+- **Run Codex** in the background with `codex exec review --base <base> -m
+  gpt-6.2-sol -c model_reasoning_effort='"high"' -o "$OUT.md" > "$OUT.log"
+  2>&1`, using higher effort where required and a fresh output path outside
+  the tree named for the reviewed head.
+- Use `--uncommitted` for a pre-commit review and credit it for matching
+  content and scope.
+- Check the log header for model and effort, follow "Stopping processes" and
+  report any missing or failed review.
+- **A finding blocks** for a demonstrated breach of a requirement, a supported
+  regression, material safety or security risk, misleading user guidance,
+  false evidence or missing required evidence.
+- Correct false claims before handover and reopen a decision if its factual
+  basis changed.
+- **One round covers one candidate**, including all assigned reviewers,
+  reviews of individual commits and conductor findings.
+- Collect the reports before changing that candidate, because changing it for
+  each report creates needless rounds.
+- Every review of a new candidate advances the round even if the author,
+  branch, model or session changes.
+- **The owner verifies each finding, batches confirmed blockers and leaves
+  unrelated notes out of the fix.**
+- After the touched and dependent tests pass on the candidate, one fresh
+  independent reviewer checks the combined code and test changes since the
+  last reviewed head and the behaviour they can affect.
+- For the higher risks above, retain the original reviewer mix and trace the
+  affected guarantee end to end on the combined branch.
+- For wording alone with no change to behaviour or executable guidance, the
+  owner verifies each affected claim against the source and runs affected
+  tests without another code review.
+- **If a mechanism fails twice**, reconsider its design before patching again.
+- The owner decides within scope and seeks approval before changing scope,
+  requirements, policy, schema, user-visible behaviour outside the brief or
+  accepted risk, and before risking data loss.
+- A broken guarantee requires a fix or explicit acceptance by the person
+  authorised to accept that risk.
+- **If a blocker remains at round three or later**, stop before another fix
+  and give the maintainer the failing case, evidence and options.
+- **Record the reviewers, revisions, findings and dispositions concisely in
+  the PR**, including disagreements and the reason for each declined finding.
+- Record declined or deferred findings in a branch commit too, because later
+  Codex reviews read commits.
+- **The conductor checks the evidence at handover** once the blockers are
+  resolved and required checks are green, with no duplicate review for a CI
+  wait or an unchanged candidate.
 - **A guard that acts for the maintainer or marks a security boundary is
   briefed with its threat model** (what must never happen, which gaps are
   accepted) before code, its reviewers get the same brief, and it refuses
