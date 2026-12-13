@@ -331,7 +331,7 @@ impl Host {
                     (1, "Error: No such object".into())
                 }
             }
-            ["stop", id] => {
+            ["stop", "--time", "120", id] => {
                 assert_eq!(
                     Some(*id),
                     w.container.as_ref().and_then(|c| c["Id"].as_str())
@@ -427,6 +427,9 @@ impl Host {
                 assert_eq!(after[3..], ["pseudolife-daemon"]);
                 w.events.push("others".into());
                 w.daemon = true;
+                if w.fault == "others-fails" {
+                    return (1, "the extractor failed to start".into());
+                }
                 if w.fault == "others-replaces" {
                     w.container.as_mut().unwrap()["Id"] = json!("replaced");
                 }
@@ -1296,9 +1299,9 @@ fn a_stopped_postgres_this_run_started_is_stopped_again_on_a_refusal() {
         assert!(result.is_err(), "{case}");
         let events = run.host.events();
         let expected: &[&str] = if backup_fails {
-            &["build", "start", "backup", "stop", "put-back"]
+            &["build", "start", "backup", "put-back", "stop"]
         } else {
-            &["build", "start", "stop", "put-back"]
+            &["build", "start", "put-back", "stop"]
         };
         assert_eq!(events, expected, "{case}");
         assert_eq!(run.host.0.lock().unwrap().status, "exited", "{case}");
@@ -1330,4 +1333,35 @@ fn an_unreadable_definition_hash_is_refused_and_moves_nothing() {
     assert!(message.contains("rerun the installer"), "{message}");
     assert_eq!(run.host.events(), ["build", "put-back"]);
     assert_eq!(run.host.container_id().as_deref(), Some("old"));
+}
+
+#[test]
+fn postgres_stays_up_once_services_start_on_it_and_an_unread_state_is_never_stopped() {
+    // A failure after the rest of the stack began starting keeps the
+    // PostgreSQL the daemon may already use.
+    let run = Run::new();
+    run.host.set(|w| {
+        w.status = "exited".into();
+        w.health = String::new();
+        w.fault = "others-fails";
+    });
+    let (_, result) = run.stage(false, false);
+    assert!(result.is_err());
+    assert_eq!(run.host.events(), ["start", "others"]);
+    // A state Docker would not report is not taken for stopped: no start,
+    // so nothing for a refusal to stop.
+    let run = Run::new();
+    run.host.set(|w| {
+        w.status = "restarting".into();
+        w.dry = (0, RECREATE.into());
+        w.image_facts = TRIXIE.into();
+    });
+    let (_, result) = run.stage(true, false);
+    assert!(result.is_err());
+    assert!(
+        !run.host
+            .events()
+            .iter()
+            .any(|e| e == "start" || e == "stop")
+    );
 }

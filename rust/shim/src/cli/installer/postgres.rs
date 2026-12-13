@@ -330,11 +330,36 @@ impl Stage {
                 ));
             }
         }
-        let result = self.postgres(u, &config, &id, &anchor);
+        // Set while a PostgreSQL this run started has nothing started on it.
+        let mut stop = false;
+        let result = self.postgres(u, &config, &id, &anchor, &mut stop);
         if result.is_err() {
             tag.put_back(u);
+            if stop {
+                Self::stop_again(u, &id);
+            }
         }
         result
+    }
+
+    /// A refusal leaves PostgreSQL as this run found it: the container it
+    /// started is stopped again (with the recreate's grace period), when it
+    /// is still that container.
+    fn stop_again(u: &mut Update, id: &str) {
+        let (now, status, _) = u.postgres_state();
+        if now != id || status != "running" {
+            return;
+        }
+        let stop = ["stop", "--time", "120", id].map(str::to_owned);
+        if u.command(&stop, None, 300, false).0 == 0 {
+            u.step(format!(
+                "stopped {PG_CONTAINER} again, as this run found it"
+            ));
+        } else {
+            u.warn(format!(
+                "could not stop {PG_CONTAINER} again after this run started it; run docker stop {PG_CONTAINER} if it should stay stopped"
+            ));
+        }
     }
 
     /// The stack's whole `up`, as the installers ran it before issue #2363.
@@ -397,24 +422,31 @@ impl Stage {
         Ok(())
     }
 
-    /// Starts a stopped container (the one recorded, never a new one), and
-    /// waits until it serves, as the daemon's `service_healthy` dependency
+    /// Starts the container recorded (never a new one) when Docker reports it
+    /// stopped; `true` only when this run started it. An unreadable state is
+    /// never taken for stopped.
+    fn start_if_stopped(&self, u: &mut Update, id: &str) -> Result<bool> {
+        let (now, status, _) = u.postgres_state();
+        if now != id || !matches!(status.as_str(), "exited" | "created") {
+            return Ok(false);
+        }
+        u.step(format!(
+            "starting the stopped {PG_CONTAINER} container ({status})..."
+        ));
+        if u.docker_call(&["start", id]).0 != 0 {
+            return Err(UpdateError::new(format!(
+                "Docker could not start the stopped {PG_CONTAINER} container ({status}); see docker logs {PG_CONTAINER}, start it, then rerun the installer. Nothing else was started."
+            )));
+        }
+        Ok(true)
+    }
+
+    /// Waits until the container serves, as the daemon's `service_healthy` dependency
     /// made the stack's `up` wait (a server in crash recovery runs before it
     /// accepts connections). `false` when its healthcheck fails while the
     /// server accepts connections: enough to back it up and replace it (an
     /// override a rerun corrects), never to keep it.
     fn running(&self, u: &mut Update, id: &str) -> Result<bool> {
-        let (_, status, _) = u.postgres_state();
-        if status != "running" {
-            u.step(format!(
-                "starting the stopped {PG_CONTAINER} container ({status})..."
-            ));
-            if u.docker_call(&["start", id]).0 != 0 {
-                return Err(UpdateError::new(format!(
-                    "Docker could not start the stopped {PG_CONTAINER} container ({status}); see docker logs {PG_CONTAINER}, start it, then rerun the installer. Nothing else was started."
-                )));
-            }
-        }
         // Docker's own verdict is waited for over the whole budget: a server
         // can accept connections before the next scheduled probe says so.
         let polls = u.o.health_retries.saturating_mul(4).max(1);
@@ -560,30 +592,20 @@ impl Stage {
         Ok(())
     }
 
-    /// PostgreSQL is started if it was stopped, then kept or moved. A
-    /// refusal leaves it as this run found it: a container this run started
-    /// is stopped again, unless it was replaced meanwhile.
-    fn postgres(&self, u: &mut Update, config: &Value, id: &str, anchor: &str) -> Result<()> {
-        let (_, status, _) = u.postgres_state();
-        let started = status != "running";
-        let result = self
-            .running(u, id)
-            .and_then(|healthy| self.keep_or_move(u, config, id, anchor, healthy));
-        if result.is_err() && started {
-            let (now, status, _) = u.postgres_state();
-            if now == id && status == "running" {
-                if u.docker_call(&["stop", id]).0 == 0 {
-                    u.step(format!(
-                        "stopped {PG_CONTAINER} again, as this run found it"
-                    ));
-                } else {
-                    u.warn(format!(
-                        "could not stop {PG_CONTAINER} again after this run started it; run docker stop {PG_CONTAINER} if it should stay stopped"
-                    ));
-                }
-            }
-        }
-        result
+    /// PostgreSQL is started if it was stopped, then kept or moved. `stop`
+    /// says a refusal should stop it again: this run started it, and nothing
+    /// has been started on it or replaced it since.
+    fn postgres(
+        &self,
+        u: &mut Update,
+        config: &Value,
+        id: &str,
+        anchor: &str,
+        stop: &mut bool,
+    ) -> Result<()> {
+        *stop = self.start_if_stopped(u, id)?;
+        let healthy = self.running(u, id)?;
+        self.keep_or_move(u, config, id, anchor, healthy, stop)
     }
 
     fn keep_or_move(
@@ -593,6 +615,7 @@ impl Stage {
         id: &str,
         anchor: &str,
         healthy: bool,
+        stop: &mut bool,
     ) -> Result<()> {
         let running = crate::cli::update::engine::inspect(u, PG_CONTAINER).map_err(|_| {
             UpdateError::new(format!(
@@ -630,6 +653,7 @@ impl Stage {
                 )));
             }
             u.step("PostgreSQL container unchanged; leaving it as it is");
+            *stop = false;
             return self.others(u, id);
         };
         let Some(hash) = hash else {
@@ -693,6 +717,7 @@ impl Stage {
             .ok()
             .and_then(|d| d["Id"].as_str().map(str::to_owned))
             .unwrap_or_else(|| DAEMON_CONTAINER.to_owned());
+        *stop = false;
         let restore = u.postgres_apply(&plan, &daemon)?;
         let (now, _, _) = u.postgres_state();
         let image = crate::cli::update::engine::inspect(u, PG_CONTAINER)
