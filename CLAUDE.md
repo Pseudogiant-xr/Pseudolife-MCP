@@ -496,9 +496,9 @@ prove are yours.
   only rewords text after a review clean on code gets a review of that diff
   alone,** because a pending check or a second whole-diff read costs a round
   and finds nothing new.
-- **A fix goes to Codex only after its touched and dependent tests have passed
-  on its commit,** because a fix reviewed before it was tested buys a review
-  round for a defect its tests would have caught.
+- **A fix commit gets its Codex review only after its touched and dependent
+  tests have passed on it,** because a fix reviewed before it was tested buys
+  a review round for a defect its tests would have caught.
 - **On a second Codex finding in one mechanism, stop patching:** list every
   state it can be in and who else can change it, then cover them in one commit
   or replace it with a refusal that names its fix, because each patch made to
