@@ -31,10 +31,14 @@ shift 2
 stores=("$@")
 [ ${#stores[@]} -gt 0 ] || stores=(classic containerd)
 DIND=docker:29-dind
-# W230's stand-in for a host whose local base tag is older than the one the
-# checkout names (13 December 2026): an older pgvector release, same Debian.
+# W230's stale base: a host whose local base tag names another image than
+# the one the checkout's build pulls. The stand-in is the shipped base with
+# one label added, built inside each throwaway daemon, so it has its own image
+# id but the shipped base's OS, C library, ICU and PostgreSQL, and no other
+# PostgreSQL image is pulled.
 BASE=$(sed -n 's/^FROM \([^ @]*\).*/\1/p' "$checkout/ops/Dockerfile.pg" | head -n 1)
-STALE=pgvector/pgvector:0.8.1-pg18-bookworm
+STALE=pseudolife-acceptance/stale-base:local
+STALE_LABEL="stale base stand-in"
 PG=pseudolife-mcp-postgres
 failed=0
 # The dind image is the one thing this script adds to the host's own image
@@ -77,7 +81,17 @@ YAML
     docker volume create pseudolife-mcp-bank >/dev/null
     docker volume create pseudolife-mcp-state >/dev/null
     docker pull -q busybox:1.36 >/dev/null
-    docker pull -q "$STALE" >/dev/null && docker tag "$STALE" "$BASE"
+    docker pull -q "$BASE" >/dev/null
+    printf 'FROM %s\nLABEL org.pseudolife.acceptance="%s"\n' "$BASE" "$STALE_LABEL" |
+        docker build -q -t "$STALE" - >/dev/null
+    image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
+    stand_in() {  # its own image id (not the shipped base's) and its label
+        local stale real
+        stale=$(image_id "$STALE") && real=$(image_id "$BASE") && [ -n "$stale" ] && [ "$stale" != "$real" ] &&
+            [ "$(docker image inspect -f '{{index .Config.Labels "org.pseudolife.acceptance"}}' "$STALE")" = "$STALE_LABEL" ]
+    }
+    check "stale stand-in: the shipped base plus a label, with its own image id" stand_in
+    docker tag "$STALE" "$BASE"
     co="$work/co"
     compose=(-p pseudolife-mcp --env-file "$co/ops/.env" -f "$co/ops/docker-compose.yml" -f "$co/ops/docker-compose.override.yml")
     stage() {  # one installer stage 7; its output in $work/stage.log
@@ -150,6 +164,8 @@ YAML
     kept_by() { [ -n "$1" ] && [ "$(docker image inspect -f '{{.Id}}' "$1")" = "$(docker image inspect -f '{{.Id}}' pseudolife-pg:18-installer-running)" ]; }
     check "stale base: rollback tag names the kept previous image" kept_by "$rollback"
     check "stale base: replaced on the same cluster" [ "$(pg_id)" != "$first" ]
+    moved() { local now; now=$(pg_image); [ -n "$now" ] && [ "$now" != "$old_image" ] && [ "$(image_id pseudolife-pg:18)" = "$now" ]; }
+    check "stale base: pseudolife-pg:18 names the new build PostgreSQL runs" moved
     check "stale base: bank kept" [ "$(row)" = 42 ]
     if [ "$store" = containerd ]; then
         check "stale base: a copy of the container was kept for rollback" said "keeping a copy of its container"
