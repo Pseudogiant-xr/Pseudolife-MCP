@@ -184,7 +184,8 @@ YAML
     cp "$work/backup.sh.kept" "$co/ops/backup.sh"
 
     # 7. The daemon container is gone and PostgreSQL would be replaced: the
-    #    rerun starts the rest first, then backs up and moves PostgreSQL.
+    #    rerun creates its container (not started), backs up, moves
+    #    PostgreSQL, then starts the rest.
     docker rm -f pseudolife-mcp-daemon >/dev/null
     stage build; code=$?
     check "no daemon: exits 0" [ "$code" = 0 ]

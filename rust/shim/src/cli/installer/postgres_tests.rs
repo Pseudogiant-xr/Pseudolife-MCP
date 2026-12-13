@@ -331,6 +331,15 @@ impl Host {
                     (1, "Error: No such object".into())
                 }
             }
+            ["stop", id] => {
+                assert_eq!(
+                    Some(*id),
+                    w.container.as_ref().and_then(|c| c["Id"].as_str())
+                );
+                w.events.push("stop".into());
+                w.status = "exited".into();
+                (0, String::new())
+            }
             ["start", id] => {
                 assert_eq!(
                     Some(*id),
@@ -1266,4 +1275,59 @@ fn docker_health_is_waited_for_before_the_connections_fallback() {
     let (_, result) = run.stage(false, false);
     result.unwrap();
     assert_eq!(run.host.events(), ["others"]);
+}
+
+#[test]
+fn a_stopped_postgres_this_run_started_is_stopped_again_on_a_refusal() {
+    // M2: a refusal leaves PostgreSQL as the run found it, also when the
+    // run had to start it to check and back it up.
+    for (case, backup_fails, facts) in [
+        ("facts differ", false, TRIXIE),
+        ("backup fails", true, BOOKWORM),
+    ] {
+        let run = Run::new();
+        run.host.set(|w| {
+            w.status = "exited".into();
+            w.health = String::new();
+            w.dry = (0, RECREATE.into());
+            w.image_facts = facts.into();
+        });
+        let (_, result) = run.stage(true, backup_fails);
+        assert!(result.is_err(), "{case}");
+        let events = run.host.events();
+        let expected: &[&str] = if backup_fails {
+            &["build", "start", "backup", "stop", "put-back"]
+        } else {
+            &["build", "start", "stop", "put-back"]
+        };
+        assert_eq!(events, expected, "{case}");
+        assert_eq!(run.host.0.lock().unwrap().status, "exited", "{case}");
+        assert_eq!(run.host.container_id().as_deref(), Some("old"), "{case}");
+    }
+    // A container that was running stays running after a refusal.
+    let run = Run::new();
+    run.host.set(|w| {
+        w.dry = (0, RECREATE.into());
+        w.image_facts = TRIXIE.into();
+    });
+    let (_, result) = run.stage(true, false);
+    assert!(result.is_err());
+    assert!(!run.host.events().contains(&"stop".to_owned()));
+}
+
+#[test]
+fn an_unreadable_definition_hash_is_refused_and_moves_nothing() {
+    // M4: without the hash update's recheck compares, the guarded path
+    // cannot run, so the step refuses rather than guess "unchanged".
+    let run = Run::new();
+    run.host.set(|w| {
+        w.hash = None;
+        w.dry = (0, KEEP.into());
+    });
+    let (_, result) = run.stage(true, false);
+    let message = result.unwrap_err().message;
+    assert!(message.contains("could not compute"), "{message}");
+    assert!(message.contains("rerun the installer"), "{message}");
+    assert_eq!(run.host.events(), ["build", "put-back"]);
+    assert_eq!(run.host.container_id().as_deref(), Some("old"));
 }

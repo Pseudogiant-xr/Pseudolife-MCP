@@ -2415,9 +2415,14 @@ fn the_installer_copy_is_unpaused_with_an_interrupt_pending() {
                 "--test-threads=1",
             ])
             .env("PSEUDOLIFE_TEST_UNPAUSE_CHILD", "1")
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success(), "the child test failed: {status}");
+        let stdout = String::from_utf8_lossy(&status.stdout);
+        // The child must have run this test, not matched nothing.
+        assert!(
+            status.status.success() && stdout.contains("test result: ok. 1 passed"),
+            "the child test failed or did not run: {stdout}"
+        );
         return;
     }
     use std::os::unix::fs::PermissionsExt;

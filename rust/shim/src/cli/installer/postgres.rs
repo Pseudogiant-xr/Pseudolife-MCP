@@ -20,7 +20,7 @@
 //! not replace it takes no backup and leaves the container as it is.
 //!
 //! When it refuses before the recreate, PostgreSQL's container is the one it
-//! found (started if it was stopped, as the stack's `up` would have), the
+//! found, in the state it found it (one this run started is stopped again), the
 //! PostgreSQL service's image tag points at the image that container runs
 //! again (so a reboot or a hand `up` cannot pick the unchecked build), no
 //! other container was started or recreated (a missing daemon's container
@@ -560,8 +560,40 @@ impl Stage {
         Ok(())
     }
 
+    /// PostgreSQL is started if it was stopped, then kept or moved. A
+    /// refusal leaves it as this run found it: a container this run started
+    /// is stopped again, unless it was replaced meanwhile.
     fn postgres(&self, u: &mut Update, config: &Value, id: &str, anchor: &str) -> Result<()> {
-        let healthy = self.running(u, id)?;
+        let (_, status, _) = u.postgres_state();
+        let started = status != "running";
+        let result = self
+            .running(u, id)
+            .and_then(|healthy| self.keep_or_move(u, config, id, anchor, healthy));
+        if result.is_err() && started {
+            let (now, status, _) = u.postgres_state();
+            if now == id && status == "running" {
+                if u.docker_call(&["stop", id]).0 == 0 {
+                    u.step(format!(
+                        "stopped {PG_CONTAINER} again, as this run found it"
+                    ));
+                } else {
+                    u.warn(format!(
+                        "could not stop {PG_CONTAINER} again after this run started it; run docker stop {PG_CONTAINER} if it should stay stopped"
+                    ));
+                }
+            }
+        }
+        result
+    }
+
+    fn keep_or_move(
+        &self,
+        u: &mut Update,
+        config: &Value,
+        id: &str,
+        anchor: &str,
+        healthy: bool,
+    ) -> Result<()> {
         let running = crate::cli::update::engine::inspect(u, PG_CONTAINER).map_err(|_| {
             UpdateError::new(format!(
                 "Docker could not describe the {PG_CONTAINER} container (docker inspect); check docker info, then rerun the installer. Nothing else was started."
