@@ -42,7 +42,10 @@ CLAUDE_MD = ROOT / "CLAUDE.md"
 # Raised from 5,200 on 13 December 2026 by the maintainer's ruling, to admit
 # five maintainer-approved rules: under a conductor a worker owns its pull
 # request to a clean review, and the conductor checks the handover's evidence.
-WORD_CEILING = 5_450
+# Raised from 5,450 on 13 December 2026 by the maintainer's ruling, to admit
+# two maintainer-approved rules: a third final review that is not clean stops
+# the worker, and a text-only fix after a clean review is reviewed alone.
+WORD_CEILING = 5_550
 
 # Files whose mentions of CLAUDE.md are history or generated copies, not citations.
 SKIP = ("CLAUDE.md", "CHANGELOG.md", "llms.txt", "llms-full.txt", "tests/test_claude_md_citations.py")

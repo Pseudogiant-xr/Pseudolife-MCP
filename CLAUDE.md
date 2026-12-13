@@ -485,6 +485,15 @@ prove are yours.
   second send-back of one pull request goes to the maintainer as a choice**
   (split it, change the approach, reassign it), because a third round of the
   same kind rarely ends differently.
+- **A third final review that is not clean stops the worker:** before any
+  fix it sends the conductor the findings, their classes and its options, and
+  the conductor brings the maintainer the choice (split it, change the
+  approach, accept a stated gap), because each fix made under review seeds the
+  next finding.
+- **The final review starts after hosted checks are green, and a fix that
+  only rewords text after a review clean on code gets a review of that diff
+  alone,** because a pending check or a second whole-diff read costs a round
+  and finds nothing new.
 - **A guard that acts for the maintainer or marks a security boundary is
   briefed with its threat model** (what must never happen, which gaps are
   accepted) before code, its reviewers get the same brief, and it refuses
