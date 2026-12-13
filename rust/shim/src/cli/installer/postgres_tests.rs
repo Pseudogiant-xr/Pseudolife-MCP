@@ -243,6 +243,9 @@ impl Host {
                 w.events.push("unpause".into());
                 (0, String::new())
             }
+            ["compose", .., "config", "--services"] if w.fault == "services-fails" => {
+                (1, "Error".into())
+            }
             ["compose", .., "config", "--services"] => {
                 (0, format!("pseudolife-daemon\n{PG_SERVICE}\n"))
             }
@@ -269,6 +272,9 @@ impl Host {
                 None => (1, "[]\n".into()),
             },
             ["inspect", "-f", format, PG_CONTAINER] if format.contains("State.Status") => {
+                if w.fault == "state-unreadable" {
+                    return (1, String::new());
+                }
                 if w.fault == "healthy-later" {
                     // Docker's probe passes after a few polls.
                     w.generation += 1;
@@ -1364,4 +1370,42 @@ fn postgres_stays_up_once_services_start_on_it_and_an_unread_state_is_never_stop
             .iter()
             .any(|e| e == "start" || e == "stop")
     );
+}
+
+#[test]
+fn a_started_postgres_is_stopped_again_until_a_service_starts_or_the_recreate_runs() {
+    // The stop stays armed through every refusal before the services' up:
+    // a failed service listing, and a rollback overlay that cannot be
+    // written (before any recreate).
+    for (case, fault, dry) in [
+        ("service listing fails", "services-fails", KEEP),
+        ("overlay unwritable", "overlay", RECREATE),
+    ] {
+        let run = Run::new();
+        run.host.set(|w| {
+            w.status = "exited".into();
+            w.health = String::new();
+            w.fault = fault;
+            w.dry = (0, dry.into());
+        });
+        let (_, result) = run.stage(false, false);
+        assert!(result.is_err(), "{case}");
+        let events = run.host.events();
+        assert_eq!(
+            events.last().map(String::as_str),
+            Some("stop"),
+            "{case}: {events:?}"
+        );
+        assert_eq!(run.host.0.lock().unwrap().status, "exited", "{case}");
+    }
+}
+
+#[test]
+fn an_unreadable_state_is_named_not_waited_on() {
+    let run = Run::new();
+    run.host.set(|w| w.fault = "state-unreadable");
+    let (_, result) = run.stage(false, false);
+    let message = result.unwrap_err().message;
+    assert!(message.contains("could not report the state"), "{message}");
+    assert!(run.host.events().is_empty());
 }

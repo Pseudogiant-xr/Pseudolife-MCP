@@ -396,8 +396,10 @@ impl Stage {
     }
 
     /// Every service of the stack but PostgreSQL, without touching it.
-    fn others(&self, u: &mut Update, postgres: &str) -> Result<()> {
+    fn others(&self, u: &mut Update, postgres: &str, stop: &mut bool) -> Result<()> {
         let services = self.services(u)?;
+        // From here services may start on PostgreSQL: a refusal keeps it up.
+        *stop = false;
         if !services.is_empty() {
             let mut tail = vec!["up", "-d", "--no-build", "--no-deps"];
             tail.extend(services.iter().map(String::as_str));
@@ -426,7 +428,20 @@ impl Stage {
     /// stopped; `true` only when this run started it. An unreadable state is
     /// never taken for stopped.
     fn start_if_stopped(&self, u: &mut Update, id: &str) -> Result<bool> {
-        let (now, status, _) = u.postgres_state();
+        let mut state = u.postgres_state();
+        for _ in 0..3 {
+            if !state.1.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(u.o.health_delay_ms));
+            state = u.postgres_state();
+        }
+        let (now, status, _) = state;
+        if status.is_empty() {
+            return Err(UpdateError::new(format!(
+                "Docker could not report the state of the {PG_CONTAINER} container (docker inspect); check docker info, then rerun the installer. Nothing else was started."
+            )));
+        }
         if now != id || !matches!(status.as_str(), "exited" | "created") {
             return Ok(false);
         }
@@ -653,8 +668,7 @@ impl Stage {
                 )));
             }
             u.step("PostgreSQL container unchanged; leaving it as it is");
-            *stop = false;
-            return self.others(u, id);
+            return self.others(u, id, stop);
         };
         let Some(hash) = hash else {
             return Err(UpdateError::new(format!(
@@ -717,7 +731,8 @@ impl Stage {
             .ok()
             .and_then(|d| d["Id"].as_str().map(str::to_owned))
             .unwrap_or_else(|| DAEMON_CONTAINER.to_owned());
-        *stop = false;
+        // `stop` stays armed: once the recreate runs, the container is
+        // another one and the stop-again check leaves it.
         let restore = u.postgres_apply(&plan, &daemon)?;
         let (now, _, _) = u.postgres_state();
         let image = crate::cli::update::engine::inspect(u, PG_CONTAINER)
@@ -739,7 +754,7 @@ impl Stage {
                 short(&probed)
             )));
         }
-        self.others(u, &now)?;
+        self.others(u, &now, stop)?;
         u.step(format!(
             "PostgreSQL's previous container, if it is wanted back:\n      {restore}"
         ));
