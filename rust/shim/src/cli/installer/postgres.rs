@@ -493,37 +493,11 @@ impl Stage {
             }
             Ok(kept)
         };
-        // A stopped container takes no writes: it is copied as it is, and
-        // the copy stands only if it was not started meanwhile (the same
-        // start time, still stopped), since a run could have written.
-        if container["State"]["Running"].as_bool() != Some(true) {
-            let started = |u: &Update| {
-                let format = "{{.State.Running}}|{{.State.StartedAt}}";
-                let (code, out) = u.docker_call(&["inspect", "-f", format, id]);
-                (code == 0).then(|| last(&out))
-            };
-            // Made under this run's own name, and given the kept name only
-            // once it is known good: another run may already use that one.
-            let draft = format!(
-                "{name}-{}",
-                &uuid::Uuid::new_v4().simple().to_string()[..12]
-            );
-            let before = started(u);
-            Self::copy(u, id, &draft, &failed)?;
-            let good = before.is_some()
-                && started(u) == before
-                && before.as_deref().unwrap_or("").starts_with("false|");
-            if good && u.docker_call(&["tag", &draft, &name]).0 != 0 {
-                let _ = u.docker_call(&["image", "rm", &draft]);
-                return Err(failed());
-            }
-            let _ = u.docker_call(&["image", "rm", &draft]);
-            if !good {
-                return Err(UpdateError::new(format!(
-                    "{PG_CONTAINER} was started while the installer kept a copy of it, so the copy could hold data written meanwhile and was removed; rerun the installer. Nothing else was started."
-                )));
-            }
-            return kept(u);
+        // Docker pauses only a running container: a stopped one is started
+        // for the copy and stopped again after it, as it was found.
+        let stopped = container["State"]["Running"].as_bool() != Some(true);
+        if stopped && u.docker_call(&["start", id]).0 != 0 {
+            return Err(failed());
         }
         let Some((copied, unpaused)) =
             u.postgres_paused(id, |u| Self::copy(u, id, &name, &failed))?
@@ -533,6 +507,11 @@ impl Stage {
         if !unpaused {
             return Err(UpdateError::new(format!(
                 "Docker could not unpause {PG_CONTAINER} after keeping a copy of it; run docker unpause {PG_CONTAINER}, then rerun the installer."
+            )));
+        }
+        if stopped && u.docker_call(&["stop", id]).0 != 0 {
+            return Err(UpdateError::new(format!(
+                "Docker could not stop {PG_CONTAINER} again after starting it to keep a copy of it; run docker stop {PG_CONTAINER} if it should stay stopped, then rerun the installer."
             )));
         }
         copied?;

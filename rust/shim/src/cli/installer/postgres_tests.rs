@@ -284,32 +284,13 @@ impl Host {
                     None => (1, String::new()),
                 }
             }
-            [
-                "inspect",
-                "-f",
-                "{{.State.Running}}|{{.State.StartedAt}}",
-                _,
-            ] => (
-                0,
-                format!(
-                    "{}|2026-12-13T{}",
-                    w.status == "running",
-                    if w.status == "running" {
-                        "05:00:00Z"
-                    } else {
-                        "04:00:00Z"
-                    }
-                ),
-            ),
-            ["image", "rm", draft] if draft.starts_with(ANCHOR) && *draft != ANCHOR => {
-                w.events.push("rm-draft".into());
-                if w.fault == "started-meanwhile" {
-                    w.committed = None;
-                }
-                (0, String::new())
-            }
-            ["tag", draft, ANCHOR] if draft.starts_with(ANCHOR) => {
-                w.events.push("publish-copy".into());
+            ["stop", id] => {
+                assert_eq!(
+                    Some(*id),
+                    w.container.as_ref().and_then(|c| c["Id"].as_str())
+                );
+                w.events.push("stop".into());
+                w.status = "exited".into();
                 (0, String::new())
             }
             ["inspect", "-f", "{{.Id}}|{{.Image}}", PG_CONTAINER] => match &w.container {
@@ -338,15 +319,8 @@ impl Host {
                 id,
                 to,
             ] if to.starts_with(ANCHOR) => {
-                // A running container is paused for its copy; a stopped one
-                // takes no writes.
-                let running = w.container.as_ref().unwrap()["State"]["Running"] == json!(true);
-                if running {
-                    assert_eq!(w.events.last().map(String::as_str), Some("pause"));
-                }
-                if w.fault == "started-meanwhile" {
-                    w.status = "running".into();
-                }
+                // Every copy is made of a paused container.
+                assert_eq!(w.events.last().map(String::as_str), Some("pause"));
                 assert_eq!(*change, format!("LABEL {ANCHOR_LABEL}={id}"));
                 w.events.push("commit".into());
                 w.committed = Some((*id).to_owned());
@@ -1254,9 +1228,10 @@ fn a_broken_healthcheck_allows_a_move_but_never_keeps_postgres() {
 }
 
 #[test]
-fn a_stopped_container_is_copied_as_it_is_and_started_after_the_build() {
-    // A stopped container takes no writes: no pause, and it starts only
-    // after the build, so a failed build leaves it stopped.
+fn a_stopped_container_is_copied_paused_and_left_stopped_until_after_the_build() {
+    // Docker pauses only a running container: a stopped one is started for
+    // its copy and stopped again, and it starts for good only after the
+    // build, so a failed build leaves it stopped.
     let run = Run::new();
     run.host.set(|w| {
         w.dropped = true;
@@ -1269,15 +1244,10 @@ fn a_stopped_container_is_copied_as_it_is_and_started_after_the_build() {
     assert_eq!(
         run.host.events(),
         [
-            "commit",
-            "publish-copy",
-            "rm-draft",
-            "build",
-            "start",
-            "others"
+            "start", "pause", "commit", "unpause", "stop", "build", "start", "others"
         ]
     );
-    assert_eq!(u.cleanup_scopes, 0);
+    assert_eq!(u.cleanup_scopes, 1);
     let run = Run::new();
     run.host.set(|w| {
         w.status = "exited".into();
@@ -1292,25 +1262,6 @@ fn a_stopped_container_is_copied_as_it_is_and_started_after_the_build() {
             .contains("docker compose build failed")
     );
     assert!(!run.host.events().contains(&"start".to_owned()));
-}
-
-#[test]
-fn a_copy_of_a_container_started_meanwhile_is_removed() {
-    let run = Run::new();
-    run.host.set(|w| {
-        w.dropped = true;
-        w.status = "exited".into();
-        w.health = String::new();
-        w.container.as_mut().unwrap()["State"] = json!({"Running": false});
-        w.fault = "started-meanwhile";
-    });
-    let (_, result) = run.stage(true, false);
-    let message = result.unwrap_err().message;
-    assert!(
-        message.contains("was started while the installer kept a copy"),
-        "{message}"
-    );
-    assert_eq!(run.host.events(), ["commit", "rm-draft"]);
 }
 
 #[test]
