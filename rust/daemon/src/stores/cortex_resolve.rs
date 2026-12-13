@@ -36,6 +36,7 @@ impl CortexStore {
         hlc: Option<(i64, i64)>,
         dream: bool,
         expect_value: Option<&str>,
+        source: &super::sources::Source,
     ) -> Option<WriteOutcome> {
         let key = slot_key(entity, attribute);
         let c = self.active_contender(&key)?;
@@ -118,6 +119,10 @@ impl CortexStore {
                 mark_tier(rec, sup, dream);
                 add_unique(&mut rec.support, sup);
             }
+            // The accepting write's own source: `hand` for a user's
+            // resolve, the claim's entry for the quarantine's promotion,
+            // none for a rollback (#2377).
+            super::sources::merge(&mut rec.provenance, source);
             rec.last_confirmed = now;
             rec.tx_time = Some(now);
             if let Some((phys, logical)) = hlc {
@@ -162,7 +167,17 @@ mod tests {
         c.provenance = vec!["dream:user".into(), "note".into()];
         let mut s = store(vec![cur, c]);
         let got = s
-            .resolve("db", "host", true, 50.0, "user", None, false, None)
+            .resolve(
+                "db",
+                "host",
+                true,
+                50.0,
+                "user",
+                None,
+                false,
+                None,
+                &Default::default(),
+            )
             .unwrap();
         assert_eq!((got.action, got.record), ("superseded", 1));
         let r = &s.records[1];
@@ -204,6 +219,7 @@ mod tests {
                 None,
                 true,
                 Some("dreamed"),
+                &Default::default(),
             )
             .unwrap();
         assert_eq!((got.action, got.record), ("refused_direct", 1));
@@ -220,13 +236,24 @@ mod tests {
                 None,
                 true,
                 Some("dreamed"),
+                &Default::default(),
             )
             .unwrap();
         assert_eq!(got.action, "refused_direct");
         assert!(empty.lookup(H, "handoff").is_none());
         // The human's accept (`memory_fact_resolve`) is not a dream's.
         let got = s
-            .resolve(H, "handoff", true, 51.0, "user", None, false, None)
+            .resolve(
+                H,
+                "handoff",
+                true,
+                51.0,
+                "user",
+                None,
+                false,
+                None,
+                &Default::default(),
+            )
             .unwrap();
         assert_eq!(got.action, "superseded");
         let mut near = store(vec![
@@ -243,6 +270,7 @@ mod tests {
                 None,
                 true,
                 Some("dreamed"),
+                &Default::default(),
             )
             .unwrap();
         assert_eq!(got.action, "superseded");
@@ -254,16 +282,36 @@ mod tests {
         c.status = "contested".into();
         c.support = vec![];
         let mut s = store(vec![c]);
-        s.resolve("db", "host", true, 50.0, "admin", Some((7, 2)), false, None)
-            .unwrap();
+        s.resolve(
+            "db",
+            "host",
+            true,
+            50.0,
+            "admin",
+            Some((7, 2)),
+            false,
+            None,
+            &Default::default(),
+        )
+        .unwrap();
         assert_eq!(s.records[0].support, ["agent"]);
         assert_eq!(
             (s.records[0].hlc_phys, s.records[0].hlc_logical),
             (Some(7), Some(2))
         );
         assert!(
-            s.resolve("db", "host", false, 51.0, "user", None, false, None)
-                .is_none()
+            s.resolve(
+                "db",
+                "host",
+                false,
+                51.0,
+                "user",
+                None,
+                false,
+                None,
+                &Default::default()
+            )
+            .is_none()
         );
     }
 }

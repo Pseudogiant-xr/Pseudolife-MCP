@@ -43,11 +43,14 @@ const MAX_BATCH_FAILURES: u32 = 3;
 /// `_dream_hints`' `vocab_limit`.
 const VOCAB_LIMIT: usize = 120;
 /// Actions that stored nothing: no journal row, not a carrier.
-const NOTHING_STORED: [&str; 4] = [
+/// `source_forgotten`: the claim's note left the bank while the pass ran
+/// (a forget, or the capacity limit), so the writer wrote nothing (#2377).
+const NOTHING_STORED: [&str; 5] = [
     "member_invalid",
     "member_capped",
     "member_not_found",
     "member_remove_refused",
+    "source_forgotten",
 ];
 
 pub(super) fn internal(e: impl std::fmt::Display) -> ToolError {
@@ -1284,6 +1287,11 @@ async fn add_trace(ready: &Ready, en: &str, an: &str, entry: i64) -> Result<bool
                 &[&entry],
             )
             .await?;
+        // A forget (or the capacity limit) removed the entry after the
+        // claim's write: no trace names it, and the pass goes on (#2378).
+        let Some(source) = source else {
+            return Ok(false);
+        };
         let row = c
             .query_opt(
                 "INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
@@ -1293,9 +1301,7 @@ async fn add_trace(ready: &Ready, en: &str, an: &str, entry: i64) -> Result<bool
                 &[&en, &an, &entry, &t],
             )
             .await?;
-        if let Some(s) = source
-            && let Some(at) = s.get::<_, Option<f64>>(0)
-        {
+        if let Some(at) = source.get::<_, Option<f64>>(0) {
             c.execute(
                 "INSERT INTO memory_trace_invalidations (entity_norm, attribute_norm, \
                  source_entry_id, invalidated_at, cause) \
@@ -2027,6 +2033,25 @@ impl Pass<'_> {
                 *cell.lock().expect("pre-image") = pre_image(s, &ent, &attr, op.as_deref(), &value);
             }) as crate::fact_set::BeforeWrite
         });
+        // The claim's note, stamped on every record it creates, confirms,
+        // parks or promotes, so forgetting the note retires only what it
+        // supplied (#2377). A claim tied to no entry, or any claim with
+        // `memory.traces.enabled` off, is of unknown source: it leaves a
+        // record it backs unknown, so no forget retires that record. With
+        // traces off the claim's note is still checked under the write
+        // lock, so a claim from a note forgotten mid-pass writes nothing.
+        let source = match src_id {
+            // A confirm-only add's note does not state the member (the
+            // literal gate found it uncited): it is checked under the lock
+            // but names no source, since naming it would keep the member
+            // through a forget of the note that did supply it.
+            Some(id) if confirm_only => crate::stores::sources::Source::Uncited(id),
+            Some(id) if self.svc.config.memory.traces_enabled => {
+                crate::stores::sources::Source::Entry(id)
+            }
+            Some(id) => crate::stores::sources::Source::Untraced(id),
+            None => crate::stores::sources::Source::Unknown,
+        };
         let res: Value = match op.as_deref() {
             Some("add") => {
                 // `set_add` embeds "{entity} {attribute} {member}" first.
@@ -2037,6 +2062,7 @@ impl Pass<'_> {
                 a.dream = true;
                 a.confirm_only = confirm_only;
                 a.before_write = before_write.clone();
+                a.source = source.clone();
                 crate::set_members::set_add(
                     self.svc,
                     self.ready,
@@ -2051,6 +2077,7 @@ impl Pass<'_> {
                 a.origin = Some(origin.clone());
                 a.dream = true;
                 a.before_write = before_write.clone();
+                a.source = source.clone();
                 crate::set_members::set_remove(self.svc, self.ready, a).await?
             }
             None => {
@@ -2062,6 +2089,7 @@ impl Pass<'_> {
                 let args = || {
                     let mut a = self.claim_args(&ent, &attr, claim, src, &origin);
                     a.before_write = before_write.clone();
+                    a.source = source.clone();
                     a
                 };
                 let marked = |low: bool, witness: &str| {
@@ -2078,6 +2106,7 @@ impl Pass<'_> {
                         r.dream = true;
                         r.expect_value = Some(claim.value.clone());
                         r.before_write = before_write.clone();
+                        r.source = source.clone();
                         let rr =
                             crate::fact_resolve::cortex_resolve(self.svc, self.ready, r).await?;
                         if rr.get("resolved").and_then(Value::as_bool) == Some(true) {
@@ -2189,11 +2218,14 @@ impl Pass<'_> {
             self.c.run_seq += 1;
         }
         let skip = if crate::mutants::active("mcp-dream-run-trace-contested") {
-            matches!(action.as_str(), "member_invalid" | "member_capped")
+            matches!(
+                action.as_str(),
+                "member_invalid" | "member_capped" | "source_forgotten"
+            )
         } else {
             matches!(
                 action.as_str(),
-                "member_invalid" | "member_capped" | "contested"
+                "member_invalid" | "member_capped" | "contested" | "source_forgotten"
             )
         };
         // An exempt confirm's note did not state the member, so it is no
@@ -2202,6 +2234,8 @@ impl Pass<'_> {
         if skip || confirm_only {
             return Ok(());
         }
+        #[cfg(test)]
+        super::rollback::gap::pause("trace-write").await;
         if self.svc.config.memory.traces_enabled
             && let Some(sid) = src_id
             && add_trace(self.ready, &ent_norm, &attr_norm, sid).await?

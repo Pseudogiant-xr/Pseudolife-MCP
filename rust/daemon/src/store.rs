@@ -519,18 +519,19 @@ pub(crate) async fn insert_entry_row(
     Ok(r.get(0))
 }
 
-/// `ContinuumMemorySystem._store` (W1.4-W1.10): `(stored, surprise)`.
+/// `ContinuumMemorySystem._store` (W1.4-W1.10): `(stored, surprise)`, the
+/// stored entry's id when it was stored.
 async fn cms_store(
     ready: &Ready,
     cfg: &MemoryConfig,
     ws: &mut WriteState,
     new: NewEntry<'_>,
-) -> Result<(bool, f64), ToolError> {
+) -> Result<(Option<i64>, f64), ToolError> {
     let adm = match admit(ready, cfg, ws, new, false, &[]).await? {
-        Admit::Filtered => return Ok((false, 0.0)),
+        Admit::Filtered => return Ok((None, 0.0)),
         Admit::BelowGate { overall, per_band } => {
             record_surprise(ws, cfg, &per_band);
-            return Ok((false, overall));
+            return Ok((None, overall));
         }
         Admit::Admitted(adm) => adm,
     };
@@ -560,7 +561,7 @@ async fn cms_store(
     debug_assert_eq!(unit.len(), ready.bank.read().expect("bank lock").dim);
     ready.bank.write().expect("bank lock").push(entry, &unit);
     ws.interaction_count += 1;
-    Ok((true, overall))
+    Ok((Some(id), overall))
 }
 
 fn resolved_label(r: Resolved) -> Option<String> {
@@ -718,7 +719,8 @@ async fn store_body(
         authority: auth.clone(),
         distortion: dt.clone(),
     };
-    let (stored, surprise) = cms_store(ready, cfg, &mut ws, new).await?;
+    let (entry_id, surprise) = cms_store(ready, cfg, &mut ws, new).await?;
+    let stored = entry_id.is_some();
     let reason = (!stored).then_some(if surprise == 0.0 {
         "filtered_meta"
     } else if surprise < cfg.surprise_threshold {
@@ -732,6 +734,7 @@ async fn store_body(
             ready,
             cfg,
             promotion::Input {
+                entry: entry_id,
                 source,
                 origin: arg_str(args, "origin"),
                 writer,
