@@ -431,7 +431,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=5
+NATIVE_INSTALLER_PROTOCOL=6
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -2463,26 +2463,28 @@ fi
 
 # ── 7. bring the stack up ──────────────────────────────────────────────────
 if [ -z "$CLIENT_ONLY" ]; then
-    compose=(-p pseudolife-mcp --env-file "$env_file" -f "$compose_file")
-    [ -f "$override_file" ] && compose+=(-f "$override_file")
-    # The engine overlays (stage 4b) follow, in the planner's checks too.
+    # The engine overlays (stage 4b) follow the base and override files, in
+    # the planner's checks and the stack's start alike.
     engine_state_args=()
     for engine_file in ${engine_files[@]+"${engine_files[@]}"}; do
-        compose+=(-f "$engine_file")
         engine_state_args+=(--overlay "$engine_file")
     done
     compose_snapshot_json="$(installer_state plan --snapshot --repo "$repo" --env-file "$env_file" --override "$override_file" ${engine_state_args[@]+"${engine_state_args[@]}"})" || exit 1
     compose_plan="$(printf '%s' "$compose_snapshot_json" | native_helper json-field action)"
     case "$compose_plan" in
         unchanged) step "Docker stack unchanged; no Compose up or build needed." ;;
-        start)
-            step "Starting Docker stack with existing images (no build)..."
+        start|build)
+            if [ "$compose_plan" = start ]; then
+                step "Starting Docker stack with existing images (no build)..."
+            else
+                step "Building and starting the Docker stack (checkout or images changed)..."
+            fi
             NATIVE_HOST_CHANGING=1
-            docker compose "${compose[@]}" up -d --no-build ;;
-        build)
-            step "docker compose up -d --build (checkout or images changed)..."
-            NATIVE_HOST_CHANGING=1
-            docker compose "${compose[@]}" up -d --build ;;
+            # The native step runs the stack's docker compose up. While a
+            # PostgreSQL container exists it leaves PostgreSQL out of that up
+            # and moves it only after update's checks, a bank backup and a
+            # rollback tag (issue #2363); a refusal names its cause and fix.
+            native_helper postgres --plan "$compose_plan" --repo "$repo" --env-file "$env_file" --override "$override_file" ${engine_state_args[@]+"${engine_state_args[@]}"} || exit 1 ;;
         *) echo "Cannot determine the Docker startup step; rerun ops/preflight-native.sh." >&2; exit 1 ;;
     esac
     compose_snapshot_json="$(printf '%s' "$compose_snapshot_json" | installer_state started --expected-stdin --repo "$repo" --env-file "$env_file" --override "$override_file" ${engine_state_args[@]+"${engine_state_args[@]}"})" || exit 1

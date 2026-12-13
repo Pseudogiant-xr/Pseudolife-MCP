@@ -345,12 +345,16 @@ pub(crate) struct Update {
     /// This run's steps when the child's report was adopted: later ones (a
     /// result file that could not be written) are added to `handed`.
     pub handed_steps: usize,
+    /// What a refusal on the PostgreSQL step and the backup tells the user to
+    /// rerun; `None` is `pseudolife-mcp update`. The installer sets its own
+    /// (issue #2363), and its run offers no `--no-backup`.
+    pub rerun_hint: Option<&'static str>,
     /// What release discovery answered this run, asked once.
     discovered: Option<std::result::Result<Option<String>, (String, u8)>>,
     #[cfg(test)]
     release_lookup: Option<ReleaseLookup>,
     #[cfg(test)]
-    health_probe: Option<fn() -> Option<Value>>,
+    pub(crate) health_probe: Option<fn() -> Option<Value>>,
     #[cfg(test)]
     command_probe: Option<CommandProbe>,
     #[cfg(test)]
@@ -599,6 +603,7 @@ impl Update {
             tunnel_refused: None,
             handed: None,
             handed_steps: 0,
+            rerun_hint: None,
             discovered: None,
             #[cfg(test)]
             release_lookup: None,
@@ -702,6 +707,18 @@ impl Update {
         }
         self.report.steps.push(text);
     }
+    /// What a refusal tells the user to rerun ([`Update::rerun_hint`]).
+    pub(crate) fn rerun(&self) -> &'static str {
+        self.rerun_hint.unwrap_or("pseudolife-mcp update")
+    }
+    /// The backup refusals' offer of `--no-backup`, which only update has.
+    pub(crate) fn no_backup_offer(&self) -> &'static str {
+        if self.rerun_hint.is_some() {
+            ""
+        } else {
+            " or use --no-backup for a plain update"
+        }
+    }
     pub fn warn(&mut self, text: impl Into<String>) {
         let text = text.into();
         unattended::log_step(&format!("WARNING: {text}"));
@@ -729,6 +746,27 @@ impl Update {
         let mut cmd = vec![self.docker.clone()];
         cmd.extend_from_slice(args);
         run_cli(&cmd, env, timeout, stream && !self.o.as_json)
+    }
+    /// `docker <args>`: the exit code and the last 2 KiB of its stderr, where
+    /// Docker Compose prints its progress (never shown: it can carry
+    /// interpolated credentials).
+    pub(crate) fn command_stderr(
+        &self,
+        args: &[String],
+        env: Option<&Environment>,
+        timeout: u64,
+    ) -> (i32, String) {
+        #[cfg(test)]
+        if let Some(script) = &self.command_script {
+            return script(args);
+        }
+        #[cfg(test)]
+        if let Some(probe) = self.command_probe {
+            return probe(args);
+        }
+        let mut cmd = vec![self.docker.clone()];
+        cmd.extend_from_slice(args);
+        seams::run_cli_stderr_tail(&cmd, env, timeout)
     }
     pub fn docker_call(&self, args: &[&str]) -> (i32, String) {
         self.command(

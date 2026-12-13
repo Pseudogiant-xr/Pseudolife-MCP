@@ -889,24 +889,8 @@ fn deployment(
         })
         .collect::<Result<_, Refusal>>()?;
     let source_hash = digest(&json!([resolved(repo), head, delta, extra]));
-    let mut compose = vec![
-        s("docker"),
-        s("compose"),
-        s("-p"),
-        s("pseudolife-mcp"),
-        s("--env-file"),
-        env_file.to_string_lossy().into_owned(),
-        s("-f"),
-        repo.join("ops/docker-compose.yml")
-            .to_string_lossy()
-            .into_owned(),
-    ];
-    if override_file.is_file() {
-        compose.extend([s("-f"), override_file.to_string_lossy().into_owned()]);
-    }
-    for overlay in overlays {
-        compose.extend([s("-f"), overlay.to_string_lossy().into_owned()]);
-    }
+    let mut compose = vec![s("docker"), s("compose")];
+    compose.extend(compose_args(repo, env_file, override_file, overlays));
     let with = |extra: &[&str]| -> Vec<String> {
         let mut argv = compose.clone();
         argv.extend(extra.iter().map(|a| (*a).to_owned()));
@@ -922,29 +906,8 @@ fn deployment(
         };
         service_hashes.insert(name.to_owned(), value.trim().to_owned());
     }
-    let profiles: Vec<String> = std::env::var("COMPOSE_PROFILES")
-        .unwrap_or_default()
-        .split(',')
-        .filter(|p| !p.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let services = config
-        .get("services")
-        .and_then(Value::as_object)
-        .ok_or_else(|| Refusal(READ_FAILED.into()))?;
-    let active: Vec<(&String, &Value)> = services
-        .iter()
-        .filter(
-            |(_, service)| match service.get("profiles").and_then(Value::as_array) {
-                None => true,
-                Some(list) if list.is_empty() => true,
-                Some(list) => list
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .any(|p| profiles.iter().any(|e| e == p)),
-            },
-        )
-        .collect();
+    let profiles = compose_profiles();
+    let active = active_services(&config, &profiles).ok_or_else(|| Refusal(READ_FAILED.into()))?;
     let names: BTreeMap<String, String> = active
         .iter()
         .map(|(name, service)| {
@@ -1029,6 +992,68 @@ fn deployment(
         running,
         applied,
     })
+}
+
+/// The installers' Compose arguments after `docker compose`: the project,
+/// the env file, the checkout's base file, the override when it exists and
+/// the engine overlays, as stage 7 brings the stack up with them.
+pub(super) fn compose_args(
+    repo: &Path,
+    env_file: &Path,
+    override_file: &Path,
+    overlays: &[PathBuf],
+) -> Vec<String> {
+    let mut compose = vec![
+        s("-p"),
+        s("pseudolife-mcp"),
+        s("--env-file"),
+        env_file.to_string_lossy().into_owned(),
+        s("-f"),
+        repo.join("ops/docker-compose.yml")
+            .to_string_lossy()
+            .into_owned(),
+    ];
+    if override_file.is_file() {
+        compose.extend([s("-f"), override_file.to_string_lossy().into_owned()]);
+    }
+    for overlay in overlays {
+        compose.extend([s("-f"), overlay.to_string_lossy().into_owned()]);
+    }
+    compose
+}
+
+/// The profiles `COMPOSE_PROFILES` turns on.
+pub(super) fn compose_profiles() -> Vec<String> {
+    std::env::var("COMPOSE_PROFILES")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|p| !p.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The services of a rendered Compose config that `up` starts: those with
+/// no profile or one of `profiles`; `None` when it names no services.
+pub(super) fn active_services<'a>(
+    config: &'a Value,
+    profiles: &[String],
+) -> Option<Vec<(&'a String, &'a Value)>> {
+    let services = config.get("services").and_then(Value::as_object)?;
+    Some(
+        services
+            .iter()
+            .filter(
+                |(_, service)| match service.get("profiles").and_then(Value::as_array) {
+                    None => true,
+                    Some(list) if list.is_empty() => true,
+                    Some(list) => list
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|p| profiles.iter().any(|e| e == p)),
+                },
+            )
+            .collect(),
+    )
 }
 
 fn hash<'a>(hashes: &'a Map<String, Value>, key: &str) -> &'a str {

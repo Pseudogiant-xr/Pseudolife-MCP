@@ -1279,12 +1279,18 @@ fn a_changed_volume_subpath_refuses_compared_compose_to_compose() {
     let previous = rendered(None, "", BANK);
     let mut release = rendered(None, "999:999", BANK);
     release["services"][PG_SERVICE]["volumes"][0]["volume"] = json!({"subpath": "copy"});
-    let error = check_mounts(&bank_running(), &release, &previous).unwrap_err();
+    let error = check_mounts(
+        &bank_running(),
+        &release,
+        &previous,
+        "pseudolife-mcp update",
+    )
+    .unwrap_err();
     assert!(error.message.contains("subpath copy"), "{}", error.message);
     // Near miss: the same subpath on both sides is the same bank.
     let mut both = previous.clone();
     both["services"][PG_SERVICE]["volumes"][0]["volume"] = json!({"subpath": "copy"});
-    check_mounts(&bank_running(), &release, &both).unwrap();
+    check_mounts(&bank_running(), &release, &both, "pseudolife-mcp update").unwrap();
 }
 
 #[test]
@@ -1297,7 +1303,13 @@ fn a_mount_the_release_adds_over_the_bank_refuses() {
         .push(
             json!({"type": "bind", "source": "/srv/elsewhere", "target": "/var/lib/postgresql/18"}),
         );
-    let error = check_mounts(&bank_running(), &release, &previous).unwrap_err();
+    let error = check_mounts(
+        &bank_running(),
+        &release,
+        &previous,
+        "pseudolife-mcp update",
+    )
+    .unwrap_err();
     assert!(
         error
             .message
@@ -1313,7 +1325,7 @@ fn a_mount_the_release_adds_over_the_bank_refuses() {
         .push(
             json!({"type": "bind", "source": "/srv/init", "target": "/docker-entrypoint-initdb.d"}),
         );
-    check_mounts(&bank_running(), &init, &previous).unwrap();
+    check_mounts(&bank_running(), &init, &previous, "pseudolife-mcp update").unwrap();
 }
 
 #[test]
@@ -2341,4 +2353,48 @@ fn a_real_host_moves_once_per_release_and_never_across_collation_libraries() {
     assert_eq!(run(&["inspect", "-f", "{{.Id}}", PG_CONTAINER]).1, id);
     assert_eq!(image(), format!("{registry}/pseudolife-pg:trixie"));
     assert_eq!(collation(), "2.41/2.41");
+}
+
+#[test]
+fn update_wording_is_unchanged_by_the_installer_hint() {
+    // The installer (issue #2363) shares these checks and words them for
+    // itself through `rerun_hint`; update's own text stays as it was, byte
+    // for byte (literals copied from the code before that change).
+    assert_eq!(
+        check_pgdata(
+            "/var/lib/postgresql/elsewhere",
+            PGDATA,
+            "set by its definition",
+            "pseudolife-mcp update"
+        )
+        .unwrap_err()
+        .message,
+        "this release's pseudolife-pg definition runs PostgreSQL on the data directory /var/lib/postgresql/elsewhere (PGDATA, set by its definition), but the bank's cluster is in /var/lib/postgresql/18/docker; recreating it would start PostgreSQL on a new, empty cluster. Nothing was changed. Set PGDATA: /var/lib/postgresql/18/docker for pseudolife-pg in the stack's override file (or remove the override that moves it), then rerun pseudolife-mcp update"
+    );
+    let running = parse_facts(BOOKWORM);
+    let mut trixie = running.clone();
+    trixie.insert("os_version".into(), "13".into());
+    assert_eq!(
+        facts_differ(&running, &trixie, IMAGE).unwrap(),
+        "this release's PostgreSQL image ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0 has OS release 13 (running: 12); moving the bank there without rebuilding its indexes could corrupt them, so that move is a migration of its own, not part of an update (issue #2225). PostgreSQL keeps its current container, which this release's daemon runs on"
+    );
+    assert_eq!(
+        facts_differ(&running, &BTreeMap::new(), IMAGE).unwrap(),
+        "this update could not read the OS release, C library, ICU library and PostgreSQL major of this release's PostgreSQL image ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0, and it moves the bank to another image only when they match the running server's (their collations decide the order of the bank's text indexes); rerun pseudolife-mcp update once pseudolife-mcp-postgres is running and Docker can start ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0"
+    );
+    let mut partial = running.clone();
+    partial.remove("icu");
+    assert_eq!(
+        facts_differ(&running, &partial, IMAGE).unwrap(),
+        "this release's PostgreSQL image ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0 does not report its ICU library; update moves the bank to another image only when those match the running server's (their collations decide the order of the bank's text indexes), so PostgreSQL keeps its current container, which this release's daemon runs on; that move is a migration of its own (issue #2225)"
+    );
+    let (layout, host) = standard();
+    host.set(|s| s.existing_tag = Some("sha256:someotherimage".into()));
+    let (_, result) = applied(&host, &layout);
+    let message = result.unwrap_err().message;
+    assert!(
+        message.starts_with("the rollback tag ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0-")
+            && message.ends_with(" already names another image; choose a new --rollback-tag suffix or pass --force-rollback-tag. Nothing was deployed"),
+        "{message}"
+    );
 }

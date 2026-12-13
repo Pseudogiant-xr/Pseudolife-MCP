@@ -1629,7 +1629,7 @@ impl Update {
     /// An ordinary release update's backup of the bank and state: the
     /// checkout's own backup script when the project runs from one, else the
     /// built-in backup into the data directory.
-    fn ordinary_backup(
+    pub(crate) fn ordinary_backup(
         &mut self,
         checkout: Option<&Path>,
         config: &Value,
