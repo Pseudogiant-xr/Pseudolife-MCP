@@ -608,7 +608,7 @@ fn check_daemon_authority(
 
 /// The refusal for a paused PostgreSQL container (`installer postgres`
 /// says the same at stage 7).
-pub(super) const PAUSED: &str = "PostgreSQL's container pseudolife-mcp-postgres is paused: an installer run stopped while it kept a copy of that container leaves it so (issue #2363), and nothing reaches the bank until it is unpaused. Run docker unpause pseudolife-mcp-postgres, then rerun the installer. Nothing changed.";
+pub(super) const PAUSED: &str = "PostgreSQL's container pseudolife-mcp-postgres is paused. An installer run pauses it for a few seconds while it keeps a copy of it, and one stopped in those seconds leaves it paused (issue #2363); nothing reaches the bank until it is unpaused. If no other installer run is under way, run docker unpause pseudolife-mcp-postgres, then rerun the installer. Nothing changed.";
 
 fn running(container: &Value) -> bool {
     container["State"]["Running"].as_bool().unwrap_or(false)

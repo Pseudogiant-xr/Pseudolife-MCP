@@ -594,13 +594,24 @@ pub(crate) fn rollback_reference(image: &str, suffix: &str) -> String {
 }
 
 impl Update {
-    /// Runs `f` with interrupts held until it returns (on Unix), for a step
-    /// that must not stop half-way: the installer's copy of a paused
-    /// PostgreSQL container (issue #2363).
-    pub(crate) fn hold_interrupts<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> Result<T> {
+    /// Runs `f` with the container `id` paused and interrupts held (Unix):
+    /// the installer's copy of PostgreSQL's container (issue #2363). The
+    /// unpause runs as cleanup, so an interrupt meanwhile cannot skip it.
+    /// `None` when the pause failed; else `f`'s result and whether the
+    /// container was unpaused.
+    pub(crate) fn postgres_paused<T>(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> Result<Option<(T, bool)>> {
         #[cfg(unix)]
         let _signals = signals::Guard::new()?;
-        Ok(f(self))
+        if self.docker_call(&["pause", id]).0 != 0 {
+            return Ok(None);
+        }
+        let result = f(self);
+        let unpaused = self.postgres_cleanup(|u| u.docker_call(&["unpause", id]).0 == 0);
+        Ok(Some((result, unpaused)))
     }
 
     /// One "left as it is" line, in the steps and the report.

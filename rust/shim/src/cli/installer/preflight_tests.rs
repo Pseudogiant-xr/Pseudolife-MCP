@@ -1288,6 +1288,7 @@ fn a_paused_postgres_is_named_first_with_its_fix() {
     assert!(!fake.calls.borrow().iter().any(|c| c[0] == "exec"));
     // Unpaused, the same host passes.
     let mut fake = Fake::new();
+    fake.write_env("POSTGRES_PASSWORD=fixture-password\n");
     let mut c = ours("postgres");
     c["State"]["Paused"] = json!(false);
     fake.containers.push(c);

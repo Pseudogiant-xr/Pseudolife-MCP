@@ -257,6 +257,10 @@ impl Stage {
                     "label=com.docker.compose.project=pseudolife-mcp",
                     "--filter",
                     &format!("label=com.docker.compose.service={PG_SERVICE}"),
+                    // A `compose run` one-off is no service container: `up`
+                    // ignores it, so a repair must too.
+                    "--filter",
+                    "label=com.docker.compose.oneoff=False",
                     "--format",
                     "{{.Names}}",
                 ]);
@@ -311,6 +315,8 @@ impl Stage {
             )));
         }
         let id = container["Id"].as_str().unwrap_or("").to_owned();
+        // Running first: the keep step pauses it, and the checks exec in it.
+        self.running(u, &id)?;
         let anchor = self.anchor(u, &config, &container)?;
         // Only a build moves the tag; a start leaves it to whoever moved it.
         let tag = Tag::of(&config, self.build, &id, &anchor);
@@ -412,8 +418,14 @@ impl Stage {
             if now == id && status == "running" && matches!(health.as_str(), "healthy" | "") {
                 return Ok(());
             }
-            if now == id && health == "unhealthy" {
-                break;
+            // A broken healthcheck (an override a rerun corrects) is no
+            // reason to stop while the server itself accepts connections.
+            if now == id
+                && status == "running"
+                && health == "unhealthy"
+                && u.docker_call(&["exec", PG_CONTAINER, "pg_isready", "-q"]).0 == 0
+            {
+                return Ok(());
             }
             if poll + 1 < polls {
                 std::thread::sleep(std::time::Duration::from_millis(u.o.health_delay_ms));
@@ -469,18 +481,16 @@ impl Stage {
         // data (a data directory off its volume, a dump left in /tmp). The
         // container is paused from that check to the end of the copy, so
         // nothing (a backup's dump) is written in between.
-        let copied = u.hold_interrupts(|u| {
-            if u.docker_call(&["pause", id]).0 != 0 {
-                return Err(failed());
-            }
-            let copied = Self::copy(u, id, &name, &failed);
-            if u.docker_call(&["unpause", id]).0 != 0 {
-                return Err(UpdateError::new(format!(
-                    "Docker could not unpause {PG_CONTAINER} after keeping a copy of it; run docker unpause {PG_CONTAINER}, then rerun the installer."
-                )));
-            }
-            copied
-        })?;
+        let Some((copied, unpaused)) =
+            u.postgres_paused(id, |u| Self::copy(u, id, &name, &failed))?
+        else {
+            return Err(failed());
+        };
+        if !unpaused {
+            return Err(UpdateError::new(format!(
+                "Docker could not unpause {PG_CONTAINER} after keeping a copy of it; run docker unpause {PG_CONTAINER}, then rerun the installer."
+            )));
+        }
         copied?;
         let (code, out) = u.docker_call(&["image", "inspect", "-f", "{{.Id}}", &name]);
         let kept = last(&out);
@@ -534,7 +544,6 @@ impl Stage {
     }
 
     fn postgres(&self, u: &mut Update, config: &Value, id: &str, anchor: &str) -> Result<()> {
-        self.running(u, id)?;
         let running = crate::cli::update::engine::inspect(u, PG_CONTAINER).map_err(|_| {
             UpdateError::new(format!(
                 "Docker could not describe the {PG_CONTAINER} container (docker inspect); check docker info, then rerun the installer. Nothing else was started."

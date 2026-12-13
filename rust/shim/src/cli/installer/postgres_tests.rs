@@ -216,7 +216,16 @@ impl Host {
         }
         match a.as_slice() {
             ["diff", _] => (0, w.diff.clone()),
-            ["ps", "-a", ..] => (0, w.renamed.clone().unwrap_or_default()),
+            ["ps", "-a", ..] => {
+                assert!(
+                    a.contains(&"label=com.docker.compose.oneoff=False"),
+                    "{a:?}"
+                );
+                (0, w.renamed.clone().unwrap_or_default())
+            }
+            ["exec", PG_CONTAINER, "pg_isready", "-q"] => {
+                (if w.fault == "accepts" { 0 } else { 1 }, String::new())
+            }
             ["pause", _] => {
                 w.events.push("pause".into());
                 (0, String::new())
@@ -1159,4 +1168,36 @@ fn a_paused_postgres_is_refused_before_anything_changes() {
     assert!(run.host.events().is_empty(), "{:?}", run.host.events());
     let calls = run.host.0.lock().unwrap().calls.clone();
     assert_eq!(calls, [["inspect", PG_CONTAINER]]);
+}
+
+#[test]
+fn a_server_that_accepts_connections_is_not_held_by_a_broken_healthcheck() {
+    let run = Run::new();
+    run.host.set(|w| {
+        w.health = "unhealthy".into();
+        w.fault = "accepts";
+    });
+    let (_, result) = run.stage(false, false);
+    result.unwrap();
+    assert_eq!(run.host.events(), ["others"]);
+}
+
+#[test]
+fn the_copy_is_unpaused_as_cleanup_and_a_stopped_container_starts_first() {
+    // A stopped container cannot be paused: it is started (as the stack's
+    // up would) before the keep step. The unpause runs in update's cleanup
+    // scope, where a pending interrupt is set aside.
+    let run = Run::new();
+    run.host.set(|w| {
+        w.dropped = true;
+        w.status = "exited".into();
+        w.health = String::new();
+    });
+    let (u, result) = run.stage(true, false);
+    result.unwrap();
+    assert_eq!(
+        run.host.events()[..5],
+        ["start", "pause", "commit", "unpause", "build"]
+    );
+    assert_eq!(u.cleanup_scopes, 1);
 }
