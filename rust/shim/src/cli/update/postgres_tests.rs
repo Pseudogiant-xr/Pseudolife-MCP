@@ -2475,7 +2475,7 @@ fn the_installer_copy_is_unpaused_with_an_interrupt_pending() {
     assert_eq!(copied, 128 + libc::SIGINT);
     assert!(unpaused);
     // An interrupt that lands at the pause call: the pause reports a
-    // failure that may have taken effect, and its unpause still runs.
+    // failure, and the run undoes no pause it cannot prove is its own.
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         &docker,
@@ -2489,7 +2489,7 @@ fn the_installer_copy_is_unpaused_with_an_interrupt_pending() {
     });
     let calls = fs::read_to_string(&log).unwrap_or_default();
     let _ = fs::remove_dir_all(&dir);
-    assert_eq!(calls.lines().collect::<Vec<_>>(), ["unpause pg-id"]);
+    assert!(calls.lines().all(|c| !c.starts_with("unpause")), "{calls}");
     let message = outcome.map(|_: ((), bool)| ()).unwrap_err().message;
-    assert!(message.contains("could not pause"), "{message}");
+    assert!(message.contains("may still have taken effect"), "{message}");
 }

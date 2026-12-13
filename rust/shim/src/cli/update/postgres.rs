@@ -600,8 +600,9 @@ impl Update {
     /// it; Windows holds no interrupts here, and the installer's next run
     /// names a container left paused.
     /// `f`'s result and whether the container was unpaused. A pause Docker
-    /// reports as failed (an error, a timeout, an interrupt during the call)
-    /// may still have taken effect, so it is undone the same way and refused.
+    /// reports as failed is refused and never undone: it may have taken
+    /// effect, or another installer run may hold the container paused for its
+    /// own copy, and a run cannot tell which.
     pub(crate) fn postgres_paused<T>(
         &mut self,
         id: &str,
@@ -610,9 +611,8 @@ impl Update {
         #[cfg(unix)]
         let _signals = signals::Guard::new()?;
         if self.docker_call(&["pause", id]).0 != 0 {
-            self.postgres_cleanup(|u| u.docker_call(&["unpause", id]));
             return Err(UpdateError::new(format!(
-                "Docker could not pause {PG_CONTAINER} to keep a copy of it, so the installer made no copy and changed nothing; it ran docker unpause in case the pause took effect anyway. If docker ps still shows {PG_CONTAINER} as Paused, run docker unpause {PG_CONTAINER}; then rerun the installer."
+                "docker pause {PG_CONTAINER} failed or did not answer in time, so the installer made no copy of it and moved nothing; the pause may still have taken effect, or another installer run may hold it paused. If docker ps shows {PG_CONTAINER} as Paused and no other installer run is under way, run docker unpause {PG_CONTAINER}; then rerun the installer."
             )));
         }
         let result = f(self);

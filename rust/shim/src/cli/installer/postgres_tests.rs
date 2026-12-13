@@ -209,6 +209,9 @@ impl Host {
                 return (1, "Cannot connect to the Docker daemon".into());
             }
             ("ps-fails", ["ps", ..]) => return (1, "Error".into()),
+            ("image-unreadable", ["image", "inspect", "-f", "{{.Id}}", IMAGE]) => {
+                return (1, "Error: context deadline exceeded".into());
+            }
             ("inspect-after-recreate-fails", ["inspect", PG_CONTAINER])
                 if w.events.last().is_some_and(|e| e == "recreate") =>
             {
@@ -242,8 +245,13 @@ impl Host {
             }
             ["pause", _] => {
                 w.events.push("pause".into());
-                // A pause that takes effect but reports a failure (a timeout).
-                (i32::from(w.fault == "pause-fails"), String::new())
+                match w.fault {
+                    // It took effect but reported a failure (a timeout).
+                    "pause-fails" => (1, String::new()),
+                    // Another installer run holds it paused for its own copy.
+                    "pause-refused" => (1, "Error response: container is already paused".into()),
+                    _ => (0, String::new()),
+                }
             }
             ["unpause", _] => {
                 w.events.push("unpause".into());
@@ -378,6 +386,9 @@ impl Host {
             ["run", "--rm", "--pull", "never", .., image, "-c", script]
                 if *script == IMAGE_FACTS && *image == IMAGE =>
             {
+                if w.fault == "unreadable-after-probe" {
+                    w.fault = "image-unreadable";
+                }
                 (0, w.image_facts.clone())
             }
             ["image", "inspect", "-f", "{{json .Config.Env}}", IMAGE] => {
@@ -554,6 +565,7 @@ impl Run {
                     "hash-changed" => w.hash = Some(OTHER_HASH.into()),
                     // Another build moves PostgreSQL's tag while the backup runs.
                     "moves-during-backup" => w.tag = "sha256:moved".into(),
+                    "unreadable-after-backup" => w.fault = "image-unreadable",
                     _ => {}
                 }
                 if backup_fails {
@@ -1175,6 +1187,38 @@ fn a_tag_that_cannot_be_pointed_back_is_named() {
 }
 
 #[test]
+fn an_image_read_that_fails_before_or_after_the_backup_refuses_and_pulls_nothing() {
+    for (fault, backup) in [
+        ("unreadable-after-probe", false),
+        ("unreadable-after-backup", true),
+    ] {
+        let run = Run::new();
+        run.host.set(|w| {
+            w.dry = (0, RECREATE.into());
+            w.fault = fault;
+        });
+        let (_, result) = run.stage(true, false);
+        let message = result.unwrap_err().message;
+        assert!(
+            message.contains("or Docker could not report which"),
+            "{fault}: {message}"
+        );
+        let events = run.host.events();
+        assert!(!events.contains(&"pull".to_owned()), "{fault}: {events:?}");
+        assert!(
+            !events.contains(&"recreate".to_owned()),
+            "{fault}: {events:?}"
+        );
+        assert_eq!(
+            events.contains(&"backup".to_owned()),
+            backup,
+            "{fault}: {events:?}"
+        );
+        assert_eq!(run.host.container_id().as_deref(), Some("old"), "{fault}");
+    }
+}
+
+#[test]
 fn a_tag_moved_during_the_backup_is_refused_before_the_recreate() {
     let run = Run::new();
     run.host.set(|w| {
@@ -1289,25 +1333,29 @@ fn postgres_left_paused_is_named_with_its_fix() {
 }
 
 #[test]
-fn a_pause_reported_as_failed_is_undone_and_named() {
-    let run = Run::new();
-    run.host.set(|w| {
-        w.dropped = true;
-        w.fault = "pause-fails";
-    });
-    for _ in 0..2 {
-        let (_, result) = run.stage(true, false);
-        let message = result.unwrap_err().message;
-        assert!(
-            message.starts_with("Docker could not pause pseudolife-mcp-postgres")
-                && message.contains("If docker ps still shows")
-                && message.contains("rerun the installer"),
-            "{message}"
-        );
+fn a_failed_or_refused_pause_runs_no_unpause_and_refuses() {
+    // A run cannot tell its own pause that took effect from another run's
+    // pause holding the container for that run's copy: it undoes neither.
+    for fault in ["pause-fails", "pause-refused"] {
+        let run = Run::new();
+        run.host.set(|w| {
+            w.dropped = true;
+            w.fault = fault;
+        });
+        for _ in 0..2 {
+            let (_, result) = run.stage(true, false);
+            let message = result.unwrap_err().message;
+            assert!(
+                message.starts_with("docker pause pseudolife-mcp-postgres failed")
+                    && message.contains("may still have taken effect")
+                    && message.contains("no other installer run is under way")
+                    && message.contains("rerun the installer"),
+                "{fault}: {message}"
+            );
+        }
+        assert_eq!(run.host.events(), ["pause", "pause"], "{fault}");
+        assert!(run.host.0.lock().unwrap().committed.is_none(), "{fault}");
     }
-    // The unpause follows each pause; nothing was copied, built or moved.
-    assert_eq!(run.host.events(), ["pause", "unpause", "pause", "unpause"]);
-    assert!(run.host.0.lock().unwrap().committed.is_none());
 }
 
 #[test]

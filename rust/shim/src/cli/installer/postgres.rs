@@ -746,10 +746,12 @@ impl Stage {
         // The image the probe checked must still be the one the definition
         // names, before the backup and again after it, just before the
         // recreate: another build or pull since would start an unchecked image.
+        // Read only: a read that fails refuses, and nothing is pulled here.
         let unchanged = |u: &mut Update| -> Result<()> {
-            if self.image(u, &plan.image)? != probed {
+            let (code, out) = u.docker_call(&["image", "inspect", "-f", "{{.Id}}", &plan.image]);
+            if code != 0 || out.trim().lines().last().unwrap_or("").trim() != probed {
                 return Err(UpdateError::new(format!(
-                    "{} now names another image than the one the installer checked (another build or pull ran meanwhile); PostgreSQL was not changed. Rerun the installer once that has finished.",
+                    "{} now names another image than the one the installer checked, or Docker could not report which (another build or pull may have run meanwhile); PostgreSQL was not changed. Rerun the installer once that has finished.",
                     plan.image
                 )));
             }
