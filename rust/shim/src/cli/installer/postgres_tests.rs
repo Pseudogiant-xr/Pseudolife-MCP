@@ -225,7 +225,14 @@ impl Host {
                 (0, w.renamed.clone().unwrap_or_default())
             }
             ["exec", PG_CONTAINER, "pg_isready", "-q"] => {
-                (if w.fault == "accepts" { 0 } else { 1 }, String::new())
+                if w.fault == "accepts-then-healthy" {
+                    // Docker's next probe passes.
+                    w.health = "healthy".into();
+                }
+                (
+                    if w.fault.starts_with("accepts") { 0 } else { 1 },
+                    String::new(),
+                )
             }
             ["pause", _] => {
                 w.events.push("pause".into());
@@ -269,6 +276,28 @@ impl Host {
                     None => (1, String::new()),
                 }
             }
+            [
+                "inspect",
+                "-f",
+                "{{.State.Running}}|{{.State.StartedAt}}",
+                _,
+            ] => (
+                0,
+                format!(
+                    "{}|2026-12-13T{}",
+                    w.status == "running",
+                    if w.status == "running" {
+                        "05:00:00Z"
+                    } else {
+                        "04:00:00Z"
+                    }
+                ),
+            ),
+            ["image", "rm", ANCHOR] => {
+                w.events.push("rm-copy".into());
+                w.committed = None;
+                (0, String::new())
+            }
             ["inspect", "-f", "{{.Id}}|{{.Image}}", PG_CONTAINER] => match &w.container {
                 Some(c) => (0, format!("{}|{}", c["Id"].as_str().unwrap(), image_of(&w))),
                 None => (1, String::new()),
@@ -295,7 +324,15 @@ impl Host {
                 id,
                 ANCHOR,
             ] => {
-                assert_eq!(w.events.last().map(String::as_str), Some("pause"));
+                // A running container is paused for its copy; a stopped one
+                // takes no writes.
+                let running = w.container.as_ref().unwrap()["State"]["Running"] == json!(true);
+                if running {
+                    assert_eq!(w.events.last().map(String::as_str), Some("pause"));
+                }
+                if w.fault == "started-meanwhile" {
+                    w.status = "running".into();
+                }
                 assert_eq!(*change, format!("LABEL {ANCHOR_LABEL}={id}"));
                 w.events.push("commit".into());
                 w.committed = Some((*id).to_owned());
@@ -1231,4 +1268,37 @@ fn a_stopped_container_is_copied_as_it_is_and_started_after_the_build() {
             .contains("docker compose build failed")
     );
     assert!(!run.host.events().contains(&"start".to_owned()));
+}
+
+#[test]
+fn a_copy_of_a_container_started_meanwhile_is_removed() {
+    let run = Run::new();
+    run.host.set(|w| {
+        w.dropped = true;
+        w.status = "exited".into();
+        w.health = String::new();
+        w.container.as_mut().unwrap()["State"] = json!({"Running": false});
+        w.fault = "started-meanwhile";
+    });
+    let (_, result) = run.stage(true, false);
+    let message = result.unwrap_err().message;
+    assert!(
+        message.contains("was started while the installer kept a copy"),
+        "{message}"
+    );
+    assert_eq!(run.host.events(), ["commit", "rm-copy"]);
+}
+
+#[test]
+fn docker_health_is_waited_for_before_the_connections_fallback() {
+    // pg_isready can answer before Docker's next probe: a probe that then
+    // says healthy keeps PostgreSQL, the fallback is never the answer.
+    let run = Run::new();
+    run.host.set(|w| {
+        w.health = "unhealthy".into();
+        w.fault = "accepts-then-healthy";
+    });
+    let (_, result) = run.stage(false, false);
+    result.unwrap();
+    assert_eq!(run.host.events(), ["others"]);
 }
