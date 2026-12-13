@@ -1144,3 +1144,19 @@ fn postgres_left_paused_is_named_with_its_fix() {
         "{message}"
     );
 }
+
+#[test]
+fn a_paused_postgres_is_refused_before_anything_changes() {
+    let run = Run::new();
+    run.host
+        .set(|w| w.container.as_mut().unwrap()["State"] = json!({"Paused": true}));
+    let (_, result) = run.stage(true, false);
+    let message = result.unwrap_err().message;
+    assert!(
+        message.contains("docker unpause pseudolife-mcp-postgres"),
+        "{message}"
+    );
+    assert!(run.host.events().is_empty(), "{:?}", run.host.events());
+    let calls = run.host.0.lock().unwrap().calls.clone();
+    assert_eq!(calls, [["inspect", PG_CONTAINER]]);
+}

@@ -277,6 +277,9 @@ impl Stage {
                 "Docker could not describe the {PG_CONTAINER} container (docker inspect), so the installer cannot tell whether starting the stack would replace it; check docker info, then rerun the installer. Nothing was started."
             )));
         };
+        if container["State"]["Paused"].as_bool() == Some(true) {
+            return Err(UpdateError::new(super::preflight::PAUSED));
+        }
         let config = compose_config(
             u,
             &self.compose,
