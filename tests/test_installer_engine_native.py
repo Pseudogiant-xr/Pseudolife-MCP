@@ -439,7 +439,7 @@ def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script):
                  "'{\"action\":\"start\"}' }\n")
         proc = ps.run("$ClientOnly=$false\n$composeEngine='rust'\n$envFile='fixture.env'\n$composeFile='fixture.yml'\n"
                       "$overrideFile='missing.yml'\n$engineFiles=@('C:\\fixture\\engine.yml')\n"
-                      + state + ps.stub_function("docker") + stage)
+                      + state + ps.stub_function("docker") + ps.stub_function("Invoke-NativeHelper") + stage)
         calls, output, overlay = ps.logged(), _output(proc), "C:\\fixture\\engine.yml"
     else:
         variants = _bash_variants()
@@ -450,11 +450,15 @@ def test_compose_and_planner_carry_the_engine_overlays(tmp_path, script):
         proc = shell.run("CLIENT_ONLY=''\nCOMPOSE_ENGINE=rust\nenv_file=fixture.env\ncompose_file=fixture.yml\n"
                          "override_file=missing.yml\nengine_files=(/fixture/engine.yml)\n"
                          'installer_state() { printf "state|%s\\n" "$*" >>"$CALL_LOG"; echo \'{"action":"start"}\'; }\n'
+                         'native_helper() { if [ "$1" = json-field ]; then cat >/dev/null; echo start;'
+                         ' else printf "Invoke-NativeHelper|%s\\n" "$*" >>"$CALL_LOG"; fi; }\n'
                          + stage)
         calls, output, overlay = shell.logged(), proc.stdout + proc.stderr, "/fixture/engine.yml"
     assert proc.returncode == 0, output
-    [up_call] = [call for call in calls if " up " in call]
-    assert f"-f {overlay}" in up_call
+    # The native step brings the stack up (issue #2363) with the same files.
+    [up_call] = [call for call in calls if call.startswith("Invoke-NativeHelper|postgres ")]
+    assert f"--overlay {overlay}" in up_call
+    assert not [call for call in calls if call.startswith("docker|")], calls
     planner = [call for call in calls if call.startswith("state|")]
     assert len(planner) == 2 and all(f"--overlay {overlay}" in call for call in planner)
 

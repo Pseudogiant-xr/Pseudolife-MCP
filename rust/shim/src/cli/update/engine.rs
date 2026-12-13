@@ -858,7 +858,7 @@ pub(super) fn container(
         )))
     }
 }
-pub(super) fn inspect(u: &Update, container: &str) -> Result<Value> {
+pub(crate) fn inspect(u: &Update, container: &str) -> Result<Value> {
     let (code, out) = u.docker_call(&["inspect", container]);
     serde_json::from_str::<Value>(&out)
         .ok()
@@ -1399,7 +1399,7 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
 
 /// `docker compose <args> config --format json`, refused with `failure`:
 /// Compose errors can include resolved credentials, so they are never printed.
-pub(super) fn compose_config(
+pub(crate) fn compose_config(
     u: &Update,
     args: &[String],
     env: &Environment,

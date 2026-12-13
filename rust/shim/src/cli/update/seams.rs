@@ -114,6 +114,16 @@ pub(crate) fn run_cli_tee_stderr(
     })
 }
 
+/// The exit code and the last 2 KiB of the command's stderr, where Docker
+/// Compose prints its progress; its stdout is dropped.
+pub(crate) fn run_cli_stderr_tail(
+    argv: &[String],
+    env: Option<&Environment>,
+    timeout: u64,
+) -> (i32, String) {
+    run_cli_output(argv, env, timeout, false, true, None)
+}
+
 /// Preserve interactive stdout while keeping only a bounded stderr diagnostic.
 pub(super) fn run_cli_stderr(argv: &[String], timeout: u64, stream_stdout: bool) -> (i32, String) {
     run_cli_output(argv, None, timeout, stream_stdout, true, None)

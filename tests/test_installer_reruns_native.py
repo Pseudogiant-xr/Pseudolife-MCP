@@ -243,15 +243,34 @@ def test_a_recorded_endpoint_is_reused_without_an_extractor_flag(tmp_path, scrip
     assert env.read_text(encoding="utf-8") == content
 
 
+# Stage 7 hands the stack's start to the native step (issue #2363), which
+# keeps PostgreSQL out of the stack's up while a container exists; the
+# step itself is tested in rust/shim/src/cli/installer/postgres_tests.rs.
+POSTGRES_STEP_SH = (
+    'eval "$(declare -f native_helper | sed \'1s/^native_helper /native_helper_standin /\')"\n'
+    'native_helper() { if [ "$1" = postgres ]; then printf \'helper|%s\\n\' "$*" >>"$CALL_LOG";'
+    ' return "${FAKE_POSTGRES_EXIT:-0}"; fi; native_helper_standin "$@"; }\n')
+POSTGRES_STEP_PS = (
+    "function Invoke-NativeHelper {\n"
+    "    Add-Content -LiteralPath $env:CALL_LOG_PS -Value ('helper|' + (@($args) -join ' '))\n"
+    "    $global:LASTEXITCODE = [int]($env:FAKE_POSTGRES_EXIT ?? '0')\n"
+    "}\n")
+
+
 @pytest.mark.parametrize("script", ["install-native.sh", "install-native.ps1"])
 @pytest.mark.parametrize("plan", ["unchanged", "start", "build"])
-def test_compose_runs_only_the_needed_step(tmp_path, script, plan):
+@pytest.mark.parametrize("fails", [False, True], ids=["ok", "refused"])
+def test_compose_runs_only_the_needed_step(tmp_path, script, plan, fails):
     source = (ROOT / "ops" / script).read_text(encoding="utf-8")
+    extra = {"FAKE_POSTGRES_EXIT": "1" if fails else "0"}
     if script.endswith(".ps1"):
         stage = source[source.index("# -- 7. bring the stack up"):source.index("# -- 8b. Claude Code plugin")]
         ps = _PowerShell(tmp_path)
+        extra["CALL_LOG_PS"] = str(ps.calls)
         proc = ps.run("$ClientOnly=$false\n$envFile='fixture.env'\n$composeFile='fixture.yml'\n$overrideFile='missing.yml'\n"
-                      + f"function Invoke-InstallerState {{ '{{\"action\":\"{plan}\"}}' }}\n" + ps.stub_function("docker") + stage)
+                      "$repo='fixture-repo'\n"
+                      + f"function Invoke-InstallerState {{ '{{\"action\":\"{plan}\"}}' }}\n" + ps.stub_function("docker")
+                      + POSTGRES_STEP_PS + stage, extra_env=extra)
         calls, output = ps.logged(), _output(proc)
     else:
         variants = _bash_variants()
@@ -259,18 +278,26 @@ def test_compose_runs_only_the_needed_step(tmp_path, script, plan):
             pytest.skip("Bash unavailable")
         shell = _Shell(variants[0], tmp_path)
         stage = source[source.index("# ── 7. bring the stack up"):source.index("# ── 8b. Claude Code plugin")]
-        proc = shell.run(HELPER_SH + "CLIENT_ONLY=''\nenv_file=fixture.env\ncompose_file=fixture.yml\noverride_file=missing.yml\n"
-                         + f"installer_state() {{ echo '{{\"action\":\"{plan}\"}}'; }}\n" + stage)
+        proc = shell.run(HELPER_SH + POSTGRES_STEP_SH
+                         + "CLIENT_ONLY=''\nenv_file=fixture.env\ncompose_file=fixture.yml\noverride_file=missing.yml\n"
+                         + f"installer_state() {{ echo '{{\"action\":\"{plan}\"}}'; }}\n" + stage, extra_env=extra)
         calls, output = shell.logged(), proc.stdout + proc.stderr
-    assert proc.returncode == 0, output
-    up = [call for call in calls if " up " in call]
+    # The shell itself never runs docker compose here: the native step does.
+    assert not [call for call in calls if call.startswith("docker|")], calls
+    steps = [call for call in calls if call.startswith("helper|postgres ")]
     if plan == "unchanged":
-        assert not up
+        assert proc.returncode == 0, output
+        assert not steps
         assert "unchanged" in output.lower()
+        return
+    [step] = steps
+    assert f"--plan {plan} " in step, step
+    assert "--repo " in step and "--env-file fixture.env" in step and "--override missing.yml" in step, step
+    if fails:
+        # A refusal stops the installer before the success record.
+        assert proc.returncode != 0, output
     else:
-        assert len(up) == 1
-        assert ("--build" in up[0]) == (plan == "build")
-        assert ("--no-build" in up[0]) == (plan == "start")
+        assert proc.returncode == 0, output
 
 
 # -- a fixture git and docker for the native state steps ---------------------
