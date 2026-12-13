@@ -596,22 +596,28 @@ pub(crate) fn rollback_reference(image: &str, suffix: &str) -> String {
 impl Update {
     /// Runs `f` with the container `id` paused and interrupts held (Unix):
     /// the installer's copy of PostgreSQL's container (issue #2363). The
-    /// unpause runs as cleanup, so an interrupt meanwhile cannot skip it.
-    /// `None` when the pause failed; else `f`'s result and whether the
-    /// container was unpaused.
+    /// unpause runs as cleanup, so on Unix an interrupt meanwhile cannot skip
+    /// it; Windows holds no interrupts here, and the installer's next run
+    /// names a container left paused.
+    /// `f`'s result and whether the container was unpaused. A pause Docker
+    /// reports as failed (an error, a timeout, an interrupt during the call)
+    /// may still have taken effect, so it is undone the same way and refused.
     pub(crate) fn postgres_paused<T>(
         &mut self,
         id: &str,
         f: impl FnOnce(&mut Self) -> T,
-    ) -> Result<Option<(T, bool)>> {
+    ) -> Result<(T, bool)> {
         #[cfg(unix)]
         let _signals = signals::Guard::new()?;
         if self.docker_call(&["pause", id]).0 != 0 {
-            return Ok(None);
+            self.postgres_cleanup(|u| u.docker_call(&["unpause", id]));
+            return Err(UpdateError::new(format!(
+                "Docker could not pause {PG_CONTAINER} to keep a copy of it, so the installer made no copy and changed nothing; it ran docker unpause in case the pause took effect anyway. If docker ps still shows {PG_CONTAINER} as Paused, run docker unpause {PG_CONTAINER}; then rerun the installer."
+            )));
         }
         let result = f(self);
         let unpaused = self.postgres_cleanup(|u| u.docker_call(&["unpause", id]).0 == 0);
-        Ok(Some((result, unpaused)))
+        Ok((result, unpaused))
     }
 
     /// One "left as it is" line, in the steps and the report.

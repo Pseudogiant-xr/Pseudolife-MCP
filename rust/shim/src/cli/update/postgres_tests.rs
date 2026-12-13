@@ -2471,7 +2471,25 @@ fn the_installer_copy_is_unpaused_with_an_interrupt_pending() {
         calls.lines().collect::<Vec<_>>(),
         ["pause pg-id", "unpause pg-id"]
     );
-    let (copied, unpaused) = outcome.unwrap().unwrap();
+    let (copied, unpaused) = outcome.unwrap();
     assert_eq!(copied, 128 + libc::SIGINT);
     assert!(unpaused);
+    // An interrupt that lands at the pause call: the pause reports a
+    // failure that may have taken effect, and its unpause still runs.
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        &docker,
+        format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
+    let outcome = signals::in_test_scope(|| {
+        signals::set_pending_for_test(libc::SIGINT);
+        u.postgres_paused("pg-id", |_| unreachable!("no copy after a failed pause"))
+    });
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(calls.lines().collect::<Vec<_>>(), ["unpause pg-id"]);
+    let message = outcome.map(|_: ((), bool)| ()).unwrap_err().message;
+    assert!(message.contains("could not pause"), "{message}");
 }

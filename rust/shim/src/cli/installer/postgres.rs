@@ -15,17 +15,20 @@
 //! bank, the image facts probe, a checked backup and a rollback tag, then a
 //! recreate that waits for the same cluster and restores the previous image
 //! when it fails. Whether Compose would replace the container is Compose's
-//! own answer (`up --dry-run`) together with its config-hash label; an
-//! answer that cannot be read counts as "would replace". A rerun that would
-//! not replace it takes no backup and leaves the container as it is.
+//! own answer (`up --dry-run`) together with its config-hash label; a dry
+//! run that cannot be read counts as "would replace", and a definition hash
+//! that cannot be read is refused. A rerun that would not replace it takes no
+//! backup and leaves the container as it is.
 //!
 //! When it refuses before the recreate and before the other services' `up`,
 //! PostgreSQL's container is the one it found, in the state it found it (one
-//! this run started is stopped again), the PostgreSQL service's image tag
-//! points at the image that container runs again (so a reboot or a hand `up`
-//! cannot pick the unchecked build), no other container was started or
-//! recreated (a missing daemon's container may have been created, not
-//! started), and the installer records no success, so its next run checks again.
+//! this run started is stopped again), the PostgreSQL service's image tag is
+//! pointed back at the image that container runs, or at the kept copy where
+//! the containerd store dropped that image (so a hand `up` cannot pick the
+//! unchecked build; a re-point that fails or cannot be tried is named), no
+//! other container was started or recreated (a missing daemon's container
+//! may have been created, not started), and the installer records no
+//! success, so its next run checks again.
 use super::state::compose_args;
 use crate::cli::update::{
     DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, UpdateError,
@@ -576,11 +579,7 @@ impl Stage {
                 "{STOPPED_IMAGE_GONE} PostgreSQL was not changed."
             )));
         }
-        let Some((copied, unpaused)) =
-            u.postgres_paused(id, |u| Self::copy(u, id, &name, &failed))?
-        else {
-            return Err(failed());
-        };
+        let (copied, unpaused) = u.postgres_paused(id, |u| Self::copy(u, id, &name, &failed))?;
         if !unpaused {
             return Err(UpdateError::new(format!(
                 "Docker could not unpause {PG_CONTAINER} after keeping a copy of it; run docker unpause {PG_CONTAINER}, then rerun the installer."
@@ -745,18 +744,24 @@ impl Stage {
             }
         }
         // The image the probe checked must still be the one the definition
-        // names: another build or pull since would start an unchecked image.
-        if self.image(u, &plan.image)? != probed {
-            return Err(UpdateError::new(format!(
-                "{} now names another image than the one the installer checked (another build or pull ran meanwhile); PostgreSQL was not changed. Rerun the installer once that has finished.",
-                plan.image
-            )));
-        }
+        // names, before the backup and again after it, just before the
+        // recreate: another build or pull since would start an unchecked image.
+        let unchanged = |u: &mut Update| -> Result<()> {
+            if self.image(u, &plan.image)? != probed {
+                return Err(UpdateError::new(format!(
+                    "{} now names another image than the one the installer checked (another build or pull ran meanwhile); PostgreSQL was not changed. Rerun the installer once that has finished.",
+                    plan.image
+                )));
+            }
+            Ok(())
+        };
+        unchanged(u)?;
         self.backup(u, config)?;
         let daemon = crate::cli::update::engine::inspect(u, DAEMON_CONTAINER)
             .ok()
             .and_then(|d| d["Id"].as_str().map(str::to_owned))
             .unwrap_or_else(|| DAEMON_CONTAINER.to_owned());
+        unchanged(u)?;
         // `stop` stays armed: once the recreate runs, the container is
         // another one and the stop-again check leaves it.
         let restore = u.postgres_apply(&plan, &daemon)?;
@@ -766,7 +771,12 @@ impl Stage {
             .and_then(|c| c["Image"].as_str().map(str::to_owned))
             .unwrap_or_default();
         if image != probed {
-            // An image the probe never checked must not keep the bank.
+            // An image the probe never checked (or one Docker cannot report)
+            // must not keep the bank.
+            let came = match image.as_str() {
+                "" => "an image Docker could not report".to_owned(),
+                id => format!("image {}", short(id)),
+            };
             let back = match u.postgres_put_back(&plan, None) {
                 Ok(()) => "its previous container is running again".to_owned(),
                 Err(failed) => format!(
@@ -775,8 +785,7 @@ impl Stage {
                 ),
             };
             return Err(UpdateError::new(format!(
-                "PostgreSQL came up on image {}, not {} that the installer checked; {back}. Nothing else was started; rerun the installer.",
-                short(&image),
+                "PostgreSQL came up on {came}, not {} that the installer checked; {back}. Nothing else was started; rerun the installer.",
                 short(&probed)
             )));
         }
@@ -852,15 +861,15 @@ impl Tag {
         let Some(tag) = &self.image else { return };
         let (code, out) = u.docker_call(&["inspect", "-f", "{{.Id}}|{{.Image}}", PG_CONTAINER]);
         let line = out.trim().lines().last().unwrap_or("").trim().to_owned();
-        let Some((now, image)) = line.split_once('|').filter(|_| code == 0) else {
-            return;
-        };
-        let running = if now == self.container {
-            self.anchor.clone()
-        } else {
-            image.to_owned()
+        let running = match line.split_once('|').filter(|_| code == 0) {
+            Some((now, _)) if now == self.container => self.anchor.clone(),
+            Some((_, image)) => image.to_owned(),
+            None => String::new(),
         };
         if !running.starts_with("sha256:") {
+            u.warn(format!(
+                "could not read the image PostgreSQL runs, so {tag} may still name this run's unchecked build; until the installer succeeds, start the stack only through the installer"
+            ));
             return;
         }
         let (code, out) = u.docker_call(&["image", "inspect", "-f", "{{.Id}}", tag]);
