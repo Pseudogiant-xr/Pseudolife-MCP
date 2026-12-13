@@ -497,7 +497,8 @@ impl Stage {
         // copied: the installer does not start and stop PostgreSQL itself.
         if container["State"]["Running"].as_bool() != Some(true) {
             return Err(UpdateError::new(format!(
-                "the image PostgreSQL's stopped container was created from is no longer on this host (the containerd image store drops it once a build moves its tag), and the installer keeps a copy for rollback only of a running container, which it pauses while it copies; start it (docker start {PG_CONTAINER}), then rerun the installer. Nothing was changed."
+                "{} PostgreSQL was not changed.",
+                super::preflight::STOPPED_IMAGE_GONE
             )));
         }
         let Some((copied, unpaused)) =

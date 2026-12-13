@@ -154,6 +154,29 @@ impl Host for Fake {
                 .collect::<Vec<_>>()
                 .join("\n"),
             ["inspect", ..] => serde_json::to_string(&self.containers).unwrap(),
+            ["image", "inspect", "-f", "{{.Id}}", image] => {
+                if self
+                    .containers
+                    .iter()
+                    .any(|c| c["Image"] == *image && c["_fixture_image_gone"] == true)
+                {
+                    return refuse(failure.unwrap_or(DOCKER_UNSAFE));
+                }
+                (*image).to_owned()
+            }
+            ["images", "-q", "--filter", label] => self
+                .containers
+                .iter()
+                .filter(|c| c["_fixture_kept"] == true)
+                .filter(|c| {
+                    format!(
+                        "label=io.pseudolife.installer.container={}",
+                        c["Id"].as_str().unwrap()
+                    ) == *label
+                })
+                .map(|_| "sha256:kept".to_owned())
+                .collect::<Vec<_>>()
+                .join("\n"),
             ["volume", "ls", ..] => self.volumes.join("\n"),
             ["compose", ..] => {
                 let at = args.iter().position(|a| *a == "--env-file").unwrap();
@@ -1293,4 +1316,33 @@ fn a_paused_postgres_is_named_first_with_its_fix() {
     c["State"]["Paused"] = json!(false);
     fake.containers.push(c);
     fake.check().unwrap();
+}
+
+#[test]
+fn a_stopped_postgres_whose_image_is_gone_is_named_before_anything_changes() {
+    // Stage 7 could make no rollback image for it: the refusal comes first,
+    // with its fix, unless a copy of that container was kept already.
+    let stopped = |gone: bool, kept: bool| {
+        let mut c = ours("postgres");
+        c["State"]["Running"] = json!(false);
+        c["Image"] = json!("sha256:old");
+        c["_fixture_image_gone"] = json!(gone);
+        c["_fixture_kept"] = json!(kept);
+        c
+    };
+    let mut fake = Fake::new();
+    fake.write_env("POSTGRES_PASSWORD=fixture-password\n");
+    fake.containers.push(stopped(true, false));
+    let message = fake.refused();
+    assert!(
+        message.contains("docker start pseudolife-mcp-postgres"),
+        "{message}"
+    );
+    assert!(message.ends_with("Nothing changed."), "{message}");
+    for (gone, kept) in [(false, false), (true, true)] {
+        let mut fake = Fake::new();
+        fake.write_env("POSTGRES_PASSWORD=fixture-password\n");
+        fake.containers.push(stopped(gone, kept));
+        fake.check().unwrap();
+    }
 }
