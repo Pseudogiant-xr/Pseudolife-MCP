@@ -547,6 +547,7 @@ impl Run {
                     Ok(())
                 }
             })),
+            expired: false,
         };
         let result = stage.run(&mut u);
         (u, result)
@@ -616,6 +617,7 @@ fn a_stack_with_no_postgres_service_brings_the_whole_stack_up() {
         build: false,
         repo: PathBuf::new(),
         backup: None,
+        expired: false,
     };
     stage.run(&mut u).unwrap();
     assert_eq!(run.host.events(), ["whole"]);
@@ -891,6 +893,7 @@ fn a_kept_image_is_refused_when_docker_cannot_keep_it() {
         build: true,
         repo: PathBuf::new(),
         backup: None,
+        expired: false,
     };
     let message = stage.run(&mut u).unwrap_err().message;
     assert!(
@@ -967,6 +970,7 @@ fn a_container_holding_anything_else_is_never_copied() {
             build: true,
             repo: PathBuf::new(),
             backup: None,
+            expired: false,
         };
         let message = stage.run(&mut u).unwrap_err().message;
         assert!(
@@ -1061,6 +1065,7 @@ fn bare_stage(run: &Run) -> (Update, Stage) {
         build: true,
         repo: PathBuf::new(),
         backup: Some(Box::new(|_u: &mut Update| Ok(()))),
+        expired: false,
     };
     (u, stage)
 }
@@ -1430,7 +1435,41 @@ fn a_wait_on_postgres_ends_by_its_deadline_however_slowly_docker_answers() {
     // budget plus one call's timeout (180 s + 60 s by default), never after
     // their polls' timeouts add up.
     let u = Update::new(Options::default());
-    let left = Stage::deadline(&u).duration_since(std::time::Instant::now());
+    let run = Run::new();
+    let (_, stage) = bare_stage(&run);
+    let left = stage.deadline(&u).duration_since(std::time::Instant::now());
     assert!(left <= std::time::Duration::from_secs(240), "{left:?}");
     assert!(left >= std::time::Duration::from_secs(239), "{left:?}");
+}
+
+#[test]
+fn neither_wait_starts_another_docker_read_once_its_deadline_has_passed() {
+    // With the deadline already passed (a Docker whose calls took their
+    // full timeout), each wait makes its one read and stops: the state
+    // re-read refuses an unreadable state, the health wait an unhealthy one.
+    let state_reads = |run: &Run| {
+        run.host
+            .0
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .filter(|c| c[0] == "inspect" && c.iter().any(|a| a.contains("State.Status")))
+            .count()
+    };
+    let run = Run::new();
+    run.host.set(|w| w.fault = "state-unreadable");
+    let (mut u, mut stage) = bare_stage(&run);
+    stage.expired = true;
+    let message = stage.run(&mut u).unwrap_err().message;
+    assert!(message.contains("could not report the state"), "{message}");
+    assert_eq!(state_reads(&run), 1);
+    let run = Run::new();
+    run.host.set(|w| w.health = "starting".into());
+    let (mut u, mut stage) = bare_stage(&run);
+    stage.expired = true;
+    let message = stage.run(&mut u).unwrap_err().message;
+    assert!(message.contains("is not healthy"), "{message}");
+    // One read to see it is running, one health poll.
+    assert_eq!(state_reads(&run), 2);
 }

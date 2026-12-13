@@ -113,6 +113,8 @@ pub(super) fn run(args: &[String]) -> u8 {
         repo: args.repo,
         #[cfg(test)]
         backup: None,
+        #[cfg(test)]
+        expired: false,
     };
     match stage.run(&mut update) {
         Ok(()) => 0,
@@ -213,6 +215,9 @@ pub(crate) struct Stage {
     /// Stands in for the backup, which runs the checkout's script.
     #[cfg(test)]
     pub backup: Option<BackupProbe>,
+    /// Stands in for a Docker so slow the waits' deadline has passed.
+    #[cfg(test)]
+    pub expired: bool,
 }
 
 impl Stage {
@@ -427,7 +432,11 @@ impl Stage {
     /// When a wait on PostgreSQL ends however slowly Docker answers: the poll
     /// budget (health retries x 4 x their delay, 180 s by default) plus one
     /// call's timeout, so an unattended run never hangs on it.
-    fn deadline(u: &Update) -> std::time::Instant {
+    fn deadline(&self, u: &Update) -> std::time::Instant {
+        #[cfg(test)]
+        if self.expired {
+            return std::time::Instant::now();
+        }
         let polls = u.o.health_retries.saturating_mul(4).max(1) as u64;
         std::time::Instant::now()
             + std::time::Duration::from_millis(polls.saturating_mul(u.o.health_delay_ms))
@@ -441,7 +450,7 @@ impl Stage {
         // A Docker that stops answering for a moment gets the health wait's
         // budget before its silence is the refusal.
         let mut state = u.postgres_state();
-        let deadline = Self::deadline(u);
+        let deadline = self.deadline(u);
         for _ in 0..u.o.health_retries.saturating_mul(4) {
             if !state.1.is_empty() || std::time::Instant::now() >= deadline {
                 break;
@@ -478,7 +487,7 @@ impl Stage {
         // Docker's own verdict is waited for over the whole budget: a server
         // can accept connections before the next scheduled probe says so.
         let polls = u.o.health_retries.saturating_mul(4).max(1);
-        let deadline = Self::deadline(u);
+        let deadline = self.deadline(u);
         let mut state = (String::new(), String::new(), String::new());
         for poll in 0..polls {
             if poll > 0 && std::time::Instant::now() >= deadline {
