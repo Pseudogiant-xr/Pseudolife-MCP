@@ -4,6 +4,7 @@
 //! and the park result. Run through `python -m board.boundary
 //! --host-identity` (the test PostgreSQL and the offline embedding fixture,
 //! since a send waits for the full service). Ids are synthetic placeholders.
+//! Also `agents`' `episode_rows` count (#2390), through `--episode-rows`.
 
 use crate::board::Board;
 use crate::board::store::PARK_T3_CLAUDE;
@@ -363,10 +364,28 @@ async fn host_identity_through_dispatch() {
     // Admitted again: a new generation (it never decreases).
     let back = f.attach(&r2h, "alice", 'e', Some(route())).await;
     assert_eq!(back["host"], json!({"kind": "t3", "generation": 2}));
-    // Near-miss (6a): a plain status update clearing a standing park gets
-    // today's cleared-park warning, not the T3 line.
-    let cleared = f
+    // Near-miss (6a): a plain status update over a standing park keeps it
+    // (#2393) and says so in park_kept, with no T3 line.
+    let kept = f
         .call("update", json!({"status": "working"}), &rh, "alice")
+        .await;
+    assert!(kept.get("warning").is_none(), "{kept}");
+    assert!(kept.get("cleared_park").is_none(), "{kept}");
+    assert!(
+        kept["park_kept"]
+            .as_str()
+            .is_some_and(|l| l.contains("stands")),
+        "{kept}"
+    );
+    // Near-miss (6a): an update that clears a standing park (a new task,
+    // #2393) gets today's cleared-park warning, not the T3 line.
+    let cleared = f
+        .call(
+            "update",
+            json!({"status": "working", "task": "a new task"}),
+            &rh,
+            "alice",
+        )
         .await;
     assert_ne!(cleared["warning"], json!(PARK_T3_CLAUDE), "{cleared}");
     assert!(cleared.get("cleared_park").is_some(), "{cleared}");
@@ -434,4 +453,95 @@ async fn host_identity_through_dispatch() {
         "the attach did not wait for the route lock"
     );
     assert_eq!(reply["host"], json!({"kind": "t3", "generation": 1}));
+}
+
+/// `agents` with `episode` (#2390): the live rows besides the caller that
+/// carry that episode, counted whether or not the page shows them, so a
+/// lease holder never takes one visible row for the only one.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --episode-rows"]
+async fn episode_rows_counts_live_rows_idle_or_not() {
+    const EPISODE: &str = "00000000-0000-4000-8000-00000000e902";
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let register = |principal: &'static str, label: &'static str, episode: &'static str| {
+        let f = &f;
+        async move {
+            let r = f
+                .call(
+                    "register",
+                    json!({"label": label, "episode": episode, "capabilities": {}}),
+                    &HashMap::new(),
+                    principal,
+                )
+                .await;
+            let id = r["agent_id"].as_str().unwrap().to_string();
+            let mut h = HashMap::new();
+            h.insert("x-pl-agent".into(), id.clone());
+            h.insert(
+                "x-pl-agent-key".into(),
+                r["credential"].as_str().unwrap().into(),
+            );
+            (id, h)
+        }
+    };
+    // The holder asking carries the episode too: it is never counted.
+    let (_holder, hh) = register("alice", "holder", EPISODE).await;
+    let (_live, _) = register("alice", "live twin", EPISODE).await;
+    let (idle, _) = register("alice", "idle twin", EPISODE).await;
+    f.idle(&idle).await;
+    let (_other, _) = register("bob", "other principal", EPISODE).await;
+    let (_gone, gh) = register("alice", "detached twin", EPISODE).await;
+    let attached = f.attach(&gh, "alice", 'd', None).await;
+    f.detach(&gh, "alice", &attached, 'd').await;
+    let (_elsewhere, _) = register("alice", "another session", "another-episode").await;
+    // #2390 final review: an attached twin (a session's adapter row) and a
+    // twin in another project count too; the hold asks with no project.
+    let (_attached_twin, ah) = register("alice", "attached twin", EPISODE).await;
+    f.attach(&ah, "alice", 'a', None).await;
+    let elsewhere = f
+        .call(
+            "register",
+            json!({"label": "other-project twin", "episode": EPISODE,
+                   "project": "another-project", "capabilities": {}}),
+            &HashMap::new(),
+            "alice",
+        )
+        .await;
+    assert!(elsewhere["agent_id"].is_string(), "{elsewhere}");
+    let lifecycles: Vec<String> = f
+        .sql(
+            "SELECT lifecycle FROM coordination_agents WHERE episode=$1 ORDER BY lifecycle",
+            EPISODE,
+        )
+        .await
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert!(
+        lifecycles.iter().any(|l| l == "attached"),
+        "no twin is attached: {lifecycles:?}"
+    );
+
+    let listed = f
+        .call("agents", json!({"episode": EPISODE}), &hh, "alice")
+        .await;
+    assert_eq!(listed["episode_rows"], json!(5), "{listed}");
+    assert!(
+        !listed["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["agent_id"] == idle.as_str()),
+        "the idle twin is off the page, so only the count shows it: {listed}"
+    );
+    let plain = f.call("agents", json!({}), &hh, "alice").await;
+    assert!(plain.get("episode_rows").is_none(), "{plain}");
+    for bad in [json!(""), json!(7)] {
+        let refused = f
+            .board
+            .dispatch("agents", params(json!({"episode": bad})), &hh, "alice")
+            .await;
+        assert!(refused.is_err(), "{bad} was accepted: {refused:?}");
+    }
 }

@@ -58,6 +58,12 @@ fn member_words(value: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The action of a confirm-only add (`MemberWrite::confirm_only`) that
+/// found no current member equal to its value: nothing was written. Only
+/// the dream sets that flag and it consumes this action itself, so no tool
+/// answer, REST route or CLI output carries it.
+pub const CONFIRM_MISSED: &str = "member_confirm_missed";
+
 /// One member add, as `service.set_add` hands it to `add_member`.
 pub struct MemberWrite<'a> {
     pub entity: &'a str,
@@ -76,8 +82,15 @@ pub struct MemberWrite<'a> {
     pub support: Option<String>,
     /// The incoming provenance as passed (`_clean_prov` runs at each use).
     pub provenance: Vec<String>,
+    /// Who the add speaks for (#2377), as for [`FactWrite::source`].
+    pub source: super::sources::Source,
     /// A dream member op.
     pub dream: bool,
+    /// Confirm an existing current member or write nothing: the dream's
+    /// literal-gate exemption (#2352 A3) holds only while the member it
+    /// matched is still current, and this is checked under the write lock.
+    /// Never set by `memory_set_add` or the rollback.
+    pub confirm_only: bool,
 }
 
 impl MemberWrite<'_> {
@@ -108,6 +121,7 @@ impl MemberWrite<'_> {
             authority: Resolved::Inherit,
             distortion_tolerance: Resolved::Inherit,
             provenance: clean_prov(&self.provenance),
+            source: self.source.clone(),
             stance: None,
             force_contend: false,
             dream: self.dream,
@@ -266,12 +280,32 @@ impl CortexStore {
         let cur = &mut self.records[idx];
         cur.last_confirmed = w.now;
         union_prov(cur, &w.provenance);
+        super::sources::merge(&mut cur.provenance, &w.source);
         if let Some(sup) = w.sup() {
             mark_tier(cur, sup, w.dream);
             add_unique(&mut cur.support, sup);
         }
         cur.confidence = conf;
         outcome("confirmed", Some(idx))
+    }
+
+    /// Confirm the current member at `i`: last_confirmed, provenance, the
+    /// confirming tier (never an assistant's) and confidence.
+    fn confirm_member(&mut self, key: &SlotKey, i: usize, w: &MemberWrite<'_>) -> MemberOutcome {
+        self.dirty_slots.insert(key.clone());
+        let sup = w.sup();
+        let m = &mut self.records[i];
+        m.last_confirmed = w.now;
+        union_prov(m, &w.provenance);
+        super::sources::merge(&mut m.provenance, &w.source);
+        // The confirming tier accumulates; an assistant corroboration
+        // never does.
+        if let Some(sup) = sup.filter(|s| *s != "assistant") {
+            mark_tier(m, sup, w.dream);
+            add_unique(&mut m.support, sup);
+        }
+        m.confidence = py_min(1.0, py_max(m.confidence, w.confidence));
+        outcome("member_confirmed", Some(i))
     }
 
     /// `add_member` (`cortex.py:754-1032`).
@@ -287,6 +321,20 @@ impl CortexStore {
             // included, may turn the slot into a set or park against it.
             // `memory_set_add` refuses with the reason before it gets here.
             return outcome("member_invalid", None);
+        }
+        if w.confirm_only {
+            // Only the exact current member confirms; anything else (a
+            // member retired since the caller looked, a scalar, a new
+            // value) writes nothing, not even an audit row.
+            let hit = self.members.get(&key).and_then(|idxs| {
+                idxs.iter().copied().find(|&i| {
+                    self.records[i].status == "current" && norm_value(&self.records[i].value) == nv
+                })
+            });
+            return match hit {
+                Some(i) => self.confirm_member(&key, i, w),
+                None => outcome(CONFIRM_MISSED, None),
+            };
         }
         let sup = w.sup();
         if let Some(idx) = self.current.get(&key).copied() {
@@ -344,18 +392,7 @@ impl CortexStore {
         let members = self.members.get(&key).cloned().unwrap_or_default();
         for &i in &members {
             if norm_value(&self.records[i].value) == nv {
-                self.dirty_slots.insert(key.clone());
-                let m = &mut self.records[i];
-                m.last_confirmed = w.now;
-                union_prov(m, &w.provenance);
-                // The confirming tier accumulates; an assistant
-                // corroboration never does.
-                if let Some(sup) = sup.filter(|s| *s != "assistant") {
-                    mark_tier(m, sup, w.dream);
-                    add_unique(&mut m.support, sup);
-                }
-                m.confidence = py_min(1.0, py_max(m.confidence, w.confidence));
-                return outcome("member_confirmed", Some(i));
+                return self.confirm_member(&key, i, w);
             }
         }
         if sup == Some("assistant")
@@ -411,6 +448,7 @@ impl CortexStore {
         rec.writer_id = w.writer_id.clone();
         rec.session_id = w.session_id.clone();
         rec.provenance = clean_prov(&w.provenance);
+        super::sources::stamp_new(&mut rec.provenance, &w.source);
         if let Some(raw) = w.support.as_ref().filter(|s| !s.is_empty()) {
             rec.support = vec![raw.clone()];
         }
@@ -538,7 +576,9 @@ mod tests {
             session_id: None,
             support: None,
             provenance: Vec::new(),
+            source: Default::default(),
             dream: false,
+            confirm_only: false,
         }
     }
 
@@ -1200,5 +1240,47 @@ mod tests {
         ));
         assert_eq!(r.action, "member_confirmed");
         assert_eq!(s.members("Alex", "routines").len(), 1);
+    }
+
+    /// A confirm-only add (the dream's literal-gate exemption, #2352 A3)
+    /// confirms only an exact current member of its slot; a new value, a
+    /// contained one, a member retired since, or a scalar slot writes
+    /// nothing: no row, no audit row, no dirty slot, no conversion.
+    #[test]
+    fn a_confirm_only_add_confirms_an_exact_member_or_writes_nothing() {
+        let only = |m: &'static str, t: f64| MemberWrite {
+            confirm_only: true,
+            ..add("user", "consoles", m, vec![1.0, 0.0], t)
+        };
+        let mut s = store(vec![rec("user", "favourite console", "Switch 2")]);
+        s.add_member(&add("user", "consoles", "Switch 2", vec![1.0, 0.0], 1.0));
+        s.add_member(&add("user", "consoles", "Pixel 7", vec![0.0, 1.0], 1.0));
+
+        let r = s.add_member(&only("  switch 2 ", 5.0));
+        assert_eq!(r.action, "member_confirmed");
+        assert_eq!(s.records[r.record.unwrap()].last_confirmed, 5.0);
+
+        let quiet = |s: &mut CortexStore, w: &MemberWrite<'_>| {
+            s.dirty_slots.clear();
+            let (rows, log) = (s.records.len(), s.supersession_log.len());
+            let r = s.add_member(w);
+            assert_eq!(r, outcome(CONFIRM_MISSED, None), "{}", w.member);
+            assert_eq!(s.records.len(), rows, "{}", w.member);
+            assert_eq!(s.supersession_log.len(), log, "{}", w.member);
+            assert!(s.dirty_slots.is_empty(), "{}", w.member);
+        };
+        quiet(&mut s, &only("Switch 3", 6.0));
+        quiet(&mut s, &only("Switch 2 OLED", 6.0));
+        let removed = s.remove_member("user", "consoles", "Pixel 7", 7.0, None, false);
+        assert_eq!(removed.action, "member_removed");
+        quiet(&mut s, &only("Pixel 7", 8.0));
+        assert_eq!(s.members("user", "consoles").len(), 1);
+        let scalar = MemberWrite {
+            confirm_only: true,
+            ..add("user", "favourite console", "Switch 2", vec![1.0, 0.0], 9.0)
+        };
+        quiet(&mut s, &scalar);
+        assert!(s.lookup("user", "favourite console").is_some());
+        assert!(s.members("user", "favourite console").is_empty());
     }
 }

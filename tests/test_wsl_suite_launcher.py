@@ -1478,8 +1478,8 @@ case "$*" in
         IFS=, read -ra states <<< "${STUB_LOCAL_STATES:-0}"
         exit "${states[$(( n < ${#states[@]} ? n : ${#states[@]} - 1 ))]}" ;;
     *wsl-suite.sh*)
-        printf 'switch=%s\nwslenv=%s\nunavailable=%s\n' "${PSEUDOLIFE_SUITE_NATIVE_CLIENT:-}" "${WSLENV:-}" \
-            "${PSEUDOLIFE_SUITE_PC_UNAVAILABLE:-}" > "$WSL_CALLS"
+        printf 'switch=%s\nwslenv=%s\nunavailable=%s\nlauncher=%s\n' "${PSEUDOLIFE_SUITE_NATIVE_CLIENT:-}" \
+            "${WSLENV:-}" "${PSEUDOLIFE_SUITE_PC_UNAVAILABLE:-}" "${PSEUDOLIFE_LEASE_LAUNCHER:-}" > "$WSL_CALLS"
         if [ "${PSEUDOLIFE_SUITE_NATIVE_CLIENT:-}" = 1 ]; then
             echo "wsl-suite: real client: yes, pseudolife-stdio built from $PSEUDOLIFE_SUITE_COMMIT (dev profile, --locked; pseudolife-mcp 1.2.3), at ~/v/native-client/pseudolife-stdio"
         else
@@ -1685,7 +1685,7 @@ if [[ "${@: -1}" == *full-suite.lock* ]]; then
     i=$(( n < ${#states[@]} ? n : ${#states[@]} - 1 ))
     exit "${states[$i]}"
 fi
-cat > /dev/null
+if [[ -n "${SSH_SCRIPT:-}" ]]; then cat > "$SSH_SCRIPT"; else cat > /dev/null; fi
 echo ran >> "$SSH_CALLS"
 echo "wsl-suite: real client: no (PSEUDOLIFE_SUITE_NATIVE_CLIENT is off)"
 echo "3 passed in 0.1s"
@@ -1862,6 +1862,106 @@ def test_a_direct_run_sends_the_reason_only_when_the_rule_applies(tmp_path, env,
     # The dispatcher's mark is never silent, since a hand-set one skips the rule.
     assert ("PSEUDOLIFE_SUITE_CHOSEN=local: ops/remote-suite.ps1 chose this PC" in proc.stdout) is \
         (env.get("PSEUDOLIFE_SUITE_CHOSEN") == "local" and env.get("PSEUDOLIFE_SUITE_REMOTE") is not None)
+
+
+# #2390: the session that started a run is named to the run's `lease hold`
+# (PSEUDOLIFE_LEASE_LAUNCHER) so the hold does not mail it about its own run:
+# the given value, else the one host session id; none, or both hosts (a Codex
+# CODEX_SESSION_ID counts as Codex, and names no episode alone), sends nothing.
+# A Claude id counts only when this process's host record (the plugin hooks'
+# claude-<CLAUDE_PID>.host) names it on both lines; "_record" writes one.
+_LAUNCHER_CASES = [
+    ({"PSEUDOLIFE_LEASE_LAUNCHER": "given", "CLAUDE_CODE_SESSION_ID": "claude",
+      "CODEX_THREAD_ID": "codex"}, "given"),
+    ({"CLAUDE_CODE_SESSION_ID": " claude ", "_record": ("claude", "claude")}, "claude"),
+    ({"CLAUDE_CODE_SESSION_ID": "claude"}, None),
+    ({"CLAUDE_CODE_SESSION_ID": "claude", "_record": ("shim", "claude")}, None),
+    ({"CLAUDE_CODE_SESSION_ID": "claude", "_record": ("claude", "before")}, None),
+    # A digest dir that cannot even be resolved proves nothing, and the run goes on.
+    ({"CLAUDE_CODE_SESSION_ID": "claude", "_record": ("claude", "claude"),
+      "PSEUDOLIFE_DIGEST_DIR": "nodrive:/digests"}, None),
+    ({"CODEX_THREAD_ID": "codex"}, "codex"),
+    ({"CLAUDE_CODE_SESSION_ID": "claude", "CODEX_THREAD_ID": "codex"}, None),
+    ({"CLAUDE_CODE_SESSION_ID": "claude", "CODEX_SESSION_ID": "codex"}, None),
+    ({"CODEX_SESSION_ID": "codex"}, None),
+    ({"PSEUDOLIFE_LEASE_LAUNCHER": " "}, None),
+    ({}, None),
+    ({"PSEUDOLIFE_LEASE_LAUNCHER": "it's"}, "it's"),
+]
+
+
+def _launcher_env(given: dict, tmp_path) -> dict[str, str | None]:
+    env: dict[str, str | None] = {"PSEUDOLIFE_LEASE_LAUNCHER": None, "CLAUDE_CODE_SESSION_ID": None,
+                                  "CODEX_THREAD_ID": None, "CODEX_SESSION_ID": None,
+                                  "CLAUDE_PID": "4242", "PSEUDOLIFE_DIGEST_DIR": str(tmp_path / "digests")}
+    given = dict(given)
+    record = given.pop("_record", None)
+    if record is not None:
+        digests = tmp_path / "digests"
+        digests.mkdir(exist_ok=True)
+        lines = [hashlib.sha256(part.encode()).hexdigest() for part in record]
+        (digests / "claude-4242.host").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    env.update(given)
+    return env
+
+
+@_LINUX_ONLY
+@_NEEDS_PWSH
+@_NEEDS_GIT
+@pytest.mark.parametrize("given, launcher", _LAUNCHER_CASES)
+def test_a_wsl_run_names_the_session_that_started_it(tmp_path, given, launcher):
+    proc, call = _direct_wsl(tmp_path, **_launcher_env(given, tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    lines = call.splitlines()
+    wslenv = next(line for line in lines if line.startswith("wslenv=")).split("=", 1)[1].split(":")
+    assert ("PSEUDOLIFE_LEASE_LAUNCHER" in wslenv) is (launcher is not None), call
+    if launcher is not None:  # the stand-in sees this process's own variable either way
+        assert f"launcher={launcher}" in lines, call
+
+
+@_LINUX_ONLY
+@_NEEDS_PWSH
+@_NEEDS_GIT
+@pytest.mark.parametrize("given, launcher", _LAUNCHER_CASES)
+def test_a_remote_run_names_the_session_that_started_it(tmp_path, given, launcher):
+    script = tmp_path / "ssh-script"
+    proc, _, _ = _dispatch(tmp_path, SSH_SCRIPT=str(script), **_launcher_env(given, tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    exported = [line for line in script.read_text(encoding="utf-8").splitlines()
+                if "PSEUDOLIFE_LEASE_LAUNCHER" in line]
+    quoted = "'" + (launcher or "").replace("'", "'\\''") + "'"
+    assert exported == ([f"export PSEUDOLIFE_LEASE_LAUNCHER={quoted}"] if launcher else []), exported
+
+
+# #2390, the conductor's ruling: the documented residual, through the real
+# hook. A switch the hooks could not prove (here SessionEnd left no handoff)
+# writes the new session's id on both record lines while the shim's row still
+# carries the launch id, so the launcher names the session switched to.
+# Pinned so the identity-layer fix (#2399) changes it on purpose.
+@_LINUX_ONLY
+@_NEEDS_PWSH
+@_NEEDS_GIT
+def test_an_unproven_switch_names_the_session_switched_to(tmp_path):
+    from tests.hook_helpers import bash_run, isolated_env
+    digests = tmp_path / "digests"
+    digests.mkdir()
+    hook_env = isolated_env(tmp_path / "codex-home")
+    hook_env.update(PSEUDOLIFE_DIGEST_DIR=str(digests), CLAUDE_PID="4242",
+                    PSEUDOLIFE_MCP_DAEMON_URL="http://127.0.0.1:9")
+    start = Path(__file__).resolve().parents[1] / "plugin" / "hooks" / "coordination-start.sh"
+    for session, source in (("launched", "startup"), ("switched", "resume")):
+        bash_run(start, input=json.dumps({"session_id": session, "source": source}),
+                 env={**hook_env, "CLAUDE_CODE_SESSION_ID": session})
+    switched = hashlib.sha256(b"switched").hexdigest()
+    record = (digests / "claude-4242.host").read_text(encoding="utf-8").splitlines()
+    assert record[:2] == [switched, switched], record
+    script = tmp_path / "ssh-script"
+    proc, _, _ = _dispatch(tmp_path, SSH_SCRIPT=str(script),
+                           **_launcher_env({"CLAUDE_CODE_SESSION_ID": "switched"}, tmp_path))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    exported = [line for line in script.read_text(encoding="utf-8").splitlines()
+                if "PSEUDOLIFE_LEASE_LAUNCHER" in line]
+    assert exported == ["export PSEUDOLIFE_LEASE_LAUNCHER='switched'"], exported
 
 
 @_LINUX_ONLY

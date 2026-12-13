@@ -79,7 +79,9 @@ impl Args {
     /// `memory_set_add`'s service call: `service.set_add(entity,
     /// attribute, member)` with every other input at its default.
     fn add(self) -> SetAddArgs {
-        SetAddArgs::new(&self.entity, &self.attribute, &self.member)
+        let mut a = SetAddArgs::new(&self.entity, &self.attribute, &self.member);
+        a.source = crate::stores::sources::Source::Hand;
+        a
     }
 
     /// `memory_set_remove`'s service call, likewise.
@@ -131,10 +133,17 @@ pub(crate) struct SetAddArgs {
     pub attribute: String,
     pub member: String,
     pub provenance: Vec<String>,
+    /// Who the add speaks for (#2377), as for `CortexWriteArgs::source`.
+    pub source: crate::stores::sources::Source,
     /// As passed; the store normalises it for its guards.
     pub origin: Option<String>,
     pub confidence: f64,
     pub dream: bool,
+    /// Confirm an existing current member or write nothing, decided under
+    /// the write lock (`MemberWrite::confirm_only`). Internal: only the
+    /// dream's literal-gate exemption sets it; `memory_set_add`, the REST
+    /// route, the CLI and the rollback leave it false.
+    pub(crate) confirm_only: bool,
     pub before_write: Option<BeforeWrite>,
 }
 
@@ -147,9 +156,11 @@ impl SetAddArgs {
             attribute: attribute.into(),
             member: member.into(),
             provenance: Vec::new(),
+            source: Default::default(),
             origin: None,
             confidence: SET_ADD_CONFIDENCE,
             dream: false,
+            confirm_only: false,
             before_write: None,
         }
     }
@@ -165,6 +176,10 @@ pub(crate) struct SetRemoveArgs {
     pub origin: Option<String>,
     pub dream: bool,
     pub before_write: Option<BeforeWrite>,
+    /// The dream retraction's note (#2377): settled under the write lock,
+    /// so a retraction whose note was forgotten mid-pass removes nothing.
+    /// `Source::None` (every other caller) is never checked.
+    pub source: crate::stores::sources::Source,
 }
 
 impl SetRemoveArgs {
@@ -176,6 +191,7 @@ impl SetRemoveArgs {
             origin: None,
             dream: false,
             before_write: None,
+            source: crate::stores::sources::Source::None,
         }
     }
 }
@@ -240,6 +256,17 @@ pub(crate) async fn set_add(
     let embedding = embed(ready, claim).await?;
     let db = ready.storage.client();
     let ws = ready.write.lock().await;
+    let source = match crate::fact_set::settle_source(ready, &ws, a.source.clone()).await? {
+        crate::stores::sources::Settled::Write(s) => s,
+        crate::stores::sources::Settled::Forgotten(id) => {
+            return Ok(crate::fact_set::source_forgotten(
+                &a.entity,
+                &a.attribute,
+                &a.member,
+                id,
+            ));
+        }
+    };
     let session = ws.resolve_session(caller).map_err(ToolError::Invalid)?;
     // Ticked before the write, so an invalid or capped add still advances
     // the clock.
@@ -256,7 +283,9 @@ pub(crate) async fn set_add(
         session_id: session,
         support: a.origin.clone(),
         provenance: a.provenance.clone(),
+        source,
         dream: a.dream,
+        confirm_only: a.confirm_only,
     };
     let outcome = ready.cortex.write(|s| {
         if let Some(look) = &a.before_write {
@@ -264,10 +293,14 @@ pub(crate) async fn set_add(
         }
         s.add_member(&w)
     });
-    // Every outcome, invalid and capped included, may mint the subject.
-    ensure_subject_entity(db, &a.entity)
-        .await
-        .map_err(crate::fact_set::internal_cause)?;
+    // Every outcome, invalid and capped included, may mint the subject,
+    // except a confirm-only add's: it confirms a member the slot holds or
+    // writes nothing, and graph names fold differently from slot keys.
+    if !a.confirm_only {
+        ensure_subject_entity(db, &a.entity)
+            .await
+            .map_err(crate::fact_set::internal_cause)?;
+    }
     save_cortex(svc, ready).await?;
     let count = ready
         .cortex
@@ -294,6 +327,16 @@ pub(crate) async fn set_remove(
     a: SetRemoveArgs,
 ) -> Result<Value, ToolError> {
     let ws = ready.write.lock().await;
+    if let crate::stores::sources::Settled::Forgotten(id) =
+        crate::fact_set::settle_source(ready, &ws, a.source.clone()).await?
+    {
+        return Ok(crate::fact_set::source_forgotten(
+            &a.entity,
+            &a.attribute,
+            &a.member,
+            id,
+        ));
+    }
     let now = episodes::now();
     let outcome = ready.cortex.write(|s| {
         if let Some(look) = &a.before_write {
@@ -343,6 +386,32 @@ mod tests {
         assert_eq!(handoff_slot_refusal("session:abc", "handoff"), None);
     }
 
+    /// `confirm_only` is internal to the dream (#2352 A3): the tool's
+    /// schema takes exactly the slot and member and refuses any other key,
+    /// and a smuggled key never reaches the service call.
+    #[test]
+    fn confirm_only_is_never_a_tool_input() {
+        let line = include_str!("mcp/tools.jsonl")
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|t| t["name"] == "memory_set_add")
+            .expect("memory_set_add in the catalogue");
+        let schema = &line["inputSchema"];
+        let mut keys: Vec<&str> = schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["attribute", "entity", "member"]);
+        assert_eq!(schema["additionalProperties"], json!(false));
+        let smuggled = json!({"entity": "Box", "attribute": "tags", "member": "x",
+                              "confirm_only": true});
+        assert!(!Args::bind(smuggled.as_object().unwrap()).add().confirm_only);
+        assert!(!SetAddArgs::new("Box", "tags", "x").confirm_only);
+    }
+
     #[test]
     fn the_mcp_binding_passes_the_neutral_dream_inputs() {
         let bound = || {
@@ -355,6 +424,13 @@ mod tests {
         let add = bound().add();
         assert_eq!(add.confidence, SET_ADD_CONFIDENCE);
         assert!(add.origin.is_none() && add.provenance.is_empty() && !add.dream);
+        // A deliberate add (#2377): the hand mark, which no other caller
+        // of `SetAddArgs::new` (the dream, a rollback replay) gets.
+        assert_eq!(add.source, crate::stores::sources::Source::Hand);
+        assert_eq!(
+            SetAddArgs::new("Box", "tags", "x").source,
+            crate::stores::sources::Source::None
+        );
         let remove = bound().remove();
         assert!(remove.origin.is_none() && !remove.dream);
         // The service answer carries no note; the MCP tool adds it, as

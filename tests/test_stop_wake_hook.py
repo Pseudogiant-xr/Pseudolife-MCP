@@ -983,6 +983,29 @@ def test_the_served_park_gate_prompt_names_the_followup_distinction():
     assert served == GATE_MESSAGE
 
 
+def test_the_served_rung_block_asks_for_one_receive_and_keeps_the_park():
+    """#2393: after mail rang a parked session, the daemon's block names the
+    one call that ends the turn (a receive with ack, which returns the text)
+    and says the park stands, instead of asking for a receive, an ack and a
+    re-park; the gate then allows ``parked``
+    (t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park)."""
+    served = str_const("PARK_GATE_RUNG_MESSAGE", ROOT / "rust" / "daemon" / "src" / "board" / "http.rs")
+    assert "memory_message receive and ack: true" in served
+    assert "Your park stands" in served
+    assert "then ack each message_id" not in served
+    # One call, not a drain to an empty page; "full" is relative to the
+    # page limit the session asked for (Codex on 97c580276 and 04f3e1cfd).
+    assert "until a receive returns no messages" not in served
+    assert "as many messages as its limit" in served
+    # Mail read once and then expired is no longer returned but still holds
+    # the gate, so the way out cannot be limited to mail that expired unread.
+    assert "expired unread" not in served
+    assert "read or not, or was acked unread), park again or refine the park to end the turn" in served
+    # Clearing the park is an update too, but it leaves no park, so the gate
+    # then asks for one (final review of a0ac80aed): never "any park update".
+    assert "any park update" not in served
+
+
 def test_the_hooks_own_park_prompt_matches_the_served_one():
     """stop-wake.sh shows its own copy when the daemon's block carries no
     text; since the watcher listens while the session is open, neither copy

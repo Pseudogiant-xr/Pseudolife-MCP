@@ -293,13 +293,12 @@ touched, with no retrofit sweep.
   resource, with pid, worktree, fixed duration or ETA and a stop switch (a
   sentinel file), and ended with a SUITE-END, since peers may not read
   statuses until their next turn.
-- **Machine notices go in your board status, never in mail to a conductor
-  or the session that launched you** (taking or releasing a machine, a run
+- **Machine notices go in your board status, never in mail to a conductor or
+  the session that launched you** (taking or releasing a machine, a run
   starting, ending or stopped, an acknowledgement), because mail wakes a
-  parked session to re-read its context; mail it only for a ruling you
-  need, an answer it asked for, a credential or data-safety event, a pushed
-  head, a finished PR and this section's SUITE-START/END if its status
-  shows the resource.
+  parked session to re-read its context; mail it only for a ruling you need,
+  an answer it asked for, a credential or data-safety event, a finished PR and
+  this section's SUITE-START/END if its status shows the resource.
 - **CPU- or memory-saturating work never overlaps a full suite** (stress
   repros, benchmark sweeps, a model server, a large in-memory eval), since
   overlap causes timing flakes and os error 1455.
@@ -459,12 +458,33 @@ prove are yours.
   high effort or above meets both passes, since a second same-model pass
   adds little independence for its cost; a Claude session that owns or
   forwards it still runs both.
-- **Under a conductor, the opener reviews once** (its review pass and Codex
-  second review, or the one review for a Codex-owned PR) before handing
-  over, and the conductor reviews each fix round alone, without Codex,
-  because two pairs on one fix round only duplicate each other; a
-  scope-widening or self-initiated change still gets the opener's fresh
-  review as above.
+- **Under a conductor, the opener owns its pull request to a clean review:**
+  it hands over only when a fresh reviewer subagent over the whole diff at the
+  final head reports nothing blocking, every fix round included and each fix
+  round's commits also given the Codex second review (for a Codex-owned PR,
+  the one fresh review above serves as both), because most findings after a
+  first review sit in the fix's own code.
+- **A finding blocks only when** it breaks something the change must keep
+  true, leaves an acceptance point unmet, makes a public statement false or
+  lacks required evidence; anything else is a note or a new issue, for every
+  reviewer and the conductor alike, because a bar that moves never converges.
+- **A worker decides its design** inside what its brief says must hold, and
+  records each choice and each declined finding in the pull request; it asks
+  first only before changing user-visible behaviour, what must hold, policy
+  text or the schema, or doing anything that could lose data, because asking
+  leave for a recordable choice costs a round and moves the design to whoever
+  answers.
+- **The conductor checks a handover's evidence, not its code** (what must
+  hold, each path that could break it and its test, the clean review at the
+  final head, CI), and commissions one independent review of the code, once,
+  at the final head and without a further Codex run, only for a change that
+  can lose data, crosses a security boundary, acts for the maintainer, changes
+  the schema or rests on locking, because a second line-by-line reviewer on
+  every round only moves the author's work to the conductor.
+- **A send-back names what is broken and one reproducer, never the fix, and a
+  second send-back of one pull request goes to the maintainer as a choice**
+  (split it, change the approach, reassign it), because a third round of the
+  same kind rarely ends differently.
 - **A guard that acts for the maintainer or marks a security boundary is
   briefed with its threat model** (what must never happen, which gaps are
   accepted) before code, its reviewers get the same brief, and it refuses
