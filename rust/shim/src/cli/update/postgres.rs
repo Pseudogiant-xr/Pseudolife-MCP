@@ -594,6 +594,15 @@ pub(crate) fn rollback_reference(image: &str, suffix: &str) -> String {
 }
 
 impl Update {
+    /// Runs `f` with interrupts held until it returns (on Unix), for a step
+    /// that must not stop half-way: the installer's copy of a paused
+    /// PostgreSQL container (issue #2363).
+    pub(crate) fn hold_interrupts<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> Result<T> {
+        #[cfg(unix)]
+        let _signals = signals::Guard::new()?;
+        Ok(f(self))
+    }
+
     /// One "left as it is" line, in the steps and the report.
     pub(crate) fn postgres_leave(&mut self, why: impl Into<String>) {
         let why = why.into();

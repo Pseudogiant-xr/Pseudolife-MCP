@@ -2301,7 +2301,7 @@ if (-not $ClientOnly) {
         # moves it only after update's checks, a bank backup and a rollback
         # tag (issue #2363); a refusal names its cause and fix (stderr above).
         Invoke-NativeHelper postgres --plan $composePlan --repo $repo --env-file $envFile --override $overrideFile @engineStateArgs
-        if ($LASTEXITCODE -ne 0) { throw "The Docker stack was not started; fix the cause above and rerun the installer." }
+        if ($LASTEXITCODE -ne 0) { throw "The installer stopped at the Docker stack step; fix the cause above and rerun the installer." }
     } else {
         throw "Cannot determine the Docker startup step; rerun ops/preflight-native.ps1."
     }

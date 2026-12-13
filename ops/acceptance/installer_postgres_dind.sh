@@ -30,6 +30,9 @@ BASE=$(sed -n 's/^FROM \([^ @]*\).*/\1/p' "$checkout/ops/Dockerfile.pg" | head -
 STALE=pgvector/pgvector:0.8.1-pg18-bookworm
 PG=pseudolife-mcp-postgres
 failed=0
+# The dind image is the one thing this script adds to the host's own image
+# store; it goes again at the end unless the host had it already.
+had_dind=$(sudo docker image inspect "$DIND" >/dev/null 2>&1 && echo yes || echo no)
 pass() { echo "PASS $store: $*"; }
 fail() {
     echo "FAIL $store: $*"
@@ -136,8 +139,9 @@ YAML
     stage build; code=$?
     check "stale base: exits 0" [ "$code" = 0 ]
     check "stale base: backup taken" [ "$(dumps)" = 1 ]
-    check "stale base: rollback tag names the previous image" \
-        [ "$(docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -c 'pseudolife-pg:18-pre-install-')" -ge 1 ]
+    rollback=$(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep 'pseudolife-pg:18-pre-install-' | head -n 1)
+    kept_by() { [ -n "$1" ] && [ "$(docker image inspect -f '{{.Id}}' "$1")" = "$(docker image inspect -f '{{.Id}}' pseudolife-pg:18-installer-running)" ]; }
+    check "stale base: rollback tag names the kept previous image" kept_by "$rollback"
     check "stale base: replaced on the same cluster" [ "$(pg_id)" != "$first" ]
     check "stale base: bank kept" [ "$(row)" = 42 ]
     if [ "$store" = containerd ]; then
@@ -206,5 +210,6 @@ YAML
     sudo docker rm -f -v "$name" >/dev/null && echo "removed the $store dind daemon"
     sudo rm -rf "$work"
 done
+if [ "$had_dind" = no ]; then sudo docker image rm "$DIND" >/dev/null 2>&1 && echo "removed $DIND"; fi
 [ "$failed" = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit "$failed"

@@ -2,9 +2,11 @@
 //! --override O [--overlay X]...`: stage 7 of the native installers, where
 //! they bring the Docker stack up (issue #2363).
 //!
-//! With no PostgreSQL container of this stack (a fresh install), or a stack
-//! whose definition has no PostgreSQL service, it runs the stack's
-//! `up -d --build` or `up -d --no-build` as the installers always did.
+//! With no PostgreSQL container of this stack (a fresh install: none by its
+//! name or its Compose labels), or a stack whose definition has no
+//! PostgreSQL service, it runs the stack's `up -d --build` or
+//! `up -d --no-build` as the installers did before. A PostgreSQL container
+//! under another name is refused: update's steps work on its usual name.
 //!
 //! With one, PostgreSQL is kept out of the stack's `up`: every other service
 //! is named with `--no-deps`. The container moves only here, and only after
@@ -17,14 +19,16 @@
 //! answer that cannot be read counts as "would replace". A rerun that would
 //! not replace it takes no backup and leaves the container as it is.
 //!
-//! When it refuses before the recreate, PostgreSQL's container is as it was,
-//! the PostgreSQL service's image tag points at the image that container
-//! runs again (so a reboot or a hand `up` cannot pick the unchecked build),
-//! the other containers were not recreated, and the installer records no
+//! When it refuses before the recreate, PostgreSQL's container is the one it
+//! found (started if it was stopped, as the stack's `up` would have), the
+//! PostgreSQL service's image tag points at the image that container runs
+//! again (so a reboot or a hand `up` cannot pick the unchecked build), no
+//! other container was started or recreated (a missing daemon's container
+//! may have been created, not started), and the installer records no
 //! success, so its next run checks again.
-use super::state::{active_services, compose_args, compose_profiles};
+use super::state::compose_args;
 use crate::cli::update::{
-    DAEMON_CONTAINER, Options, PG_CONTAINER, Update, UpdateError,
+    DAEMON_CONTAINER, DAEMON_SERVICE, Options, PG_CONTAINER, Update, UpdateError,
     engine::compose_config,
     postgres::{CONFIG_HASH, PG_SERVICE, rollback_reference},
     seams::{Environment, stamp},
@@ -104,7 +108,6 @@ pub(super) fn run(args: &[String]) -> u8 {
         env: std::env::vars().collect(),
         build: args.build,
         repo: args.repo,
-        profiles: compose_profiles(),
         #[cfg(test)]
         backup: None,
     };
@@ -204,7 +207,6 @@ pub(crate) struct Stage {
     /// The installer's plan is `build` (else `start`).
     pub build: bool,
     pub repo: PathBuf,
-    pub profiles: Vec<String>,
     /// Stands in for the backup, which runs the checkout's script.
     #[cfg(test)]
     pub backup: Option<BackupProbe>,
@@ -224,7 +226,19 @@ impl Stage {
             .0
     }
 
+    /// Stage 7. Every refusal ends by naming the installer: update's shared
+    /// refusals say what to fix, and some say "retry" or nothing more.
     pub(crate) fn run(&self, u: &mut Update) -> Result<()> {
+        self.stage(u).map_err(|mut error| {
+            if !error.message.contains("the installer") {
+                let message = error.message.trim_end().trim_end_matches('.');
+                error.message = format!("{message}. Then rerun the installer.");
+            }
+            error
+        })
+    }
+
+    fn stage(&self, u: &mut Update) -> Result<()> {
         let (code, out) = u.docker_call(&["inspect", PG_CONTAINER]);
         let container = serde_json::from_str::<Value>(out.trim())
             .ok()
@@ -233,7 +247,31 @@ impl Stage {
         let Some(container) = container else {
             let none = out.trim() == "[]" || out.to_ascii_lowercase().contains("no such");
             if code != 0 && none {
-                return self.whole_stack(u);
+                // Compose finds the service's container by its labels, not
+                // its name: one under another name would be replaced by the
+                // whole stack's `up`.
+                let (code, names) = u.docker_call(&[
+                    "ps",
+                    "-a",
+                    "--filter",
+                    "label=com.docker.compose.project=pseudolife-mcp",
+                    "--filter",
+                    &format!("label=com.docker.compose.service={PG_SERVICE}"),
+                    "--format",
+                    "{{.Names}}",
+                ]);
+                let names = names.trim();
+                if code == 0 && names.is_empty() {
+                    return self.whole_stack(u);
+                }
+                return Err(UpdateError::new(if code == 0 {
+                    format!(
+                        "This stack's PostgreSQL container is named {}, and the installer moves PostgreSQL only as {PG_CONTAINER}, the name update's checks and backup work with; remove the container_name override for {PG_SERVICE}, then rerun the installer. Nothing was started.",
+                        names.lines().next().unwrap_or(names)
+                    )
+                } else {
+                    "Docker could not list this stack's containers (docker ps), so the installer cannot tell whether starting the stack would replace PostgreSQL; check docker info, then rerun the installer. Nothing was started.".to_owned()
+                }));
             }
             return Err(UpdateError::new(format!(
                 "Docker could not describe the {PG_CONTAINER} container (docker inspect), so the installer cannot tell whether starting the stack would replace it; check docker info, then rerun the installer. Nothing was started."
@@ -249,6 +287,14 @@ impl Stage {
             // The stack's definition has no PostgreSQL (an external
             // database): its `up` cannot reach this container.
             return self.whole_stack(u);
+        }
+        if let Some(name) = config["services"][PG_SERVICE]["container_name"]
+            .as_str()
+            .filter(|name| *name != PG_CONTAINER)
+        {
+            return Err(UpdateError::new(format!(
+                "This stack names its PostgreSQL container {name}, and the installer moves PostgreSQL only as {PG_CONTAINER}, the name update's checks and backup work with; remove the container_name override for {PG_SERVICE}, then rerun the installer. Nothing was started."
+            )));
         }
         let labels = &container["Config"]["Labels"];
         let label = |key: &str| labels[key].as_str().unwrap_or("").to_owned();
@@ -292,14 +338,31 @@ impl Stage {
         Ok(())
     }
 
+    /// The services the stack's `up` starts, as Compose resolves them (its
+    /// profiles, from the environment or the env file), but PostgreSQL.
+    fn services(&self, u: &Update) -> Result<Vec<String>> {
+        let (code, out) = u.command(
+            &self.compose(&["config", "--services"]),
+            Some(&self.env),
+            60,
+            false,
+        );
+        if code != 0 {
+            return Err(UpdateError::new(
+                "Cannot list the stack's services (docker compose config --services); check ops/.env and the override files, then rerun the installer. PostgreSQL's container was not changed.",
+            ));
+        }
+        Ok(out
+            .lines()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && *name != PG_SERVICE)
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Every service of the stack but PostgreSQL, without touching it.
-    fn others(&self, u: &mut Update, config: &Value, postgres: &str) -> Result<()> {
-        let services: Vec<String> = active_services(config, &self.profiles)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, _)| name.clone())
-            .filter(|name| name != PG_SERVICE)
-            .collect();
+    fn others(&self, u: &mut Update, postgres: &str) -> Result<()> {
+        let services = self.services(u)?;
         if !services.is_empty() {
             let mut tail = vec!["up", "-d", "--no-build", "--no-deps"];
             tail.extend(services.iter().map(String::as_str));
@@ -324,20 +387,21 @@ impl Stage {
         Ok(())
     }
 
-    /// Starts a stopped container (the one recorded, never a new one) and
-    /// waits until it serves, as the stack's `up` would have.
+    /// Starts a stopped container (the one recorded, never a new one), and
+    /// waits until it serves, as the daemon's `service_healthy` dependency
+    /// made the stack's `up` wait (a server in crash recovery runs before it
+    /// accepts connections).
     fn running(&self, u: &mut Update, id: &str) -> Result<()> {
         let (_, status, _) = u.postgres_state();
-        if status == "running" {
-            return Ok(());
-        }
-        u.step(format!(
-            "starting the stopped {PG_CONTAINER} container ({status})..."
-        ));
-        if u.docker_call(&["start", id]).0 != 0 {
-            return Err(UpdateError::new(format!(
-                "Docker could not start the stopped {PG_CONTAINER} container ({status}); see docker logs {PG_CONTAINER}, start it, then rerun the installer. Nothing else was started."
-            )));
+        if status != "running" {
+            u.step(format!(
+                "starting the stopped {PG_CONTAINER} container ({status})..."
+            ));
+            if u.docker_call(&["start", id]).0 != 0 {
+                return Err(UpdateError::new(format!(
+                    "Docker could not start the stopped {PG_CONTAINER} container ({status}); see docker logs {PG_CONTAINER}, start it, then rerun the installer. Nothing else was started."
+                )));
+            }
         }
         let polls = u.o.health_retries.saturating_mul(4).max(1);
         for poll in 0..polls {
@@ -353,7 +417,7 @@ impl Stage {
             }
         }
         Err(UpdateError::new(format!(
-            "the {PG_CONTAINER} container did not become healthy after it was started; see docker logs {PG_CONTAINER}, then rerun the installer. Nothing else was started."
+            "the {PG_CONTAINER} container is not healthy; see docker logs {PG_CONTAINER}, then rerun the installer. Nothing else was started."
         )))
     }
 
@@ -362,8 +426,8 @@ impl Stage {
     /// tag: the containerd image store drops an image once its last name
     /// moves, and the rollback tag is made from it. Where that store already
     /// dropped it (a build by an earlier installer), the container itself is
-    /// kept with `docker commit`, without pausing it, once per container.
-    /// Returns the id of the kept image.
+    /// kept with `docker commit`, once per container, paused from the check
+    /// of what it holds to the end of the copy. Returns the kept image's id.
     fn anchor(&self, u: &mut Update, config: &Value, container: &Value) -> Result<String> {
         let image = config["services"][PG_SERVICE]["image"]
             .as_str()
@@ -399,7 +463,34 @@ impl Stage {
         }
         // A copy holds the container's writable layer: only when that layer
         // holds nothing but PostgreSQL's runtime files can it carry no bank
-        // data (a data directory off its volume, a dump left in /tmp).
+        // data (a data directory off its volume, a dump left in /tmp). The
+        // container is paused from that check to the end of the copy, so
+        // nothing (a backup's dump) is written in between.
+        let copied = u.hold_interrupts(|u| {
+            if u.docker_call(&["pause", id]).0 != 0 {
+                return Err(failed());
+            }
+            let copied = Self::copy(u, id, &name, &failed);
+            if u.docker_call(&["unpause", id]).0 != 0 {
+                return Err(UpdateError::new(format!(
+                    "Docker could not unpause {PG_CONTAINER} after keeping a copy of it; run docker unpause {PG_CONTAINER}, then rerun the installer."
+                )));
+            }
+            copied
+        })?;
+        copied?;
+        let (code, out) = u.docker_call(&["image", "inspect", "-f", "{{.Id}}", &name]);
+        let kept = last(&out);
+        if code != 0 || !kept.starts_with("sha256:") {
+            return Err(failed());
+        }
+        Ok(kept)
+    }
+
+    /// The paused container's copy, made only when `docker diff` lists
+    /// nothing but PostgreSQL's runtime files. The copy carries no password:
+    /// a restore sets the definition's own.
+    fn copy(u: &mut Update, id: &str, name: &str, failed: &dyn Fn() -> UpdateError) -> Result<()> {
         let (code, diff) = u.docker_call(&["diff", id]);
         let other: Vec<&str> = diff.lines().filter(|l| !runtime_only(l)).collect();
         if code != 0 || !other.is_empty() {
@@ -419,19 +510,24 @@ impl Stage {
             )));
         }
         u.step(format!(
-            "the image PostgreSQL runs is no longer on this host (the containerd image store drops it once a build moves its tag); keeping a copy of its container as {name} for rollback..."
+            "the image PostgreSQL runs is no longer on this host (the containerd image store drops it once a build moves its tag); keeping a copy of its container as {name} for rollback (PostgreSQL is paused meanwhile)..."
         ));
-        let change = format!("LABEL {ANCHOR_LABEL}={id}");
-        let commit = ["commit", "--pause=false", "--change", &change, id, &name].map(str::to_owned);
+        let label = format!("LABEL {ANCHOR_LABEL}={id}");
+        let commit = [
+            "commit",
+            "--pause=false",
+            "--change",
+            &label,
+            "--change",
+            "ENV POSTGRES_PASSWORD=",
+            id,
+            name,
+        ]
+        .map(str::to_owned);
         if u.command(&commit, None, 600, false).0 != 0 {
             return Err(failed());
         }
-        let (code, out) = u.docker_call(&["image", "inspect", "-f", "{{.Id}}", &name]);
-        let kept = last(&out);
-        if code != 0 || !kept.starts_with("sha256:") {
-            return Err(failed());
-        }
-        Ok(kept)
+        Ok(())
     }
 
     fn postgres(&self, u: &mut Update, config: &Value, id: &str, anchor: &str) -> Result<()> {
@@ -467,7 +563,7 @@ impl Stage {
         };
         let Some(why) = why else {
             u.step("PostgreSQL container unchanged; leaving it as it is");
-            return self.others(u, config, id);
+            return self.others(u, id);
         };
         let Some(hash) = hash else {
             return Err(UpdateError::new(format!(
@@ -497,11 +593,33 @@ impl Stage {
             .0
             != 0
         {
-            // The backup reads the bank's connection from the daemon's
-            // container: with none, the rest of the stack starts first, on
-            // the PostgreSQL that is running now.
-            u.step("the daemon container is missing; starting the rest of the stack first (PostgreSQL stays as it is), so the backup can read it");
-            self.others(u, config, id)?;
+            // The backup checks the daemon's container (its free space, its
+            // state volume): with none, it is created first, not started, so
+            // no daemon runs on the bank before the backup.
+            u.step("the daemon container is missing; creating it without starting it, so the backup can check it");
+            if self.compose_streamed(
+                u,
+                &[
+                    "up",
+                    "--no-start",
+                    "--no-build",
+                    "--no-deps",
+                    DAEMON_SERVICE,
+                ],
+            ) != 0
+            {
+                return Err(UpdateError::new(
+                    "docker compose could not create the daemon's container (its output is above); fix the error it names and rerun the installer. PostgreSQL was not changed.",
+                ));
+            }
+        }
+        // The image the probe checked must still be the one the definition
+        // names: another build or pull since would start an unchecked image.
+        if self.image(u, &plan.image)? != probed {
+            return Err(UpdateError::new(format!(
+                "{} now names another image than the one the installer checked (another build or pull ran meanwhile); PostgreSQL was not changed. Rerun the installer once that has finished.",
+                plan.image
+            )));
         }
         self.backup(u, config)?;
         let daemon = crate::cli::update::engine::inspect(u, DAEMON_CONTAINER)
@@ -515,13 +633,21 @@ impl Stage {
             .and_then(|c| c["Image"].as_str().map(str::to_owned))
             .unwrap_or_default();
         if image != probed {
+            // An image the probe never checked must not keep the bank.
+            let back = match u.postgres_put_back(&plan, None) {
+                Ok(()) => "its previous container is running again".to_owned(),
+                Err(failed) => format!(
+                    "bringing its previous container back failed too ({}); bring it back with:\n      {restore}\n",
+                    failed.why
+                ),
+            };
             return Err(UpdateError::new(format!(
-                "PostgreSQL came up on image {}, not {} that the installer checked; nothing else was started. Bring the previous container back with:\n      {restore}\nthen rerun the installer.",
+                "PostgreSQL came up on image {}, not {} that the installer checked; {back}. Nothing else was started; rerun the installer.",
                 short(&image),
                 short(&probed)
             )));
         }
-        self.others(u, config, &now)?;
+        self.others(u, &now)?;
         u.step(format!(
             "PostgreSQL's previous container, if it is wanted back:\n      {restore}"
         ));

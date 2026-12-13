@@ -57,6 +57,10 @@ struct World {
     diff: String,
     /// One fault the host injects (see `answer`), "" for none.
     fault: &'static str,
+    /// A PostgreSQL container of this stack under another name.
+    renamed: Option<String>,
+    /// `compose pull` ran.
+    pulled: bool,
 }
 
 #[derive(Clone)]
@@ -102,6 +106,7 @@ fn config_with(fault: &str) -> Value {
             json!({"type": "bind", "source": "/srv/other", "target": "/var/lib/postgresql/18"}),
         ),
         "pgdata-def" => pg["environment"]["PGDATA"] = json!("/var/lib/postgresql/elsewhere"),
+        "renamed-config" => pg["container_name"] = json!("my-pg"),
         _ => {}
     }
     config
@@ -127,6 +132,8 @@ impl Host {
             committed: None,
             diff: HEALTHY_DIFF.into(),
             fault: "",
+            renamed: None,
+            pulled: false,
         })))
     }
 
@@ -196,8 +203,42 @@ impl Host {
             }
             _ => {}
         }
+        match (w.fault, a.as_slice()) {
+            ("inspect-fails", ["inspect", PG_CONTAINER]) => {
+                return (1, "Cannot connect to the Docker daemon".into());
+            }
+            ("ps-fails", ["ps", ..]) => return (1, "Error".into()),
+            ("unpause-fails", ["unpause", _]) => return (1, "Error".into()),
+            ("image-missing", ["image", "inspect", "-f", "{{.Id}}", IMAGE]) if !w.pulled => {
+                return (1, "Error: No such image".into());
+            }
+            _ => {}
+        }
         match a.as_slice() {
             ["diff", _] => (0, w.diff.clone()),
+            ["ps", "-a", ..] => (0, w.renamed.clone().unwrap_or_default()),
+            ["pause", _] => {
+                w.events.push("pause".into());
+                (0, String::new())
+            }
+            ["unpause", _] => {
+                w.events.push("unpause".into());
+                (0, String::new())
+            }
+            ["compose", .., "config", "--services"] => {
+                (0, format!("pseudolife-daemon\n{PG_SERVICE}\n"))
+            }
+            ["compose", .., "pull", PG_SERVICE] => {
+                w.events.push("pull".into());
+                w.pulled = true;
+                (0, String::new())
+            }
+            ["compose", ..] if after.starts_with(&["--no-start", "--no-build", "--no-deps"]) => {
+                assert_eq!(after[3..], ["pseudolife-daemon"]);
+                w.events.push("create-daemon".into());
+                w.daemon = true;
+                (0, String::new())
+            }
             ["tag", _, to] if to.ends_with("-installer-running") && *to != ANCHOR => {
                 (0, String::new())
             }
@@ -234,7 +275,17 @@ impl Host {
             ["image", "inspect", "-f", "{{.Id}}", ANCHOR] if w.committed.is_some() => {
                 (0, KEPT_IMAGE.into())
             }
-            ["commit", "--pause=false", "--change", change, id, ANCHOR] => {
+            [
+                "commit",
+                "--pause=false",
+                "--change",
+                change,
+                "--change",
+                "ENV POSTGRES_PASSWORD=",
+                id,
+                ANCHOR,
+            ] => {
+                assert_eq!(w.events.last().map(String::as_str), Some("pause"));
                 assert_eq!(*change, format!("LABEL {ANCHOR_LABEL}={id}"));
                 w.events.push("commit".into());
                 w.committed = Some((*id).to_owned());
@@ -279,7 +330,15 @@ impl Host {
             ["image", "inspect", "-f", "{{json .Config.Env}}", IMAGE] => {
                 (0, json!([format!("PGDATA={PGDATA}")]).to_string())
             }
-            ["image", "inspect", "-f", "{{.Id}}", IMAGE] => (0, w.tag.clone()),
+            ["image", "inspect", "-f", "{{.Id}}", IMAGE] => {
+                let id = w.tag.clone();
+                if w.fault == "move-on-next-inspect" {
+                    // Another build moves the tag once the probe has read it.
+                    w.fault = "";
+                    w.tag = "sha256:moved".into();
+                }
+                (0, id)
+            }
             ["image", "inspect", "-f", "{{.Id}}", _] => (1, "Error: No such image".into()),
             ["tag", from, to] => {
                 if *to == IMAGE {
@@ -314,6 +373,9 @@ impl Host {
                 PG_SERVICE,
             ] => w.dry.clone(),
             ["compose", .., "build"] => {
+                if w.fault == "moves-after-probe" {
+                    w.fault = "move-on-next-inspect";
+                }
                 w.events.push("build".into());
                 w.tag = BUILT_IMAGE.into();
                 (0, String::new())
@@ -329,6 +391,9 @@ impl Host {
                 assert_eq!(after[3..], ["pseudolife-daemon"]);
                 w.events.push("others".into());
                 w.daemon = true;
+                if w.fault == "others-replaces" {
+                    w.container.as_mut().unwrap()["Id"] = json!("replaced");
+                }
                 (0, String::new())
             }
             ["compose", ..]
@@ -344,6 +409,8 @@ impl Host {
                 };
                 let image = if restore {
                     kept.to_owned()
+                } else if w.fault == "recreate-other-image" {
+                    "sha256:other".to_owned()
                 } else {
                     w.tag.clone()
                 };
@@ -411,7 +478,6 @@ impl Run {
             env: Environment::new(),
             build,
             repo: PathBuf::from("checkout"),
-            profiles: vec![],
             backup: Some(Box::new(move |_u: &mut Update| {
                 let mut w = host.0.lock().unwrap();
                 w.events.push("backup".into());
@@ -499,7 +565,6 @@ fn a_stack_with_no_postgres_service_brings_the_whole_stack_up() {
         env: Environment::new(),
         build: false,
         repo: PathBuf::new(),
-        profiles: vec![],
         backup: None,
     };
     stage.run(&mut u).unwrap();
@@ -634,7 +699,9 @@ fn a_failed_backup_leaves_postgres_and_the_daemon_as_they_were() {
 }
 
 #[test]
-fn a_missing_daemon_starts_first_so_the_backup_can_read_it() {
+fn a_missing_daemon_is_created_not_started_before_the_backup() {
+    // Nothing runs on the bank before the backup: the daemon's container
+    // exists for the backup to check, and starts only after PostgreSQL moved.
     let run = Run::new();
     run.host.set(|w| {
         w.dry = (0, RECREATE.into());
@@ -646,13 +713,26 @@ fn a_missing_daemon_starts_first_so_the_backup_can_read_it() {
         run.host.events(),
         [
             "build",
-            "others",
+            "create-daemon",
             "backup",
             "rollback-tag",
             "recreate",
             "others"
         ]
     );
+    // A failed backup leaves it created and stopped, and PostgreSQL as it was.
+    let run = Run::new();
+    run.host.set(|w| {
+        w.dry = (0, RECREATE.into());
+        w.daemon = false;
+    });
+    let (_, result) = run.stage(true, true);
+    assert!(result.unwrap_err().message.contains("rerun the installer"));
+    assert_eq!(
+        run.host.events(),
+        ["build", "create-daemon", "backup", "put-back"]
+    );
+    assert_eq!(run.host.container_id().as_deref(), Some("old"));
 }
 
 #[test]
@@ -727,7 +807,9 @@ fn an_image_the_containerd_store_dropped_is_kept_from_its_container_once() {
     assert_eq!(
         run.host.events(),
         [
+            "pause",
             "commit",
+            "unpause",
             "build",
             "put-back",
             "build",
@@ -756,7 +838,6 @@ fn a_kept_image_is_refused_when_docker_cannot_keep_it() {
         env: Environment::new(),
         build: true,
         repo: PathBuf::new(),
-        profiles: vec![],
         backup: None,
     };
     let message = stage.run(&mut u).unwrap_err().message;
@@ -764,8 +845,8 @@ fn a_kept_image_is_refused_when_docker_cannot_keep_it() {
         message.contains("could not keep the image PostgreSQL runs"),
         "{message}"
     );
-    // Refused before the build: nothing changed.
-    assert!(run.host.events().is_empty());
+    // Refused before the build: nothing changed, and PostgreSQL runs again.
+    assert_eq!(run.host.events(), ["pause", "unpause"]);
 }
 
 #[test]
@@ -833,7 +914,6 @@ fn a_container_holding_anything_else_is_never_copied() {
             env: Environment::new(),
             build: true,
             repo: PathBuf::new(),
-            profiles: vec![],
             backup: None,
         };
         let message = stage.run(&mut u).unwrap_err().message;
@@ -842,11 +922,9 @@ fn a_container_holding_anything_else_is_never_copied() {
             "{name}: {message}"
         );
         assert!(message.contains("rerun the installer"), "{name}: {message}");
-        assert!(
-            run.host.events().is_empty(),
-            "{name}: {:?}",
-            run.host.events()
-        );
+        if code == 0 {
+            assert_eq!(run.host.events(), ["pause", "unpause"], "{name}");
+        }
         assert!(run.host.0.lock().unwrap().committed.is_none(), "{name}");
     }
 }
@@ -898,13 +976,10 @@ fn every_shared_refusal_names_the_installer_and_moves_nothing() {
         ] {
             assert!(!message.contains(update_only), "{fault}: {message}");
         }
-        if message.contains("rerun") {
-            assert!(
-                message.contains("rerun the installer")
-                    || message.contains("rerunning the installer"),
-                "{fault}: {message}"
-            );
-        }
+        assert!(
+            message.contains("rerun the installer") || message.contains("rerunning the installer"),
+            "{fault}: {message}"
+        );
         let events = run.host.events();
         assert!(
             !events.contains(&"others".to_owned()),
@@ -917,4 +992,155 @@ fn every_shared_refusal_names_the_installer_and_moves_nothing() {
             );
         }
     }
+}
+
+fn bare_stage(run: &Run) -> (Update, Stage) {
+    let mut u = Update::new(Options::default());
+    u.rerun_hint = Some(RERUN);
+    u.o.health_retries = 2;
+    u.o.health_delay_ms = 0;
+    u.data_override = Some(run.data.clone());
+    let host = run.host.clone();
+    u.command_script = Some(Box::new(move |args: &[String]| host.answer(args)));
+    u.health_probe = Some(|| Some(json!({"status": "ok"})));
+    let stage = Stage {
+        compose: vec![],
+        env: Environment::new(),
+        build: true,
+        repo: PathBuf::new(),
+        backup: Some(Box::new(|_u: &mut Update| Ok(()))),
+    };
+    (u, stage)
+}
+
+#[test]
+fn a_postgres_container_under_another_name_is_refused_not_replaced() {
+    // Compose finds the service's container by its labels: the whole
+    // stack's `up` would replace one under another name with no backup.
+    for (case, set) in [
+        (
+            "renamed container",
+            Box::new(|w: &mut World| {
+                w.container = None;
+                w.renamed = Some("my-pg".into());
+            }) as Box<dyn Fn(&mut World)>,
+        ),
+        (
+            "renamed in the definition",
+            Box::new(|w: &mut World| w.fault = "renamed-config"),
+        ),
+        (
+            "docker ps fails",
+            Box::new(|w: &mut World| {
+                w.container = None;
+                w.fault = "ps-fails";
+            }),
+        ),
+        (
+            "docker inspect fails",
+            Box::new(|w: &mut World| w.fault = "inspect-fails"),
+        ),
+    ] {
+        let run = Run::new();
+        run.host.set(|w| set(w));
+        let (mut u, stage) = bare_stage(&run);
+        let message = stage.run(&mut u).unwrap_err().message;
+        assert!(message.contains("rerun the installer"), "{case}: {message}");
+        assert!(
+            run.host.events().is_empty(),
+            "{case}: {:?}",
+            run.host.events()
+        );
+    }
+}
+
+#[test]
+fn a_tag_moved_after_the_probe_is_refused_before_the_backup() {
+    let run = Run::new();
+    run.host.set(|w| {
+        w.dry = (0, RECREATE.into());
+        w.fault = "moves-after-probe";
+    });
+    let (_, result) = run.stage(true, false);
+    let message = result.unwrap_err().message;
+    assert!(message.contains("now names another image"), "{message}");
+    assert_eq!(run.host.events(), ["build", "put-back"]);
+}
+
+#[test]
+fn postgres_on_an_unchecked_image_is_put_back() {
+    let run = Run::new();
+    run.host.set(|w| {
+        w.dry = (0, RECREATE.into());
+        w.fault = "recreate-other-image";
+    });
+    let (_, result) = run.stage(true, false);
+    let message = result.unwrap_err().message;
+    assert!(
+        message.contains("not sha256") || message.contains("that the installer checked"),
+        "{message}"
+    );
+    assert!(
+        message.contains("previous container is running again"),
+        "{message}"
+    );
+    let events = run.host.events();
+    assert_eq!(
+        events[..5],
+        ["build", "backup", "rollback-tag", "recreate", "restore"],
+        "{events:?}"
+    );
+    assert!(!events.contains(&"others".to_owned()), "{events:?}");
+}
+
+#[test]
+fn postgres_replaced_while_the_rest_starts_is_reported() {
+    let run = Run::new();
+    run.host.set(|w| w.fault = "others-replaces");
+    let (_, result) = run.stage(false, false);
+    let message = result.unwrap_err().message;
+    assert!(
+        message.contains("changed while the rest of the stack started"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_unhealthy_postgres_is_refused_before_anything_starts() {
+    let run = Run::new();
+    run.host.set(|w| w.health = "unhealthy".into());
+    let (_, result) = run.stage(false, false);
+    let message = result.unwrap_err().message;
+    assert!(message.contains("is not healthy"), "{message}");
+    assert!(run.host.events().is_empty());
+}
+
+#[test]
+fn a_missing_image_is_pulled_before_the_probe() {
+    let run = Run::new();
+    run.host.set(|w| {
+        w.dry = (0, RECREATE.into());
+        w.fault = "image-missing";
+    });
+    let (_, result) = run.stage(false, false);
+    result.unwrap();
+    assert_eq!(
+        run.host.events(),
+        ["pull", "backup", "rollback-tag", "recreate", "others"]
+    );
+}
+
+#[test]
+fn postgres_left_paused_is_named_with_its_fix() {
+    let run = Run::new();
+    run.host.set(|w| {
+        w.dropped = true;
+        w.fault = "unpause-fails";
+    });
+    let (_, result) = run.stage(true, false);
+    let message = result.unwrap_err().message;
+    assert!(
+        message.contains("docker unpause pseudolife-mcp-postgres"),
+        "{message}"
+    );
 }
