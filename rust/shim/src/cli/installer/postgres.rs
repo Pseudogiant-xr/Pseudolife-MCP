@@ -725,7 +725,7 @@ impl Stage {
         let (code, out) = u.docker_call(&["ps", "-aq", "--filter", &filter]);
         if code != 0 {
             return Err(UpdateError::new(
-                "Docker could not list the daemon's container (docker ps failed), so the installer created nothing; PostgreSQL was not changed. Rerun the installer once Docker answers.",
+                "Docker could not list the daemon's container (docker ps failed), so the installer created no container; PostgreSQL was not changed. Rerun the installer once Docker answers.",
             ));
         }
         if out.trim().is_empty() {
