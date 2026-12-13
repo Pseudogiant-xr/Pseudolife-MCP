@@ -2405,6 +2405,21 @@ fn the_installer_copy_is_unpaused_with_an_interrupt_pending() {
     // The real command runner starts no command while an interrupt is
     // pending: the unpause after the installer's copy (issue #2363) runs as
     // cleanup, so an interrupt during the copy cannot leave PostgreSQL paused.
+    // The pending interrupt is process-wide: the test runs alone in a child
+    // process, so no other test sees it.
+    if std::env::var_os("PSEUDOLIFE_TEST_UNPAUSE_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "cli::update::postgres::tests::the_installer_copy_is_unpaused_with_an_interrupt_pending",
+                "--test-threads=1",
+            ])
+            .env("PSEUDOLIFE_TEST_UNPAUSE_CHILD", "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "the child test failed: {status}");
+        return;
+    }
     use std::os::unix::fs::PermissionsExt;
     let dir = seams::temp_root().join(format!("pl-unpause-{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(&dir).unwrap();
