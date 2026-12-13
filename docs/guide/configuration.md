@@ -947,6 +947,42 @@ peers are told per event; one refused send does not stop the rest. The
 notices are automatic and need no reply; they replace hand-written
 SUITE-START/SUITE-END notes.
 
+The status match skips the session that started the run, whose status
+shows `suite=running`, `suite=queued` or `gpu=` because of this very run.
+A hold knows that session by the board `episode` its row carries, from
+`PSEUDOLIFE_LEASE_LAUNCHER` when set, else from the one host session id
+the hold inherited (`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`). A
+Claude Code id counts only when the plugin's host record for the process
+(`claude-<CLAUDE_PID>.host` in the digest directory) names it on both lines:
+line 1 the id the hooks take the process's shim to have registered under,
+line 2 the session they last wrote the record for. `/clear` and `/resume`
+can move the id a tool shell inherits away from the one its own board row
+carries, and another process may hold a row under the id it moved to; a
+move the hooks proved carries line 1 forward unchanged, so after a move
+away the lines differ and nobody is skipped, as without the plugin. The
+record is not proof when its line 1 came from a session start or switch
+whose record the hooks wrote without proof, and it stays unproven through
+every later carry of that line
+([#2399](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2399)):
+such a write puts the new session's id on both lines although the shim may
+have registered under another, so a live board row that carries that id is
+skipped and not told. A row carries the id its process's shim started
+under, so the process skipped may have moved on to another session since. The Stop hook's park gate and
+`wait-mail` read the same record and share that gap.
+`ops/remote-suite.ps1` and `ops/wsl-suite.ps1` pass that id over SSH and
+into WSL as `PSEUDOLIFE_LEASE_LAUNCHER`, since neither carries the host's
+own variables. The session counts as identified only when the daemon
+reports exactly one live row carrying the id, idle rows the peer list
+leaves out included (`agents` with `episode` also answers `episode_rows`,
+from the same snapshot as the list); when the hold has no id, or both hosts'
+ids (a session of one host started inside the other; Codex's
+`CODEX_SESSION_ID` counts as Codex, and names no episode alone), or a
+Claude Code id its host record does not name on both lines, or no row or more
+than one carries it, or no count comes back (a daemon older than this
+count, a failed request, after which the plain list is asked for), everyone
+the lease concerns is told, as before. A launching session parked with `park_clear_by` naming the lease
+asked for the notices and gets them while that park stands.
+
 `lease list` shows each board lease (holder, purpose, age, expected end,
 queue) beside the local lock files, each probed held or free, and whether the
 test suite's own lock (`full-suite.lock`, which leases never take) is held.
@@ -2693,11 +2729,24 @@ it is a new park, with the 12-hour default counted from then and none of
 the lapsed park's `park_needs`, `park_clear_by` or `park_resume` carried
 over.
 
-A plain status update while parked clears the record, since a session that
-is working is not parked. When that park was standing, its result carries a
-`warning` naming the cleared reason and saying to send the park fields with
-the status to stay parked, and a `cleared_park` object holding the five
-`park_*` values it had; a task or `children` update leaves it. A park set or
+A plain status update keeps a live park, `done` included, with its set
+time and expiry unchanged, and its result carries `park_kept`, a line
+naming the reason and saying how to end it, so a routine status while
+parked is one short call: no status text ends a park. A live park ends only
+by `park_reason` empty or null, a new park over it, an update whose `task`
+differs from the stored one (with or without a status), or its
+`park_expires` (12 hours after it was set unless given, at most 7 days; a
+park over a live one keeps that park's expiry unless it gives one), so a
+session that went back to work without clearing its park or changing its
+task shows the park until then at most. A `done` park's `park_kept` line
+says to send `park_reason` empty or the new task when work resumes. When a
+new task clears a live park, the result carries a `warning` naming the
+cleared reason and saying to send the park fields with the update to stay
+parked, and a `cleared_park` object holding the five `park_*` values it
+had. A status over a lapsed park clears its record; a `task` or
+`children` update without a status leaves a lapsed record, and a `task`
+that repeats the stored one leaves a live park too.
+A park set or
 refined from a T3 Code session carries a `warning` too (schema v60), saying
 that T3 Code releases the session two minutes after its turn ends and that
 mail then waits for its next turn: a Claude session's line names the
@@ -3218,10 +3267,23 @@ also capped (below, and by the daemon's `wake` caps under
   without another update unless the session received a `rung` delivery
   after the turn started: then the park must have been set strictly after
   the newest such delivery, or the gate answers `block` with
-  `rung_since_park`, even if an earlier update occurred this turn, and the
-  block text asks the session to read that mail first (`memory_message
-  receive`) and then re-park: the ring can land after the session last
-  looked.
+  `rung_since_park`, even if an earlier update occurred this turn, until
+  each such delivery's message has been both returned by a receive and
+  acknowledged. One `memory_message receive` with `ack: true` does both, and
+  the turn then ends with the park as it stands; an `ack` of mail no receive
+  on the session's board address returned does not count, and a delivery
+  whose message is gone still needs a new park. A receive counts whoever
+  made it on that address: the session itself, its Codex adapter's
+  delivery (which marks the mail read before it reaches the thread), or a
+  Claude Code subagent's receive without ack on its parent's address, so a
+  later ack from the session ends the turn even though the session never
+  saw the text; acknowledging only what a receive returned to you is the
+  rule that closes that gap. The block text asks the session to read that
+  mail first, receiving again only while a page comes back full (as many
+  messages as its limit, 50 by default), and says parking again or
+  refining the park ends the turn when receive no longer returns that mail
+  (it expired or was removed, read or not), since clearing it leaves no
+  park: the ring can land after the session last looked.
   Delivery means the wake decision's `created_at`, not its staggered
   `ring_at` or the adapter's `served_at`; mail to another session and
   other wake decisions do not invalidate the park. The hook then ends
@@ -6339,7 +6401,7 @@ The milestones:
 | v46 | Redactable board message bodies (2026-09-26). Adds `coordination_events.body` and `body_salt`. From v46 a `send` event keeps the message body in that column, outside the row hash, and its hashed payload carries sha256(salt || body) (`text_commitment`) instead of the text, and not its length, so `pseudolife-mcp board-audit redact` can remove one body behind a chained operator `redact` event and the chain still verifies. `verify` checks every present body against its salted commitment (`body_mismatch`) and accepts an absent one only behind such an event (`body_missing`). Send events written before v46 keep the body inside the hashed payload, which redaction cannot touch (it still takes their live mailbox copy); they leave the log only through audit retention. The columns are added only when missing, so an open `board-audit export` never blocks the schema pass. The board also refuses credential-shaped message bodies, request ids, statuses, scope fields, capability names, lease names and purposes, and redaction reasons with `secret_like_body` (no DDL). Additive/idempotent; existing rows read `NULL`. [Audit log — redacting a body](#redacting-a-body) |
 | v47 | Subagents on the board (2026-09-27). Adds `coordination_agents.children`, a JSON list of `{label, since}` (default `[]`): the subagents a session runs under its own board address. `memory_agents(action="update", children=[...])` sets it (at most 8 labels of at most 40 characters, no duplicates; `[]` clears it, omitting it leaves it), the daemon stamps each label's `since` and keeps it for a label the next update carries over, and `memory_agents(action="list")` returns it on every peer row. The column is added only when missing, like v46's. Additive/idempotent; existing rows read `[]`. [Delivery and recovery](#delivery-and-recovery) |
 | v48 | Fan-out mail and id prefixes (2026-09-28). One `memory_message` send may reach every attached, non-idle agent in a project (`to: "project:<name>"`) or on the board (`to: "all"`) under one request id, with one `coordination_messages` row and one `send` audit event per recipient, so the sender's request key becomes the unique index `coordination_messages_request_idx` over `(sender_agent_id, request_id, recipient_agent_id)`. The index is created before the pre-v48 `UNIQUE (sender_agent_id, request_id)` constraint is dropped, and the drop runs only where that constraint exists, so an open `board-audit export` never blocks the schema pass. Agent and message ids may be given by a unique prefix of 8 or more hex characters (no DDL). Additive/idempotent; existing rows are unchanged. [Experimental agent coordination](#experimental-agent-coordination) |
-| v49 | Park records and the wake decision (2026-09-28). Adds `coordination_agents.park_reason`, `park_needs`, `park_clear_by`, `park_resume`, `park_expires` and `park_set_at`: a session's standing statement of why it stopped and what clears it, set through `memory_agents(action="update", park_reason=..., ...)`, cleared by a null reason or a plain status update; `coordination_messages.wake`: the wake decision a send returned, repeated on a retry (`NULL` on earlier messages); and `coordination_wakes`: every `rung` or `nudged` ring and capped Codex `attention` decision the daemon decided (no `nudged` ring is decided since 2026-10-02), with its reason, `ring_at` and `served_at`, read by the caps (`coordination.wake`), the fan-out stagger and the recipient's next attach or heartbeat, and cut after seven days by the prune pass. The columns are added only when missing, like v46's and v47's. Additive/idempotent; existing rows read no park. [Park records and the wake decision](#park-records-and-the-wake-decision) |
+| v49 | Park records and the wake decision (2026-09-28). Adds `coordination_agents.park_reason`, `park_needs`, `park_clear_by`, `park_resume`, `park_expires` and `park_set_at`: a session's standing statement of why it stopped and what clears it, set through `memory_agents(action="update", park_reason=..., ...)`, cleared by a null reason or a plain status update (since #2393 a plain status keeps a live park, and a new task clears it); `coordination_messages.wake`: the wake decision a send returned, repeated on a retry (`NULL` on earlier messages); and `coordination_wakes`: every `rung` or `nudged` ring and capped Codex `attention` decision the daemon decided (no `nudged` ring is decided since 2026-10-02), with its reason, `ring_at` and `served_at`, read by the caps (`coordination.wake`), the fan-out stagger and the recipient's next attach or heartbeat, and cut after seven days by the prune pass. The columns are added only when missing, like v46's and v47's. Additive/idempotent; existing rows read no park. [Park records and the wake decision](#park-records-and-the-wake-decision) |
 | v50 | Subagents as their parent's children (2026-09-30). Adds `coordination_agents.parent_thread`, the parent Codex thread a native subagent registered with (set once at register, `NULL` on every other row), and `parent_agent_id`, the parent's row under the same principal, filled at register or when the parent registers later and cleared when prune removes the parent. A row with a parent thread is refused `memory_message` sends (`child_send_refused`). `children` entries may now carry an `agent_id`: those are the ones the plugin's SubagentStart hook lists, which a parent's update keeps (no DDL). The columns are added only when missing, like v47's and v49's. Additive/idempotent; existing rows read `NULL`, not subagents. [Delivery and recovery](#delivery-and-recovery) |
 | v51 | Forget cascade (2026-09-29). Adds `edge_evidence` for newly extracted dream edges. Forgetting an entry retires facts with no remaining current source, retires affected session digests and queues regeneration from surviving entries, and retires dream edges with no remaining current evidence. Older edges without entry provenance are unchanged. Additive/idempotent. |
 | v52 | Indexed retained coordination history (2026-10-01). Adds partial send indexes for sender, recipient, exact participant pairs and principal, plus principal timeline, expiry and per-message lifecycle indexes. History seeks each direction independently before merging bounded pages and obtains its cursor high-water mark from two indexed heads. Console reads use principal and message lookups; both read paths cap each SQL statement at five seconds while holding the board lock. Large visible histories or expiry payloads can fail with a sanitized error and be retried. Additive/idempotent; existing audit rows and retention semantics are unchanged. |

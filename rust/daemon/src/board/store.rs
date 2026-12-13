@@ -29,13 +29,29 @@ pub const PARK_REASONS: [&str; 6] = [
     "needs_resource",
     "waiting_peer",
 ];
-/// What an update result says when a status without park fields cleared a
-/// standing park (`PARK_CLEARED_WARNING` in Python's storage).
+/// What an update result says when an update without park fields cleared a
+/// standing park (`PARK_CLEARED_WARNING` in Python's storage): since #2393
+/// that is only a task other than the stored one, which means work resumed.
 pub fn park_cleared_warning(reason: &str) -> String {
     format!(
-        "This status cleared your park ({reason}): a status without park fields means \
-         you are working again. To stay parked, send park_reason (and park_needs, \
-         park_clear_by, park_resume) with the status; cleared_park holds what it had."
+        "This update cleared your park ({reason}): a new task means you are working \
+         again. To stay parked, send park_reason (and park_needs, park_clear_by, \
+         park_resume) with it; cleared_park holds what it had."
+    )
+}
+/// What an update result says in `park_kept` when a status without park
+/// fields left a standing park in place (#2393: no status text ends a park),
+/// so a routine status line while parked is one short call. A `done` park
+/// is told how to end it when work resumes, since nothing else will.
+pub fn park_kept_line(reason: &str) -> String {
+    if reason == "done" {
+        return "Your park (done) stands. When you resume work, send park_reason \"\" \
+                or your new task to end it."
+            .into();
+    }
+    format!(
+        "Your park ({reason}) stands. If what you waited for came, send park_reason \
+         \"\" to clear it or park again."
     )
 }
 /// What a T3 Claude session's park result says (spec 2026-12-09 board
@@ -1262,6 +1278,7 @@ impl Store {
         let has = |fields: &[(String, Value)], k: &str| fields.iter().any(|(key, _)| key == k);
         let park_update = PARK_FIELDS.iter().any(|k| has(&fields, k));
         let mut warning = None;
+        let mut kept = None;
         let mut host_line = None;
         let tx = client.transaction().await?;
         let row = self
@@ -1270,6 +1287,9 @@ impl Store {
         let now = now();
         let recorded = row.park_reason.is_some();
         let parked = wake::live_park(&row, now).is_some();
+        let new_task = fields
+            .iter()
+            .any(|(k, v)| k == "task" && v.as_str() != Some(row.task.as_str()));
         let set = |fields: &mut Vec<(String, Value)>, k: &str, v: Value| {
             if let Some(slot) = fields.iter_mut().find(|(key, _)| key == k) {
                 slot.1 = v;
@@ -1346,22 +1366,35 @@ impl Store {
                     ));
                 }
             }
-        } else if has(&fields, "status") && recorded {
-            cleared(&mut fields);
-            if parked {
-                // The park is gone once this commits: return it, so
-                // re-parking is one call that resends these fields.
-                let park = json!({
-                    "park_reason": opt_str(row.park_reason.as_deref()),
-                    "park_needs": row.park_needs,
-                    "park_clear_by": row.park_clear_by,
-                    "park_resume": row.park_resume,
-                    "park_expires": opt_f64(row.park_expires),
-                });
-                warning = Some((
-                    park_cleared_warning(row.park_reason.as_deref().unwrap_or_default()),
-                    park,
-                ));
+        } else if recorded && (has(&fields, "status") || (parked && new_task)) {
+            let reason = row.park_reason.as_deref().unwrap_or_default();
+            if parked && !new_task {
+                // No status text ends a park, `done` included (#2393): a
+                // session reports progress, or says done again, without
+                // leaving it, its set time and expiry untouched. Only
+                // park_reason null, a new park, a new task or the expiry
+                // ends a live park.
+                kept = Some(park_kept_line(reason));
+            } else {
+                // A lapsed park no longer stands, and a task other than the
+                // stored one, with or without a status, means work resumed.
+                // Only a status tidies a lapsed record away: a task alone
+                // would put park fields in its event, and the Stop hook's
+                // gate would count that as this turn's status or park update
+                // (Codex on 3b703df0f).
+                cleared(&mut fields);
+                if parked {
+                    // The park is gone once this commits: return it, so
+                    // re-parking is one call that resends these fields.
+                    let park = json!({
+                        "park_reason": opt_str(row.park_reason.as_deref()),
+                        "park_needs": row.park_needs,
+                        "park_clear_by": row.park_clear_by,
+                        "park_resume": row.park_resume,
+                        "park_expires": opt_f64(row.park_expires),
+                    });
+                    warning = Some((park_cleared_warning(reason), park));
+                }
             }
         }
         if let Some(slot) = fields.iter_mut().find(|(k, _)| k == "children") {
@@ -1448,6 +1481,9 @@ impl Store {
         if let (Some((warning, park)), Some(map)) = (warning, out.as_object_mut()) {
             map.insert("warning".into(), json!(warning));
             map.insert("cleared_park".into(), park);
+        }
+        if let (Some(line), Some(map)) = (kept, out.as_object_mut()) {
+            map.insert("park_kept".into(), json!(line));
         }
         // A park field branch never clears a park by status, so the two
         // warnings never meet.
@@ -1624,6 +1660,10 @@ impl Store {
         let limit = params.get("limit").cloned().unwrap_or(json!(MAX_PAGE));
         let project = params.get("project").filter(|v| !v.is_null());
         let task = params.get("task").filter(|v| !v.is_null());
+        let episode = match params.get("episode").filter(|v| !v.is_null()) {
+            Some(v) => Some(check_value(v, 120, "episode", false)?.to_string()),
+            None => None,
+        };
         self.roster(
             client,
             Some(principal),
@@ -1632,6 +1672,7 @@ impl Store {
             task,
             &limit,
             true,
+            episode.as_deref(),
         )
         .await
     }
@@ -1646,6 +1687,7 @@ impl Store {
         task: Option<&Value>,
         limit: &Value,
         settle_leases: bool,
+        episode: Option<&str>,
     ) -> Result<Value> {
         let page = check_limit(limit)?;
         if let Some(v) = project {
@@ -1672,8 +1714,34 @@ impl Store {
             append(&tx, events, now, None).await?;
             super::db::commit(tx).await?;
         }
-        self.roster_read(&*client, viewer, agent_id, project, task, page)
-            .await
+        let Some(episode) = episode else {
+            return self
+                .roster_read(&*client, viewer, agent_id, project, task, page)
+                .await;
+        };
+        // The page and how many live rows besides the caller carry this
+        // episode (idle or not, in any project), from one snapshot so they
+        // agree: a lease holder skips the session that started its run only
+        // when this count is one (#2390), and the page alone leaves idle
+        // rows out.
+        let tx = client.transaction().await?;
+        tx.batch_execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .await?;
+        let mut out = self
+            .roster_read(&tx, viewer, agent_id, project, task, page)
+            .await?;
+        let rows: i64 = tx
+            .query_one(
+                "SELECT count(*) FROM coordination_agents WHERE agent_id<>$1 \
+                 AND credential_hash IS NOT NULL AND episode=$2 \
+                 AND lifecycle IN ('attached','registered')",
+                &[&agent_id, &episode],
+            )
+            .await?
+            .get(0);
+        super::db::commit(tx).await?;
+        out["episode_rows"] = json!(rows);
+        Ok(out)
     }
 
     /// The read half of `_roster`: agents, idle count, status ages and the
@@ -2238,7 +2306,10 @@ impl Store {
                          m.wake->>'queued'='true' THEN w.served_at ELSE w.created_at END AS delivered_at \
                          FROM coordination_wakes w LEFT JOIN coordination_messages m \
                          ON m.message_id=w.message_id AND m.recipient_agent_id=w.recipient_agent_id \
-                         WHERE w.recipient_agent_id=$1 AND w.decision='rung'                          AND coalesce(w.route,'listener')='listener') delivered WHERE delivered_at>$2",
+                         WHERE w.recipient_agent_id=$1 AND w.decision='rung' \
+                         AND coalesce(w.route,'listener')='listener' \
+                         AND (m.first_read_at IS NULL OR m.acknowledged_at IS NULL)) \
+                         delivered WHERE delivered_at>$2",
                         &[&agent_id, &since],
                     )
                     .await?
@@ -2246,10 +2317,19 @@ impl Store {
                 // Only listener rings: a T3 ring started (or will start) a
                 // notice turn of its own, and blocking for it too would give
                 // one ring two turns (spec 2026-12-09 board wake, §4.5).
+                // A ring stops counting once its message was both returned
+                // by a receive (first_read_at) and acknowledged (#2393), so
+                // one `receive ack=true` ends the turn with the park kept; an
+                // ack of mail no receive on this address returned does not
+                // (a receive by the Codex adapter or a Claude Code subagent
+                // on the same address does count), and a ring with no
+                // message row (its joined first_read_at is null) still
+                // blocks until a new park.
                 if let Some(latest) = latest
                     && park.park_set_at.is_none_or(|s| s <= latest)
                 {
-                    // Mail that rang after the park: read it before re-parking.
+                    // Mail that rang after the park and is not yet read and
+                    // acknowledged.
                     return Ok(json!({"gate": "block", "reason": "rung_since_park"}));
                 }
             }
