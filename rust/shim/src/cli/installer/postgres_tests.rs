@@ -1423,3 +1423,14 @@ fn a_briefly_unreadable_state_is_read_again() {
     result.unwrap();
     assert_eq!(run.host.events(), ["others"]);
 }
+
+#[test]
+fn a_wait_on_postgres_ends_by_its_deadline_however_slowly_docker_answers() {
+    // Each Docker call can take its own 60 s: the waits end by the poll
+    // budget plus one call's timeout (180 s + 60 s by default), never after
+    // their polls' timeouts add up.
+    let u = Update::new(Options::default());
+    let left = Stage::deadline(&u).duration_since(std::time::Instant::now());
+    assert!(left <= std::time::Duration::from_secs(240), "{left:?}");
+    assert!(left >= std::time::Duration::from_secs(239), "{left:?}");
+}

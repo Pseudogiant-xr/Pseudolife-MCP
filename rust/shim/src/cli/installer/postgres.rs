@@ -424,6 +424,16 @@ impl Stage {
         Ok(())
     }
 
+    /// When a wait on PostgreSQL ends however slowly Docker answers: the poll
+    /// budget (health retries x 4 x their delay, 180 s by default) plus one
+    /// call's timeout, so an unattended run never hangs on it.
+    fn deadline(u: &Update) -> std::time::Instant {
+        let polls = u.o.health_retries.saturating_mul(4).max(1) as u64;
+        std::time::Instant::now()
+            + std::time::Duration::from_millis(polls.saturating_mul(u.o.health_delay_ms))
+            + std::time::Duration::from_secs(60)
+    }
+
     /// Starts the container recorded (never a new one) when Docker reports it
     /// stopped; `true` only when this run started it. An unreadable state is
     /// never taken for stopped.
@@ -431,8 +441,9 @@ impl Stage {
         // A Docker that stops answering for a moment gets the health wait's
         // budget before its silence is the refusal.
         let mut state = u.postgres_state();
+        let deadline = Self::deadline(u);
         for _ in 0..u.o.health_retries.saturating_mul(4) {
-            if !state.1.is_empty() {
+            if !state.1.is_empty() || std::time::Instant::now() >= deadline {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(u.o.health_delay_ms));
@@ -467,8 +478,12 @@ impl Stage {
         // Docker's own verdict is waited for over the whole budget: a server
         // can accept connections before the next scheduled probe says so.
         let polls = u.o.health_retries.saturating_mul(4).max(1);
+        let deadline = Self::deadline(u);
         let mut state = (String::new(), String::new(), String::new());
         for poll in 0..polls {
+            if poll > 0 && std::time::Instant::now() >= deadline {
+                break;
+            }
             state = u.postgres_state();
             let (now, status, health) = &state;
             if now == id && status == "running" && matches!(health.as_str(), "healthy" | "") {
