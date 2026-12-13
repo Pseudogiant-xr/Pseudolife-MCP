@@ -493,11 +493,12 @@ impl Stage {
             }
             Ok(kept)
         };
-        // Docker pauses only a running container: a stopped one is started
-        // for the copy and stopped again after it, as it was found.
-        let stopped = container["State"]["Running"].as_bool() != Some(true);
-        if stopped && u.docker_call(&["start", id]).0 != 0 {
-            return Err(failed());
+        // Docker pauses only a running container, and only a paused one is
+        // copied: the installer does not start and stop PostgreSQL itself.
+        if container["State"]["Running"].as_bool() != Some(true) {
+            return Err(UpdateError::new(format!(
+                "the image PostgreSQL's stopped container was created from is no longer on this host (the containerd image store drops it once a build moves its tag), and the installer keeps a copy for rollback only of a running container, which it pauses while it copies; start it (docker start {PG_CONTAINER}), then rerun the installer. Nothing was changed."
+            )));
         }
         let Some((copied, unpaused)) =
             u.postgres_paused(id, |u| Self::copy(u, id, &name, &failed))?
@@ -507,11 +508,6 @@ impl Stage {
         if !unpaused {
             return Err(UpdateError::new(format!(
                 "Docker could not unpause {PG_CONTAINER} after keeping a copy of it; run docker unpause {PG_CONTAINER}, then rerun the installer."
-            )));
-        }
-        if stopped && u.docker_call(&["stop", id]).0 != 0 {
-            return Err(UpdateError::new(format!(
-                "Docker could not stop {PG_CONTAINER} again after starting it to keep a copy of it; run docker stop {PG_CONTAINER} if it should stay stopped, then rerun the installer."
             )));
         }
         copied?;

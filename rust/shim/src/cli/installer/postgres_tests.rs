@@ -284,15 +284,6 @@ impl Host {
                     None => (1, String::new()),
                 }
             }
-            ["stop", id] => {
-                assert_eq!(
-                    Some(*id),
-                    w.container.as_ref().and_then(|c| c["Id"].as_str())
-                );
-                w.events.push("stop".into());
-                w.status = "exited".into();
-                (0, String::new())
-            }
             ["inspect", "-f", "{{.Id}}|{{.Image}}", PG_CONTAINER] => match &w.container {
                 Some(c) => (0, format!("{}|{}", c["Id"].as_str().unwrap(), image_of(&w))),
                 None => (1, String::new()),
@@ -1228,10 +1219,9 @@ fn a_broken_healthcheck_allows_a_move_but_never_keeps_postgres() {
 }
 
 #[test]
-fn a_stopped_container_is_copied_paused_and_left_stopped_until_after_the_build() {
-    // Docker pauses only a running container: a stopped one is started for
-    // its copy and stopped again, and it starts for good only after the
-    // build, so a failed build leaves it stopped.
+fn a_stopped_container_whose_image_is_gone_is_refused_and_a_failed_build_leaves_it_stopped() {
+    // Only a running container is paused and copied; the installer does not
+    // start and stop PostgreSQL itself for a copy.
     let run = Run::new();
     run.host.set(|w| {
         w.dropped = true;
@@ -1239,15 +1229,15 @@ fn a_stopped_container_is_copied_paused_and_left_stopped_until_after_the_build()
         w.health = String::new();
         w.container.as_mut().unwrap()["State"] = json!({"Running": false});
     });
-    let (u, result) = run.stage(true, false);
-    result.unwrap();
-    assert_eq!(
-        run.host.events(),
-        [
-            "start", "pause", "commit", "unpause", "stop", "build", "start", "others"
-        ]
+    let (_, result) = run.stage(true, false);
+    let message = result.unwrap_err().message;
+    assert!(
+        message.contains("docker start pseudolife-mcp-postgres"),
+        "{message}"
     );
-    assert_eq!(u.cleanup_scopes, 1);
+    assert!(run.host.events().is_empty(), "{:?}", run.host.events());
+    // With its image still here, a stopped container starts only after the
+    // build, so a failed build leaves it stopped.
     let run = Run::new();
     run.host.set(|w| {
         w.status = "exited".into();
