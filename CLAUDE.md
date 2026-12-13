@@ -468,7 +468,8 @@ prove are yours.
 - **A finding blocks only when** it breaks something the change must keep
   true, leaves an acceptance point unmet, makes a public statement false or
   lacks required evidence; anything else is a note or a new issue, for every
-  reviewer and the conductor alike, because a bar that moves never converges.
+  reviewer, the Codex second review included, and the conductor alike, because
+  a bar that moves never converges.
 - **A worker decides its design** inside what its brief says must hold, and
   records each choice and each declined finding in the pull request; it asks
   first only before changing user-visible behaviour, what must hold, policy
@@ -495,6 +496,23 @@ prove are yours.
   only rewords text after a review clean on code gets a review of that diff
   alone,** because a pending check or a second whole-diff read costs a round
   and finds nothing new.
+- **A fix is committed and sent to Codex only after its own tests have
+  finished,** because a fix reviewed before it was tested buys a review round
+  for a defect its tests would have caught.
+- **On a second Codex finding in one mechanism, stop patching:** list every
+  state it can be in and who else can change it, then cover them in one commit
+  or replace it with a refusal that names its fix, because each patch made to
+  a reviewer's suggested remedy seeds the next finding.
+- **A note saying the code does what a must-hold forbids is not closed by
+  rewording docs:** fix it, or ask the conductor to accept a named residual,
+  because the next reviewer classes the same fact as blocking.
+- **A final review first follows the state:** for each step that reads state
+  and acts on it later, and each process or container the change starts,
+  stops, pauses or copies, the reviewer says what an interrupt, a second run,
+  a scheduled job or the operator can do in between, and where an outside
+  system's answer (Docker, the operating system, PostgreSQL) can differ from
+  the truth, because an audit of tests and text against what must hold misses
+  what another actor does between a check and an action.
 - **A guard that acts for the maintainer or marks a security boundary is
   briefed with its threat model** (what must never happen, which gaps are
   accepted) before code, its reviewers get the same brief, and it refuses

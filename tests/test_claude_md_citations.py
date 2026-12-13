@@ -45,7 +45,12 @@ CLAUDE_MD = ROOT / "CLAUDE.md"
 # Raised from 5,450 on 13 December 2026 by the maintainer's ruling, to admit
 # two maintainer-approved rules: a third final review that is not clean stops
 # the worker, and a text-only fix after a clean review is reviewed alone.
-WORD_CEILING = 5_550
+# Raised from 5,550 on 13 December 2026 by the maintainer's ruling, to admit
+# four maintainer-approved rules on fix rounds: tests finish before a fix is
+# committed and reviewed, a second Codex finding in one mechanism stops the
+# patching, a note on a broken must-hold is not closed by rewording, and a
+# final review first follows the state.
+WORD_CEILING = 5_770
 
 # Files whose mentions of CLAUDE.md are history or generated copies, not citations.
 SKIP = ("CLAUDE.md", "CHANGELOG.md", "llms.txt", "llms-full.txt", "tests/test_claude_md_citations.py")
