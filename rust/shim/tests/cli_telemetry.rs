@@ -188,7 +188,7 @@ fn fake_docker(home: &Path) -> PathBuf {
 case "$1" in
   inspect) case "$3" in *Running*) echo true;; *) echo rust;; esac; exit 0;;
   exec) case "$FAKE_MODE" in
-    ok) cat "$FAKE_REPORT"; exit 0;;
+    ok) while IFS= read -r line; do printf '%s\n' "$line"; done < "$FAKE_REPORT"; exit 0;;
     old) echo "unknown mode 'telemetry'; see: pseudolife-mcp --help" >&2; exit 2;;
     broken) echo "Error response from daemon: container is restarting" >&2; exit 1;;
     *) echo '{"record":"meta"}'; exit 0;;
