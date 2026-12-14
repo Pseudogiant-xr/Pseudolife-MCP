@@ -147,7 +147,22 @@ pub fn write(home: &Path, consent: Consent) -> Result<PathBuf, String> {
 /// A first-upgrade answer must lose to any choice made during the prompt,
 /// including a flag writer that runs before acquiring the update lock.
 pub fn write_first(home: &Path, consent: Consent) -> Result<PathBuf, String> {
-    save(home, consent, true)
+    write_first_with_sync(home, consent, |path| {
+        super::files::sync_parent(path).is_ok()
+    })
+}
+
+fn write_first_with_sync(
+    home: &Path,
+    consent: Consent,
+    sync: impl FnOnce(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    let path =
+        save(home, consent, true).map_err(|error| format!("could not save the answer: {error}"))?;
+    if !sync(&path) {
+        return Err("your answer was published and may already be active, but the folder could not be synced. A retry may use this choice without asking again".into());
+    }
+    Ok(path)
 }
 
 fn save(home: &Path, consent: Consent, first: bool) -> Result<PathBuf, String> {

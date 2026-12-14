@@ -226,17 +226,16 @@ impl Drop for StagedPrivate {
 }
 
 /// Publish a new private file without replacing a concurrent writer's file.
-/// The caller has checked the parent and created it if needed.
+/// The caller checks and creates the parent, then syncs it after publication.
 pub(crate) fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<(), SetupError> {
     let staged = StagedPrivate::new(path, bytes)?;
     // The reader refuses multiple links. A crash between link and unlink
     // would make the published answer unreadable even on the next run.
     removal::restore_exclusive(&staged.path, path)
-        .map_err(|error| file_error(path, publish_error(error)))?;
-    sync_parent(path)
+        .map_err(|error| file_error(path, publish_error(error)))
 }
 
-fn sync_parent(path: &Path) -> Result<(), SetupError> {
+pub(super) fn sync_parent(path: &Path) -> Result<(), SetupError> {
     #[cfg(unix)]
     fs::File::open(path.parent().ok_or_else(|| file_error(path, "parent"))?)
         .and_then(|file| file.sync_all())

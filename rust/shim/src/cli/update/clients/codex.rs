@@ -527,22 +527,39 @@ pub fn codex_step(
         &pin_in_codex,
         &|home, version, settled, pin| {
             reapprove_around_pin(home, version, settled, pin, &|| {
-                if options.unattended || options.as_json || options.check {
+                if options.check {
                     return None;
                 }
-                ask_consent(home, version)
+                ask_consent(home, version, !options.unattended && !options.as_json)
             })
         },
     );
     if result["state"] == "deferred" {
-        let args = retry_options(&options.daemon_url, options.allow_downgrade);
-        let retry = result["reapproval"]["retry"].as_str().unwrap_or_default();
-        let reason = result["reapproval"]["reason"].as_str().unwrap_or_default();
-        result["reapproval"]["detail"] = json!(format!(
-            "Codex plugin refresh deferred ({reason}). To choose whether updates may reapprove hooks, {retry}{args} in a terminal or add --codex-hook-trust yes or --codex-hook-trust no."
-        ));
+        finish_retry(
+            &mut result["reapproval"],
+            &options.daemon_url,
+            options.allow_downgrade,
+        );
     }
     result
+}
+
+pub(super) fn finish_retry(report: &mut Value, url: &str, downgrade: bool) {
+    let retry = format!(
+        "{}{}",
+        report["retry"].as_str().unwrap_or_default(),
+        retry_options(url, downgrade)
+    );
+    let reason = report["reason"].as_str().unwrap_or_default();
+    let terminal = if cfg!(windows) {
+        "in a terminal using PowerShell"
+    } else {
+        "in a terminal"
+    };
+    report["detail"] = json!(format!(
+        "Codex plugin refresh deferred ({reason}). To finish, {retry} {terminal}. To set or change your choice, add --codex-hook-trust yes or --codex-hook-trust no."
+    ));
+    report["retry"] = json!(retry);
 }
 
 /// Carry the original endpoint and downgrade permission across a client
@@ -822,7 +839,7 @@ fn not_found() -> Value {
 /// Config files alone cannot tell us whether another layer owns the pin.
 /// Keep plugins off so the question itself cannot trigger an auto-update.
 fn pin_candidate(home: &Path, version: &str) -> Option<Option<String>> {
-    use crate::setup::codex::{Client, marketplace};
+    use crate::setup::codex::{Client, Rpc, marketplace};
     let executable = codex_executable(home)?;
     let target = marketplace::release_ref(version)?;
     let scratch =
@@ -837,10 +854,29 @@ fn pin_candidate(home: &Path, version: &str) -> Option<Option<String>> {
         .await
         .ok()?;
         let read = client.read_config(scratch.path()).await;
+        let policy = client.rpc("configRequirements/read", json!({})).await;
         client.close().await;
-        let read = read.ok()?;
-        Some(candidate_version(&read, home, &target))
+        let Some(candidate) = candidate_version(&read.ok()?, home, &target) else {
+            return Some(None);
+        };
+        match managed_only(&policy.ok()?)? {
+            true => Some(None),
+            false => Some(Some(candidate)),
+        }
     })
+}
+
+/// Policy can disable plugin hooks while leaving their hashes in config.toml.
+/// An unreadable response cannot establish that the prompt applies.
+pub(super) fn managed_only(policy: &Value) -> Option<bool> {
+    match policy.get("requirements")? {
+        Value::Null => Some(false),
+        Value::Object(settings) => match settings.get("allowManagedHooksOnly") {
+            None | Some(Value::Null) => Some(false),
+            Some(value) => value.as_bool(),
+        },
+        _ => None,
+    }
 }
 
 pub(super) fn candidate_version(read: &Value, home: &Path, target: &str) -> Option<String> {
@@ -886,24 +922,49 @@ fn foreground() -> bool {
     }
 }
 
-fn ask_consent(home: &Path, version: &str) -> Option<Choice> {
+/// If a user suspends the question and resumes with bg, a terminal read
+/// would stop the updater again while it owns the lock. Block SIGTTIN on
+/// this thread for just the read so the terminal returns an error instead.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn read_answer(line: &mut String) -> Option<()> {
+    // SAFETY: the signal sets are local, initialized before use and the
+    // saved mask is restored on this same thread even when the read fails.
+    unsafe {
+        let mut set = std::mem::zeroed();
+        let mut previous = std::mem::zeroed();
+        if libc::sigemptyset(&mut set) != 0
+            || libc::sigaddset(&mut set, libc::SIGTTIN) != 0
+            || libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut previous) != 0
+        {
+            return None;
+        }
+        let read = std::io::stdin().read_line(line);
+        if libc::pthread_sigmask(libc::SIG_SETMASK, &previous, std::ptr::null_mut()) != 0 {
+            return None;
+        }
+        read.ok().map(|_| ())
+    }
+}
+
+fn ask_consent(home: &Path, version: &str, attended: bool) -> Option<Choice> {
     use std::io::{IsTerminal, Write};
     let mut out = std::io::stdout();
-    if !std::io::stdin().is_terminal() || !out.is_terminal() || !foreground() {
-        return None;
-    }
     let Some(before) = pin_candidate(home, version)? else {
         return Some(Choice::Ineligible);
     };
-    if !foreground() {
+    if !attended || !std::io::stdin().is_terminal() || !out.is_terminal() || !foreground() {
         return None;
     }
     write!(out, "PseudoLife's Codex hooks run outside the sandbox, and their scripts can change with each release.\nLet this and later updates reapprove your approved hooks for each release they install? Otherwise review them in Codex after each plugin change. [y/N] ").ok()?;
     out.flush().ok()?;
     let mut line = String::new();
+    #[cfg(unix)]
+    read_answer(&mut line)?;
+    #[cfg(not(unix))]
     std::io::stdin().read_line(&mut line).ok()?;
     let answer = parse_answer(&line)?;
-    if pin_candidate(home, version)?.as_ref() != Some(&before) {
+    if !foreground() || pin_candidate(home, version)?.as_ref() != Some(&before) {
         return None;
     }
     Some(Choice::Answer(answer))
@@ -954,7 +1015,7 @@ pub(super) fn first_upgrade(
     }
     match consent::write_first(home, answer) {
         Ok(_) => None,
-        Err(error) => Some(defer(&format!("could not save the answer: {error}"))),
+        Err(error) => Some(defer(&error)),
     }
 }
 

@@ -2037,3 +2037,34 @@ fn deferred_retry_preserves_a_remote_target_and_explicit_downgrade() {
     );
     assert!(!codex::retry_options("https://example.com/?private", false).contains("private"));
 }
+
+#[test]
+fn deferred_retry_matches_the_command_in_the_notice() {
+    let mut report = json!({"retry": "rerun pseudolife-mcp update --clients-only --tag 0.30.0", "reason": "no answer recorded"});
+    codex::finish_retry(&mut report, "https://example.com:8443", true);
+    let retry = report["retry"].as_str().unwrap();
+    assert_eq!(
+        retry,
+        "rerun pseudolife-mcp update --clients-only --tag 0.30.0 --daemon-url 'https://example.com:8443' --allow-downgrade"
+    );
+    let detail = report["detail"].as_str().unwrap();
+    assert!(detail.contains(retry));
+    assert_eq!(detail.contains("PowerShell"), cfg!(windows));
+}
+
+#[test]
+fn consent_needs_a_readable_policy_that_allows_plugin_hooks() {
+    for (requirements, expected) in [
+        (Value::Null, Some(false)),
+        (json!({}), Some(false)),
+        (json!({"allowManagedHooksOnly":false}), Some(false)),
+        (json!({"allowManagedHooksOnly":true}), Some(true)),
+        (json!({"allowManagedHooksOnly":"true"}), None),
+    ] {
+        assert_eq!(
+            codex::managed_only(&json!({"requirements":requirements})),
+            expected
+        );
+    }
+    assert_eq!(codex::managed_only(&json!({})), None);
+}
