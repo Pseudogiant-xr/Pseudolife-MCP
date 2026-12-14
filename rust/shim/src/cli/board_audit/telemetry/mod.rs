@@ -33,6 +33,9 @@ const DEFAULT_WINDOW_DAYS: f64 = 7.0;
 const DEADLINE: Duration = Duration::from_secs(240);
 /// The largest report accepted from a container: a report is a few kilobytes.
 const MAX_REPORT_BYTES: usize = 1 << 20;
+/// The container run is given a little longer than the read inside it, so the
+/// inside's own, more specific refusal arrives first.
+const CONTAINER_DEADLINE: Duration = Duration::from_secs(260);
 
 fn fail(message: impl std::fmt::Display) -> u8 {
     crate::stderrln!("pseudolife-mcp telemetry: {message}");
@@ -213,10 +216,8 @@ async fn from_container(since: f64, until: f64) -> Result<String, u8> {
     };
     let arguments: Vec<OsString> = vec![
         "report".into(),
-        "--since".into(),
-        crate::cli::pyjson::float_repr(since).into(),
-        "--until".into(),
-        crate::cli::pyjson::float_repr(until).into(),
+        format!("--since={}", crate::cli::pyjson::float_repr(since)).into(),
+        format!("--until={}", crate::cli::pyjson::float_repr(until)).into(),
     ];
     let invocation = crate::pg::resolution::container_exec_for_engine(
         &docker,
@@ -238,14 +239,14 @@ async fn from_container(since: f64, until: f64) -> Result<String, u8> {
         .map_err(|_| {
             fail("could not start docker; start Docker, or set PSEUDOLIFE_MCP_DATABASE_URL to the bank's database URL")
         })?;
-    let output = match tokio::time::timeout(DEADLINE, child.wait_with_output()).await {
+    let output = match tokio::time::timeout(CONTAINER_DEADLINE, child.wait_with_output()).await {
         Ok(Ok(output)) => output,
         Ok(Err(_)) => {
             return Err(fail(
                 "the container run could not be read; nothing was written; rerun the report",
             ));
         }
-        Err(_) => return Err(fail(deadline_message())),
+        Err(_) => return Err(fail(deadline_message(CONTAINER_DEADLINE))),
     };
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
@@ -278,10 +279,10 @@ async fn from_container(since: f64, until: f64) -> Result<String, u8> {
     Ok(text)
 }
 
-fn deadline_message() -> String {
+fn deadline_message(limit: Duration) -> String {
     format!(
         "the read ran past {} seconds (a stalled connection never answers the database's own timeouts); nothing was written; rerun the report, or narrow it with --since and --until",
-        DEADLINE.as_secs()
+        limit.as_secs()
     )
 }
 
@@ -294,7 +295,7 @@ async fn bounded<T>(
     match tokio::time::timeout(limit, work).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(message)) => Err(message.to_owned()),
-        Err(_) => Err(deadline_message()),
+        Err(_) => Err(deadline_message(limit)),
     }
 }
 
@@ -424,8 +425,10 @@ mod tests {
             std::future::pending::<Result<(), query::Refusal>>(),
         ));
         let message = stalled.unwrap_err();
-        assert!(message.contains("ran past 240 seconds"), "{message}");
-        assert!(message.contains("nothing was written") && message.contains("rerun"));
+        assert!(message.contains("ran past") && message.contains("nothing was written"));
+        assert!(message.contains("rerun"), "{message}");
+        assert!(deadline_message(DEADLINE).contains("ran past 240 seconds"));
+        assert!(deadline_message(CONTAINER_DEADLINE).contains("ran past 260 seconds"));
         // A prompt answer, good or refused, passes through untouched.
         assert_eq!(
             runtime.block_on(bounded(Duration::from_secs(5), async {

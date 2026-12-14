@@ -55,7 +55,7 @@ def run(candidate, home, *args, dsn=None, extra=None, timeout=60):
     if dsn is not None:
         env["PSEUDOLIFE_MCP_DATABASE_URL"] = dsn
     env.update(extra or {})
-    return subprocess.run([candidate, "telemetry", *map(str, args)], env=env,
+    return subprocess.run([candidate, "telemetry", *map(str, args)], env=env, cwd=home,
                           capture_output=True, timeout=timeout)
 
 
@@ -420,8 +420,8 @@ def test_container_route_writes_the_same_report_whole_or_not_at_all(candidate, b
 @pytest.mark.skipif(os.name == "nt", reason="the fake docker is a shell script")
 @pytest.mark.parametrize("mode,needle,absent", [
     ("old", b"predates this command", b"container is restarting"),
-    ("broken", b"container is restarting", b"predates this command"),
-    ("cut", b"end record", b"predates this command"),
+    ("broken", b"container is restarting", b"update the daemon"),
+    ("cut", b"end record", b"update the daemon"),
 ])
 def test_container_route_failures_name_their_cause_and_leave_nothing(
         candidate, bank, home, mode, needle, absent):

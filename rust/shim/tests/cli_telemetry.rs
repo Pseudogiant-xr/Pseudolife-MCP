@@ -23,6 +23,10 @@ impl Drop for Directory {
 }
 
 fn run(home: &Path, arguments: &[&str]) -> Output {
+    run_with(home, arguments, &[])
+}
+
+fn run_with(home: &Path, arguments: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Output {
     let mut command =
         common::cli::cleared_command(Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")));
     command
@@ -35,6 +39,9 @@ fn run(home: &Path, arguments: &[&str]) -> Output {
         .env("LOCALAPPDATA", home)
         .env("XDG_CONFIG_HOME", home)
         .env("PATH", home.join("no-programs"));
+    for (key, value) in env {
+        command.env(key, value);
+    }
     let output: Output = command.output().unwrap();
     output
 }
@@ -160,4 +167,134 @@ fn a_bank_less_shell_names_how_to_reach_one() {
     let stderr = text(&output.stderr);
     assert!(stderr.contains("PSEUDOLIFE_MCP_DATABASE_URL"), "{stderr}");
     assert!(stderr.contains("telemetry report"), "{stderr}");
+}
+
+// The container route runs the command through `docker exec`. These cases stand a
+// fake `docker` in for it (a shell script, or a batch file on Windows) so the
+// real spawn, pipes, completeness check and `--out` publication run without a
+// daemon or a database. On Windows they are ignored by default: they rest on
+// process spawn and atomic replace, which first need 20 clean hosted
+// `windows-latest` runs (CLAUDE.md); run them on the Windows dev VM with
+// `--ignored`.
+const CANNED: &str = "{\"record\":\"meta\"}\n{\"record\":\"end\",\"records\":2}\n";
+
+#[cfg(unix)]
+fn fake_docker(home: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = home.join("fake-docker");
+    std::fs::write(
+        &path,
+        r#"#!/bin/sh
+case "$1" in
+  inspect) case "$3" in *Running*) echo true;; *) echo rust;; esac; exit 0;;
+  exec) case "$FAKE_MODE" in
+    ok) cat "$FAKE_REPORT"; exit 0;;
+    old) echo "unknown mode 'telemetry'; see: pseudolife-mcp --help" >&2; exit 2;;
+    broken) echo "Error response from daemon: container is restarting" >&2; exit 1;;
+    *) echo '{"record":"meta"}'; exit 0;;
+  esac;;
+esac
+exit 64
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(windows)]
+fn fake_docker(home: &Path) -> PathBuf {
+    let path = home.join("fake-docker.cmd");
+    std::fs::write(
+        &path,
+        "@echo off\r\n\
+if \"%~1\"==\"inspect\" goto inspect\r\n\
+if \"%~1\"==\"exec\" goto exec\r\n\
+exit /b 64\r\n\
+:inspect\r\n\
+if \"%~3\"==\"{{.State.Running}}\" (echo true) else (echo rust)\r\n\
+exit /b 0\r\n\
+:exec\r\n\
+if \"%FAKE_MODE%\"==\"ok\" (type \"%FAKE_REPORT%\" & exit /b 0)\r\n\
+if \"%FAKE_MODE%\"==\"old\" (echo unknown mode 'telemetry'; see: pseudolife-mcp --help 1>&2 & exit /b 2)\r\n\
+if \"%FAKE_MODE%\"==\"broken\" (echo Error response from daemon: container is restarting 1>&2 & exit /b 1)\r\n\
+echo {\"record\":\"meta\"}\r\n\
+exit /b 0\r\n",
+    )
+    .unwrap();
+    path
+}
+
+fn container(home: &Path, mode: &str, arguments: &[&str]) -> Output {
+    let docker = fake_docker(home);
+    let report = home.join("canned.jsonl");
+    std::fs::write(&report, CANNED).unwrap();
+    run_with(
+        home,
+        arguments,
+        &[
+            ("PSEUDOLIFE_DOCKER", docker.as_os_str()),
+            ("FAKE_MODE", std::ffi::OsStr::new(mode)),
+            ("FAKE_REPORT", report.as_os_str()),
+        ],
+    )
+}
+
+fn staged_files(home: &Path) -> Vec<String> {
+    std::fs::read_dir(home)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with('.'))
+        .collect()
+}
+
+const WINDOW: [&str; 5] = ["report", "--since", "1800000000", "--until", "1800086400"];
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "process spawn and atomic replace: run on the Windows dev VM with --ignored"
+)]
+fn the_container_route_writes_a_complete_report_whole_or_to_stdout() {
+    let home = Directory::new();
+    let out = [WINDOW.as_slice(), &["--out", "report.jsonl"]].concat();
+    let output = container(&home.0, "ok", &out);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(output.stdout.is_empty());
+    assert!(text(&output.stderr).contains("running it inside the pseudolife-mcp-daemon container"));
+    assert_eq!(
+        text(&std::fs::read(home.0.join("report.jsonl")).unwrap()),
+        CANNED
+    );
+    assert!(staged_files(&home.0).is_empty(), "no staging file is left");
+    let again = container(&home.0, "ok", &out);
+    assert_eq!(again.status.code(), Some(2));
+    assert!(text(&again.stderr).contains("choose an unused --out path"));
+    let stdout = container(&home.0, "ok", &WINDOW);
+    assert_eq!(stdout.status.code(), Some(0));
+    assert_eq!(text(&stdout.stdout), CANNED);
+}
+
+#[test]
+#[cfg_attr(
+    windows,
+    ignore = "process spawn and atomic replace: run on the Windows dev VM with --ignored"
+)]
+fn container_failures_name_their_cause_and_never_advise_an_update_they_did_not_diagnose() {
+    for (mode, needle, forbidden) in [
+        ("old", "predates this command", "container is restarting"),
+        ("broken", "container is restarting", "update the daemon"),
+        ("cut", "without its end record", "update the daemon"),
+    ] {
+        let home = Directory::new();
+        let out = [WINDOW.as_slice(), &["--out", "failed.jsonl"]].concat();
+        let output = container(&home.0, mode, &out);
+        assert_eq!(output.status.code(), Some(2), "{mode}");
+        assert!(output.stdout.is_empty(), "{mode}");
+        let stderr = text(&output.stderr);
+        assert!(stderr.contains(needle), "{mode}: {stderr}");
+        assert!(!stderr.contains(forbidden), "{mode}: {stderr}");
+        assert!(!home.0.join("failed.jsonl").exists(), "{mode}");
+        assert!(staged_files(&home.0).is_empty(), "{mode}");
+    }
 }
