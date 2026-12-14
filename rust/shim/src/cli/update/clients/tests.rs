@@ -1472,11 +1472,15 @@ fn without_a_yes_the_reapproval_starts_nothing() {
         *pinned.borrow_mut() += 1;
         json!({"state": "pinned", "ref": "v0.29.0"})
     };
-    let (pin_report, again) = codex::reapprove_around_pin(&home, "0.29.0", None, &pin);
+    let (pin_report, again) = codex::reapprove_around_pin(&home, "0.29.0", None, &pin, &|| {
+        panic!("unexpected question")
+    });
     assert_eq!(pin_report["state"], "pinned");
     assert_eq!(again.unwrap()["state"], NO_CONSENT);
     consent::write(&home, Consent::No).unwrap();
-    let (_, again) = codex::reapprove_around_pin(&home, "0.29.0", None, &pin);
+    let (_, again) = codex::reapprove_around_pin(&home, "0.29.0", None, &pin, &|| {
+        panic!("unexpected question")
+    });
     assert_eq!(again.unwrap()["state"], OFF);
     assert_eq!(*pinned.borrow(), 2);
     // A marketplace the pin leaves alone: no re-approval report at all, even
@@ -1484,7 +1488,9 @@ fn without_a_yes_the_reapproval_starts_nothing() {
     consent::write(&home, Consent::Yes).unwrap();
     let left = json!({"state": "left", "detail": "it follows main, which you chose"});
     let (pin_report, again) =
-        codex::reapprove_around_pin(&home, "0.29.0", Some(left.clone()), &pin);
+        codex::reapprove_around_pin(&home, "0.29.0", Some(left.clone()), &pin, &|| {
+            panic!("unexpected question")
+        });
     assert_eq!(pin_report, left);
     assert!(again.is_none());
     assert_eq!(*pinned.borrow(), 2, "a settled outcome is not pinned again");
@@ -1749,12 +1755,13 @@ fn a_real_codex_reapproves_the_hooks_a_release_update_moved() {
     });
     let approved = list("hooks/list after approving");
     assert!(approved.iter().all(|h| h["trustStatus"] == "trusted"));
-    consent::write(&home, Consent::Yes).unwrap();
+    assert_eq!(consent::read(&home), consent::Recorded::Absent);
 
     // The update's own pin, nothing staged: it must move the copy itself.
     let pin = |home: &Path, version: &str| codex::pin_in_codex(home, version);
     let settled = marketplace::settled(&home, "0.29.0");
-    let (pinned, again) = codex::reapprove_around_pin(&home, "0.29.0", settled, &pin);
+    let (pinned, again) =
+        codex::reapprove_around_pin(&home, "0.29.0", settled, &pin, &|| Some(Consent::Yes));
     println!("pin: {pinned}\nre-approval: {}", again.as_ref().unwrap());
     let again = again.unwrap();
     assert_eq!(pinned["state"], marketplace::PINNED, "{pinned}");
@@ -1777,7 +1784,9 @@ fn a_real_codex_reapproves_the_hooks_a_release_update_moved() {
 
     let settled = marketplace::settled(&home, "0.29.0");
     assert!(settled.is_some(), "the copy follows 0.29.0 now");
-    let (_, rerun) = codex::reapprove_around_pin(&home, "0.29.0", settled, &pin);
+    let (_, rerun) = codex::reapprove_around_pin(&home, "0.29.0", settled, &pin, &|| {
+        panic!("unexpected question")
+    });
     let rerun = rerun.unwrap();
     println!("rerun: {rerun}");
     assert_eq!(rerun["state"], CURRENT, "{rerun}");
@@ -1844,4 +1853,112 @@ fn the_refused_hooks_notice_says_how_to_say_yes_only_without_an_answer() {
     // Hooks that run need no notice, answer or not.
     let current = json!({"state": "current", "reapproval": {"state": "no-consent"}});
     assert!(codex_reapproval_text(Some(&current)).is_empty());
+}
+
+fn prior_approval(home: &Path) {
+    use crate::setup::codex::reapproval::installed_root;
+    use crate::setup::codex_hook_trust::bundle_hash;
+    let file = home.join("config.toml");
+    let config = fs::read_to_string(&file).unwrap();
+    let hash = bundle_hash(&installed_root(home)).unwrap();
+    fs::write(file, format!("{config}\n[hooks.state.\"pseudolife-memory@pseudolife-mcp:hooks/hooks.json:session_end:0:0\"]\ntrusted_hash = \"sha256:{}\"\ntrusted_content_hash = \"{hash}\"\n", "a".repeat(64))).unwrap();
+}
+
+#[test]
+fn first_upgrade_without_input_preserves_the_approved_copy() {
+    let f = Fixture::new();
+    let home = pinnable(&f, "old\n");
+    prior_approval(&home);
+    let runner = Fake::new(|_: &[&str], _: Option<&Path>| panic!("unexpected refresh"));
+    let report = codex::step_around(
+        &home,
+        None,
+        Some("new"),
+        &json!({"state":"installed:0.30.0"}),
+        &f.path,
+        &runner,
+        &|_, _| panic!("pin before consent"),
+        &|h, v, s, p| codex::reapprove_around_pin(h, v, s, p, &|| None),
+    );
+    assert_eq!(report["state"], "deferred");
+    assert!(codex_reapproval_text(Some(&report)).contains("--clients-only --tag 0.30.0"));
+    assert_eq!(
+        crate::setup::codex_hook_consent::read(&home),
+        crate::setup::codex_hook_consent::Recorded::Absent
+    );
+}
+
+#[test]
+fn first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no() {
+    use crate::setup::codex_hook_consent::{self as consent, Consent, Recorded};
+    for answer in [Consent::Yes, Consent::No] {
+        let f = Fixture::new();
+        let home = pinnable(&f, "old\n");
+        prior_approval(&home);
+        let pin = |h: &Path, _: &str| {
+            assert_eq!(consent::read(h), Recorded::Answer(answer));
+            json!({"state":"pinned","ref":"v0.30.0"})
+        };
+        let ask = || Some(answer);
+        assert!(codex::first_upgrade(&home, "0.30.0", &ask).is_none());
+        assert!(codex::first_upgrade(&home, "0.30.0", &|| panic!("asked twice")).is_none());
+        let (_, report) = codex::reapprove_with(
+            &home,
+            "0.30.0",
+            None,
+            &pin,
+            &Sessions {
+                log: RefCell::default(),
+            },
+        );
+        assert_eq!(
+            report.unwrap()["state"],
+            if answer == Consent::Yes {
+                "reapproved"
+            } else {
+                "off"
+            }
+        );
+    }
+    let f = Fixture::new();
+    let home = pinnable(&f, "old\n");
+    prior_approval(&home);
+    let deferred = codex::first_upgrade(&home, "0.30.0", &|| {
+        consent::write(&home, Consent::No).unwrap();
+        Some(Consent::Yes)
+    });
+    assert_eq!(deferred.unwrap()["state"], "deferred");
+    assert_eq!(consent::read(&home), Recorded::Answer(Consent::No));
+}
+
+#[test]
+fn first_upgrade_skips_disabled_stale_and_unrecognised_choices() {
+    use crate::setup::codex_hook_consent as consent;
+    for case in [
+        "disabled",
+        "stale",
+        "unrecognised",
+        "hooks-off",
+        "plugin-off",
+    ] {
+        let f = Fixture::new();
+        let home = pinnable(&f, "old\n");
+        prior_approval(&home);
+        let file = home.join("config.toml");
+        let config = fs::read_to_string(&file).unwrap();
+        match case {
+            "disabled" => fs::write(file, format!("{config}enabled = false\n")).unwrap(),
+            "stale" => fs::write(
+                crate::setup::codex::reapproval::installed_root(&home).join("release.json"),
+                "{}",
+            )
+            .unwrap(),
+            "unrecognised" => f.write(&consent::record_path(&home), &json!({"consent":"yes"})),
+            "hooks-off" => {
+                fs::write(file, format!("{config}\n[features]\nhooks = false\n")).unwrap()
+            }
+            _ => fs::write(file, config.replace("enabled = true", "enabled = false")).unwrap(),
+        }
+        assert!(codex::first_upgrade(&home, "0.30.0", &|| panic!("{case}")).is_none());
+    }
 }

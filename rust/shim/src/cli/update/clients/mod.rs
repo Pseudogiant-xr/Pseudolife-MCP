@@ -46,6 +46,7 @@ pub fn run_steps(
     source: &str,
     daemon_digest: Option<&str>,
     reinstall: bool,
+    attended: bool,
     after_shim: Option<&mut AfterShim>,
 ) -> Value {
     let mut report = json!({});
@@ -86,7 +87,7 @@ pub fn run_steps(
         // The release the shim step installed is the one Codex's
         // marketplace is pinned to, never the daemon's or the newest (#2290).
         let shim = report["shim"].clone();
-        report["codex"] = codex::codex_step(repo, daemon_digest, &shim);
+        report["codex"] = codex::codex_step(repo, daemon_digest, &shim, attended);
     }
     if let Some(step) = autostart_step(repo) {
         report["autostart"] = step;

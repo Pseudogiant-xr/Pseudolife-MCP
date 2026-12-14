@@ -36,7 +36,8 @@
 //! - T6: the write goes through Codex's versioned configuration API
 //!   (`config/batchWrite` with `expectedVersion`, through [`WritePlan`]:
 //!   backup, lock, verify, rollback); a concurrent change refuses.
-//! - T7: one line says what happened; nothing prompts.
+//! - T7: unattended updates never prompt. The first attended release
+//!   refresh may ask for standing consent before entering this gate.
 //! - T8: the tag, the shim's release and the copy's `release.json` agree;
 //!   the retry entry is bound to the release, the Codex home and the old
 //!   copy's hash. A downgrade the user asked for (`update --tag <older>`)
@@ -291,6 +292,33 @@ pub fn gate(home: &Path) -> Option<Value> {
             ),
         )),
     }
+}
+
+/// A reason to ask before replacing this copy, never permission to write.
+/// Preparation still checks the actual user layer and the complete set of
+/// entries. A stale or disabled sibling does not cancel a working handler.
+pub fn has_current_approval(home: &Path, keys: &[String]) -> bool {
+    let Some(user) = std::fs::read_to_string(home.join("config.toml"))
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
+        .and_then(|config| serde_json::to_value(config).ok())
+    else {
+        return false;
+    };
+    if user["plugins"][PLUGIN]["enabled"] != true
+        || user["features"]["hooks"] == false
+        || user["features"]["plugins"] == false
+        || ours(&user).is_err()
+    {
+        return false;
+    }
+    let Ok(bundle) = bundle_hash(&installed_root(home)) else {
+        return false;
+    };
+    keys.iter().any(|key| {
+        matches!(Entry::parse(key, &user["hooks"]["state"][key]),
+            Ok(Entry::Approved { content, .. }) if content == bundle)
+    })
 }
 
 /// Before the pin: every check that reads, the release clone, and the retry

@@ -1155,6 +1155,7 @@ impl Update {
         let reinstall = self.o.reinstall;
         let mut outcome = None;
         let mut shim_printed = false;
+        let attended = !self.o.unattended && !self.o.as_json && !self.o.check;
         let report = if handoff::hands_off(repo, &self.o.handoff) {
             let daemon_url = self.o.daemon_url.clone();
             // PowerShell runs a quoted path only after its call operator.
@@ -1206,6 +1207,7 @@ impl Update {
                 source,
                 digest,
                 reinstall,
+                attended,
                 Some(&mut after_shim),
             )
         } else {
@@ -1215,6 +1217,7 @@ impl Update {
                 source,
                 digest,
                 reinstall,
+                attended,
                 None,
             )
         };

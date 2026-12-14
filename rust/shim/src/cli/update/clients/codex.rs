@@ -1,5 +1,6 @@
 use super::*;
 use crate::setup::codex::reapproval;
+use crate::setup::codex_hook_consent::{self as consent, Consent, Recorded};
 use crate::setup::codex_launchers::{LAUNCHERS, launcher_previous};
 use plugin::{MARKETPLACE, PLUGIN, normalized_file};
 use sha2::{Digest, Sha256};
@@ -510,7 +511,12 @@ pub(super) fn shim_release(shim: &Value) -> Option<String> {
 /// `setup::codex::marketplace`), approving the hooks again around that pin
 /// when the user said yes (`setup::codex::reapproval`), then checks the
 /// hooks against what Codex installed. Checkout mode never moves the ref.
-pub fn codex_step(repo: Option<&Path>, daemon_digest: Option<&str>, shim: &Value) -> Value {
+pub fn codex_step(
+    repo: Option<&Path>,
+    daemon_digest: Option<&str>,
+    shim: &Value,
+    attended: bool,
+) -> Value {
     step_around(
         &registrations::codex_home(),
         repo,
@@ -519,7 +525,11 @@ pub fn codex_step(repo: Option<&Path>, daemon_digest: Option<&str>, shim: &Value
         &plugins_root(),
         &NativeRunner,
         &pin_in_codex,
-        &reapprove_around_pin,
+        &|home, version, settled, pin| {
+            reapprove_around_pin(home, version, settled, pin, &|| {
+                attended.then(ask_consent).flatten()
+            })
+        },
     )
 }
 
@@ -609,6 +619,11 @@ pub(super) fn step_around(
             ),
         ),
     });
+    // Neither the pin nor the fallback marketplace upgrade may move a
+    // working copy before the user can answer. Skip the stale-copy advice too.
+    if let Some(deferred) = pinned.as_ref().filter(|p| p["state"] == "deferred") {
+        return deferred.clone();
+    }
     let at_release = pinned.as_ref().is_some_and(|p| {
         matches!(
             p["state"].as_str(),
@@ -771,13 +786,76 @@ fn not_found() -> Value {
     reapproval::refused("the Codex CLI was not found", reapproval::APPROVE_ONCE)
 }
 
+fn ask_consent() -> Option<Consent> {
+    use std::io::{IsTerminal, Write};
+    let mut out = std::io::stdout();
+    if !std::io::stdin().is_terminal() || !out.is_terminal() {
+        return None;
+    }
+    write!(out, "PseudoLife's Codex hooks run outside the sandbox, and their scripts can change with each release.\nLet this and later updates reapprove your approved hooks for each release they install? Otherwise review them in Codex after each plugin change. [y/N] ").ok()?;
+    out.flush().ok()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).ok()?;
+    if !line.ends_with('\n') {
+        return None;
+    }
+    match line.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => Some(Consent::Yes),
+        "" | "n" | "no" => Some(Consent::No),
+        _ => None,
+    }
+}
+
+/// Only a release pin that could replace an approved copy needs a decision.
+/// A client-only hand-off from an older updater has closed stdin. Never
+/// reopen a terminal or interpret its EOF as an answer.
+pub(super) fn first_upgrade(
+    home: &Path,
+    version: &str,
+    ask: &dyn Fn() -> Option<Consent>,
+) -> Option<Value> {
+    if consent::read(home) != Recorded::Absent {
+        return None;
+    }
+    let root = cached_plugin_root(home)?;
+    let keys = handler_keys(&manifest(
+        &normalized_file(&root.join("hooks/hooks.json")).ok()?,
+    )?)?;
+    if !reapproval::has_current_approval(home, &keys) {
+        return None;
+    }
+    let defer = |reason: &str| {
+        json!({
+            "state": "deferred", "detail": "kept the installed Codex plugin and its hook approvals",
+            "reapproval": {"state": "deferred", "detail": format!(
+                "Codex plugin refresh deferred ({reason}). To choose whether updates may reapprove hooks, {} in a terminal or add --codex-hook-trust yes or --codex-hook-trust no.", reapproval::rerun(version))}
+        })
+    };
+    let Some(answer) = ask() else {
+        return Some(defer("no answer recorded"));
+    };
+    if consent::read(home) != Recorded::Absent {
+        return Some(defer("the recorded choice changed while waiting"));
+    }
+    match consent::write(home, answer) {
+        Ok(_) => None,
+        Err(error) => Some(defer(&format!("could not save the answer: {error}"))),
+    }
+}
+
 /// The re-approval around the real pin, with the user's Codex.
 pub(super) fn reapprove_around_pin(
     home: &Path,
     version: &str,
     settled: Option<Value>,
     pin: &dyn Fn(&Path, &str) -> Value,
+    ask: &dyn Fn() -> Option<Consent>,
 ) -> (Value, Option<Value>) {
+    if settled.is_none()
+        && let Some(deferred) = first_upgrade(home, version, ask)
+    {
+        return (deferred, None);
+    }
     reapprove_with(
         home,
         version,
@@ -1466,6 +1544,12 @@ fn manual_hooks(home: &Path, repo: Option<&Path>, refresh: bool) -> Result<Value
 /// later updates approve them when this update had no answer to act on.
 pub fn codex_reapproval_text(report: Option<&Value>) -> String {
     use crate::setup::codex::reapproval::{HOW_TO_SAY_YES, NO_CONSENT};
+    if let Some(deferred) = report.filter(|r| r["state"] == "deferred") {
+        return deferred["reapproval"]["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+    }
     let text = refused_hooks_text(report);
     if !text.is_empty() && report.is_some_and(|r| r["reapproval"]["state"] == NO_CONSENT) {
         return format!("{text}\n  {HOW_TO_SAY_YES}");
