@@ -1332,8 +1332,9 @@ relaunch — closing the window does not reload the config.
 **Codex** — the installer's default (shim mode) wires the same stdio shim, so a
 Codex session gets its own tier-1 identity instead of inheriting a
 concurrent Claude session's episode. By hand, with the native client the
-installer set up and the same owner-only `<token-file>` as the Claude
-wiring above:
+installer set up and an owner-only token file for Codex (the installer
+writes one; with per-principal tokens, another client's file would make
+Codex act as that client):
 
 ```bash
 codex mcp add pseudolife-memory \
@@ -1604,8 +1605,9 @@ targets change nothing.
     `0` disables — is refused with `would_delete` until the call repeats
     with `confirm_bulk=true`.
   - Forgetting an entry also retires the dream edges and lessons it was
-    the last surviving source of, and each current fact that only
-    forgotten notes supplied and nobody wrote or confirmed by hand
+    the last surviving source of, and each current or contested fact whose
+    every supplying note is forgotten or no longer current and nobody wrote
+    or confirmed by hand
     (`memory_fact_set`, `memory_set_add`, `memory_fact_resolve`, the
     Console), keeping them as history and naming the facts under
     `facts_retired` (the first 20) with `facts_retired_count`; it queues
@@ -1621,8 +1623,9 @@ targets change nothing.
     leads and check each slot you know the note fed with
     `memory_fact_get`, because a value or member written or confirmed by
     hand stays current unlisted; remove what remains with
-    `memory_set_remove` for a list member, `memory_fact_set` for a value,
-    or `memory_forget(scope="fact", entity, attribute)` for the slot.
+    `memory_set_remove` for a list member, `memory_fact_set` for a value
+    (check that the answer's `action` is `superseded`, not `confirmed`), or
+    `memory_forget(scope="fact", entity, attribute)` for the slot.
 - **`lesson` and `world` scopes retire the slot** with an audit row and are
   reversible with
   `memory_graph_review(action="restore_slot", store=..., src="entity|attribute")`.

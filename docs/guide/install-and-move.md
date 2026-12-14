@@ -589,12 +589,17 @@ not remove it by hand. To follow later releases, run the printed command
 once, as the same user, from Windows PowerShell opened with Run as
 administrator; it carries over the task's settings file and, where the task
 has them, `--repo`, `--receipt-dir` and `--task-logon-type S4U`, and names
-the stable launcher both as the program and as `--native-exe`. For a Claude task on the default settings file it is:
+the stable launcher both as the program and as `--native-exe`. Use the
+command update printed. For an Interactive Claude task on the default
+settings file, with no `--repo` or `--receipt-dir`, it is:
 
 ```powershell
 $launcher = Join-Path $env:LOCALAPPDATA 'pseudolife-mcp\bin\pseudolife-mcp.exe'
 & $launcher extractor-shim install-autostart claude --env-file "$env:USERPROFILE\.pseudolife-mcp\extractor-shims.env" --native-exe $launcher
 ```
+
+Leaving `--task-logon-type S4U` off an S4U task registers it as Interactive,
+which then starts only while you are signed in.
 
 If the note says the runtime is no longer installed, the task cannot start
 until that command runs. Update rewrites the apply command on the first line
@@ -634,11 +639,12 @@ Release-mode update backs the bank up and tags the daemon's rollback image
 before anything moves, and recreates PostgreSQL itself only when the shipped
 Compose files (an installer's or update's) created it, so on this stack it
 leaves PostgreSQL as it is; with `--no-backup` it leaves PostgreSQL as it is
-everywhere. An installer rerun, which this stack's hosts run client-only
-(above), backs up, checks the new image and tags the running one before it
+everywhere. An installer rerun on this stack's hosts is client-only (above)
+and never touches PostgreSQL; on a Docker install the installer manages, a
+rerun backs up, checks the new image and tags the running one before it
 replaces PostgreSQL ([PostgreSQL on a rerun](#daemon-engine)). A manager
-redeploy runs neither, so it takes no backup, compares no image and tags
-nothing for rollback.
+redeploy runs none of this, so it takes no backup, compares no image and
+tags nothing for rollback.
 
 If the manager keeps its compose files inside its own container (Portainer
 commonly does), update finds them missing on the host and refuses, naming

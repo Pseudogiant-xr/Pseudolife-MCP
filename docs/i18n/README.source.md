@@ -129,9 +129,9 @@ sessions, the **dream** distils the stream into canonical facts, graph
 relations, and procedural lessons. Where session hooks are installed — the
 Claude Code plugin, the installer's Claude Code `settings.json` hook, or
 verified Codex hooks — a briefing at the start of a new session injects what
-the memory is unsure about, lessons from past work, and where you left off,
-and a resumed or compacted session gets a shorter pointer to it instead. The
-installer sets up no such hooks for Gemini CLI or other MCP agents, so those
+the memory is unsure about, lessons from past work, and where you left off
+(the plugin's hook gives a resumed or compacted session a shorter pointer to
+it instead). The installer sets up no such hooks for Gemini CLI or other MCP agents, so those
 setups get no briefing; the MCP
 server's own short instructions still ask the agent to search memory at
 task start. Retrieval blends semantic search over the associative store

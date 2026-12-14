@@ -126,7 +126,7 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Writer keying / per-principal tokens** | Narrows the blast radius of a leaked credential: a matched per-principal token *becomes* its caller's writer id, where the singular shared token's holder may assert any writer via `X-PL-Writer` | Single token / open loopback |
 | **Source exclusion from consolidation** (`memory.dream.exclude_sources`, default `consolidation` / `reflection` / `status` / `log` / `digest`) | Keeps high-volume, low-value chatter out of the dream's input entirely — those entries stay searchable but are never mined for facts or graph edges, shrinking the surface that can reach canonical authority | On |
 | **Serving-side quarantine** (`stale_policy`: `annotate` \| `demote` \| `quarantine`) | Not poisoning per se, but the same family: a fact past twice its TTL is flagged `stale`, can be demoted below fresh records, or — at `quarantine` — has its `value` replaced by a wrapper with the original moved to `last_known_value`, so a rotted value cannot be read as current. `stale: true` means *re-verify at the source*, never "the value is wrong" | `annotate` (flag only) |
-| **`memory_forget` + engram links** | Remediation. `scope="memory"`/`"fact"` hard-delete; `scope="lesson"`/`"world"` retire (status flips, row kept with a `store_decisions` audit trail, undoable via `restore_slot` until compaction purges it) — a poisoned lesson/world fact is contained, not purged, until then. Forgetting an entry also retires the dream edges and lessons it alone supported, and each fact whose every note is gone unless a deliberate write backs it (Postgres); it keeps facts of unknown source and names those it can tie to the entry (`facts_kept_unattributed`), so what remains is yours to inspect and remove | On |
+| **`memory_forget` + engram links** | Remediation. `scope="memory"`/`"fact"` hard-delete; `scope="lesson"`/`"world"` retire (status flips, row kept with a `store_decisions` audit trail, undoable via `restore_slot` until compaction purges it) — a poisoned lesson/world fact is contained, not purged, until then. Forgetting an entry also retires the dream edges and lessons it alone supported, and each fact whose every note is forgotten or no longer current unless a deliberate write backs it (Postgres); it keeps facts of unknown source and names those it can tie to the entry (`facts_kept_unattributed`), so what remains is yours to inspect and remove | On |
 
 Three of these deserve their exact claim restated, because overselling them
 would be the same failure this page is about:
@@ -226,12 +226,14 @@ problem than the limitation it hides.
    `memory.traces.enabled` off. They are leads, not proven poison: the list
    can name facts the note never supplied and miss ones it did, such as a
    contender or a fact at a slot another current note also traces, and
-   past the first 20 only the count remains. A fact another current note or
-   a deliberate write still backs stays current and is not named. Inspect
+   past the first 20 only the count remains. A fact with known sources that
+   another current note or a deliberate write still backs stays current and
+   is not named. Inspect
    each named slot, each slot you noted in step 2 and any other slot the
    note was about (`memory_fact_get`, `memory_history`), and remove what is
    still poisoned at its own granularity: `memory_set_remove` for one list
-   member, `memory_fact_set` to replace a value (history kept), or
+   member, `memory_fact_set` to replace a value (history kept; check that the
+   answer's `action` is `superseded`), or
    `memory_forget(scope="fact", ...)` to delete the slot with its history.
    Dream edges extracted before schema v51 carry no evidence rows and are
    not retired by the cascade.
@@ -239,7 +241,7 @@ problem than the limitation it hides.
    `memory_dream(action="runs")` to find it, then
    `memory_dream(action="rollback")`, which restores each touched slot's
    pre-image, except a value, member or contender whose every note was
-   forgotten: that row is reported `partial:source_forgotten` (a contender
+   forgotten and that no direct write has backed since: that row is reported `partial:source_forgotten` (a contender
    under `contender_not_restored`).
 6. **Read the history** — `memory_history(entity)` gives the dated causal
    chain, which is how you find what else arrived alongside it.

@@ -2961,7 +2961,7 @@ and the other ways to reach that client in `fallback_paths`:
 
 | Recipient | Listener the ring needs | `fallback_paths` |
 | --- | --- | --- |
-| Claude Code (CLI, Desktop Code tab, or a T3 Code thread) | the Stop hook's watcher, armed at every turn end (a failed turn's included, not an interrupted one's) while the session stays open (in T3 Code, only until T3 releases the idle session: see [Sessions run in T3 Code](#sessions-run-in-t3-code)), or a background `wait-mail` | `t3_thread_send` (only a T3 Code thread: a message sent through T3, from any live T3 Code thread or the `t3` command line on the machine that runs T3 Code, starts a turn and resumes a released thread), `claude_desktop_send_message` (only a Desktop Code-tab session: the host's session `send_message` starts a turn without the board), `maintainer_types`; the board cannot tell these hosts apart |
+| Claude Code (CLI, Desktop Code tab, or a T3 Code thread) | the Stop hook's watcher, armed at every turn end (a failed turn's included, not an interrupted one's) while the session stays open (in T3 Code, only until T3 releases the idle session, after which the board rings it through T3 where the session agreed to that: see [Sessions run in T3 Code](#sessions-run-in-t3-code)), or a background `wait-mail` | `t3_thread_send` (only a T3 Code thread: a message sent through T3, from any live T3 Code thread or the `t3` command line on the machine that runs T3 Code, starts a turn and resumes a released thread), `claude_desktop_send_message` (only a Desktop Code-tab session: the host's session `send_message` starts a turn without the board), `maintainer_types`; the board cannot tell these hosts apart |
 | Codex CLI or desktop | the [Codex doorbell](#codex-doorbell), which serves CLI and desktop threads alike | `codex_doorbell` (it re-arms at the thread's next Pseudolife call), `maintainer_types` |
 
 `capabilities.codex` on a Codex row is the optional
@@ -3187,8 +3187,8 @@ Pseudolife settings, and a T3 release can change them.
     `wait-mail` there only keeps the session attached until its timeout.
     The row's own principal sees `ring_path` (`t3` or `listener`) on
     `memory_agents` list, and while it is `listener`, `ring_path_reason`
-    (`no_route`, `not_resumable`, `no_executor`, `stand_down_declined`,
-    `failed` or `no_turn_report`).
+    (`not_resumable`, `no_executor`, `stand_down_declined`, `failed` or
+    `no_turn_report`).
   - **Who sends the notice.** While the session is attached, its own shim
     does: at its next heartbeat between turns, or, during an open turn,
     once 60 seconds have passed since the ring was due and since the
@@ -5916,9 +5916,9 @@ with a line that says why and what to run, and `update` still succeeds:
   the same user in a PowerShell opened with Run as administrator, with the
   original provider, settings path, repo and receipt arguments and
   `--task-logon-type S4U` if the task uses it; both executable paths must be
-  the launcher. If the line says the runtime is no longer installed, repair
-  it first, because the task cannot launch without it; a disabled task does
-  not fire, and a custom-named task is outside this move.
+  the launcher. If the line says the runtime is no longer installed, the task
+  cannot start until that command runs; a disabled task does not fire, and a
+  custom-named task is outside this move.
 
 A registration that runs a numbered runtime directly (a hand
 `install-autostart` without `--native-exe` by an earlier release, which

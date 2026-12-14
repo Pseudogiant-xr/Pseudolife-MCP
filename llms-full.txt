@@ -595,12 +595,17 @@ not remove it by hand. To follow later releases, run the printed command
 once, as the same user, from Windows PowerShell opened with Run as
 administrator; it carries over the task's settings file and, where the task
 has them, `--repo`, `--receipt-dir` and `--task-logon-type S4U`, and names
-the stable launcher both as the program and as `--native-exe`. For a Claude task on the default settings file it is:
+the stable launcher both as the program and as `--native-exe`. Use the
+command update printed. For an Interactive Claude task on the default
+settings file, with no `--repo` or `--receipt-dir`, it is:
 
 ```powershell
 $launcher = Join-Path $env:LOCALAPPDATA 'pseudolife-mcp\bin\pseudolife-mcp.exe'
 & $launcher extractor-shim install-autostart claude --env-file "$env:USERPROFILE\.pseudolife-mcp\extractor-shims.env" --native-exe $launcher
 ```
+
+Leaving `--task-logon-type S4U` off an S4U task registers it as Interactive,
+which then starts only while you are signed in.
 
 If the note says the runtime is no longer installed, the task cannot start
 until that command runs. Update rewrites the apply command on the first line
@@ -640,11 +645,12 @@ Release-mode update backs the bank up and tags the daemon's rollback image
 before anything moves, and recreates PostgreSQL itself only when the shipped
 Compose files (an installer's or update's) created it, so on this stack it
 leaves PostgreSQL as it is; with `--no-backup` it leaves PostgreSQL as it is
-everywhere. An installer rerun, which this stack's hosts run client-only
-(above), backs up, checks the new image and tags the running one before it
+everywhere. An installer rerun on this stack's hosts is client-only (above)
+and never touches PostgreSQL; on a Docker install the installer manages, a
+rerun backs up, checks the new image and tags the running one before it
 replaces PostgreSQL ([PostgreSQL on a rerun](#daemon-engine)). A manager
-redeploy runs neither, so it takes no backup, compares no image and tags
-nothing for rollback.
+redeploy runs none of this, so it takes no backup, compares no image and
+tags nothing for rollback.
 
 If the manager keeps its compose files inside its own container (Portainer
 commonly does), update finds them missing on the host and refuses, naming
@@ -2042,8 +2048,9 @@ relaunch — closing the window does not reload the config.
 **Codex** — the installer's default (shim mode) wires the same stdio shim, so a
 Codex session gets its own tier-1 identity instead of inheriting a
 concurrent Claude session's episode. By hand, with the native client the
-installer set up and the same owner-only `<token-file>` as the Claude
-wiring above:
+installer set up and an owner-only token file for Codex (the installer
+writes one; with per-principal tokens, another client's file would make
+Codex act as that client):
 
 ```bash
 codex mcp add pseudolife-memory \
@@ -2314,8 +2321,9 @@ targets change nothing.
     `0` disables — is refused with `would_delete` until the call repeats
     with `confirm_bulk=true`.
   - Forgetting an entry also retires the dream edges and lessons it was
-    the last surviving source of, and each current fact that only
-    forgotten notes supplied and nobody wrote or confirmed by hand
+    the last surviving source of, and each current or contested fact whose
+    every supplying note is forgotten or no longer current and nobody wrote
+    or confirmed by hand
     (`memory_fact_set`, `memory_set_add`, `memory_fact_resolve`, the
     Console), keeping them as history and naming the facts under
     `facts_retired` (the first 20) with `facts_retired_count`; it queues
@@ -2331,8 +2339,9 @@ targets change nothing.
     leads and check each slot you know the note fed with
     `memory_fact_get`, because a value or member written or confirmed by
     hand stays current unlisted; remove what remains with
-    `memory_set_remove` for a list member, `memory_fact_set` for a value,
-    or `memory_forget(scope="fact", entity, attribute)` for the slot.
+    `memory_set_remove` for a list member, `memory_fact_set` for a value
+    (check that the answer's `action` is `superseded`, not `confirmed`), or
+    `memory_forget(scope="fact", entity, attribute)` for the slot.
 - **`lesson` and `world` scopes retire the slot** with an audit row and are
   reversible with
   `memory_graph_review(action="restore_slot", store=..., src="entity|attribute")`.
@@ -2966,8 +2975,8 @@ writes (caller-supplied provenance never carries them, and the whole
   (`memory.cortex.auto_promote`) took it from, while `memory.traces.enabled`
   is on. A fact many notes confirm carries one per note.
 - **`hand`** — a deliberate write (`memory_fact_set`, `memory_set_add`,
-  `memory_fact_resolve`, or their REST and Console routes) created or
-  confirmed it.
+  `memory_fact_resolve`, or their REST and Console routes, or a store-time
+  promotion whose note was not kept) created or confirmed it.
 - **`unattributed`** — its sources can no longer be told apart: a write of
   unknown source joined it, or a later write naming a source landed on a
   fact recorded before 0.30.0. Nothing removes it.
@@ -3279,7 +3288,8 @@ its limits are deliberate trade-offs, not guarantees:
 - `memory_dream(rollback)` restores the previous value as a direct write,
   so a restored value the dream had consolidated is protected from later
   dream claims until it is changed directly. A value, member or contender
-  whose every note was forgotten is not restored: the rollback reports
+  whose every note was forgotten, with no direct write backing it since, is
+  not restored: the rollback reports
   `partial:source_forgotten` for it (a contender under
   `contender_not_restored`).
 
@@ -5537,11 +5547,13 @@ leave no row.
   superseded value is superseded back (history preserved, nothing deleted),
   a dream-inserted slot is retired, member adds/removes are mirrored.
   Since 0.30.0 a value, list member or contender whose every source note
-  has since been forgotten (`memory_forget`) is not brought back: that row
+  has since been forgotten (`memory_forget`), with no direct write backing it
+  since, is not brought back: that row
   of the answer's `details` has `outcome: "partial:source_forgotten"`, or
   names the contender under `contender_not_restored`, and a value the run
   wrote over it is still retired. A value another remaining note supplies,
-  or one a daemon before 0.30.0 recorded, is restored as before.
+  a direct write backs, or a daemon before 0.30.0 recorded, is restored as
+  before.
   Rollback covers fact writes only (not relations/lessons/graph), keeps the
   source traces, and does not reset input acknowledgement or the display
   cursor. It refuses when a newer
@@ -9712,7 +9724,7 @@ and the other ways to reach that client in `fallback_paths`:
 
 | Recipient | Listener the ring needs | `fallback_paths` |
 | --- | --- | --- |
-| Claude Code (CLI, Desktop Code tab, or a T3 Code thread) | the Stop hook's watcher, armed at every turn end (a failed turn's included, not an interrupted one's) while the session stays open (in T3 Code, only until T3 releases the idle session: see [Sessions run in T3 Code](#sessions-run-in-t3-code)), or a background `wait-mail` | `t3_thread_send` (only a T3 Code thread: a message sent through T3, from any live T3 Code thread or the `t3` command line on the machine that runs T3 Code, starts a turn and resumes a released thread), `claude_desktop_send_message` (only a Desktop Code-tab session: the host's session `send_message` starts a turn without the board), `maintainer_types`; the board cannot tell these hosts apart |
+| Claude Code (CLI, Desktop Code tab, or a T3 Code thread) | the Stop hook's watcher, armed at every turn end (a failed turn's included, not an interrupted one's) while the session stays open (in T3 Code, only until T3 releases the idle session, after which the board rings it through T3 where the session agreed to that: see [Sessions run in T3 Code](#sessions-run-in-t3-code)), or a background `wait-mail` | `t3_thread_send` (only a T3 Code thread: a message sent through T3, from any live T3 Code thread or the `t3` command line on the machine that runs T3 Code, starts a turn and resumes a released thread), `claude_desktop_send_message` (only a Desktop Code-tab session: the host's session `send_message` starts a turn without the board), `maintainer_types`; the board cannot tell these hosts apart |
 | Codex CLI or desktop | the [Codex doorbell](#codex-doorbell), which serves CLI and desktop threads alike | `codex_doorbell` (it re-arms at the thread's next Pseudolife call), `maintainer_types` |
 
 `capabilities.codex` on a Codex row is the optional
@@ -9938,8 +9950,8 @@ Pseudolife settings, and a T3 release can change them.
     `wait-mail` there only keeps the session attached until its timeout.
     The row's own principal sees `ring_path` (`t3` or `listener`) on
     `memory_agents` list, and while it is `listener`, `ring_path_reason`
-    (`no_route`, `not_resumable`, `no_executor`, `stand_down_declined`,
-    `failed` or `no_turn_report`).
+    (`not_resumable`, `no_executor`, `stand_down_declined`, `failed` or
+    `no_turn_report`).
   - **Who sends the notice.** While the session is attached, its own shim
     does: at its next heartbeat between turns, or, during an open turn,
     once 60 seconds have passed since the ring was due and since the
@@ -12667,9 +12679,9 @@ with a line that says why and what to run, and `update` still succeeds:
   the same user in a PowerShell opened with Run as administrator, with the
   original provider, settings path, repo and receipt arguments and
   `--task-logon-type S4U` if the task uses it; both executable paths must be
-  the launcher. If the line says the runtime is no longer installed, repair
-  it first, because the task cannot launch without it; a disabled task does
-  not fire, and a custom-named task is outside this move.
+  the launcher. If the line says the runtime is no longer installed, the task
+  cannot start until that command runs; a disabled task does not fire, and a
+  custom-named task is outside this move.
 
 A registration that runs a numbered runtime directly (a hand
 `install-autostart` without `--native-exe` by an earlier release, which
@@ -14463,7 +14475,8 @@ its `env`:
 `PSEUDOLIFE_MCP_TOKEN_FILE` names an owner-only file holding the bearer
 (one the installer or pairing wrote; see
 [adding a machine](remote-bank.md#adding-a-machine-invite-and-pair)), never
-the token itself.
+the token itself. A local install that wires only `--client generic` writes
+no token file for it: reuse another client's file, or pair one.
 
 These agents get the tools and the server `instructions` field. There is no
 hook layer to wire, so pair the config with a standing `AGENTS.md` block
@@ -15596,7 +15609,7 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Writer keying / per-principal tokens** | Narrows the blast radius of a leaked credential: a matched per-principal token *becomes* its caller's writer id, where the singular shared token's holder may assert any writer via `X-PL-Writer` | Single token / open loopback |
 | **Source exclusion from consolidation** (`memory.dream.exclude_sources`, default `consolidation` / `reflection` / `status` / `log` / `digest`) | Keeps high-volume, low-value chatter out of the dream's input entirely — those entries stay searchable but are never mined for facts or graph edges, shrinking the surface that can reach canonical authority | On |
 | **Serving-side quarantine** (`stale_policy`: `annotate` \| `demote` \| `quarantine`) | Not poisoning per se, but the same family: a fact past twice its TTL is flagged `stale`, can be demoted below fresh records, or — at `quarantine` — has its `value` replaced by a wrapper with the original moved to `last_known_value`, so a rotted value cannot be read as current. `stale: true` means *re-verify at the source*, never "the value is wrong" | `annotate` (flag only) |
-| **`memory_forget` + engram links** | Remediation. `scope="memory"`/`"fact"` hard-delete; `scope="lesson"`/`"world"` retire (status flips, row kept with a `store_decisions` audit trail, undoable via `restore_slot` until compaction purges it) — a poisoned lesson/world fact is contained, not purged, until then. Forgetting an entry also retires the dream edges and lessons it alone supported, and each fact whose every note is gone unless a deliberate write backs it (Postgres); it keeps facts of unknown source and names those it can tie to the entry (`facts_kept_unattributed`), so what remains is yours to inspect and remove | On |
+| **`memory_forget` + engram links** | Remediation. `scope="memory"`/`"fact"` hard-delete; `scope="lesson"`/`"world"` retire (status flips, row kept with a `store_decisions` audit trail, undoable via `restore_slot` until compaction purges it) — a poisoned lesson/world fact is contained, not purged, until then. Forgetting an entry also retires the dream edges and lessons it alone supported, and each fact whose every note is forgotten or no longer current unless a deliberate write backs it (Postgres); it keeps facts of unknown source and names those it can tie to the entry (`facts_kept_unattributed`), so what remains is yours to inspect and remove | On |
 
 Three of these deserve their exact claim restated, because overselling them
 would be the same failure this page is about:
@@ -15696,12 +15709,14 @@ problem than the limitation it hides.
    `memory.traces.enabled` off. They are leads, not proven poison: the list
    can name facts the note never supplied and miss ones it did, such as a
    contender or a fact at a slot another current note also traces, and
-   past the first 20 only the count remains. A fact another current note or
-   a deliberate write still backs stays current and is not named. Inspect
+   past the first 20 only the count remains. A fact with known sources that
+   another current note or a deliberate write still backs stays current and
+   is not named. Inspect
    each named slot, each slot you noted in step 2 and any other slot the
    note was about (`memory_fact_get`, `memory_history`), and remove what is
    still poisoned at its own granularity: `memory_set_remove` for one list
-   member, `memory_fact_set` to replace a value (history kept), or
+   member, `memory_fact_set` to replace a value (history kept; check that the
+   answer's `action` is `superseded`), or
    `memory_forget(scope="fact", ...)` to delete the slot with its history.
    Dream edges extracted before schema v51 carry no evidence rows and are
    not retired by the cascade.
@@ -15709,7 +15724,7 @@ problem than the limitation it hides.
    `memory_dream(action="runs")` to find it, then
    `memory_dream(action="rollback")`, which restores each touched slot's
    pre-image, except a value, member or contender whose every note was
-   forgotten: that row is reported `partial:source_forgotten` (a contender
+   forgotten and that no direct write has backed since: that row is reported `partial:source_forgotten` (a contender
    under `contender_not_restored`).
 6. **Read the history** — `memory_history(entity)` gives the dated causal
    chain, which is how you find what else arrived alongside it.

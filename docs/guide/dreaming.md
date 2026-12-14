@@ -1140,11 +1140,13 @@ leave no row.
   superseded value is superseded back (history preserved, nothing deleted),
   a dream-inserted slot is retired, member adds/removes are mirrored.
   Since 0.30.0 a value, list member or contender whose every source note
-  has since been forgotten (`memory_forget`) is not brought back: that row
+  has since been forgotten (`memory_forget`), with no direct write backing it
+  since, is not brought back: that row
   of the answer's `details` has `outcome: "partial:source_forgotten"`, or
   names the contender under `contender_not_restored`, and a value the run
   wrote over it is still retired. A value another remaining note supplies,
-  or one a daemon before 0.30.0 recorded, is restored as before.
+  a direct write backs, or a daemon before 0.30.0 recorded, is restored as
+  before.
   Rollback covers fact writes only (not relations/lessons/graph), keeps the
   source traces, and does not reset input acknowledgement or the display
   cursor. It refuses when a newer

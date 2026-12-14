@@ -181,12 +181,12 @@ How this maps onto Pseudolife:
   `facts_kept_unattributed_count` and a hint) names the current facts of
   unknown source it can tie to the forgotten note. Those are leads, not
   proven poison, and not a complete list: it can name facts the note never
-  supplied and miss ones it did. A fact that another current note or a
+  supplied and miss ones it did. A fact with known sources that another current note or a
   deliberate write still backs is kept and not named. Inspect those slots
   and any other slot the note was about, and remove what is still poisoned
   yourself:
   `memory_set_remove` for one list member, `memory_fact_set` to replace a
-  value (history kept), or `memory_forget(scope="fact")` to delete the slot
+  value (history kept; check that the answer's `action` is `superseded`), or `memory_forget(scope="fact")` to delete the slot
   with its history. Supersession history is your audit trail.
   Telling the agent "that was wrong" only adds a correction alongside live
   poison.

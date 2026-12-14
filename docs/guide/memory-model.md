@@ -238,8 +238,8 @@ writes (caller-supplied provenance never carries them, and the whole
   (`memory.cortex.auto_promote`) took it from, while `memory.traces.enabled`
   is on. A fact many notes confirm carries one per note.
 - **`hand`** — a deliberate write (`memory_fact_set`, `memory_set_add`,
-  `memory_fact_resolve`, or their REST and Console routes) created or
-  confirmed it.
+  `memory_fact_resolve`, or their REST and Console routes, or a store-time
+  promotion whose note was not kept) created or confirmed it.
 - **`unattributed`** — its sources can no longer be told apart: a write of
   unknown source joined it, or a later write naming a source landed on a
   fact recorded before 0.30.0. Nothing removes it.
@@ -551,7 +551,8 @@ its limits are deliberate trade-offs, not guarantees:
 - `memory_dream(rollback)` restores the previous value as a direct write,
   so a restored value the dream had consolidated is protected from later
   dream claims until it is changed directly. A value, member or contender
-  whose every note was forgotten is not restored: the rollback reports
+  whose every note was forgotten, with no direct write backing it since, is
+  not restored: the rollback reports
   `partial:source_forgotten` for it (a contender under
   `contender_not_restored`).
 

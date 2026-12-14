@@ -135,8 +135,8 @@ hooks de sessão instalados — o plugin do Claude Code, o hook do
 `settings.json` do Claude Code gravado pelo instalador ou os hooks
 verificados do Codex —, no início de uma nova sessão um briefing injeta
 aquilo de que a memória não tem certeza, lições de trabalhos anteriores e
-onde você parou, e uma sessão retomada ou compactada recebe, em vez disso,
-um ponteiro mais curto para ele. O instalador não configura esses hooks
+onde você parou (o hook do plugin dá, em vez disso, a uma sessão retomada ou compactada
+um ponteiro mais curto para ele). O instalador não configura esses hooks
 para o Gemini CLI nem para outros agentes MCP, então essas configurações
 não recebem briefing;
 ainda assim, as

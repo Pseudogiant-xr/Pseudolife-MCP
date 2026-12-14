@@ -140,8 +140,8 @@ sesión instalados — el plugin de Claude Code, el hook de `settings.json`
 de Claude Code que escribe el instalador o los hooks verificados de
 Codex —, al inicio de una sesión nueva un resumen inyecta aquello de lo que
 la memoria no está segura, las lecciones del trabajo anterior y dónde
-quedaste, y una sesión reanudada o compactada recibe en su lugar un puntero
-más breve a ese resumen. El instalador no configura esos hooks para Gemini
+quedaste (el hook del plugin da en su lugar a una sesión reanudada o compactada un puntero
+más breve a ese resumen). El instalador no configura esos hooks para Gemini
 CLI ni para otros agentes MCP, así que esas configuraciones no reciben
 resumen; aun así, las breves
 instrucciones del propio servidor MCP le piden al agente que busque en la

@@ -912,7 +912,8 @@ its `env`:
 `PSEUDOLIFE_MCP_TOKEN_FILE` names an owner-only file holding the bearer
 (one the installer or pairing wrote; see
 [adding a machine](remote-bank.md#adding-a-machine-invite-and-pair)), never
-the token itself.
+the token itself. A local install that wires only `--client generic` writes
+no token file for it: reuse another client's file, or pair one.
 
 These agents get the tools and the server `instructions` field. There is no
 hook layer to wire, so pair the config with a standing `AGENTS.md` block
