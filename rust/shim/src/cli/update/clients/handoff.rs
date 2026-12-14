@@ -134,6 +134,16 @@ pub struct Parent<'a> {
     pub runtime_dir: Option<PathBuf>,
 }
 
+impl Parent<'_> {
+    fn environment(&self, report: &Path) -> Vec<(String, OsString)> {
+        let mut env = child_env(self.pid, report, self.runtime_dir.as_deref());
+        if self.saved_origin {
+            env.push((SAVED_ORIGIN_ENV.into(), "1".into()));
+        }
+        env
+    }
+}
+
 /// The child's command line after the executable. Never `--reinstall`
 /// (the parent's shim step already did that) nor `--result-file` (the
 /// parent writes the result).
@@ -378,10 +388,7 @@ pub fn hand_off(
         Err(why) => return Some((failed(&name, &version, &why), None)),
     };
     let report_file = scratch.join("report.json");
-    let mut env = child_env(parent.pid, &report_file, parent.runtime_dir.as_deref());
-    if parent.saved_origin {
-        env.push((SAVED_ORIGIN_ENV.into(), "1".into()));
-    }
+    let env = parent.environment(&report_file);
     let args = child_args(&version, parent.daemon_url, parent.allow_downgrade);
     let ran = spawner.run(&executable, &args, &env, parent.quiet);
     let child: Option<Value> = fs::read(&report_file)

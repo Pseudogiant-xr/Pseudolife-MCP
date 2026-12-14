@@ -226,21 +226,10 @@ fn hand_off_runs_the_remaining_steps_in_the_new_runtime() {
 }
 
 #[test]
-fn saved_client_origin_survives_the_handoff_as_a_pinned_url() {
-    let f = Fixture::new();
-    let runtime = f.runtime(TARGET);
-    let spawn = Spawn::new(writes(child_report(), 0));
+fn saved_client_origin_survives_the_handoff_environment() {
     let mut parent = parent(false);
     parent.saved_origin = true;
-    run(
-        &shim(&format!("installed:{TARGET}"), &runtime),
-        &parent,
-        &Probe::current(),
-        &spawn,
-    );
-    let calls = spawn.calls.borrow();
-    let (_, args, env, _) = &calls[0];
-    assert_eq!(args, &child_args(TARGET, URL, false));
+    let env = parent.environment(Path::new("report.json"));
     let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     let child = inherited(
         get(HANDOFF_ENV),
