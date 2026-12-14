@@ -27,6 +27,15 @@ memory working and the registration retrying in the background (see
 [configuration](configuration.md)).
 Replicating the bank across machines is not part of this feature.
 
+When board registration stops instead, the shim's stderr line says which
+side was slow: `Board registration stopped at <step> (<code>): …; check
+that disk, then restart the session.` means a file write on this machine
+overran (a local disk problem, not the link), while `Board registration
+stopped: the daemon did not answer the <request> request within the …
+registration budget; check it is reachable (pseudolife-mcp status), then
+restart the session.` means the daemon or the link to it. Memory keeps
+working either way; fix that side, then start a new session.
+
 ### When the daemon is unreachable
 
 A shim whose daemon is on another machine (or, with `PSEUDOLIFE_MCP_NO_SPAWN=1`,
