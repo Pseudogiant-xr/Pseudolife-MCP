@@ -136,9 +136,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `session-start.sh` (`pwd -P`) and the native client (`canonicalize`)
   already did. A link it cannot read, or a loop of links, makes it send no
   project name rather than one it could not check.
-- The plugin's `hooks.json` is unchanged, so Codex does not ask for hook
-  approval again. Install and update need no new step: the script reaches
-  clients with the next client update.
+- The next client update delivers the script. Although `hooks.json` is
+  unchanged, Codex 0.164 and later require approval for the new plugin
+  bundle. The first upgrade entry above explains when the updater can
+  renew that approval for you.
 
 ### Fixed (2026-12-11 — a shorter correction that changes a number, date or name is no longer kept as the old value) [#1924]
 - `memory_fact_set` and the dream treated a shorter new value that repeated most of the current value's words as a restatement (a compression echo): they answered `confirmed` and kept the old value. The only check for a real change was a new token containing a digit, so "Parents have been staying with user for nine months" against "... about six months" was thrown away. A shorter value is now an echo only when both values hold the same numbers (digits or number words, with "six" matching "6"), dates, time units, frequencies and measurement units, and the new one adds no quantifier, comparative, state, tense or modal word and no name. Adding or dropping one of those ("twenty-one" to "twenty", "from Monday to Friday" to "Monday") supersedes or parks like any other new value. Contractions ("doesn't", "dont") and `nor`, `neither`, `nobody`, `nothing`, `nowhere` and `cannot` now count as negation. A shorter rewording with the same values ("Plans to run a triathlon next year" for "Planning to run a triathlon next year", "AWS" for "Amazon Web Services") is still an echo.
@@ -213,12 +214,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed (2026-12-11 — Codex hooks stop asking for approval after every merge) [#2290]
 - Since Codex 0.164 a plugin hook's approval covers a hash of the whole installed plugin copy, and Codex's PseudoLife marketplace followed the default branch, so every merge that touched `plugin/` stopped every Codex user's hooks until they approved them again. The installer and release-mode `pseudolife-mcp update` (the unattended run included) now pin `[marketplaces.pseudolife-mcp]` to the release whose clients they installed (`ref = "vX.Y.Z"`), so the copy, and the approval, change only at a release.
-- The pin is written through Codex's own config API with a version check (never by editing `config.toml` directly), after a backup of `config.toml`, and is followed by Codex's marketplace refresh in an app-server of its own started with plugins off: with plugins on, Codex's startup refresh cloned the default branch into the same folders at the same time and the pin's refresh failed or left the old copy (Codex 0.175.0, three rounds of three). The pin then checks Codex's install record, the installed files and their release; a refresh that fails or installs anything else puts the previous ref back (unless the marketplace was changed meanwhile), keeps Codex's own error in its line and never fails the install or update. It runs without a prompt, interactive or unattended, prints one line saying what it pinned, and starts no Codex when `config.toml` already names the release and the copy is that release.
+- The pin is written through Codex's own config API with a version check (never by editing `config.toml` directly), after a backup of `config.toml`, and is followed by Codex's marketplace refresh in an app-server of its own started with plugins off: with plugins on, Codex's startup refresh cloned the default branch into the same folders at the same time and the pin's refresh failed or left the old copy (Codex 0.175.0, three rounds of three). The pin then checks Codex's install record, the installed files and their release; a refresh that fails or installs anything else puts the previous ref back (unless the marketplace was changed meanwhile), keeps Codex's own error in its line and never fails the install or update. The pin itself needs no prompt. Before refreshing an eligible plugin with approved hooks and no saved choice, the updater asks for a decision. Without an answer it keeps the installed copy and prints a retry command. A successful pin reports the release. The pin skips starting Codex when `config.toml` and the installed copy already match the release.
 - Only our own marketplace is moved, in any spelling of its GitHub URL, when it has no ref or a release ref. A branch, commit, fork or local folder you set is left alone with one line, and setting `ref` to a branch keeps that branch. Checkout-mode update never moves the ref, the installer pins only from a checkout whose `plugin/` folder equals its release tag's, and it adds no marketplace on a new host.
 - The update now moves Codex's copy to the release even when the release changed a hook definition, then prints the approval steps, instead of refusing the refresh. A marketplace left alone keeps the guarded `codex plugin marketplace upgrade`, which still refuses a changed definition. Codex before 0.164 keeps running hooks whose definitions are unchanged, and asks only when one changed.
 - The update's approval steps and Codex hook check name the refresh that fits what happened to the marketplace: none after a pin, `pseudolife-mcp update --clients-only` after a pin that failed (a plain update stops at "nothing to do" once the daemon runs the release) (Codex's own marketplace refresh would then follow the previous ref, the default branch included), and Codex's plugin manager or `codex plugin marketplace upgrade` only for a marketplace you set to a branch or fork, or one the update does not pin.
 - The installer's advice when Codex's plugin copy differs from the checkout now names the release checkout to use, instead of a marketplace upgrade that followed master.
-- No change under `plugin/`: Codex users approve the hooks once more at most, when the pin first moves their copy to the release.
+- A release that changes the plugin bundle needs fresh approval on Codex 0.164 and later. The next entry describes which approvals the updater can renew with your consent.
 
 ### Added (2026-12-11 — a release update approves your Codex hooks again for the release it installed, if you said yes)
 - Since Codex 0.164 every change to the installed plugin copy, a release update included, stops Codex's PseudoLife hooks until you approve them again in `/hooks`. If you said yes to Codex hook trust, release-mode `pseudolife-mcp update` (the unattended run included) now approves the handlers you had approved again for the release it installed, and says so in one line. The installer records the answer you give (its prompt, Enter taking the prompt's stated default, or `--codex-hook-trust yes|no` / `-CodexHookTrust yes|no`), and `pseudolife-mcp update --codex-hook-trust yes|no` records or changes it; not being asked records nothing, and only a recorded yes counts. The consent text now says that a yes lets later updates approve the hooks again for each release they install.
@@ -259,14 +260,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - With a project name, the daemon embeds it once per session start, outside
   the write lock and within one second; when the embedder is still busy with
   other work at that deadline, the embedding is skipped instead of queued.
-  Then it shows only lessons whose
-  similarity to it reaches the new `memory.lessons.briefing_min_score`
-  (default `0.45`), best fit first, then most recently confirmed. A lesson
-  below the floor is left out rather than shown, so a session may see fewer
-  than three lessons, or none.
-- Without a project name (an older client, or a folder with no project), or
-  when the embedding fails or times out, the briefing shows the most recently
-  confirmed lessons. The rest of the briefing is unaffected either way.
+  Lessons linked to the current project are eligible at any score. Other
+  lessons must reach `memory.lessons.briefing_min_score` (default `0.45`).
+  The briefing ranks eligible lessons by fit, then by recency of confirmation.
+  A session may see fewer than three lessons, or none.
+- If embedding fails or times out, the project's own lessons come first,
+  with the most recently confirmed lessons first in each group. Without a
+  project name, the briefing uses recency across all projects.
 - Avoid-class lessons still come first among those shown and win ties, but
   no longer displace a better-fitting or newer lesson: the old selection put
   every avoid-class lesson of its pool ahead of every other before the cut.
@@ -275,9 +275,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Old and new clients and daemons work in either pairing. An older daemon
   ignores the extra `project` parameter, and a newer daemon with an older
   client ranks by recency.
-- The plugin's `hooks.json` is unchanged, so Codex before 0.164.0 does not
-  ask for hook approval again; Codex 0.164.0 and later ask once in `/hooks`
-  after any change to the plugin's files (#1875).
+- The plugin's `hooks.json` is unchanged. Codex 0.164.0 and later require
+  fresh approval for the changed bundle (#1875). If the updater does not
+  renew it, approve the hooks in `/hooks` after the refresh.
 - Install and update need no new step. The new hook scripts reach clients
   with the next client update, and the config key has a default.
 
