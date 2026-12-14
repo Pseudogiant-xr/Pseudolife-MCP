@@ -195,7 +195,7 @@ fn return_file(moved: &Path, target: &Path, cause: &str) -> String {
     target_os = "android",
     target_os = "redox"
 ))]
-fn restore_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {
+pub(super) fn restore_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {
     // One exclusive rename has no partial hard-link/unlink state. Unsupported
     // filesystems refuse before publication rather than weakening that contract.
     rustix::fs::renameat_with(
@@ -217,7 +217,7 @@ fn restore_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {
         target_os = "redox"
     ))
 ))]
-fn restore_exclusive(_source: &Path, _target: &Path) -> std::io::Result<()> {
+pub(super) fn restore_exclusive(_source: &Path, _target: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "exclusive rename is unavailable on this platform",
@@ -226,7 +226,7 @@ fn restore_exclusive(_source: &Path, _target: &Path) -> std::io::Result<()> {
 
 #[cfg(windows)]
 #[allow(unsafe_code)] // Exclusive rename preserves a competing destination.
-fn restore_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {
+pub(super) fn restore_exclusive(source: &Path, target: &Path) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::MoveFileW;
     let source = move_path(source)?;
     let target = move_path(target)?;

@@ -1760,8 +1760,9 @@ fn a_real_codex_reapproves_the_hooks_a_release_update_moved() {
     // The update's own pin, nothing staged: it must move the copy itself.
     let pin = |home: &Path, version: &str| codex::pin_in_codex(home, version);
     let settled = marketplace::settled(&home, "0.29.0");
-    let (pinned, again) =
-        codex::reapprove_around_pin(&home, "0.29.0", settled, &pin, &|| Some(Consent::Yes));
+    let (pinned, again) = codex::reapprove_around_pin(&home, "0.29.0", settled, &pin, &|| {
+        Some(codex::Choice::Answer(Consent::Yes))
+    });
     println!("pin: {pinned}\nre-approval: {}", again.as_ref().unwrap());
     let again = again.unwrap();
     assert_eq!(pinned["state"], marketplace::PINNED, "{pinned}");
@@ -1869,6 +1870,12 @@ fn first_upgrade_without_input_preserves_the_approved_copy() {
     let f = Fixture::new();
     let home = pinnable(&f, "old\n");
     prior_approval(&home);
+    let left = json!({"state":"left","detail":"set outside your user configuration"});
+    let (result, _) =
+        codex::reapprove_around_pin(&home, "0.30.0", None, &|_, _| left.clone(), &|| {
+            Some(codex::Choice::Ineligible)
+        });
+    assert_eq!(result, left);
     let runner = Fake::new(|_: &[&str], _: Option<&Path>| panic!("unexpected refresh"));
     let report = codex::step_around(
         &home,
@@ -1902,7 +1909,7 @@ fn first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no() {
             assert_eq!(consent::read(h), Recorded::Answer(answer));
             json!({"state":"pinned","ref":"v0.30.0"})
         };
-        let ask = || Some(answer);
+        let ask = || Some(codex::Choice::Answer(answer));
         assert!(codex::first_upgrade(&home, "0.30.0", &ask).is_none());
         assert!(codex::first_upgrade(&home, "0.30.0", &|| panic!("asked twice")).is_none());
         let (_, report) = codex::reapprove_with(
@@ -1928,7 +1935,7 @@ fn first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no() {
     prior_approval(&home);
     let deferred = codex::first_upgrade(&home, "0.30.0", &|| {
         consent::write(&home, Consent::No).unwrap();
-        Some(Consent::Yes)
+        Some(codex::Choice::Answer(Consent::Yes))
     });
     assert_eq!(deferred.unwrap()["state"], "deferred");
     assert_eq!(consent::read(&home), Recorded::Answer(Consent::No));
@@ -1976,7 +1983,7 @@ fn losing_the_last_eligible_handler_while_answering_saves_nothing() {
         let file = home.join("config.toml");
         let config = fs::read_to_string(&file).unwrap();
         fs::write(file, format!("{config}enabled = false\n")).unwrap();
-        Some(Consent::Yes)
+        Some(codex::Choice::Answer(Consent::Yes))
     });
     assert_eq!(consent::read(&home), Recorded::Absent);
     assert_eq!(deferred.unwrap()["state"], "deferred");
@@ -2009,13 +2016,21 @@ fn consent_needs_a_complete_answer_and_a_user_owned_pin() {
     };
     assert!(candidate(&[]).is_some());
     let mut layer = project_layer(NEWEST, true);
+    layer["config"] = json!({"features":{"plugins":false}});
+    assert!(candidate(std::slice::from_ref(&layer)).is_none());
+    layer["disabledReason"] = json!("untrusted");
+    assert!(candidate(std::slice::from_ref(&layer)).is_some());
+    layer["disabledReason"] = Value::Null;
     layer["config"] = user.clone();
     assert!(candidate(&[layer]).is_none());
 }
 
 #[test]
 fn deferred_retry_preserves_a_remote_target_and_explicit_downgrade() {
-    assert_eq!(codex::retry_options("http://127.0.0.1:8765", false), "");
+    assert_eq!(
+        codex::retry_options("http://127.0.0.1:8765", false),
+        " --daemon-url 'http://127.0.0.1:8765'"
+    );
     assert_eq!(
         codex::retry_options("https://example.com:8443/", true),
         " --daemon-url 'https://example.com:8443' --allow-downgrade"
