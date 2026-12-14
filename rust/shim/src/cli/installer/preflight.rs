@@ -606,6 +606,10 @@ fn check_daemon_authority(
     Ok(())
 }
 
+/// The refusal for a paused PostgreSQL container (`installer postgres`
+/// says the same at stage 7).
+pub(super) const PAUSED: &str = "PostgreSQL's container pseudolife-mcp-postgres is paused. An installer run pauses it for a few seconds while it keeps a copy of it, and one stopped in those seconds leaves it paused (issue #2363); nothing reaches the bank until it is unpaused. If no other installer run is under way, run docker unpause pseudolife-mcp-postgres, then rerun the installer. Nothing changed.";
+
 fn running(container: &Value) -> bool {
     container["State"]["Running"].as_bool().unwrap_or(false)
 }
@@ -728,6 +732,15 @@ pub(super) fn check(host: &dyn Host, repo: &Path, env_file: &Path) -> Result<()>
             _ => return refuse(UNREADABLE),
         }
     };
+    // Said before anything else: a paused PostgreSQL answers nothing, and
+    // every later check would blame something else.
+    if containers.iter().any(|c| {
+        c["Name"].as_str() == Some("/pseudolife-mcp-postgres")
+            && label(c, "com.docker.compose.project") == Some(PROJECT)
+            && c["State"]["Paused"].as_bool() == Some(true)
+    }) {
+        return refuse(PAUSED);
+    }
     let (recorded, managed) = environment(host, env_file)?;
     let values = resolved_environment(host, repo, env_file)?;
     let (bank, state) = volume_names(&values)?;

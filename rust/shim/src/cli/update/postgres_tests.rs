@@ -882,6 +882,15 @@ fn assert_restored(host: &Host, u: &Update, error: &UpdateError, cause: &str) {
     let report = serde_json::to_string(&u.report).unwrap();
     assert!(!report.contains("secret-row-value"), "{report}");
     assert!(!error.message.contains("secret-row-value"));
+    // Update's own words for the way back (issue #2363 left them as they were).
+    let steps = u.report.steps.join("\n");
+    for words in [
+        "; to bring the previous container back: ",
+        "; restoring the previous one (docker logs pseudolife-mcp-postgres shows why)...",
+        "the previous PostgreSQL container is running again and healthy (same cluster)",
+    ] {
+        assert!(steps.contains(words), "{words}: {steps}");
+    }
 }
 
 fn layout_old(host: &Host) -> PathBuf {
@@ -969,6 +978,13 @@ fn a_failed_restore_names_the_command_that_brings_it_back() {
         error
             .message
             .contains("restoring its previous container failed too"),
+        "{}",
+        error.message
+    );
+    assert!(
+        error
+            .message
+            .contains("Bring the previous container back with:\n      "),
         "{}",
         error.message
     );
@@ -1279,12 +1295,18 @@ fn a_changed_volume_subpath_refuses_compared_compose_to_compose() {
     let previous = rendered(None, "", BANK);
     let mut release = rendered(None, "999:999", BANK);
     release["services"][PG_SERVICE]["volumes"][0]["volume"] = json!({"subpath": "copy"});
-    let error = check_mounts(&bank_running(), &release, &previous).unwrap_err();
+    let error = check_mounts(
+        &bank_running(),
+        &release,
+        &previous,
+        "pseudolife-mcp update",
+    )
+    .unwrap_err();
     assert!(error.message.contains("subpath copy"), "{}", error.message);
     // Near miss: the same subpath on both sides is the same bank.
     let mut both = previous.clone();
     both["services"][PG_SERVICE]["volumes"][0]["volume"] = json!({"subpath": "copy"});
-    check_mounts(&bank_running(), &release, &both).unwrap();
+    check_mounts(&bank_running(), &release, &both, "pseudolife-mcp update").unwrap();
 }
 
 #[test]
@@ -1297,7 +1319,13 @@ fn a_mount_the_release_adds_over_the_bank_refuses() {
         .push(
             json!({"type": "bind", "source": "/srv/elsewhere", "target": "/var/lib/postgresql/18"}),
         );
-    let error = check_mounts(&bank_running(), &release, &previous).unwrap_err();
+    let error = check_mounts(
+        &bank_running(),
+        &release,
+        &previous,
+        "pseudolife-mcp update",
+    )
+    .unwrap_err();
     assert!(
         error
             .message
@@ -1313,7 +1341,7 @@ fn a_mount_the_release_adds_over_the_bank_refuses() {
         .push(
             json!({"type": "bind", "source": "/srv/init", "target": "/docker-entrypoint-initdb.d"}),
         );
-    check_mounts(&bank_running(), &init, &previous).unwrap();
+    check_mounts(&bank_running(), &init, &previous, "pseudolife-mcp update").unwrap();
 }
 
 #[test]
@@ -1501,14 +1529,14 @@ fn a_daemon_healthy_on_the_new_container_keeps_it_with_the_way_back() {
     assert_eq!(settled.outcome, "the daemon reports healthy on it");
     assert!(
         settled
-            .by_hand_line()
+            .by_hand_line(&u)
             .starts_with(" PostgreSQL's previous container, if it is wanted back:\n      "),
         "{}",
-        settled.by_hand_line()
+        settled.by_hand_line(&u)
     );
     assert!(
         settled
-            .by_hand_line()
+            .by_hand_line(&u)
             .contains("--force-recreate pseudolife-pg")
     );
     assert_eq!(u.report.postgres.as_ref().unwrap()["daemon"], "healthy");
@@ -1526,7 +1554,17 @@ fn a_daemon_not_healthy_on_the_new_container_puts_the_previous_back() {
         settled.outcome,
         "the daemon did not report healthy on it, so PostgreSQL's previous container is restored (same cluster) and the daemon reports healthy on it again"
     );
-    assert_eq!(settled.by_hand_line(), "");
+    assert_eq!(settled.by_hand_line(&u), "");
+    assert!(
+        u.report
+            .steps
+            .iter()
+            .any(|s| s.starts_with(
+                "WARNING: the daemon did not recover on this release's PostgreSQL definition: "
+            ) && s.ends_with("; restoring the previous PostgreSQL container...")),
+        "{:?}",
+        u.report.steps
+    );
     let report = u.report.postgres.as_ref().unwrap();
     assert_eq!(report["state"], "restored");
     assert_eq!(report["daemon"], "healthy");
@@ -1577,7 +1615,7 @@ fn a_failed_put_back_names_the_command_and_a_changed_file_comes_first() {
             "{}",
             settled.outcome
         );
-        let line = settled.by_hand_line();
+        let line = settled.by_hand_line(&u);
         let expected = if files_changed {
             " To bring PostgreSQL's previous container back by hand, put back the compose files and env file it was created from, then run:\n      "
         } else {
@@ -1590,6 +1628,12 @@ fn a_failed_put_back_names_the_command_and_a_changed_file_comes_first() {
             "restore_failed"
         );
         assert_eq!(u.report.postgres.as_ref().unwrap()["daemon"], "unhealthy");
+        if files_changed {
+            assert_eq!(
+                u.report.postgres.as_ref().unwrap()["restore"],
+                "the compose files or env file the previous pseudolife-pg container was created from changed since this run read them, so it was not recreated from them"
+            );
+        }
     }
 }
 
@@ -1661,7 +1705,7 @@ fn an_interrupt_during_the_daemon_check_is_named_and_puts_postgres_back() {
     );
     assert!(
         u.report.steps.iter().any(|s| s.contains(
-            "interrupted before the daemon reported healthy on this release's PostgreSQL definition"
+            "interrupted before the daemon reported healthy on this release's PostgreSQL definition; restoring the previous PostgreSQL container..."
         )),
         "{:?}",
         u.report.steps
@@ -1736,11 +1780,11 @@ fn a_further_interrupt_stops_the_put_back_retry() {
         settled.outcome
     );
     assert!(
-        settled.by_hand_line().starts_with(
+        settled.by_hand_line(&u).starts_with(
             " To bring PostgreSQL's previous container back by hand, check that pseudolife-mcp-postgres is running and healthy (docker ps), and if it is not, run:\n      "
         ),
         "{}",
-        settled.by_hand_line()
+        settled.by_hand_line(&u)
     );
     assert_eq!(force_recreates(&host), 2, "{:?}", host.ups());
     let report = u.report.postgres.as_ref().unwrap();
@@ -1848,10 +1892,10 @@ fn an_interrupted_hash_check_is_reported_as_an_interrupt_not_changed_files() {
     );
     assert!(
         settled
-            .by_hand_line()
+            .by_hand_line(&u)
             .starts_with(" To bring PostgreSQL's previous container back by hand, run:\n      "),
         "{}",
-        settled.by_hand_line()
+        settled.by_hand_line(&u)
     );
     assert_eq!(host.ups().len(), 1, "{:?}", host.ups());
 }
@@ -2341,4 +2385,278 @@ fn a_real_host_moves_once_per_release_and_never_across_collation_libraries() {
     assert_eq!(run(&["inspect", "-f", "{{.Id}}", PG_CONTAINER]).1, id);
     assert_eq!(image(), format!("{registry}/pseudolife-pg:trixie"));
     assert_eq!(collation(), "2.41/2.41");
+}
+
+#[test]
+fn update_wording_is_unchanged_by_the_installer_hint() {
+    // The installer (issue #2363) shares these checks and words them for
+    // itself through `rerun_hint`; update's own text stays as it was, byte
+    // for byte (literals copied from the code before that change).
+    assert_eq!(
+        check_pgdata(
+            "/var/lib/postgresql/elsewhere",
+            PGDATA,
+            "set by its definition",
+            "pseudolife-mcp update"
+        )
+        .unwrap_err()
+        .message,
+        "this release's pseudolife-pg definition runs PostgreSQL on the data directory /var/lib/postgresql/elsewhere (PGDATA, set by its definition), but the bank's cluster is in /var/lib/postgresql/18/docker; recreating it would start PostgreSQL on a new, empty cluster. Nothing was changed. Set PGDATA: /var/lib/postgresql/18/docker for pseudolife-pg in the stack's override file (or remove the override that moves it), then rerun pseudolife-mcp update"
+    );
+    let running = parse_facts(BOOKWORM);
+    let mut trixie = running.clone();
+    trixie.insert("os_version".into(), "13".into());
+    assert_eq!(
+        facts_differ(&running, &trixie, IMAGE).unwrap(),
+        "this release's PostgreSQL image ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0 has OS release 13 (running: 12); moving the bank there without rebuilding its indexes could corrupt them, so that move is a migration of its own, not part of an update (issue #2225). PostgreSQL keeps its current container, which this release's daemon runs on"
+    );
+    assert_eq!(
+        facts_differ(&running, &BTreeMap::new(), IMAGE).unwrap(),
+        "this update could not read the OS release, C library, ICU library and PostgreSQL major of this release's PostgreSQL image ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0, and it moves the bank to another image only when they match the running server's (their collations decide the order of the bank's text indexes); rerun pseudolife-mcp update once pseudolife-mcp-postgres is running and Docker can start ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0"
+    );
+    let mut partial = running.clone();
+    partial.remove("icu");
+    assert_eq!(
+        facts_differ(&running, &partial, IMAGE).unwrap(),
+        "this release's PostgreSQL image ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0 does not report its ICU library; update moves the bank to another image only when those match the running server's (their collations decide the order of the bank's text indexes), so PostgreSQL keeps its current container, which this release's daemon runs on; that move is a migration of its own (issue #2225)"
+    );
+    let (layout, host) = standard();
+    host.set(|s| s.existing_tag = Some("sha256:someotherimage".into()));
+    let (_, result) = applied(&host, &layout);
+    let message = result.unwrap_err().message;
+    assert!(
+        message.starts_with("the rollback tag ghcr.io/pseudogiant-xr/pseudolife-pg:18-0.28.0-")
+            && message.ends_with(" already names another image; choose a new --rollback-tag suffix or pass --force-rollback-tag. Nothing was deployed"),
+        "{message}"
+    );
+    // Messages naming what to rerun through `Update::rerun`, read through
+    // update's own plan and apply, with no installer hint set.
+    let (layout, host) = standard();
+    host.set(|s| s.owner = "0".into());
+    let mut u = update(&host, &layout);
+    let message = plan(&mut u, &layout).unwrap_err().message;
+    assert!(
+        message.starts_with("PostgreSQL's data directory ")
+            && message.ends_with(", then rerun pseudolife-mcp update"),
+        "{message}"
+    );
+    let (layout, host) = standard();
+    let mut u = update(&host, &layout);
+    let plan = plan(&mut u, &layout).unwrap().expect("a plan");
+    assert!(u.postgres_pull(&plan).unwrap());
+    host.set(|s| s.release_hash = Some("3333333333333333cccc".into()));
+    assert_eq!(
+        u.postgres_apply(&plan, "daemon-id").unwrap_err().message,
+        "the compose files or env file pseudolife-pg is defined by changed during the backup; rerun pseudolife-mcp update. Nothing was deployed"
+    );
+}
+
+#[test]
+fn the_installer_names_the_previous_image_on_every_put_back_path() {
+    // The installer's restore runs the current compose files with the
+    // previous image (issue #2363): it never says the previous container
+    // comes back, since settings a rerun changed stay.
+    let recreated = |host: &Host, layout: &Layout| {
+        let mut u = update(host, layout);
+        u.rerun_hint = Some("the installer");
+        let plan = plan(&mut u, layout).unwrap().expect("a plan");
+        assert!(u.postgres_pull(&plan).unwrap());
+        u.postgres_apply(&plan, "daemon-id").unwrap();
+        (u, plan)
+    };
+    let no_container = |u: &Update, text: &str| {
+        let all = format!("{text}\n{}", u.report.steps.join("\n"));
+        assert!(!all.contains("previous container"), "{all}");
+        assert!(!all.contains("previous PostgreSQL container"), "{all}");
+    };
+    // Kept: the way back, if wanted.
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    let line = settled.by_hand_line(&u);
+    assert!(
+        line.starts_with(" PostgreSQL on its previous image, if it is wanted back:\n      "),
+        "{line}"
+    );
+    // Put back once the daemon does not recover.
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    daemon_healthy_only_on_restored(&mut u, &host);
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert_eq!(
+        settled.outcome,
+        "the daemon did not report healthy on it, so PostgreSQL is restored on its previous image (same cluster) and the daemon reports healthy on it again"
+    );
+    assert!(
+        u.report
+            .steps
+            .iter()
+            .any(|s| s.ends_with("; restoring PostgreSQL on its previous image...")),
+        "{:?}",
+        u.report.steps
+    );
+    no_container(&u, &settled.outcome);
+    // A put-back that fails, or whose files changed.
+    for files_changed in [false, true] {
+        let (layout, host) = standard();
+        let (mut u, plan) = recreated(&host, &layout);
+        u.health_probe = Some(|| None);
+        host.set(|s| {
+            if files_changed {
+                s.previous_hash = Some("3333333333333333cccc".into());
+            } else {
+                s.restore_fails = true;
+            }
+        });
+        let settled = u.postgres_settle(&plan, "daemon-id", false);
+        assert!(
+            settled.outcome.starts_with(
+                "the daemon did not report healthy on it, and restoring PostgreSQL on its previous image failed too ("
+            ),
+            "{}",
+            settled.outcome
+        );
+        let line = settled.by_hand_line(&u);
+        let expected = if files_changed {
+            " To bring PostgreSQL back on its previous image by hand, put back the compose files and env file this run read, then run:\n      "
+        } else {
+            " To bring PostgreSQL back on its previous image by hand, run:\n      "
+        };
+        assert!(line.starts_with(expected), "{line}");
+        if files_changed {
+            assert_eq!(
+                u.report.postgres.as_ref().unwrap()["restore"],
+                "the compose files or env file that define pseudolife-pg changed since this run read them, so it was not recreated from them"
+            );
+        }
+        no_container(&u, &format!("{}{line}", settled.outcome));
+    }
+    // An interrupt in the wait after the put-back's `up` returned.
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    daemon_healthy_only_on_restored(&mut u, &host);
+    interrupt_in_scope(&mut u, &host, 1, |h| force_recreates(h) > 0);
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || force_recreates(&watched) > 0));
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(
+        u.report.steps.iter().any(|s| s.contains(
+            "interrupted after PostgreSQL was recreated on its previous image; waiting for it to report healthy once more"
+        )),
+        "{:?}",
+        u.report.steps
+    );
+    no_container(&u, &settled.outcome);
+    // A further interrupt stops the retry after its `up` returned.
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    u.health_probe = Some(|| None);
+    host.set(|s| s.restore_failures = 1);
+    let watched = host.clone();
+    u.interrupt_probe = Some(Box::new(move || force_recreates(&watched) > 0));
+    interrupt_in_scope(&mut u, &host, 2, |h| force_recreates(h) > 1);
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(
+        settled.outcome.contains(
+            "and PostgreSQL was recreated on its previous image, but the update was interrupted before it was confirmed healthy on the same cluster"
+        ),
+        "{}",
+        settled.outcome
+    );
+    no_container(
+        &u,
+        &format!("{}{}", settled.outcome, settled.by_hand_line(&u)),
+    );
+    // The daemon check cut short by an interrupt.
+    let (layout, host) = standard();
+    let (mut u, plan) = recreated(&host, &layout);
+    daemon_healthy_only_on_restored(&mut u, &host);
+    u.interrupt_probe = Some(Box::new(|| true));
+    let settled = u.postgres_settle(&plan, "daemon-id", false);
+    assert!(
+        u.report
+            .steps
+            .iter()
+            .any(|s| s
+                .ends_with("PostgreSQL definition; restoring PostgreSQL on its previous image...")),
+        "{:?}",
+        u.report.steps
+    );
+    no_container(&u, &settled.outcome);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_installer_copy_is_unpaused_with_an_interrupt_pending() {
+    // The real command runner starts no command while an interrupt is
+    // pending: the unpause after the installer's copy (issue #2363) runs as
+    // cleanup, so an interrupt during the copy cannot leave PostgreSQL paused.
+    // The pending interrupt is process-wide: the test runs alone in a child
+    // process, so no other test sees it.
+    if std::env::var_os("PSEUDOLIFE_TEST_UNPAUSE_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "cli::update::postgres::tests::the_installer_copy_is_unpaused_with_an_interrupt_pending",
+                "--test-threads=1",
+            ])
+            .env("PSEUDOLIFE_TEST_UNPAUSE_CHILD", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&status.stdout);
+        // The child must have run this test, not matched nothing.
+        assert!(
+            status.status.success() && stdout.contains("test result: ok. 1 passed"),
+            "the child test failed or did not run: {stdout}"
+        );
+        return;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    let dir = seams::temp_root().join(format!("pl-unpause-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("calls.log");
+    let docker = dir.join("docker");
+    fs::write(
+        &docker,
+        format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut u = Update::new(Options::default());
+    u.docker = docker.to_string_lossy().into_owned();
+    let outcome = signals::in_test_scope(|| {
+        u.postgres_paused("pg-id", |u| {
+            signals::set_pending_for_test(libc::SIGINT);
+            u.docker_call(&["commit", "pg-id"]).0
+        })
+    });
+    let calls = fs::read_to_string(&log).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    // The copy, started after the interrupt, never ran; the unpause did.
+    assert_eq!(
+        calls.lines().collect::<Vec<_>>(),
+        ["pause pg-id", "unpause pg-id"]
+    );
+    let (copied, unpaused) = outcome.unwrap();
+    assert_eq!(copied, 128 + libc::SIGINT);
+    assert!(unpaused);
+    // An interrupt already pending when the pause would run: the pause never
+    // starts and reports a failure, and the run undoes no pause it cannot
+    // prove is its own.
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        &docker,
+        format!("#!/bin/sh\necho \"$*\" >> '{}'\n", log.display()),
+    )
+    .unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
+    let outcome = signals::in_test_scope(|| {
+        signals::set_pending_for_test(libc::SIGINT);
+        u.postgres_paused("pg-id", |_| unreachable!("no copy after a failed pause"))
+    });
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(calls.lines().all(|c| !c.starts_with("unpause")), "{calls}");
+    let message = outcome.map(|_: ((), bool)| ()).unwrap_err().message;
+    assert!(message.contains("may still have taken effect"), "{message}");
 }

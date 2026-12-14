@@ -339,7 +339,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     return [pscustomobject]@{ TimedOut = $false; Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 # The installer-protocol level the staged release must answer (Initialize-NativeClient).
-$NativeInstallerProtocol = 5
+$NativeInstallerProtocol = 6
 # The client side (the stdio MCP shim every agent registers, and the
 # pseudolife-mcp CLI) is the native binary published with this checkout's
 # release, so no Python is looked for or installed (docs/dev/native-runtimes.md,
@@ -2279,12 +2279,10 @@ if ($ClientOnly) {
 
 # -- 7. bring the stack up --------------------------------------------------------
 if (-not $ClientOnly) {
-    $compose = @("-p", "pseudolife-mcp", "--env-file", $envFile, "-f", $composeFile)
-    if (Test-Path $overrideFile) { $compose += @("-f", $overrideFile) }
-    # The engine overlays (stage 4b) follow, in the planner's checks too.
+    # The engine overlays (stage 4b) follow the base and override files, in
+    # the planner's checks and the stack's start alike.
     $engineStateArgs = @()
     foreach ($engineFile in $engineFiles) {
-        $compose += @("-f", $engineFile)
         $engineStateArgs += @("--overlay", $engineFile)
     }
     $composeSnapshotJson = Invoke-InstallerState plan --snapshot --repo $repo --env-file $envFile --override $overrideFile @engineStateArgs
@@ -2294,14 +2292,16 @@ if (-not $ClientOnly) {
     } elseif ($composePlan -in 'start', 'build') {
         if ($composePlan -eq 'start') {
             Step "Starting Docker stack with existing images (no build)..."
-            $script:nativeHostChanging = $true
-            docker compose @compose up -d --no-build
         } else {
-            Step "docker compose up -d --build (checkout or images changed)..."
-            $script:nativeHostChanging = $true
-            docker compose @compose up -d --build
+            Step "Building and starting the Docker stack (checkout or images changed)..."
         }
-        if ($LASTEXITCODE -ne 0) { throw "compose up failed" }
+        $script:nativeHostChanging = $true
+        # The native step runs the stack's docker compose up. While a
+        # PostgreSQL container exists it leaves PostgreSQL out of that up and
+        # moves it only after update's checks, a bank backup and a rollback
+        # tag (issue #2363); a refusal names its cause and fix (stderr above).
+        Invoke-NativeHelper postgres --plan $composePlan --repo $repo --env-file $envFile --override $overrideFile @engineStateArgs
+        if ($LASTEXITCODE -ne 0) { throw "The installer stopped at the Docker stack step; fix the cause above and rerun the installer." }
     } else {
         throw "Cannot determine the Docker startup step; rerun ops/preflight-native.ps1."
     }

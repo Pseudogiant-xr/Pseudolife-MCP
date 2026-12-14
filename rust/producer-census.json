@@ -236,6 +236,7 @@
     "ops/acceptance/hosted_linux.py": "d5e97c42ef21fab003bfb10c27274fd11df479a69e070a9f24950a8fb6bb872f",
     "ops/acceptance/hosted_macos.py": "d7a2f24e0020e5f5c2d908ba982ff6652ada1895e2e654e8f6371a8f3499a1b2",
     "ops/acceptance/hosted_source.py": "82e81a515c15b2a5393ca27da815f29199311b2260445f15b131a01e0fdf8f53",
+    "ops/acceptance/installer_postgres_dind.sh": "d731b7eb26473e13bfedb6c2ea9f400e4965f1cd5baca06ce9664ca2801f95ac",
     "ops/acceptance/matrix.py": "52133a3e0613080362703b563404c941d3a6b8dd67b74e102e56e96c750925ac",
     "ops/acceptance/runner.py": "48e0647674b0551f57a82620d043c1b6d36ac4603b36a11ed65cf12847163dc8",
     "ops/acceptance/sanitize.py": "aa4ccaa114cd1aa371f51b778761c4b3167c3f0f548ab7f72ab0a7ee31dbb6be",
@@ -270,8 +271,8 @@
     "ops/install-hook-native.sh": "5086669d70e5998d2c4032f3d45a535c49faa0eea903842b6cc034badc0d53e4",
     "ops/install-hook.ps1": "451b86b1d1c982a760e4f4b35fb1dffd223db4b6f9d64df05e4b6f699ca83b91",
     "ops/install-hook.sh": "5b72602e5494c74511b7ecc554e22174a656c913d9fe174a95622fa937e7220a",
-    "ops/install-native.ps1": "2eba15c044f92a311f73930c6d9bd0b75872dd93070f8677fa82d9ed8110953b",
-    "ops/install-native.sh": "2517b08a58eb4754806c025f64328a0054a2db96318f8a3234273699fe20c92e",
+    "ops/install-native.ps1": "392eb3bacf59e429a818808eb6829e3477157f15143a6859c40c9b9ca55f3674",
+    "ops/install-native.sh": "0d31de0d285ef066990236e2b9cdaeccaddfe0364b46237b9896273d57e85ff1",
     "ops/install-shim-autostart.ps1": "0144c8d1765a4d972ee037e54454191ebefcb549c1fc39d28146e13495124738",
     "ops/install-shim-autostart.sh": "fd4d501e9956aa4bf8463c4c649fe3a9fc903d8781d003fd13b5993e18976215",
     "ops/install-worktree-retention.ps1": "11f4931b6d73012b2965a1cee2cc648eb6b0e0e33cfc8d7f598fe2b9b7a9ec00",
@@ -457,9 +458,10 @@
     "rust/shim/src/cli/installer/fake_codex.rs": "c0577aac2fe75cd3cf5e20321542c5e1065ef44e9eb5befddf945dc75a905ff5",
     "rust/shim/src/cli/installer/helpers.rs": "c2f27418996e068371f380284cd68a13afa5c3097a7956a3a5f8c1255552860b",
     "rust/shim/src/cli/installer/hook_settings.rs": "046e7cb819076f0149fa1de845ff4827e4061887b3a5c4773d0f429ffc4d672b",
-    "rust/shim/src/cli/installer/mod.rs": "578f8340b99059bf7ac30a4a024035787a2d40aac97277b7666bb4aa8d280dd4",
-    "rust/shim/src/cli/installer/preflight.rs": "8899f674ba6f919f43b81776a55434677495c24f9f7781f46fd73205e96416ec",
-    "rust/shim/src/cli/installer/state.rs": "2d012fbcfae3b10f35219332a11a2bcf354126dafd14b96ba2b7d6f7780815e2",
+    "rust/shim/src/cli/installer/mod.rs": "c743269e22991b832e49d9b019301e8eda9688aad34f20f1d261a2323e7a3683",
+    "rust/shim/src/cli/installer/postgres.rs": "c75c4ed68b5a84e73d38de25c46dfb29783f7f9b31aae28eb7548f7a47e5ee4c",
+    "rust/shim/src/cli/installer/preflight.rs": "bb3b1c53111cf6eb2766283960eca91241935dfcef53b1ff91d05d879c18def3",
+    "rust/shim/src/cli/installer/state.rs": "76e51571c9b3cd34382e029b44003bf89e661be3ab56a5a7066efb283feb6e3a",
     "rust/shim/src/cli/installer/volumes.rs": "6c19be131bc0a190bcd3c762f3602cde1b853ead044b4882edf18040a31dde4f",
     "rust/shim/src/cli/lease/args.rs": "db400d0c3dccf356a5dd7aaa4f47a590a8a5647a523fbe6db8fc5f1c054e3e2a",
     "rust/shim/src/cli/lease/assets/break_help.txt": "91061e2163b2ae009990a3007553b849ae2e2cc9306a8027695302e535b671e5",
@@ -572,7 +574,7 @@
     "rust/shim/src/cli/transfer/schema.rs": "851b85690fbba7ba87d90d95f696881f67ef75affa5d107f3fa5e799435a9d98",
     "rust/shim/src/cli/transfer/sql.rs": "17feea1bffa71370a32ab63d7624f4c5b34329803283577090c968c47ad1d446",
     "rust/shim/src/cli/tunnel.rs": "4afc5f2bea2c396ff141915f70a7f4de4405dcfa2b14187f4972aacaca948f42",
-    "rust/shim/src/cli/update/backup.rs": "7cd5cd852a74d212a68e407884fec985e6834d8444ee2afdeb040e41e0d8622e",
+    "rust/shim/src/cli/update/backup.rs": "d8ce8cf409842254c7653be8ab3ab9617ba68323f186bb0130281dee1cb406f5",
     "rust/shim/src/cli/update/clients/autostart.rs": "d3ca3e633e9c929f5378a4a8b9dfa07c2626aa1e65d3954621451c197998118e",
     "rust/shim/src/cli/update/clients/codex.rs": "5682d63e31b5dbd2891203f32d47ffcb030baf12654b5867b748c8a7da54494f",
     "rust/shim/src/cli/update/clients/command.rs": "081f499c99d3b1cc789716319075509681af78e3d7794dc8a4490d404d0a8db2",
@@ -582,15 +584,15 @@
     "rust/shim/src/cli/update/clients/tests.rs": "83a8499a94ab7dc4d0dc4b758c23ebae440d1277c7397098415f9f4a44de2022",
     "rust/shim/src/cli/update/disk.rs": "f2a49f6a8571441504a42b9eddbb22836f00e0d6753b290975c4969b771eeaef",
     "rust/shim/src/cli/update/documents.rs": "51d9cdf23723d79b94685573c2e6617cd33d9efcca26e58a0ae51f8bda406a78",
-    "rust/shim/src/cli/update/engine.rs": "b58939005ab278ee638ae1f0748906494129ea8280d9837fefae16992f2e50ab",
+    "rust/shim/src/cli/update/engine.rs": "569574021fc6180d04fdc0150969e1ffa4221b877d2aa38862a35ee2cf0248be",
     "rust/shim/src/cli/update/full_handoff.rs": "fc7ebf66da48ff3cbdb0027904fcadf8fe0b85c4fd3d0b63ebfb870fd100c18f",
-    "rust/shim/src/cli/update/mod.rs": "1edc49586b1c9ebb74161d68331885504b4fb5ac86863b002aefa3e5b00e20ca",
+    "rust/shim/src/cli/update/mod.rs": "93935b7f7faa3f34d4991c221a387677190ace07b2cd528d9a45cdd258867b58",
     "rust/shim/src/cli/update/options.rs": "8270b57b1c340e1243a8095e197df2e22cdcf8df4fded9fc967c05e45bcba55b",
     "rust/shim/src/cli/update/ownership.rs": "73af60f0184fe573688ff11ef9ac9947447b990152d1b775fcbc724057ac904a",
-    "rust/shim/src/cli/update/postgres.rs": "46af98670d6e2abfb9eca19fc7c2a45afe87db1a8b8fd9455695550facf512f9",
-    "rust/shim/src/cli/update/release.rs": "5612e26db0fc1fb0498d9bd39fe0319700cda27884fcca0e99cf15f77883cddf",
-    "rust/shim/src/cli/update/seams.rs": "2ea3e771ad2cb47f8310cc9898892704e7c92a46945a12b3cbe620f0c576ab32",
-    "rust/shim/src/cli/update/signals.rs": "d7a55a0cf4e3dd589df0f9dfa469a2b764cdd90d9289a2343f6e807c705e784f",
+    "rust/shim/src/cli/update/postgres.rs": "69f2d485efff9d00489737019628c6656350aff732ed827ad209a8a407c27fba",
+    "rust/shim/src/cli/update/release.rs": "278f059532b9b6719d7cc5310f55dd12a4d8c9a80f823c60ee86fed1756fb9a0",
+    "rust/shim/src/cli/update/seams.rs": "145227ad285ec2cde53d330670c590a13a785c37c3f629246d2e1c0f401475f0",
+    "rust/shim/src/cli/update/signals.rs": "0d7bb534b1655c092e8fcbce2e68b97d24a3579c9032f30f5350a513096bf0aa",
     "rust/shim/src/cli/update/tests.rs": "86b54ff5e3ad548259b2c41065f9583357b16dbe95b7749bf3be5dd82ec1344c",
     "rust/shim/src/cli/update/tunnel_guard.rs": "217029da615a9c217b4884dc9ff337d8af313d3ede4bb1cb64e080168e073744",
     "rust/shim/src/cli/update/unattended.rs": "a14cd0b2bbf13fa94a0eaa27352c910b0cd6e4e40e3bf8e127027ff9021ff8b7",
@@ -1628,7 +1630,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3038",
+          "location": "ops/install-native.sh:3040",
           "shape": {
             "argv_source": "briefing --hook-json\"",
             "channel": "argv",
@@ -2402,7 +2404,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2866",
+          "location": "ops/install-native.sh:2868",
           "shape": {
             "argv_source": "connect \"$DAEMON_URL\" --token-file \"$TOKEN_FILE\" --client \"$connect_name\" --dry-run --json </dev/null",
             "channel": "argv",
@@ -2429,7 +2431,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2882",
+          "location": "ops/install-native.sh:2884",
           "shape": {
             "argv_source": "connect found entries it does not rewrite; change them by hand:\" >&2",
             "channel": "argv",
@@ -2442,7 +2444,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2910",
+          "location": "ops/install-native.sh:2912",
           "shape": {
             "argv_source": "connect found entries it does not rewrite; change them by hand:\" >&2",
             "channel": "argv",
@@ -2455,7 +2457,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2914",
+          "location": "ops/install-native.sh:2916",
           "shape": {
             "argv_source": "connect points them at $DAEMON_URL:\"",
             "channel": "argv",
@@ -2468,7 +2470,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2917",
+          "location": "ops/install-native.sh:2919",
           "shape": {
             "argv_source": "connect \"$DAEMON_URL\" --token-file \"$TOKEN_FILE\" --client \"$connect_name\" --yes </dev/null 2>&1",
             "channel": "argv",
@@ -2492,7 +2494,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3088",
+          "location": "ops/install-native.sh:3090",
           "shape": {
             "argv_source": "connect did not re-point it (see its lines above for why). Set PSEUDOLIFE_MCP_DAEMON_URL=$DAEMON_URL where that Codex configuration sets it, or run pseudolife-mcp connect $DAEMON_URL --client codex --token-file $TOKEN_FILE, then re-run.\"",
             "channel": "argv",
@@ -2512,7 +2514,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4016",
+          "location": "ops/install-native.sh:4018",
           "shape": {
             "argv_source": "connect did not re-point it (see its lines above for why). Set PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE=$CLAUDE_TOKEN_FILE in the entry it names.\"",
             "channel": "argv",
@@ -4933,7 +4935,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2990",
+          "location": "ops/install-native.sh:2992",
           "shape": {
             "argv_source": "invite <machine> on the daemon's host), then re-run\" ;;",
             "channel": "argv",
@@ -4946,7 +4948,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4597",
+          "location": "ops/install-native.sh:4599",
           "shape": {
             "argv_source": "invite <name> on the daemon's host and $upd_cmd connect $PAIRING_HINT_URL --read-code here. A machine paired with invite, or given a token no other machine uses, already has its own: nothing to do.\"",
             "channel": "argv",
@@ -7129,7 +7131,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2985",
+          "location": "ops/install-native.sh:2987",
           "shape": {
             "argv_source": "pair \"$DAEMON_URL\" --read-code --token-file \"$TOKEN_FILE\" --json",
             "channel": "argv",
@@ -7874,7 +7876,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2862",
+          "location": "ops/install-native.sh:2864",
           "shape": {
             "argv_source": "shim is unavailable (see above). One that names another daemon stays as it is.\" >&2",
             "channel": "argv",
@@ -7887,7 +7889,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2980",
+          "location": "ops/install-native.sh:2982",
           "shape": {
             "argv_source": "shim , and it is unavailable (see above). Fix its installation and re-run with the pairing code, or pass --token-file <path> with the daemon's token\" >&2",
             "channel": "argv",
@@ -7904,7 +7906,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3517",
+          "location": "ops/install-native.sh:3519",
           "shape": {
             "argv_source": "shim installation did not yield a usable executable — Claude Desktop not wired. Re-run once the native client installs.\"",
             "channel": "argv",
@@ -7917,7 +7919,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3553",
+          "location": "ops/install-native.sh:3555",
           "shape": {
             "argv_source": "shim (claude_desktop_config.json) — fully quit and relaunch Desktop to load it.\"",
             "channel": "argv",
@@ -7930,7 +7932,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3701",
+          "location": "ops/install-native.sh:3703",
           "shape": {
             "argv_source": "shim — per-session identity (a Codex session no longer inherits a concurrent Claude session's episode).\"",
             "channel": "argv",
@@ -7943,7 +7945,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3876",
+          "location": "ops/install-native.sh:3878",
           "shape": {
             "argv_source": "shim — per-session identity.\"",
             "channel": "argv",
@@ -7956,7 +7958,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4046",
+          "location": "ops/install-native.sh:4048",
           "shape": {
             "argv_source": "shim — per-session identity (required for correct episodes with concurrent sessions).\"",
             "channel": "argv",
@@ -7969,7 +7971,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4049",
+          "location": "ops/install-native.sh:4051",
           "shape": {
             "argv_source": "shim is unavailable (see the message above), and a remote daemon needs it: an HTTP registration cannot carry the token file. Fix that and re-run.\"",
             "channel": "argv",
@@ -7982,7 +7984,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4394",
+          "location": "ops/install-native.sh:4396",
           "shape": {
             "argv_source": "shim , which is unavailable (see above).\" >&2",
             "channel": "argv",
@@ -7995,7 +7997,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4667",
+          "location": "ops/install-native.sh:4669",
           "shape": {
             "argv_source": "shim is unavailable (see above), so automatic client updates were not set up: run pseudolife-mcp update --schedule $sched_time --daemon-url $sched_url once it is installed.\" >&2",
             "channel": "argv",
@@ -8978,7 +8980,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4363",
+          "location": "ops/install-native.sh:4365",
           "shape": {
             "argv_source": "update keeps it\"",
             "channel": "argv",
@@ -8991,7 +8993,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4673",
+          "location": "ops/install-native.sh:4675",
           "shape": {
             "argv_source": "update --schedule installs the client job only from one; re-run the installer once the runtime installs to be offered them.\"",
             "channel": "argv",
@@ -9008,7 +9010,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4681",
+          "location": "ops/install-native.sh:4683",
           "shape": {
             "argv_source": "update --schedule here would install the daemon host's job rather than the client's; once that container is removed (docker rm $CLIENT_SCHEDULE_CONTAINER keeps its volumes and bank), $sched_cmd sets them up.\"",
             "channel": "argv",
@@ -9025,7 +9027,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4715",
+          "location": "ops/install-native.sh:4717",
           "shape": {
             "argv_source": "update --unattended, which moves the shim and plugin to the release the daemon at $sched_url runs, never past it. Set it up? [y/N]: \" ||",
             "channel": "argv",
@@ -9038,7 +9040,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4726",
+          "location": "ops/install-native.sh:4728",
           "shape": {
             "argv_source": "update --schedule \"$sched_time\" --daemon-url \"$sched_url\" </dev/null",
             "channel": "argv",
@@ -9580,211 +9582,12 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:113",
+          "location": "rust/shim/src/cli/update/postgres.rs:138",
           "shape": {
             "argv_source": "update once {PG_CONTAINER} is running and Docker can start {image}\",",
             "channel": "argv",
             "complete": false,
             "expression": "once {PG_CONTAINER} is running and Docker can start {image}\",",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:369",
-          "shape": {
-            "argv_source": "update \"",
-            "channel": "argv",
-            "complete": false,
-            "expression": "\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:473",
-          "shape": {
-            "argv_source": "update \"",
-            "channel": "argv",
-            "complete": false,
-            "expression": "\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:487",
-          "shape": {
-            "argv_source": "update \"",
-            "channel": "argv",
-            "complete": false,
-            "expression": "\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:532",
-          "shape": {
-            "argv_source": "update . Nothing was changed\"",
-            "channel": "argv",
-            "complete": false,
-            "expression": ". Nothing was changed\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:537",
-          "shape": {
-            "argv_source": "update . Nothing was changed\"",
-            "channel": "argv",
-            "complete": false,
-            "expression": ". Nothing was changed\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:569",
-          "shape": {
-            "argv_source": "update once it answers\"",
-            "channel": "argv",
-            "complete": false,
-            "expression": "once it answers\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:627",
-          "shape": {
-            "argv_source": "update \",",
-            "channel": "argv",
-            "complete": false,
-            "expression": "\",",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:646",
-          "shape": {
-            "argv_source": "update \"",
-            "channel": "argv",
-            "complete": false,
-            "expression": "\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:674",
-          "shape": {
-            "argv_source": "update without --no-backup to apply it\");",
-            "channel": "argv",
-            "complete": false,
-            "expression": "without --no-backup to apply it\");",
-            "omitted_optional": null,
-            "parameters": {
-              "--no-backup": {
-                "expression": "to"
-              }
-            }
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:683",
-          "shape": {
-            "argv_source": "update ; recreating it from the changed files instead would skip the backup and the checks this update makes\",",
-            "channel": "argv",
-            "complete": false,
-            "expression": "; recreating it from the changed files instead would skip the backup and the checks this update makes\",",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:698",
-          "shape": {
-            "argv_source": "update . Nothing was changed\"",
-            "channel": "argv",
-            "complete": false,
-            "expression": ". Nothing was changed\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:721",
-          "shape": {
-            "argv_source": "update . Nothing was changed\"",
-            "channel": "argv",
-            "complete": false,
-            "expression": ". Nothing was changed\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:726",
-          "shape": {
-            "argv_source": "update \",",
-            "channel": "argv",
-            "complete": false,
-            "expression": "\",",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:737",
-          "shape": {
-            "argv_source": "update . Nothing was changed\"",
-            "channel": "argv",
-            "complete": false,
-            "expression": ". Nothing was changed\"",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:780",
-          "shape": {
-            "argv_source": "update \",",
-            "channel": "argv",
-            "complete": false,
-            "expression": "\",",
             "omitted_optional": null,
             "parameters": {}
           }
@@ -28612,7 +28415,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3994",
+          "location": "ops/install-native.sh:3996",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28627,7 +28430,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4038",
+          "location": "ops/install-native.sh:4040",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -29156,6 +28959,19 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
+          "location": "ops/acceptance/installer_postgres_dind.sh:22",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
           "location": "ops/backup.ps1:28",
           "shape": {
             "channel": "environment",
@@ -29226,6 +29042,19 @@
       "name": "PSEUDOLIFE_BACKUP_MIRROR_KEEP",
       "optional_parameters": null,
       "producers": [
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "ops/acceptance/installer_postgres_dind.sh:23",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
         {
           "dynamic": "unresolved",
           "evidence": "static",
@@ -29447,7 +29276,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/preflight.rs:800",
+          "location": "rust/shim/src/cli/installer/preflight.rs:813",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29460,7 +29289,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/preflight.rs:811",
+          "location": "rust/shim/src/cli/installer/preflight.rs:824",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29473,7 +29302,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/preflight.rs:838",
+          "location": "rust/shim/src/cli/installer/preflight.rs:851",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -29487,19 +29316,6 @@
           "dynamic": "unresolved",
           "evidence": "static",
           "location": "rust/shim/src/cli/installer/volumes.rs:34",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "rust/shim/src/cli/update/postgres.rs:466",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32806,7 +32622,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3540",
+          "location": "ops/install-native.sh:3542",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32848,7 +32664,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3546",
+          "location": "ops/install-native.sh:3548",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -32898,7 +32714,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3538",
+          "location": "ops/install-native.sh:3540",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32940,7 +32756,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3545",
+          "location": "ops/install-native.sh:3547",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36646,7 +36462,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3450",
+          "location": "ops/install-native.sh:3452",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36661,7 +36477,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4520",
+          "location": "ops/install-native.sh:4522",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36740,7 +36556,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3451",
+          "location": "ops/install-native.sh:3453",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -38166,7 +37982,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3056",
+          "location": "ops/install-native.sh:3058",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38179,7 +37995,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3442",
+          "location": "ops/install-native.sh:3444",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38192,7 +38008,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3565",
+          "location": "ops/install-native.sh:3567",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38984,21 +38800,6 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3088",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "$DAEMON_URL"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
           "location": "ops/install-native.sh:3090",
           "shape": {
             "channel": "environment",
@@ -39014,14 +38815,14 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3109",
+          "location": "ops/install-native.sh:3092",
           "shape": {
             "channel": "environment",
             "complete": true,
             "omitted_optional": null,
             "parameters": {
               "value": {
-                "expression": "\"$CODEX_CREDENTIAL_URL\""
+                "expression": "$DAEMON_URL"
               }
             }
           },
@@ -39044,7 +38845,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3114",
+          "location": "ops/install-native.sh:3113",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39059,14 +38860,14 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3493",
+          "location": "ops/install-native.sh:3116",
           "shape": {
             "channel": "environment",
             "complete": true,
             "omitted_optional": null,
             "parameters": {
               "value": {
-                "expression": "$CLIENT_DAEMON_URL"
+                "expression": "\"$CODEX_CREDENTIAL_URL\""
               }
             }
           },
@@ -39074,14 +38875,14 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3690",
+          "location": "ops/install-native.sh:3495",
           "shape": {
             "channel": "environment",
             "complete": true,
             "omitted_optional": null,
             "parameters": {
               "value": {
-                "expression": "$CODEX_CREDENTIAL_URL"
+                "expression": "$CLIENT_DAEMON_URL"
               }
             }
           },
@@ -39104,7 +38905,22 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3868",
+          "location": "ops/install-native.sh:3694",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "$CODEX_CREDENTIAL_URL"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.sh:3870",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39119,22 +38935,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3993",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "$CLIENT_DAEMON_URL"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
-          "location": "ops/install-native.sh:4016",
+          "location": "ops/install-native.sh:3995",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39164,7 +38965,22 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4038",
+          "location": "ops/install-native.sh:4020",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "$CLIENT_DAEMON_URL"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.sh:4040",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -40856,19 +40672,6 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/backup.rs:983",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
           "location": "rust/shim/src/cli/update/engine.rs:515",
           "shape": {
             "channel": "environment",
@@ -41467,6 +41270,32 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
+          "location": "ops/acceptance/installer_postgres_dind.sh:234",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "ops/acceptance/installer_postgres_dind.sh:24",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
           "location": "ops/docker-compose.rust-mirror.yml:85",
           "shape": {
             "channel": "environment",
@@ -41610,7 +41439,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/preflight.rs:657",
+          "location": "rust/shim/src/cli/installer/preflight.rs:661",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -41844,6 +41673,21 @@
             "parameters": {
               "value": {
                 "expression": "str(state"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/acceptance/installer_postgres_dind.sh:78",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "\"$work/data\""
               }
             }
           },
@@ -42235,7 +42079,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2748",
+          "location": "ops/install-native.sh:2750",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42248,7 +42092,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3683",
+          "location": "ops/install-native.sh:3685",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42261,7 +42105,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3864",
+          "location": "ops/install-native.sh:3866",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42274,7 +42118,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4031",
+          "location": "ops/install-native.sh:4033",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42772,7 +42616,7 @@
         },
         {
           "evidence": "documented",
-          "location": "ops/install-native.sh:2763",
+          "location": "ops/install-native.sh:2765",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43042,7 +42886,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:2757",
+          "location": "ops/install-native.sh:2759",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43057,22 +42901,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3665",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "literal": "1"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
-          "location": "ops/install-native.sh:3690",
+          "location": "ops/install-native.sh:3667",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43117,7 +42946,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3698",
+          "location": "ops/install-native.sh:3696",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43132,7 +42961,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3832",
+          "location": "ops/install-native.sh:3700",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43147,7 +42976,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3868",
+          "location": "ops/install-native.sh:3834",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43177,7 +43006,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3873",
+          "location": "ops/install-native.sh:3872",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43192,7 +43021,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3974",
+          "location": "ops/install-native.sh:3875",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43207,7 +43036,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4038",
+          "location": "ops/install-native.sh:3976",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43237,7 +43066,22 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4043",
+          "location": "ops/install-native.sh:4042",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "literal": "1"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.sh:4045",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -45450,20 +45294,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3055",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "ops/install-native.sh:3109",
+          "location": "ops/install-native.sh:3057",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45489,7 +45320,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3114",
+          "location": "ops/install-native.sh:3113",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45502,7 +45333,20 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3356",
+          "location": "ops/install-native.sh:3116",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "ops/install-native.sh:3358",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45515,7 +45359,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3357",
+          "location": "ops/install-native.sh:3359",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45528,7 +45372,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3365",
+          "location": "ops/install-native.sh:3367",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45541,7 +45385,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3366",
+          "location": "ops/install-native.sh:3368",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45554,7 +45398,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3369",
+          "location": "ops/install-native.sh:3371",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45567,7 +45411,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3844",
+          "location": "ops/install-native.sh:3846",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45580,7 +45424,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4003",
+          "location": "ops/install-native.sh:4005",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46373,7 +46217,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/seams.rs:415",
+          "location": "rust/shim/src/cli/update/seams.rs:425",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46386,7 +46230,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/seams.rs:426",
+          "location": "rust/shim/src/cli/update/seams.rs:436",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47425,7 +47269,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3356",
+          "location": "ops/install-native.sh:3358",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47438,7 +47282,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3357",
+          "location": "ops/install-native.sh:3359",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47451,7 +47295,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3363",
+          "location": "ops/install-native.sh:3365",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47464,7 +47308,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3372",
+          "location": "ops/install-native.sh:3374",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47477,7 +47321,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3373",
+          "location": "ops/install-native.sh:3375",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47490,7 +47334,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3376",
+          "location": "ops/install-native.sh:3378",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47503,7 +47347,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3435",
+          "location": "ops/install-native.sh:3437",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47516,7 +47360,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3542",
+          "location": "ops/install-native.sh:3544",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47724,7 +47568,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/seams.rs:415",
+          "location": "rust/shim/src/cli/update/seams.rs:425",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47737,7 +47581,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/update/seams.rs:426",
+          "location": "rust/shim/src/cli/update/seams.rs:436",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48609,7 +48453,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3111",
+          "location": "ops/install-native.sh:3113",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48622,7 +48466,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3346",
+          "location": "ops/install-native.sh:3348",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48635,7 +48479,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3352",
+          "location": "ops/install-native.sh:3354",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48648,7 +48492,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3353",
+          "location": "ops/install-native.sh:3355",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48661,7 +48505,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3489",
+          "location": "ops/install-native.sh:3491",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48674,7 +48518,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3528",
+          "location": "ops/install-native.sh:3530",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48687,7 +48531,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3566",
+          "location": "ops/install-native.sh:3568",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48700,7 +48544,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3844",
+          "location": "ops/install-native.sh:3846",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48713,7 +48557,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3845",
+          "location": "ops/install-native.sh:3847",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49721,7 +49565,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3109",
+          "location": "ops/install-native.sh:3111",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -49736,7 +49580,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3114",
+          "location": "ops/install-native.sh:3116",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -49751,7 +49595,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3493",
+          "location": "ops/install-native.sh:3495",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -49766,7 +49610,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3690",
+          "location": "ops/install-native.sh:3692",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -49781,7 +49625,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3847",
+          "location": "ops/install-native.sh:3849",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -49796,7 +49640,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3868",
+          "location": "ops/install-native.sh:3870",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -49811,7 +49655,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3992",
+          "location": "ops/install-native.sh:3994",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -49826,22 +49670,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4004",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "$CLAUDE_TOKEN_FILE"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
-          "location": "ops/install-native.sh:4016",
+          "location": "ops/install-native.sh:4006",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -49863,6 +49692,21 @@
             "omitted_optional": null,
             "parameters": {
               "value": {
+                "expression": "$CLAUDE_TOKEN_FILE"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.sh:4020",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
                 "expression": "$CLAUDE_TOKEN_FILE."
               }
             }
@@ -49871,7 +49715,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4038",
+          "location": "ops/install-native.sh:4040",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -52636,7 +52480,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/preflight.rs:812",
+          "location": "rust/shim/src/cli/installer/preflight.rs:825",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55123,7 +54967,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:2761",
+          "location": "ops/install-native.sh:2763",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55599,21 +55443,6 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3690",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "literal": "codex"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
           "location": "ops/install-native.sh:3692",
           "shape": {
             "channel": "environment",
@@ -55644,14 +55473,14 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3868",
+          "location": "ops/install-native.sh:3696",
           "shape": {
             "channel": "environment",
             "complete": true,
             "omitted_optional": null,
             "parameters": {
               "value": {
-                "literal": "gemini"
+                "literal": "codex"
               }
             }
           },
@@ -55674,7 +55503,22 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4038",
+          "location": "ops/install-native.sh:3872",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "literal": "gemini"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.sh:4040",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -55689,7 +55533,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4040",
+          "location": "ops/install-native.sh:4042",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -57005,7 +56849,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "unverified",
-          "location": "rust/shim/src/cli/update/seams.rs:359",
+          "location": "rust/shim/src/cli/update/seams.rs:369",
           "method": null,
           "shape": {
             "channel": "body",
@@ -64352,7 +64196,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4541",
+          "location": "ops/install-native.sh:4543",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -64368,7 +64212,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4543",
+          "location": "ops/install-native.sh:4545",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -64384,7 +64228,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4545",
+          "location": "ops/install-native.sh:4547",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -64400,7 +64244,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4548",
+          "location": "ops/install-native.sh:4550",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -64416,7 +64260,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4550",
+          "location": "ops/install-native.sh:4552",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -75341,7 +75185,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "ops/install-native.sh:2726",
+      "location": "ops/install-native.sh:2728",
       "name": "installer",
       "shape": {
         "argv_source": "installer migrate-registrations --client \"$1\"",
@@ -75360,7 +75204,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "ops/install-native.sh:4256",
+      "location": "ops/install-native.sh:4258",
       "name": "test-login",
       "shape": {
         "argv_source": "test-login create\" >&2",
@@ -75374,7 +75218,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "ops/install-native.sh:4776",
+      "location": "ops/install-native.sh:4778",
       "name": "console",
       "shape": {
         "argv_source": "console once the reported problem is fixed.\"; fi",
@@ -76352,6 +76196,36 @@
           },
           "--repo": {
             "expression": "REPO]"
+          }
+        }
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "cli",
+      "location": "rust/shim/src/cli/installer/postgres.rs:45",
+      "name": "installer",
+      "shape": {
+        "argv_source": "installer postgres --plan start|build --repo REPO --env-file FILE --override FILE [--overlay FILE]...\";",
+        "channel": "argv",
+        "complete": false,
+        "expression": "postgres --plan start|build --repo REPO --env-file FILE --override FILE [--overlay FILE]...\";",
+        "parameters": {
+          "--env-file": {
+            "expression": "FILE"
+          },
+          "--overlay": {
+            "expression": "FILE]...\";"
+          },
+          "--override": {
+            "expression": "FILE"
+          },
+          "--plan": {
+            "expression": "start|build"
+          },
+          "--repo": {
+            "expression": "REPO"
           }
         }
       }
@@ -85456,7 +85330,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:3711",
+      "location": "ops/install-native.sh:3713",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -85470,7 +85344,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:3723",
+      "location": "ops/install-native.sh:3725",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -85484,7 +85358,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:3884",
+      "location": "ops/install-native.sh:3886",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -85498,7 +85372,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:3888",
+      "location": "ops/install-native.sh:3890",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -85512,7 +85386,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4056",
+      "location": "ops/install-native.sh:4058",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -85526,7 +85400,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4060",
+      "location": "ops/install-native.sh:4062",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -85540,7 +85414,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4202",
+      "location": "ops/install-native.sh:4204",
       "method": null,
       "name": "/health",
       "shape": {
@@ -85554,7 +85428,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4347",
+      "location": "ops/install-native.sh:4349",
       "method": null,
       "name": "/health",
       "shape": {
@@ -85568,7 +85442,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4358",
+      "location": "ops/install-native.sh:4360",
       "method": null,
       "name": "/health",
       "shape": {
@@ -90680,7 +90554,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/install-native.sh:2631",
+      "location": "ops/install-native.sh:2633",
       "name": "PSEUDOLIFE_NATIVE_CLI",
       "shape": {
         "channel": "environment",
@@ -90696,7 +90570,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/install-native.sh:2657",
+      "location": "ops/install-native.sh:2659",
       "name": "PSEUDOLIFE_NATIVE_CLI",
       "shape": {
         "channel": "environment",
@@ -90712,7 +90586,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/install-native.sh:3157",
+      "location": "ops/install-native.sh:3159",
       "name": "PSEUDOLIFE_NATIVE_CLI",
       "shape": {
         "channel": "environment",
@@ -90744,7 +90618,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/install-native.sh:4387",
+      "location": "ops/install-native.sh:4389",
       "name": "PSEUDOLIFE_NATIVE_CLI",
       "shape": {
         "channel": "environment",
@@ -108473,6 +108347,30 @@
     },
     {
       "dynamic": "unresolved",
+      "location": "ops/acceptance/installer_postgres_dind.sh:22",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_BACKUP_MIRROR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/acceptance/installer_postgres_dind.sh:23",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_BACKUP_MIRROR_KEEP"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/acceptance/installer_postgres_dind.sh:234",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/acceptance/installer_postgres_dind.sh:24",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
+    },
+    {
+      "dynamic": "unresolved",
       "location": "ops/acceptance/matrix.py:125",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BANK_VOLUME"
@@ -111463,111 +111361,111 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2726",
+      "location": "ops/install-native.sh:2728",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:installer"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2726",
+      "location": "ops/install-native.sh:2728",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2748",
+      "location": "ops/install-native.sh:2750",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2761",
+      "location": "ops/install-native.sh:2763",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_WRITER_ID"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2862",
+      "location": "ops/install-native.sh:2864",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2866",
+      "location": "ops/install-native.sh:2868",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2866",
+      "location": "ops/install-native.sh:2868",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2882",
+      "location": "ops/install-native.sh:2884",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2910",
+      "location": "ops/install-native.sh:2912",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2914",
+      "location": "ops/install-native.sh:2916",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2917",
+      "location": "ops/install-native.sh:2919",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2917",
+      "location": "ops/install-native.sh:2919",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2980",
+      "location": "ops/install-native.sh:2982",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2985",
+      "location": "ops/install-native.sh:2987",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:pair"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2985",
+      "location": "ops/install-native.sh:2987",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:2990",
+      "location": "ops/install-native.sh:2992",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:invite"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3038",
+      "location": "ops/install-native.sh:3040",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:briefing"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3055",
+      "location": "ops/install-native.sh:3057",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3056",
+      "location": "ops/install-native.sh:3058",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
@@ -111579,79 +111477,73 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3088",
+      "location": "ops/install-native.sh:3090",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3109",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "ops/install-native.sh:3111",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3111",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3114",
+      "location": "ops/install-native.sh:3113",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3346",
+      "location": "ops/install-native.sh:3113",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3352",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3353",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3356",
+      "location": "ops/install-native.sh:3116",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3356",
+      "location": "ops/install-native.sh:3348",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:3354",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:3355",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:3358",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:3358",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3357",
+      "location": "ops/install-native.sh:3359",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3357",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3363",
+      "location": "ops/install-native.sh:3359",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
@@ -111659,229 +111551,235 @@
       "dynamic": "unresolved",
       "location": "ops/install-native.sh:3365",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
+      "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3366",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3369",
+      "location": "ops/install-native.sh:3367",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3372",
+      "location": "ops/install-native.sh:3368",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:3371",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:3374",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3373",
+      "location": "ops/install-native.sh:3375",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3376",
+      "location": "ops/install-native.sh:3378",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3435",
+      "location": "ops/install-native.sh:3437",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3442",
+      "location": "ops/install-native.sh:3444",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3489",
+      "location": "ops/install-native.sh:3491",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3517",
+      "location": "ops/install-native.sh:3519",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3523",
+      "location": "ops/install-native.sh:3525",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3528",
+      "location": "ops/install-native.sh:3530",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3538",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/install-native.sh:3540",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE"
+      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/install-native.sh:3542",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:3544",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3553",
+      "location": "ops/install-native.sh:3555",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3565",
+      "location": "ops/install-native.sh:3567",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3566",
+      "location": "ops/install-native.sh:3568",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3630",
+      "location": "ops/install-native.sh:3632",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3683",
+      "location": "ops/install-native.sh:3685",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3701",
+      "location": "ops/install-native.sh:3703",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3711",
+      "location": "ops/install-native.sh:3713",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3723",
+      "location": "ops/install-native.sh:3725",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3797",
+      "location": "ops/install-native.sh:3799",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3844",
+      "location": "ops/install-native.sh:3846",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3844",
+      "location": "ops/install-native.sh:3846",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3845",
+      "location": "ops/install-native.sh:3847",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3864",
+      "location": "ops/install-native.sh:3866",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3876",
+      "location": "ops/install-native.sh:3878",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3884",
+      "location": "ops/install-native.sh:3886",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3888",
+      "location": "ops/install-native.sh:3890",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3939",
+      "location": "ops/install-native.sh:3941",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4003",
+      "location": "ops/install-native.sh:4005",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4016",
+      "location": "ops/install-native.sh:4018",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4031",
+      "location": "ops/install-native.sh:4033",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4046",
+      "location": "ops/install-native.sh:4048",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4049",
+      "location": "ops/install-native.sh:4051",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4056",
+      "location": "ops/install-native.sh:4058",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4060",
+      "location": "ops/install-native.sh:4062",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
@@ -111893,7 +111791,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4097",
+      "location": "ops/install-native.sh:4099",
       "reason": "request target supplied dynamically or external"
     },
     {
@@ -111904,13 +111802,13 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4202",
+      "location": "ops/install-native.sh:4204",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4202",
+      "location": "ops/install-native.sh:4204",
       "reason": "request target supplied dynamically or external"
     },
     {
@@ -111927,51 +111825,51 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4256",
+      "location": "ops/install-native.sh:4258",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:test-login"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4317",
+      "location": "ops/install-native.sh:4319",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4329",
+      "location": "ops/install-native.sh:4331",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4330",
+      "location": "ops/install-native.sh:4332",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4347",
+      "location": "ops/install-native.sh:4349",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4347",
+      "location": "ops/install-native.sh:4349",
       "reason": "request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4358",
+      "location": "ops/install-native.sh:4360",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4363",
+      "location": "ops/install-native.sh:4365",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4394",
+      "location": "ops/install-native.sh:4396",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
@@ -111995,12 +111893,6 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4541",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "tool:memory_dream"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "ops/install-native.sh:4543",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
@@ -112013,7 +111905,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4548",
+      "location": "ops/install-native.sh:4547",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
@@ -112025,48 +111917,54 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4597",
+      "location": "ops/install-native.sh:4552",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "tool:memory_dream"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:4599",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:invite"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4667",
+      "location": "ops/install-native.sh:4669",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4673",
+      "location": "ops/install-native.sh:4675",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4681",
+      "location": "ops/install-native.sh:4683",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4715",
+      "location": "ops/install-native.sh:4717",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4726",
+      "location": "ops/install-native.sh:4728",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4726",
+      "location": "ops/install-native.sh:4728",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4776",
+      "location": "ops/install-native.sh:4778",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:console"
     },
@@ -117460,6 +117358,12 @@
     },
     {
       "dynamic": "unresolved",
+      "location": "rust/shim/src/cli/installer/postgres.rs:45",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:cli:installer"
+    },
+    {
+      "dynamic": "unresolved",
       "location": "rust/shim/src/cli/installer/preflight.rs:25",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BANK_VOLUME"
@@ -117514,31 +117418,31 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/installer/preflight.rs:657",
+      "location": "rust/shim/src/cli/installer/preflight.rs:661",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/installer/preflight.rs:800",
+      "location": "rust/shim/src/cli/installer/preflight.rs:813",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BANK_VOLUME"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/installer/preflight.rs:811",
+      "location": "rust/shim/src/cli/installer/preflight.rs:824",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BANK_VOLUME"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/installer/preflight.rs:812",
+      "location": "rust/shim/src/cli/installer/preflight.rs:825",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_STATE_VOLUME"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/installer/preflight.rs:838",
+      "location": "rust/shim/src/cli/installer/preflight.rs:851",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BANK_VOLUME"
     },
@@ -119681,12 +119585,6 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/backup.rs:983",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "rust/shim/src/cli/update/clients/autostart.rs:456",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
@@ -120011,103 +119909,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:113",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:369",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:466",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_BANK_VOLUME"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:473",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:487",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:532",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:537",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:569",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:627",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:646",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:674",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:683",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:698",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:721",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:726",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:737",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/postgres.rs:780",
+      "location": "rust/shim/src/cli/update/postgres.rs:138",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
@@ -120137,31 +119939,31 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/seams.rs:359",
+      "location": "rust/shim/src/cli/update/seams.rs:369",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/facts"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/seams.rs:415",
+      "location": "rust/shim/src/cli/update/seams.rs:425",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/seams.rs:415",
+      "location": "rust/shim/src/cli/update/seams.rs:425",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/seams.rs:426",
+      "location": "rust/shim/src/cli/update/seams.rs:436",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/update/seams.rs:426",
+      "location": "rust/shim/src/cli/update/seams.rs:436",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },

@@ -362,17 +362,25 @@ pub(super) fn snapshot(directory: &Path) -> BTreeMap<String, (SystemTime, u64)> 
         })
         .collect()
 }
+#[cfg(test)]
 pub(super) fn verify(
     directory: &Path,
     before: &BTreeMap<String, (SystemTime, u64)>,
 ) -> Result<Value> {
-    verify_with_state(directory, before, true)
+    verify_with_state(directory, before, true, true)
 }
+/// `offer`: the refusal offers `--no-backup`, which only update has.
 fn verify_with_state(
     directory: &Path,
     before: &BTreeMap<String, (SystemTime, u64)>,
     require_state: bool,
+    offer: bool,
 ) -> Result<Value> {
+    let offer = if offer {
+        ", or use --no-backup for a plain update"
+    } else {
+        ""
+    };
     let after = snapshot(directory);
     let dumps: Vec<_> = after
         .iter()
@@ -380,9 +388,9 @@ fn verify_with_state(
         .map(|(n, _)| n)
         .collect();
     if dumps.len() != 1 {
-        return Err(UpdateError::new(
-            "cannot identify this run's bank backup; check the backup directory and retry, or use --no-backup for a plain update; nothing was deployed",
-        ));
+        return Err(UpdateError::new(format!(
+            "cannot identify this run's bank backup; check the backup directory and retry{offer}; nothing was deployed",
+        )));
     }
     let dump = directory.join(dumps[0]);
     let state_name = dumps[0]
@@ -391,9 +399,9 @@ fn verify_with_state(
     let state = directory.join(&state_name);
     let state_ok = after.get(&state_name) != before.get(&state_name) && state_complete(&state);
     if !dump_complete(&dump) || (require_state && !state_ok) {
-        return Err(UpdateError::new(
-            "the bank or required state backup is missing or incomplete; fix the backup error and retry, or use --no-backup for a plain update; nothing was deployed",
-        ));
+        return Err(UpdateError::new(format!(
+            "the bank or required state backup is missing or incomplete; fix the backup error and retry{offer}; nothing was deployed",
+        )));
     }
     Ok(json!({"dump":dump,"state_archive":if state_ok {Some(state)} else {None}}))
 }
@@ -535,9 +543,9 @@ impl Update {
         before: &BTreeMap<String, (SystemTime, u64)>,
     ) -> Result<Value> {
         let backup = if self.requires_state_backup() {
-            verify(directory, before)?
+            verify_with_state(directory, before, true, self.rerun_hint.is_none())?
         } else {
-            verify_with_state(directory, before, false)?
+            verify_with_state(directory, before, false, self.rerun_hint.is_none())?
         };
         if backup["state_archive"].is_null() {
             self.warn("state archive could not be made; continuing with the complete SQL dump (the daemon may be stopped)");
@@ -623,9 +631,10 @@ impl Update {
             own_backup_file(&part)?;
         }
         if code != 0 || !dump_complete(&part) {
-            return Err(UpdateError::new(
-                "the backup is INCOMPLETE ('PostgreSQL database dump complete' missing or gzip damaged); fix the dump or use --no-backup for a plain update; nothing was deployed",
-            ));
+            return Err(UpdateError::new(format!(
+                "the backup is INCOMPLETE ('PostgreSQL database dump complete' missing or gzip damaged); fix the dump{}; nothing was deployed",
+                self.no_backup_offer(),
+            )));
         }
         fs::rename(&part, &dump)?;
         let remote = format!("/tmp/pl_state-{stamp}.tgz");
@@ -778,9 +787,10 @@ impl Update {
         }
         self.step("backing up the bank and /data before deploying...");
         if run_cli(&args, None, 3600, !self.o.as_json).0 != 0 {
-            return Err(UpdateError::new(
-                "the backup failed; fix the backup error or use --no-backup for a plain update; nothing was deployed",
-            ));
+            return Err(UpdateError::new(format!(
+                "the backup failed; fix the backup error{}; nothing was deployed",
+                self.no_backup_offer()
+            )));
         }
         self.verify_backup(&directory, &before)
     }
@@ -1583,6 +1593,37 @@ mod connection_tests {
 #[cfg(test)]
 mod handover_review_tests {
     use super::*;
+    #[test]
+    fn backup_refusals_offer_no_backup_only_to_update() {
+        // The installer (issue #2363) has no --no-backup: its refusals must
+        // not offer one, and update's stay as they were.
+        let directory =
+            seams::temp_root().join(format!("pl-offer-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&directory).unwrap();
+        let before = snapshot(&directory);
+        let update = verify_with_state(&directory, &before, false, true)
+            .unwrap_err()
+            .message;
+        assert_eq!(
+            update,
+            "cannot identify this run's bank backup; check the backup directory and retry, or use --no-backup for a plain update; nothing was deployed"
+        );
+        let installer = verify_with_state(&directory, &before, false, false)
+            .unwrap_err()
+            .message;
+        assert_eq!(
+            installer,
+            "cannot identify this run's bank backup; check the backup directory and retry; nothing was deployed"
+        );
+        let mut u = Update::new(Options::default());
+        assert_eq!(
+            u.no_backup_offer(),
+            " or use --no-backup for a plain update"
+        );
+        u.rerun_hint = Some("the installer");
+        assert_eq!(u.no_backup_offer(), "");
+        let _ = fs::remove_dir_all(&directory);
+    }
     #[test]
     fn review_failed_backup_replace_retains_both_complete_copies() {
         let directory =
