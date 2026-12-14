@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "2bec531290d89612",
+  "fingerprint": "fa11b84c551362b1",
+  "reason": "adds one Linux-only step to the cli shard that runs rust/cli_harness/test_telemetry_native.py (15 cases, 11 s on a Linux dev box on 15 December 2026) against the cluster the shard already started; no other step changed, and no job, shard or setup was added"
+}

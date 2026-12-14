@@ -24,7 +24,7 @@ impl fmt::Display for StagingFailure {
 }
 impl std::error::Error for StagingFailure {}
 
-pub(in crate::cli) struct Staged {
+pub(super) struct Staged {
     path: PathBuf,
     destination: PathBuf,
     file: Option<File>,
@@ -32,7 +32,7 @@ pub(in crate::cli) struct Staged {
 }
 
 impl Staged {
-    pub(in crate::cli) fn create(destination: &Path) -> io::Result<Self> {
+    pub(super) fn create(destination: &Path) -> io::Result<Self> {
         // Include dangling links and directories in the no-replacement rule.
         match fs::symlink_metadata(destination) {
             Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
@@ -70,13 +70,13 @@ impl Staged {
         Ok(staged)
     }
 
-    pub(in crate::cli) fn file(&self) -> &File {
+    pub(super) fn file(&self) -> &File {
         self.file
             .as_ref()
             .expect("staging file is open until publication")
     }
 
-    pub(in crate::cli) fn publish(mut self) -> io::Result<()> {
+    pub(super) fn publish(mut self) -> io::Result<()> {
         self.require_identity()?;
         self.file().sync_all()?;
         self.require_identity()?;

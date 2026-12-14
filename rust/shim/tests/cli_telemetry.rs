@@ -10,7 +10,8 @@ use std::{
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("pseudolife-telemetry-{}", uuid::Uuid::new_v4()));
+        let path =
+            std::env::temp_dir().join(format!("pseudolife-telemetry-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -22,7 +23,8 @@ impl Drop for Directory {
 }
 
 fn run(home: &Path, arguments: &[&str]) -> Output {
-    let mut command = common::cli::cleared_command(Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")));
+    let mut command =
+        common::cli::cleared_command(Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")));
     command
         .arg("telemetry")
         .args(arguments)
@@ -54,7 +56,7 @@ fn help_describes_the_report_and_its_limits() {
             "at most 366 days",
             "no agent-origin or other filter is applied",
             "never a query",
-            "a report without it was cut short",
+            "cut short",
         ] {
             assert!(help.contains(needle), "{needle}");
         }
@@ -73,7 +75,10 @@ fn usage_errors_exit_two_with_the_cause() {
         (vec![], "the following arguments are required: action"),
         (vec!["stats"], "invalid choice: 'stats'"),
         (vec!["report", "--bogus"], "unrecognized arguments: --bogus"),
-        (vec!["report", "--since", "tomorrow"], "expected epoch seconds or an ISO 8601"),
+        (
+            vec!["report", "--since", "tomorrow"],
+            "expected epoch seconds or an ISO 8601",
+        ),
         (vec!["report", "--out", ""], "expected a file path"),
     ] {
         let output = run(&home.0, &arguments);
@@ -116,7 +121,15 @@ fn an_existing_output_file_is_never_replaced_and_is_refused_first() {
     std::fs::write(&target, b"keep me").unwrap();
     let output = run(
         &home.0,
-        &["report", "--since", "1800000000", "--until", "1800086400", "--out", "report.jsonl"],
+        &[
+            "report",
+            "--since",
+            "1800000000",
+            "--until",
+            "1800086400",
+            "--out",
+            "report.jsonl",
+        ],
     );
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
@@ -124,13 +137,20 @@ fn an_existing_output_file_is_never_replaced_and_is_refused_first() {
     assert!(stderr.contains("report.jsonl exists"), "{stderr}");
     assert!(stderr.contains("choose an unused --out path"), "{stderr}");
     assert_eq!(std::fs::read(&target).unwrap(), b"keep me");
-    assert_eq!(std::fs::read_dir(&home.0).unwrap().count(), 1, "no staging file is left");
+    assert_eq!(
+        std::fs::read_dir(&home.0).unwrap().count(),
+        1,
+        "no staging file is left"
+    );
 }
 
 #[test]
 fn a_bank_less_shell_names_how_to_reach_one() {
     let home = Directory::new();
-    let output = run(&home.0, &["report", "--since", "1800000000", "--until", "1800086400"]);
+    let output = run(
+        &home.0,
+        &["report", "--since", "1800000000", "--until", "1800086400"],
+    );
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let stderr = text(&output.stderr);

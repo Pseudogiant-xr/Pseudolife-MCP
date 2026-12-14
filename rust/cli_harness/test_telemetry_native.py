@@ -27,6 +27,11 @@ QUERY_SECRET = "SYNTHETIC-QUERY-TEXT-MUST-NOT-ESCAPE"
 ENTRY_SECRET = "SYNTHETIC-ENTRY-TEXT-MUST-NOT-ESCAPE"
 SESSION_SECRETS = {"s1": "synthetic-session-one-xyz", "s2": "synthetic-session-two-xyz",
                    "s3": "synthetic-session-three-xyz"}
+def approx(value):
+    """Rates are rounded to six decimals in the report."""
+    return pytest.approx(value, abs=1e-6)
+
+
 ZERO_VECTOR = "[" + ",".join(["0"] * 1024) + "]"
 
 
@@ -219,8 +224,8 @@ def test_report_counts_the_fixture_exactly(candidate, bank, home):
     assert labels["events_labelled_get"] == 1
     assert labels["events_labelled_reinforce"] == 1
     assert labels["events_labelled_other"] == 1       # the unknown source on event 3
-    assert labels["label_coverage_any"] == pytest.approx(4 / 6)
-    assert labels["label_coverage_outcome"] == pytest.approx(2 / 6)
+    assert labels["label_coverage_any"] == approx(4 / 6)
+    assert labels["label_coverage_outcome"] == approx(2 / 6)
     assert labels["credit_rows"] == 6
     assert labels["credited_pairs"] == 5
     assert labels["credited_pairs_outcome"] == 3
@@ -252,7 +257,7 @@ def test_report_counts_the_fixture_exactly(candidate, bank, home):
     total = got["rank:all"]
     assert (total["served_rows"], total["rows_in_outcome_labelled_events"],
             total["outcome_credited_rows"]) == (15, 5, 2)
-    assert total["outcome_use_rate"] == pytest.approx(0.4)
+    assert total["outcome_use_rate"] == approx(0.4)
     # used_ids: six signals in the window; a missing record is not a zero.
     used = got["used_ids"]
     assert used["status"] == "ok" and used["signals"] == 6
@@ -262,7 +267,7 @@ def test_report_counts_the_fixture_exactly(candidate, bank, home):
     assert used["signals_unrecognised"] == 1
     assert (used["ids_credited"], used["ids_unmatched"], used["ids_served_elsewhere"]) == (3, 3, 1)
     assert used["signals_with_unmatched"] == 2
-    assert used["unmatched_share"] == pytest.approx(3 / 7)
+    assert used["unmatched_share"] == approx(3 / 7)
     # lessons.
     lessons = got["lessons"]
     assert lessons["status"] == "ok" and lessons["searches"] == 4
@@ -277,9 +282,9 @@ def test_report_counts_the_fixture_exactly(candidate, bank, home):
     assert stale["status"] == "ok" and stale["served_rows"] == 15
     assert stale["observed"] == {"rows": 2, "stale_rows": 1, "stale_rate": 0.5,
                                  "events_with_stale_row": 1}
-    assert stale["proxy"] == {"rows": 12, "stale_rows": 2, "stale_rate": pytest.approx(2 / 12)}
+    assert stale["proxy"] == {"rows": 12, "stale_rows": 2, "stale_rate": approx(2 / 12)}
     assert stale["unresolved_rows"] == 1
-    assert stale["approximate_stale_rate"] == pytest.approx(3 / 14)
+    assert stale["approximate_stale_rate"] == approx(3 / 14)
     # the retention window of each table, whole table.
     assert got["meta"]["log"]["retrieval_events"] == {"earliest": SINCE - 1.0, "latest": UNTIL}
 
@@ -495,5 +500,5 @@ def test_replay_shaped_corpus_matches_the_artifacts_unfiltered_totals(candidate,
         _bank.teardown(name)
     assert got["events"]["events"] == 1242
     assert got["labels"]["events_labelled_outcome"] == 408
-    assert got["labels"]["label_coverage_outcome"] == pytest.approx(408 / 1242)
+    assert got["labels"]["label_coverage_outcome"] == approx(408 / 1242)
     assert "agent_events" not in json.dumps(got), "no filtered stratum is claimed"

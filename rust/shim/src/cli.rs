@@ -32,7 +32,6 @@ mod project_name;
 mod pyjson;
 mod restore_cli;
 pub mod retired;
-pub mod telemetry;
 mod test_login;
 mod transfer;
 pub(crate) mod tunnel;

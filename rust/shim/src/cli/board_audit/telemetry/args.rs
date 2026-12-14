@@ -3,7 +3,8 @@
 //! guess (the report reads a whole bank, so a misread window is not cheap).
 use std::ffi::OsString;
 
-pub(super) const USAGE: &str = "usage: pseudolife-mcp telemetry report [-h] [--since SINCE] [--until UNTIL] [--out OUT]";
+pub(super) const USAGE: &str =
+    "usage: pseudolife-mcp telemetry report [-h] [--since SINCE] [--until UNTIL] [--out OUT]";
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Options {
@@ -20,7 +21,9 @@ pub(super) enum Action {
 }
 
 fn error(message: impl std::fmt::Display) -> Action {
-    Action::Error(format!("{USAGE}\npseudolife-mcp telemetry: error: {message}"))
+    Action::Error(format!(
+        "{USAGE}\npseudolife-mcp telemetry: error: {message}"
+    ))
 }
 
 /// `value` of `--name value` or `--name=value`; the next token is a value even
@@ -78,7 +81,7 @@ pub(super) fn parse(arguments: &[OsString]) -> Action {
                     Ok(value) => value,
                     Err(action) => return action,
                 };
-                let Some(time) = super::super::board_audit::parse_time(value) else {
+                let Some(time) = super::super::args::time(value) else {
                     return error(format!(
                         "argument {name}: expected epoch seconds or an ISO 8601 date/time"
                     ));
@@ -117,7 +120,14 @@ mod tests {
     #[test]
     fn report_takes_a_window_and_an_output_path() {
         assert_eq!(
-            parse_strs(&["report", "--since", "100", "--until=200.5", "--out", "r.jsonl"]),
+            parse_strs(&[
+                "report",
+                "--since",
+                "100",
+                "--until=200.5",
+                "--out",
+                "r.jsonl"
+            ]),
             Action::Report(Options {
                 since: Some(100.0),
                 until: Some(200.5),
@@ -151,7 +161,10 @@ mod tests {
     fn help_is_found_before_or_after_the_action() {
         assert_eq!(parse_strs(&["--help"]), Action::Help);
         assert_eq!(parse_strs(&["report", "-h"]), Action::Help);
-        assert_eq!(parse_strs(&["report", "--since", "1", "--help"]), Action::Help);
+        assert_eq!(
+            parse_strs(&["report", "--since", "1", "--help"]),
+            Action::Help
+        );
     }
 
     #[test]
@@ -161,8 +174,14 @@ mod tests {
             (vec!["stats"], "invalid choice: 'stats'"),
             (vec!["report", "--bogus"], "unrecognized arguments: --bogus"),
             (vec!["report", "extra"], "unrecognized arguments: extra"),
-            (vec!["report", "--since"], "argument --since: expected one argument"),
-            (vec!["report", "--out"], "argument --out: expected one argument"),
+            (
+                vec!["report", "--since"],
+                "argument --since: expected one argument",
+            ),
+            (
+                vec!["report", "--out"],
+                "argument --out: expected one argument",
+            ),
             (vec!["report", "--out", ""], "--out: expected a file path"),
         ] {
             let Action::Error(message) = parse_strs(&arguments) else {

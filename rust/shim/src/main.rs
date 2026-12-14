@@ -38,7 +38,7 @@ fn main() -> ExitCode {
         ));
     }
     if arguments.first().is_some_and(|mode| mode == "telemetry") {
-        return ExitCode::from(pseudolife_stdio::cli::telemetry::run(
+        return ExitCode::from(pseudolife_stdio::cli::board_audit::telemetry::run(
             arguments.into_iter().skip(1).collect(),
         ));
     }
