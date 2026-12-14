@@ -54,7 +54,7 @@ fn bounds(bounds: &Option<Bounds>) -> Value {
 const NOTES: [&str; 9] = [
     "events are logged searches, served rows are entries in their lists, credits are recorded uses; none of the three is the other",
     "unlabelled is not unused: use rates divide only by served rows in events that a memory_outcome labelled, and a bucket with no such rows has a null rate",
-    "the log writes a use row only for an entry that was credited, so an event counts as labelled only when at least one of its entries was; an event whose entries were all unused looks unlabelled, so a use rate is conditioned on events with a credit and reads higher than the same rate over every event",
+    "the log writes a use row only for an entry that was credited, so an event counts as labelled only when at least one of its entries was; an event whose entries were all unused looks unlabelled, so a use rate is conditioned on events with a credit: never lower than, and often higher than, the same rate over every event",
     "served lists are logged before the MCP handler drops entries that restate served facts, so a served row can be one the agent never saw: a use rate is credits over logged rows, not over what the agent actually saw, and the two can differ either way",
     "outcome labels are the agent's own account (used_ids); a get or reinforce credit shows one entry was read and says nothing about the others",
     "rank is the logged served position, or the position in the logged list where no rank was logged (rank_from_position_rows); rank_gap_rows counts rows whose logged rank differs from their list position",

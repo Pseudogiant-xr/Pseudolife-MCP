@@ -30,9 +30,10 @@ column from an older schema) says so in its "status" and "reason" instead of
 reporting zero; a window with nothing in it reports zero events and null rates;
 a rate with nothing to divide by is null, never 0. The log records a use only
 when an entry was credited, so an event whose entries were all unused looks
-unlabelled: a use rate is conditioned on events with a credit and reads higher
-than the same rate over every event, and it is credits over logged rows, not
-over what the agent saw (the logged list precedes MCP's trimming). A database
+unlabelled: a use rate is conditioned on events with a credit, so it is never
+lower than, and often higher than, the same rate over every event; it is
+credits over logged rows, not over what the agent saw (the logged list precedes
+MCP's trimming). A database
 with no entries table is refused as not a bank. A value that starts with "-" is
 written --out=-name (likewise --since= and --until=). Exit 0 on success; 2 on a
 usage error or when nothing could be read or written (nothing is written then;

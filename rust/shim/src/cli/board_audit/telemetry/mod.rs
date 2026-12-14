@@ -27,14 +27,18 @@ const HELP: &str = include_str!("help.txt");
 /// The widest window one report reads, so one command cannot scan an unbounded log.
 const MAX_WINDOW_DAYS: f64 = 366.0;
 const DEFAULT_WINDOW_DAYS: f64 = 7.0;
-/// One overall deadline for the whole read, container run included. A report is
-/// about ten statements of at most 60 s each in the database; this is far above
-/// a healthy run (seconds) and still ends a connection that stopped answering.
+/// One overall deadline for the database read (connect, statements, close). A
+/// report is about ten statements of at most 60 s each in the database; this is
+/// far above a healthy run (seconds) and still ends a connection that stopped
+/// answering. On the container route the same read runs inside the container
+/// under this deadline, and the host waits `CONTAINER_DEADLINE` for it after up
+/// to two 30 s `docker inspect` probes, so a host run is bounded by about 320 s.
 const DEADLINE: Duration = Duration::from_secs(240);
 /// The largest report accepted from a container: a report is a few kilobytes.
 const MAX_REPORT_BYTES: usize = 1 << 20;
-/// The container run is given a little longer than the read inside it, so the
-/// inside's own, more specific refusal arrives first.
+/// The host's wait for `docker exec`, a little longer than the read inside it, so
+/// the inside's own, more specific refusal arrives first. It does not include the
+/// `docker inspect` probes that choose the container.
 const CONTAINER_DEADLINE: Duration = Duration::from_secs(260);
 
 fn fail(message: impl std::fmt::Display) -> u8 {
