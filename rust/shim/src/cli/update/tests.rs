@@ -22,12 +22,47 @@ fn client_update_uses_the_private_saved_origin_without_a_local_daemon() {
         });
         update.docker = "docker-fixture".into();
         update.command_script = Some(Box::new(move |_| (1, reason.into())));
-        assert_eq!(update.release_tier(&home).unwrap(), "client");
+        assert_eq!(
+            update.release_tier(Some(home.as_os_str())).unwrap(),
+            "client"
+        );
         assert_eq!(update.o.daemon_url, remote);
         assert_eq!(update.o.origin, options::Origin::Saved);
     }
     assert_eq!(fs::read(path).unwrap(), bytes);
     fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn saved_handoff_keeps_the_parent_url_and_never_reclassifies_the_client() {
+    let mut update = Update::new(
+        Options::parse(vec![
+            "--clients-only".into(),
+            "--daemon-url=https://selected.example".into(),
+        ])
+        .unwrap(),
+    );
+    update.o.handoff = clients::handoff::inherited(Some("42".into()), None, Some("1".into()));
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| panic!("unexpected Docker probe")));
+    assert_eq!(update.release_tier(None).unwrap(), "client");
+    assert_eq!(update.o.daemon_url, "https://selected.example");
+    assert_eq!(update.o.origin, options::Origin::Saved);
+}
+
+#[test]
+fn relative_codex_home_without_a_connection_keeps_the_default_client() {
+    let mut update = Update::new(Options {
+        clients_only: true,
+        origin: options::Origin::Default,
+        daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+        ..Options::default()
+    });
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| (1, "No such object".into())));
+    let profile = OsString::from(format!(".codex-{}", uuid::Uuid::new_v4()));
+    assert_eq!(update.release_tier(Some(&profile)).unwrap(), "client");
+    assert_eq!(update.o.origin, options::Origin::Default);
 }
 
 #[test]
@@ -42,7 +77,7 @@ fn an_unavailable_engine_still_blocks_an_implicit_local_update() {
     });
     update.docker = "docker-fixture".into();
     update.command_script = Some(Box::new(|_| (1, "engine unavailable".into())));
-    assert!(update.release_tier(&home).is_err());
+    assert!(update.release_tier(Some(home.as_os_str())).is_err());
     fs::create_dir(home.join("pseudolife")).unwrap();
     crate::board::state::create(&codex::connection_path(&home))
         .unwrap()
@@ -51,7 +86,7 @@ fn an_unavailable_engine_still_blocks_an_implicit_local_update() {
         .unwrap();
     assert!(
         update
-            .release_tier(&home)
+            .release_tier(Some(home.as_os_str()))
             .unwrap_err()
             .message
             .contains("start Docker")
@@ -77,24 +112,33 @@ fn client_origin_never_displaces_local_or_explicit_authority() {
     });
     update.docker = "docker-fixture".into();
     update.command_script = Some(Box::new(|_| (0, "container".into())));
-    assert_eq!(update.release_tier(&home).unwrap(), "docker");
+    assert_eq!(
+        update.release_tier(Some(home.as_os_str())).unwrap(),
+        "docker"
+    );
     update.command_script = Some(Box::new(|_| (1, "No such object".into())));
     assert!(
         update
-            .release_tier(&home)
+            .release_tier(Some(home.as_os_str()))
             .unwrap_err()
             .message
             .contains("--daemon-url")
     );
     update.o.clients_only = false;
-    assert_eq!(update.release_tier(&home).unwrap(), "client");
+    assert_eq!(
+        update.release_tier(Some(home.as_os_str())).unwrap(),
+        "client"
+    );
     for url in [crate::daemon_url::DEFAULT_URL, "https://explicit.example"] {
         update.o = Options::parse(vec![
             "--clients-only".into(),
             format!("--daemon-url={url}").into(),
         ])
         .unwrap();
-        assert_eq!(update.release_tier(&home).unwrap(), "client");
+        assert_eq!(
+            update.release_tier(Some(home.as_os_str())).unwrap(),
+            "client"
+        );
         assert_eq!(update.o.daemon_url, url);
     }
     fs::remove_dir_all(home).unwrap();

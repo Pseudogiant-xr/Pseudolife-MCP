@@ -838,8 +838,17 @@ impl Update {
         }
         .into())
     }
-    fn release_tier(&mut self, codex_home: &Path) -> Result<String> {
+    fn release_tier(&mut self, codex_home: Option<&std::ffi::OsStr>) -> Result<String> {
         use crate::setup::codex;
+        // The parent already selected this client and pinned its URL. A
+        // new local container or a changed connection cannot retarget it.
+        if self.o.clients_only
+            && self.o.handoff.saved_origin
+            && self.o.origin == options::Origin::Explicit
+        {
+            self.o.origin = options::Origin::Saved;
+            return Ok("client".into());
+        }
         let tier = self.detect_tier();
         if !self.o.clients_only
             || self.o.origin != options::Origin::Default
@@ -854,15 +863,7 @@ impl Update {
                 "cannot use the saved Codex connection. Retry with --daemon-url http(s)://<host>:<port> for the intended daemon. Nothing was changed",
             )
         };
-        let home = if codex_home.as_os_str().is_empty() {
-            Path::new("~/.codex")
-        } else {
-            codex_home
-        };
-        let home = crate::credentials::expand_user(home).map_err(|_| invalid())?;
-        if !home.is_absolute() {
-            return Err(invalid());
-        }
+        let home = codex::codex_home_from(codex_home).map_err(|_| invalid())?;
         let Some((url, _)) =
             codex::read_connection(&codex::connection_path(&home)).map_err(|_| invalid())?
         else {
@@ -1006,7 +1007,7 @@ impl Update {
             self.report.exit_code = unattended::run_unattended(self)?;
             return Ok(());
         }
-        let tier = self.release_tier(&crate::runtime::registrations::codex_home())?;
+        let tier = self.release_tier(std::env::var_os("CODEX_HOME").as_deref())?;
         self.report.tier = tier.clone();
         if tier == "client" && !self.o.clients_only && !self.o.check {
             self.refuse_missing_import_daemon()?;
@@ -1220,6 +1221,7 @@ impl Update {
             let parent = handoff::Parent {
                 own_version: own,
                 daemon_url: &daemon_url,
+                saved_origin: self.o.origin == options::Origin::Saved,
                 allow_downgrade: self.o.allow_downgrade,
                 quiet: self.o.as_json,
                 retry_program,

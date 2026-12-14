@@ -35,6 +35,9 @@ pub const HANDOFF_REPORT_ENV: &str = "PSEUDOLIFE_UPDATE_HANDOFF_REPORT";
 /// that runtime in its prune; a native child's prune already sees the parent
 /// process's image, so it only reads and removes the variable.
 pub const HANDOFF_RUNTIME_ENV: &str = "PSEUDOLIFE_UPDATE_HANDOFF_RUNTIME";
+/// Native parents pass the selected URL in the usual argument. This marker
+/// keeps a saved connection on the client path with redirects disabled.
+const SAVED_ORIGIN_ENV: &str = "PSEUDOLIFE_UPDATE_HANDOFF_SAVED_ORIGIN";
 /// `update <PROBE>` prints this binary's version, then the protocols it
 /// accepts, one line each (the shape of the Python probe's output).
 pub const PROBE: &str = "--client-handoff-protocols";
@@ -61,10 +64,15 @@ pub struct Inherited {
     /// The handing-off updater's pid: the update lock's holder.
     pub from: Option<String>,
     pub report: Option<PathBuf>,
+    pub saved_origin: bool,
 }
 
 /// Honoured only for an all-digit pid, as the Python child does.
-pub fn inherited(from: Option<OsString>, report: Option<OsString>) -> Inherited {
+pub fn inherited(
+    from: Option<OsString>,
+    report: Option<OsString>,
+    saved: Option<OsString>,
+) -> Inherited {
     let from = from
         .and_then(|v| v.into_string().ok())
         .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()));
@@ -72,6 +80,7 @@ pub fn inherited(from: Option<OsString>, report: Option<OsString>) -> Inherited 
         Some(from) => Inherited {
             from: Some(from),
             report: report.filter(|r| !r.is_empty()).map(PathBuf::from),
+            saved_origin: saved.is_some_and(|v| v == "1"),
         },
         None => Inherited::default(),
     }
@@ -84,7 +93,13 @@ pub fn inherited(from: Option<OsString>, report: Option<OsString>) -> Inherited 
 pub fn take_environment() -> Inherited {
     let from = std::env::var_os(HANDOFF_ENV);
     let report = std::env::var_os(HANDOFF_REPORT_ENV);
-    for key in [HANDOFF_ENV, HANDOFF_REPORT_ENV, HANDOFF_RUNTIME_ENV] {
+    let saved = std::env::var_os(SAVED_ORIGIN_ENV);
+    for key in [
+        HANDOFF_ENV,
+        HANDOFF_REPORT_ENV,
+        HANDOFF_RUNTIME_ENV,
+        SAVED_ORIGIN_ENV,
+    ] {
         if std::env::var_os(key).is_some() {
             // SAFETY: called once from `update::run`, the update command's
             // entry, before it starts any thread or child; nothing else reads
@@ -92,7 +107,7 @@ pub fn take_environment() -> Inherited {
             unsafe { std::env::remove_var(key) };
         }
     }
-    inherited(from, report)
+    inherited(from, report, saved)
 }
 
 /// Whether this run hands the steps after the shim to a new runtime: only a
@@ -106,6 +121,7 @@ pub fn hands_off(repo: Option<&Path>, inherited: &Inherited) -> bool {
 pub struct Parent<'a> {
     pub own_version: &'a str,
     pub daemon_url: &'a str,
+    pub saved_origin: bool,
     pub allow_downgrade: bool,
     /// `--json`: the child's output is dropped; its report is the result.
     pub quiet: bool,
@@ -362,7 +378,10 @@ pub fn hand_off(
         Err(why) => return Some((failed(&name, &version, &why), None)),
     };
     let report_file = scratch.join("report.json");
-    let env = child_env(parent.pid, &report_file, parent.runtime_dir.as_deref());
+    let mut env = child_env(parent.pid, &report_file, parent.runtime_dir.as_deref());
+    if parent.saved_origin {
+        env.push((SAVED_ORIGIN_ENV.into(), "1".into()));
+    }
     let args = child_args(&version, parent.daemon_url, parent.allow_downgrade);
     let ran = spawner.run(&executable, &args, &env, parent.quiet);
     let child: Option<Value> = fs::read(&report_file)
