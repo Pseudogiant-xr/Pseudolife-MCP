@@ -517,8 +517,12 @@ pub fn codex_step(
     shim: &Value,
     options: &super::super::Options,
 ) -> Value {
+    let home = match super::super::update_home(std::env::var_os("CODEX_HOME").as_deref()) {
+        Ok(home) => home,
+        Err(reason) => return json!({"state":"failed", "detail":reason}),
+    };
     let mut result = step_around(
-        &registrations::codex_home(),
+        &home,
         repo,
         daemon_digest,
         shim,
@@ -599,7 +603,7 @@ pub(super) fn finish_retry(report: &mut Value, shim: &Value, url: &str, downgrad
         ""
     };
     report["detail"] = json!(format!(
-        "Codex plugin refresh deferred ({reason}).{replace} To set or change your choice, append --codex-hook-trust yes or --codex-hook-trust no. To finish, run in {shell}:\n{retry}"
+        "Codex plugin refresh deferred ({reason}).{replace} To set or change your choice, append --codex-hook-trust yes or --codex-hook-trust no. Keep the same working directory and CODEX_HOME. To finish, run in {shell}:\n{retry}"
     ));
     report["retry"] = json!(retry);
 }

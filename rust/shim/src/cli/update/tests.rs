@@ -61,8 +61,50 @@ fn relative_codex_home_without_a_connection_keeps_the_default_client() {
     update.docker = "docker-fixture".into();
     update.command_script = Some(Box::new(|_| (1, "No such object".into())));
     let profile = OsString::from(format!(".codex-{}", uuid::Uuid::new_v4()));
+    assert_eq!(
+        update_home(Some(&profile)).unwrap(),
+        std::env::current_dir().unwrap().join(&profile)
+    );
     assert_eq!(update.release_tier(Some(&profile)).unwrap(), "client");
     assert_eq!(update.o.origin, options::Origin::Default);
+}
+
+#[cfg(unix)]
+#[test]
+fn private_profile_links_must_be_trusted_before_selecting_the_daemon() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = seams::private_scratch("profile-link").unwrap();
+    let home = root.join("profile");
+    let links = root.join("links");
+    let link = links.join("current");
+    fs::create_dir_all(home.join("pseudolife")).unwrap();
+    fs::create_dir(&links).unwrap();
+    symlink(&home, &link).unwrap();
+    let remote = "https://selected.example";
+    crate::board::state::create(&crate::setup::codex::connection_path(&home))
+        .unwrap()
+        .file
+        .write_all(&crate::setup::codex::connection_bytes(remote, ""))
+        .unwrap();
+    let mut update = Update::new(Options {
+        clients_only: true,
+        origin: options::Origin::Default,
+        daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+        ..Options::default()
+    });
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| (1, "No such object".into())));
+    fs::set_permissions(&links, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(update.release_tier(Some(link.as_os_str())).is_err());
+    assert_eq!(update.o.origin, options::Origin::Default);
+    fs::set_permissions(&links, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(update_home(Some(link.as_os_str())).unwrap(), link);
+    assert_eq!(
+        update.release_tier(Some(link.as_os_str())).unwrap(),
+        "client"
+    );
+    assert_eq!(update.o.daemon_url, remote);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

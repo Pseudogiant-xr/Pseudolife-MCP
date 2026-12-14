@@ -103,20 +103,20 @@ impl fmt::Display for SetupError {
 }
 impl std::error::Error for SetupError {}
 
-/// Resolve the same Codex profile for installer writes and client updates.
-pub(crate) fn codex_home_from(value: Option<&std::ffi::OsStr>) -> Result<PathBuf, SetupError> {
+/// Expand the selected profile without erasing links that private file
+/// readers must still inspect. The installer resolves its command paths.
+pub(crate) fn expanded_home(value: Option<&std::ffi::OsStr>) -> Result<PathBuf, SetupError> {
     // An empty value is unset, as for the Python setup; `~` expands from
     // USERPROFILE on Windows and HOME elsewhere, as Python's expanduser does.
     let raw = value
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("~").join(".codex"));
-    let home = crate::credentials::expand_user(&raw).map_err(|_| {
+    crate::credentials::expand_user(&raw).map_err(|_| {
         SetupError(
             "CODEX_HOME names a home folder that cannot be expanded; set it to an absolute path, then rerun the installer.",
         )
-    })?;
-    resolved_path(&home)
+    })
 }
 
 pub fn connection_path(home: &Path) -> PathBuf {

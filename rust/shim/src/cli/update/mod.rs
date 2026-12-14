@@ -863,7 +863,7 @@ impl Update {
                 "cannot use the saved Codex connection. Retry with --daemon-url http(s)://<host>:<port> for the intended daemon. Nothing was changed",
             )
         };
-        let home = codex::codex_home_from(codex_home).map_err(|_| invalid())?;
+        let home = update_home(codex_home).map_err(UpdateError::usage)?;
         let Some((url, _)) =
             codex::read_connection(&codex::connection_path(&home)).map_err(|_| invalid())?
         else {
@@ -1603,6 +1603,18 @@ pub(super) fn retired_option(arguments: &[OsString]) -> Option<&'static str> {
         "--python-runtime is retired: the Python updater gets no more releases. Run pseudolife-mcp update without it. Nothing was changed.",
     )
 }
+
+/// Codex runs in a private scratch directory. Anchor its profile in the
+/// caller's directory, retaining the links for each private file check.
+fn update_home(value: Option<&std::ffi::OsStr>) -> std::result::Result<PathBuf, &'static str> {
+    const INVALID: &str =
+        "Cannot verify the Codex profile. Set CODEX_HOME to a trusted absolute path and retry.";
+    let home = crate::setup::codex::expanded_home(value).map_err(|_| INVALID)?;
+    let home = std::path::absolute(home).map_err(|_| INVALID)?;
+    crate::private_path::check_path(&home).map_err(|_| INVALID)?;
+    Ok(home)
+}
+
 pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
     // Read once and removed, so nothing this run starts inherits them.
     let handoff = clients::handoff::take_environment();
@@ -1668,12 +1680,17 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
             let print = |line: &str| {
                 let _ = output(&format!("{line}\n"), true);
             };
-            if let Some(code) = record_flag(
-                &crate::runtime::registrations::codex_home(),
-                o.codex_hook_trust,
-                &print,
-            ) {
-                return code;
+            if o.codex_hook_trust.is_some() {
+                let home = match update_home(std::env::var_os("CODEX_HOME").as_deref()) {
+                    Ok(home) => home,
+                    Err(reason) => {
+                        print(reason);
+                        return 2;
+                    }
+                };
+                if let Some(code) = record_flag(&home, o.codex_hook_trust, &print) {
+                    return code;
+                }
             }
             Update::new(o).run()
         }

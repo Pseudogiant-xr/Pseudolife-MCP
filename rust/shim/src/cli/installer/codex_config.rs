@@ -49,7 +49,8 @@ const TOKEN_LIMIT: usize = 4096;
 /// the frozen Python setup spell it, so commands naming files below it
 /// stay byte for byte what an earlier setup approved.
 pub(super) fn codex_home() -> Result<PathBuf, SetupError> {
-    codex::codex_home_from(std::env::var_os("CODEX_HOME").as_deref())
+    let home = codex::expanded_home(std::env::var_os("CODEX_HOME").as_deref())?;
+    codex::resolved_path(&home)
 }
 
 /// [`crate::runtime::registrations::write_config`], retried for up to two
