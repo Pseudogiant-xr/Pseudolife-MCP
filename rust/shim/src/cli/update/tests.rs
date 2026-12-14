@@ -1,5 +1,105 @@
 use super::*;
 
+#[test]
+fn client_update_uses_the_private_saved_origin_without_a_local_daemon() {
+    use crate::setup::codex;
+    let home = seams::private_scratch("client-origin").unwrap();
+    fs::create_dir(home.join("pseudolife")).unwrap();
+    let path = codex::connection_path(&home);
+    let remote = "https://fixture.example";
+    let bytes = codex::connection_bytes(remote, "unused");
+    crate::board::state::create(&path)
+        .unwrap()
+        .file
+        .write_all(&bytes)
+        .unwrap();
+    for reason in ["No such object", "engine unavailable"] {
+        let mut update = Update::new(Options {
+            clients_only: true,
+            origin: options::Origin::Default,
+            daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+            ..Options::default()
+        });
+        update.docker = "docker-fixture".into();
+        update.command_script = Some(Box::new(move |_| (1, reason.into())));
+        assert_eq!(update.release_tier(&home).unwrap(), "client");
+        assert_eq!(update.o.daemon_url, remote);
+        assert_eq!(update.o.origin, options::Origin::Saved);
+    }
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn an_unavailable_engine_still_blocks_an_implicit_local_update() {
+    use crate::setup::codex;
+    let home = seams::private_scratch("client-local").unwrap();
+    let mut update = Update::new(Options {
+        clients_only: true,
+        origin: options::Origin::Default,
+        daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+        ..Options::default()
+    });
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| (1, "engine unavailable".into())));
+    assert!(update.release_tier(&home).is_err());
+    fs::create_dir(home.join("pseudolife")).unwrap();
+    crate::board::state::create(&codex::connection_path(&home))
+        .unwrap()
+        .file
+        .write_all(&codex::connection_bytes("http://[::1]:9876", ""))
+        .unwrap();
+    assert!(
+        update
+            .release_tier(&home)
+            .unwrap_err()
+            .message
+            .contains("start Docker")
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn client_origin_never_displaces_local_or_explicit_authority() {
+    let home = seams::private_scratch("client-origin").unwrap();
+    fs::create_dir(home.join("pseudolife")).unwrap();
+    let path = crate::setup::codex::connection_path(&home);
+    crate::board::state::create(&path)
+        .unwrap()
+        .file
+        .write_all(b"invalid")
+        .unwrap();
+    let mut update = Update::new(Options {
+        clients_only: true,
+        origin: options::Origin::Default,
+        daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+        ..Options::default()
+    });
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| (0, "container".into())));
+    assert_eq!(update.release_tier(&home).unwrap(), "docker");
+    update.command_script = Some(Box::new(|_| (1, "No such object".into())));
+    assert!(
+        update
+            .release_tier(&home)
+            .unwrap_err()
+            .message
+            .contains("--daemon-url")
+    );
+    update.o.clients_only = false;
+    assert_eq!(update.release_tier(&home).unwrap(), "client");
+    for url in [crate::daemon_url::DEFAULT_URL, "https://explicit.example"] {
+        update.o = Options::parse(vec![
+            "--clients-only".into(),
+            format!("--daemon-url={url}").into(),
+        ])
+        .unwrap();
+        assert_eq!(update.release_tier(&home).unwrap(), "client");
+        assert_eq!(update.o.daemon_url, url);
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
 fn github_release() -> Value {
     let names = [
         "RELEASE-READY.json",

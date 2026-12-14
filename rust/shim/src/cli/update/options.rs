@@ -7,6 +7,13 @@ use std::{ffi::OsString, path::PathBuf};
 /// and says a writer update is a different command.
 pub(crate) const SHADOW_RETIRED: &str = "--shadow was retired with the Python daemon: shadow mode ran a read-only Rust daemon beside a Python one, no host runs the Python daemon any more, and nothing replaces it. Nothing was changed. To remove a shadow companion an earlier version left behind, follow docs/dev/run-rust-beside-python.md; to update the daemon itself, run pseudolife-mcp update with neither --shadow nor --engine";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Default,
+    Explicit,
+    Saved,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
     pub engine: Option<String>,
@@ -37,6 +44,7 @@ pub(crate) struct Options {
     pub unschedule: bool,
     pub as_json: bool,
     pub daemon_url: String,
+    pub origin: Origin,
     /// `--codex-hook-trust yes|no`: the answer recorded for this and later
     /// release updates, which approve PseudoLife's Codex hooks again for
     /// each release they install only after a yes
@@ -53,6 +61,7 @@ pub(crate) struct Options {
 
 impl Default for Options {
     fn default() -> Self {
+        let daemon_url = std::env::var_os("PSEUDOLIFE_MCP_DAEMON_URL");
         Self {
             engine: None,
             checkout: None,
@@ -81,10 +90,15 @@ impl Default for Options {
             allow_no_bearer: false,
             unschedule: false,
             as_json: false,
-            daemon_url: std::env::var("PSEUDOLIFE_MCP_DAEMON_URL")
-                .ok()
+            origin: if daemon_url.is_some() {
+                Origin::Explicit
+            } else {
+                Origin::Default
+            },
+            daemon_url: daemon_url
+                .and_then(|s| s.into_string().ok())
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "http://127.0.0.1:8765".into()),
+                .unwrap_or_else(|| crate::daemon_url::DEFAULT_URL.into()),
             codex_hook_trust: None,
             handoff: Default::default(),
             argv: Vec::new(),
@@ -138,7 +152,10 @@ impl Options {
                 "--env-file" => o.env_file = Some(value()?.into()),
                 "--result-file" => o.result_file = Some(value()?.into()),
                 "--schedule" => o.schedule = Some(value()?),
-                "--daemon-url" => o.daemon_url = value()?,
+                "--daemon-url" => {
+                    o.daemon_url = value()?;
+                    o.origin = Origin::Explicit;
+                }
                 "--codex-hook-trust" if o.codex_hook_trust.is_none() => {
                     use crate::setup::codex_hook_consent::Consent;
                     o.codex_hook_trust = Some(match value()?.as_str() {

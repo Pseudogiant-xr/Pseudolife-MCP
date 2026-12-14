@@ -1028,19 +1028,20 @@ pub fn read_connection(path: &Path) -> Result<Option<(String, String)>, SetupErr
         Ok(_) => (),
     }
     let bytes = crate::board::state::read(path, 16384).map_err(|_| invalid.clone())?;
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| invalid.clone())?;
-    let url = decode64(
-        value["daemon_url"]
-            .as_str()
-            .ok_or_else(|| invalid.clone())?,
-    )
-    .ok_or_else(|| invalid.clone())?;
-    let token = decode64(
-        value["token_file"]
-            .as_str()
-            .ok_or_else(|| invalid.clone())?,
-    )
-    .ok_or_else(|| invalid.clone())?;
+    // A typed record rejects duplicate authorities instead of silently
+    // choosing the last one. Only the format written by setup is understood.
+    #[derive(serde::Deserialize)]
+    struct Connection {
+        version: u8,
+        daemon_url: String,
+        token_file: String,
+    }
+    let value: Connection = serde_json::from_slice(&bytes).map_err(|_| invalid.clone())?;
+    if value.version != 1 {
+        return Err(invalid);
+    }
+    let url = decode64(&value.daemon_url).ok_or_else(|| invalid.clone())?;
+    let token = decode64(&value.token_file).ok_or(invalid)?;
     Ok(Some((url, token)))
 }
 

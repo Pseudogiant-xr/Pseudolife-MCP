@@ -791,9 +791,10 @@ impl Update {
         if let Some(probe) = self.health_probe {
             return probe();
         }
-        seams::fetch_health_json(
+        seams::health_json(
             &format!("{}/health", self.o.daemon_url.trim_end_matches('/')),
             3,
+            self.o.origin != options::Origin::Saved,
         )
     }
     pub fn daemon_present(&self) -> Result<bool> {
@@ -836,6 +837,50 @@ impl Update {
             "client"
         }
         .into())
+    }
+    fn release_tier(&mut self, codex_home: &Path) -> Result<String> {
+        use crate::setup::codex;
+        let tier = self.detect_tier();
+        if !self.o.clients_only
+            || self.o.origin != options::Origin::Default
+            || matches!(&tier, Ok(t) if t == "docker")
+        {
+            return tier;
+        }
+        // A local container wins. Only the client health probe needs the
+        // saved origin. Never import a credential or change the process env.
+        let invalid = || {
+            UpdateError::usage(
+                "cannot use the saved Codex connection. Retry with --daemon-url http(s)://<host>:<port> for the intended daemon. Nothing was changed",
+            )
+        };
+        let home = if codex_home.as_os_str().is_empty() {
+            Path::new("~/.codex")
+        } else {
+            codex_home
+        };
+        let home = crate::credentials::expand_user(home).map_err(|_| invalid())?;
+        if !home.is_absolute() {
+            return Err(invalid());
+        }
+        let Some((url, _)) =
+            codex::read_connection(&codex::connection_path(&home)).map_err(|_| invalid())?
+        else {
+            return tier;
+        };
+        let origin = codex::validated_daemon_url(&url).map_err(|_| invalid())?;
+        let parsed = reqwest::Url::parse(&origin).map_err(|_| invalid())?;
+        if origin.contains('\\') || parsed.path() != "/" {
+            return Err(invalid());
+        }
+        // An unresponsive engine is not evidence that a local daemon is
+        // absent. A remote client still has to get a release from /health.
+        if tier.is_err() && crate::daemon_url::is_loopback(parsed.as_str()) {
+            return tier;
+        }
+        self.o.daemon_url = origin;
+        self.o.origin = options::Origin::Saved;
+        Ok("client".into())
     }
     pub fn target_version(&mut self) -> Result<Option<String>> {
         if self.o.tag.is_none()
@@ -961,7 +1006,7 @@ impl Update {
             self.report.exit_code = unattended::run_unattended(self)?;
             return Ok(());
         }
-        let tier = self.detect_tier()?;
+        let tier = self.release_tier(&crate::runtime::registrations::codex_home())?;
         self.report.tier = tier.clone();
         if tier == "client" && !self.o.clients_only && !self.o.check {
             self.refuse_missing_import_daemon()?;

@@ -123,7 +123,7 @@ fn matching_ambient_sources_keep_their_credential_source_and_only_add_the_origin
 }
 
 #[test]
-fn mismatched_or_unreadable_ambient_credentials_refuse_with_the_one_origin_fix() {
+fn mismatched_or_unreadable_ambient_credentials_name_the_override_and_a_temporary_test() {
     let fixture = Fixture::new();
     let saved = fixture.0.join("saved-token");
     private_file(&saved, b"saved-fixture-bearer");
@@ -136,6 +136,12 @@ fn mismatched_or_unreadable_ambient_credentials_refuse_with_the_one_origin_fix()
         let mut env = fixture.env();
         env.insert(key.into(), value);
         let error = discover(&env, "doctor", &[]).unwrap_err().to_string();
+        assert!(error.starts_with(&format!("The active {key} ")));
+        let command = error.split('`').nth(1).unwrap();
+        assert!(command.contains("doctor"));
+        let exe = std::env::current_exe().unwrap();
+        assert!(command.contains(exe.file_name().unwrap().to_str().unwrap()));
+        assert!(error.contains(if cfg!(windows) { "User" } else { "env -u" }));
         assert!(error.ends_with("Set PSEUDOLIFE_MCP_DAEMON_URL to the intended daemon and retry."));
         assert!(
             !error.contains("saved-fixture-bearer") && !error.contains("different-fixture-bearer")
@@ -248,8 +254,9 @@ fn tokenless_selection_is_explicit_and_operators_ignore_bad_managed_state() {
 #[test]
 fn managed_state_must_decode_and_name_a_valid_daemon_origin() {
     for value in [
-        serde_json::json!({"daemon_url": "not-base64", "token_file": ""}),
-        serde_json::json!({"daemon_url": encode64("https://fixture.example/private"), "token_file": ""}),
+        serde_json::json!({"version": 1, "daemon_url": "not-base64", "token_file": ""}),
+        serde_json::json!({"version": 1, "daemon_url": encode64("https://fixture.example/private"), "token_file": ""}),
+        serde_json::json!({"version": 2, "daemon_url": encode64("https://fixture.example"), "token_file": ""}),
     ] {
         let fixture = Fixture::new();
         private_file(
@@ -258,6 +265,12 @@ fn managed_state_must_decode_and_name_a_valid_daemon_origin() {
         );
         assert!(discover(&fixture.env(), "doctor", &[]).is_err());
     }
+    let fixture = Fixture::new();
+    let url = encode64("https://fixture.example");
+    let duplicate =
+        format!(r#"{{"version":1,"daemon_url":"","daemon_url":"{url}","token_file":""}}"#);
+    private_file(&codex::connection_path(&fixture.0), duplicate.as_bytes());
+    assert!(discover(&fixture.env(), "doctor", &[]).is_err());
 }
 
 #[cfg(unix)]
