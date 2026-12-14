@@ -1888,10 +1888,10 @@ fn first_upgrade_without_input_preserves_the_approved_copy() {
         &|h, v, s, p| codex::reapprove_around_pin(h, v, s, p, &|| None),
     );
     assert_eq!(report["state"], "deferred");
-    assert_eq!(
-        report["reapproval"]["retry"],
-        "rerun pseudolife-mcp update --clients-only --tag 0.30.0"
-    );
+    assert_eq!(report["reapproval"]["reason"], "no answer recorded");
+    let failed =
+        codex::first_upgrade(&home, &|| Some(codex::Choice::Unavailable("check the CLI"))).unwrap();
+    assert_eq!(failed["reapproval"]["reason"], "check the CLI");
     assert_eq!(
         crate::setup::codex_hook_consent::read(&home),
         crate::setup::codex_hook_consent::Recorded::Absent
@@ -1910,8 +1910,8 @@ fn first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no() {
             json!({"state":"pinned","ref":"v0.30.0"})
         };
         let ask = || Some(codex::Choice::Answer(answer));
-        assert!(codex::first_upgrade(&home, "0.30.0", &ask).is_none());
-        assert!(codex::first_upgrade(&home, "0.30.0", &|| panic!("asked twice")).is_none());
+        assert!(codex::first_upgrade(&home, &ask).is_none());
+        assert!(codex::first_upgrade(&home, &|| panic!("asked twice")).is_none());
         let (_, report) = codex::reapprove_with(
             &home,
             "0.30.0",
@@ -1933,7 +1933,7 @@ fn first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no() {
     let f = Fixture::new();
     let home = pinnable(&f, "old\n");
     prior_approval(&home);
-    let deferred = codex::first_upgrade(&home, "0.30.0", &|| {
+    let deferred = codex::first_upgrade(&home, &|| {
         consent::write(&home, Consent::No).unwrap();
         Some(codex::Choice::Answer(Consent::Yes))
     });
@@ -1969,7 +1969,7 @@ fn first_upgrade_skips_disabled_stale_and_unrecognised_choices() {
             }
             _ => fs::write(file, config.replace("enabled = true", "enabled = false")).unwrap(),
         }
-        assert!(codex::first_upgrade(&home, "0.30.0", &|| panic!("{case}")).is_none());
+        assert!(codex::first_upgrade(&home, &|| panic!("{case}")).is_none());
     }
 }
 
@@ -1979,7 +1979,7 @@ fn losing_the_last_eligible_handler_while_answering_saves_nothing() {
     let f = Fixture::new();
     let home = pinnable(&f, "old\n");
     prior_approval(&home);
-    let deferred = codex::first_upgrade(&home, "0.30.0", &|| {
+    let deferred = codex::first_upgrade(&home, &|| {
         let file = home.join("config.toml");
         let config = fs::read_to_string(&file).unwrap();
         fs::write(file, format!("{config}enabled = false\n")).unwrap();
@@ -2026,30 +2026,46 @@ fn consent_needs_a_complete_answer_and_a_user_owned_pin() {
 }
 
 #[test]
-fn deferred_retry_preserves_a_remote_target_and_explicit_downgrade() {
-    assert_eq!(
-        codex::retry_options("http://127.0.0.1:8765", false),
-        " --daemon-url 'http://127.0.0.1:8765'"
-    );
-    assert_eq!(
-        codex::retry_options("https://example.com:8443/", true),
-        " --daemon-url 'https://example.com:8443' --allow-downgrade"
-    );
-    assert!(!codex::retry_options("https://example.com/?private", false).contains("private"));
-}
-
-#[test]
 fn deferred_retry_matches_the_command_in_the_notice() {
-    let mut report = json!({"retry": "rerun pseudolife-mcp update --clients-only --tag 0.30.0", "reason": "no answer recorded"});
-    codex::finish_retry(&mut report, "https://example.com:8443", true);
+    let launcher = if cfg!(windows) {
+        r"C:\user's tools\client.exe"
+    } else {
+        "/user's tools/client"
+    };
+    let shim = json!({"launcher":launcher, "state":"installed:0.30.0"});
+    let mut report = json!({"reason":"no answer recorded"});
+    codex::finish_retry(&mut report, &shim, "https://example.com:8443/", true);
     let retry = report["retry"].as_str().unwrap();
+    #[cfg(windows)]
     assert_eq!(
         retry,
-        "rerun pseudolife-mcp update --clients-only --tag 0.30.0 --daemon-url 'https://example.com:8443' --allow-downgrade"
+        r"& 'C:\user''s tools\client.exe' 'update' '--clients-only' '--tag' '0.30.0' '--daemon-url' 'https://example.com:8443' '--allow-downgrade'"
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        retry,
+        r"'/user'\''s tools/client' update --clients-only --tag 0.30.0 --daemon-url https://example.com:8443 --allow-downgrade"
     );
     let detail = report["detail"].as_str().unwrap();
-    assert!(detail.contains(retry));
+    assert!(detail.ends_with(retry));
     assert_eq!(detail.contains("PowerShell"), cfg!(windows));
+    codex::finish_retry(&mut report, &shim, "http://127.0.0.1:8765", false);
+    assert!(report["retry"].as_str().unwrap().contains("127.0.0.1:8765"));
+    assert!(!report["retry"].as_str().unwrap().contains("downgrade"));
+    for url in [
+        "https://example.com/?private",
+        "https://private@example.com",
+        "https://example.com/private",
+    ] {
+        codex::finish_retry(&mut report, &shim, url, false);
+        assert!(!report.to_string().contains("private"));
+        assert!(
+            report["retry"]
+                .as_str()
+                .unwrap()
+                .contains("<your-daemon-url>")
+        );
+    }
 }
 
 #[test]

@@ -298,13 +298,15 @@ stale approvals in `/hooks` in the Codex CLI or **Settings > Hooks** in the
 Codex app, then start a new session.
 
 When that decision is pending, an unattended run or a run without terminal
-input leaves the plugin in place and prints
-a `pseudolife-mcp update --clients-only --tag <version>` command. Run it in
-a terminal to answer, or append `--codex-hook-trust yes` or
+input leaves the plugin in place and prints a command using the full path
+to the updated launcher. Run the printed command in a terminal (PowerShell
+on Windows) to answer, or append `--codex-hook-trust yes` or
 `--codex-hook-trust no` to set or change your choice. The 0.29.0 updater
 doesn't accept that flag and closes input when handing off a client-only
-update. Run the printed command with the newly installed client, keeping
-any daemon URL and downgrade option it includes.
+update. Keep the printed launcher path even if your usual command still
+starts 0.29.0. Keep the daemon URL and downgrade option if shown, replacing
+a URL placeholder with your original endpoint. If the updater cannot
+read Codex settings or policy, resolve the reported problem before retrying.
 
 Older approvals that only cover the command, including those still working
 through Codex's legacy baseline, cannot be carried forward. If those are

@@ -531,12 +531,14 @@ pub fn codex_step(
                     return None;
                 }
                 ask_consent(home, version, !options.unattended && !options.as_json)
+                    .unwrap_or_else(|reason| Some(Choice::Unavailable(reason)))
             })
         },
     );
     if result["state"] == "deferred" {
         finish_retry(
             &mut result["reapproval"],
+            shim,
             &options.daemon_url,
             options.allow_downgrade,
         );
@@ -544,27 +546,23 @@ pub fn codex_step(
     result
 }
 
-pub(super) fn finish_retry(report: &mut Value, url: &str, downgrade: bool) {
-    let retry = format!(
-        "{}{}",
-        report["retry"].as_str().unwrap_or_default(),
-        retry_options(url, downgrade)
-    );
+/// Use the launcher this update installed. PATH may still select a standalone
+/// older updater whose client-only handoff closes stdin on every retry.
+pub(super) fn finish_retry(report: &mut Value, shim: &Value, url: &str, downgrade: bool) {
     let reason = report["reason"].as_str().unwrap_or_default();
-    let terminal = if cfg!(windows) {
-        "in a terminal using PowerShell"
-    } else {
-        "in a terminal"
+    let Some(launcher) = shim["launcher"]
+        .as_str()
+        .filter(|path| Path::new(path).is_absolute() && !path.contains(char::is_control))
+    else {
+        report["detail"] = json!(format!(
+            "Codex plugin refresh deferred ({reason}). The updated launcher path is unavailable. Run native client setup again before retrying."
+        ));
+        return;
     };
-    report["detail"] = json!(format!(
-        "Codex plugin refresh deferred ({reason}). To finish, {retry} {terminal}. To set or change your choice, add --codex-hook-trust yes or --codex-hook-trust no."
-    ));
-    report["retry"] = json!(retry);
-}
-
-/// Carry the original endpoint and downgrade permission across a client
-/// hand-off. Never put credentials or a query string into a logged command.
-pub(super) fn retry_options(url: &str, downgrade: bool) -> String {
+    // A deferred pin always follows a successful shim release step.
+    let Some(version) = shim_release(shim) else {
+        return;
+    };
     let endpoint = reqwest::Url::parse(url).ok().filter(|u| {
         matches!(u.scheme(), "http" | "https")
             && u.username().is_empty()
@@ -573,14 +571,37 @@ pub(super) fn retry_options(url: &str, downgrade: bool) -> String {
             && u.fragment().is_none()
             && u.path() == "/"
     });
-    let value = endpoint
-        .map(|u| super::super::seams::quote(u.as_str().trim_end_matches('/')))
-        .unwrap_or_else(|| "<your-daemon-url>".to_owned());
-    let mut args = format!(" --daemon-url {value}");
+    let mut words = vec![
+        launcher.into(),
+        "update".into(),
+        "--clients-only".into(),
+        "--tag".into(),
+        version,
+        "--daemon-url".into(),
+        endpoint
+            .as_ref()
+            .map(|u| u.as_str().trim_end_matches('/'))
+            .unwrap_or("<your-daemon-url>")
+            .into(),
+    ];
     if downgrade {
-        args.push_str(" --allow-downgrade");
+        words.push("--allow-downgrade".into());
     }
-    args
+    let retry = restart::quoted_command(&words);
+    let shell = if cfg!(windows) {
+        "PowerShell"
+    } else {
+        "a terminal"
+    };
+    let replace = if endpoint.is_none() {
+        " Replace <your-daemon-url> with the original daemon URL."
+    } else {
+        ""
+    };
+    report["detail"] = json!(format!(
+        "Codex plugin refresh deferred ({reason}).{replace} To set or change your choice, append --codex-hook-trust yes or --codex-hook-trust no. To finish, run in {shell}:\n{retry}"
+    ));
+    report["retry"] = json!(retry);
 }
 
 /// What runs in place of the pin: given the Codex home, the release, what
@@ -838,12 +859,18 @@ fn not_found() -> Value {
 
 /// Config files alone cannot tell us whether another layer owns the pin.
 /// Keep plugins off so the question itself cannot trigger an auto-update.
-fn pin_candidate(home: &Path, version: &str) -> Option<Option<String>> {
+fn pin_candidate(home: &Path, version: &str) -> Result<Option<String>, &'static str> {
     use crate::setup::codex::{Client, Rpc, marketplace};
-    let executable = codex_executable(home)?;
-    let target = marketplace::release_ref(version)?;
-    let scratch =
-        reapproval::Scratch::new(super::super::seams::private_scratch("pseudolife-consent").ok()?);
+    const CLI: &str = "Codex CLI unavailable. Install Codex or check PATH and PSEUDOLIFE_CODEX_BIN";
+    const POLICY: &str =
+        "could not read Codex hook policy. Check Codex requirements.toml and update the Codex CLI";
+    let executable = codex_executable(home).ok_or(CLI)?;
+    let target = marketplace::release_ref(version).ok_or("use a published release version")?;
+    let scratch = reapproval::Scratch::new(
+        super::super::seams::private_scratch("pseudolife-consent").map_err(
+            |_| "could not create a private folder. Check temporary folder access and free space",
+        )?,
+    );
     super::super::seams::block_on(async {
         let mut client = Client::open_with_overrides(
             &executable,
@@ -852,17 +879,18 @@ fn pin_candidate(home: &Path, version: &str) -> Option<Option<String>> {
             &marketplace::overrides(),
         )
         .await
-        .ok()?;
+        .map_err(|_| CLI)?;
         let read = client.read_config(scratch.path()).await;
         let policy = client.rpc("configRequirements/read", json!({})).await;
         client.close().await;
-        let Some(candidate) = candidate_version(&read.ok()?, home, &target) else {
-            return Some(None);
+        let read = read.map_err(
+            |_| "could not read Codex configuration. Check config.toml and requirements.toml",
+        )?;
+        let Some(candidate) = candidate_version(&read, home, &target) else {
+            return Ok(None);
         };
-        match managed_only(&policy.ok()?)? {
-            true => Some(None),
-            false => Some(Some(candidate)),
-        }
+        let managed = managed_only(&policy.map_err(|_| POLICY)?).ok_or(POLICY)?;
+        Ok((!managed).then_some(candidate))
     })
 }
 
@@ -905,69 +933,26 @@ pub(super) fn candidate_version(read: &Value, home: &Path, target: &str) -> Opti
 
 pub(super) enum Choice {
     Ineligible,
+    Unavailable(&'static str),
     Answer(Consent),
 }
 
-fn foreground() -> bool {
-    #[cfg(unix)]
-    #[allow(unsafe_code)]
-    // SAFETY: both calls only query process groups. An error (-1) cannot
-    // match our group. Reading in a background job would raise SIGTTIN.
-    unsafe {
-        libc::tcgetpgrp(libc::STDIN_FILENO) == libc::getpgrp()
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
-/// If a user suspends the question and resumes with bg, a terminal read
-/// would stop the updater again while it owns the lock. Block SIGTTIN on
-/// this thread for just the read so the terminal returns an error instead.
-#[cfg(unix)]
-#[allow(unsafe_code)]
-fn read_answer(line: &mut String) -> Option<()> {
-    // SAFETY: the signal sets are local, initialized before use and the
-    // saved mask is restored on this same thread even when the read fails.
-    unsafe {
-        let mut set = std::mem::zeroed();
-        let mut previous = std::mem::zeroed();
-        if libc::sigemptyset(&mut set) != 0
-            || libc::sigaddset(&mut set, libc::SIGTTIN) != 0
-            || libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut previous) != 0
-        {
-            return None;
-        }
-        let read = std::io::stdin().read_line(line);
-        if libc::pthread_sigmask(libc::SIG_SETMASK, &previous, std::ptr::null_mut()) != 0 {
-            return None;
-        }
-        read.ok().map(|_| ())
-    }
-}
-
-fn ask_consent(home: &Path, version: &str, attended: bool) -> Option<Choice> {
-    use std::io::{IsTerminal, Write};
-    let mut out = std::io::stdout();
+fn ask_consent(home: &Path, version: &str, attended: bool) -> Result<Option<Choice>, &'static str> {
     let Some(before) = pin_candidate(home, version)? else {
-        return Some(Choice::Ineligible);
+        return Ok(Some(Choice::Ineligible));
     };
-    if !attended || !std::io::stdin().is_terminal() || !out.is_terminal() || !foreground() {
-        return None;
+    if !attended {
+        return Ok(None);
     }
-    write!(out, "PseudoLife's Codex hooks run outside the sandbox, and their scripts can change with each release.\nLet this and later updates reapprove your approved hooks for each release they install? Otherwise review them in Codex after each plugin change. [y/N] ").ok()?;
-    out.flush().ok()?;
-    let mut line = String::new();
-    #[cfg(unix)]
-    read_answer(&mut line)?;
-    #[cfg(not(unix))]
-    std::io::stdin().read_line(&mut line).ok()?;
-    let answer = parse_answer(&line)?;
-    if !foreground() || pin_candidate(home, version)?.as_ref() != Some(&before) {
-        return None;
+    let Some(answer) = super::super::terminal_answer("PseudoLife's Codex hooks run outside the sandbox, and their scripts can change with each release.\nLet this and later updates reapprove your approved hooks for each release they install? Otherwise review them in Codex after each plugin change. [y/N] ").and_then(|line| parse_answer(&line)) else {
+        return Ok(None);
+    };
+    if pin_candidate(home, version)?.as_ref() != Some(&before) {
+        return Ok(Some(Choice::Unavailable(
+            "Codex settings changed while waiting. Review the current settings before retrying",
+        )));
     }
-    Some(Choice::Answer(answer))
+    Ok(Some(Choice::Answer(answer)))
 }
 
 pub(super) fn parse_answer(line: &str) -> Option<Consent> {
@@ -984,11 +969,7 @@ pub(super) fn parse_answer(line: &str) -> Option<Consent> {
 /// Only a release pin that could replace an approved copy needs a decision.
 /// A client-only hand-off from an older updater has closed stdin. Never
 /// reopen a terminal or interpret its EOF as an answer.
-pub(super) fn first_upgrade(
-    home: &Path,
-    version: &str,
-    ask: &dyn Fn() -> Option<Choice>,
-) -> Option<Value> {
+pub(super) fn first_upgrade(home: &Path, ask: &dyn Fn() -> Option<Choice>) -> Option<Value> {
     if consent::read(home) != Recorded::Absent {
         return None;
     }
@@ -1002,12 +983,13 @@ pub(super) fn first_upgrade(
     let defer = |reason: &str| {
         json!({
             "state": "deferred", "detail": "kept the installed Codex plugin and its hook approvals",
-            "reapproval": {"state": "deferred", "reason": reason, "retry": reapproval::rerun(version)}
+            "reapproval": {"state": "deferred", "reason": reason}
         })
     };
     let answer = match ask() {
         Some(Choice::Ineligible) => return None,
         Some(Choice::Answer(answer)) => answer,
+        Some(Choice::Unavailable(reason)) => return Some(defer(reason)),
         None => return Some(defer("no answer recorded")),
     };
     if !reapproval::has_current_approval(home, &keys) {
@@ -1028,7 +1010,7 @@ pub(super) fn reapprove_around_pin(
     ask: &dyn Fn() -> Option<Choice>,
 ) -> (Value, Option<Value>) {
     if settled.is_none()
-        && let Some(deferred) = first_upgrade(home, version, ask)
+        && let Some(deferred) = first_upgrade(home, ask)
     {
         return (deferred, None);
     }

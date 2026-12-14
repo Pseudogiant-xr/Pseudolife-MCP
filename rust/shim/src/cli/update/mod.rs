@@ -1487,16 +1487,66 @@ fn print_reapproval(codex: &Value) {
     }
 }
 
-fn ask(question: &str) -> bool {
-    use std::io::IsTerminal;
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-        return false;
+fn foreground() -> bool {
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
+    // SAFETY: both calls only query process groups. An error (-1) cannot
+    // match our group. Reading in a background job would raise SIGTTIN.
+    unsafe {
+        libc::tcgetpgrp(libc::STDIN_FILENO) == libc::getpgrp()
     }
-    print!("{question}");
-    let _ = std::io::stdout().flush();
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer).is_ok()
-        && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// If a user suspends the question and resumes with bg, a terminal read
+/// would stop the updater again while it owns the lock. Block SIGTTIN on
+/// this thread for just the read so the terminal returns an error instead.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn read_answer(line: &mut String) -> Option<()> {
+    // SAFETY: the signal sets are local, initialized before use and the
+    // saved mask is restored on this same thread even when the read fails.
+    unsafe {
+        let mut set = std::mem::zeroed();
+        let mut previous = std::mem::zeroed();
+        if libc::sigemptyset(&mut set) != 0
+            || libc::sigaddset(&mut set, libc::SIGTTIN) != 0
+            || libc::pthread_sigmask(libc::SIG_BLOCK, &set, &mut previous) != 0
+        {
+            return None;
+        }
+        let read = std::io::stdin().read_line(line);
+        if libc::pthread_sigmask(libc::SIG_SETMASK, &previous, std::ptr::null_mut()) != 0 {
+            return None;
+        }
+        read.ok().map(|_| ())
+    }
+}
+
+/// Every updater question shares this check, including questions after a
+/// suspended consent prompt resumed in the background.
+fn terminal_answer(question: &str) -> Option<String> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() || !foreground() {
+        return None;
+    }
+    let mut out = std::io::stdout();
+    write!(out, "{question}").ok()?;
+    out.flush().ok()?;
+    let mut line = String::new();
+    #[cfg(unix)]
+    read_answer(&mut line)?;
+    #[cfg(not(unix))]
+    std::io::stdin().read_line(&mut line).ok()?;
+    foreground().then_some(line)
+}
+
+fn ask(question: &str) -> bool {
+    terminal_answer(question)
+        .is_some_and(|answer| matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 /// The refusal for an option this update no longer runs, if `arguments`
