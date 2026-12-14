@@ -225,7 +225,17 @@ impl Drop for StagedPrivate {
     }
 }
 
-fn sync_parent(path: &Path) -> Result<(), SetupError> {
+/// Publish a new private file without replacing a concurrent writer's file.
+/// The caller checks and creates the parent, then syncs it after publication.
+pub(crate) fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<(), SetupError> {
+    let staged = StagedPrivate::new(path, bytes)?;
+    // The reader refuses multiple links. A crash between link and unlink
+    // would make the published answer unreadable even on the next run.
+    removal::restore_exclusive(&staged.path, path)
+        .map_err(|error| file_error(path, publish_error(error)))
+}
+
+pub(super) fn sync_parent(path: &Path) -> Result<(), SetupError> {
     #[cfg(unix)]
     fs::File::open(path.parent().ok_or_else(|| file_error(path, "parent"))?)
         .and_then(|file| file.sync_all())
@@ -574,6 +584,19 @@ mod recovery_tests {
         let error = edit.rollback().unwrap_err().to_string();
         assert!(!error.contains("backup"));
         assert!(error.contains("review") && error.contains("retry"));
+    }
+
+    #[test]
+    fn interrupted_first_publication_needs_no_cleanup_to_be_readable() {
+        let home = Home::new();
+        let path = home.file();
+        let staged = StagedPrivate::new(&path, b"choice").unwrap();
+        removal::restore_exclusive(&staged.path, &path).unwrap();
+        // No Drop or other cleanup has run since the rename.
+        assert!(!staged.path.exists());
+        assert_eq!(state::read(&path, LIMIT).unwrap(), b"choice");
+        assert!(create_exclusive(&path, b"another choice").is_err());
+        assert_eq!(state::read(&path, LIMIT).unwrap(), b"choice");
     }
 
     #[test]

@@ -34,9 +34,9 @@ What you get:
   corrections supersede rather than silently overwrite, and the full
   version history survives.
 - **Dreams** — a bundled local extractor, or any OpenAI-compatible endpoint
-  (a Claude model on your Max plan, a GPT model on a ChatGPT plan, LM
-  Studio, Ollama, vLLM), consolidates the memory stream into facts and a
-  knowledge graph while you're not looking.
+  (a Claude model on your Max plan, an OpenAI model via the Codex CLI on
+  a ChatGPT plan, LM Studio, Ollama, vLLM), consolidates the memory stream
+  into facts and a knowledge graph while you're not looking.
 - **Lessons from its own work** — successes, dead-ends, and your corrections
   become do/avoid guidance surfaced at the start of every session.
 - **A web console to watch it think** — the Cortex Console above, plus cited
@@ -191,10 +191,13 @@ The **dream extractor** consolidates memories into facts. The modes:
   (~11.8 GB lighter), and dreams pause while the shim is down.
 - **claude-fallback**: the Claude shim primary, the bundled sidecar as
   automatic fallback (Max-plan CLI plus the ~11.8 GB image).
-- **openai-only / openai-fallback**: the same two shapes on an OpenAI
-  subscription: a GPT-5.6 or GPT-6 model (Terra by default) via the Codex
-  CLI shim on a signed-in ChatGPT plan. Extraction quality is unmeasured;
-  see the [dreaming guide](docs/guide/dreaming.md).
+- **openai-only / openai-fallback**: the same two shapes with an OpenAI
+  model via the Codex CLI shim on a signed-in ChatGPT plan: GPT-5.6, GPT-6
+  or GPT-6.1 (`gpt-5.6-terra` by default). Historical single-run ceiling
+  probes (2026-09-01) scored GPT-5.6 Terra and Luna level with the Claude
+  ceiling rungs on the extraction bench, but no paired ladder run, the gate
+  a Claude default passes, has measured any of them; see the
+  [dreaming guide](docs/guide/dreaming.md).
 - **endpoint / endpoint-fallback**: any OpenAI-compatible server you name
   (`--extractor-url`, `--model`: LM Studio, Ollama, vLLM, a hosted API),
   alone or with the sidecar as fallback.
@@ -400,8 +403,9 @@ ops/preflight-native.sh --client codex    # or ops\preflight-native.ps1 -Client 
 # the self-contained docker-compose.stack.yml.
 
 # Verify, then wire the transport into one or both clients. The daemon
-# requires that bearer: give these registrations the token, as the
-# guide's "Deploy and connect clients" does.
+# requires that bearer, so each registration names the owner-only
+# client.token file those steps wrote (PSEUDOLIFE_MCP_TOKEN_FILE), and the
+# token itself stays off the command line and out of client configuration.
 curl http://127.0.0.1:8765/health
 
 # Stdio shim (per-session episode identity). `pseudolife-mcp` here is the
@@ -410,12 +414,17 @@ curl http://127.0.0.1:8765/health
 # PSEUDOLIFE_MCP_NO_SPAWN=1 makes the shim wait for the container: it then
 # starts no daemon, even one PSEUDOLIFE_MCP_SERVE_COMMAND names; set it on
 # Docker-tier registrations like these.
-claude mcp add --scope user pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
-codex mcp add pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
+claude mcp add --scope user pseudolife-memory \
+  -e PSEUDOLIFE_WRITER_ID=claude-code -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
+  -e PSEUDOLIFE_MCP_TOKEN_FILE="$HOME/pseudolife-stack/client.token" \
+  -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- pseudolife-mcp
+codex mcp add pseudolife-memory \
+  --env PSEUDOLIFE_WRITER_ID=codex --env PSEUDOLIFE_MCP_NO_SPAWN=1 \
+  --env PSEUDOLIFE_MCP_TOKEN_FILE="$HOME/pseudolife-stack/client.token" \
+  --env PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- pseudolife-mcp
 
-# ...or direct HTTP (no client install needed; fine for single-session setups):
-claude mcp add --transport http --scope user pseudolife-memory http://127.0.0.1:8765/mcp
-codex mcp add pseudolife-memory --url http://127.0.0.1:8765/mcp
+# Direct HTTP has no token file, so a bare HTTP registration fails against
+# this stack; for HTTP with the bearer see "Wire into your coding agent".
 
 # Reinforce the protocol-level memory loop with a global standing instruction:
 cat examples/CLAUDE.memory.md >> ~/.claude/CLAUDE.md
@@ -613,8 +622,10 @@ Five rows above are summaries. The rest of what those tools do:
 - A subagent's own address (a Codex subagent) does not send
   (`child_send_refused`): its parent does.
 - Each receipt carries the daemon's `wake` decision (`hinted`,
-  `not_needed`, `rung`, `withheld` with the parked need, `no_path`,
-  `capped`):
+  `not_needed`, `rung`, `pending` when a path holds the ring and the
+  sender does nothing, `withheld` with the parked need, `no_path`,
+  `capped`); only a T3 Code recipient's receipt also names its
+  `wake.route` (`t3`, or `listener` once its T3 ring mode was withdrawn):
   - a parked peer rings only for mail that clears what it declared it
     needs (or `urgent` mail);
   - a peer parked `done` rings only for `urgent` mail from the maintainer,
@@ -646,6 +657,9 @@ Five rows above are summaries. The rest of what those tools do:
   / `junk_candidate`) always list. Omit it or pass `"all"` for everything;
   it is not a finding-kind filter.
 - `proposal_ids` settles many id-actions in one call.
+- An entity merge moves the pending proposals that named the folded entity
+  onto the survivor under new ids, without their votes (or closes them with
+  an audit row), so an id-action answering `not_pending` means list again.
 - `restore_slot` undoes a `memory_forget(scope="lesson"/"world")`
   retirement: `store` + the retired `entity|attribute` key in `src` (or a
   bare entity to restore every retired aspect).
@@ -665,11 +679,13 @@ Full-table dumps and topology views live in the **Cortex Console**
 (`/api/*`) and the `pseudolife-mcp briefing` CLI.
 
 **Toolset tiers.** Three visibility tiers, `minimal` (10 tools), `core`
-(24) and `full` (38), are filtered per principal at `tools/list`. A
-principal (the named bearer-token identity, or the writer id for
-single-token installs) steps its own tier up or down with `memory_toolset`
-before calling a hidden tool. Defaults, per-client mapping, and weak-model
-deployments:
+(24) and `full` (38), each including the one below, are filtered per
+principal at `tools/list`. The filter hides tools without blocking calls,
+but a client that calls only tools it discovered (Claude clients do) needs
+its principal (the named bearer-token identity, or the writer id for
+single-token installs) to step its tier up with `memory_toolset` before
+calling a hidden tool; a direct caller can call an unlisted tool. Defaults,
+per-client mapping, and weak-model deployments:
 [Configuration — toolset tiers](docs/guide/configuration.md#toolset-tiers).
 
 ## Architecture
@@ -739,10 +755,12 @@ Python or torch installation.
   `--engine python` (Windows: `-Engine python`), and refuses a host still
   on it, naming `pseudolife-mcp update`, which moves it to Rust
   ([Daemon engine](docs/guide/install-and-move.md)).
-- **Requirements.** Only Docker (with the compose v2 and buildx plugins,
+- **Requirements.** Docker (with the compose v2 and buildx plugins,
   which Docker Desktop bundles), with more than 4 GiB of memory (as Docker
   reports it, rounded) for the default sidecar extractor
-  ([memory](docs/guide/install-and-move.md#daemon-engine)).
+  ([memory](docs/guide/install-and-move.md#daemon-engine)), plus Git and
+  the `claude`, `codex` or `gemini` CLI of each selected client, which the
+  preflight also checks.
 
 What it takes on disk:
 
@@ -846,7 +864,9 @@ On a Docker-tier install it:
 5. waits for `/health` at the new version;
 6. installs the release as a new shim runtime beside the running one and
    restarts a registered extractor shim onto it;
-7. refreshes the plugin cache and prints the Codex hook step.
+7. refreshes the plugin cache and handles the Codex hook step: it approves
+   your hooks again for the release if you said yes to Codex hook trust,
+   and otherwise prints the step.
 
 The backup stays visible and deliberate: nothing here automates it away.
 
@@ -1187,20 +1207,32 @@ Details, non-default ports/tokens, and migration:
 registers a thin stdio shim — one shim process per session, so every
 session carries its own tier-1 identity. The same wiring by hand, where
 `pseudolife-mcp` is the native client the installer set up (it needs no
-host Python, and there is no package to pip install):
+host Python, and there is no package to pip install) and `<token-file>` is
+an owner-only file holding only the daemon's bearer token (the installer
+writes `~/.pseudolife-mcp/claude-code.token`; a manual stack has its
+`client.token`):
 
 ```bash
-claude mcp add --scope user pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
+claude mcp add --scope user pseudolife-memory \
+  -e PSEUDOLIFE_WRITER_ID=claude-code -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
+  -e PSEUDOLIFE_MCP_TOKEN_FILE=<token-file> \
+  -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- pseudolife-mcp
 ```
 
 `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier registrations: the
 native shim starts a daemon only when `PSEUDOLIFE_MCP_SERVE_COMMAND` names
 one, and this setting rules that out too, so the shim waits for the
-container.
+container. The shim reads the token file on each call, so the token never
+appears in the registration. With the plugin, also set
+`PSEUDOLIFE_MCP_TOKEN_FILE` and `PSEUDOLIFE_MCP_DAEMON_URL` in the `env`
+block of `~/.claude/settings.json`, because its hooks read Claude Code's
+own environment, not the registration.
 
 Direct HTTP works too — the daemon serves MCP over HTTP natively (no shim,
 no host command, nothing OS-specific; concurrent sessions then share one
-episode identity, so it fits single-session setups best):
+episode identity, so it fits single-session setups best). This bare form
+works only against a daemon with no bearer token, which an install never
+sets up:
 
 ```bash
 claude mcp add --transport http --scope user pseudolife-memory http://127.0.0.1:8765/mcp
@@ -1223,7 +1255,8 @@ a `.mcp.json` at a project root for project scope:
 ```
 
 For a token-protected daemon, add a `headers` key to that Claude JSON entry:
-`"headers": { "Authorization": "Bearer <your-token>" }`.
+`"headers": { "Authorization": "Bearer <your-token>" }`. That stores the
+token itself in the file, which the stdio shim's token file avoids.
 
 **Claude Desktop** (the app, including its Cowork and Code sessions) — the
 installer writes the entry for you:
@@ -1299,20 +1332,30 @@ relaunch — closing the window does not reload the config.
 **Codex** — the installer's default (shim mode) wires the same stdio shim, so a
 Codex session gets its own tier-1 identity instead of inheriting a
 concurrent Claude session's episode. By hand, with the native client the
-installer set up:
+installer set up and an owner-only token file for Codex (the installer
+writes one; with per-principal tokens, another client's file would make
+Codex act as that client):
 
 ```bash
-codex mcp add pseudolife-memory --env PSEUDOLIFE_MCP_NO_SPAWN=1 -- pseudolife-mcp
+codex mcp add pseudolife-memory \
+  --env PSEUDOLIFE_WRITER_ID=codex --env PSEUDOLIFE_MCP_NO_SPAWN=1 \
+  --env PSEUDOLIFE_MCP_TOKEN_FILE=<token-file> \
+  --env PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 -- pseudolife-mcp
 ```
 
 (Same Docker-tier note as the Claude wiring above: keep
 `PSEUDOLIFE_MCP_NO_SPAWN=1` when the daemon runs in Docker.)
 
-The HTTP one-liner works too (no client install needed):
+Over HTTP (no client install needed), Codex sends the bearer from an
+environment variable:
 
 ```bash
-codex mcp add pseudolife-memory --url http://127.0.0.1:8765/mcp
+codex mcp add pseudolife-memory --url http://127.0.0.1:8765/mcp \
+  --bearer-token-env-var PSEUDOLIFE_MCP_TOKEN
 ```
+
+Without `--bearer-token-env-var` the registration works only against a
+daemon with no bearer token.
 
 Or add the equivalent user-level entry to `~/.codex/config.toml`:
 
@@ -1322,7 +1365,7 @@ url = "http://127.0.0.1:8765/mcp"
 bearer_token_env_var = "PSEUDOLIFE_MCP_TOKEN"
 ```
 
-For that Codex HTTP configuration, export `PSEUDOLIFE_MCP_TOKEN` in the
+For either Codex HTTP form, export `PSEUDOLIFE_MCP_TOKEN` in the
 environment that launches Codex. The token stays out of `config.toml`, and
 Codex reads it when connecting. This is unnecessary for the default stdio shim.
 
@@ -1332,10 +1375,13 @@ the same Docker-tier `PSEUDOLIFE_MCP_NO_SPAWN=1` note as above applies). By
 hand, with the native client the installer set up:
 
 ```bash
-gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 pseudolife-memory pseudolife-mcp
+gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
+  -e PSEUDOLIFE_MCP_TOKEN_FILE=<token-file> \
+  -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 pseudolife-memory pseudolife-mcp
 ```
 
-Or HTTP, no client install needed:
+Or HTTP, no client install needed, only against a daemon with no bearer
+token:
 
 ```bash
 gemini mcp add -s user -t http pseudolife-memory http://127.0.0.1:8765/mcp
@@ -1351,7 +1397,8 @@ or use Google Antigravity itself, which connects to the same bank via
 
 **Any other MCP-capable agent** (Cursor, Windsurf, Zed, Copilot CLI, …) —
 add the generic `mcpServers` entry to that tool's MCP config (`ops/install.sh
---client generic` prints both shapes ready to paste):
+--client generic` prints a stdio and an HTTP shape, neither with the
+token-file line below, which a token-gated daemon needs):
 
 ```json
 {
@@ -1360,7 +1407,8 @@ add the generic `mcpServers` entry to that tool's MCP config (`ops/install.sh
       "command": "pseudolife-mcp",
       "env": {
         "PSEUDOLIFE_WRITER_ID": "mcp-client",
-        "PSEUDOLIFE_MCP_NO_SPAWN": "1"
+        "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+        "PSEUDOLIFE_MCP_TOKEN_FILE": "/absolute/path/to/a/private/file"
       }
     }
   }
@@ -1496,13 +1544,19 @@ What else the approval covers, and when Codex asks again:
   `memory_message` tool on the `pseudolife-memory` server, unless you set
   another value yourself, so a Codex thread can then read and send board
   mail without asking.
-- Codex approves the definitions, not the scripts they run, so the approval
-  also covers the scripts later PseudoLife updates install (for manual
-  copies the update installs them itself, verified by content).
+- For manual copies, Codex approves the definitions, not the scripts they
+  run, so the approval also covers the scripts later PseudoLife updates
+  install (the update installs them itself, verified by content).
+- With the plugin on Codex 0.164 and later, Codex binds an approval to a
+  hash of the whole installed plugin copy, so every plugin update makes it
+  stale until approved again. A release update does that for you only if
+  you said yes to Codex hook trust, and then only for handlers you had
+  approved, still enabled and with an unchanged definition.
 - Changed definitions need approval again, and so does a handler a plugin
   update adds. Codex skips an unapproved one silently in the desktop app,
   which `pseudolife-mcp update` (from a checkout, `ops/update.ps1 -All` /
-  `ops/update.sh --all`) reports as `needs-approval`.
+  `ops/update.sh --all`) reports as `needs-approval`, with the steps:
+  approve in `/hooks`, then start a new session.
 
 If automatic setup cannot use the installed runtime's trust interface, it
 reports the problem and asks you to open `/hooks` to review and trust the
@@ -1550,9 +1604,28 @@ targets change nothing.
   - A match over `memory.delete_confirm_threshold` entries — default 20,
     `0` disables — is refused with `would_delete` until the call repeats
     with `confirm_bulk=true`.
-  - Forgetting an entry also retires the current facts, dream edges and
-    lessons it was the last surviving source of, keeping them as history,
-    and queues affected session digests for regeneration.
+  - Forgetting an entry also retires the dream edges and lessons it was
+    the last surviving source of, and each current or contested fact whose
+    every supplying note is forgotten or no longer current and nobody wrote
+    or confirmed by hand
+    (`memory_fact_set`, `memory_set_add`, `memory_fact_resolve`, the
+    Console), keeping them as history and naming the facts under
+    `facts_retired` (the first 20) with `facts_retired_count`; it queues
+    affected session digests for regeneration.
+  - A fact whose sources are not fully known (recorded before 0.30.0, or
+    written or merged with a claim of unknown source, such as a dream
+    claim or promotion made with `memory.traces.enabled` off) is never
+    retired by a forget: the answer lists those it can tie to the
+    note under `facts_kept_unattributed` (the first 20, with
+    `facts_kept_unattributed_count` and a hint), and the list can include
+    facts the note never supplied.
+  - When cleaning up a poisoned note, treat `facts_kept_unattributed` as
+    leads and check each slot you know the note fed with
+    `memory_fact_get`, because a value or member written or confirmed by
+    hand stays current unlisted; remove what remains with
+    `memory_set_remove` for a list member, `memory_fact_set` for a value
+    (check that the answer's `action` is `superseded`, not `confirmed`), or
+    `memory_forget(scope="fact", entity, attribute)` for the slot.
 - **`lesson` and `world` scopes retire the slot** with an audit row and are
   reversible with
   `memory_graph_review(action="restore_slot", store=..., src="entity|attribute")`.

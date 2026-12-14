@@ -1,8 +1,8 @@
-<!-- i18n-sync: v17 -->
+<!-- i18n-sync: v18 -->
 
 # Pseudolife-MCP
 
-[英文版 README](../../README.md) · 已同步:v17 (2026-12-10)
+[英文版 README](../../README.md) · 已同步:v18 (2026-12-14)
 
 **为 Claude Code、Codex 及其他 MCP 客户端提供持久的长期记忆。**
 
@@ -54,9 +54,9 @@ ops\install.ps1         # Windows (pwsh 7+)
 # Other MCP agents (Cursor, Windsurf, Zed, ...): --client generic
 ```
 
-安装脚本会检查前置依赖(缺少什么就打印一行明确的修复命令),并询问使用哪种梦境提取器——通过你的 Max 套餐调用某个 Claude 模型(安装最轻量)、使用 Claude shim 并以内置本地模型作为自动回退、在 ChatGPT 套餐上以同样的两种方式使用 GPT-5.6 模型(通过 Codex CLI),或者单独使用内置的本地模型(完全不需要任何套餐)。随后它会启动整套服务,为所选客户端完成接入(为具备钩子系统的客户端安装会话钩子,并注册 MCP 传输),并对守护进程做健康检查。该脚本是幂等的:随时可以重复执行;`--extractor <mode>` 可用于切换提取器配置。
+安装脚本会检查前置依赖(缺少什么就打印一行明确的修复命令),并询问使用哪种梦境提取器——通过你的 Max 套餐调用某个 Claude 模型(安装最轻量)、使用 Claude shim 并以内置本地模型作为自动回退、在 ChatGPT 套餐上以同样的两种方式使用某个 OpenAI 模型(通过 Codex CLI)、以同样的两种方式使用你指定的任意 OpenAI 兼容服务器,或者单独使用内置的本地模型(完全不需要任何套餐)。随后它会启动整套服务,为所选客户端完成接入(为具备钩子系统的客户端安装会话钩子,并注册 MCP 传输),并对守护进程做健康检查。该脚本是幂等的:随时可以重复执行;`--extractor <mode>` 可用于切换提取器配置。
 
-当 Claude Code 是所选客户端之一时,安装脚本还会添加 Claude Code 的**插件**(可用 `--claude-plugin skip` / `-ClaudePlugin skip` 跳过)。插件的记忆会话开始钩子(经过验证的 Codex 钩子运行的也是同一个)会提供记忆循环指导的精简核心,以及一份有长度上限的实时简报;插件还会添加每次提交提示词时的提醒,以及 `/dream` 与 `/memory-status` 命令。没有插件时,安装脚本写入 Claude Code `settings.json` 的钩子只传递简报本身。两者都不会提供完整的记忆循环指导:如需完整指导,请将 `examples/CLAUDE.memory.md` 追加到你的 `CLAUDE.md` 或 `AGENTS.md` 中。MCP 服务器本身由安装脚本注册,因此插件绝不会重复注册它的工具。如需手动添加插件,请在 Claude Code 中执行:
+当 Claude Code 是所选客户端之一时,安装脚本还会添加 Claude Code 的**插件**(可用 `--claude-plugin skip` / `-ClaudePlugin skip` 跳过)。插件的记忆会话开始钩子(经过验证的 Codex 钩子运行的也是同一个)会提供记忆循环指导的精简核心,以及一份有长度上限的实时简报;插件还会添加每次提交提示词时的提醒,以及 `/dream` 与 `/memory-status` 命令。没有插件时,安装脚本写入 Claude Code `settings.json` 的钩子会在会话开始时提供一份精简简报,并在记忆发生变化时于每一轮附上一条提示。默认情况下,两者都不会提供完整的记忆循环指导:如需完整指导,请将 `examples/CLAUDE.memory.md` 追加到你的 `CLAUDE.md` 或 `AGENTS.md` 中。MCP 服务器本身由安装脚本注册,因此插件绝不会重复注册它的工具。如需手动添加插件,请在 Claude Code 中执行:
 
 ```
 /plugin marketplace add https://github.com/Pseudogiant-xr/Pseudolife-MCP.git
@@ -67,7 +67,7 @@ Codex——安装脚本默认(shim 模式)会为其接入与 Claude 相同的 st
 
 ## 工作原理
 
-该智能体在工作过程中会逐条存入声明(`memory_store`、`memory_fact_set`)。在会话之间,**dream** 会把记忆流蒸馏为规范事实、图谱关系与过程性经验教训。在装有会话钩子的环境中(Claude Code 插件、安装脚本写入 Claude Code `settings.json` 的钩子,或经过验证的 Codex 钩子),每次会话开始时,简报都会注入记忆中尚不确定的部分、过往工作的经验教训,以及你上次停下的地方。安装脚本不会为 Gemini CLI 或其他 MCP 智能体接入任何钩子,因此这些配置不会获得简报;不过,MCP 服务器自带的简短指令仍会要求智能体在任务开始时搜索记忆。检索会将联想存储上的语义搜索与规范事实库结合起来,使已更正的答案胜过过时的答案。
+该智能体在工作过程中会逐条存入声明(`memory_store`、`memory_fact_set`)。在会话之间,**dream** 会把记忆流蒸馏为规范事实、图谱关系与过程性经验教训。在装有会话钩子的环境中(Claude Code 插件、安装脚本写入 Claude Code `settings.json` 的钩子,或经过验证的 Codex 钩子),每次新会话开始时,简报都会注入记忆中尚不确定的部分、过往工作的经验教训,以及你上次停下的地方(插件的钩子会改为向恢复或压缩后的会话提供一条指向该简报的简短指引)。安装脚本不会为 Gemini CLI 或其他 MCP 智能体设置此类钩子,因此这些配置不会获得简报;不过,MCP 服务器自带的简短指令仍会要求智能体在任务开始时搜索记忆。检索会将联想存储上的语义搜索与规范事实库结合起来,使已更正的答案胜过过时的答案。
 
 ## 文档(英文)
 

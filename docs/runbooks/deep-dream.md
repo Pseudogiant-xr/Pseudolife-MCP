@@ -29,7 +29,7 @@ queue per tick (`memory.deep_dream.judge_batch`), each mode-gated:
 | merge proposals | `judge_mode` (`off` / `shadow` / `auto-reject` / `auto`) | rejects that clear the single-vote or two-vote gate; under `auto` also a two-vote accept; a 2-of-3 tiebreak majority (gates below the table) |
 | link proposals | `link_judge_mode` | accepts and rejects that clear their gates, alone or with a second opinion; a retype is only recorded (gates below the table) |
 | junk proposals | `junk_judge_mode` | keep >= `junk_keep_min_confidence`; delete >= `junk_delete_min_confidence` only under the evidence bar (degree <= `junk_max_auto_degree`, at most one fact slot) |
-| lesson / world duplicates | `curation_judge_mode` | `auto-distinct`: the reversible dismissal; `auto`: also retire the losing slot (reversible — `restore_slot`) after folding the carry-over into the surviving lesson |
+| lesson / world duplicates | `curation_judge_mode` | `auto-distinct`: the reversible dismissal; `auto`: also retire the losing slot (reversible — `restore_slot`), leaving the surviving slot unchanged |
 | link candidates (Step C) | `candidate_judge_mode` (`off` / `shadow` / `auto`) | one slice per tick after each deep apply: `propose` files an edge proposal (source `deep-dream-judge`), `dismiss` marks the pair distinct (for the merge analyzer too); every judged pair is memoised for `candidate_rejudge_days` |
 
 **Merge proposal gates** (`judge_mode`):
@@ -91,11 +91,27 @@ every judge stage in one move. The mechanical tick keeps running;
 `analyzer_file_duplicates` and `orphan_sweep` have their own switches, and
 `dream.enabled: false` stops the sweep timer but not a manual deep apply.
 
+**A judge that never records a verdict:** since 2026-12-12 the merge, junk
+and curation judges read only a reply that is wholly its JSON answer
+(whitespace or one three-backtick code fence around it), in every mode,
+`shadow` included, because text around the JSON may be an echoed example.
+A model that wraps its JSON in other text gets no verdicts from them: the
+rows stay pending and unjudged, and every tick logs `deep-dream judge
+failed:`, `deep-dream junk judge failed:` or `deep-dream curation judge
+failed:` with an error holding `the reply has text around its JSON` (grep
+the daemon log for that phrase). Point the judges at a model that answers
+with JSON only (`memory.deep_dream.judge_url` with `judge_model`; without
+`judge_url` they use the dream extractor's model; for merges also
+`judge_second_model` and `judge_third_model`), or set that judge's mode to
+`off`. The link and candidate judges are not affected. See
+[Judge replies must be wholly JSON](../guide/dreaming.md#judge-replies-must-be-wholly-json)
+for the accepted shapes and the second- and third-opinion cases.
+
 **Snapshot and rate limit:** a judge that is about to delete or fold writes
 the graph snapshot first. The snapshot covers the five graph tables only; a
 curation `auto` forget does not need it, because since 2026-09-03 a forget
-retires the row with a `store_decisions` audit entry and `lesson_restore` /
-`world_restore` undo it. Each judge applies at most one `judge_batch` slice
+retires the row with a `store_decisions` audit entry and
+`memory_graph_review(action="restore_slot")` undoes it. Each judge applies at most one `judge_batch` slice
 per tick, which is also the rate limit.
 
 **Which model name the distinct-model check reads:** merge rows judged
@@ -152,7 +168,8 @@ Every verdict is recorded on the row (`judge` / `judge2` blocks in the
 review payloads; `curation_judgments` for slot pairs) whatever the mode, so
 what is left pending is exactly what the judges could not settle: below-gate
 confidence, a `split` second opinion, a `low_differential` accept, a junk
-delete above the evidence bar. The apply pass also files the Console's live
+delete above the evidence bar, and rows whose reply a merge, junk or
+curation judge refused (no verdict is recorded for those). The apply pass also files the Console's live
 analyzer duplicate findings into these queues (`analyzer_file_duplicates`)
 and — once you switch it on — deletes week-old entities with no evidence
 and no mention (`orphan_sweep`, off by default, at most
@@ -267,7 +284,8 @@ the snippets (name shape alone is not enough — rule 1 of the judge prompt).
 
 Items sharing a `group` value pivot on one entity (the write-dedup detector
 files up to three matches per mint) and are ONE where-does-it-belong
-decision — accept at most one; the first accept deletes the shared entity:
+decision — accept at most one; the first accept deletes the shared entity,
+and the group's other items then move to new ids or close (below):
 
 - **Same referent** → `memory_graph_review(action="accept_merge",
   proposal_id=...)` — applies immediately and irreversibly (it deletes the
@@ -276,6 +294,22 @@ decision — accept at most one; the first accept deletes the shared entity:
 - **Distinct** → `memory_graph_review(action="reject_entity", proposal_id=...)`
   plus `dismiss_pair` so the pair never re-proposes.
 - **Unsure** → leave pending; disjoint `scopes` is a strong distinct signal.
+
+**After any entity fold, list again.** Since 2026-12-11 a fold (an
+accepted merge, the merge judge's accept, the step 2 exact-duplicate merge
+or the Console's manual merge) moves each pending merge and link proposal
+naming the folded entity onto the survivor under a new id, or closes it
+when it cannot move (for example a self-pair, a duplicate of another
+proposal, a name veto or variant conflict, or a dismissed pair; a pending
+junk proposal on the folded entity always closes). Each writes a `merge_decisions` row:
+`moved` (naming the new id) or `closed` (naming the fold and why), both
+keeping the old votes, and neither counts as an accept or reject in the
+accept rate, judge agreement or junk tombstones. A moved proposal starts
+with no votes and is judged afresh, because votes on the old pair are not
+evidence about the new one. Accepting or rejecting an old id answers
+`not_pending` (its note names a merge move as one cause), so re-run
+`memory_graph_review(action="list")` and decide on the current ids; a
+batch still holding an old id is refused for it the same way.
 
 **Junk entities.** The dream also proposes over-extraction artifacts for
 deletion — `would_junk` in the dry run, counted as `junk_proposed` on apply.
@@ -349,4 +383,5 @@ relation of a retype) beside the evidence. Nothing reaches `edges`/recall
 until a verdict — yours, an agent's, or the judge's — accepts it. The
 "recent merge decisions" list under the queue shows what was applied or
 rejected in step 3b (decided_by=agent, or dream-judge for the sweep's own
-verdicts), newest first.
+verdicts), newest first, with the merge and junk proposals a fold closed
+but never `moved` rows or closed links.

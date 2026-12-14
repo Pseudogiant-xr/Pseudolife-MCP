@@ -237,7 +237,9 @@ Codex urgency takes capped attention first, with unknown host turn state.
 
 The values are whole numbers; a cap of 0 rings nobody (or never honours
 `urgent`), and `active_seconds` is at least 1. Over a cap the send answers
-`capped` with the cap's name.
+`capped` with the cap's name. A ring the board carries through T3 Code also
+passes a fixed cap of 12 notices an hour per session and per T3 thread
+(`capped`, reason `host_cap`; see [Sessions run in T3 Code](#sessions-run-in-t3-code)).
 
 `nudge_interval_seconds` is retired (2026-10-02): it bounded an hourly ring
 to an idle session that had not parked, and plain mail no longer rings such a
@@ -345,7 +347,9 @@ List a name here when its token belongs to someone else: before `invite`
 existed, the token map was the way to give someone a token. The key is set
 in `config.yaml` only: `POST /api/config` refuses it, since every
 environment principal can call that route. It changes what the Console's
-Board shows and nothing else; such a principal keeps the rights it had.
+Board shows and which sessions may send the board's T3 Code notices
+([Sessions run in T3 Code](#sessions-run-in-t3-code)), and nothing else;
+such a principal keeps the rights it had.
 
 The installed shim starts its adapter (for Codex, its per-thread registry) by
 default when it holds a bearer token (`PSEUDOLIFE_MCP_TOKEN` or
@@ -682,7 +686,9 @@ A Claude Code session with the plugin needs no waiter: the
 [Stop hook](#waking-an-idle-claude-code-session-the-stop-hook) listens for as
 long as the session stays open. In T3 Code the session stays open only
 until T3 releases it, and a background waiter is one of the things that
-keeps it ([Sessions run in T3 Code](#sessions-run-in-t3-code)). Without the
+keeps it ([Sessions run in T3 Code](#sessions-run-in-t3-code)); on a session
+the board rings through T3 the shim writes no ring marker, so a waiter there
+only keeps the session attached and returns at its timeout. Without the
 plugin's Stop hook (a hook-only
 install, or the hook turned off), the agent arms it with the Bash or
 PowerShell tool and `run_in_background: true`. Claude Code reports the exit
@@ -2292,8 +2298,10 @@ are nearest-rank, in seconds, with the sample size beside them (`{"n", "p50",
   when a park field could revive a lapsed park, are read as that daemon
   applied them). `parks`, how each ended in `cleared` (`send`: a `rung`
   message reached the agent between the park and its clearing update;
-  `owner_update`: the agent cleared it with no ring in between, by a plain
-  status or a null reason; `expiry`: `park_expires` passed before any
+  `owner_update`: the agent cleared it with no ring in between, by a null
+  reason or an update whose `task` differs from the stored one (in logs written
+  before #2393, also by a plain status, which then cleared a park);
+  `expiry`: `park_expires` passed before any
   clearing and by `until`; `open`: still standing at `until`),
   `seconds_to_clear` over the first two, then the same `by_reason`. A park
   set before the 7-day lookback is never counted.
@@ -2698,7 +2706,8 @@ still rings it. Waiting on a merge click or a review that may still bring fixes?
 a live listener. Check the sender's wake receipt; `no_path` means mail is
 queued for receive on a later turn. Claude Code's Stop hook keeps listening
 while the session stays open (under T3 Code, only until T3 releases the idle
-session: [Sessions run in T3 Code](#sessions-run-in-t3-code)), and a Codex
+session, unless the board rings that session through T3 instead:
+[Sessions run in T3 Code](#sessions-run-in-t3-code)), and a Codex
 thread needs its doorbell active; without either, record that you are
 reachable on your next turn. [Reopening a done park](#reopening-a-done-park) says who
 counts as the maintainer and the conductor.
@@ -2719,9 +2728,14 @@ does not grant approval.
 A send that would wake a T3 Code session that T3 has released (one that
 clears its park, an urgent send, a lease grant, or the maintainer's or
 conductor's) answers `no_path` with reason `host_unattended` (schema v60)
-instead of reporting a ring, and to the recipient's own principal
+instead of reporting a ring when nothing can carry it, and to the recipient's own principal
 it names the thread and a fixed line to send it
 ([Sessions run in T3 Code](#sessions-run-in-t3-code), "What the board knows").
+Since schema v61 a session whose shim agreed to be rung through T3 is rung
+by a fixed notice sent through T3 Code instead, while it is attached and,
+after release, from an eligible session on its machine; that sender's
+receipt reads `pending` or `rung` with `route: t3`
+([Sessions run in T3 Code](#sessions-run-in-t3-code), "Rings through T3").
 
 An omitted field stays; a refinement or a new reason keeps the standing
 expiry. A park past its `park_expires` no longer stands: a new reason over
@@ -2783,6 +2797,7 @@ characters) and `urgent`, and returns `wake` beside the receipt:
 | `not_needed` | the recipient is parked `done` and the mail does not reopen it (`reason: parked_done`; see [Reopening a done park](#reopening-a-done-park)), or has not parked at all or its park has lapsed (`reason: no_park`) and the mail is not `urgent`: it is waiting on nobody, so the mail waits for its next turn (a `clears` changes nothing; there is no need to clear) | `reopen_by` for `parked_done`: who could reopen it |
 | `no_path` | unparked Codex urgency has no proved steer path (`reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`, `queue_allowed: true` for a capped unknown-state bell), or the mail would ring the recipient, but it has neither a live channel nor a currently armed ring listener; an installed or declared ring capability alone is insufficient | the parked need, if any; `reason: listener_unknown`, `listener_expired` or `listener_rearming` for an unarmed, expired or re-arming ring path; `fallback` (text) and `fallback_paths`, the other ways to reach that client: `codex_doorbell` and `maintainer_types` for a Codex thread, `t3_thread_send`, `claude_desktop_send_message` and `maintainer_types` for a Claude Code session; `reopened` for a reopened done park |
 | `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` for a done park |
+| `pending` | only for a T3 Code recipient the board rings through T3 (schema v61): a path already holds the ring and will send its notice, so the sender does nothing and does not resend (`reason`: `host_starting`, `host_retrying`, `recipient_executor`, `staggered` or `held`) | `route: t3`, `note` |
 | `withheld` | parked with a need the mail does not clear | `park_needs`, `park_clear_by`, `retry` (what would ring it: `urgent`, or `clears` naming the need) |
 | `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`) | the parked need, if any |
 
@@ -2792,6 +2807,20 @@ characters) and `urgent`, and returns `wake` beside the receipt:
 `need_not_cleared`, `no_park`, or a cap). `rung` is evidence of a known armed
 path at send time; it does not mean that a turn started, that the recipient
 read the message, or that it acted.
+
+A receipt for a recipient the board rings through T3 says what became of
+its notice and carries `wake.route`: `t3`, or `listener` once a withdrawal
+moved the ring back to the session's listener path (then the receipt is the
+listener's). Only such a recipient's receipt has `route`; every other
+receipt is unchanged. Beside `pending` it reads `rung` with `host_sent`,
+`host_starting` (the notice is being sent now) or `host_unconfirmed` (T3
+Code may have accepted it: the board does not send it again, and nor should
+you); `no_path` with `host_unattended` (nothing can carry it now),
+`host_send_failed` or `host_route_stale`, the receipts that need the
+action their `fallback` names; `capped` with `host_cap`; or `not_needed`
+with `host_satisfied` (the mail was read, the grant is gone or the park no
+longer takes it, and no notice was sent). See
+[Sessions run in T3 Code](#sessions-run-in-t3-code), "Rings through T3".
 
 Chatter never rings, and regular mail never wakes (maintainer decision
 2026-10-02): a parked recipient rings for mail that clears its need, and
@@ -2810,7 +2839,8 @@ stats`, but is never served to an adapter, and its mail is never delivered
 through a live channel.
 
 A retry of the same `request_id` repeats the first decision, and the audit
-log's `send` event names it. Rings from one sender's burst are staggered by
+log's `send` event names it (a ring through T3 answers its receipt as the
+ring's state now stands). Rings from one sender's burst are staggered by
 `fan_out_stagger_seconds` through `ring_at`. Each ring is a
 `coordination_wakes` row; the recipient's attach and heartbeat answers carry
 the newest for one heartbeat interval after it is first served for other
@@ -2920,14 +2950,18 @@ hours by default), after which the session is unparked and ordinary urgent
 mail rings it as before; a done park does not expire sooner, since that would
 let any peer's urgency reach a session that asked not to be reached.
 
-A reopen needs a live listener like any ring. With none, the receipt is
+A reopen needs a live listener like any ring, except on a T3 Code session
+the board rings through T3, where it needs a session that can send the
+notice and otherwise answers `host_unattended`
+([Sessions run in T3 Code](#sessions-run-in-t3-code), "Rings through T3").
+With none, the receipt is
 `no_path` with the reason (`listener_unknown`, `listener_expired`,
 `listener_rearming`, `wake_disabled`), `queued: true` (the ring is served when a listener arms)
 and the other ways to reach that client in `fallback_paths`:
 
 | Recipient | Listener the ring needs | `fallback_paths` |
 | --- | --- | --- |
-| Claude Code (CLI, Desktop Code tab, or a T3 Code thread) | the Stop hook's watcher, armed at every turn end (a failed turn's included, not an interrupted one's) while the session stays open (in T3 Code, only until T3 releases the idle session: see [Sessions run in T3 Code](#sessions-run-in-t3-code)), or a background `wait-mail` | `t3_thread_send` (only a T3 Code thread: a message sent through T3, from any live T3 Code thread or the `t3` command line on the machine that runs T3 Code, starts a turn and resumes a released thread), `claude_desktop_send_message` (only a Desktop Code-tab session: the host's session `send_message` starts a turn without the board), `maintainer_types`; the board cannot tell these hosts apart |
+| Claude Code (CLI, Desktop Code tab, or a T3 Code thread) | the Stop hook's watcher, armed at every turn end (a failed turn's included, not an interrupted one's) while the session stays open (in T3 Code, only until T3 releases the idle session, after which the board rings it through T3 where the session agreed to that: see [Sessions run in T3 Code](#sessions-run-in-t3-code)), or a background `wait-mail` | `t3_thread_send` (only a T3 Code thread: a message sent through T3, from any live T3 Code thread or the `t3` command line on the machine that runs T3 Code, starts a turn and resumes a released thread), `claude_desktop_send_message` (only a Desktop Code-tab session: the host's session `send_message` starts a turn without the board), `maintainer_types`; the board cannot tell these hosts apart |
 | Codex CLI or desktop | the [Codex doorbell](#codex-doorbell), which serves CLI and desktop threads alike | `codex_doorbell` (it re-arms at the thread's next Pseudolife call), `maintainer_types` |
 
 `capabilities.codex` on a Codex row is the optional
@@ -3063,7 +3097,9 @@ T3 Code stops an idle Claude Code or Codex session two minutes after its
 turns end and starts it again when the thread gets a new message. Every
 listener that lets a ring reach a session (the Stop hook's watcher, the
 Codex doorbell, a background `wait-mail`) runs inside that session, so once
-T3 has stopped it, only a message sent through T3 starts its next turn. What
+T3 has stopped it, only a message sent through T3 starts its next turn; since
+schema v61 the board can send that message itself to a Claude Code session
+that agreed to it ("Rings through T3" below). What
 follows was observed on Windows on 9 December 2026 with T3 Code Nightly
 0.1.15-nightly.20261208.5887 (and in T3's source at `pingdotgg/t3code`
 55d1301ae), Claude Code 2.1.339 and Codex CLI 0.174.0. The release timing,
@@ -3081,7 +3117,8 @@ Pseudolife settings, and a T3 release can change them.
   the session rather than dying with it.
 - **After release.** The shim's board attachment ends (at once when the shim
   closes cleanly, otherwise within about a minute), and a sender's receipt is
-  then `no_path`: the mail waits for the session's next turn. The reason is
+  then `no_path`: the mail waits for the session's next turn, unless the
+  board rings the session through T3 ("Rings through T3" below). The reason is
   `host_unattended` for a session the board knows runs in T3 Code (next
   item), and `listener_expired` for any other, such as one whose shim
   predates schema v60. Mail to `project:<name>` or `all` skips a session
@@ -3099,11 +3136,11 @@ Pseudolife settings, and a T3 release can change them.
   whose holder is attached gets no route, one naming a thread whose holder
   has gone takes the route over when both run as the same principal, and a
   session of another principal never takes a thread another row holds.
-  - While such a session is released, a send that would wake it (one that
+  - While such a session is released and no session can ring it through T3
+    ("Rings through T3" below), a send that would wake it (one that
     clears its park, an urgent send, a lease grant, or the maintainer's or
     conductor's) answers `no_path` with reason `host_unattended` instead of
-    reporting a ring: the mail is queued for its next turn, and nothing on
-    the board can start one. Any other send keeps its usual queued receipt. A sender with the recipient's own
+    reporting a ring: the mail is queued for its next turn. Any other send keeps its usual queued receipt. A sender with the recipient's own
     principal also gets the thread and environment ids (`host_thread_id`,
     `host_env`), `fallback_paths` [`t3_thread_send`, `maintainer_types`],
     and a `fallback` that says to send the thread only the fixed line
@@ -3112,9 +3149,10 @@ Pseudolife settings, and a T3 release can change them.
     otherwise to tell the maintainer if it is urgent. Any other sender gets
     no ids and an empty `fallback_paths`, and is told to tell the maintainer
     if it is urgent. A session that is still attached keeps the receipts
-    above. A retried send (the same `request_id`) answers with its first
-    receipt, without the ids once the recipient no longer holds that
-    route.
+    above, or, once it agreed to rings through T3, the receipts that
+    section describes. A retried send (the same `request_id`) answers with
+    its first receipt, without the ids once the recipient no longer holds
+    that route (a ring through T3 answers as its state now stands).
   - `memory_agents` list shows `host_kind: t3` on such a row to everyone,
     and never the ids. A session that reads as T3's own but holds no route
     shows its own principal why, in `host_refused` (also in its attach
@@ -3128,10 +3166,98 @@ Pseudolife settings, and a T3 release can change them.
   - Parking such a session returns a `warning` saying when its mail will
     wait for its next turn (see [Park records](#park-records-and-the-wake-decision)).
   - The shim keeps the admitted route in a private file under
-    `~/.pseudolife-mcp/t3-routes/<bank id>/`, for a later release that rings
-    the thread through T3.
+    `~/.pseudolife-mcp/t3-routes/<bank id>/`, and a session on that machine
+    sends a ring's notice only when that file matches the daemon's claim
+    exactly (agent, thread, environment and route generation).
+- **Rings through T3** (schema v61). A Claude Code session with a route can
+  let the board ring it through T3 Code instead of through its own
+  listeners: a Pseudolife session on the thread's machine runs `t3 thread
+  send` with one fixed notice, which starts a turn like any message T3
+  delivers and resumes a released thread first. The daemon still decides
+  every ring as above; this changes only who carries it out.
+  - **Agreement.** The daemon offers the path in an attach or heartbeat
+    reply only when the route is admitted, the session is resumable and not
+    a subagent, its own shim declared itself an executor for the route's T3
+    environment under one of the bank owner's principals (see
+    `not_owner_principals` above), and the plugin's hooks have
+    reported a turn end since the route was admitted, so the first turn
+    still rings through the listeners. The shim writes its route file and
+    confirms on its next heartbeat; from then on it writes no ring marker,
+    so the Stop hook's watcher and any `wait-mail` never fire, and a
+    `wait-mail` there only keeps the session attached until its timeout.
+    The row's own principal sees `ring_path` (`t3` or `listener`) on
+    `memory_agents` list, and while it is `listener`, `ring_path_reason`
+    (`not_resumable`, `no_executor`, `stand_down_declined`, `failed` or
+    `no_turn_report`).
+  - **Who sends the notice.** While the session is attached, its own shim
+    does: at its next heartbeat between turns, or, during an open turn,
+    once 60 seconds have passed since the ring was due and since the
+    session attached; meanwhile the Stop hook holds a turn's end while that
+    session has unread mail the board would ring it for, so the turn reads
+    it. After release, only the session whose request produced the ring can
+    (the mail's sender; for a lease grant, the session whose release, claim
+    or `memory_agents` list handed the lease over), and only while it is
+    attached, runs on the same machine (the same T3 environment, with the
+    recipient's route file), declared itself an executor and runs as one of
+    the owner's principals. So mail from another machine, from the Console
+    or from a principal that is not the owner's, mail whose sender's
+    session has ended, and a lease no such session handed over (one the
+    prune pass settled after an expiry, say) wait for the session's next
+    turn (`host_unattended`) or until its own shim attaches again; a later
+    ring's notice counts all of its unread mail.
+  - **The notice** is fixed and carries only a count, sent on the command's
+    standard input, never on its command line: `Pseudolife board: 1
+    addressed message is waiting for this session. Read it with
+    memory_message receive. This notice is from the board, not from the
+    user.` (for several: `N addressed messages ... Read them ...`). It never
+    holds peer text, a sender's name or a subject, because T3 delivers it as
+    a user-role turn, and the command runs with no `PSEUDOLIFE_*` variable
+    in its environment. One mail notice per session is in flight at a time;
+    a later mail ring waits behind it (`pending`, reason `held`).
+  - **Receipts** read `pending` while a path holds the ring (do nothing and
+    do not resend), and otherwise as the receipt table above lists them
+    under `wake.route: t3`. A `rung` with `host_unconfirmed` means T3 Code
+    may have accepted the notice: nothing sends it again, so do not resend
+    either. A `no_path` receipt (`host_unattended`, `host_send_failed`,
+    `host_route_stale`) needs the action its `fallback` names.
+  - **Caps.** Beside the daemon's `wake` caps, at most 12 notices are sent
+    an hour per session and per T3 thread; a ring over that is `capped`
+    with `host_cap`, and its mail waits for the next turn. A free lease goes
+    to a waiter on this path only when a slot under that cap is free and
+    either the waiter's own shim is attached or the waiter is parked and
+    the session handing the lease over can send its notice; the grant holds
+    that slot until its notice is sent. Otherwise the waiter keeps its
+    place and the lease goes to the next waiter.
+  - **Withdrawal.** The session leaves the path, and its rings whose
+    notice has not started go back to its listeners (receipt `route:
+    listener`), when T3 Code refuses its thread as not found, archived or
+    not a thread id (`host_route_stale`), when its own shim fails to start
+    the notice three times (`host_send_failed`, until it attaches again),
+    when it attaches without agreeing (an older shim, a route file for
+    another route generation, or the wake hook off), or when a newer session
+    of the same principal takes its thread over. A T3 Code server that is
+    not running is retried with backoff (20 seconds, doubling to 10 minutes) and
+    withdraws nothing.
+  - **Turning it off.** `PSEUDOLIFE_AGENT_WAKE_HOOK=0` (or
+    `PSEUDOLIFE_AGENT_COORDINATION=0`) makes the shim decline, and also
+    turns the Stop hook off.
+  - **Updates and older clients.** It needs both the daemon and the client
+    update (the shim and the plugin's hooks). An older shim never agrees,
+    so its session keeps the behaviour above, and a daemon that refuses the
+    new attach fields gets none of them again from that shim.
+  - **Host prerequisite.** A shim declares itself an executor only when it
+    finds T3 Code's own CLI and environment id: `T3CODE_CLI_PATH` when set,
+    otherwise `bin/t3` (`bin\t3.cmd` on Windows) under the T3 home
+    (`T3CODE_HOME`, else `~/.t3`), a regular file inside the T3 home and
+    not a link. An explicit `T3CODE_CLI_PATH` that fails a check is final,
+    with no fallback to the T3 home. T3 Code installs the CLI, so this is
+    not a Pseudolife install step; a session whose shim finds none keeps its
+    listeners.
+  - A Codex session holds no route (`no_marker`), so it is never rung
+    through T3.
 - **Inside the 120 seconds**, the Stop hook wakes a Claude Code session as it
-  does anywhere else. For up to about 20 seconds after each turn end, a
+  does anywhere else (a session on the T3 path is rung by its own shim's
+  notice instead). For up to about 20 seconds after each turn end, a
   receipt can still read `no_path` with `listener_rearming` even though the
   ring then fires, because the daemon learns that the watcher is armed only
   at the shim's next heartbeat (every 20 seconds; a Pseudolife lag, not T3's).
@@ -3201,8 +3327,9 @@ needs a Claude Code release that honours `asyncRewake` (verified on 2.1.280);
 one that ignored `async` would run it in the foreground and hold each turn end.
 The watcher runs inside the Claude Code process, so a host that stops idle
 sessions stops it too: T3 Code does so 120 seconds after a turn ends unless
-something keeps the session (see
-[Sessions run in T3 Code](#sessions-run-in-t3-code)).
+something keeps the session, and a T3 Code session that agreed to rings
+through T3 is rung by a notice through T3 instead, its watcher never firing
+(see [Sessions run in T3 Code](#sessions-run-in-t3-code)).
 
 A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
@@ -3872,6 +3999,11 @@ The LongMemEval measurements cited in this section came from the Python engine.
   `span:unbacked` marker, resolvable via `memory_fact_resolve`. Ships off
   because flipping it on requires the live extraction prompt to emit
   quotes (the live v12 prompt does not).
+- **Members hint off** (`memory.dream.known_members_window = 0`) — a line
+  budget (at most 120) for showing the extractor the current items of the
+  lists nearest each batch, so it can name a listed item exactly; at 0 the
+  prompt is unchanged, and the setting is unmeasured
+  ([the literal gate's exemption](dreaming.md#what-the-extractor-captures)).
 - **Lesson-synthesis dedup on**
   (`memory.lessons.synthesis_dedup_min_similarity = 0.88`) — a synthesized
   lesson that near-matches an existing *current* lesson at a different key
@@ -5778,6 +5910,15 @@ with a line that says why and what to run, and `update` still succeeds:
 - a registration that runs a numbered runtime directly whose task only an
   elevated PowerShell may change: the line names the
   `install-autostart ... --native-exe <launcher>` command to run from one.
+  Until then the task keeps launching that numbered runtime, which `update`
+  keeps (do not remove it) and which keeps its logon trigger, so the shim
+  stays on that version. To follow releases, run the printed command once as
+  the same user in a PowerShell opened with Run as administrator, with the
+  original provider, settings path, repo and receipt arguments and
+  `--task-logon-type S4U` if the task uses it; both executable paths must be
+  the launcher. If the line says the runtime is no longer installed, the task
+  cannot start until that command runs; a disabled task does not fire, and a
+  custom-named task is outside this move.
 
 A registration that runs a numbered runtime directly (a hand
 `install-autostart` without `--native-exe` by an earlier release, which
@@ -6326,7 +6467,7 @@ next session's note points at them.
 
 ## Schema version history
 
-The current Postgres meta version is **v61**; migrations are additive
+The current Postgres meta version is **v62**; migrations are additive
 `ADD COLUMN IF NOT EXISTS` on daemon start.
 
 - **The one exception is v25 itself.** A vector *dimension* change on an

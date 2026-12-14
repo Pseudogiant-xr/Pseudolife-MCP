@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "f6700bd5ba7797f1",
+  "fingerprint": "454ca1dde0ea9874",
+  "reason": "The four updater tests reuse the installer build dependencies, runner, checkout and toolchain. The new test binary and its execution are priced separately in the revised 22.1 minute estimate. All other steps are unchanged."
+}

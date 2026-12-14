@@ -2406,3 +2406,61 @@ mod rollback_retention {
         assert!(present(&newest) && present(&second));
     }
 }
+
+/// The shell stops a foreground reader, takes the terminal back, then
+/// resumes it in the background. Neither that read nor the next question
+/// may stop the job again. The child uses the updater's real stdin.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires python3 and a controlling pseudo-terminal"]
+fn update_prompt_background_resume() {
+    const CHILD: &str = "PSEUDOLIFE_TEST_BACKGROUND_READER";
+    if std::env::var_os(CHILD).is_some() {
+        assert!(terminal_answer("Consent? ").is_none());
+        assert!(!ask("Set up passkeys? "));
+        return;
+    }
+    let status = std::process::Command::new("python3")
+        .env(CHILD, "1")
+        .args([
+            "-c",
+            r#"
+import fcntl, os, pty, signal, subprocess, sys, termios
+
+signal.alarm(30)
+os.setsid()
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+
+def foreground():
+    os.setpgrp()
+    os.tcsetpgrp(0, os.getpgrp())
+    for sig in (signal.SIGTTOU, signal.SIGTTIN, signal.SIGTSTP):
+        signal.signal(sig, signal.SIG_DFL)
+
+with subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, preexec_fn=foreground) as child:
+    seen = b""
+    while b"Consent? " not in seen:
+        seen += os.read(master, 4096)
+    os.write(master, b"\x1a")
+    _, status = os.waitpid(child.pid, os.WUNTRACED)
+    assert os.WIFSTOPPED(status) and os.WSTOPSIG(status) == signal.SIGTSTP, status
+    os.tcsetpgrp(slave, os.getpgrp())
+    os.killpg(child.pid, signal.SIGCONT)
+    assert child.wait(timeout=10) == 0
+# Closing the master hangs up the foreground group, now the driver.
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+"#,
+        ])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--nocapture",
+            "--exact",
+            "cli::update::tests::update_prompt_background_resume",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

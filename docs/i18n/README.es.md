@@ -1,8 +1,8 @@
-<!-- i18n-sync: v17 -->
+<!-- i18n-sync: v18 -->
 
 # Pseudolife-MCP
 
-> Traducción del [README](../../README.md) canónico — sincronizado: v17 (2026-12-10)
+> Traducción del [README](../../README.md) canónico — sincronizado: v18 (2026-12-14)
 
 **Memoria persistente a largo plazo para Claude Code, Codex y otros clientes MCP.**
 
@@ -91,8 +91,10 @@ El instalador comprueba los requisitos previos (mostrando una línea exacta
 de solución para lo que falte) y pregunta qué extractor de sueños usar —
 un modelo Claude a través de tu plan Max (la instalación más ligera), el
 shim de Claude con el modelo local incluido como respaldo automático, las
-mismas dos variantes con un modelo GPT-5.6 en un plan ChatGPT (vía Codex
-CLI), o el modelo local incluido por sí solo, que no necesita ningún plan. Luego
+mismas dos variantes con un modelo de OpenAI en un plan ChatGPT (vía Codex
+CLI), las mismas dos variantes con cualquier servidor compatible con OpenAI
+que indiques, o el modelo local incluido por sí solo, que no necesita ningún
+plan. Luego
 levanta la pila, conecta los clientes seleccionados (hooks de sesión en los
 clientes que tienen un sistema de hooks, y el registro del transporte MCP), y
 verifica el estado del daemon. Es idempotente: puedes volver a ejecutarlo
@@ -105,10 +107,11 @@ también añade el **plugin** de Claude Code (`--claude-plugin skip` /
 plugin — el mismo que ejecutan los hooks verificados de Codex — proporciona
 un núcleo compacto de la guía del ciclo de memoria y un resumen en vivo de
 tamaño acotado; el plugin también añade recordatorios en cada prompt y los
-comandos `/dream` + `/memory-status`. Sin el plugin, el hook de
-`settings.json` de Claude Code que escribe el instalador entrega solo el
-resumen. Ninguno de los dos proporciona la guía completa del ciclo de
-memoria: para eso, añade `examples/CLAUDE.memory.md` a tu `CLAUDE.md` o
+comandos `/dream` + `/memory-status`. Sin el plugin, los hooks de
+`settings.json` de Claude Code que escribe el instalador entregan un resumen
+compacto al inicio de la sesión y una nota en cada turno cuando la memoria
+cambió. Por defecto, ninguno de los dos proporciona la guía completa del ciclo
+de memoria: para eso, añade `examples/CLAUDE.memory.md` a tu `CLAUDE.md` o
 `AGENTS.md`.
 El propio servidor MCP lo registra el instalador, así que el plugin nunca
 duplica sus herramientas. Para añadir el plugin a mano, dentro de Claude
@@ -135,11 +138,12 @@ Entre sesiones, el **sueño** destila el flujo en hechos canónicos,
 relaciones de grafo y lecciones de procedimiento. Donde hay hooks de
 sesión instalados — el plugin de Claude Code, el hook de `settings.json`
 de Claude Code que escribe el instalador o los hooks verificados de
-Codex —, al inicio de cada sesión un resumen inyecta aquello de lo que la
-memoria no está segura, las lecciones del trabajo anterior y dónde
-quedaste. El instalador no conecta ningún hook para Gemini CLI ni para
-otros agentes MCP, así que esas configuraciones no reciben resumen; aun
-así, las breves
+Codex —, al inicio de una sesión nueva un resumen inyecta aquello de lo que
+la memoria no está segura, las lecciones del trabajo anterior y dónde
+quedaste (el hook del plugin da en su lugar a una sesión reanudada o compactada un puntero
+más breve a ese resumen). El instalador no configura esos hooks para Gemini
+CLI ni para otros agentes MCP, así que esas configuraciones no reciben
+resumen; aun así, las breves
 instrucciones del propio servidor MCP le piden al agente que busque en la
 memoria al comenzar una tarea. La recuperación
 combina la búsqueda semántica sobre el almacén asociativo con el almacén

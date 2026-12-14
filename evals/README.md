@@ -164,6 +164,14 @@ extractor change.
 
 ## Isolation & safety
 
+**Historical:** this list describes the deleted Python sweep. The Rust
+`ladder_sweep.py` creates a disposable database for each cell through the
+test PostgreSQL login (`PSEUDOLIFE_TEST_PG_HOST_PORT`,
+`PSEUDOLIFE_TEST_PG_LOGIN_FILE`) and drops it when the cell ends; it never
+uses a fixed-name database. Its config still embeds on CPU and turns
+`protect_provenance` off, and an extractor endpoint that does not answer, or
+serves another model, makes the run incomplete instead of being skipped.
+
 - Runs against a dedicated **`pseudolife_memory_bench`** database (created if
   missing, truncated before each ingest). The live bank
   (`pseudolife_memory`) is **never** touched.
@@ -209,6 +217,12 @@ All output must remain outside Git checkouts because it may contain private
 bank text. Existing output files are refused rather than overwritten.
 
 ## Rungs
+
+**Historical:** these tables are the deleted Python sweep's rung catalogue.
+The Rust `ladder_sweep.py` has no catalogue, no `--list` and no regex
+`floor` rung (it refuses `floor`, `regex` and `regex-floor`): a rung label is
+free text for the extractor you name with `--extractor-url`,
+`--extractor-model` and `--extractor-profile`.
 
 `LADDER_ORDER` (`ladder_sweep.py`) is the sweep, in rung order — 14 rungs.
 `--list` prints every registered rung and its resolved endpoint (the sweep
@@ -351,8 +365,10 @@ docker run -d --name pseudolife-mcp-extractor-bench -p 127.0.0.1:8081:8081 \
 ```
 
 **LAN rungs** need the endpoints in the table reachable (an OpenAI-compatible
-`/v1` server such as llama.cpp or LM Studio). Confirm with
-`python evals/ladder_sweep.py --list`; unreachable rungs are skipped cleanly.
+`/v1` server such as llama.cpp or LM Studio). Historically that was confirmed
+with the deleted Python sweep's `--list`, which skipped unreachable rungs; the
+Rust driver checks its one `--extractor-url` before it measures and stops if
+that endpoint does not serve the named model.
 
 **Never hand-roll the `:1234` Qwen-27B server.** Dot-source `evals/qwen_server.ps1`
 and let it pick the config:
@@ -375,9 +391,43 @@ refuses a foreign server, and replaces its own.
 
 ## Running
 
-All commands from the repo root. `PYTHONPATH=.` lets the script import
-`pseudolife_memory`; `TORCHDYNAMO_DISABLE=1` just silences torch's CPU
-compile-fallback warnings (cosmetic — the script already forces HF offline).
+The current Rust driver runs from the repo root against a checkout-built
+daemon, the CPU ONNX embedding export and its ORT library, and the test
+PostgreSQL login (`pseudolife-mcp test-login create`). Every run writes a new
+`--out` file and refuses to replace a different one, and a GPU or hosted
+extractor run still needs the maintainer's approval:
+
+```bash
+export PSEUDOLIFE_TEST_PG_HOST_PORT=127.0.0.1:<port>
+export PSEUDOLIFE_TEST_PG_LOGIN_FILE=<test login file>
+DAEMON=(--daemon <checkout-built pseudolife-daemon> --daemon-revision "$(git rev-parse HEAD)"
+        --onnx-dir <onnx export dir> --ort-library <onnxruntime library> --scratch <scratch dir>)
+
+# the raw no-dream control, once per instrument
+python evals/ladder_sweep.py --rung naive-rag --out <run>/control.json "${DAEMON[@]}"
+
+# one extractor rung against that control (a free-text label)
+python evals/ladder_sweep.py --rung <label> --control <run>/control.json --out <run>/<label>.json \
+  --extractor-url http://127.0.0.1:8081/v1 --extractor-model <model> \
+  --extractor-profile <serving profile> "${DAEMON[@]}"
+
+# the table and verdict: the control first, then the rungs
+python evals/ladder_sweep.py --report <run>/control.json <run>/<label>.json --out <run>/report.json
+```
+
+`--extractor-profile` is a label for the serving configuration, recorded in
+the artifact, and `--extractor-served-model` names the served file when it
+differs from `--extractor-model`. `--abstain <label>` and `--supersede
+<label>` take the same inputs as a rung, `--replicates N` repeats a rung, and
+`--window` sets `memory.dream.known_facts_window`. `evals/RUST-DRIVERS.md`
+maps each historical line below to its Rust behaviour.
+
+**Historical:** the rest of this section is the deleted Python sweep's
+procedure; its commands no longer run (`ladder_sweep.py` now refuses the
+`floor` rung and has no `--list` or `--out-tag`). All commands from the repo
+root. `PYTHONPATH=.` let the script import `pseudolife_memory`;
+`TORCHDYNAMO_DISABLE=1` just silenced torch's CPU compile-fallback warnings
+(cosmetic — the script already forced HF offline).
 
 ```bash
 # list rungs + endpoints, with reachability
@@ -543,8 +593,11 @@ comparable. Record each of them again.
 
 The probe has not been run yet. Its first ladder run is pending and needs the
 maintainer's authorisation. The control arm for the members hint is the same
-extractor with `memory.dream.known_members_window` at 0, and the rung config
-needs that key once the daemon has it.
+extractor with `memory.dream.known_members_window` at 0. The daemon has that
+key (off by default), but this driver does not yet expose it:
+`bench_config` (`retained_daemon.py`) takes only `known_facts_window`
+(`--window`), so every rung runs with the members hint off and no hint arm
+can be measured until the driver passes the key.
 
 The abstention sub-sweep (`--abstain`) sweeps a **2-D grid** of the cortex guard
 `guard_min_score ∈ {0.3, 0.5, 0.65, 0.75, 0.85}` × `search_confidence_floor ∈
@@ -583,6 +636,13 @@ off.
 ---
 
 # LongMemEval knowledge-update benchmark (`longmemeval_bench.py`)
+
+> **Historical:** this section describes the frozen Python driver, deleted on
+> 29 November 2026. Its commands and defaults no longer apply: the Rust
+> `longmemeval_bench.py` (see "Rust quality drivers" above) defaults to all
+> six question types, writes to a dedicated `--out` run directory, and takes
+> explicit daemon, extractor, answerer and judge inputs (`--help` lists
+> them). Its results stay as Python-engine evidence.
 
 The first **external** benchmark: the knowledge-update subset (78 questions)
 of [LongMemEval](https://arxiv.org/abs/2410.10813) — the ability the HLC
@@ -1302,7 +1362,9 @@ role prefix (the `[date] role: content` shape belongs to these harnesses).
 Rule v2 asks for the marker where a note has one, allows an inference only
 for unmistakably assistant-produced content, and makes omission the answer
 under doubt. The shipped `_SYSTEM_PROMPT` is rule v2, so the primary rung
-was re-run on it (2026-09-05) from the branch worktree as:
+was re-run on it (2026-09-05) from the branch worktree with the
+now-deleted Python sweep (historical: the Rust `ladder_sweep.py` refuses
+`--system-prompt-file`) as:
 
 ```
 PYTHONPATH=. python evals/ladder_sweep.py --rung qwen-27b \

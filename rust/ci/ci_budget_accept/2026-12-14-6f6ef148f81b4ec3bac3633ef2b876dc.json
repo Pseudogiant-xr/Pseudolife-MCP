@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "f6700bd5ba7797f1",
+  "fingerprint": "a30da3e21e210d73",
+  "reason": "Run 49217233278 took 18m10s including 1m57s for the four updater tests and the failing inventory assertions. Building the same fixture library and build script in the client step moves that work before the dep-info check. The same four tests still run and the 22.1 minute estimate covers the extra dep-info reads."
+}

@@ -26,7 +26,7 @@ fn exact(home: &Path, consent: &str) -> Value {
 }
 
 fn put(home: &Path, document: &Value) {
-    write_document(&record_path(home), document).unwrap();
+    write_document(&record_path(home), document, false).unwrap();
 }
 
 #[test]
@@ -146,4 +146,17 @@ fn a_retry_entry_for_another_codex_home_or_of_another_shape_is_removed() {
         assert!(!pending_path(&first.0).exists());
     }
     clear_pending(&first.0);
+}
+
+#[test]
+fn first_upgrade_distinguishes_a_visible_choice_from_a_failed_save() {
+    let home = Scratch::new();
+    let error = write_first_with_sync(&home.0, Consent::Yes, |_| false).unwrap_err();
+    assert!(error.contains("may already be active"));
+    assert!(!error.contains("could not save"));
+    assert_eq!(read(&home.0), Recorded::Answer(Consent::Yes));
+    let error =
+        write_first_with_sync(&home.0, Consent::No, |_| panic!("not published")).unwrap_err();
+    assert!(error.contains("could not save"));
+    assert_eq!(read(&home.0), Recorded::Answer(Consent::Yes));
 }
