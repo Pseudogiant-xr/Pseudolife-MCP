@@ -225,6 +225,13 @@ impl Drop for StagedPrivate {
     }
 }
 
+/// Publish a new private file without replacing a concurrent writer's file.
+/// The caller has checked the parent and created it if needed.
+pub(crate) fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<(), SetupError> {
+    StagedPrivate::new(path, bytes)?.publish(path, None)?;
+    sync_parent(path)
+}
+
 fn sync_parent(path: &Path) -> Result<(), SetupError> {
     #[cfg(unix)]
     fs::File::open(path.parent().ok_or_else(|| file_error(path, "parent"))?)

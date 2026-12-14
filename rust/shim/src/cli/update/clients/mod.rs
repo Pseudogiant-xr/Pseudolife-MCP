@@ -45,8 +45,7 @@ pub fn run_steps(
     repo: Option<&Path>,
     source: &str,
     daemon_digest: Option<&str>,
-    reinstall: bool,
-    attended: bool,
+    options: &super::Options,
     after_shim: Option<&mut AfterShim>,
 ) -> Value {
     let mut report = json!({});
@@ -72,8 +71,13 @@ pub fn run_steps(
             }
             restart::pinned_runtimes(layout, &autostart_definition)
         };
-        report["shim"] =
-            runtime::update_shim(source, repo, reinstall, &autostart, &autostart_runtimes);
+        report["shim"] = runtime::update_shim(
+            source,
+            repo,
+            options.reinstall,
+            &autostart,
+            &autostart_runtimes,
+        );
         if let Some(after_shim) = after_shim
             && let Some(taken) = after_shim(&report["shim"])
         {
@@ -87,7 +91,7 @@ pub fn run_steps(
         // The release the shim step installed is the one Codex's
         // marketplace is pinned to, never the daemon's or the newest (#2290).
         let shim = report["shim"].clone();
-        report["codex"] = codex::codex_step(repo, daemon_digest, &shim, attended);
+        report["codex"] = codex::codex_step(repo, daemon_digest, &shim, options);
     }
     if let Some(step) = autostart_step(repo) {
         report["autostart"] = step;

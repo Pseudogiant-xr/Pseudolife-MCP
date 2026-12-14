@@ -1881,7 +1881,10 @@ fn first_upgrade_without_input_preserves_the_approved_copy() {
         &|h, v, s, p| codex::reapprove_around_pin(h, v, s, p, &|| None),
     );
     assert_eq!(report["state"], "deferred");
-    assert!(codex_reapproval_text(Some(&report)).contains("--clients-only --tag 0.30.0"));
+    assert_eq!(
+        report["reapproval"]["retry"],
+        "rerun pseudolife-mcp update --clients-only --tag 0.30.0"
+    );
     assert_eq!(
         crate::setup::codex_hook_consent::read(&home),
         crate::setup::codex_hook_consent::Recorded::Absent
@@ -1961,4 +1964,61 @@ fn first_upgrade_skips_disabled_stale_and_unrecognised_choices() {
         }
         assert!(codex::first_upgrade(&home, "0.30.0", &|| panic!("{case}")).is_none());
     }
+}
+
+#[test]
+fn losing_the_last_eligible_handler_while_answering_saves_nothing() {
+    use crate::setup::codex_hook_consent::{self as consent, Consent, Recorded};
+    let f = Fixture::new();
+    let home = pinnable(&f, "old\n");
+    prior_approval(&home);
+    let deferred = codex::first_upgrade(&home, "0.30.0", &|| {
+        let file = home.join("config.toml");
+        let config = fs::read_to_string(&file).unwrap();
+        fs::write(file, format!("{config}enabled = false\n")).unwrap();
+        Some(Consent::Yes)
+    });
+    assert_eq!(consent::read(&home), Recorded::Absent);
+    assert_eq!(deferred.unwrap()["state"], "deferred");
+}
+
+#[test]
+fn consent_needs_a_complete_answer_and_a_user_owned_pin() {
+    use crate::setup::codex::marketplace::real_codex::{NEWEST, project_layer, read_with};
+    use crate::setup::codex_hook_consent::Consent;
+    for (line, expected) in [
+        ("yes\n", Some(Consent::Yes)),
+        ("Y\r\n", Some(Consent::Yes)),
+        ("n\n", Some(Consent::No)),
+        ("no\r\n", Some(Consent::No)),
+        ("\r\n", Some(Consent::No)),
+        ("", None),
+        ("y", None),
+        ("maybe\n", None),
+    ] {
+        assert_eq!(codex::parse_answer(line), expected);
+    }
+    let f = Fixture::new();
+    let home = pinnable(&f, "old\n");
+    let file = crate::setup::codex::resolved_path(&home.join("config.toml")).unwrap();
+    let config: toml::Value = toml::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let user = serde_json::to_value(config).unwrap();
+    let candidate = |layers: &[Value]| {
+        let read = read_with(NEWEST, file.to_str().unwrap(), &user, "sha256:0", layers);
+        codex::candidate_version(&read, &home, "v0.30.0")
+    };
+    assert!(candidate(&[]).is_some());
+    let mut layer = project_layer(NEWEST, true);
+    layer["config"] = user.clone();
+    assert!(candidate(&[layer]).is_none());
+}
+
+#[test]
+fn deferred_retry_preserves_a_remote_target_and_explicit_downgrade() {
+    assert_eq!(codex::retry_options("http://127.0.0.1:8765", false), "");
+    assert_eq!(
+        codex::retry_options("https://example.com:8443/", true),
+        " --daemon-url 'https://example.com:8443' --allow-downgrade"
+    );
+    assert!(!codex::retry_options("https://example.com/?private", false).contains("private"));
 }

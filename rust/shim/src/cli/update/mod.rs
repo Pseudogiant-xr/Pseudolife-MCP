@@ -1152,10 +1152,9 @@ impl Update {
             self.step("updating the client side (shim, plugin cache, Codex hooks)...");
         }
         let digest = health.and_then(|h| h["hooks_digest"].as_str());
-        let reinstall = self.o.reinstall;
+        let options = self.o.clone();
         let mut outcome = None;
         let mut shim_printed = false;
-        let attended = !self.o.unattended && !self.o.as_json && !self.o.check;
         let report = if handoff::hands_off(repo, &self.o.handoff) {
             let daemon_url = self.o.daemon_url.clone();
             // PowerShell runs a quoted path only after its call operator.
@@ -1206,8 +1205,7 @@ impl Update {
                 repo,
                 source,
                 digest,
-                reinstall,
-                attended,
+                &options,
                 Some(&mut after_shim),
             )
         } else {
@@ -1216,8 +1214,7 @@ impl Update {
                 repo,
                 source,
                 digest,
-                reinstall,
-                attended,
+                &options,
                 None,
             )
         };

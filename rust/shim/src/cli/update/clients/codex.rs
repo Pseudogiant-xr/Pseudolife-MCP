@@ -515,9 +515,9 @@ pub fn codex_step(
     repo: Option<&Path>,
     daemon_digest: Option<&str>,
     shim: &Value,
-    attended: bool,
+    options: &super::super::Options,
 ) -> Value {
-    step_around(
+    let mut result = step_around(
         &registrations::codex_home(),
         repo,
         daemon_digest,
@@ -527,10 +527,46 @@ pub fn codex_step(
         &pin_in_codex,
         &|home, version, settled, pin| {
             reapprove_around_pin(home, version, settled, pin, &|| {
-                attended.then(ask_consent).flatten()
+                if options.unattended || options.as_json || options.check {
+                    return None;
+                }
+                ask_consent(home, version)
             })
         },
-    )
+    );
+    if result["state"] == "deferred" {
+        let args = retry_options(&options.daemon_url, options.allow_downgrade);
+        let retry = result["reapproval"]["retry"].as_str().unwrap_or_default();
+        let reason = result["reapproval"]["reason"].as_str().unwrap_or_default();
+        result["reapproval"]["detail"] = json!(format!(
+            "Codex plugin refresh deferred ({reason}). To choose whether updates may reapprove hooks, {retry}{args} in a terminal or add --codex-hook-trust yes or --codex-hook-trust no."
+        ));
+    }
+    result
+}
+
+/// Carry the original endpoint and downgrade permission across a client
+/// hand-off. Never put credentials or a query string into a logged command.
+pub(super) fn retry_options(url: &str, downgrade: bool) -> String {
+    let mut args = String::new();
+    if url != "http://127.0.0.1:8765" {
+        let endpoint = reqwest::Url::parse(url).ok().filter(|u| {
+            matches!(u.scheme(), "http" | "https")
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.query().is_none()
+                && u.fragment().is_none()
+                && u.path() == "/"
+        });
+        let value = endpoint
+            .map(|u| super::super::seams::quote(u.as_str().trim_end_matches('/')))
+            .unwrap_or_else(|| "<your-daemon-url>".to_owned());
+        args.push_str(&format!(" --daemon-url {value}"));
+    }
+    if downgrade {
+        args.push_str(" --allow-downgrade");
+    }
+    args
 }
 
 /// What runs in place of the pin: given the Codex home, the release, what
@@ -786,16 +822,63 @@ fn not_found() -> Value {
     reapproval::refused("the Codex CLI was not found", reapproval::APPROVE_ONCE)
 }
 
-fn ask_consent() -> Option<Consent> {
+/// Config files alone cannot tell us whether another layer owns the pin.
+/// Keep plugins off so the question itself cannot trigger an auto-update.
+fn pin_candidate(home: &Path, version: &str) -> Option<String> {
+    use crate::setup::codex::{Client, marketplace};
+    let executable = codex_executable(home)?;
+    let target = marketplace::release_ref(version)?;
+    let scratch =
+        reapproval::Scratch::new(super::super::seams::private_scratch("pseudolife-consent").ok()?);
+    super::super::seams::block_on(async {
+        let mut client = Client::open_with_overrides(
+            &executable,
+            home,
+            scratch.path(),
+            &marketplace::overrides(),
+        )
+        .await
+        .ok()?;
+        let read = client.read_config(scratch.path()).await;
+        client.close().await;
+        let read = read.ok()?;
+        candidate_version(&read, home, &target)
+    })
+}
+
+pub(super) fn candidate_version(read: &Value, home: &Path, target: &str) -> Option<String> {
+    use crate::setup::codex::{marketplace, user_config};
+    let user = user_config(read, home).ok()?;
+    if read["config"]["plugins"][PLUGIN]["enabled"] == false
+        || read["config"]["features"]["hooks"] == false
+    {
+        return None;
+    }
+    match marketplace::decide(read, &user, target) {
+        marketplace::Decision::Pin { .. } | marketplace::Decision::Current => Some(user.version),
+        _ => None,
+    }
+}
+
+fn ask_consent(home: &Path, version: &str) -> Option<Consent> {
     use std::io::{IsTerminal, Write};
     let mut out = std::io::stdout();
     if !std::io::stdin().is_terminal() || !out.is_terminal() {
         return None;
     }
+    let before = pin_candidate(home, version)?;
     write!(out, "PseudoLife's Codex hooks run outside the sandbox, and their scripts can change with each release.\nLet this and later updates reapprove your approved hooks for each release they install? Otherwise review them in Codex after each plugin change. [y/N] ").ok()?;
     out.flush().ok()?;
     let mut line = String::new();
     std::io::stdin().read_line(&mut line).ok()?;
+    let answer = parse_answer(&line)?;
+    if pin_candidate(home, version).as_ref() != Some(&before) {
+        return None;
+    }
+    Some(answer)
+}
+
+pub(super) fn parse_answer(line: &str) -> Option<Consent> {
     if !line.ends_with('\n') {
         return None;
     }
@@ -827,17 +910,16 @@ pub(super) fn first_upgrade(
     let defer = |reason: &str| {
         json!({
             "state": "deferred", "detail": "kept the installed Codex plugin and its hook approvals",
-            "reapproval": {"state": "deferred", "detail": format!(
-                "Codex plugin refresh deferred ({reason}). To choose whether updates may reapprove hooks, {} in a terminal or add --codex-hook-trust yes or --codex-hook-trust no.", reapproval::rerun(version))}
+            "reapproval": {"state": "deferred", "reason": reason, "retry": reapproval::rerun(version)}
         })
     };
     let Some(answer) = ask() else {
         return Some(defer("no answer recorded"));
     };
-    if consent::read(home) != Recorded::Absent {
-        return Some(defer("the recorded choice changed while waiting"));
+    if !reapproval::has_current_approval(home, &keys) {
+        return Some(defer("the approved hooks changed while waiting"));
     }
-    match consent::write(home, answer) {
+    match consent::write_first(home, answer) {
         Ok(_) => None,
         Err(error) => Some(defer(&format!("could not save the answer: {error}"))),
     }

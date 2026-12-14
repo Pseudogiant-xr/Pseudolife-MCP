@@ -281,21 +281,29 @@ existing HTTP registration and exit 0 with a warning to verify the
 credential in the client.
 
 Since Codex 0.164, changing any file in the installed plugin can invalidate
-hook approvals. If you already approved hooks for the installed copy and
-haven't told PseudoLife whether to reapprove them, the first interactive
-release update asks before refreshing the plugin. **Yes** lets this and later
+hook approvals. A full release upgrade from 0.29.0 runs the new updater
+in your terminal. Before refreshing the official marketplace plugin, it
+asks once if you have enabled hooks approved for the installed bundle
+and no saved choice. **Yes** lets this and later
 updates reapprove enabled hooks with unchanged commands after verifying the
 release. Their scripts can change and run outside the sandbox. **No** (Enter)
 allows the refresh and leaves approval to you. Review changed commands or
 stale approvals in `/hooks` in the Codex CLI or **Settings > Hooks** in the
 Codex app, then start a new session.
 
-Without terminal input, the update leaves that plugin in place and prints
+When that decision is pending, an unattended run or a run without terminal
+input leaves the plugin in place and prints
 a `pseudolife-mcp update --clients-only --tag <version>` command. Run it in
 a terminal to answer, or append `--codex-hook-trust yes` or
 `--codex-hook-trust no` to set or change your choice. The 0.29.0 updater
 doesn't accept that flag and closes input when handing off a client-only
-update. Run the printed command with the newly installed client.
+update. Run the printed command with the newly installed client, keeping
+any daemon URL and downgrade option it includes.
+
+Older approvals that only cover the command, including those still working
+through Codex's legacy baseline, cannot be carried forward. If those are
+your only approvals, the update refreshes without asking. Review the hooks
+once in Codex after the refresh.
 
 ## Installer refusals
 
