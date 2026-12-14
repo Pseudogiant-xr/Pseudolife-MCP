@@ -26,8 +26,10 @@ fn error(message: impl std::fmt::Display) -> Action {
     ))
 }
 
-/// `value` of `--name value` or `--name=value`; the next token is a value even
-/// when it starts with `-` (a negative epoch is refused later, with a reason).
+/// `value` of `--name value` or `--name=value`. A following token that starts
+/// with `-` is the next option, not a value (`--out --help` is a missing value,
+/// never a file called `--help`); a value that starts with `-` is written
+/// `--name=-value`.
 fn take<'a>(
     name: &str,
     inline: Option<&'a str>,
@@ -35,10 +37,10 @@ fn take<'a>(
 ) -> Result<&'a str, Action> {
     match inline {
         Some(value) => Ok(value),
-        None => rest
-            .next()
-            .copied()
-            .ok_or_else(|| error(format!("argument {name}: expected one argument"))),
+        None => match rest.next().copied() {
+            Some(value) if !value.starts_with('-') => Ok(value),
+            _ => Err(error(format!("argument {name}: expected one argument"))),
+        },
     }
 }
 
@@ -183,6 +185,14 @@ mod tests {
                 "argument --out: expected one argument",
             ),
             (vec!["report", "--out", ""], "--out: expected a file path"),
+            (
+                vec!["report", "--out", "--help"],
+                "argument --out: expected one argument",
+            ),
+            (
+                vec!["report", "--since", "--until", "5"],
+                "argument --since: expected one argument",
+            ),
         ] {
             let Action::Error(message) = parse_strs(&arguments) else {
                 panic!("{arguments:?} is a usage error");

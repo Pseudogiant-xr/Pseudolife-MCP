@@ -80,6 +80,10 @@ fn usage_errors_exit_two_with_the_cause() {
             "expected epoch seconds or an ISO 8601",
         ),
         (vec!["report", "--out", ""], "expected a file path"),
+        (
+            vec!["report", "--out", "--help"],
+            "argument --out: expected one argument",
+        ),
     ] {
         let output = run(&home.0, &arguments);
         assert_eq!(output.status.code(), Some(2), "{arguments:?}");

@@ -9,20 +9,30 @@
 //! Failure handling, in the order things can go wrong: usage and window errors
 //! and an existing `--out` are refused before any connection; the read runs in
 //! one read-only repeatable-read snapshot (concurrent writers cannot make two
-//! sections disagree) with statement, lock and idle timeouts; the whole report
-//! is built in memory and only then written, `--out` through a private staging
-//! file published without replacing anything, so a failed or interrupted run
-//! leaves no file; the `end` record lets a reader of stdout tell a cut report.
+//! sections disagree) with statement and idle timeouts inside the database and
+//! one overall deadline outside it (a stalled connection never answers a
+//! server-side timeout); the whole report, from the database or from the
+//! container, is held in memory and checked complete before anything is
+//! written, `--out` through a private staging file published without replacing
+//! anything, so a failed run leaves no file and an interrupted one at worst an
+//! owner-only staging file; the `end` record lets a reader of stdout tell a cut
+//! report.
 mod args;
 mod query;
 mod report;
 
-use std::{ffi::OsString, io::Write, path::Path, process::Stdio};
+use std::{ffi::OsString, io::Write, path::Path, process::Stdio, time::Duration};
 
 const HELP: &str = include_str!("help.txt");
 /// The widest window one report reads, so one command cannot scan an unbounded log.
 const MAX_WINDOW_DAYS: f64 = 366.0;
 const DEFAULT_WINDOW_DAYS: f64 = 7.0;
+/// One overall deadline for the whole read, container run included. A report is
+/// about ten statements of at most 60 s each in the database; this is far above
+/// a healthy run (seconds) and still ends a connection that stopped answering.
+const DEADLINE: Duration = Duration::from_secs(240);
+/// The largest report accepted from a container: a report is a few kilobytes.
+const MAX_REPORT_BYTES: usize = 1 << 20;
 
 fn fail(message: impl std::fmt::Display) -> u8 {
     crate::stderrln!("pseudolife-mcp telemetry: {message}");
@@ -185,19 +195,21 @@ fn local_refusal() -> Option<u8> {
     Some(fail(crate::cli::retired::lite_bank_refusal(&bank)))
 }
 
+/// A report is only ever written whole: from either source it must end in its
+/// own `end` record, whose count matches the lines.
+const INCOMPLETE: &str = "the report arrived without its end record, so it is cut short; nothing was written; rerun the report";
+
 /// No URL here: run the same command inside the daemon container, on the same
-/// resolved window so both sides read the same span, and bring the output back
-/// through the same staged publication. An image that predates this command is
-/// named as the cause rather than left to say "unknown mode".
-fn forward(since: f64, until: f64, out: &Option<String>) -> u8 {
+/// resolved window so both sides read the same span, and bring the whole report
+/// back before anything is written (so an interrupt or a failed run leaves no
+/// staging file behind). An image that predates this command answers "unknown
+/// mode", which is named as the cause; any other failure is relayed as it is.
+async fn from_container(since: f64, until: f64) -> Result<String, u8> {
     if let Some(code) = local_refusal() {
-        return code;
+        return Err(code);
     }
-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    else {
-        return fail("could not start; free system resources and rerun");
+    let Some((docker, rust)) = crate::pg::resolution::daemon().await else {
+        return Err(fail(NO_BANK));
     };
     let arguments: Vec<OsString> = vec![
         "report".into(),
@@ -206,55 +218,84 @@ fn forward(since: f64, until: f64, out: &Option<String>) -> u8 {
         "--until".into(),
         crate::cli::pyjson::float_repr(until).into(),
     ];
-    runtime.block_on(async {
-        let probe: [OsString; 1] = ["--help".into()];
-        match crate::pg::resolution::run_in_daemon(
-            "telemetry",
-            &probe,
-            Some(Stdio::null()),
-            Some(Stdio::null()),
-        )
-        .await
-        {
-            None => return fail(NO_BANK),
-            Some(0) => {}
-            Some(_) => {
-                return fail(
-                    "the daemon container's pseudolife-mcp does not provide this command; update the daemon (pseudolife-mcp update) and rerun",
-                );
-            }
-        }
-        let Some(path) = out else {
-            return crate::pg::resolution::run_in_daemon("telemetry", &arguments, None, None)
-                .await
-                .map_or_else(|| fail(NO_BANK), |code| code as u8);
-        };
-        let staged = match super::output::Staged::create(Path::new(path)) {
-            Ok(staged) => staged,
-            Err(error) => return fail(output_failure("staging", &error)),
-        };
-        let Ok(copy) = staged.file().try_clone() else {
-            return fail(output_failure(
-                "staging",
-                &std::io::Error::other("staging file could not be shared with the container run"),
+    let invocation = crate::pg::resolution::container_exec_for_engine(
+        &docker,
+        false,
+        "telemetry",
+        &arguments,
+        rust,
+    );
+    crate::stderrln!(
+        "pseudolife-mcp telemetry: no bank in this shell; running it inside the pseudolife-mcp-daemon container"
+    );
+    let child = tokio::process::Command::new(&invocation[0])
+        .args(&invocation[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| {
+            fail("could not start docker; start Docker, or set PSEUDOLIFE_MCP_DATABASE_URL to the bank's database URL")
+        })?;
+    let output = match tokio::time::timeout(DEADLINE, child.wait_with_output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(_)) => {
+            return Err(fail(
+                "the container run could not be read; nothing was written; rerun the report",
             ));
-        };
-        let code = crate::pg::resolution::run_in_daemon(
-            "telemetry",
-            &arguments,
-            None,
-            Some(Stdio::from(copy)),
-        )
-        .await
-        .map_or_else(|| fail(NO_BANK), |code| code as u8);
-        if code != 0 {
-            return code;
         }
-        match staged.publish() {
-            Ok(()) => 0,
-            Err(error) => fail(output_failure("publication", &error)),
+        Err(_) => return Err(fail(deadline_message())),
+    };
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !output.status.success() {
+        let code = crate::pg::resolution::exit_code(output.status);
+        if stderr.contains("unknown mode 'telemetry'") {
+            return Err(fail(
+                "the daemon container's pseudolife-mcp predates this command; update the daemon (pseudolife-mcp update) and rerun",
+            ));
         }
-    })
+        for line in stderr.lines().take(20) {
+            crate::stderrln!("{line}");
+        }
+        return Err(fail(format!(
+            "the container run failed (exit {code}); nothing was written; fix the cause above and rerun the report"
+        )));
+    }
+    if output.stdout.len() > MAX_REPORT_BYTES {
+        return Err(fail(
+            "the container's report is larger than a report can be; nothing was written",
+        ));
+    }
+    let Ok(text) = String::from_utf8(output.stdout) else {
+        return Err(fail(
+            "the container's report is not UTF-8; nothing was written",
+        ));
+    };
+    if !report::is_complete(&text) {
+        return Err(fail(INCOMPLETE));
+    }
+    Ok(text)
+}
+
+fn deadline_message() -> String {
+    format!(
+        "the read ran past {} seconds (a stalled connection never answers the database's own timeouts); nothing was written; rerun the report, or narrow it with --since and --until",
+        DEADLINE.as_secs()
+    )
+}
+
+/// Bound a read by the overall deadline; the future, and the connection it owns,
+/// is dropped when it expires.
+async fn bounded<T>(
+    limit: Duration,
+    work: impl std::future::Future<Output = Result<T, query::Refusal>>,
+) -> Result<T, String> {
+    match tokio::time::timeout(limit, work).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(message)) => Err(message.to_owned()),
+        Err(_) => Err(deadline_message()),
+    }
 }
 
 fn report(options: args::Options) -> u8 {
@@ -268,28 +309,41 @@ fn report(options: args::Options) -> u8 {
     {
         return fail(message);
     }
-    let dsn = match bank() {
-        Bank::Url(dsn) => dsn,
-        Bank::Refused(code) => return code,
-        Bank::Elsewhere => return forward(since, until, &options.out),
-    };
+    let bank = bank();
+    if let Bank::Refused(code) = bank {
+        return code;
+    }
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     else {
         return fail("could not start; free system resources and rerun");
     };
-    let counts = match runtime.block_on(query::read(&dsn, since, until)) {
-        Ok(counts) => counts,
-        Err(message) => return fail(message),
-    };
-    let window = report::Window {
-        since,
-        until,
-        generated_at: now,
-    };
-    let Ok(text) = report::render(&report::records(&window, &counts)) else {
-        return fail("the report holds a value JSON cannot spell; report this internal failure");
+    let text = match bank {
+        Bank::Url(dsn) => {
+            let counts = match runtime.block_on(bounded(DEADLINE, query::read(&dsn, since, until)))
+            {
+                Ok(counts) => counts,
+                Err(message) => return fail(message),
+            };
+            let window = report::Window {
+                since,
+                until,
+                generated_at: now,
+            };
+            match report::render(&report::records(&window, &counts)) {
+                Ok(text) => text,
+                Err(()) => {
+                    return fail(
+                        "the report holds a value JSON cannot spell; report this internal failure",
+                    );
+                }
+            }
+        }
+        _ => match runtime.block_on(from_container(since, until)) {
+            Ok(text) => text,
+            Err(code) => return code,
+        },
     };
     emit(&options.out, &text)
 }
@@ -357,6 +411,34 @@ mod tests {
             &std::io::Error::from(std::io::ErrorKind::NotFound),
         );
         assert!(missing.contains("parent directory does not exist"));
+    }
+
+    #[test]
+    fn a_read_that_stalls_ends_at_the_deadline_with_nothing_written() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let stalled = runtime.block_on(bounded(
+            Duration::from_millis(20),
+            std::future::pending::<Result<(), query::Refusal>>(),
+        ));
+        let message = stalled.unwrap_err();
+        assert!(message.contains("ran past 240 seconds"), "{message}");
+        assert!(message.contains("nothing was written") && message.contains("rerun"));
+        // A prompt answer, good or refused, passes through untouched.
+        assert_eq!(
+            runtime.block_on(bounded(Duration::from_secs(5), async {
+                Ok::<_, query::Refusal>(7)
+            })),
+            Ok(7)
+        );
+        assert_eq!(
+            runtime.block_on(bounded(Duration::from_secs(5), async {
+                Err::<(), _>("refused")
+            })),
+            Err("refused".to_owned())
+        );
     }
 
     #[test]

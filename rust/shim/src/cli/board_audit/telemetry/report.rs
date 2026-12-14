@@ -51,9 +51,11 @@ fn bounds(bounds: &Option<Bounds>) -> Value {
     }
 }
 
-const NOTES: [&str; 7] = [
+const NOTES: [&str; 9] = [
     "events are logged searches, served rows are entries in their lists, credits are recorded uses; none of the three is the other",
     "unlabelled is not unused: use rates divide only by served rows in events that a memory_outcome labelled, and a bucket with no such rows has a null rate",
+    "the log writes a use row only for an entry that was credited, so an event counts as labelled only when at least one of its entries was; an event whose entries were all unused looks unlabelled, which makes every use rate an upper bound",
+    "served lists are logged before the MCP handler drops entries that restate served facts, so a served row can be one the agent never saw and then reads as labelled and not credited",
     "outcome labels are the agent's own account (used_ids); a get or reinforce credit shows one entry was read and says nothing about the others",
     "rank is the logged served position, or the position in the logged list where no rank was logged (rank_from_position_rows); rank_gap_rows counts rows whose logged rank differs from their list position",
     "stale: observed rows carry the supersession multiplier logged when they were served; proxy rows compare the entry's current superseded_at with the serve time and miss an entry removed since (unresolved_rows)",
@@ -144,6 +146,9 @@ fn labels(credits: &Credits) -> Value {
         "events_labelled_other": credits.events_other,
         "label_coverage_any": ratio(credits.events_any, credits.denominator_events),
         "label_coverage_outcome": ratio(credits.events_outcome, credits.denominator_events),
+        "label_coverage_get": ratio(credits.events_get, credits.denominator_events),
+        "label_coverage_reinforce": ratio(credits.events_reinforce, credits.denominator_events),
+        "label_coverage_other": ratio(credits.events_other, credits.denominator_events),
         "credit_rows": credits.credit_rows,
         "credited_pairs": credits.pairs,
         "credited_pairs_outcome": credits.pairs_outcome,
@@ -214,7 +219,7 @@ fn used_ids(u: &UsedIds) -> Value {
         "ids_unchecked": u.ids_unchecked,
         "unmatched_share": ratio(u.ids_unmatched, named),
         "unmatched_share_denominator": "ids_credited + ids_unmatched + ids_served_elsewhere",
-        "without_record_means": "no ids named, retrieval log off, row predates the record, or the record write failed: not zero unmatched",
+        "without_record_means": "no ids named, retrieval log off, row predates the record, the record write failed, or a signal that is not a memory_outcome call (a dream or fact correction): not zero unmatched",
     })
 }
 
@@ -302,6 +307,21 @@ pub(super) fn records(window: &Window, counts: &Counts) -> Vec<Value> {
     let total = out.len() as i64 + 1;
     out.push(json!({"record": "end", "records": total}));
     out
+}
+
+/// Whether `text` is a whole report: every line a JSON object and the last an
+/// `end` record whose count is the number of lines, itself included.
+pub(super) fn is_complete(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(last) = lines.last() else {
+        return false;
+    };
+    text.ends_with('\n')
+        && lines
+            .iter()
+            .all(|l| serde_json::from_str::<Value>(l).is_ok_and(|v| v.is_object()))
+        && serde_json::from_str::<Value>(last)
+            .is_ok_and(|v| v["record"] == "end" && v["records"] == json!(lines.len()))
 }
 
 /// The JSON-lines text: one compact object per line, LF-terminated, keys sorted.
@@ -452,6 +472,45 @@ mod tests {
         let all = lines.iter().find(|l| l["bucket"] == "all").unwrap();
         assert_eq!(all["served_rows"], json!(9));
         assert_eq!(all["outcome_use_rate"], json!(0.5));
+    }
+
+    #[test]
+    fn a_cut_or_altered_report_is_not_complete() {
+        let text = render(&records(&window(), &full_counts())).unwrap();
+        assert!(is_complete(&text));
+        let lines: Vec<&str> = text.lines().collect();
+        // Cut anywhere: a missing tail, a missing newline, a dropped middle line.
+        assert!(!is_complete(&lines[..lines.len() - 1].join("\n")));
+        assert!(!is_complete(&format!(
+            "{}\n",
+            lines[..lines.len() - 1].join("\n")
+        )));
+        assert!(!is_complete(text.trim_end()));
+        let mut dropped = lines.clone();
+        dropped.remove(2);
+        assert!(!is_complete(&format!("{}\n", dropped.join("\n"))));
+        assert!(!is_complete(""));
+        assert!(!is_complete("not json\n"));
+    }
+
+    #[test]
+    fn label_coverage_has_a_rate_for_every_source() {
+        let line = labels(&Credits {
+            denominator_events: 8,
+            events_any: 5,
+            events_outcome: 2,
+            events_get: 4,
+            events_reinforce: 1,
+            events_other: 0,
+            ..Credits::default()
+        });
+        assert_eq!(line["label_coverage_get"], json!(0.5));
+        assert_eq!(line["label_coverage_reinforce"], json!(0.125));
+        assert_eq!(line["label_coverage_other"], json!(0.0));
+        assert_eq!(
+            labels(&Credits::default())["label_coverage_get"],
+            Value::Null
+        );
     }
 
     #[test]

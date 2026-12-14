@@ -226,6 +226,9 @@ def test_report_counts_the_fixture_exactly(candidate, bank, home):
     assert labels["events_labelled_other"] == 1       # the unknown source on event 3
     assert labels["label_coverage_any"] == approx(4 / 6)
     assert labels["label_coverage_outcome"] == approx(2 / 6)
+    assert labels["label_coverage_get"] == approx(1 / 6)
+    assert labels["label_coverage_reinforce"] == approx(1 / 6)
+    assert labels["label_coverage_other"] == approx(1 / 6)
     assert labels["credit_rows"] == 6
     assert labels["credited_pairs"] == 5
     assert labels["credited_pairs_outcome"] == 3
@@ -342,6 +345,93 @@ def test_usage_errors_name_the_fix_and_touch_nothing(candidate, bank, home, args
     assert out.returncode == 2 and out.stdout == b""
     assert needle in out.stderr.decode()
     assert _bank.dump(name) == before
+
+
+def test_an_option_is_never_taken_as_the_output_file(candidate, bank, home):
+    _, url = bank
+    home.mkdir()
+    out = run(candidate, home, *window("--out", "--help"), dsn=url)
+    assert out.returncode == 2 and out.stdout == b""
+    assert b"argument --out: expected one argument" in out.stderr
+    assert not (home / "--help").exists()
+
+
+def test_a_database_that_is_not_a_bank_is_refused_not_reported_empty(candidate, home):
+    name = _bank.name("pl_cf_telemetry_notbank")
+    url = _bank.create(name, schema=False)
+    try:
+        out = run(candidate, home, *window(), dsn=url)
+    finally:
+        _bank.teardown(name)
+    assert out.returncode == 2 and out.stdout == b""
+    assert b"not a Pseudolife bank" in out.stderr
+
+
+FAKE_DOCKER = """#!/bin/bash
+case "$1" in
+  inspect) case "$*" in *Running*) echo true;; *) echo rust;; esac; exit 0;;
+  exec)
+    shift
+    while [ "$#" -gt 0 ] && [ "$1" != "pseudolife-mcp" ]; do shift; done
+    shift
+    case "$FAKE_MODE" in
+      old) echo "unknown mode 'telemetry'; see: pseudolife-mcp --help" >&2; exit 2;;
+      broken) echo "Error response from daemon: container is restarting" >&2; exit 1;;
+      cut) echo '{"record":"meta"}'; exit 0;;
+    esac
+    PSEUDOLIFE_DAEMON_EXEC=1 PSEUDOLIFE_MCP_DATABASE_URL="$FAKE_DB" exec "$FAKE_CANDIDATE" "$@";;
+esac
+exit 64
+"""
+
+
+def container(candidate, home, url, mode, *args):
+    """The command with no database URL, run through a fake `docker` that executes the
+    same binary the way the daemon image would, with the bank URL only inside."""
+    home.mkdir(exist_ok=True)
+    script = home / "fake-docker"
+    script.write_text(FAKE_DOCKER, encoding="utf-8")
+    script.chmod(0o755)
+    return run(candidate, home, *args, extra={
+        "PSEUDOLIFE_DOCKER": str(script), "FAKE_DB": url, "FAKE_MODE": mode,
+        "FAKE_CANDIDATE": candidate})
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake docker is a shell script")
+def test_container_route_writes_the_same_report_whole_or_not_at_all(candidate, bank, home):
+    _, url = bank
+    target = home / "container.jsonl"
+    done = container(candidate, home, url, "ok", *window("--out", target))
+    assert done.returncode == 0 and done.stdout == b""
+    assert b"running it inside the pseudolife-mcp-daemon container" in done.stderr
+    direct = run(candidate, home, *window(), dsn=url).stdout
+
+    def stable(raw):
+        return [{k: v for k, v in json.loads(line).items() if not k.startswith("generated_at")}
+                for line in raw.decode().splitlines()]
+    assert stable(target.read_bytes()) == stable(direct)
+    assert not [p for p in home.iterdir() if p.name.startswith(".")]
+    again = container(candidate, home, url, "ok", *window("--out", target))
+    assert again.returncode == 2 and b"unused --out path" in again.stderr
+    on_stdout = container(candidate, home, url, "ok", *window())
+    assert on_stdout.returncode == 0 and stable(on_stdout.stdout) == stable(direct)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake docker is a shell script")
+@pytest.mark.parametrize("mode,needle,absent", [
+    ("old", b"predates this command", b"container is restarting"),
+    ("broken", b"container is restarting", b"predates this command"),
+    ("cut", b"end record", b"predates this command"),
+])
+def test_container_route_failures_name_their_cause_and_leave_nothing(
+        candidate, bank, home, mode, needle, absent):
+    _, url = bank
+    target = home / "failed.jsonl"
+    out = container(candidate, home, url, mode, *window("--out", target))
+    assert out.returncode == 2 and out.stdout == b""
+    assert needle in out.stderr and absent not in out.stderr
+    assert not target.exists()
+    assert not [p for p in home.iterdir() if p.name.startswith(".")]
 
 
 def test_no_bank_configured_says_how_to_point_at_one(candidate, home):

@@ -26,7 +26,11 @@ Output: one JSON object per line, each with a "record" name: meta, events,
 labels, rank (one line per rank bucket, then "all"), used_ids, lessons, stale,
 then end. The end record's "records" counts every line including itself; a
 report without it was cut short. A section the bank cannot answer (a table or
-column from an older schema, or a window with nothing in it) says so in its
-"status" and "reason" instead of reporting zero, and a rate with nothing to
-divide by is null, never 0. Exit 0 on success; 2 on a usage error or when
-nothing could be read or written (nothing is written then; rerun it).
+column from an older schema) says so in its "status" and "reason" instead of
+reporting zero; a window with nothing in it reports zero events and null rates;
+a rate with nothing to divide by is null, never 0. The log records a use only
+when an entry was credited, so an event whose entries were all unused looks
+unlabelled and every use rate is an upper bound. A database with no entries
+table is refused as not a bank. A value that starts with "-" is written
+--out=-name. Exit 0 on success; 2 on a usage error or when nothing could be
+read or written (nothing is written then; rerun it).

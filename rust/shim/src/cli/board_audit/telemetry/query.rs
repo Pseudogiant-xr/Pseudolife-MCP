@@ -14,12 +14,13 @@ use tokio_postgres::{GenericClient, IsolationLevel, Row, error::SqlState, types:
 pub(super) type Refusal = &'static str;
 
 const DECODE: Refusal = "a retrieval-log table has columns of an unexpected type; it does not match this version's schema, so update the client or the daemon and rerun";
+const NOT_A_BANK: Refusal = "this database has no entries table, so it is not a Pseudolife bank; check that PSEUDOLIFE_MCP_DATABASE_URL names the bank's own database, not the server's default one";
 const SNAPSHOT: Refusal = "cannot start a read-only snapshot; restore database connectivity and transaction permissions for PSEUDOLIFE_MCP_DATABASE_URL";
 
 pub(super) fn read_failure(error: &tokio_postgres::Error) -> Refusal {
     match error.code() {
         Some(&SqlState::QUERY_CANCELED) => {
-            "a telemetry query ran past its 60 second limit; narrow the window with --since and --until and rerun"
+            "a telemetry query was cancelled (it ran past its 60 second limit, or an administrator cancelled it); nothing was written; narrow the window with --since and --until and rerun, or just rerun if it was cancelled on purpose"
         }
         Some(&SqlState::LOCK_NOT_AVAILABLE) => {
             "a retrieval-log table is locked by another session (a migration or maintenance job holds it); rerun the report when that finishes"
@@ -571,6 +572,12 @@ async fn gather(tx: &pg::Transaction<'_>, since: f64, until: f64) -> Result<Coun
         return Err(SNAPSHOT);
     }
     let schema = schema(tx).await?;
+    if !schema.entries {
+        // The one table every Pseudolife bank has: without it this is not a bank
+        // (a maintenance or other database), and a report of absent sections
+        // would read as an old bank.
+        return Err(NOT_A_BANK);
+    }
     let w: [&(dyn ToSql + Sync); 2] = [&since, &until];
     let mut counts = Counts {
         schema,
@@ -579,9 +586,7 @@ async fn gather(tx: &pg::Transaction<'_>, since: f64, until: f64) -> Result<Coun
     if schema.events {
         counts.log_events = Some(bounds(tx, "retrieval_events").await?);
         counts.events = Some(events(tx, schema, &w).await?);
-        if schema.entries {
-            counts.stale = Some(stale(tx, schema, &w).await?);
-        }
+        counts.stale = Some(stale(tx, schema, &w).await?);
         if schema.uses {
             counts.credits = Some(credits(tx, schema, &w).await?);
             counts.ranks = Some(ranks(tx, schema, &w).await?);
