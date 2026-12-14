@@ -26,7 +26,7 @@ fn exact(home: &Path, consent: &str) -> Value {
 }
 
 fn put(home: &Path, document: &Value) {
-    write_document(&record_path(home), document).unwrap();
+    write_document(&record_path(home), document, false).unwrap();
 }
 
 #[test]
