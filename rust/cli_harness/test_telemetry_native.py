@@ -499,9 +499,11 @@ def test_a_table_locked_by_another_session_fails_cleanly(candidate, bank, home):
 
 
 def test_a_dropped_connection_mid_read_leaves_no_output(candidate, bank, home):
+    from rust.harness_support.database_guard import assert_disposable_database
     name, url = bank
     out = home / "dropped.jsonl"
     with _bank.connect(name) as blocker, _bank.connect(name, autocommit=True) as killer:
+        assert_disposable_database(killer)  # before the backend is terminated
         blocker.execute("LOCK TABLE retrieval_events IN ACCESS EXCLUSIVE MODE")
         result = {}
         thread = threading.Thread(target=lambda: result.update(
