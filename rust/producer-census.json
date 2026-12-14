@@ -6,9 +6,9 @@
     "docs/2026-06-21-fresh-eyes-review.md": "044e4de4fbd781656ff1d1228d6612d81e346c612d4219e34e3272353d7bb94a",
     "docs/2026-06-21-neural-memory-investigation.md": "3f3c15b4ca46cdada987b91b8f5811da8dcc44555057f10504ff21a079007e51",
     "docs/README.md": "b46529c26c0ac1f237feb33905b3b846dc6ab429e5f8dc04331ba9a5b96d0a53",
-    "docs/atlas/README.md": "aba3362e46555d1f6c9c6023b1d95ccd2dde66155e5da0f698f24a58987ebef8",
+    "docs/atlas/README.md": "90fb13e013eae94e2f198464e15fcc9f17b00a7af0f28aa45d73db6cecd45885",
     "docs/atlas/atlas.html": "a6b4c8f505d05c9c176fc7eb24b72e47b186c0c8e172ce61ac07cdf5e4cc94cb",
-    "docs/atlas/atlas.json": "040b75001f4b41dc6d9fb67df0dca82965f3cbf87dbf95557d0616a78ff147f5",
+    "docs/atlas/atlas.json": "6844f3984b451fa763ff8e360709a656faaef3a64101b551bcb8fadc890cfcd1",
     "docs/cortex-mcp-spec.md": "43fba1fe5e5cd3710f59d7e99b414f7b78ea15eaa70b620b23716f3fae308d32",
     "docs/dev/ci-budget.md": "64cb931bdcc8ca581ff20818cf41653caf9b156dd5db6b4ed8c07a959587fd58",
     "docs/dev/dev-machines.md": "47eb61eb85f48af851031cde108761d4bfb806aed30b10a2f093bc11caafbc05",
@@ -253,15 +253,15 @@
     "ops/compact-docker-vhdx.ps1": "3aa564ef7824cec3f08b785322df2bc65e4fafed6339926bb21299c56bcc6257",
     "ops/dev-database-lock.ps1": "259a5c310babeeab2ede9252cf3c67875fa629c4e4e1097f4262cdc1759881c2",
     "ops/dev-tmp-space.sh": "0efb4077dc2866309d19e7957abf5797fa6b126610458b8fb5482b83a880d19e",
-    "ops/docker-compose.ghcr.yml": "1799639d227c169b910fabcf6a5b97fe3df6a4c15b567608dbf9dd46a7fafcec",
+    "ops/docker-compose.ghcr.yml": "d8152d23662d2ec7f238fdc9ab54cbccea130cbd65108c0f715884a651d106a1",
     "ops/docker-compose.rust-daemon.yml": "cf89652f998e67dfc1d8d9d0e3fabb8599145103369fc5f8f0fd64fc11b1fc68",
     "ops/docker-compose.rust-ghcr.yml": "67e65fb5aa2b79c912f9a71e3f4121cccae9cee3dbed15fbe770e3ea98b449e7",
     "ops/docker-compose.rust-mirror.yml": "0d3fe539a44bf78a6ed60b66d5e54b11eee1d4c9d7edc027f249391516841924",
     "ops/docker-compose.rust-shadow.yml": "d64328f58e81f65190d1e04ad5858ccd5af4d65a1629d68d4e6f5783c444d02f",
     "ops/docker-compose.rust.yml": "0661c72e13ec841d7ad2744fec271b67e4ac5c038ded86e4ca953f740113434b",
     "ops/docker-compose.stack-extractor.yml": "2af67c750ef93efe2528d7936ff2a8e5d3bd97c6d27721f41467ad79a1126091",
-    "ops/docker-compose.stack.yml": "78ad8d05e0e340fa635f7f0426684f4ec05545983695d96216b4370d99f58ef2",
-    "ops/docker-compose.yml": "ec72b728c8161bd540906f4dfc33a81065e70e7068f88c37ae05a3020aaf2f55",
+    "ops/docker-compose.stack.yml": "67dc21cf8bae6328a90bf14da0213e6ef00f13f28c52649bb7f0a823df17045c",
+    "ops/docker-compose.yml": "10bc357d3dff577cd394cded1ab598aec68b4b1fbb7a197ef7d67979f351e5d9",
     "ops/gen_llms_txt.py": "2b9e37a9888c7c65f4c633f81161e35f7b0acf1b183852891c81528b40370223",
     "ops/harness_selection.py": "1b673678402ee7899f1746459c058acb4965fbd78d9cd96c2d3789981c536c4a",
     "ops/install-backup-task.ps1": "b05d2f4045e9cc7c6eb3cd9c50c4a2d68cac19894c213cd6442dea57023461b8",
@@ -332,7 +332,7 @@
     "plugin/hooks/subagent-board-guard.sh": "a0b6e32be59a744a362033af06bd3647ad0ad86b46b0ad62d8cc84331b22a2c1",
     "plugin/hooks/subagent-board.sh": "7eb72ce501e83f082359fb5ab22e845edc2e000b2bbf4f048fbf7f60b57af6fb",
     "plugin/hooks/user-prompt-submit.sh": "39c583c145c97e9c0fea6a9b36ea9c2e879a1bd4733a6362a493d4a194750ba9",
-    "plugin/release.json": "dee15dff7cea7214bf9cbc02aa686be44896683697caabbca4526c916334acdc",
+    "plugin/release.json": "53bd7a212a23eff93bbe2ac060a4feb999c37c2cd3dae7d14e127f45b0bf6d53",
     "pseudolife_memory/coordination.py": "4a2893528b850112ebb7464c0f18282b5c4c7ff1bdd20e15d0d3434d6a0b2643",
     "pseudolife_memory/mcp_server.py": "7554893c368b1330134dddb2fb7b9f2f0b3f9ab722ddd8d5850d0acf78a362d6",
     "pseudolife_memory/utils/config.py": "72f527f3926bb3ec87300cf3414adfed7b583285cc7a0bc6307734d30f55f197",
@@ -620,7 +620,7 @@
     "rust/shim/src/extractor_shim/tool_preamble.txt": "bf23e1413f76e349563368df84da07a57ce33cc5dbd795218a32a70b489aacdb",
     "rust/shim/src/extractor_shim/tools.rs": "53fa2e0a24cb81bc14b290179a8c5d5a6745cb23a1efe683d37cb7c2fd6bb8d2",
     "rust/shim/src/lib.rs": "37a390db49b086bfbecced7089bb0c1145e800a2dcd8bb28312e4095f7d9c35b",
-    "rust/shim/src/lifecycle.rs": "82da28e2703e8699b73e383c87ded8b50e484d6379a65aebde5bdf64a76a1671",
+    "rust/shim/src/lifecycle.rs": "c0c7400ebdba05859684387fe7953b1a556fa63dcc046a8775613100b74eee75",
     "rust/shim/src/lifecycle_executable.rs": "da0f66066d4e12bd383ce4b505c0882425a8897a2ca6c548a2b6e7b3246f6995",
     "rust/shim/src/main.rs": "303ec1344d8184687389ccf969dfb5e662d1430f99ff20535cc007a68bdb6095",
     "rust/shim/src/maintainer_sent.rs": "26a539f852d669eb93f1a99d4f96f757ea74c548fde1d3830e2dba6dbe661af3",
@@ -1267,7 +1267,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1180",
+          "location": "docs/atlas/atlas.json:1181",
           "shape": {
             "argv_source": "briefing --hook-json` and its `--coordination` check-in to settings.json / hooks.json, replacing the unconditional check-in echo older installers wrote\",",
             "channel": "argv",
@@ -2848,7 +2848,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1578",
+          "location": "docs/atlas/atlas.json:1579",
           "shape": {
             "argv_source": "doctor · read-only diagnostics\",",
             "channel": "argv",
@@ -5456,7 +5456,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1550",
+          "location": "docs/atlas/atlas.json:1551",
           "shape": {
             "argv_source": "lease · named shared-resource holds\",",
             "channel": "argv",
@@ -6157,7 +6157,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1450",
+          "location": "docs/atlas/atlas.json:1451",
           "shape": {
             "argv_source": "move · help and early refusals\",",
             "channel": "argv",
@@ -7228,7 +7228,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1181",
+          "location": "docs/atlas/atlas.json:1182",
           "shape": {
             "argv_source": "prompt-hook ` (Docker tier: `docker exec -i`), replacing the exact static discipline echoes older installers wrote\",",
             "channel": "argv",
@@ -8533,7 +8533,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1146",
+          "location": "docs/atlas/atlas.json:1147",
           "shape": {
             "argv_source": "update ).\",",
             "channel": "argv",
@@ -8546,7 +8546,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1205",
+          "location": "docs/atlas/atlas.json:1206",
           "shape": {
             "argv_source": "update \",",
             "channel": "argv",
@@ -8559,7 +8559,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1208",
+          "location": "docs/atlas/atlas.json:1209",
           "shape": {
             "argv_source": "update --checkout <repo> once it answers update --native-capability, else refuses naming the installer (the Python updater and ops/update.py are retired); -ClientsOnly is refused, naming -All and pseudolife-mcp update --clients-only; -NoTestLogin / --no-test-login pass --no-test-login through (skips the checkout-mode test-suite login step)\",",
             "channel": "argv",
@@ -8579,7 +8579,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1422",
+          "location": "docs/atlas/atlas.json:1423",
           "shape": {
             "argv_source": "update moves every Python host to it on the same bank and refuses --engine python; a current checkout deploy refuses it too (only a checkout from before 30 November 2026, which still has ops/Dockerfile.daemon, builds the Python daemon)\",",
             "channel": "argv",
@@ -8596,7 +8596,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1607",
+          "location": "docs/atlas/atlas.json:1608",
           "shape": {
             "argv_source": "update · the native client's updater\",",
             "channel": "argv",
@@ -8609,7 +8609,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1627",
+          "location": "docs/atlas/atlas.json:1628",
           "shape": {
             "argv_source": "update --clients-only); a github-source marketplace is first moved to the HTTPS git source (settings.json and the record backed up; never removed)\",",
             "channel": "argv",
@@ -8622,7 +8622,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:2337",
+          "location": "docs/atlas/atlas.json:2338",
           "shape": {
             "argv_source": "update )\",",
             "channel": "argv",
@@ -8635,7 +8635,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:2634",
+          "location": "docs/atlas/atlas.json:2635",
           "shape": {
             "argv_source": "update (ops/update.* wrap its checkout mode): backup → rollback tag (checkout mode: tag → build → backup) → daemon-only --no-deps recreate → health poll → client side (shim runtime, plugin cache, Codex hooks). The distilled E4B model is the one eval artifact baked into a shipped image.\",",
             "channel": "argv",
@@ -11192,19 +11192,6 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1127",
-          "shape": {
-            "argv_source": "wait-mail keeps the session reachable) for a ring-capable row not refused nested_session or duplicate_route, none otherwise (store.rs park_host_line; 0.29.0)\",",
-            "channel": "argv",
-            "complete": false,
-            "expression": "keeps the session reachable) for a ring-capable row not refused nested_session or duplicate_route, none otherwise (store.rs park_host_line; 0.29.0)\",",
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
           "location": "rust/shim/src/cli/wait_mail_help.txt:1",
           "shape": {
             "argv_source": "wait-mail [-h]",
@@ -12800,7 +12787,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1613",
+          "location": "docs/atlas/atlas.json:1614",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12816,7 +12803,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1641",
+          "location": "docs/atlas/atlas.json:1642",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25152,7 +25139,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1597",
+          "location": "docs/atlas/atlas.json:1598",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -25429,7 +25416,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1597",
+          "location": "docs/atlas/atlas.json:1598",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -26263,7 +26250,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1583",
+          "location": "docs/atlas/atlas.json:1584",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -26578,7 +26565,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1553",
+          "location": "docs/atlas/atlas.json:1554",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -26590,7 +26577,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:2409",
+          "location": "docs/atlas/atlas.json:2410",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -28183,7 +28170,7 @@
         },
         {
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:2295",
+          "location": "docs/atlas/atlas.json:2296",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28714,7 +28701,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1527",
+          "location": "docs/atlas/atlas.json:1528",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28727,7 +28714,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:2295",
+          "location": "docs/atlas/atlas.json:2296",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36525,7 +36512,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1260",
+          "location": "docs/atlas/atlas.json:1261",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36607,7 +36594,7 @@
           "shape": {
             "channel": "environment",
             "complete": false,
-            "expression": "-0.29.0}",
+            "expression": "-0.30.0}",
             "omitted_optional": null,
             "parameters": {}
           },
@@ -39681,7 +39668,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1424",
+          "location": "docs/atlas/atlas.json:1425",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -39694,7 +39681,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1554",
+          "location": "docs/atlas/atlas.json:1555",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -39707,7 +39694,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1567",
+          "location": "docs/atlas/atlas.json:1568",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -39720,7 +39707,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1658",
+          "location": "docs/atlas/atlas.json:1659",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -39733,7 +39720,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1673",
+          "location": "docs/atlas/atlas.json:1674",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42966,7 +42953,7 @@
         },
         {
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1469",
+          "location": "docs/atlas/atlas.json:1470",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -54465,7 +54452,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1583",
+          "location": "docs/atlas/atlas.json:1584",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -54679,7 +54666,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1611",
+          "location": "docs/atlas/atlas.json:1612",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -56402,7 +56389,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1803",
+          "location": "docs/atlas/atlas.json:1804",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -56414,7 +56401,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:2610",
+          "location": "docs/atlas/atlas.json:2611",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -56438,7 +56425,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:930",
+          "location": "docs/atlas/atlas.json:931",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -59339,7 +59326,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1791",
+          "location": "docs/atlas/atlas.json:1792",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -59351,7 +59338,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1803",
+          "location": "docs/atlas/atlas.json:1804",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -59363,7 +59350,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:2610",
+          "location": "docs/atlas/atlas.json:2611",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -60747,7 +60734,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1597",
+          "location": "docs/atlas/atlas.json:1598",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -60759,7 +60746,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:2367",
+          "location": "docs/atlas/atlas.json:2368",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -62877,7 +62864,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1797",
+          "location": "docs/atlas/atlas.json:1798",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -64588,7 +64575,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "docs/atlas/atlas.json:1582",
+          "location": "docs/atlas/atlas.json:1583",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -75189,7 +75176,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1196",
+      "location": "docs/atlas/atlas.json:1197",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim claude --env-file <checkout>/ops/.env. Both read model, prompt, port and paths from ops/.env (PSEUDOLIFE_CLAUDE_SHIM_*) at every start: a change is an edit plus restart, no elevation\"",
@@ -75221,7 +75208,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1338",
+      "location": "docs/atlas/atlas.json:1339",
       "name": "on",
       "shape": {
         "argv_source": "on PyPI\",",
@@ -75235,7 +75222,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1434",
+      "location": "docs/atlas/atlas.json:1435",
       "name": "without",
       "shape": {
         "argv_source": "without Python\",",
@@ -75249,7 +75236,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1437",
+      "location": "docs/atlas/atlas.json:1438",
       "name": "binary",
       "shape": {
         "argv_source": "binary : the stdio shim and the CLI in one program, installed as a numbered runtime (runtime.json kind native) behind the stable pseudolife-mcp launcher\",",
@@ -75263,7 +75250,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1454",
+      "location": "docs/atlas/atlas.json:1455",
       "name": "restore",
       "shape": {
         "argv_source": "restore , left stopped; /data/move.json and /data/moved.json keep either daemon from starting outside the move\",",
@@ -75277,7 +75264,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1613",
+      "location": "docs/atlas/atlas.json:1614",
       "name": "maintainer",
       "shape": {
         "argv_source": "maintainer setup while a bearer-gated daemon has no valid coordination.maintainer name or no active passkey (maintainer setup --check); at a terminal it offers to run it (default no) after the update lock is released, passing --yes\"",
@@ -75291,7 +75278,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1626",
+      "location": "docs/atlas/atlas.json:1627",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim restart-autostart claude|codex when nothing was stopped, or the registration's start command when its shim was already stopped (clients/autostart.rs, extractor_shim/restart.rs; 0.28.1)\",",
@@ -75305,7 +75292,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1644",
+      "location": "docs/atlas/atlas.json:1645",
       "name": "maintainer",
       "shape": {
         "argv_source": "maintainer enrol-code) stays pending until maintainer confirm; later keys need an enrol-approve signature and sit 24 h in quarantine, cancellable by any older key; a key revokes only itself; host revoke and reset (rotates the secret) via the shim's maintainer CLI (cli/maintainer/)\",",
@@ -75319,7 +75306,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1654",
+      "location": "docs/atlas/atlas.json:1655",
       "name": "maintainer",
       "shape": {
         "argv_source": "maintainer · host passkey ops\",",
@@ -75333,7 +75320,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:1669",
+      "location": "docs/atlas/atlas.json:1670",
       "name": "test-login",
       "shape": {
         "argv_source": "test-login · a test-suite login that cannot open the bank\",",
@@ -75375,7 +75362,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "docs/atlas/atlas.json:971",
+      "location": "docs/atlas/atlas.json:972",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim claude does the same\",",
@@ -77947,7 +77934,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "config",
-      "location": "docs/atlas/atlas.json:1613",
+      "location": "docs/atlas/atlas.json:1614",
       "name": "CoordinationConfig.maintainer",
       "shape": {
         "channel": "config",
@@ -77961,7 +77948,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "config",
-      "location": "docs/atlas/atlas.json:1641",
+      "location": "docs/atlas/atlas.json:1642",
       "name": "CoordinationConfig.maintainer",
       "shape": {
         "channel": "config",
@@ -78255,7 +78242,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "docs/atlas/atlas.json:1440",
+      "location": "docs/atlas/atlas.json:1441",
       "name": "PSEUDOLIFE_MCP_SERVE_COMMAND",
       "shape": {
         "channel": "environment",
@@ -78269,7 +78256,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "docs/atlas/atlas.json:1554",
+      "location": "docs/atlas/atlas.json:1555",
       "name": "PSEUDOLIFE_DAEMON_EXEC",
       "shape": {
         "channel": "environment",
@@ -78283,7 +78270,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "docs/atlas/atlas.json:1567",
+      "location": "docs/atlas/atlas.json:1568",
       "name": "PSEUDOLIFE_DAEMON_EXEC",
       "shape": {
         "channel": "environment",
@@ -78297,7 +78284,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "docs/atlas/atlas.json:1658",
+      "location": "docs/atlas/atlas.json:1659",
       "name": "PSEUDOLIFE_DAEMON_EXEC",
       "shape": {
         "channel": "environment",
@@ -78311,7 +78298,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "docs/atlas/atlas.json:1674",
+      "location": "docs/atlas/atlas.json:1675",
       "name": "PSEUDOLIFE_TEST_PG_LOGIN_FILE",
       "shape": {
         "channel": "environment",
@@ -78325,7 +78312,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "docs/atlas/atlas.json:1674",
+      "location": "docs/atlas/atlas.json:1675",
       "name": "PSEUDOLIFE_TEST_PG_USER",
       "shape": {
         "channel": "environment",
@@ -82175,7 +82162,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:1483",
+      "location": "docs/atlas/atlas.json:1484",
       "method": "POST",
       "name": "/api/pair",
       "shape": {
@@ -82189,7 +82176,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:1553",
+      "location": "docs/atlas/atlas.json:1554",
       "method": "POST",
       "name": "/api/coordination/lease",
       "shape": {
@@ -82203,7 +82190,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:1583",
+      "location": "docs/atlas/atlas.json:1584",
       "method": "POST",
       "name": "/api/coordination/context",
       "shape": {
@@ -82217,7 +82204,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:1584",
+      "location": "docs/atlas/atlas.json:1585",
       "method": "GET",
       "name": "/api/maintainer",
       "shape": {
@@ -82231,7 +82218,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:1597",
+      "location": "docs/atlas/atlas.json:1598",
       "method": "POST",
       "name": "/health",
       "shape": {
@@ -82245,7 +82232,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:1640",
+      "location": "docs/atlas/atlas.json:1641",
       "method": "POST",
       "name": "/api/maintainer",
       "shape": {
@@ -82259,7 +82246,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:2307",
+      "location": "docs/atlas/atlas.json:2308",
       "method": "POST",
       "name": "/api/coordination",
       "shape": {
@@ -82273,7 +82260,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:2367",
+      "location": "docs/atlas/atlas.json:2368",
       "method": "POST",
       "name": "/health",
       "shape": {
@@ -82287,7 +82274,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:2409",
+      "location": "docs/atlas/atlas.json:2410",
       "method": "POST",
       "name": "/api/coordination/lease",
       "shape": {
@@ -82301,7 +82288,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:2457",
+      "location": "docs/atlas/atlas.json:2458",
       "method": "POST",
       "name": "/api/pair",
       "shape": {
@@ -82315,7 +82302,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "docs/atlas/atlas.json:2523",
+      "location": "docs/atlas/atlas.json:2524",
       "method": "POST",
       "name": "/api/maintainer",
       "shape": {
@@ -90101,7 +90088,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "docs/atlas/atlas.json:1146",
+      "location": "docs/atlas/atlas.json:1147",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -90117,7 +90104,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "docs/atlas/atlas.json:1441",
+      "location": "docs/atlas/atlas.json:1442",
       "name": "PSEUDOLIFE_SHIM_ENGINE",
       "shape": {
         "channel": "environment",
@@ -92396,7 +92383,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/README.md:24",
+      "location": "docs/atlas/README.md:22",
       "reason": "request target supplied dynamically or external"
     },
     {
@@ -92411,43 +92398,37 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1127",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:wait-mail"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1146",
+      "location": "docs/atlas/atlas.json:1147",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1180",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:briefing"
     },
     {
       "dynamic": "unresolved",
       "location": "docs/atlas/atlas.json:1181",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "cli:briefing"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/atlas/atlas.json:1182",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:prompt-hook"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1196",
+      "location": "docs/atlas/atlas.json:1197",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:extractor-shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1205",
+      "location": "docs/atlas/atlas.json:1206",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1208",
+      "location": "docs/atlas/atlas.json:1209",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
@@ -92459,67 +92440,67 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1260",
+      "location": "docs/atlas/atlas.json:1261",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1338",
+      "location": "docs/atlas/atlas.json:1339",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:on"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1422",
+      "location": "docs/atlas/atlas.json:1423",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1424",
+      "location": "docs/atlas/atlas.json:1425",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1434",
+      "location": "docs/atlas/atlas.json:1435",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:without"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1437",
+      "location": "docs/atlas/atlas.json:1438",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:binary"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1440",
+      "location": "docs/atlas/atlas.json:1441",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_MCP_SERVE_COMMAND"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1450",
+      "location": "docs/atlas/atlas.json:1451",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:move"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1454",
+      "location": "docs/atlas/atlas.json:1455",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:restore"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1483",
+      "location": "docs/atlas/atlas.json:1484",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/pair"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1527",
+      "location": "docs/atlas/atlas.json:1528",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_WAKE"
     },
@@ -92531,43 +92512,43 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1550",
+      "location": "docs/atlas/atlas.json:1551",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:lease"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1553",
+      "location": "docs/atlas/atlas.json:1554",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "coordination:lease"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1553",
+      "location": "docs/atlas/atlas.json:1554",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/coordination/lease"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1554",
+      "location": "docs/atlas/atlas.json:1555",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1554",
+      "location": "docs/atlas/atlas.json:1555",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_EXEC"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1567",
+      "location": "docs/atlas/atlas.json:1568",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1567",
+      "location": "docs/atlas/atlas.json:1568",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_EXEC"
     },
@@ -92579,169 +92560,169 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1578",
+      "location": "docs/atlas/atlas.json:1579",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:doctor"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1582",
+      "location": "docs/atlas/atlas.json:1583",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1583",
+      "location": "docs/atlas/atlas.json:1584",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "coordination:context"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1583",
+      "location": "docs/atlas/atlas.json:1584",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1583",
+      "location": "docs/atlas/atlas.json:1584",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/coordination/context"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1584",
+      "location": "docs/atlas/atlas.json:1585",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1597",
+      "location": "docs/atlas/atlas.json:1598",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1597",
+      "location": "docs/atlas/atlas.json:1598",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:UpdatesConfig.unattended_daemon"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1597",
+      "location": "docs/atlas/atlas.json:1598",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/daemon-notice"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1597",
+      "location": "docs/atlas/atlas.json:1598",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1607",
+      "location": "docs/atlas/atlas.json:1608",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1611",
+      "location": "docs/atlas/atlas.json:1612",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_TEST_PG_HOST_PORT"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1613",
+      "location": "docs/atlas/atlas.json:1614",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1613",
+      "location": "docs/atlas/atlas.json:1614",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:maintainer"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1613",
+      "location": "docs/atlas/atlas.json:1614",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:config:CoordinationConfig.maintainer"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1626",
+      "location": "docs/atlas/atlas.json:1627",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:extractor-shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1627",
+      "location": "docs/atlas/atlas.json:1628",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1640",
+      "location": "docs/atlas/atlas.json:1641",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1641",
+      "location": "docs/atlas/atlas.json:1642",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1641",
+      "location": "docs/atlas/atlas.json:1642",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:config:CoordinationConfig.maintainer"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1644",
+      "location": "docs/atlas/atlas.json:1645",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:maintainer"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1654",
+      "location": "docs/atlas/atlas.json:1655",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:maintainer"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1658",
+      "location": "docs/atlas/atlas.json:1659",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1658",
+      "location": "docs/atlas/atlas.json:1659",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_EXEC"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1669",
+      "location": "docs/atlas/atlas.json:1670",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:test-login"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1673",
+      "location": "docs/atlas/atlas.json:1674",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1674",
+      "location": "docs/atlas/atlas.json:1675",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_TEST_PG_LOGIN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1674",
+      "location": "docs/atlas/atlas.json:1675",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_TEST_PG_USER"
     },
@@ -92753,25 +92734,25 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1791",
+      "location": "docs/atlas/atlas.json:1792",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/session-start"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1797",
+      "location": "docs/atlas/atlas.json:1798",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/hook/session-end"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1803",
+      "location": "docs/atlas/atlas.json:1804",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/briefing"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:1803",
+      "location": "docs/atlas/atlas.json:1804",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/session-start"
     },
@@ -92831,13 +92812,13 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2295",
+      "location": "docs/atlas/atlas.json:2296",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_WAKE"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2307",
+      "location": "docs/atlas/atlas.json:2308",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/coordination"
     },
@@ -92849,37 +92830,37 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2337",
+      "location": "docs/atlas/atlas.json:2338",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2367",
+      "location": "docs/atlas/atlas.json:2368",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/daemon-notice"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2367",
+      "location": "docs/atlas/atlas.json:2368",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2409",
+      "location": "docs/atlas/atlas.json:2410",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "coordination:lease"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2409",
+      "location": "docs/atlas/atlas.json:2410",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/coordination/lease"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2457",
+      "location": "docs/atlas/atlas.json:2458",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/pair"
     },
@@ -92915,7 +92896,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2523",
+      "location": "docs/atlas/atlas.json:2524",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer"
     },
@@ -92927,24 +92908,24 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2610",
+      "location": "docs/atlas/atlas.json:2611",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/briefing"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2610",
+      "location": "docs/atlas/atlas.json:2611",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/session-start"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2610",
+      "location": "docs/atlas/atlas.json:2611",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:2634",
+      "location": "docs/atlas/atlas.json:2635",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
@@ -93208,13 +93189,13 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:930",
+      "location": "docs/atlas/atlas.json:931",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/briefing"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/atlas/atlas.json:971",
+      "location": "docs/atlas/atlas.json:972",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:extractor-shim"
     },
