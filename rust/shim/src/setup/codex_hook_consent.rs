@@ -81,7 +81,7 @@ fn read_document(path: &Path) -> Result<Option<Value>, String> {
         .map_err(|_| format!("{} is not JSON", path.display()))
 }
 
-fn write_document(path: &Path, document: &Value) -> Result<PathBuf, String> {
+fn write_document(path: &Path, document: &Value, first: bool) -> Result<PathBuf, String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("{} has no folder", path.display()))?;
@@ -91,8 +91,12 @@ fn write_document(path: &Path, document: &Value) -> Result<PathBuf, String> {
         .map_err(|error| format!("{} could not be created ({error})", parent.display()))?;
     let mut bytes = serde_json::to_vec_pretty(document).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
-    crate::board::state::atomic_write(path, &bytes, None)
-        .map_err(|cause| format!("{} could not be written ({cause})", path.display()))?;
+    if first {
+        super::files::create_exclusive(path, &bytes).map_err(|error| error.to_string())?;
+    } else {
+        crate::board::state::atomic_write(path, &bytes, None)
+            .map_err(|cause| format!("{} could not be written ({cause})", path.display()))?;
+    }
     Ok(path.to_owned())
 }
 
@@ -137,6 +141,31 @@ pub fn read(home: &Path) -> Recorded {
 /// Record `consent` for the Codex home `home`, replacing any earlier
 /// answer. Returns the record's path.
 pub fn write(home: &Path, consent: Consent) -> Result<PathBuf, String> {
+    save(home, consent, false)
+}
+
+/// A first-upgrade answer must lose to any choice made during the prompt,
+/// including a flag writer that runs before acquiring the update lock.
+pub fn write_first(home: &Path, consent: Consent) -> Result<PathBuf, String> {
+    write_first_with_sync(home, consent, |path| {
+        super::files::sync_parent(path).is_ok()
+    })
+}
+
+fn write_first_with_sync(
+    home: &Path,
+    consent: Consent,
+    sync: impl FnOnce(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    let path =
+        save(home, consent, true).map_err(|error| format!("could not save the answer: {error}"))?;
+    if !sync(&path) {
+        return Err("your answer was published and may already be active, but the folder could not be synced. A retry may use this choice without asking again".into());
+    }
+    Ok(path)
+}
+
+fn save(home: &Path, consent: Consent, first: bool) -> Result<PathBuf, String> {
     let codex_home = canonical_home(home)
         .ok_or_else(|| format!("the Codex home {} could not be resolved", home.display()))?;
     write_document(
@@ -147,6 +176,7 @@ pub fn write(home: &Path, consent: Consent) -> Result<PathBuf, String> {
             "plugin": PLUGIN,
             "codex_home": codex_home,
         }),
+        first,
     )
 }
 
@@ -234,6 +264,7 @@ pub fn write_pending(home: &Path, pending: &Pending) -> Result<PathBuf, String> 
             "old_bundle": pending.old_bundle,
             "keys": pending.keys.iter().map(|(k, d)| json!([k, d])).collect::<Vec<_>>(),
         }),
+        false,
     )
 }
 

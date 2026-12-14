@@ -644,6 +644,8 @@ CANDIDATE_CMD = "cargo build --locked --release --bin pseudolife-stdio --bin pse
 HARNESS_CANDIDATE_CMD = ("cargo build --locked --release -p pseudolife-daemon --bins "
                          "--features mutants,graph-harness,contract-harness,principal-harness -j 3")
 CLIENT_CMD = "cargo build --locked -p pseudolife-stdio -j 4"
+MACOS_CLIENT = ("ci.yml", "test-lite-macos", "Build the native client the installer tests run")
+MACOS_CLIENT_CMD = "cargo build --locked -p pseudolife-stdio -p pseudolife-extractor-fixtures -j 4"
 RELEASE_CMD = ("cargo build --manifest-path rust/Cargo.toml --locked --release --bin pseudolife-stdio "
                "--target ${{ matrix.target }} -j 3")
 # A step run from the repository root, not rust/, names the script from there.
@@ -663,8 +665,7 @@ CHECKED = {
         ("pseudolife-stdio,pseudolife-daemon", None, CANDIDATE_CMD),
     ("rust.yml", "stress-candidate-harness", "Build embedding candidate"):
         ("pseudolife-daemon", None, HARNESS_CANDIDATE_CMD),
-    ("ci.yml", "test-lite-macos", "Build the native client the installer tests run"):
-        ("pseudolife-stdio", None, CLIENT_CMD),
+    MACOS_CLIENT: ("pseudolife-stdio,pseudolife-extractor-fixtures", None, MACOS_CLIENT_CMD),
     # Every release target and OS, macOS and aarch64 included, before the
     # binary is packaged.
     ("release.yml", "rust-assets", "Build the native CLI"):
@@ -695,6 +696,14 @@ COVERED = {
         ("cargo nextest run --locked --no-default-features -p pseudolife-stdio --lib --test 'board_*' "
          "--test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' "
          "--no-tests fail", NO_DEFAULT),
+    # --lib builds the shim as a test. Its only local non-test units are
+    # the featureless fixture library and its build script, both built by
+    # MACOS_CLIENT on the same runner (the test profile inherits dev).
+    ("ci.yml", "test-lite-macos", "Exercise updater terminal resume and first-answer publication"):
+        ("cargo test --locked -p pseudolife-stdio --lib -j 4 -- --include-ignored update_prompt_background_resume "
+         "first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no "
+         "interrupted_first_publication_needs_no_cleanup_to_be_readable "
+         "first_upgrade_distinguishes_a_visible_choice_from_a_failed_save", MACOS_CLIENT),
     # The rust job's own OSes (ubuntu-latest, windows-latest) run "Check all targets".
     ("ci.yml", "test", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),
     ("ci.yml", "test-lite-windows", "Build the native client the installer tests run"): (CLIENT_CMD, ALL),

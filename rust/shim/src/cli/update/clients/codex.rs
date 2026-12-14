@@ -1,5 +1,6 @@
 use super::*;
 use crate::setup::codex::reapproval;
+use crate::setup::codex_hook_consent::{self as consent, Consent, Recorded};
 use crate::setup::codex_launchers::{LAUNCHERS, launcher_previous};
 use plugin::{MARKETPLACE, PLUGIN, normalized_file};
 use sha2::{Digest, Sha256};
@@ -510,8 +511,13 @@ pub(super) fn shim_release(shim: &Value) -> Option<String> {
 /// `setup::codex::marketplace`), approving the hooks again around that pin
 /// when the user said yes (`setup::codex::reapproval`), then checks the
 /// hooks against what Codex installed. Checkout mode never moves the ref.
-pub fn codex_step(repo: Option<&Path>, daemon_digest: Option<&str>, shim: &Value) -> Value {
-    step_around(
+pub fn codex_step(
+    repo: Option<&Path>,
+    daemon_digest: Option<&str>,
+    shim: &Value,
+    options: &super::super::Options,
+) -> Value {
+    let mut result = step_around(
         &registrations::codex_home(),
         repo,
         daemon_digest,
@@ -519,8 +525,83 @@ pub fn codex_step(repo: Option<&Path>, daemon_digest: Option<&str>, shim: &Value
         &plugins_root(),
         &NativeRunner,
         &pin_in_codex,
-        &reapprove_around_pin,
-    )
+        &|home, version, settled, pin| {
+            reapprove_around_pin(home, version, settled, pin, &|| {
+                if options.check {
+                    return None;
+                }
+                ask_consent(home, version, !options.unattended && !options.as_json)
+                    .unwrap_or_else(|reason| Some(Choice::Unavailable(reason)))
+            })
+        },
+    );
+    if result["state"] == "deferred" {
+        finish_retry(
+            &mut result["reapproval"],
+            shim,
+            &options.daemon_url,
+            options.allow_downgrade,
+        );
+    }
+    result
+}
+
+/// Use the launcher this update installed. PATH may still select a standalone
+/// older updater whose client-only handoff closes stdin on every retry.
+pub(super) fn finish_retry(report: &mut Value, shim: &Value, url: &str, downgrade: bool) {
+    let reason = report["reason"].as_str().unwrap_or_default();
+    let Some(launcher) = shim["launcher"]
+        .as_str()
+        .filter(|path| Path::new(path).is_absolute() && !path.contains(char::is_control))
+    else {
+        report["detail"] = json!(format!(
+            "Codex plugin refresh deferred ({reason}). The updated launcher path is unavailable. Run native client setup again before retrying."
+        ));
+        return;
+    };
+    // A deferred pin always follows a successful shim release step.
+    let Some(version) = shim_release(shim) else {
+        return;
+    };
+    let endpoint = reqwest::Url::parse(url).ok().filter(|u| {
+        matches!(u.scheme(), "http" | "https")
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.query().is_none()
+            && u.fragment().is_none()
+            && u.path() == "/"
+    });
+    let mut words = vec![
+        launcher.into(),
+        "update".into(),
+        "--clients-only".into(),
+        "--tag".into(),
+        version,
+        "--daemon-url".into(),
+        endpoint
+            .as_ref()
+            .map(|u| u.as_str().trim_end_matches('/'))
+            .unwrap_or("<your-daemon-url>")
+            .into(),
+    ];
+    if downgrade {
+        words.push("--allow-downgrade".into());
+    }
+    let retry = restart::quoted_command(&words);
+    let shell = if cfg!(windows) {
+        "PowerShell"
+    } else {
+        "a terminal"
+    };
+    let replace = if endpoint.is_none() {
+        " Replace <your-daemon-url> with the original daemon URL."
+    } else {
+        ""
+    };
+    report["detail"] = json!(format!(
+        "Codex plugin refresh deferred ({reason}).{replace} To set or change your choice, append --codex-hook-trust yes or --codex-hook-trust no. To finish, run in {shell}:\n{retry}"
+    ));
+    report["retry"] = json!(retry);
 }
 
 /// What runs in place of the pin: given the Codex home, the release, what
@@ -609,6 +690,11 @@ pub(super) fn step_around(
             ),
         ),
     });
+    // Neither the pin nor the fallback marketplace upgrade may move a
+    // working copy before the user can answer. Skip the stale-copy advice too.
+    if let Some(deferred) = pinned.as_ref().filter(|p| p["state"] == "deferred") {
+        return deferred.clone();
+    }
     let at_release = pinned.as_ref().is_some_and(|p| {
         matches!(
             p["state"].as_str(),
@@ -771,13 +857,163 @@ fn not_found() -> Value {
     reapproval::refused("the Codex CLI was not found", reapproval::APPROVE_ONCE)
 }
 
+/// Config files alone cannot tell us whether another layer owns the pin.
+/// Keep plugins off so the question itself cannot trigger an auto-update.
+fn pin_candidate(home: &Path, version: &str) -> Result<Option<String>, &'static str> {
+    use crate::setup::codex::{Client, Rpc, marketplace};
+    const CLI: &str = "Codex CLI unavailable. Install Codex or check PATH and PSEUDOLIFE_CODEX_BIN";
+    const POLICY: &str =
+        "could not read Codex hook policy. Check Codex requirements.toml and update the Codex CLI";
+    let executable = codex_executable(home).ok_or(CLI)?;
+    let target = marketplace::release_ref(version).ok_or("use a published release version")?;
+    let scratch = reapproval::Scratch::new(
+        super::super::seams::private_scratch("pseudolife-consent").map_err(
+            |_| "could not create a private folder. Check temporary folder access and free space",
+        )?,
+    );
+    super::super::seams::block_on(async {
+        let mut client = Client::open_with_overrides(
+            &executable,
+            home,
+            scratch.path(),
+            &marketplace::overrides(),
+        )
+        .await
+        .map_err(|_| CLI)?;
+        let read = client.read_config(scratch.path()).await;
+        let policy = client.rpc("configRequirements/read", json!({})).await;
+        client.close().await;
+        let read = read.map_err(
+            |_| "could not read Codex configuration. Check config.toml and requirements.toml",
+        )?;
+        let Some(candidate) = candidate_version(&read, home, &target) else {
+            return Ok(None);
+        };
+        let managed = managed_only(&policy.map_err(|_| POLICY)?).ok_or(POLICY)?;
+        Ok((!managed).then_some(candidate))
+    })
+}
+
+/// Policy can disable plugin hooks while leaving their hashes in config.toml.
+/// An unreadable response cannot establish that the prompt applies.
+pub(super) fn managed_only(policy: &Value) -> Option<bool> {
+    match policy.get("requirements")? {
+        Value::Null => Some(false),
+        Value::Object(settings) => match settings.get("allowManagedHooksOnly") {
+            None | Some(Value::Null) => Some(false),
+            Some(value) => value.as_bool(),
+        },
+        _ => None,
+    }
+}
+
+pub(super) fn candidate_version(read: &Value, home: &Path, target: &str) -> Option<String> {
+    use crate::setup::codex::{marketplace, user_config};
+    let user = user_config(read, home).ok()?;
+    // Layers are strongest first. The probe itself disables plugins in
+    // sessionFlags, masking the effective setting in the merged config.
+    let plugins = read["layers"]
+        .as_array()?
+        .iter()
+        .filter(|layer| {
+            layer["name"]["type"] != "sessionFlags" && layer["disabledReason"].is_null()
+        })
+        .find_map(|layer| layer["config"]["features"]["plugins"].as_bool());
+    if plugins == Some(false)
+        || read["config"]["plugins"][PLUGIN]["enabled"] == false
+        || read["config"]["features"]["hooks"] == false
+    {
+        return None;
+    }
+    match marketplace::decide(read, &user, target) {
+        marketplace::Decision::Pin { .. } | marketplace::Decision::Current => Some(user.version),
+        _ => None,
+    }
+}
+
+pub(super) enum Choice {
+    Ineligible,
+    Unavailable(&'static str),
+    Answer(Consent),
+}
+
+fn ask_consent(home: &Path, version: &str, attended: bool) -> Result<Option<Choice>, &'static str> {
+    let Some(before) = pin_candidate(home, version)? else {
+        return Ok(Some(Choice::Ineligible));
+    };
+    if !attended {
+        return Ok(None);
+    }
+    let Some(answer) = super::super::terminal_answer("PseudoLife's Codex hooks run outside the sandbox, and their scripts can change with each release.\nLet this and later updates reapprove your approved hooks for each release they install? Otherwise review them in Codex after each plugin change. [y/N] ").and_then(|line| parse_answer(&line)) else {
+        return Ok(None);
+    };
+    if pin_candidate(home, version)?.as_ref() != Some(&before) {
+        return Ok(Some(Choice::Unavailable(
+            "Codex settings changed while waiting. Review the current settings before retrying",
+        )));
+    }
+    Ok(Some(Choice::Answer(answer)))
+}
+
+pub(super) fn parse_answer(line: &str) -> Option<Consent> {
+    if !line.ends_with('\n') {
+        return None;
+    }
+    match line.trim().to_ascii_lowercase().as_str() {
+        "y" | "yes" => Some(Consent::Yes),
+        "" | "n" | "no" => Some(Consent::No),
+        _ => None,
+    }
+}
+
+/// Only a release pin that could replace an approved copy needs a decision.
+/// A client-only hand-off from an older updater has closed stdin. Never
+/// reopen a terminal or interpret its EOF as an answer.
+pub(super) fn first_upgrade(home: &Path, ask: &dyn Fn() -> Option<Choice>) -> Option<Value> {
+    if consent::read(home) != Recorded::Absent {
+        return None;
+    }
+    let root = cached_plugin_root(home)?;
+    let keys = handler_keys(&manifest(
+        &normalized_file(&root.join("hooks/hooks.json")).ok()?,
+    )?)?;
+    if !reapproval::has_current_approval(home, &keys) {
+        return None;
+    }
+    let defer = |reason: &str| {
+        json!({
+            "state": "deferred", "detail": "kept the installed Codex plugin and its hook approvals",
+            "reapproval": {"state": "deferred", "reason": reason}
+        })
+    };
+    let answer = match ask() {
+        Some(Choice::Ineligible) => return None,
+        Some(Choice::Answer(answer)) => answer,
+        Some(Choice::Unavailable(reason)) => return Some(defer(reason)),
+        None => return Some(defer("no answer recorded")),
+    };
+    if !reapproval::has_current_approval(home, &keys) {
+        return Some(defer("the approved hooks changed while waiting"));
+    }
+    match consent::write_first(home, answer) {
+        Ok(_) => None,
+        Err(error) => Some(defer(&error)),
+    }
+}
+
 /// The re-approval around the real pin, with the user's Codex.
 pub(super) fn reapprove_around_pin(
     home: &Path,
     version: &str,
     settled: Option<Value>,
     pin: &dyn Fn(&Path, &str) -> Value,
+    ask: &dyn Fn() -> Option<Choice>,
 ) -> (Value, Option<Value>) {
+    if settled.is_none()
+        && let Some(deferred) = first_upgrade(home, ask)
+    {
+        return (deferred, None);
+    }
     reapprove_with(
         home,
         version,
@@ -1466,6 +1702,12 @@ fn manual_hooks(home: &Path, repo: Option<&Path>, refresh: bool) -> Result<Value
 /// later updates approve them when this update had no answer to act on.
 pub fn codex_reapproval_text(report: Option<&Value>) -> String {
     use crate::setup::codex::reapproval::{HOW_TO_SAY_YES, NO_CONSENT};
+    if let Some(deferred) = report.filter(|r| r["state"] == "deferred") {
+        return deferred["reapproval"]["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+    }
     let text = refused_hooks_text(report);
     if !text.is_empty() && report.is_some_and(|r| r["reapproval"]["state"] == NO_CONSENT) {
         return format!("{text}\n  {HOW_TO_SAY_YES}");

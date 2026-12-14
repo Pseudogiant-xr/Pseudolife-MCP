@@ -333,10 +333,32 @@ requires a bearer token, use the default stdio transport
 existing HTTP registration and exit 0 with a warning to verify the
 credential in the client.
 
-Release update can refresh existing Codex hook scripts when their approved
-definitions stay the same. If a definition changes, open `/hooks` in the
-Codex CLI or **Settings > Hooks** in the Codex app to review and trust the
-changed Pseudolife handlers.
+Since Codex 0.164, changing any file in the installed plugin can invalidate
+hook approvals. A full release upgrade from 0.29.0 runs the new updater
+in your terminal. Before refreshing the official marketplace plugin, it
+asks once if you have enabled hooks approved for the installed bundle
+and no saved choice. **Yes** lets this and later
+updates reapprove enabled hooks with unchanged commands after verifying the
+release. Their scripts can change and run outside the sandbox. **No** (Enter)
+allows the refresh and leaves approval to you. Review changed commands or
+stale approvals in `/hooks` in the Codex CLI or **Settings > Hooks** in the
+Codex app, then start a new session.
+
+When that decision is pending, an unattended run or a run without terminal
+input leaves the plugin in place and prints a command using the full path
+to the updated launcher. Run the printed command in a terminal (PowerShell
+on Windows) to answer, or append `--codex-hook-trust yes` or
+`--codex-hook-trust no` to set or change your choice. The 0.29.0 updater
+doesn't accept that flag and closes input when handing off a client-only
+update. Keep the printed launcher path even if your usual command still
+starts 0.29.0. Keep the daemon URL and downgrade option if shown, replacing
+a URL placeholder with your original endpoint. If the updater cannot
+read Codex settings or policy, resolve the reported problem before retrying.
+
+Older approvals that only cover the command, including those still working
+through Codex's legacy baseline, cannot be carried forward. If those are
+your only approvals, the update refreshes without asking. Review the hooks
+once in Codex after the refresh.
 
 ## Installer refusals
 
