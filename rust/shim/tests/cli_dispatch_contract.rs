@@ -126,6 +126,7 @@ fn completed_modes_answer_help_and_argument_errors_without_deferring() {
         "expose",
         "test-login",
         "maintainer",
+        "telemetry",
         "console",
     ] {
         for (argument, code) in [("--help", 0), ("--bad-dispatch-fixture-option", 2)] {

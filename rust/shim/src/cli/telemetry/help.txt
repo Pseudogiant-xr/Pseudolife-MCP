@@ -1,0 +1,32 @@
+usage: pseudolife-mcp telemetry report [-h] [--since SINCE] [--until UNTIL]
+                                       [--out OUT]
+
+Read the retrieval log once, read-only, and write an aggregate JSON-lines
+report: how many logged searches carry a use label, recorded use by served
+rank, what memory_outcome's used_ids matched, lesson-search volume and an
+approximate stale-served rate. Operator-only: it reads
+PSEUDOLIFE_MCP_DATABASE_URL, else runs inside the pseudolife-mcp-daemon
+container when it runs here. It prints counts and rates only, never a query,
+an entry text, an id, a session, a project or a principal, and it changes
+nothing in the bank.
+
+options:
+  -h, --help     show this help message and exit
+  --since SINCE  epoch seconds or ISO 8601, inclusive (default: 7 days before
+                 --until)
+  --until UNTIL  epoch seconds or ISO 8601, exclusive (default: now)
+  --out OUT      a NEW file to write instead of stdout; it appears only when
+                 the report is complete, and an existing file is never replaced
+
+The window may span at most 366 days. Every logged event in the window is
+counted: no agent-origin or other filter is applied. Labels can still arrive
+for recent events, so a report that ends near now undercounts them.
+
+Output: one JSON object per line, each with a "record" name: meta, events,
+labels, rank (one line per rank bucket, then "all"), used_ids, lessons, stale,
+then end. The end record's "records" counts every line including itself; a
+report without it was cut short. A section the bank cannot answer (a table or
+column from an older schema, or a window with nothing in it) says so in its
+"status" and "reason" instead of reporting zero, and a rate with nothing to
+divide by is null, never 0. Exit 0 on success; 2 on a usage error or when
+nothing could be read or written (nothing is written then; rerun it).

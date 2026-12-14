@@ -19,6 +19,12 @@ use std::{
     io::{self, Write},
 };
 
+/// `--since` / `--until` spelling shared with other operator commands:
+/// epoch seconds or ISO 8601, finite.
+pub(in crate::cli) fn parse_time(value: &str) -> Option<f64> {
+    args::time(value)
+}
+
 /// Run the action after `board-audit`, returning the process exit code.
 pub fn run(arguments: Vec<OsString>) -> u8 {
     // Deep historical payloads also recurse when dropped; use the same
