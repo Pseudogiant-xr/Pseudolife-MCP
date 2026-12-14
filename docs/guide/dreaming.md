@@ -2,8 +2,8 @@
 
 The dream pass, its extractor tiers (none / agent-driven / headless
 auto-sweep), the bundled CPU sidecar, upgrading to a bigger model, the
-Claude-primary fallback setup (default dreamer model `claude-opus-5-5`),
-cadence, deep dream, and the deliberate consolidation workflow. Part of the
+Claude-primary fallback setup (default dreamer model `claude-opus-5-5`), an
+OpenAI model via the Codex CLI, cadence, deep dream, and the deliberate consolidation workflow. Part of the
 [user guide](../../README.md#documentation).
 
 A **dream** distils the recent associative stream (MIRAS) into canonical
@@ -176,9 +176,9 @@ and it is worth remembering before narrowing this prompt further.
 The Sonnet override prompt (`evals/prompts/sonnet_extractor_v5.md`, used
 when you run the shim below) carries all four. A shim launched with
 `--system-prompt-file` **replaces** the shipped prompt with that file —
-keeping only the appended vocab/known-facts hints — so a prompt change made
-in the daemon's prompt alone never reaches an install whose primary
-extractor is the shim. v4 closed that gap on 2026-09-05: it is the v2 body
+keeping only the appended vocab, known-facts and members hints — so a
+prompt change made in the daemon's prompt alone never reaches an install
+whose primary extractor is the shim. v4 closed that gap on 2026-09-05: it is the v2 body
 plus the same assistant-facts blocks the shipped prompt carries, composed by
 `evals/gen_shim_prompt.py` from the daemon's own prompt
 (`rust/daemon/src/dream/prompts.rs`; until 3 December 2026 from `dream.py`'s
@@ -225,15 +225,25 @@ runtime"); a settings or prompt-file edit still needs the restart above.
 The Codex shim passes no prompt file at all, so it already runs the shipped
 prompt.
 
+**Members hint** (`memory.dream.known_members_window`, since 2026-12-12).
+The setting is a line budget, default `0` (off), and while it is 0 the
+extractor's prompt is unchanged. Above 0 the prompt also lists the current
+items of the lists (set-valued slots) nearest each batch, up to that many
+lines (at most 120 lines, six lists and 30 items per list), so the
+extractor can name a listed item exactly instead of rewording it into a
+second item. A list shown in part is marked partial, and an item longer
+than 120 characters, or one holding a line break or other control
+character, is left out rather than cut. It has not been measured, so leave it at 0 until the release notes say
+otherwise.
+
 **Literal-faithfulness gate.** After extraction, every claim's digit-bearing
 tokens (dates exempt — format variance makes digit matching unsafe there)
 are checked against the pull's source notes: a fabricated number or
 identifier is dropped and counted under the default
 `memory.dream.literal_gate = "enforce"` (since 2026-08-02), or merely
 counted under `"log"`. Under `"enforce"`, and only while the members hint
-is on (`memory.dream.known_members_window` above 0; it is off by default,
-and it has not been measured, so leave it at 0 until the release notes say
-otherwise), one claim is exempt: an add to a list (op `add`) that names a current item
+above is on (`memory.dream.known_members_window` above 0), one claim is
+exempt: an add to a list (op `add`) that names a current item
 of that same list exactly, case and surrounding spaces aside, because
 confirming it writes nothing the list does not hold ("Switch 2" from a note
 saying "I still play my Switch"). It only confirms: if the item was removed
@@ -427,9 +437,12 @@ menu):
   - `gpt-6-luna`: GPT-6 fastest, lightest.
   - `gpt-6.1-sol`: GPT-6.1 flagship.
 
-No ladder run has measured the OpenAI models yet; the GPT-6 ids were
-accepted by the Codex CLI on 2026-09-29, and `gpt-6.1-sol` on 2026-11-08
-(Codex CLI 0.165.0).
+No paired ladder run, the gate a Claude default passed, has measured the
+OpenAI models' extraction: GPT-5.6 Terra and Luna have only historical
+single-run ceiling probes (see
+[OpenAI primary](#openai-primary--the-codex-cli-shim)), and the other ids
+no extraction run at all. The GPT-6 ids were accepted by the Codex CLI on
+2026-09-29, and `gpt-6.1-sol` on 2026-11-08 (Codex CLI 0.165.0).
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so
@@ -684,7 +697,9 @@ Extraction quality: the `terra` and `luna` ladder rungs
 Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra
 and Luna at parity with the Claude ceiling rungs on the extraction bench —
 see the ceiling-probe table in `evals/README.md` for the numbers and the
-single-run caveats. (The shim is also live-verified — smoke-tested
+single-run caveats. Those are single-run probes, not the paired gate that
+chose the Claude default, and no other OpenAI model's extraction has been
+measured. (The shim is also live-verified — smoke-tested
 2026-08-31 against codex-cli 0.151.0-alpha on a free ChatGPT tier: health
 warm-up, a production-prompt extraction, and a per-request model switch all
 pass.)
@@ -1113,7 +1128,9 @@ to revert from. Passes that write nothing (outages, zero-claim batches)
 leave no row.
 
 - `memory_dream(action="runs")` lists recent passes: id, cursor movement,
-  tallies (including the literal-gate counters), and lifecycle status
+  tallies (including the literal-gate counters and, since 0.30.0,
+  `source_forgotten` for a claim whose note was forgotten while the pass
+  ran, which writes nothing), and lifecycle status
   (`running | committed | failed | rolled_back`). A `failed` run means a
   claim write or acknowledgement failed — partial claim writes are
   journaled. A lost acknowledgement response may require a retry to discover
@@ -1122,6 +1139,12 @@ leave no row.
   replaying its journal in reverse through the normal write paths — a
   superseded value is superseded back (history preserved, nothing deleted),
   a dream-inserted slot is retired, member adds/removes are mirrored.
+  Since 0.30.0 a value, list member or contender whose every source note
+  has since been forgotten (`memory_forget`) is not brought back: that row
+  of the answer's `details` has `outcome: "partial:source_forgotten"`, or
+  names the contender under `contender_not_restored`, and a value the run
+  wrote over it is still retired. A value another remaining note supplies,
+  or one a daemon before 0.30.0 recorded, is restored as before.
   Rollback covers fact writes only (not relations/lessons/graph), keeps the
   source traces, and does not reset input acknowledgement or the display
   cursor. It refuses when a newer
@@ -1131,7 +1154,10 @@ leave no row.
 - `memory_history(entity, attribute, as_of=...)` answers "what did this slot
   say on date X?" from the version chain (ISO or epoch). Compaction keeps
   only the newest few non-live versions past ~30 days, so a very old
-  `as_of` may return an incomplete chain.
+  `as_of` may return an incomplete chain. Since 0.30.0 it also keeps
+  every version a rollback could still restore (one replaced during a run
+  that is running, or committed after the last failed run), because only
+  that version records which notes supplied it.
 
 Retention: the newest `memory.dream.runs_keep` (default 50) runs survive;
 older rows and their journals are pruned on the sweep tick beside
@@ -1310,7 +1336,10 @@ the sides apart).
 The judge runs under `memory.deep_dream.judge_mode` (default `shadow`). Its
 model is the dream extractor, or a dedicated `judge_url` serving
 `judge_model` — both Console knobs, with an env-only bearer key
-`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone.
+`PSEUDOLIFE_JUDGE_API_KEY` sent to that endpoint alone. That model must
+answer with JSON only: a reply with text around its JSON is refused, in
+every mode, and the rows stay pending (see
+[Judge replies must be wholly JSON](#judge-replies-must-be-wholly-json)).
 
 The sweep records the verdict + confidence + note on the proposal row
 (schema v30), shown beside the evidence in every review surface. In
@@ -1446,7 +1475,11 @@ first opinion's model.
   logs a warning, and counts same-model reject pairs it refused
   (`auto_reject_refused_same_model`).
 - A second endpoint that fails (down, or refusing its key) is reported as
-  `second_opinion_error` and never stops that tick's first opinions.
+  `second_opinion_error` and never stops that tick's first opinions; a
+  third endpoint of its own likewise reports `third_opinion_error`. This
+  includes a reply refused for text around its JSON, while a second or
+  third opinion on the first opinion's endpoint that fails or is refused
+  stops that tick's merge judging.
 - When the configuration itself makes the second opinion the first model
   again (no `judge_second_url`, and `judge_second_model` empty or equal to
   the first endpoint's model name) the pass is skipped in every mode, shadow
@@ -1495,7 +1528,9 @@ While first opinions wait, these second opinions take at most half of each
 batch.
 
 **The junk judge** (`junk_judge_mode`). `auto` deletes only under an
-evidence bar.
+evidence bar. Like the merge and store-curation judges, it reads only a
+reply that is wholly JSON
+([below](#judge-replies-must-be-wholly-json)).
 
 **The store-curation judge** (`curation_judge_mode`). `auto-distinct`
 applies the reversible dismissal; `auto` also retires — never deletes — a
@@ -1511,7 +1546,11 @@ pass:
 The survivor stays unchanged; the loser's support and provenance remain in
 its retired row and audit, so an undo restores the exact pair. Both records
 are checked again after inference; the retirement and audit commit
-atomically before the resident state changes.
+atomically before the resident state changes. A batch whose reply is
+refused for text around its JSON
+([below](#judge-replies-must-be-wholly-json)) also holds back that tick's
+applying of saved verdicts still waiting to apply, as any curation judge
+error does.
 
 **The Step-C candidate judge** (`candidate_judge_mode`, defaulting to `off`)
 works through a deep apply's candidates one `judge_batch` slice per sweep
@@ -1532,6 +1571,50 @@ Two mechanical additions stop the queues refilling:
   (`orphan_sweep`, off by default, at most `orphan_max_per_apply` per pass:
   it is the one destructive switch that would fire on the first apply after
   an upgrade).
+
+### Judge replies must be wholly JSON
+
+Since 2026-12-12 the merge, junk and store-curation (slot) judges, whose
+verdicts can fold, delete or retire data, read a model's reply only when
+the whole reply is its JSON answer, because text around it may be an
+example the model echoed, which these judges once acted on as a verdict.
+The answer may be the verdicts object, a bare list of verdicts, or a list
+holding only that object, with nothing around it but whitespace or one code
+fence: three backticks with an optional one-word tag (`json`), the JSON on
+the lines after it and the closing fence on a line of its own.
+
+- **Refused:** any other text or mark around the JSON, for example an
+  introduction or closing remark, a `<think>` block, a `~~~` or
+  four-backtick fence, or a trailing full stop. Nothing is applied, and the
+  rows stay pending and are asked again on a later tick.
+- **In every mode:** the reading does not depend on the judge's mode, so
+  `shadow` (the default for all three) refuses the same replies and records
+  no verdicts.
+- **Where it shows:** only in the daemon log and in the queues, whose rows
+  stay unjudged (for merges, `oldest_unjudged_merge_age_days` keeps
+  growing). Each tick logs `deep-dream judge failed:`, `deep-dream junk
+  judge failed:` or `deep-dream curation judge failed:`, followed by an
+  error holding `the reply has text around its JSON`, and the judge's
+  result carries `"judged": 0` with that error. A second or third merge
+  opinion on an endpoint of its own logs `deep-dream judge: second opinion
+  failed, first opinions continue:` (or `third opinion failed`) instead, as
+  [Which model actually answered](#which-model-actually-answered)
+  describes.
+- **The fix:** use a judge model that answers with JSON only
+  (`memory.deep_dream.judge_url` with `judge_model`; without `judge_url`
+  the judges use the dream extractor's model; for merges also
+  `judge_second_model` and `judge_third_model`), or set that judge's mode
+  (`judge_mode`, `junk_judge_mode` or `curation_judge_mode`) to `off`.
+
+Before 2026-12-12 a list of verdicts inside prose was read as no verdicts,
+which stamped every row a zero-confidence leave and marked it judged; such
+a reply now leaves the rows pending instead. The link and candidate judges,
+which only add, keep the broader reading, as do the extraction passes,
+lesson synthesis, outcome inference and session digests; since 2026-12-11
+these judges and stages also read a bare JSON list, or a fenced answer
+followed by prose, as the extraction passes already did, and nothing needs
+changing for them. A reply whose JSON fails to decode keeps its decode
+error at every judge.
 
 ### How the judges were measured
 
@@ -1654,8 +1737,12 @@ as what `auto` would have applied. Not replayed:
   human reject dismisses the pair itself, so it cannot be told apart
   afterwards).
 
-A decided link row goes with either endpoint when a later merge or junk
-delete takes it, so links are scored while both endpoints exist.
+A decided link row goes with either endpoint when a later junk delete
+takes it, so such links are scored while both endpoints exist. Since
+2026-12-11 a merge instead moves it onto the surviving entity with its
+verdict and votes, so it is still scored, unless it would become a
+self-pair (dropped) or duplicate a link proposal on the survivor's pair
+(dropped when the verdicts match, closed when they differ).
 
 Merge and junk votes come from the snapshot `merge_decisions.votes` keeps
 from the moment of the decision (an accepted merge deletes its proposal
@@ -1719,6 +1806,19 @@ The agent then drives Step C in the same session (see the `/dream` flow in
   accept/reject before anything reaches live edges;
 - record clearly-distinct pairs with
   `memory_graph_review(action="dismiss_pair")` so they stop resurfacing.
+
+**After an entity merge.** Since 2026-12-11 every merge (an accepted
+proposal, the merge judge's accept, the exact-duplicate merge or the
+Console's manual merge) moves each pending merge and link proposal naming
+the folded entity onto the survivor under a new id, or closes it when it
+cannot move (for example when it would become a self-pair or duplicate
+another proposal; a pending junk proposal on the folded entity is always
+closed). Each move or close writes a `merge_decisions` row with status
+`moved` or `closed` that keeps the old votes, and neither counts as an
+accept or a reject. A moved proposal shows no votes and is judged afresh,
+because votes on the old pair say nothing about the new one. Accepting or
+rejecting an old id answers `not_pending`, so list again
+(`memory_graph_review(action="list")`) and decide on the new ids.
 
 See [the deep-dream runbook](../runbooks/deep-dream.md) for the operator
 procedure.

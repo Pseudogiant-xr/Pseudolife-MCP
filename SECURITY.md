@@ -107,11 +107,14 @@ correction relapses; deletion is the only remediation).
 
 How this maps onto Pseudolife:
 
-- **The write path is the agent.** Nothing writes to the bank except MCP
-  tool calls made by your model. A hostile web page or document cannot
-  write directly — but it can try to convince the model to call
-  `memory_store` on its behalf. That instruction-following boundary is the
-  model's, not this server's; assume it will occasionally fail.
+- **The write path is the agent.** A hostile web page or document cannot
+  write to the bank directly: what it says reaches the bank only when it
+  convinces your model to call a tool such as `memory_store` on its
+  behalf, and the dream may then consolidate what was stored. Other
+  writers, such as the Console's write routes and the daemon's own dream
+  and lesson passes, act for whoever holds Console access or on what is
+  already stored. That instruction-following boundary is the model's, not
+  this server's; assume it will occasionally fail.
 - **The surprise gate is an admission filter, not a trust filter.** It
   can drop near-duplicates when `memory.surprise_threshold` is above `0`;
   the shipped default (`0.0`) is permissive and stores everything. Novel
@@ -137,9 +140,11 @@ How this maps onto Pseudolife:
   labelled agent-origin cannot silently overwrite a user-stated fact; the
   label is the caller's, see below),
   per-entry `source` tags, `source="status"` exclusion from dream
-  extraction, the engram cross-index (every cortex fact links back to
-  its source entries, so a bad fact is auditable to the entry that fed
-  it), and — opt-in via `memory.dream.quarantine_low_trust` — the
+  extraction, the engram cross-index (a fact the dream writes from a
+  note while `memory.traces.enabled` is on, the default, links back to
+  that note, so it is auditable to the entry that fed it; a fact written
+  directly, or by the dream with tracing off, has no such link), and —
+  opt-in via `memory.dream.quarantine_low_trust` — the
   two-man rule: an untrusted agent-tier claim parks as a visible
   contender instead of taking `current`, promotable only by an explicit
   human resolve or an independent second witness. The quarantine's claim
@@ -161,11 +166,28 @@ How this maps onto Pseudolife:
   [security posture](docs/guide/security-posture.md#the-threat-model).
 - **Remediation is deletion, not correction.** If a poisoned memory lands:
   `memory_forget(scope="memory")` the entry. On Postgres that also retires,
-  in the same transaction, the current cortex facts, dream edges and lessons
-  it was the last surviving source of, and queues affected session digests
-  for regeneration. Then follow its engram links and retire any fact that
-  another source still supports (`memory_forget(scope="fact")`).
-  Supersession history is your audit trail.
+  in the same transaction, the dream edges and lessons it was the last
+  surviving source of, and queues affected session digests for
+  regeneration. It retires a cortex fact only when every note that
+  supplied it is forgotten or no longer current and no deliberate write
+  (`memory_fact_set`, `memory_set_add`, `memory_fact_resolve` or the
+  Console, whether a person or the model made the call) wrote or confirmed
+  it. It never retires a fact whose sources are not fully known: one
+  recorded before 0.30.0, or one written or since joined by a write of
+  unknown source (a dream claim tied to no note, or a dream claim or
+  store-time promotion made with `memory.traces.enabled` off). Check the
+  answer: `facts_retired` and `facts_retired_count` name what it retired,
+  and `facts_kept_unattributed` (the first 20, with
+  `facts_kept_unattributed_count` and a hint) names the current facts of
+  unknown source it can tie to the forgotten note. Those are leads, not
+  proven poison, and not a complete list: it can name facts the note never
+  supplied and miss ones it did. A fact that another current note or a
+  deliberate write still backs is kept and not named. Inspect those slots
+  and any other slot the note was about, and remove what is still poisoned
+  yourself:
+  `memory_set_remove` for one list member, `memory_fact_set` to replace a
+  value (history kept), or `memory_forget(scope="fact")` to delete the slot
+  with its history. Supersession history is your audit trail.
   Telling the agent "that was wrong" only adds a correction alongside live
   poison.
 

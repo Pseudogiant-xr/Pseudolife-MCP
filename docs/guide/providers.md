@@ -27,10 +27,13 @@ Every agent also gets, with no files touched:
 
 - the **memory tools**;
 - the MCP server **`instructions` field**: a compact statement of the
-  memory loop and startup messageboard check-in, supplied at connect time.
-  The client controls how it uses that field. It is deliberately
-  client-neutral and capped at 512 characters (guard-tested), and the stdio
-  shim forwards the running daemon's value unchanged.
+  memory loop, supplied at connect time. The client controls how it uses
+  that field. The daemon's string is deliberately client-neutral and capped
+  at 512 characters (guard-tested); the stdio shim appends the messageboard
+  check-in when its coordination adapter is up, and may put a notice above
+  it (a rejected token, a client and daemon version mismatch, a Codex hook
+  approval Codex will refuse, board state, or a daemon that did not answer
+  at startup).
 
 ## The hook-equivalent ladder
 
@@ -130,6 +133,17 @@ fall back to the shim header or idle-gap sessionization (see
 The MCP transport comes from the installer either way (stdio shim by
 default), registered with `PSEUDOLIFE_WRITER_ID=claude-code` so writes are
 attributed per provider.
+
+To register it by hand for one project, copy
+[`examples/.mcp.json`](../../examples/.mcp.json) to the project's
+`.mcp.json` and replace `/home/<user>` with your home folder. It runs the
+native launcher (on Windows, the full path of
+`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe`, with each backslash
+doubled in JSON) against the daemon URL, reading the bearer from an
+owner-only token file (the installer writes
+`~/.pseudolife-mcp/claude-code.token`; a paired machine uses the file
+pairing created); leave out `PSEUDOLIFE_MCP_TOKEN_FILE` only for a daemon
+with no bearer.
 
 Upgrading from the fallback to the plugin leaves its hooks in
 `~/.claude/settings.json`, where they duplicate the plugin's. The installer
@@ -374,7 +388,14 @@ It pins only what is ours: this repository's marketplace as Codex writes
 it (`source_type = "git"`, any spelling of its GitHub URL, no sparse
 checkout, no key Codex does not define), with no `ref` or a release tag. A branch, a commit, a
 fork or a local folder you set is left alone, with one line saying so; to
-follow a branch, set `ref` to it and every update keeps it. A checkout-mode
+follow a branch, set `ref` to it and every update keeps it. A marketplace
+that another configuration layer sets in any key (the system configuration,
+or a project's `.codex/config.toml` in a git repository that holds your
+temporary folder, even one Codex does not load because the project is not
+trusted) is left alone too, as is one where Codex reports a layer the pin
+does not recognise (managed, MDM or enterprise): the update keeps the
+marketplace as it is, and its line names the layer (with its file or
+folder where Codex reports one), which is where to look. A checkout-mode
 update never moves the ref, and neither does a release update whose shim
 step reports no installed release (one line says so). The installer pins
 only when the checkout's `plugin/` folder equals its release tag's,
@@ -415,7 +436,9 @@ approves only when every check passes:
   with a version check), after a private backup of `config.toml`; if the
   file changed meanwhile nothing is written, and `pseudolife-mcp update
   --clients-only --tag <release>` finishes the job (a plain update on a host
-  whose daemon already runs the release has nothing to do).
+  whose daemon already runs the release has nothing to do); a write whose
+  answer Codex lost is reported as unconfirmed, naming the earlier
+  `config.toml`, never as unchanged.
 
 With nothing to approve (every handler switched off, a marketplace you set
 yourself, a Codex before 0.164.0) it says nothing. Otherwise it approves
@@ -426,7 +449,8 @@ PseudoLife handlers). An approval already out of date before the update
 in `/hooks`, or rerun the installer with `--codex-hook-trust yes`, and later
 updates carry it from then on. Without a recorded answer, the approval
 steps also name both ways to say yes. A failure here never fails the
-update. Codex before 0.164.0 keeps its approvals while the hook definitions
+update, but `--codex-hook-trust` that cannot be recorded refuses the update
+before it changes anything. Codex before 0.164.0 keeps its approvals while the hook definitions
 in `plugin/hooks/hooks.json` are unchanged and asks only when one changed.
 The update moves the copy even when the release changes a definition, then
 prints the approval steps.
@@ -760,11 +784,27 @@ deny-list, applied after it):
 ```toml
 # <project>/.codex/config.toml — trusted projects only
 [mcp_servers.pseudolife-memory]
-url = "http://127.0.0.1:8765/mcp"
+command = "/home/<user>/.local/share/pseudolife-mcp/bin/pseudolife-mcp"
 enabled_tools = ["memory_search", "memory_store", "memory_outcome"]
 startup_timeout_sec = 20
 tool_timeout_sec = 60
+
+[mcp_servers.pseudolife-memory.env]
+PSEUDOLIFE_WRITER_ID = "codex"
+PSEUDOLIFE_MCP_NO_SPAWN = "1"
+PSEUDOLIFE_MCP_DAEMON_URL = "http://127.0.0.1:8765"
+PSEUDOLIFE_MCP_TOKEN_FILE = "/home/<user>/.pseudolife-mcp/<name>.token"
 ```
+
+`command` is the native launcher's full path
+(`%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows), and
+`PSEUDOLIFE_MCP_TOKEN_FILE` names the owner-only file holding the daemon's
+bearer; the token itself never goes in the config. Copy the values from
+your global registration in `~/.codex/config.toml`, including any other
+`env` keys it carries (`codex mcp get pseudolife-memory` lists the keys but
+masks their values). The bare HTTP form (`url = "http://127.0.0.1:8765/mcp"` in place
+of `command` and `env`) sends no token, so it works only against a daemon
+with no bearer.
 
 This complements the daemon's server-side
 [toolset tiers](configuration.md#toolset-tiers): tiers key the roster to
@@ -779,12 +819,18 @@ MCP wiring is first-class and scriptable (flags verified against Gemini CLI
 0.57.0):
 
 ```bash
-gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 pseudolife-memory pseudolife-mcp
-# or HTTP:
+gemini mcp add -s user -e PSEUDOLIFE_WRITER_ID=gemini -e PSEUDOLIFE_MCP_NO_SPAWN=1 \
+  -e "PSEUDOLIFE_MCP_TOKEN_FILE=$HOME/.pseudolife-mcp/gemini.token" \
+  -e PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765 \
+  pseudolife-memory "$HOME/.local/share/pseudolife-mcp/bin/pseudolife-mcp"
+# HTTP sends no token, so only for a daemon with no bearer:
 gemini mcp add -s user -t http pseudolife-memory http://127.0.0.1:8765/mcp
 ```
 
-`-s user` matters — Gemini defaults to *project* scope.
+`-s user` matters — Gemini defaults to *project* scope. The token file is
+the owner-only file holding the daemon's bearer (the installer writes
+`~/.pseudolife-mcp/gemini.token`; a paired machine uses the file pairing
+created); the token itself never goes on the command line.
 
 > **Auth caveat:** since 2026-06-18 Google no longer serves individual-tier
 > accounts (free, Google AI Pro, AI Ultra) through Gemini CLI — OAuth
@@ -813,6 +859,10 @@ use the same bank. Its global MCP config is
 }
 ```
 
+For a daemon with a bearer, add `PSEUDOLIFE_MCP_TOKEN_FILE` to `env` with
+the full path of the owner-only token file, as in the Gemini CLI command
+above.
+
 A running Antigravity picks the file up from the refresh button in
 Settings → Customizations → Installed MCP Servers, and asks per-tool
 approval on first use. Verified live 2026-08-31: tools discovered, search
@@ -830,13 +880,39 @@ file name).
 
 ## Other MCP agents (Cursor, Windsurf, Zed, Copilot CLI, …)
 
-`--client generic` prints two paste-ready `mcpServers` shapes, plus the
-usual config homes per tool:
+`--client generic` prints two `mcpServers` shapes, plus the usual config
+homes per tool:
 
 - **stdio shim**: per-session identity. It needs the `pseudolife-mcp` client
   on `PATH` or by its full path in `"command"`: the native client the
   installers set up.
-- **plain HTTP**.
+- **plain HTTP**, which sends no token, so it works only against a daemon
+  with no bearer.
+
+The printed stdio shape carries no credential either. For a daemon with a
+bearer, which is the default install, add the token file and daemon URL to
+its `env`:
+
+```json
+{
+  "mcpServers": {
+    "pseudolife-memory": {
+      "command": "/home/<user>/.local/share/pseudolife-mcp/bin/pseudolife-mcp",
+      "env": {
+        "PSEUDOLIFE_WRITER_ID": "mcp-client",
+        "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+        "PSEUDOLIFE_MCP_DAEMON_URL": "http://127.0.0.1:8765",
+        "PSEUDOLIFE_MCP_TOKEN_FILE": "/home/<user>/.pseudolife-mcp/<name>.token"
+      }
+    }
+  }
+}
+```
+
+`PSEUDOLIFE_MCP_TOKEN_FILE` names an owner-only file holding the bearer
+(one the installer or pairing wrote; see
+[adding a machine](remote-bank.md#adding-a-machine-invite-and-pair)), never
+the token itself.
 
 These agents get the tools and the server `instructions` field. There is no
 hook layer to wire, so pair the config with a standing `AGENTS.md` block

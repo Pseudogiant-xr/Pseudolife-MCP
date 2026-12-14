@@ -21,12 +21,14 @@ can be undone.
 
 ## The threat model
 
-**The write path is the agent.** Nothing writes to the **bank** except MCP
-tool calls made by your model. A hostile web page, README, or ingested
-document cannot write directly — it can only try to convince the model to
-call `memory_store` or `memory_fact_set` on its behalf. That
-instruction-following boundary belongs to the model and its host, not to
-this server. Assume it fails occasionally.
+**The write path is the agent.** A hostile web page, README, or ingested
+document cannot write to the **bank** directly — it can only try to
+convince the model to call `memory_store` or `memory_fact_set` on its
+behalf, and the dream may then consolidate what was stored. Other writers,
+such as the Console's write routes and the daemon's own dream and lesson
+passes, act for whoever holds Console access or on what is already stored.
+That instruction-following boundary belongs to the model and its host, not
+to this server. Assume it fails occasionally.
 
 **Dreams amplify.** The **dream** pass promotes episodic text into
 canonical **cortex** facts, and cortex facts outrank raw entries at recall
@@ -119,12 +121,12 @@ mitigation that is off by default is a mitigation you have not got yet.
 | **Review-queue judges** (links, junk, lesson/world duplicates, deep-dream link candidates) | Same class of risk, scoped narrower: `link_judge_mode`'s `auto` accepts/rejects edge proposals (reversible via `memory_graph_unrelate`/supersede); `junk_judge_mode`'s `auto` deletes only under a structural evidence bar (degree <= 2, at most one fact slot); `curation_judge_mode`'s `auto-distinct` is a reversible dismissal, its `auto` retires (not deletes) the losing lesson/world slot; `candidate_judge_mode` turns deep-dream link candidates into filed proposals or dismissed pairs | `shadow` for links/junk/curation (verdict recorded, nothing applied); `candidate_judge_mode` off |
 | **Unreachable-orphan sweep** (`orphan_sweep`) | Deletes entities carrying no evidence at all (no edge, fact, lesson, alias, scope or proposal) once older than `orphan_min_age_days`, capped per pass — the one review-queue mechanism that is a plain delete, not a judged accept/reject | Off — the one destructive default that would fire unattended on the first apply after an upgrade |
 | **Dream rollback journal** (schema v27) | Blast radius of one bad consolidation pass. Every dream records a run row plus a per-claim pre-image of what each slot held before the write; `memory_dream(action="rollback")` replays it to revert the latest committed pass | On |
-| **Engram cross-index** | Attribution and cleanup: every cortex fact links back to the source entries that produced it, so a bad fact is traceable to the entry that fed it and the rest of that entry's output can be found | On |
+| **Engram cross-index** (`memory.traces.enabled`) | Attribution and cleanup: a fact the dream writes from a note links back to that note, so a bad fact is traceable to the entry that fed it and the rest of that entry's output can be found. A fact written directly, or by the dream with tracing off, has no such link | On |
 | **Supersession history** (**HLC**-ordered) | Audit. Nothing is silently overwritten, so "when did this value change, and which writer changed it" is answerable after the fact via `memory_history` | On |
 | **Writer keying / per-principal tokens** | Narrows the blast radius of a leaked credential: a matched per-principal token *becomes* its caller's writer id, where the singular shared token's holder may assert any writer via `X-PL-Writer` | Single token / open loopback |
 | **Source exclusion from consolidation** (`memory.dream.exclude_sources`, default `consolidation` / `reflection` / `status` / `log` / `digest`) | Keeps high-volume, low-value chatter out of the dream's input entirely — those entries stay searchable but are never mined for facts or graph edges, shrinking the surface that can reach canonical authority | On |
 | **Serving-side quarantine** (`stale_policy`: `annotate` \| `demote` \| `quarantine`) | Not poisoning per se, but the same family: a fact past twice its TTL is flagged `stale`, can be demoted below fresh records, or — at `quarantine` — has its `value` replaced by a wrapper with the original moved to `last_known_value`, so a rotted value cannot be read as current. `stale: true` means *re-verify at the source*, never "the value is wrong" | `annotate` (flag only) |
-| **`memory_forget` + engram links** | Remediation. `scope="memory"`/`"fact"` hard-delete; `scope="lesson"`/`"world"` retire (status flips, row kept with a `store_decisions` audit trail, undoable via `restore_slot` until compaction purges it) — a poisoned lesson/world fact is contained, not purged, until then. Forgetting an entry also retires the facts, dream edges and lessons it alone supported (Postgres); the links tell you what else to retire | On |
+| **`memory_forget` + engram links** | Remediation. `scope="memory"`/`"fact"` hard-delete; `scope="lesson"`/`"world"` retire (status flips, row kept with a `store_decisions` audit trail, undoable via `restore_slot` until compaction purges it) — a poisoned lesson/world fact is contained, not purged, until then. Forgetting an entry also retires the dream edges and lessons it alone supported, and each fact whose every note is gone unless a deliberate write backs it (Postgres); it keeps facts of unknown source and names those it can tie to the entry (`facts_kept_unattributed`), so what remains is yours to inspect and remove | On |
 
 Three of these deserve their exact claim restated, because overselling them
 would be the same failure this page is about:
@@ -199,22 +201,47 @@ problem than the limitation it hides.
 
 1. **Do not try to correct it conversationally.** That leaves live poison
    with a correction beside it.
-2. **Find it and delete it** — `memory_forget(scope="memory", ...)` for the
-   entry. On Postgres the same transaction retires what it alone supported:
-   current cortex facts with no other current source entry (kept as
-   history), dream edges with no other current evidence, and lessons whose
-   last lineage entry it was; session digests that drew on it are retired
-   and queued for regeneration.
-3. **Follow the engram links** — `memory_fact_get` reports `source_entries`;
-   a fact that still has another surviving source stays current, so retire
-   it yourself if it is poisoned too (`memory_forget(scope="fact", ...)`).
+2. **Find it, and follow the engram links before you delete it** —
+   `memory_fact_get` on a scalar slot the note may have fed reports
+   `source_entries`, the notes a dream traced to that slot. The forget
+   removes the note's traces and its `entry:<id>` tokens, so read them
+   first. They list only notes a dream traced while `memory.traces.enabled`
+   was on, never facts written directly or with tracing off.
+3. **Delete it** — `memory_forget(scope="memory", ...)` for the entry. On
+   Postgres the same transaction retires dream edges with no other current
+   evidence and lessons whose last lineage entry it was; session digests
+   that drew on it are retired and queued for regeneration. A cortex fact
+   retires (kept as history) only when every note that supplied it is
+   forgotten or no longer current and no deliberate write
+   (`memory_fact_set`, `memory_set_add`, `memory_fact_resolve`, the
+   Console) wrote or confirmed it, whoever made the call.
+4. **Read the answer, then remove what is left** — `facts_retired` (the
+   first 20) and `facts_retired_count` name the facts it retired.
+   `facts_kept_unattributed` (the first 20, with
+   `facts_kept_unattributed_count` and a hint) names the current facts of
+   unknown source it kept and can tie to the note (by the note's id in
+   their provenance, or a slot traced only to forgotten notes): facts
+   recorded before 0.30.0, or written or since joined by a dream claim tied
+   to no note or by a dream claim or store-time promotion with
+   `memory.traces.enabled` off. They are leads, not proven poison: the list
+   can name facts the note never supplied and miss ones it did, such as a
+   contender or a fact at a slot another current note also traces, and
+   past the first 20 only the count remains. A fact another current note or
+   a deliberate write still backs stays current and is not named. Inspect
+   each named slot, each slot you noted in step 2 and any other slot the
+   note was about (`memory_fact_get`, `memory_history`), and remove what is
+   still poisoned at its own granularity: `memory_set_remove` for one list
+   member, `memory_fact_set` to replace a value (history kept), or
+   `memory_forget(scope="fact", ...)` to delete the slot with its history.
    Dream edges extracted before schema v51 carry no evidence rows and are
    not retired by the cascade.
-4. **If a dream did it, roll the pass back** —
+5. **If a dream did it, roll the pass back** —
    `memory_dream(action="runs")` to find it, then
    `memory_dream(action="rollback")`, which restores each touched slot's
-   pre-image.
-5. **Read the history** — `memory_history(entity)` gives the dated causal
+   pre-image, except a value, member or contender whose every note was
+   forgotten: that row is reported `partial:source_forgotten` (a contender
+   under `contender_not_restored`).
+6. **Read the history** — `memory_history(entity)` gives the dated causal
    chain, which is how you find what else arrived alongside it.
 
 ## Hardening checklist

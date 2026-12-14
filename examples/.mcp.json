@@ -1,12 +1,13 @@
 {
-  "_comment": "Copy to your project's .mcp.json or merge into ~/.claude/mcp_servers.json. Points at the v0.2 stdio shim (pseudolife-mcp.exe), which connects every session to the shared daemon and auto-starts it if absent. Replace C:\\path\\to\\Pseudolife-MCP with your clone path. The DATABASE_URL matches ops/docker-compose.yml defaults. For the daemon-less v0.1 escape hatch use command python -m pseudolife_memory.cli embedded instead.",
   "mcpServers": {
     "pseudolife-memory": {
-      "command": "C:\\path\\to\\Pseudolife-MCP\\.venv\\Scripts\\pseudolife-mcp.exe",
+      "command": "/home/<user>/.local/share/pseudolife-mcp/bin/pseudolife-mcp",
+      "args": [],
       "env": {
+        "PSEUDOLIFE_WRITER_ID": "claude-code",
+        "PSEUDOLIFE_MCP_NO_SPAWN": "1",
         "PSEUDOLIFE_MCP_DAEMON_URL": "http://127.0.0.1:8765",
-        "PSEUDOLIFE_MCP_DATABASE_URL": "postgresql://pseudolife:pseudolife@127.0.0.1:5433/pseudolife_memory",
-        "PSEUDOLIFE_MCP_DATA_DIR": "%USERPROFILE%\\.pseudolife-mcp"
+        "PSEUDOLIFE_MCP_TOKEN_FILE": "/home/<user>/.pseudolife-mcp/claude-code.token"
       }
     }
   }

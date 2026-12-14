@@ -227,6 +227,46 @@ Whole-selection validation does not provide transactional rollback for later
 encoding or storage failures. Operational failure recovery remains a separate
 limitation of explicit corrections.
 
+### Which notes supplied a fact
+
+A fact's `provenance` list records its sources in tokens only the daemon
+writes (caller-supplied provenance never carries them, and the whole
+`entry:` prefix is reserved):
+
+- **`entry:<id>`** — a note the dream took the fact from or confirmed it
+  with, or the stored note a store-time promotion
+  (`memory.cortex.auto_promote`) took it from, while `memory.traces.enabled`
+  is on. A fact many notes confirm carries one per note.
+- **`hand`** — a deliberate write (`memory_fact_set`, `memory_set_add`,
+  `memory_fact_resolve`, or their REST and Console routes) created or
+  confirmed it.
+- **`unattributed`** — its sources can no longer be told apart: a write of
+  unknown source joined it, or a later write naming a source landed on a
+  fact recorded before 0.30.0. Nothing removes it.
+- **`sources_forgotten`** — a forget removed its last source. It changes no
+  attribution; it tells such a fact apart from one recorded before 0.30.0.
+
+A fact recorded before 0.30.0 carries none of these, and a dream claim the
+extractor tied to no note, or any dream claim or promotion with traces off,
+adds no `entry:<id>`, so such a fact's sources are unknown. Every answer that
+returns a fact's `provenance` shows the tokens; `memory_fact_get` returns it
+with `verbose=True`.
+
+**What forgetting a note does to its facts.** `memory_forget(scope="memory")`
+retires a current or contested fact only when a forgotten note supplied it,
+every note that supplied it is forgotten or no longer current, and no `hand`
+write backs it. It removes the forgotten notes' `entry:<id>` tokens from
+every version of every fact, history included. A fact of unknown source is
+never retired by a forget: the current ones it can tie to a forgotten note
+(by the note's `entry:<id>`, or a slot traced only to forgotten notes) are
+named in `facts_kept_unattributed` (the first 20, with
+`facts_kept_unattributed_count` and a hint naming `memory_set_remove`,
+`memory_fact_set` and `memory_forget(scope="fact")`), and that list can
+include facts the note never supplied and miss ones it did. Retired facts are named in
+`facts_retired` (the first 20) with `facts_retired_count`; neither key
+appears when there is nothing to name. For removing poison, see [If you
+think a memory is poisoned](security-posture.md#if-you-think-a-memory-is-poisoned).
+
 ### Who said it, and how exactly must it survive? (schema v35)
 
 Two labels ride on every entry and every fact, set at write time and
@@ -510,7 +550,10 @@ its limits are deliberate trade-offs, not guarantees:
   storing the text `None`.
 - `memory_dream(rollback)` restores the previous value as a direct write,
   so a restored value the dream had consolidated is protected from later
-  dream claims until it is changed directly.
+  dream claims until it is changed directly. A value, member or contender
+  whose every note was forgotten is not restored: the rollback reports
+  `partial:source_forgotten` for it (a contender under
+  `contender_not_restored`).
 
 **A dream claim never replaces a value a direct write set.** When the
 current value's `user` or `action` tier comes from a direct write
@@ -559,8 +602,8 @@ A shorter value, from the dream or from `memory_fact_set`, that repeats
 most of the current value's words counts as such an echo and keeps the
 current value. It does not count when it adds or drops a number (in digits
 or in words, such as "six months" to "nine months"), a date, a time unit, a
-frequency or a measurement unit, adds a state, a tense or a new name, or
-carries a negation: then it is a correction and supersedes or parks like any
+frequency or a measurement unit, adds a quantifier, comparative, state,
+tense or modal word or a new name, or carries a negation: then it is a correction and supersedes or parks like any
 other new value. The rule compares words, not their order, so a correction
 that only reorders the same words ("from Sydney to Melbourne") is still an
 echo.
@@ -583,9 +626,25 @@ memory_fact_resolve("db", "host", accept=True)   # human said yes -> adopt (user
 
 If the slot has since become a **set** (see [Conversion
 rules](#conversion-rules)), `accept=True` is refused with
-`reason: "slot_holds_set"` — a scalar contender cannot replace a member set,
-so adopt the value with `memory_set_add` instead — while `accept=False`
-always works and is how an operator dismisses such a contender.
+`reason: "slot_holds_set"` and a `hint` — a scalar contender cannot replace a
+member set, so adopt the value with `memory_set_add` instead — while
+`accept=False` always works and is how an operator dismisses such a
+contender. An add that stores the parked value as a new member settles the
+contender; one that answers `member_confirmed` (a member with the same text
+already holds it) or `member_capped` leaves it parked, so discard it with
+`accept=False`.
+
+**A long value comes back short.** Over MCP, a `memory_fact_set` answer
+cuts `value` (when it is the value sent and the answer is not `contested`)
+and the history links `supersedes_value` and `superseded_by_value` (on the
+answer and on a `contested` answer's `current`) to at most their first 200
+bytes, never inside a character, followed by `…`, with the full length in
+bytes as `<field>_bytes`; a field of 200 bytes or less comes back as it
+was. A `contested` answer keeps both competing values (`value` and
+`current.value`) whole, as does a `confirmed` answer whose kept value is
+not the one sent. `memory_history(entity, attribute)` (full tier) returns
+every value whole, and the REST route `/api/facts/set`, the dream,
+`memory_set_add` and `memory_fact_resolve` answer with the record whole.
 
 `assistant` is the floor tier: a fact the **assistant** stated in a turn.
 The shipped extraction prompt asks for a `speaker` label since 2026-09-05
@@ -777,8 +836,9 @@ lineage row; re-deriving one that has none (an explicit write, or a lesson
 from before lineage existed) never attaches any.
 
 A lesson retires only when an explicit forget (`memory_forget(scope="memory")`)
-removes the **last** entry of its lineage. This follows the v51 forget
-cascade for facts and dream edges with one difference: that cascade counts
+removes the **last** entry of its lineage. This follows the forget rule for
+facts ([Which notes supplied a fact](#which-notes-supplied-a-fact)) and the
+v51 cascade for dream edges with one difference: those count
 only current sources, while a superseded entry still supports a lesson,
 because a correction is often what the lesson is about. Superseding a source (a
 correction), consolidating it into a merged note and capacity eviction never
@@ -999,9 +1059,9 @@ provenance stamp** so the agent has a real sense of *when* a fact held and
   Claude session, and the dream are all distinguishable.
 
 Reads surface this: a serialised fact includes the stamp plus a human `age`
-("3 days ago"), and **`memory_history(entity, attribute)`** returns the
-full version timeline — current + superseded, oldest→newest, each
-attributed. The supersession log records the writer/session too. Since
+("3 days ago"), and **`memory_history(entity, attribute)`** (full tier)
+returns the full version timeline — current + superseded, oldest→newest,
+each attributed, values whole. The supersession log records the writer/session too. Since
 2026-09-04 the *stamp itself* — `tx_time`, `valid_time`, `writer_id`,
 `session_id` — is served by `memory_fact_get(..., verbose=True)`; the
 default record carries `asserted_at`/`age`, `last_confirmed` and the

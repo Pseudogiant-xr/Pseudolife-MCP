@@ -177,6 +177,48 @@ by checkout-mode `update --checkout` is left to that command: the installer
 refuses and names it. `--engine` applies only to a Docker install, so a
 client-only install refuses it.
 
+**PostgreSQL on a rerun.** A rerun that would not replace the PostgreSQL
+container leaves it as it is and takes no backup. When it would (a rebuilt
+image or a changed definition), or when Compose's dry run cannot say, the
+installer first takes the steps release-mode `pseudolife-mcp update` takes:
+it checks that the new definition can start on the bank (the same mounts,
+data directory and owner), compares the new image's OS release, C
+library, ICU library and PostgreSQL major with the running server's, backs
+the bank up and tags the running image `pseudolife-pg:18-pre-install-<time>`.
+The checkout's backup script writes that backup to `<checkout>/data/backups`,
+where its own retention rotates it (7 days by default); a checkout without
+the script uses update's built-in backup, in `~/.pseudolife-mcp/backups`.
+Only then does the installer recreate PostgreSQL and wait for the same
+cluster to report healthy, and it puts the previous image back if that fails or if PostgreSQL came up on an
+image it did not check. A refusal names its cause and fix
+([Installer refusals](#installer-refusals)).
+
+Before the recreate and again at the end, the installer prints the command
+that brings PostgreSQL back on its previous image. Run that printed line,
+which names this run's files. Its shape follows; when the run had
+`PSEUDOLIFE_IMAGE_TAG` set, the line sets it first (`PSEUDOLIFE_IMAGE_TAG=<value>`,
+in PowerShell `$env:PSEUDOLIFE_IMAGE_TAG='<value>';`):
+
+```text
+docker compose -p pseudolife-mcp --env-file <checkout>/ops/.env -f <checkout>/ops/docker-compose.yml <this run's other -f files> -f ~/.pseudolife-mcp/update-engine/docker-compose.rollback-pg-<time>-<id>.json up -d --no-deps --no-build --timeout 120 --pull never --force-recreate pseudolife-pg
+```
+
+It recreates PostgreSQL from the current Compose definition with only the
+image set back, so a setting the rerun changed (the account, capabilities,
+healthcheck or environment) stays changed: the old image alone does not roll
+those back.
+
+**Known gap (issue #2417).** An image tag that another build or pull moves
+after the installer's last check of it and before Compose creates the new
+container is not refused beforehand. The installer finds it after the
+recreate and puts PostgreSQL back on its previous image, or prints the
+command that does if that fails, but until then the daemon can reach a
+server on an image whose collations were never compared. That window is
+five Docker calls allowed 60 seconds each (normally a few seconds in all),
+then the create inside one Compose call allowed 1,800 seconds. Those are
+limits on each Docker client call, which a timeout stops while Docker may
+finish what it started, not a bound on the window's elapsed time.
+
 ## Native client
 
 The installers install only the native client. It runs its setup and
@@ -209,6 +251,11 @@ a tunnel the Python client registered to start by itself. If that tunnel
 refusal comes only after an earlier step changed the host, the install stops
 part way and says so: the steps it completed are kept, and a rerun finishes
 once the autostart is removed.
+
+A checkout of `master` is ahead of its release when its installers need a
+newer installer protocol than that release's client answers (between 0.29.0
+and 0.30.0, protocol 6 where the 0.29.0 client answers 5), so run the
+installer of a release tag, which matches that release's client.
 
 The Windows x64 native client bundles its C runtime starting with 0.25.1.
 If an older archive fails to start because a system library is missing
@@ -314,6 +361,32 @@ message, then rerun the original installer:
 | `--tunnel` / `-Tunnel` | Rerun without it: the tunnel was retired ([Tunnels](tunnels.md)). |
 | The Rust daemon needs its bearer token, and this install would mint none: `--no-token` (`-NoToken`), or `--transport http` (`-Transport http`) with no token set, given now or recorded in `ops/.env` by an earlier run (exit 2) | Rerun with `--no-token=0 --transport shim` (Windows: `-NoToken:$false -Transport shim`), which clears both if an earlier run recorded them, so the installer mints a token. Or set `PSEUDOLIFE_MCP_TOKEN` in `ops/.env` yourself and rerun with the same flags, which keep that token; `--transport shim` matters either way, because an HTTP registration carries no token, so the daemon refuses its calls. |
 | A client-only install given `--no-token`, `--no-token=0` or `--transport http` (Windows: `-NoToken`, `-NoToken:$false` or `-Transport http`) | Drop them: they configure a local daemon or a registration that cannot carry the token, and the token is the remote daemon's, given with `--pairing-code` or `--token-file` (`-PairingCode`, `-TokenFile`). |
+| `PostgreSQL's container pseudolife-mcp-postgres is paused` (named before anything else) | An installer run pauses it for a few seconds while it keeps a copy of it, and a run stopped in those seconds leaves it paused. If no other installer run is under way, run `docker unpause pseudolife-mcp-postgres`, then rerun. |
+
+A Docker install's PostgreSQL step ([PostgreSQL on a rerun](#daemon-engine))
+can refuse later, after `ops/.env` was written and, on a build, after the
+images were built. Except where a pause row below says otherwise, a refusal
+before the recreate and before the other services start leaves PostgreSQL as
+the run found it and starts no other service (a missing daemon container may
+have been created, not started). Every refusal names its cause and fix, and
+the next run checks again:
+
+| What the PostgreSQL step found | Recovery |
+|---|---|
+| `docker pause pseudolife-mcp-postgres failed or did not answer in time` | The pause may still have taken effect, or another installer run may hold the container paused for its own copy. If `docker ps` shows `pseudolife-mcp-postgres` as Paused and no other installer run is under way, run `docker unpause pseudolife-mcp-postgres`, then rerun. The installer keeps no record of a run in progress, so confirm that yourself: no installer still running in another terminal, script or agent session against this Docker host. |
+| `Docker could not unpause pseudolife-mcp-postgres after keeping a copy of it` | This run paused it: run `docker unpause pseudolife-mcp-postgres`, then rerun. |
+| The new image `has` a different OS release, C library, ICU library or PostgreSQL major than the running server, or `does not report` them | Moving the bank there is a migration of its own (issue #2225): check out the release this bank runs on (`git checkout v<version>`) and rerun its installer. |
+| `the installer could not read the OS release, C library, ICU library and PostgreSQL major` | Rerun once `pseudolife-mcp-postgres` is running and Docker can start the image the message names. |
+| `the backup failed`, or another backup refusal | Fix the error the backup printed above it, then rerun. PostgreSQL was not replaced. |
+| `now names another image than the one the installer checked` | Another build or pull ran meanwhile: rerun once it has finished. |
+| A PostgreSQL container under another name (`remove the container_name override for pseudolife-pg`) | Remove that `container_name` override, then rerun: the installer moves PostgreSQL only as `pseudolife-mcp-postgres`. |
+| The image a stopped PostgreSQL container was created from is gone (`start it (docker start pseudolife-mcp-postgres)`) | Run `docker start pseudolife-mcp-postgres`, then rerun: the installer copies only a running container. |
+| The container holds files outside its volumes (`See docker diff pseudolife-mcp-postgres`) | They could be bank data, so no copy was made. Rerun once `docker diff pseudolife-mcp-postgres` lists only `/run/postgresql`. |
+| `PostgreSQL came up on` an image the installer did not check | It is back on its previous image; rerun. If putting it back failed too, the message prints the command that does it. |
+| The new definition would start PostgreSQL on other data, a new empty cluster, a data directory owned by another uid, or a cluster whose identity cannot be read | Nothing was changed. Make the fix the message names (`PSEUDOLIFE_BANK_VOLUME`, a bind directory, `PGDATA` in the override file, the `chown` it prints, or starting the container), then rerun. |
+| `the pseudolife-mcp-postgres container is not healthy` | Read `docker logs pseudolife-mcp-postgres`, fix the cause, then rerun. |
+| `PostgreSQL did not start on this release's definition` | PostgreSQL is back on its previous image; report the cause at the issue tracker the message names before rerunning. If restoring it failed too, the bank volume is unchanged and the backup holds it: run the command the message prints, then rerun. |
+| Docker or Compose did not answer or could not render the stack, the build or `up` failed, the rollback image could not be kept or tagged, or PostgreSQL or its files changed during the backup | Fix what the message names (often `docker info`, `ops/.env`, the override files or free disk space), then rerun. |
 
 ## Running under Portainer or another stack manager
 
@@ -497,6 +570,38 @@ Choose one path, then redeploy with the same env file:
   --build`. This path needs the checkout/build context and a manager that
   supports local builds; keep the default two-image file for GHCR-only hosts.
 
+Run directly, `pseudolife-mcp extractor-shim install-autostart claude|codex`
+registers the stable `pseudolife-mcp` launcher (a checkout build registers
+itself), so the shim follows updates; `--native-exe` names another program on
+purpose. `pseudolife-mcp update` moves a registration under the default name
+(`pseudolife-sonnet-shim.service` / `pseudolife-codex-shim.service`, or the
+Windows tasks `Pseudolife Claude Shim` / `Pseudolife Codex Shim`) that still
+runs a numbered runtime onto the launcher, changing only its program. A
+registration under another `--name` is outside this, and a disabled task
+does not start at all.
+
+When update cannot make that move (from a normal shell it cannot change a
+Windows task an elevated PowerShell registered, which every S4U task is), its
+note says the autostart still runs a numbered runtime and names the command
+that moves it. If that runtime is still installed, the task can be left as
+it is: it keeps starting that version and update keeps the runtime, so do
+not remove it by hand. To follow later releases, run the printed command
+once, as the same user, from Windows PowerShell opened with Run as
+administrator; it carries over the task's settings file and, where the task
+has them, `--repo`, `--receipt-dir` and `--task-logon-type S4U`, and names
+the stable launcher both as the program and as `--native-exe`. For a Claude task on the default settings file it is:
+
+```powershell
+$launcher = Join-Path $env:LOCALAPPDATA 'pseudolife-mcp\bin\pseudolife-mcp.exe'
+& $launcher extractor-shim install-autostart claude --env-file "$env:USERPROFILE\.pseudolife-mcp\extractor-shims.env" --native-exe $launcher
+```
+
+If the note says the runtime is no longer installed, the task cannot start
+until that command runs. Update rewrites the apply command on the first line
+of a Windows settings file only after a move, and only when the line is
+exactly as `install-autostart` wrote it; otherwise use the command in
+update's output, not that line.
+
 If the Console owns the extractor settings (`extractor_source: config`),
 configure its Extractor panel there instead. Check `pseudolife-mcp doctor`
 and the Console's dream status after enabling an extractor.
@@ -523,6 +628,17 @@ recognizes the compose project from container labels when the original compose
 files exist on the host (for example, a plain compose folder or a manager with
 a shared compose directory). Keep that env file available and identical to the
 manager's environment, especially passwords, tokens and legacy volume names.
+
+The three ways PostgreSQL can change here protect the bank differently.
+Release-mode update backs the bank up and tags the daemon's rollback image
+before anything moves, and recreates PostgreSQL itself only when the shipped
+Compose files (an installer's or update's) created it, so on this stack it
+leaves PostgreSQL as it is; with `--no-backup` it leaves PostgreSQL as it is
+everywhere. An installer rerun, which this stack's hosts run client-only
+(above), backs up, checks the new image and tags the running one before it
+replaces PostgreSQL ([PostgreSQL on a rerun](#daemon-engine)). A manager
+redeploy runs neither, so it takes no backup, compares no image and tags
+nothing for rollback.
 
 If the manager keeps its compose files inside its own container (Portainer
 commonly does), update finds them missing on the host and refuses, naming

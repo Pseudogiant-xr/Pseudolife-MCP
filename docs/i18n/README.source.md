@@ -1,4 +1,4 @@
-<!-- i18n-source: v17 (2026-12-10) — canonical English text for the translated
+<!-- i18n-source: v18 (2026-12-14) — canonical English text for the translated
      front doors in this directory. Translators: keep every fenced code block
      byte-identical (commands are never translated); keep "Pseudolife-MCP",
      "Claude Code", "Codex", "MCP", "Cortex Console", and tool names like
@@ -88,8 +88,9 @@ ops\install.ps1         # Windows (pwsh 7+)
 The installer checks prerequisites (printing one exact fix line for anything
 missing) and asks which dream extractor to use — a Claude model via your
 Max plan (the lightest install), the Claude shim with the bundled local
-model as automatic fallback, the same two shapes with a GPT-5.6 model on a
-ChatGPT plan (via the Codex CLI), or the bundled local model alone, which
+model as automatic fallback, the same two shapes with an OpenAI model on a
+ChatGPT plan (via the Codex CLI), the same two shapes with any
+OpenAI-compatible server you name, or the bundled local model alone, which
 needs no plan at all. It then brings the stack up, wires the selected
 clients (session hooks where the client has a hook system, and the MCP
 transport registration), and health-checks the daemon. It is idempotent:
@@ -101,7 +102,8 @@ The plugin's memory session-start hook — the same one verified Codex hooks
 run — serves a compact core of the memory-loop guidance and a bounded live
 briefing; the plugin also adds per-prompt reminders and the `/dream` +
 `/memory-status` commands. Without the plugin, the installer's Claude Code
-`settings.json` hook delivers the briefing alone. Neither serves the full
+`settings.json` hooks deliver a compact briefing at session start and a
+per-turn note when the memory changed. By default neither serves the full
 memory-loop guidance: for that, append `examples/CLAUDE.memory.md` to your
 `CLAUDE.md` or `AGENTS.md`. The MCP server itself is registered by the
 installer, so the plugin never doubles its tools. To add the plugin by
@@ -126,9 +128,10 @@ The agent stores one claim at a time as it works (`memory_store`,
 sessions, the **dream** distils the stream into canonical facts, graph
 relations, and procedural lessons. Where session hooks are installed — the
 Claude Code plugin, the installer's Claude Code `settings.json` hook, or
-verified Codex hooks — a briefing at every session start injects what the
-memory is unsure about, lessons from past work, and where you left off. The
-installer wires no hooks for Gemini CLI or other MCP agents, so those
+verified Codex hooks — a briefing at the start of a new session injects what
+the memory is unsure about, lessons from past work, and where you left off,
+and a resumed or compacted session gets a shorter pointer to it instead. The
+installer sets up no such hooks for Gemini CLI or other MCP agents, so those
 setups get no briefing; the MCP
 server's own short instructions still ask the agent to search memory at
 task start. Retrieval blends semantic search over the associative store
