@@ -3678,8 +3678,10 @@ attention or which repeated search led to an outcome.
 projection. Older events, REST calls, warmup probes and interrupted writes
 can lack the observation. With none in the window the section reports
 `status: "absent"`. The other rank and credit statistics still describe
-the candidate lists. A failed update leaves the search available and
-increments `retrieval_log.write_errors`. Blank queries bypass retrieval,
+the candidate lists. The daemon waits up to 500 ms for this optional
+update. A failure or timeout increments `retrieval_log.write_errors` and
+leaves the reply available. An update already sent may still commit after
+a timeout. Blank queries bypass retrieval,
 and disabling `memory.retrieval_log.enabled` stops new observations along
 with the event log.
 

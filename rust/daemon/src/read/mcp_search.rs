@@ -133,6 +133,10 @@ fn mcp_memory_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
 /// One statement makes interruption indistinguishable from an older writer
 /// until the whole record commits. Never replace the ranking or credit inputs.
 async fn attach_projection(db: &tokio_postgres::Client, event_id: i64, observation: Value) {
+    // Bound the optional work, including the writer queue. Dropping the
+    // future cannot recall an already sent statement, so a timeout means
+    // unknown completion. Never retry or cancel the shared connection.
+    const BUDGET: std::time::Duration = std::time::Duration::from_millis(500);
     let write = crate::txn::with_client(db, |db| async move {
         db.execute(
             "UPDATE retrieval_events SET params = jsonb_set(params, '{mcp_serve}', $1) \
@@ -140,11 +144,10 @@ async fn attach_projection(db: &tokio_postgres::Client, event_id: i64, observati
             &[&observation, &event_id],
         )
         .await
-    })
-    .await;
-    if !matches!(write, Ok(1)) {
+    });
+    if !matches!(tokio::time::timeout(BUDGET, write).await, Ok(Ok(1))) {
         crate::read::stats::record_retrieval_log_error();
-        eprintln!("MCP search projection could not be recorded for event {event_id}");
+        eprintln!("MCP search projection write unconfirmed for event {event_id}");
     }
 }
 

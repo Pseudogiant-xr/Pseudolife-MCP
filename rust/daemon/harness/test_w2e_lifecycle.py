@@ -322,6 +322,10 @@ def _searched(state, event_id, query, served, params, created_at=10.5):
     ("bm25", "/rows/public.retrieval_events/rows"),
     ("surprise", "/rows/public.retrieval_events/rows"),
     ("params", "/rows/public.retrieval_events/rows"),
+    ("projection", "/rows/public.retrieval_events/rows"),
+    ("missing-projection", "missing MCP projection"),
+    ("age", "projection age outside"),
+    ("elapsed", "projection elapsed time outside"),
     ("clock", "clock outside the search's window"),
     ("extra-event", "/rows/public.retrieval_events/rows"),
     ("unlogged", "did not log retrieval event 3"),
@@ -340,6 +344,12 @@ def test_restart_search_is_pinned_to_the_fixture_ranking(harness, change, expect
     assert [(row["entry_id"], row["score"]) for row in want["served"]] == [(1, 1.3), (2, 1.0)]
     served = copy.deepcopy(want["served"])
     params = copy.deepcopy(want["params"])
+    params["mcp_serve"] = {
+        "version": 1, "top_k": 2, "elapsed_ms": 12.5,
+        "entries": [{"entry_id": i + 1, "rank": i, "rendered_chars": len(text),
+                     "truncated": False, "superseded": False, "age_seconds": 0.5 - i / 10}
+                    for i, text in enumerate((first, second))],
+    }
     for row in served:
         row["components"]["dense"] = 0.99999994  # the daemon's f32 cosine
     if change == "rank":
@@ -354,6 +364,14 @@ def test_restart_search_is_pinned_to_the_fixture_ranking(harness, change, expect
         served[0]["components"]["surprise"] = 0.5
     elif change == "params":
         params["min_score"] = 0.1
+    elif change == "projection":
+        params["mcp_serve"]["entries"][0]["rank"] = 1
+    elif change == "missing-projection":
+        del params["mcp_serve"]
+    elif change == "age":
+        params["mcp_serve"]["entries"][1]["age_seconds"] = 10
+    elif change == "elapsed":
+        params["mcp_serve"]["elapsed_ms"] = 1000
     after = before if change == "unlogged" else _searched(
         before, 3, harness.RESTART_QUERY, served, params,
         created_at=99.0 if change == "clock" else 10.5)
