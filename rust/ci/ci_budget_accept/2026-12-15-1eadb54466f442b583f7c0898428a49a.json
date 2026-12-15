@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "220e2cc9ed058839",
+  "fingerprint": "10a90d9ddebab041",
+  "reason": "The existing pytest step adds model-free MCP reply and file checks in the same process. The native daemon test is opt-in and skips here. No new job, dependency, service or build."
+}
