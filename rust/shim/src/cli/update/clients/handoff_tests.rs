@@ -61,6 +61,7 @@ fn parent(allow_downgrade: bool) -> Parent<'static> {
     Parent {
         own_version: OWN,
         daemon_url: URL,
+        saved_origin: false,
         allow_downgrade,
         quiet: true,
         retry_program: "pseudolife-mcp-old".into(),
@@ -216,11 +217,26 @@ fn hand_off_runs_the_remaining_steps_in_the_new_runtime() {
     assert!(*quiet);
     let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     assert_eq!(get(HANDOFF_ENV), Some("4242".into()));
+    assert_eq!(get(SAVED_ORIGIN_ENV), None);
     assert_eq!(get(HANDOFF_RUNTIME_ENV), Some("/runtimes/000001".into()));
     // The report was read, then its private scratch directory removed.
     let report = spawn.report_seen.borrow().clone().unwrap();
     assert!(!report.exists());
     assert!(!report.parent().unwrap().exists());
+}
+
+#[test]
+fn saved_client_origin_survives_the_handoff_environment() {
+    let mut parent = parent(false);
+    parent.saved_origin = true;
+    let env = parent.environment(Path::new("report.json"));
+    let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+    let child = inherited(
+        get(HANDOFF_ENV),
+        get(HANDOFF_REPORT_ENV),
+        get(SAVED_ORIGIN_ENV),
+    );
+    assert!(child.saved_origin);
 }
 
 #[test]
@@ -504,25 +520,30 @@ fn a_failing_child_carries_its_exit_code_and_fails_the_ladder() {
 
 #[test]
 fn only_an_all_digit_pid_marks_a_handed_off_run() {
-    let got = inherited(Some("4242".into()), Some("/tmp/report.json".into()));
+    let got = inherited(Some("4242".into()), Some("/tmp/report.json".into()), None);
+    assert!(!got.saved_origin);
     assert_eq!(got.from.as_deref(), Some("4242"));
     assert_eq!(got.report, Some(PathBuf::from("/tmp/report.json")));
     for pid in ["", "12a", "-1", " 7"] {
         assert_eq!(
-            inherited(Some(pid.into()), Some("/tmp/report.json".into())),
+            inherited(
+                Some(pid.into()),
+                Some("/tmp/report.json".into()),
+                Some("1".into())
+            ),
             Inherited::default(),
             "{pid:?}"
         );
     }
     assert_eq!(
-        inherited(None, Some("/tmp/report.json".into())),
+        inherited(None, Some("/tmp/report.json".into()), Some("1".into())),
         Inherited::default()
     );
 }
 
 #[test]
 fn a_handed_off_run_never_hands_off_again() {
-    let marked = inherited(Some("4242".into()), None);
+    let marked = inherited(Some("4242".into()), None, None);
     assert!(hands_off(None, &Inherited::default()));
     assert!(
         !hands_off(None, &marked),

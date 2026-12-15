@@ -1,5 +1,236 @@
 use super::*;
 
+#[test]
+fn direct_client_failure_reports_daemon_success_only_after_a_deploy() {
+    for (clients_only, tier, deployed) in [
+        (true, "docker", false),
+        (false, "client", false),
+        (true, "client", false),
+        (false, "docker", true),
+    ] {
+        let mut update = Update::new(Options {
+            as_json: true,
+            clients_only,
+            ..Options::default()
+        });
+        update.report.tier = tier.into();
+        update.finish_client_steps(json!({
+            "ok": false,
+            "codex": {"state": "failed", "detail": "Restore the link target"}
+        }));
+        assert!(!update.report.ok);
+        assert_eq!(update.report.exit_code, 5);
+        let warning = &update.report.steps[0];
+        assert!(warning.contains("a client-side step failed"));
+        assert_eq!(
+            warning.contains("the daemon update itself succeeded"),
+            deployed
+        );
+        assert_eq!(
+            update.report.clients.unwrap()["codex"]["detail"],
+            "Restore the link target"
+        );
+    }
+}
+
+#[test]
+fn client_update_uses_the_private_saved_origin_without_a_local_daemon() {
+    use crate::setup::codex;
+    let home = seams::private_scratch("client-origin").unwrap();
+    fs::create_dir(home.join("pseudolife")).unwrap();
+    let path = codex::connection_path(&home);
+    let remote = "https://fixture.example";
+    let bytes = codex::connection_bytes(remote, "unused");
+    crate::board::state::create(&path)
+        .unwrap()
+        .file
+        .write_all(&bytes)
+        .unwrap();
+    for reason in ["No such object", "engine unavailable"] {
+        let mut update = Update::new(Options {
+            clients_only: true,
+            origin: options::Origin::Default,
+            daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+            ..Options::default()
+        });
+        update.docker = "docker-fixture".into();
+        update.command_script = Some(Box::new(move |_| (1, reason.into())));
+        assert_eq!(
+            update.release_tier(Some(home.as_os_str())).unwrap(),
+            "client"
+        );
+        assert_eq!(update.o.daemon_url, remote);
+        assert_eq!(update.o.origin, options::Origin::Saved);
+    }
+    assert_eq!(fs::read(path).unwrap(), bytes);
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn saved_handoff_keeps_the_parent_url_and_never_reclassifies_the_client() {
+    let mut update = Update::new(
+        Options::parse(vec![
+            "--clients-only".into(),
+            "--daemon-url=https://selected.example".into(),
+        ])
+        .unwrap(),
+    );
+    update.o.handoff = clients::handoff::inherited(Some("42".into()), None, Some("1".into()));
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| panic!("unexpected Docker probe")));
+    assert_eq!(update.release_tier(None).unwrap(), "client");
+    assert_eq!(update.o.daemon_url, "https://selected.example");
+    assert_eq!(update.o.origin, options::Origin::Saved);
+}
+
+#[test]
+fn relative_codex_home_without_a_connection_keeps_the_default_client() {
+    let mut update = Update::new(Options {
+        clients_only: true,
+        origin: options::Origin::Default,
+        daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+        ..Options::default()
+    });
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| (1, "No such object".into())));
+    let profile = OsString::from(format!(".codex-{}", uuid::Uuid::new_v4()));
+    assert_eq!(
+        update_home(Some(&profile)).unwrap(),
+        std::env::current_dir().unwrap().join(&profile)
+    );
+    assert_eq!(update.release_tier(Some(&profile)).unwrap(), "client");
+    assert_eq!(update.o.origin, options::Origin::Default);
+}
+
+#[cfg(unix)]
+#[test]
+fn private_profile_links_must_be_trusted_before_selecting_the_daemon() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = seams::private_scratch("profile-link").unwrap();
+    let home = root.join("profile");
+    let links = root.join("links");
+    let link = links.join("current");
+    fs::create_dir_all(home.join("pseudolife")).unwrap();
+    fs::create_dir(&links).unwrap();
+    symlink(&home, &link).unwrap();
+    let remote = "https://selected.example";
+    crate::board::state::create(&crate::setup::codex::connection_path(&home))
+        .unwrap()
+        .file
+        .write_all(&crate::setup::codex::connection_bytes(remote, ""))
+        .unwrap();
+    let mut update = Update::new(Options {
+        clients_only: true,
+        origin: options::Origin::Default,
+        daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+        ..Options::default()
+    });
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| (1, "No such object".into())));
+    fs::set_permissions(&links, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(update.release_tier(Some(link.as_os_str())).is_err());
+    assert_eq!(update.o.origin, options::Origin::Default);
+    fs::set_permissions(&links, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(update_home(Some(link.as_os_str())).unwrap(), link);
+    let away = root.join("away");
+    fs::rename(&home, &away).unwrap();
+    for broken in [&link, &link.join("nested")] {
+        let error = update.release_tier(Some(broken.as_os_str())).unwrap_err();
+        assert!(error.message.contains("--daemon-url"));
+        assert_eq!(update.o.origin, options::Origin::Default);
+    }
+    fs::rename(&away, &home).unwrap();
+    let profile = root.join("other");
+    fs::create_dir(&profile).unwrap();
+    symlink(&away, profile.join("pseudolife")).unwrap();
+    assert!(update.release_tier(Some(profile.as_os_str())).is_err());
+    assert_eq!(
+        update.release_tier(Some(link.as_os_str())).unwrap(),
+        "client"
+    );
+    assert_eq!(update.o.daemon_url, remote);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_unavailable_engine_still_blocks_an_implicit_local_update() {
+    use crate::setup::codex;
+    let home = seams::private_scratch("client-local").unwrap();
+    let mut update = Update::new(Options {
+        clients_only: true,
+        origin: options::Origin::Default,
+        daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+        ..Options::default()
+    });
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| (1, "engine unavailable".into())));
+    assert!(update.release_tier(Some(home.as_os_str())).is_err());
+    fs::create_dir(home.join("pseudolife")).unwrap();
+    crate::board::state::create(&codex::connection_path(&home))
+        .unwrap()
+        .file
+        .write_all(&codex::connection_bytes("http://[::1]:9876", ""))
+        .unwrap();
+    assert!(
+        update
+            .release_tier(Some(home.as_os_str()))
+            .unwrap_err()
+            .message
+            .contains("start Docker")
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn client_origin_never_displaces_local_or_explicit_authority() {
+    let home = seams::private_scratch("client-origin").unwrap();
+    fs::create_dir(home.join("pseudolife")).unwrap();
+    let path = crate::setup::codex::connection_path(&home);
+    crate::board::state::create(&path)
+        .unwrap()
+        .file
+        .write_all(b"invalid")
+        .unwrap();
+    let mut update = Update::new(Options {
+        clients_only: true,
+        origin: options::Origin::Default,
+        daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+        ..Options::default()
+    });
+    update.docker = "docker-fixture".into();
+    update.command_script = Some(Box::new(|_| (0, "container".into())));
+    assert_eq!(
+        update.release_tier(Some(home.as_os_str())).unwrap(),
+        "docker"
+    );
+    update.command_script = Some(Box::new(|_| (1, "No such object".into())));
+    assert!(
+        update
+            .release_tier(Some(home.as_os_str()))
+            .unwrap_err()
+            .message
+            .contains("--daemon-url")
+    );
+    update.o.clients_only = false;
+    assert_eq!(
+        update.release_tier(Some(home.as_os_str())).unwrap(),
+        "client"
+    );
+    for url in [crate::daemon_url::DEFAULT_URL, "https://explicit.example"] {
+        update.o = Options::parse(vec![
+            "--clients-only".into(),
+            format!("--daemon-url={url}").into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            update.release_tier(Some(home.as_os_str())).unwrap(),
+            "client"
+        );
+        assert_eq!(update.o.daemon_url, url);
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
 fn github_release() -> Value {
     let names = [
         "RELEASE-READY.json",

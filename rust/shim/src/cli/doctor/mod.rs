@@ -1000,8 +1000,13 @@ async fn diagnose(
     };
     // Board and maintainer probes send the bearer: an unusable one is
     // never sent, and the probes are named as not checked.
+    let no_connection = if connection_problem.is_some() {
+        "not checked - the saved Codex connection could not be used"
+    } else {
+        "not checked - PSEUDOLIFE_MCP_DAEMON_URL is invalid"
+    };
     let board = match (&url, &problem) {
-        (None, _) => not_checked("not checked - PSEUDOLIFE_MCP_DAEMON_URL is invalid"),
+        (None, _) => not_checked(no_connection),
         (Some(_), Some(problem)) => not_checked(&problem.board_line()),
         (Some(url), None) => probes::board(url, token.as_deref(), short)
             .await
@@ -1035,7 +1040,7 @@ async fn diagnose(
                 not_checked("not checked - no bearer token (a tokenless daemon refuses passkeys)")
             }
         },
-        (None, _) => not_checked("not checked - PSEUDOLIFE_MCP_DAEMON_URL is invalid"),
+        (None, _) => not_checked(no_connection),
         (Some(_), _) if problem.is_some() => not_checked("not checked - no usable credential"),
         (Some(_), "not_checked") => not_checked("not checked - the board answer could not be read"),
         _ => not_checked("not checked - the board is off for this token"),

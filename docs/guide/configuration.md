@@ -1597,7 +1597,12 @@ host's shell does not inherit the MCP server's environment. An explicit
 `PSEUDOLIFE_MCP_DAEMON_URL` stays authoritative. If an ambient credential
 differs from that saved connection, the command refuses: set
 `PSEUDOLIFE_MCP_DAEMON_URL` to the intended daemon and retry with its
-matching credential. This does not grant Codex hook approval; see
+matching credential. To test the saved connection instead, run the command
+in the diagnostic. It starts `doctor` without either token override in a
+child process. It leaves your shell, Windows User environment and saved
+credential unchanged. If the test works, check the launching app and your
+environment for an outdated override before restarting the app.
+This does not grant Codex hook approval; see
 [hook diagnosis](#codex-hook-re-approval-on-every-update-path).
 
 Once a task's mailbox is attached, each later coordination call first
@@ -4005,12 +4010,12 @@ The LongMemEval measurements cited in this section came from the Python engine.
   prompt is unchanged, and the setting is unmeasured
   ([the literal gate's exemption](dreaming.md#what-the-extractor-captures)).
 - **Lesson-synthesis dedup on**
-  (`memory.lessons.synthesis_dedup_min_similarity = 0.88`) — a synthesized
-  lesson that near-matches an existing *current* lesson at a different key
-  with the same polarity is silently skipped and counted (`lessons_deduped`
-  beside `lesson_signals`/`lessons_written` in the dream-run row).
-  Opposite-polarity matches and explicit `lesson_write` callers are never
-  gated. `0` disables.
+  (`memory.lessons.synthesis_dedup_min_similarity = 0.88`) — the dream checks
+  the three most similar current lessons at or above this cosine threshold.
+  It skips a claim only if a hit at another slot has the same polarity and
+  the same lesson text after trimming and case folding. The dream-run row
+  counts skips in `lessons_deduped`. Rule claims and explicit `lesson_write`
+  calls are exempt. `0` disables this check.
 - **Session-start lessons fit the session's project**
   (`memory.lessons.briefing_min_score = 0.45`). The session-start hooks and
   `pseudolife-mcp briefing` send the session's project by name: in a
@@ -5632,6 +5637,19 @@ After that, `pseudolife-mcp update` exists. The installers make
 in a terminal opened before that, or when `~/.local/bin` is not on `PATH`,
 run the launcher by the full path the installer and the session notices
 print.
+
+On a client machine, `pseudolife-mcp update --clients-only` uses
+`--daemon-url` first, then `PSEUDOLIFE_MCP_DAEMON_URL`. If neither is set
+and no local daemon container was found, it can read the private
+`pseudolife/connection.json` in the selected Codex home. It asks that
+daemon directly for its release on `/health` without a credential. A
+local container keeps the Docker update path. If Docker is installed but
+unavailable, only a remote connection can take the client path.
+
+An older updater such as 0.29.0 needs the URL before it can install the
+new client. Run `pseudolife-mcp update --clients-only --daemon-url https://bank.example.com`
+with your own daemon origin. If Codex refresh is deferred, run the printed
+command in a terminal to answer the hook approval question.
 
 | command | what it does |
 |---|---|

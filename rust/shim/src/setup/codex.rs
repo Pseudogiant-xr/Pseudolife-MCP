@@ -103,6 +103,22 @@ impl fmt::Display for SetupError {
 }
 impl std::error::Error for SetupError {}
 
+/// Expand the selected profile without erasing links that private file
+/// readers must still inspect. The installer resolves its command paths.
+pub(crate) fn expanded_home(value: Option<&std::ffi::OsStr>) -> Result<PathBuf, SetupError> {
+    // An empty value is unset, as for the Python setup; `~` expands from
+    // USERPROFILE on Windows and HOME elsewhere, as Python's expanduser does.
+    let raw = value
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("~").join(".codex"));
+    crate::credentials::expand_user(&raw).map_err(|_| {
+        SetupError(
+            "CODEX_HOME names a home folder that cannot be expanded; set it to an absolute path, then rerun the installer.",
+        )
+    })
+}
+
 pub fn connection_path(home: &Path) -> PathBuf {
     home.join("pseudolife").join("connection.json")
 }
@@ -1028,19 +1044,20 @@ pub fn read_connection(path: &Path) -> Result<Option<(String, String)>, SetupErr
         Ok(_) => (),
     }
     let bytes = crate::board::state::read(path, 16384).map_err(|_| invalid.clone())?;
-    let value: Value = serde_json::from_slice(&bytes).map_err(|_| invalid.clone())?;
-    let url = decode64(
-        value["daemon_url"]
-            .as_str()
-            .ok_or_else(|| invalid.clone())?,
-    )
-    .ok_or_else(|| invalid.clone())?;
-    let token = decode64(
-        value["token_file"]
-            .as_str()
-            .ok_or_else(|| invalid.clone())?,
-    )
-    .ok_or_else(|| invalid.clone())?;
+    // A typed record rejects duplicate authorities instead of silently
+    // choosing the last one. Only the format written by setup is understood.
+    #[derive(serde::Deserialize)]
+    struct Connection {
+        version: u8,
+        daemon_url: String,
+        token_file: String,
+    }
+    let value: Connection = serde_json::from_slice(&bytes).map_err(|_| invalid.clone())?;
+    if value.version != 1 {
+        return Err(invalid);
+    }
+    let url = decode64(&value.daemon_url).ok_or_else(|| invalid.clone())?;
+    let token = decode64(&value.token_file).ok_or(invalid)?;
     Ok(Some((url, token)))
 }
 

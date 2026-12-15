@@ -9,6 +9,12 @@ modes:
   board-audit    export, verify, redact or stats on the agent board's audit log
                  (operator-only; reads PSEUDOLIFE_MCP_DATABASE_URL, else runs
                  inside the pseudolife-mcp-daemon container)
+  telemetry      report: one read-only JSONL report of the retrieval log
+                 (label coverage, recorded use by rank, used_ids.unmatched,
+                 lesson-search volume, stale-served rate); aggregate counts
+                 only, never ids or text (operator-only; reads
+                 PSEUDOLIFE_MCP_DATABASE_URL, else runs inside the
+                 pseudolife-mcp-daemon container)
   serve          refused: the daemon is pseudolife-daemon, in the Docker tier
   embedded       refused: retired with file mode
   briefing       print the session-start briefing (for a SessionStart hook;

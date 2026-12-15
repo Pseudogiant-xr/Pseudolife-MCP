@@ -791,9 +791,10 @@ impl Update {
         if let Some(probe) = self.health_probe {
             return probe();
         }
-        seams::fetch_health_json(
+        seams::health_json(
             &format!("{}/health", self.o.daemon_url.trim_end_matches('/')),
             3,
+            self.o.origin != options::Origin::Saved,
         )
     }
     pub fn daemon_present(&self) -> Result<bool> {
@@ -836,6 +837,57 @@ impl Update {
             "client"
         }
         .into())
+    }
+    fn release_tier(&mut self, codex_home: Option<&std::ffi::OsStr>) -> Result<String> {
+        use crate::setup::codex;
+        // The parent already selected this client and pinned its URL. A
+        // new local container or a changed connection cannot retarget it.
+        if self.o.clients_only
+            && self.o.handoff.saved_origin
+            && self.o.origin == options::Origin::Explicit
+        {
+            self.o.origin = options::Origin::Saved;
+            return Ok("client".into());
+        }
+        let tier = self.detect_tier();
+        if !self.o.clients_only
+            || self.o.origin != options::Origin::Default
+            || matches!(&tier, Ok(t) if t == "docker")
+        {
+            return tier;
+        }
+        // A local container wins. Only the client health probe needs the
+        // saved origin. Never import a credential or change the process env.
+        let invalid = || {
+            UpdateError::usage(
+                "cannot use the saved Codex connection. Retry with --daemon-url http(s)://<host>:<port> for the intended daemon. Nothing was changed",
+            )
+        };
+        let home = update_home(codex_home).map_err(UpdateError::usage)?;
+        let path = codex::connection_path(&home);
+        crate::private_path::check_ancestors(&path).map_err(|_| invalid())?;
+        let Some((url, _)) = codex::read_connection(&path).map_err(|_| invalid())? else {
+            // NotFound also covers a link whose target vanished. Only a
+            // genuinely missing suffix permits the default daemon. Resolve
+            // after the private checks and never read via the resolved path.
+            codex::resolved_path(&path).map_err(|_| UpdateError::usage(
+                "The saved Codex connection path is broken or unavailable. Restore the target or retry with --daemon-url http(s)://<host>:<port> for the intended daemon. Nothing was changed",
+            ))?;
+            return tier;
+        };
+        let origin = codex::validated_daemon_url(&url).map_err(|_| invalid())?;
+        let parsed = reqwest::Url::parse(&origin).map_err(|_| invalid())?;
+        if origin.contains('\\') || parsed.path() != "/" {
+            return Err(invalid());
+        }
+        // An unresponsive engine is not evidence that a local daemon is
+        // absent. A remote client still has to get a release from /health.
+        if tier.is_err() && crate::daemon_url::is_loopback(parsed.as_str()) {
+            return tier;
+        }
+        self.o.daemon_url = origin;
+        self.o.origin = options::Origin::Saved;
+        Ok("client".into())
     }
     pub fn target_version(&mut self) -> Result<Option<String>> {
         if self.o.tag.is_none()
@@ -961,7 +1013,7 @@ impl Update {
             self.report.exit_code = unattended::run_unattended(self)?;
             return Ok(());
         }
-        let tier = self.detect_tier()?;
+        let tier = self.release_tier(std::env::var_os("CODEX_HOME").as_deref())?;
         self.report.tier = tier.clone();
         if tier == "client" && !self.o.clients_only && !self.o.check {
             self.refuse_missing_import_daemon()?;
@@ -1175,6 +1227,7 @@ impl Update {
             let parent = handoff::Parent {
                 own_version: own,
                 daemon_url: &daemon_url,
+                saved_origin: self.o.origin == options::Origin::Saved,
                 allow_downgrade: self.o.allow_downgrade,
                 quiet: self.o.as_json,
                 retry_program,
@@ -1236,8 +1289,19 @@ impl Update {
                 }
             }
         }
+        self.finish_client_steps(report);
+    }
+    fn client_steps_only(&self) -> bool {
+        self.o.clients_only || self.report.tier == "client"
+    }
+    fn finish_client_steps(&mut self, report: Value) {
         if report["ok"] != true {
-            self.warn("a client-side step failed (see the ladder above); the daemon update itself succeeded");
+            let failure = "a client-side step failed (see the ladder above)";
+            if self.client_steps_only() {
+                self.warn(failure);
+            } else {
+                self.warn(format!("{failure}; the daemon update itself succeeded"));
+            }
             self.report.ok = false;
             self.report.exit_code = 5;
         }
@@ -1264,7 +1328,7 @@ impl Update {
             self.report.ok = false;
             // After a daemon deploy the run's code says the client half
             // failed (5); a clients-only run carries the child's own code.
-            let alone = self.o.clients_only || self.report.tier == "client";
+            let alone = self.client_steps_only();
             self.report.exit_code = if alone && outcome.exit_code != 0 {
                 outcome.exit_code
             } else {
@@ -1556,6 +1620,17 @@ pub(super) fn retired_option(arguments: &[OsString]) -> Option<&'static str> {
         "--python-runtime is retired: the Python updater gets no more releases. Run pseudolife-mcp update without it. Nothing was changed.",
     )
 }
+
+const INVALID_PROFILE: &str =
+    "Cannot verify the Codex profile. Set CODEX_HOME to a trusted absolute path and retry.";
+
+/// Codex runs in a private scratch directory. Anchor its profile in the
+/// caller's directory, retaining the links for each private file check.
+fn update_home(value: Option<&std::ffi::OsStr>) -> std::result::Result<PathBuf, &'static str> {
+    let home = crate::setup::codex::expanded_home(value).map_err(|_| INVALID_PROFILE)?;
+    std::path::absolute(home).map_err(|_| INVALID_PROFILE)
+}
+
 pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
     // Read once and removed, so nothing this run starts inherits them.
     let handoff = clients::handoff::take_environment();
@@ -1621,12 +1696,17 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
             let print = |line: &str| {
                 let _ = output(&format!("{line}\n"), true);
             };
-            if let Some(code) = record_flag(
-                &crate::runtime::registrations::codex_home(),
-                o.codex_hook_trust,
-                &print,
-            ) {
-                return code;
+            if o.codex_hook_trust.is_some() {
+                let home = match update_home(std::env::var_os("CODEX_HOME").as_deref()) {
+                    Ok(home) if crate::private_path::check_path(&home).is_ok() => home,
+                    _ => {
+                        print(INVALID_PROFILE);
+                        return 2;
+                    }
+                };
+                if let Some(code) = record_flag(&home, o.codex_hook_trust, &print) {
+                    return code;
+                }
             }
             Update::new(o).run()
         }

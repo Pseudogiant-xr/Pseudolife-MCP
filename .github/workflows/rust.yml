@@ -1319,6 +1319,20 @@ jobs:
           $env:PATH = (Join-Path $bundle.FullName 'bin') + [IO.Path]::PathSeparator + $env:PATH
           python rust/cli_harness --row migrate_flat --golden --candidate $candidate -v --out (Join-Path $env:RUNNER_TEMP 'cli-harness-migrate-flat.json')
           exit $LASTEXITCODE
+      # The telemetry report reads a disposable PostgreSQL over a socket and its
+      # cases hold table locks and drop a connection, so it runs on Linux only:
+      # a Windows leg would put socket-bound tests on windows-latest, which
+      # first needs 20 clean hosted runs (CLAUDE.md). Linux dev box 2026-12-15:
+      # 22 cases in about 14 s; five minutes is far above that and still bounds a
+      # hung case (a locked table waits at most 5 s, a statement 60 s).
+      - name: Telemetry report harness
+        if: matrix.suite == 'cli' && runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $env:PSEUDOLIFE_RUST_BINARY = (Resolve-Path 'rust/target/release/pseudolife-stdio').Path
+          python -m pytest -q -p no:cacheprovider rust/cli_harness/test_telemetry_native.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-telemetry-harness.xml')
+          exit $LASTEXITCODE
       # Windows local 2026-10-10: 89-action golden 49s + eight live controls 209s
       # + recovery/control tests 38s; allow about twice the measured 296s gate.
       # The eight controls (dream_cursors.py mutants) compared each mutant

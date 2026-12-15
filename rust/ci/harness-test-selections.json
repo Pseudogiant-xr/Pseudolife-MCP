@@ -98,6 +98,10 @@
         "test_cleanup_fixture_recording_redacts_only_proven_file_token"
       ]
     },
+    "rust/cli_harness/test_telemetry_native.py": {
+      "kind": "native",
+      "reason": "Every test runs a built native candidate against disposable PostgreSQL banks on Linux; retain the complete file in the hosted cli lane."
+    },
     "rust/cli_harness/test_transfer_native.py": {
       "kind": "mixed",
       "reason": "Only the listed unit selectors (or all except the listed native selectors) need no built candidate; candidate proofs remain in their parity lane.",
@@ -183,7 +187,9 @@
     },
     "rust/daemon/harness/test_startup_fidelity.py": {
       "kind": "unit",
-      "requirements": ["onnx"],
+      "requirements": [
+        "onnx"
+      ],
       "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
     },
     "rust/daemon/harness/test_static.py": {
