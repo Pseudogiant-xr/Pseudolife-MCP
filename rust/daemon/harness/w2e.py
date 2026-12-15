@@ -6502,6 +6502,16 @@ def run_clean_lifecycle(name, scn, tag, binary, root, owned, mutant):
                 answer = run_op(op, daemon.port, client, dsn)
                 window = (began, time.time())
                 after = dbstate.dump(dsn)
+                if op["name"] == "memory_search" and answer and not answer["isError"]:
+                    event = clean.logged_search(after, op["args"]["query"])
+                    if event and "mcp_serve" not in (event["params"] or {}):
+                        # The reply can precede a slow projection commit. Stats reads
+                        # through the same writer, so wait behind that statement
+                        # before pinning the complete bank for this step and the next.
+                        stats = run_op(tool("memory_stats"), daemon.port, client, dsn)
+                        if not stats or stats["isError"]:
+                            diffs.append("could not settle the search projection")
+                        after = dbstate.dump(dsn)
                 last["state"] = after
                 if not answer or answer["isError"]:
                     diffs.append(f"{op['name']} did not succeed")

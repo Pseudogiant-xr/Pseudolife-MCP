@@ -158,6 +158,28 @@ def _served_problems(served, expected):
     return problems
 
 
+def _projection(before, expected, params, window, problems):
+    """Both pinned fixtures display short, current entries in ranked order."""
+    observation = params.get("mcp_serve") if isinstance(params, dict) else None
+    if not isinstance(observation, dict) or not isinstance(observation.get("entries"), list):
+        problems.append("missing MCP projection")
+        return None
+    elapsed = observation.get("elapsed_ms")
+    if not isinstance(elapsed, (int, float)) or not 0 < elapsed <= (window[1] - window[0]) * 1000:
+        problems.append("projection elapsed time outside the search's window")
+    displayed = observation["entries"]
+    rows = []
+    for rank, hit in enumerate(expected["served"]):
+        entry, = _written(before, "entries", "id", hit["entry_id"])
+        shown = displayed[rank] if rank < len(displayed) else None
+        age = shown.get("age_seconds") if isinstance(shown, dict) else None
+        if not isinstance(age, (int, float)) or not _in_window(entry["ts"] + age, window):
+            problems.append("projection age outside the search's window")
+        rows.append({"entry_id": hit["entry_id"], "rank": rank, "age_seconds": age,
+                     "rendered_chars": len(entry["text"]), "truncated": False, "superseded": False})
+    return {"version": 1, "top_k": expected["params"]["top_k"], "elapsed_ms": elapsed, "entries": rows}
+
+
 def search_diffs(before, after, *, query, window, expected=None):
     """One ``memory_search`` for ``query``: exactly one retrieval event and
     one sequence value. ``expected`` is {"served": ..., "params": ...} where
@@ -183,7 +205,8 @@ def search_diffs(before, after, *, query, window, expected=None):
             for want, have in zip(served, got["served"] if isinstance(got["served"], list) else []):
                 if isinstance(have, dict) and isinstance(have.get("components"), dict):
                     want["components"]["dense"] = have["components"].get("dense")
-            params = expected["params"]
+            params = {**expected["params"],
+                      "mcp_serve": _projection(before, expected, params, window, problems)}
         row.update(served=served, params=params, created_at=got["created_at"])
     else:
         problems.append(f"search for {query!r} did not log retrieval event {event_id}")
@@ -204,11 +227,17 @@ def stop_diffs(before, stopped, served_counts):
     return dbstate.diff(expected, stopped)
 
 
-def logged_served(state, query):
-    """The ``served`` list of the newest search event for ``query`` in a dump."""
+def logged_search(state, query):
+    """The newest search event for ``query`` in a dump."""
     events = [row for row in _written(state, "retrieval_events", "query_text", query)
               if row["origin"] == "search"]
-    return max(events, key=lambda row: row["id"])["served"] if events else None
+    return max(events, key=lambda row: row["id"], default=None)
+
+
+def logged_served(state, query):
+    """The ``served`` list of the newest search event for ``query`` in a dump."""
+    event = logged_search(state, query)
+    return event["served"] if event else None
 
 
 def between_diffs(previous, before):
