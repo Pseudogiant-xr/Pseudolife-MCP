@@ -17,6 +17,18 @@ from mcp_wire import Session, sse_data
 class PlainSearch(harness.SCENARIOS["mcp-search-explain"]):
     name = "mcp-search-baseline"
 
+    def prepare_template(self, dsn):
+        import psycopg
+
+        super().prepare_template(dsn)
+        # Both arms must inherit one identity. Independent first starts
+        # otherwise append different UUIDs and audit hashes to the bank.
+        with psycopg.connect(dsn) as conn:
+            harness.assert_disposable(conn)
+            conn.execute("INSERT INTO meta (key, value) VALUES "
+                         "('coordination_bank_id', to_jsonb(%s::text))",
+                         ("00000000-0000-4000-8000-000000000001",))
+
     def timeline(self, procs, holders):
         sessions = {side: Session(proc.port, harness.T_DEFAULT) for side, proc in procs.items()}
         self.replies = {side: [] for side in sessions}

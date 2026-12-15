@@ -55,11 +55,14 @@ def register(harness):
                 if side == "python" and observation is None:
                     continue
                 assert observation, "missing post-projection MCP observation"
+                assert set(observation) == {"version", "top_k", "elapsed_ms", "entries"}
                 assert observation["version"] == 1
                 assert observation["top_k"] == row["params"]["top_k"]
                 start, end = self.clock_window(side)[0]
                 assert 0 < observation["elapsed_ms"] <= (end - start) * 1000
                 for rank, (entry, shown) in enumerate(zip(observation["entries"], reply, strict=True)):
+                    assert set(entry) == {"entry_id", "rank", "rendered_chars", "truncated",
+                                          "superseded", "age_seconds"}
                     assert entry["entry_id"] == shown["id"] and entry["rank"] == rank
                     assert entry["rendered_chars"] == len(shown["text"])
                     assert entry["truncated"] == shown.get("truncated", False)
