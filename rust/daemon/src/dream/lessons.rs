@@ -596,10 +596,11 @@ pub async fn synthesize_lessons(
             }
             let mut failed_rule: HashSet<i64> = HashSet::new();
             let mut plain_landed = 0usize;
-            for ((claim, emb), sid) in claims
+            for (index, ((claim, emb), sid)) in claims
                 .iter()
                 .zip(embeddings.iter())
                 .zip(claim_signals.iter())
+                .enumerate()
             {
                 if !live(sid) {
                     if let Some(i) = sid {
@@ -615,7 +616,7 @@ pub async fn synthesize_lessons(
                 let landed: Result<bool, ToolError> = async {
                     if dedup_thr != 0.0
                         && claim.aspect != "rule"
-                        && duplicate(staged_ref, claim, emb, dedup_thr)?
+                        && duplicate(staged_ref, claim, emb, dedup_thr, &claims[index + 1..])?
                     {
                         return Ok(false);
                     }
@@ -801,18 +802,31 @@ async fn recover(
 }
 
 /// `_lesson_duplicate_locked`: a current lesson at another slot with the
-/// same polarity at or above the threshold (top three by cosine).
+/// same polarity and normalized lesson text among the top three cosine hits.
 fn duplicate(
     staged: &LessonStore,
     c: &LessonClaim,
     emb: &[f32],
     threshold: f64,
+    later: &[LessonClaim],
 ) -> Result<bool, ToolError> {
-    let key = crate::stores::cortex::slot_key(&c.task, &c.aspect);
+    use crate::stores::cortex::slot_key;
+    use crate::stores::cortex_write::norm_value;
+
+    let key = slot_key(&c.task, &c.aspect);
     let hits = staged.search(emb, 3, threshold).map_err(internal)?;
+    let lesson = norm_value(&c.lesson);
     Ok(hits.into_iter().any(|(i, _)| {
         let r = &staged.records[i];
-        r.key != key && r.polarity == c.polarity
+        if r.key == key || r.polarity != c.polarity || norm_value(&r.value) != lesson {
+            return false;
+        }
+        // A skip counts as landed. Only rely on a copy that no later
+        // claim in this transaction can replace or reverse.
+        !later.iter().any(|next| {
+            slot_key(&next.task, &next.aspect) == r.key
+                && (next.polarity != c.polarity || norm_value(&next.lesson) != lesson)
+        })
     }))
 }
 
@@ -885,6 +899,91 @@ async fn write_claim(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn similar_lessons_with_different_advice_survive() {
+        // #2354: force every pair above the threshold, including the
+        // rerun pair which just missed it with the issue's embedder.
+        let cases = [
+            (
+                "deploy daemon",
+                "Wait 3 days before pruning old backups",
+                "deploy daemon release",
+                "approach",
+                "Wait 7 days before pruning old backups",
+            ),
+            (
+                "run the suite",
+                "Enable the cache before the full suite",
+                "run the full suite",
+                "avoid",
+                "Disable the cache before the full suite",
+            ),
+            (
+                "fix flaky test",
+                "Rerun once on the merge ref before filing",
+                "fix flaky windows test",
+                "approach",
+                "Rerun twice on the merge ref before filing",
+            ),
+        ];
+        let mut dropped = Vec::new();
+        for (old_task, old, task, aspect, lesson) in cases {
+            let mut store = LessonStore::default();
+            let emb = [1.0, 0.0];
+            store.write_fact(
+                old_task,
+                "approach",
+                old,
+                Some(Arc::from(emb)),
+                &LessonWrite {
+                    about: None,
+                    outcome: "success",
+                    polarity: "+",
+                    confidence: 0.6,
+                    origin: Some("agent"),
+                    provenance: &[],
+                    support: &[],
+                    now: 1.0,
+                    hlc: None,
+                    valid_time: None,
+                    writer_id: None,
+                    session_id: None,
+                },
+            );
+            let mut claim = LessonClaim {
+                task: task.into(),
+                aspect: aspect.into(),
+                lesson: lesson.into(),
+                about: None,
+                polarity: "+".into(),
+                outcome: "success".into(),
+                confidence: 0.6,
+            };
+            if duplicate(&store, &claim, &emb, 0.88, &[]).unwrap() {
+                dropped.push(lesson);
+            }
+            claim.lesson = format!("  {} ", old.to_uppercase());
+            assert!(duplicate(&store, &claim, &emb, 0.88, &[]).unwrap());
+            assert!(!duplicate(&store, &claim, &[0.0, 1.0], 0.88, &[]).unwrap());
+            // A later claim can displace the only copy that justified a skip.
+            let mut later = LessonClaim {
+                task: old_task.to_uppercase(),
+                aspect: "approach".into(),
+                ..claim.clone()
+            };
+            let covered = |next| duplicate(&store, &claim, &emb, 0.88, &[next]).unwrap();
+            assert!(covered(later.clone()));
+            later.polarity = "-".into();
+            assert!(!covered(later.clone()));
+            later.polarity = "+".into();
+            later.lesson = lesson.into();
+            assert!(!covered(later));
+            claim.polarity = "-".into();
+            assert!(!duplicate(&store, &claim, &emb, 0.88, &[]).unwrap());
+        }
+        assert!(dropped.is_empty(), "discarded lessons: {dropped:?}");
+    }
 
     fn sig(id: i64, origin: Option<&str>, used: Value, at: f64) -> Signal {
         Signal {
