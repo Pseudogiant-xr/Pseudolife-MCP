@@ -1233,7 +1233,17 @@ pub(super) fn check_with(
     check_in(home, repo, daemon_digest, refresh, runner, &plugins_root())
 }
 
-fn not_configured() -> Value {
+fn not_configured(home: &Path) -> Value {
+    // Missing files are normal in a new profile. A missing link target
+    // can hide an existing plugin or manual hooks from either probe.
+    for path in [home.join("config.toml"), home.join("pseudolife/hooks")] {
+        if crate::setup::codex::resolved_path(&path).is_err() {
+            return result(
+                "failed",
+                "The Codex profile, config or hook path is unavailable. Restore the link target or set CODEX_HOME to the intended trusted directory, then retry.",
+            );
+        }
+    }
     result(
         "not-configured",
         "no Codex hook copies or plugin under the Codex home",
@@ -1263,7 +1273,7 @@ fn profile_refusal_or_skip(home: &Path) -> Option<Value> {
         && matches!(home.join("pseudolife/hooks").try_exists(), Ok(false))
         && matches!(plugin_config(home), Ok(None))
     {
-        return Some(not_configured());
+        return Some(not_configured(home));
     }
     Some(result("failed", super::super::INVALID_PROFILE))
 }
@@ -1284,7 +1294,7 @@ fn check_in(
             return manual_hooks(home, repo, refresh);
         }
         let Some(config) = plugin_config(home)? else {
-            return Ok(not_configured());
+            return Ok(not_configured(home));
         };
         let installed = plugin_hooks(home);
         let reference = reference(repo, daemon_digest, plugins);
@@ -1819,11 +1829,38 @@ mod runtime_trust_tests {
         assert_eq!(state(), if allowed { "not-configured" } else { "failed" });
         fs::write(&config, format!("[plugins.\"{PLUGIN}\"]")).unwrap();
         assert_eq!(state(), "failed");
+        let parked = root.join("parked");
+        fs::rename(&home, &parked).unwrap();
+        assert_eq!(state(), "failed");
+        fs::rename(&parked, &home).unwrap();
+        assert_eq!(state(), "failed");
         fs::write(&config, "[projects]").unwrap();
         fs::create_dir_all(home.join("pseudolife/hooks")).unwrap();
         assert_eq!(state(), "failed");
         fs::set_permissions(&holder, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(profile_refusal_or_skip(&link).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_files_can_skip_but_unavailable_link_targets_cannot() {
+        use std::os::unix::fs::symlink;
+        let root = crate::cli::update::seams::private_scratch("missing-profile").unwrap();
+        let home = root.join("profile");
+        let link = root.join("current");
+        let check = |path: &Path| check_with(path, None, None, false, &NativeRunner);
+        assert_eq!(check(&home)["state"], "not-configured");
+        symlink(&home, &link).unwrap();
+        assert_eq!(check(&link)["state"], "failed");
+        assert_eq!(check(&link.join("nested"))["state"], "failed");
+        fs::create_dir(&home).unwrap();
+        assert_eq!(check(&link)["state"], "not-configured");
+        symlink(home.join("missing"), home.join("config.toml")).unwrap();
+        assert_eq!(check(&link)["state"], "failed");
+        fs::remove_file(home.join("config.toml")).unwrap();
+        symlink(home.join("missing"), home.join("pseudolife")).unwrap();
+        assert_eq!(check(&link)["state"], "failed");
         fs::remove_dir_all(root).unwrap();
     }
 
