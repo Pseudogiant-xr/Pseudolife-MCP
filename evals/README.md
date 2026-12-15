@@ -141,10 +141,10 @@ test PostgreSQL address and `PSEUDOLIFE_TEST_PG_LOGIN_FILE` to its test login
 file before starting Python. Use the gate's neutral fixture, oracle data,
 checkout-built daemon, CPU ONNX export and ORT library. Keep the output
 private and outside the export. Each capture uses a private directory under
-`--scratch`. If that path is the export or inside it, the driver uses the
-system temporary directory so concurrent captures cannot mistake each
-other's files for model changes. If both paths overlap the export, supply
-`--scratch` outside it.
+`--scratch`. If that path is the export or inside it, the driver creates
+the private directory under `--out` instead. This keeps temporary files
+out of concurrent captures' input scans even when `TMPDIR` points into
+the export. The driver refuses an output directory in the export.
 
 From the repository root, run the first command to capture and the
 second to repeat the byte comparison offline with the same checkout and inputs.

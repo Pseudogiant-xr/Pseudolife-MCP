@@ -92,16 +92,17 @@ def input_stamps(setup):
     return stamps
 
 
-def capture(questions, slots, setup, config):
-    # Keep each bank out of every capture's scan of this export, including
-    # concurrent readers that have no way to identify another run's files.
+def capture(questions, slots, setup, config, *, output):
+    # Publication stages a file under output. Keep that and every bank
+    # outside the export scanned by concurrent captures.
     export = setup.onnx_dir.resolve()
+    output = output.resolve()
+    if output.is_relative_to(export):
+        raise BenchError("Set --out to a directory outside --onnx-dir.")
     scratch = setup.scratch.resolve()
     if scratch.is_relative_to(export):
-        scratch = Path(tempfile.gettempdir()).resolve()
-        if scratch.is_relative_to(export):
-            raise BenchError("Both scratch and the system temporary directory are inside the "
-                             "ONNX export. Set --scratch to a directory outside --onnx-dir.")
+        # Even gettempdir() can write a probe into the export on first use.
+        scratch = output
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="mcp-gate-", dir=scratch) as root:
         return capture_in_root(questions, slots, replace(setup, scratch=Path(root)), config)
@@ -197,7 +198,7 @@ def main(argv=None):
         if not args.check:
             setup = daemon_setup(args)
             setup.preflight_database()
-            artifact = {"manifest": manifest, **capture(questions, slots, setup, config)}
+            artifact = {"manifest": manifest, **capture(questions, slots, setup, config, output=args.out)}
             check(artifact, manifest, questions)
             record(target, artifact)
         check(read_json(target), manifest, questions)

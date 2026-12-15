@@ -83,8 +83,10 @@ def test_simultaneous_captures_sharing_an_export(tmp_path, monkeypatch, scratch)
     args = inputs(tmp_path, monkeypatch, {"one": []})
     parent = tmp_path / scratch
     stub_banks(tmp_path, monkeypatch, scratch=parent)
-    if scratch == "separate":
-        monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "graph"))
+    # Simulate first use in a fresh process. Even resolving the default
+    # temporary directory would write a probe file into the shared export.
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "graph"))
+    monkeypatch.setattr(tempfile, "tempdir", None)
     original = retained_daemon.DaemonSetup.bank
     barrier = Barrier(2, timeout=15)
     roots = []
@@ -104,6 +106,7 @@ def test_simultaneous_captures_sharing_an_export(tmp_path, monkeypatch, scratch)
     runs = [[*args[:-1], str(tmp_path / name)] for name in ("first", "second")]
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert list(pool.map(gate.main, runs)) == [0, 0]
+    assert tempfile.tempdir is None
     assert len(set(roots)) == 2
     for root in roots:
         assert not root.exists() and not root.is_relative_to((tmp_path / "graph").resolve())
@@ -113,16 +116,18 @@ def test_simultaneous_captures_sharing_an_export(tmp_path, monkeypatch, scratch)
         assert gate.main(run + ["--check"]) == 0
 
 
-def test_nested_system_temp_requires_separate_scratch(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("scratch", ["graph", "separate"])
+def test_refuse_output_in_export_before_writing(tmp_path, monkeypatch, capsys, scratch):
     from evals import regression_gate_mcp as gate
 
     args = inputs(tmp_path, monkeypatch, {"one": []})
     graph = tmp_path / "graph"
-    stub_banks(tmp_path, monkeypatch, scratch=graph)
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(graph))
-    assert gate.main(args) == 2
-    assert "Set --scratch" in capsys.readouterr().err
-    assert not (tmp_path / "mcp-contexts.json").exists()
+    stub_banks(tmp_path, monkeypatch, scratch=tmp_path / scratch)
+    assert gate.main([*args[:-1], str(graph / "out")]) == 2
+    assert "--out" in capsys.readouterr().err
+    assert not (graph / "out").exists()
+    assert gate.main(args) == 0
+    assert gate.main(args + ["--check"]) == 0
 
 
 @pytest.mark.parametrize("relative", ["sentence_bert_config.json", "mcp-gate-other/config.json"])
