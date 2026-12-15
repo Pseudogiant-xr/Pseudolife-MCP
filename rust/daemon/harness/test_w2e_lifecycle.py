@@ -471,8 +471,8 @@ def test_fixture_surprises_count_a_text_stored_twice(harness):
     assert harness.fixture_surprises(["The counters note about the build cache."] * 2) == [1.0, 0.0]
 
 
-def _clean_run(harness, monkeypatch, tmp_path, dumps, *, fixture=False):
-    """run_clean_lifecycle over two stores with every bank dump given."""
+def _clean_run(harness, monkeypatch, tmp_path, dumps, *, fixture=False, ops=None):
+    """run_clean_lifecycle with every bank dump given, defaulting to two stores."""
     import background_sessions
     import psycopg
     import w2e_shutdown_seed
@@ -480,7 +480,7 @@ def _clean_run(harness, monkeypatch, tmp_path, dumps, *, fixture=False):
     texts = ["The counters note about the build cache.",
              "The counters note about the token rotation."]
     scenario = {"seed": [], "config": None, "env": {},
-                "ops": [harness.store(text, source="pseudolife-mcp") for text in texts]}
+                "ops": ops or [harness.store(text, source="pseudolife-mcp") for text in texts]}
     states = iter(dumps)
     monkeypatch.setattr(harness.time, "time", lambda: 10.0)
     monkeypatch.setattr(harness.pg, "name", lambda label: label)
@@ -516,6 +516,22 @@ def _clean_run(harness, monkeypatch, tmp_path, dumps, *, fixture=False):
     result = harness.run_clean_lifecycle("probe", scenario, "probe", tmp_path / "daemon",
                                          tmp_path, [], None)
     return texts, {step["step"]: step["diffs"] for step in result["steps"]}, result
+
+
+@pytest.mark.parametrize("extra_write", [False, True])
+def test_late_projection_settles_before_the_next_search(harness, monkeypatch, tmp_path, extra_write):
+    empty = _bank()
+    pending = _searched(empty, 3, "repeat", [], {}, created_at=10.0)
+    params = {"mcp_serve": {"version": 1, "top_k": 1, "elapsed_ms": 1.0, "entries": []}}
+    settled = _searched(empty, 3, "repeat", [], params, created_at=10.0)
+    if extra_write:
+        settled = _stored(settled, 1, "unrelated write")
+    second = _searched(settled, 4, "repeat", [], params, created_at=10.0)
+    op = harness.tool("memory_search", query="repeat", top_k=1)
+    _, diffs, _ = _clean_run(harness, monkeypatch, tmp_path,
+                             [empty, empty, empty, pending, settled, settled, second], ops=[op, op])
+    assert bool(diffs[1]) is extra_write
+    assert diffs[2] == []
 
 
 @pytest.mark.parametrize("between", [False, True])

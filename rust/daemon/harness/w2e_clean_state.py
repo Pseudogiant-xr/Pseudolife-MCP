@@ -227,11 +227,17 @@ def stop_diffs(before, stopped, served_counts):
     return dbstate.diff(expected, stopped)
 
 
-def logged_served(state, query):
-    """The ``served`` list of the newest search event for ``query`` in a dump."""
+def logged_search(state, query):
+    """The newest search event for ``query`` in a dump."""
     events = [row for row in _written(state, "retrieval_events", "query_text", query)
               if row["origin"] == "search"]
-    return max(events, key=lambda row: row["id"])["served"] if events else None
+    return max(events, key=lambda row: row["id"], default=None)
+
+
+def logged_served(state, query):
+    """The ``served`` list of the newest search event for ``query`` in a dump."""
+    event = logged_search(state, query)
+    return event["served"] if event else None
 
 
 def between_diffs(previous, before):

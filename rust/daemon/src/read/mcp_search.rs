@@ -123,7 +123,7 @@ fn mcp_memory_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
                 "version": 1, "entries": entries, "top_k": top_k,
                 "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
             });
-            attach_projection(ready.storage.client(), event_id, observation).await;
+            attach_projection(ready.storage.clone(), event_id, observation).await;
         }
         Ok(result)
     })
@@ -132,20 +132,34 @@ fn mcp_memory_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
 /// Only a completed projection (including any requested trace) gets a record.
 /// One statement makes interruption indistinguishable from an older writer
 /// until the whole record commits. Never replace the ranking or credit inputs.
-async fn attach_projection(db: &tokio_postgres::Client, event_id: i64, observation: Value) {
-    // Bound the optional work, including the writer queue. Dropping the
-    // future cannot recall an already sent statement, so a timeout means
-    // unknown completion. Never retry or cancel the shared connection.
+async fn attach_projection(
+    storage: std::sync::Arc<crate::storage::Storage>,
+    event_id: i64,
+    observation: Value,
+) {
+    // Bound the reply wait, including the writer queue. Once sent, the
+    // statement must keep the writer guard until PostgreSQL answers so
+    // the session probe skips a busy connection even after a timeout.
     const BUDGET: std::time::Duration = std::time::Duration::from_millis(500);
-    let write = crate::txn::with_client(db, |db| async move {
-        db.execute(
-            "UPDATE retrieval_events SET params = jsonb_set(params, '{mcp_serve}', $1) \
-             WHERE id = $2 AND jsonb_typeof(params) = 'object'",
-            &[&observation, &event_id],
-        )
+    let deadline = tokio::time::Instant::now() + BUDGET;
+    let write = tokio::spawn(async move {
+        crate::txn::with_client(storage.client(), |db| async move {
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(0);
+            }
+            db.execute(
+                "UPDATE retrieval_events SET params = jsonb_set(params, '{mcp_serve}', $1) \
+                 WHERE id = $2 AND jsonb_typeof(params) = 'object'",
+                &[&observation, &event_id],
+            )
+            .await
+        })
         .await
     });
-    if !matches!(tokio::time::timeout(BUDGET, write).await, Ok(Ok(1))) {
+    if !matches!(
+        tokio::time::timeout_at(deadline, write).await,
+        Ok(Ok(Ok(1)))
+    ) {
         crate::read::stats::record_retrieval_log_error();
         eprintln!("MCP search projection write unconfirmed for event {event_id}");
     }
