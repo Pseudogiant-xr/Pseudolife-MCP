@@ -92,7 +92,43 @@ async fn codex_board(
 
 async fn enter_thread(board: &Board) -> Result<Arc<Adapter>, String> {
     let snapshot = board.runtime.provider.snapshot().unwrap();
-    board.thread_adapter(BANK, None, &snapshot, true).await
+    board
+        .thread_adapter(BANK, None, &snapshot, true, None)
+        .await
+}
+
+#[tokio::test]
+async fn a_short_board_call_preserves_the_reduced_list_warning() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    let Ok(super::Preparation::Forward(call)) = resumed
+        .prepare_call_before(
+            "memory_agents",
+            None,
+            &json!({"threadId":BANK}),
+            Some(deadline),
+        )
+        .await
+    else {
+        panic!("the short list should forward without the board identity");
+    };
+    assert!(!call.operation.headers.contains_key("x-pl-agent"));
+    let hint = resumed
+        .finish_call(&call, &mut rmcp::model::CallToolResult::success(vec![]))
+        .await
+        .unwrap();
+    assert!(hint.contains("attachment_busy"));
+    assert_eq!(fixture.count("/attach"), 2);
+    resumed.close().await;
+    previous.close().await;
 }
 
 /// `Adapter::enter_within` with no start total, as a Codex thread enters.

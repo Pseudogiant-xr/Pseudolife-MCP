@@ -500,6 +500,79 @@ async fn codex_cancelled_attach_can_be_recovered_by_the_same_shim() {
 }
 
 #[tokio::test]
+async fn codex_shutdown_detaches_the_retried_attachment_before_exit() {
+    for lost_reply in [false, true] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let runtime = codex_runtime(&fixture, None);
+        let options = codex_options(&runtime, &home);
+        let previous = Board::attach_options(runtime.clone(), options.clone()).await;
+        attached(&fixture, &previous).await;
+        previous.close().await;
+        fixture.answer(
+            "attach",
+            Answer::json(400, json!({"error":"attachment_busy"})),
+        );
+        let accepted = || Answer::json(200, json!({"generation":3}));
+        let (answer, mut reply) = if lost_reply {
+            Answer::text(0, b"")
+        } else {
+            accepted()
+        }
+        .gated();
+        fixture.answer("attach", answer);
+        if lost_reply {
+            fixture.answer("attach", accepted());
+        }
+        let board = Board::attach_options(runtime, options).await;
+        let pending = {
+            let board = board.clone();
+            tokio::spawn(async move { ack(&board).await })
+        };
+        reply.wait().await;
+        let closing = {
+            let board = board.clone();
+            tokio::spawn(async move { board.close().await })
+        };
+        let data = pending
+            .await
+            .unwrap()
+            .err()
+            .expect("call forwarded during shutdown")
+            .data
+            .unwrap();
+        assert_eq!(data["operation_outcome"], "not_dispatched");
+        reply.release();
+        tokio::time::timeout(Duration::from_secs(10), closing)
+            .await
+            .unwrap()
+            .unwrap();
+        let log = fixture.requests.lock().unwrap();
+        let attaches: Vec<_> = log
+            .iter()
+            .filter(|request| request.path.ends_with("/attach"))
+            .collect();
+        let detaches: Vec<_> = log
+            .iter()
+            .filter(|request| request.path.ends_with("/detach"))
+            .collect();
+        assert_eq!(attaches.len(), 3 + usize::from(lost_reply));
+        if lost_reply {
+            assert_eq!(
+                attaches[2].body["attachment_id"],
+                attaches[3].body["attachment_id"]
+            );
+        }
+        assert_eq!(detaches.len(), 2);
+        assert_eq!(
+            detaches[1].body["attachment_id"],
+            attaches[2].body["attachment_id"]
+        );
+        assert_eq!(detaches[1].body["generation"], 3);
+    }
+}
+
+#[tokio::test]
 async fn codex_attachment_recovery_fences_a_changed_credential_or_shutdown() {
     for shutdown in [false, true] {
         let fixture = Fixture::new(0);

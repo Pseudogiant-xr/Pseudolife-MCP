@@ -962,7 +962,7 @@ pub(super) async fn wait_local<T>(
 /// a total for them.
 struct Budget {
     network: Option<Duration>,
-    wait_for_attachment: bool,
+    resume: Option<(Arc<AttachmentRecovery>, Option<tokio::time::Instant>)>,
     local: Bound,
     spent: std::sync::Mutex<Duration>,
     step: std::sync::Mutex<Step>,
@@ -971,7 +971,7 @@ impl Budget {
     fn new(network: Option<Duration>, local: Bound) -> Self {
         Self {
             network,
-            wait_for_attachment: false,
+            resume: None,
             local,
             spent: std::sync::Mutex::new(Duration::ZERO),
             step: std::sync::Mutex::new(Step::BankCheck),
@@ -1034,6 +1034,131 @@ impl Budget {
                     ..Failure::local("state_unavailable")
                 })
             })
+    }
+}
+
+/// A retried attach can commit after its caller stops waiting. Keep its
+/// request and answer until the registry installs the resulting adapter.
+#[derive(Default)]
+pub(super) struct AttachmentRecovery {
+    attempt: Mutex<Option<RetryAttach>>,
+}
+
+struct RetryAttach {
+    client: Client,
+    config: Config,
+    identity: Value,
+    body: Value,
+    reply: Option<tokio::task::JoinHandle<Result<Value, Failure>>>,
+    generation: Option<i64>,
+}
+
+impl AttachmentRecovery {
+    async fn send(
+        &self,
+        client: &Client,
+        config: &Config,
+        snapshot: &CredentialSnapshot,
+        headers: HeaderMap,
+        identity: &Value,
+        body: &Value,
+    ) -> Result<Value, Failure> {
+        let (http, settings, credential, input) = (
+            client.clone(),
+            config.clone(),
+            snapshot.clone(),
+            body.clone(),
+        );
+        *self.attempt.lock().await = Some(RetryAttach {
+            client: client.clone(),
+            config: config.clone(),
+            identity: identity.clone(),
+            body: body.clone(),
+            reply: Some(tokio::spawn(async move {
+                request(&http, &settings, &credential, "attach", &input, headers).await
+            })),
+            generation: None,
+        });
+        self.settle().await.expect("the retry just started")
+    }
+
+    pub(super) async fn in_flight(&self) -> bool {
+        self.attempt
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|attempt| attempt.reply.as_ref())
+            .is_some_and(|reply| !reply.is_finished())
+    }
+
+    pub(super) async fn settle(&self) -> Option<Result<Value, Failure>> {
+        let mut slot = self.attempt.lock().await;
+        let attempt = slot.as_mut()?;
+        let result = attempt
+            .reply
+            .as_mut()?
+            .await
+            .unwrap_or_else(|_| Err(Failure::local("transport_unavailable")));
+        attempt.reply = None;
+        match &result {
+            Ok(value) => attempt.generation = value.get("generation").and_then(Value::as_i64),
+            Err(failure) if matches!(failure.status, Some(400..=499)) => *slot = None,
+            Err(_) => {}
+        }
+        Some(result)
+    }
+
+    pub(super) async fn installed(&self) {
+        self.attempt.lock().await.take();
+    }
+
+    pub(super) async fn close(&self) {
+        self.settle().await;
+        let Some(attempt) = self.attempt.lock().await.take() else {
+            return;
+        };
+        let _ = attempt.detach().await;
+    }
+}
+
+impl RetryAttach {
+    async fn detach(self) -> Result<(), Failure> {
+        let snapshot = self
+            .config
+            .provider
+            .snapshot()
+            .map_err(|_| Failure::local("credential_unavailable"))?;
+        let context = fetch_context(&self.client, &self.config, &snapshot, None, true).await?;
+        context
+            .check_binding(&self.identity)
+            .map_err(|_| Failure::binding(&context, &self.identity))?;
+        let headers = bound_headers(&snapshot, &context, &self.identity, true)?;
+        let generation = match self.generation {
+            Some(generation) => generation,
+            // If the reply was lost, the same attachment can recover its
+            // fence. A different live holder still refuses this request.
+            None => request(
+                &self.client,
+                &self.config,
+                &snapshot,
+                "attach",
+                &self.body,
+                headers.clone(),
+            )
+            .await?["generation"]
+                .as_i64()
+                .ok_or(Failure::local("invalid_response"))?,
+        };
+        request(
+            &self.client,
+            &self.config,
+            &snapshot,
+            "detach",
+            &json!({"attachment_id":self.body["attachment_id"],"generation":generation}),
+            headers,
+        )
+        .await?;
+        Ok(())
     }
 }
 impl Late {
@@ -1302,22 +1427,22 @@ impl Adapter {
         local: Duration,
         total: Option<Duration>,
     ) -> Result<Arc<Self>, Failure> {
-        Self::enter_bounded(config, network, local, total, false).await
+        Self::enter_bounded(config, network, local, total, None).await
     }
     pub(super) async fn enter_codex_thread(
         config: Config,
         network: Duration,
         local: Duration,
-        wait_for_attachment: bool,
+        resume: Option<(Arc<AttachmentRecovery>, Option<tokio::time::Instant>)>,
     ) -> Result<Arc<Self>, Failure> {
-        Self::enter_bounded(config, network, local, None, wait_for_attachment).await
+        Self::enter_bounded(config, network, local, None, resume).await
     }
     async fn enter_bounded(
         config: Config,
         network: Duration,
         local: Duration,
         total: Option<Duration>,
-        wait_for_attachment: bool,
+        resume: Option<(Arc<AttachmentRecovery>, Option<tokio::time::Instant>)>,
     ) -> Result<Arc<Self>, Failure> {
         let local = Bound {
             step: Some(local),
@@ -1329,7 +1454,7 @@ impl Adapter {
             }),
         };
         let mut budget = Budget::new(Some(network), local);
-        budget.wait_for_attachment = wait_for_attachment;
+        budget.resume = resume;
         Self::enter_transport(config, RETIRE_ATTEMPTS, false, &budget).await
     }
     /// Enter an explicitly local transport, such as the disposable proof,
@@ -1783,29 +1908,44 @@ impl Adapter {
             .await;
         }
         let attached = match attached {
-            Err(busy) if busy.attachment_busy() && was_saved && budget.wait_for_attachment => {
+            Err(busy) if busy.attachment_busy() && was_saved && budget.resume.is_some() => {
                 // An older shim may be closing. Stay inside this call and
                 // retry only the refused attach to this saved address. The
                 // daemon remains the authority on when the lease clears.
                 // Ten seconds allows a graceful handoff without waiting out
                 // a full 60-second lease. The proxy also bounds the entire
                 // preparation and drops it on cancellation or EOF.
-                tokio::time::timeout(Duration::from_secs(10), async {
+                let (resume, caller_deadline) = budget.resume.as_ref().unwrap();
+                let now = tokio::time::Instant::now();
+                let mut deadline = now + Duration::from_secs(10);
+                if let Some(caller_deadline) = caller_deadline {
+                    // Leave time to forward the reduced roster and its busy
+                    // warning if this caller cannot wait the full window.
+                    let remaining = caller_deadline.saturating_duration_since(now);
+                    let reserve = (remaining / 2).min(Duration::from_secs(1));
+                    deadline = deadline.min(*caller_deadline - reserve);
+                }
+                let interval = Duration::from_secs(1);
+                if deadline <= now + interval {
+                    return Err(busy);
+                }
+                tokio::time::timeout_at(deadline, async {
                     loop {
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        tokio::time::sleep(interval).await;
                         context = fetch_context(&client, &config, &snapshot, None, false).await?;
                         context
                             .check_binding(&identity)
                             .map_err(|_| Failure::binding(&context, &identity).about(&source))?;
-                        let result = request(
-                            &client,
-                            &config,
-                            &snapshot,
-                            "attach",
-                            &body,
-                            bound_headers(&snapshot, &context, &identity, true)?,
-                        )
-                        .await;
+                        let result = resume
+                            .send(
+                                &client,
+                                &config,
+                                &snapshot,
+                                bound_headers(&snapshot, &context, &identity, true)?,
+                                &identity,
+                                &body,
+                            )
+                            .await;
                         if !result.as_ref().is_err_and(Failure::attachment_busy) {
                             return result;
                         }

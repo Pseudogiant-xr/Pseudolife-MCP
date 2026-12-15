@@ -231,6 +231,7 @@ struct ThreadEntry {
     // Reuse the same attachment after cancellation or a lost reply. Only
     // this shim's entry has this ID, so a different shim still has to wait.
     attachment: String,
+    recovery: Arc<adapter::AttachmentRecovery>,
     #[cfg(feature = "codex-delivery")]
     delivery: Option<Arc<delivery::Delivery>>,
     retry: Option<ThreadRetry>,
@@ -830,6 +831,7 @@ impl Board {
         parent: Option<String>,
         snapshot: &crate::credentials::CredentialSnapshot,
         board_call: bool,
+        deadline: Option<tokio::time::Instant>,
     ) -> Result<Arc<Adapter>, String> {
         let entry = {
             let mut threads = self.threads.lock().await;
@@ -853,6 +855,7 @@ impl Board {
                     Arc::new(Mutex::new(ThreadEntry {
                         adapter: None,
                         attachment: uuid::Uuid::new_v4().simple().to_string(),
+                        recovery: Arc::default(),
                         #[cfg(feature = "codex-delivery")]
                         delivery: None,
                         retry: None,
@@ -925,6 +928,19 @@ impl Board {
         }) {
             return Err(entry.failure_hint.clone());
         }
+        if !board_call && entry.recovery.in_flight().await {
+            return Err(
+                "Coordination: another call is preparing this thread's board identity.".into(),
+            );
+        }
+        // A caller left an attach in flight. Let that request finish before
+        // sending another with the same ID. Close can settle it in turn if
+        // this caller also leaves while it waits.
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
+            _ = entry.recovery.settle() => {},
+        }
         #[cfg(feature = "codex-delivery")]
         if let Some(delivery) = entry.delivery.take() {
             delivery.close().await;
@@ -966,10 +982,11 @@ impl Board {
         }
         let doorbell = self.doorbell.lock().await.clone();
         config.ring = doorbell.is_some();
+        let resume = board_call.then(|| (entry.recovery.clone(), deadline));
         let result = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
-            result = Adapter::enter_codex_thread(config, self.options.timing.startup, self.options.timing.local_step, board_call) => result,
+            result = Adapter::enter_codex_thread(config, self.options.timing.startup, self.options.timing.local_step, resume) => result,
         };
         let adapter = match result {
             Ok(adapter) => adapter,
@@ -980,11 +997,13 @@ impl Board {
             }
         };
         {
+            // Publish before any await so shutdown owns either the adapter
+            // or the still-pending retry, even if this call is cancelled.
+            entry.adapter = Some(adapter.clone());
+            entry.recovery.installed().await;
             if self.closing.load(Ordering::Acquire) {
-                adapter.close().await;
                 return Err("Coordination: session is closing.".into());
             }
-            entry.adapter = Some(adapter.clone());
             entry.retry = None;
             entry.failure_hint.clear();
             self.registry_failure_reported
@@ -1048,6 +1067,15 @@ impl Board {
         arguments: Option<Map<String, Value>>,
         meta: &Value,
     ) -> Result<Preparation, ErrorData> {
+        self.prepare_call_before(name, arguments, meta, None).await
+    }
+    pub(crate) async fn prepare_call_before(
+        &self,
+        name: &str,
+        arguments: Option<Map<String, Value>>,
+        meta: &Value,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Preparation, ErrorData> {
         if self.closing.load(Ordering::Acquire) {
             return Err(coordination_error(None, None));
         }
@@ -1105,6 +1133,7 @@ impl Board {
                         policy::parent_thread(meta, thread),
                         &snapshot,
                         board_call,
+                        deadline,
                     )
                     .await
                 {
@@ -1336,6 +1365,8 @@ impl Board {
             }
             if let Some(adapter) = entry.adapter.take() {
                 adapter.close().await;
+            } else {
+                entry.recovery.close().await;
             }
             // Likewise for a thread's registration cancelled mid-save.
             if let Some(path) = self.config(Some(&thread), None).state {
