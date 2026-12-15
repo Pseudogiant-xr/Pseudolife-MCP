@@ -11,6 +11,7 @@ mod metrics;
 mod output;
 mod redact;
 mod stats;
+pub mod telemetry;
 mod time;
 mod transport;
 use crate::sent_json::{self, Json};

@@ -37,6 +37,11 @@ fn main() -> ExitCode {
             arguments.into_iter().skip(1).collect(),
         ));
     }
+    if arguments.first().is_some_and(|mode| mode == "telemetry") {
+        return ExitCode::from(pseudolife_stdio::cli::board_audit::telemetry::run(
+            arguments.into_iter().skip(1).collect(),
+        ));
+    }
     if arguments.first().is_some_and(|mode| mode == "maintainer")
         && let Some(code) = pseudolife_stdio::cli::maintainer::run(arguments[1..].to_vec())
     {
