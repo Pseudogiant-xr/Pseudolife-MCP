@@ -193,12 +193,21 @@ case "$1" in
     ok) while IFS= read -r line; do printf '%s\n' "$line"; done < "$FAKE_REPORT"; exit 0;;
     old) echo "unknown mode 'telemetry'; see: pseudolife-mcp --help" >&2; exit 2;;
     broken) echo "Error response from daemon: container is restarting" >&2; exit 1;;
-    hang) while [ ! -e "$FAKE_RELEASE" ]; do :; done; : > "$FAKE_MARKER"; exit 0;;
+    hang)
+      i=0
+      while [ ! -e "$FAKE_RELEASE" ] && [ "$i" -lt 100 ]; do
+        printf x >> "$FAKE_BEAT"; /bin/sleep 0.2; i=$((i+1))
+      done
+      exit 0;;
     inner)
+      unset PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SECONDS
       shift
-      while [ "$#" -gt 0 ] && [ "$1" != "pseudolife-mcp" ]; do shift; done
-      shift
-      PSEUDOLIFE_DAEMON_EXEC=1 PSEUDOLIFE_MCP_DATABASE_URL="$FAKE_DB" exec "$FAKE_BIN" "$@";;
+      while [ "$#" -gt 0 ] && [ "$1" != "pseudolife-mcp-daemon" ]; do
+        if [ "$1" = "-e" ]; then export "$2"; shift; fi
+        shift
+      done
+      shift; shift
+      PSEUDOLIFE_MCP_DATABASE_URL="$FAKE_DB" exec "$FAKE_BIN" "$@";;
     *) echo '{"record":"meta"}'; exit 0;;
   esac;;
 esac
@@ -211,7 +220,11 @@ exit 64
 }
 
 // Batch splits `--since=-1.0` at the `=` for %1, %2..., so the arguments are only
-// ever read as `%*`, which keeps the text as it came.
+// ever read as `%*`, which keeps the text as it came. `inner` starts without the
+// host's deadline variables, as a container would, and takes the read deadline
+// only from a forwarded `-e` option (single digits, which is all a test uses).
+// `hang` beats a file and ends by itself after about 20 s; `ping` is the only
+// pause a batch file has, so it is called by its absolute path.
 #[cfg(windows)]
 fn fake_docker(home: &Path) -> PathBuf {
     let path = home.join("fake-docker.cmd");
@@ -234,11 +247,20 @@ if \"%FAKE_MODE%\"==\"inner\" goto inner\r\n\
 echo {\"record\":\"meta\"}\r\n\
 exit /b 0\r\n\
 :hang\r\n\
-if not exist \"%FAKE_RELEASE%\" goto hang\r\n\
-type nul > \"%FAKE_MARKER%\"\r\n\
-exit /b 0\r\n\
+set /a n=0\r\n\
+:hangloop\r\n\
+if exist \"%FAKE_RELEASE%\" exit /b 0\r\n\
+if %n% geq 20 exit /b 3\r\n\
+>>\"%FAKE_BEAT%\" echo x\r\n\
+\"%SystemRoot%\\System32\\ping.exe\" -n 2 127.0.0.1 >nul\r\n\
+set /a n+=1\r\n\
+goto hangloop\r\n\
 :inner\r\n\
+set \"PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS=\"\r\n\
+set \"PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SECONDS=\"\r\n\
 set \"ALL=%*\"\r\n\
+set \"AFTER=%ALL:*PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS=%\"\r\n\
+for %%d in (1 2 3 4 5 6 7 8 9) do if \"%AFTER:~0,2%\"==\"=%%d\" set \"PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS=%%d\"\r\n\
 set \"REST=%ALL:*telemetry =%\"\r\n\
 set \"PSEUDOLIFE_DAEMON_EXEC=1\"\r\n\
 set \"PSEUDOLIFE_MCP_DATABASE_URL=%FAKE_DB%\"\r\n\
@@ -348,11 +370,59 @@ impl SilentBank {
     }
 }
 
-/// Lets a fake `docker` that waits for it end, even if the test fails first.
-struct Release(PathBuf);
-impl Drop for Release {
+/// A fake `docker` that stalls: it beats a file while it runs, ends by itself after
+/// about 20 s, and ends at once when released. The guard releases it and, unless
+/// the test has already proved it stopped, waits until it has, so a failing test
+/// never leaves it running or removes its directory under it (the guard is
+/// declared after the directory, so it drops first, panic or not).
+struct Stalled {
+    release: PathBuf,
+    beat: PathBuf,
+    proved_stopped: bool,
+}
+
+impl Stalled {
+    fn new(home: &Path) -> Self {
+        Self {
+            release: home.join("release"),
+            beat: home.join("beat"),
+            proved_stopped: false,
+        }
+    }
+
+    fn beats(&self) -> u64 {
+        std::fs::metadata(&self.beat).map_or(0, |meta| meta.len())
+    }
+
+    /// The fake began and has stopped without ever being released: it was ended
+    /// by the host. Two samples two seconds apart (the slowest fake beats about
+    /// once a second) must agree.
+    fn assert_ended_by_the_host(&mut self) {
+        let first = self.beats();
+        assert!(first > 0, "the stalled fake never started");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert_eq!(
+            self.beats(),
+            first,
+            "the stalled exec is still running after the host's deadline"
+        );
+        self.proved_stopped = true;
+    }
+}
+
+impl Drop for Stalled {
     fn drop(&mut self) {
-        let _ = std::fs::write(&self.0, b"");
+        let _ = std::fs::write(&self.release, b"");
+        if self.proved_stopped {
+            return;
+        }
+        for _ in 0..20 {
+            let before = self.beats();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            if self.beats() == before {
+                return;
+            }
+        }
     }
 }
 
@@ -397,6 +467,35 @@ fn a_window_before_1970_reaches_the_container_as_single_tokens() {
         argv.contains("telemetry report --since=-86400.0 --until=86400.0"),
         "{argv}"
     );
+    // With no seam set the exec arguments are the ordinary ones.
+    assert!(!argv.contains("PSEUDOLIFE_TELEMETRY"), "{argv}");
+}
+
+#[test]
+fn a_shortened_read_deadline_is_passed_to_the_container_so_the_host_never_preempts_it() {
+    let home = Directory::new();
+    let recorded = home.0.join("argv.txt");
+    let output = container_with(
+        &home.0,
+        "ok",
+        &WINDOW,
+        &[
+            ("FAKE_ARGS", recorded.as_os_str()),
+            ("PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS", os("1")),
+            ("PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SECONDS", os("30")),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let argv = text(&std::fs::read(&recorded).unwrap()).replace(['\n', '"'], " ");
+    let argv = argv.split_whitespace().collect::<Vec<_>>().join(" ");
+    // A real `docker exec` carries no host environment, so the deadline the host
+    // waits for is handed to the container as an option, before its name; the
+    // host's own wait is not.
+    assert!(
+        argv.contains("-e PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS=1 pseudolife-mcp-daemon"),
+        "{argv}"
+    );
+    assert!(!argv.contains("CONTAINER_DEADLINE"), "{argv}");
 }
 
 #[test]
@@ -405,8 +504,10 @@ fn the_containers_own_deadline_refusal_arrives_before_the_hosts_and_a_retry_succ
     let bank = SilentBank::new();
     let out = [BEFORE_1970.as_slice(), &["--out", "report.jsonl"]].concat();
     let started = std::time::Instant::now();
-    // The inner run is this binary: it accepts the negative window (its parser
-    // reads `--since=-86400.0`), connects, and then waits on the silent bank.
+    // The inner run is this binary, started the way a container starts it: without
+    // the host's deadline variables, taking only what `-e` hands it. It accepts the
+    // negative window (its parser reads `--since=-86400.0`), connects, and then
+    // waits on the silent bank for the 1 second the host passed on.
     let output = container_with(
         &home.0,
         "inner",
@@ -431,6 +532,12 @@ fn the_containers_own_deadline_refusal_arrives_before_the_hosts_and_a_retry_succ
     );
     assert!(!stderr.contains("expected one argument"), "{stderr}");
     assert!(!stderr.contains("ran past 30 seconds"), "{stderr}");
+    // It is the read's refusal, which points at the window, not the host's.
+    assert!(
+        stderr.contains("narrow it with --since and --until"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("docker exec did not finish"), "{stderr}");
     assert_nothing_left(&home.0, "report.jsonl");
     assert_retry_publishes_the_report(&home.0, "report.jsonl");
 }
@@ -438,8 +545,7 @@ fn the_containers_own_deadline_refusal_arrives_before_the_hosts_and_a_retry_succ
 #[test]
 fn a_stalled_exec_is_ended_at_the_hosts_deadline_and_a_retry_on_the_same_path_succeeds() {
     let home = Directory::new();
-    let release = Release(home.0.join("release"));
-    let marker = home.0.join("marker");
+    let mut stalled = Stalled::new(&home.0);
     let out = [WINDOW.as_slice(), &["--out", "report.jsonl"]].concat();
     let started = std::time::Instant::now();
     let output = container_with(
@@ -447,8 +553,8 @@ fn a_stalled_exec_is_ended_at_the_hosts_deadline_and_a_retry_on_the_same_path_su
         "hang",
         &out,
         &[
-            ("FAKE_RELEASE", release.0.as_os_str()),
-            ("FAKE_MARKER", marker.as_os_str()),
+            ("FAKE_RELEASE", stalled.release.as_os_str()),
+            ("FAKE_BEAT", stalled.beat.as_os_str()),
             ("PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS", os("1")),
             ("PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SECONDS", os("3")),
         ],
@@ -457,22 +563,28 @@ fn a_stalled_exec_is_ended_at_the_hosts_deadline_and_a_retry_on_the_same_path_su
     assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
     assert!(output.stdout.is_empty());
     let stderr = text(&output.stderr);
-    assert!(stderr.contains("the read ran past 3 seconds"), "{stderr}");
+    // The host's own wait names Docker, not the read or the window.
+    assert!(
+        stderr.contains("docker exec did not finish within 3 seconds"),
+        "{stderr}"
+    );
     assert!(stderr.contains("nothing was written"), "{stderr}");
+    assert!(
+        stderr.contains("check that Docker and the daemon container respond"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("--since"), "{stderr}");
+    assert!(!stderr.contains("the read ran past"), "{stderr}");
     assert!(
         waited >= std::time::Duration::from_millis(2500),
         "{waited:?}"
     );
-    assert!(waited < std::time::Duration::from_secs(30), "{waited:?}");
+    // Back at the host's deadline, not when the fake gives up by itself (about 20 s):
+    // on Windows a fake left running holds the host's output open until it ends.
+    assert!(waited < std::time::Duration::from_secs(12), "{waited:?}");
     assert_nothing_left(&home.0, "report.jsonl");
-    // The fake writes its marker only if it is still running after release: it
-    // was ended with the deadline, not left behind.
-    std::fs::write(&release.0, b"").unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert!(
-        !marker.exists(),
-        "the stalled exec outlived the host's deadline"
-    );
+    // Ended with the deadline, not left behind (and never released to prove it).
+    stalled.assert_ended_by_the_host();
     assert_retry_publishes_the_report(&home.0, "report.jsonl");
 }
 
@@ -508,4 +620,18 @@ fn deadline_settings_that_would_lengthen_or_invert_the_waits_are_refused_first()
         // Refused before any bank or container is looked for.
         assert!(!stderr.contains("no bank found"), "{stderr}");
     }
+    // A host wait alone must still clear the 240 s read a real container runs.
+    let output = run_with(
+        &home.0,
+        &WINDOW,
+        &[("PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SECONDS", os("240"))],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = text(&output.stderr);
+    assert!(
+        stderr.contains(
+            "PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SECONDS must be whole seconds from 241 to 260"
+        ),
+        "{stderr}"
+    );
 }

@@ -42,8 +42,10 @@ const MAX_REPORT_BYTES: usize = 1 << 20;
 const CONTAINER_DEADLINE: Duration = Duration::from_secs(260);
 /// Test seams, not settings: they only shorten the two deadlines (never lengthen
 /// them), so a test can wait seconds instead of minutes. A real `docker exec`
-/// does not carry the host's environment into the container, so on the real
-/// route the read inside always runs under `DEADLINE`.
+/// does not carry the host's environment into the container, so a shortened read
+/// deadline is passed to the container as an exec option (`forward_read_deadline`):
+/// the host then never waits less than the read it started really runs for, and
+/// with no seam set the exec arguments are exactly the ordinary ones.
 const DEADLINE_ENV: &str = "PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS";
 const CONTAINER_DEADLINE_ENV: &str = "PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SECONDS";
 
@@ -53,6 +55,8 @@ const CONTAINER_DEADLINE_ENV: &str = "PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SE
 struct Deadlines {
     read: Duration,
     container: Duration,
+    /// The read deadline was set by the seam, so the container must be told.
+    pass_read: bool,
 }
 
 impl Deadlines {
@@ -82,6 +86,7 @@ impl Deadlines {
                 },
             }
         };
+        let read_set = read.is_some();
         let read = seconds(
             DEADLINE_ENV,
             read,
@@ -97,6 +102,7 @@ impl Deadlines {
             CONTAINER_DEADLINE.as_secs(),
         )?;
         Ok(Self {
+            pass_read: read_set,
             read: Duration::from_secs(read),
             container: Duration::from_secs(container),
         })
@@ -273,7 +279,8 @@ const INCOMPLETE: &str = "the report arrived without its end record, so it is cu
 /// back before anything is written (so an interrupt or a failed run leaves no
 /// staging file behind). An image that predates this command answers "unknown
 /// mode", which is named as the cause; any other failure is relayed as it is.
-async fn from_container(since: f64, until: f64, wait: Duration) -> Result<String, u8> {
+async fn from_container(since: f64, until: f64, deadlines: &Deadlines) -> Result<String, u8> {
+    let wait = deadlines.container;
     if let Some(code) = local_refusal() {
         return Err(code);
     }
@@ -285,13 +292,18 @@ async fn from_container(since: f64, until: f64, wait: Duration) -> Result<String
         format!("--since={}", crate::cli::pyjson::float_repr(since)).into(),
         format!("--until={}", crate::cli::pyjson::float_repr(until)).into(),
     ];
-    let invocation = crate::pg::resolution::container_exec_for_engine(
+    let mut invocation = crate::pg::resolution::container_exec_for_engine(
         &docker,
         false,
         "telemetry",
         &arguments,
         rust,
     );
+    if deadlines.pass_read && !forward_read_deadline(&mut invocation, deadlines.read) {
+        return Err(fail(
+            "could not pass the read deadline to the container; unset PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS",
+        ));
+    }
     crate::stderrln!(
         "pseudolife-mcp telemetry: no bank in this shell; running it inside the pseudolife-mcp-daemon container"
     );
@@ -312,7 +324,7 @@ async fn from_container(since: f64, until: f64, wait: Duration) -> Result<String
                 "the container run could not be read; nothing was written; rerun the report",
             ));
         }
-        Err(_) => return Err(fail(deadline_message(wait))),
+        Err(_) => return Err(fail(exec_deadline_message(wait))),
     };
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
@@ -343,6 +355,31 @@ async fn from_container(since: f64, until: f64, wait: Duration) -> Result<String
         return Err(fail(INCOMPLETE));
     }
     Ok(text)
+}
+
+/// The host's wait for `docker exec` ran out. The read inside the container has
+/// its own, shorter limit and would have answered first, so this is Docker or the
+/// container, never the database or the window: narrowing the window cannot help.
+fn exec_deadline_message(limit: Duration) -> String {
+    format!(
+        "docker exec did not finish within {} seconds (the read inside the container has a shorter limit of its own and would have answered first, so Docker or the pseudolife-mcp-daemon container is not responding); nothing was written; check that Docker and the daemon container respond, then rerun the report",
+        limit.as_secs()
+    )
+}
+
+/// Put `-e NAME=seconds` before the container name, where `docker exec` takes its
+/// options. False when the container name is not found (never for the command
+/// this builds), so a caller never believes the deadline was passed when it was not.
+fn forward_read_deadline(invocation: &mut Vec<OsString>, read: Duration) -> bool {
+    let Some(at) = invocation
+        .iter()
+        .position(|argument| argument == "pseudolife-mcp-daemon")
+    else {
+        return false;
+    };
+    let option = format!("{DEADLINE_ENV}={}", read.as_secs());
+    invocation.splice(at..at, [OsString::from("-e"), OsString::from(option)]);
+    true
 }
 
 fn deadline_message(limit: Duration) -> String {
@@ -411,7 +448,7 @@ fn report(options: args::Options) -> u8 {
                 }
             }
         }
-        _ => match runtime.block_on(from_container(since, until, deadlines.container)) {
+        _ => match runtime.block_on(from_container(since, until, &deadlines)) {
             Ok(text) => text,
             Err(code) => return code,
         },
@@ -521,20 +558,29 @@ mod tests {
             Deadlines::resolve(None, None),
             Ok(Deadlines {
                 read: secs(240),
-                container: secs(260)
+                container: secs(260),
+                pass_read: false
             })
         );
         assert_eq!(
             Deadlines::resolve(Some("2"), Some("9")),
             Ok(Deadlines {
                 read: secs(2),
-                container: secs(9)
+                container: secs(9),
+                pass_read: true
             })
         );
         // A shortened read alone leaves the host's default wait, still longer.
         assert_eq!(
-            Deadlines::resolve(Some("1"), None).map(|d| (d.read, d.container)),
-            Ok((secs(1), secs(260)))
+            Deadlines::resolve(Some("1"), None).map(|d| (d.read, d.container, d.pass_read)),
+            Ok((secs(1), secs(260), true))
+        );
+        // A host wait alone must still clear the read the container really runs
+        // for (the default), so it can never preempt it.
+        assert!(Deadlines::resolve(None, Some("240")).is_err());
+        assert_eq!(
+            Deadlines::resolve(None, Some("241")).map(|d| (d.read, d.container, d.pass_read)),
+            Ok((secs(240), secs(241), false))
         );
         for (read, container, name) in [
             (Some("0"), None, DEADLINE_ENV),
@@ -556,6 +602,52 @@ mod tests {
             );
             assert!(message.contains("whole seconds"), "{message}");
         }
+    }
+
+    #[test]
+    fn a_shortened_read_deadline_is_passed_to_the_container_before_its_name() {
+        let ordinary = |terminal: bool| {
+            crate::pg::resolution::container_exec_for_engine(
+                std::ffi::OsStr::new("docker"),
+                terminal,
+                "telemetry",
+                &[OsString::from("report")],
+                true,
+            )
+        };
+        let mut invocation = ordinary(false);
+        assert!(forward_read_deadline(
+            &mut invocation,
+            Duration::from_secs(7)
+        ));
+        let words: Vec<_> = invocation
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            words.join(" "),
+            "docker exec -i -e PSEUDOLIFE_DAEMON_EXEC=1 -e PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS=7 pseudolife-mcp-daemon pseudolife-mcp telemetry report"
+        );
+        // Not found is reported, never silently skipped.
+        let mut other = vec![OsString::from("docker"), OsString::from("exec")];
+        assert!(!forward_read_deadline(&mut other, Duration::from_secs(7)));
+        assert_eq!(other.len(), 2);
+    }
+
+    #[test]
+    fn the_hosts_exec_timeout_blames_docker_not_the_read_or_the_window() {
+        let message = exec_deadline_message(Duration::from_secs(260));
+        assert!(message.contains("docker exec did not finish within 260 seconds"));
+        assert!(message.contains("nothing was written"), "{message}");
+        assert!(
+            message.contains("Docker and the daemon container"),
+            "{message}"
+        );
+        assert!(message.contains("rerun"), "{message}");
+        assert!(!message.contains("--since"), "{message}");
+        assert!(!message.contains("ran past"), "{message}");
+        // The read's own refusal keeps pointing at the window.
+        assert!(deadline_message(DEADLINE).contains("narrow it with --since and --until"));
     }
 
     #[test]
