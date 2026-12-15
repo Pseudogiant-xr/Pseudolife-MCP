@@ -74,6 +74,39 @@ def test_temporary_bank_files_are_not_embedding_inputs(tmp_path, monkeypatch, sc
     assert set(artifact["daemon"]["embedding_files"]) == {"model"}
 
 
+@pytest.mark.parametrize("relative", ["sentence_bert_config.json", "mcp-gate-other/config.json"])
+def test_startup_detects_transient_files_outside_the_owned_bank_root(tmp_path, monkeypatch, relative):
+    from evals import regression_gate_mcp as gate
+
+    args = inputs(tmp_path, monkeypatch, {"one": []})
+    graph = tmp_path / "graph"
+    stub_banks(tmp_path, monkeypatch, scratch=graph)
+    metadata = graph / relative
+    metadata.parent.mkdir(exist_ok=True)
+    before = set(graph.iterdir())
+    original = retained_daemon.DaemonSetup.bank
+    observed = []
+
+    @contextmanager
+    def during_refresh(setup, config):
+        metadata.write_text('{"max_seq_length": 4}', encoding="utf-8")
+        try:
+            with original(setup, config) as bank:
+                observed.append(json.loads(metadata.read_bytes())["max_seq_length"])
+                yield bank
+        finally:
+            metadata.unlink()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(retained_daemon.DaemonSetup, "bank", during_refresh)
+        assert gate.main(args) == 2
+    assert observed == [4]
+    assert not (tmp_path / "mcp-contexts.json").exists()
+    assert set(graph.iterdir()) == before
+    assert gate.main(args) == 0
+    assert gate.main(args + ["--check"]) == 0
+
+
 @pytest.mark.parametrize("file", ["daemon", "ort", "graph/model", "graph/new-file"])
 def test_changed_daemon_inputs_abort_before_publication(tmp_path, monkeypatch, file):
     from evals import regression_gate_mcp as gate

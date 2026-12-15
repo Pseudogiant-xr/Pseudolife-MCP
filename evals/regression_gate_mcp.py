@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import http.client
 import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -79,10 +81,11 @@ def search(session, query):
             "context": reply_text(frame, session.next_id, query)}
 
 
-def input_stamps(setup, files=None):
+def input_stamps(setup, *, exclude=None):
     """Catch a rebuild between launches without hashing a large model for every question."""
-    if files is None:
-        files = [setup.binary, setup.ort_library, *(p for p in setup.onnx_dir.rglob("*") if p.is_file())]
+    files = [setup.binary, setup.ort_library]
+    files.extend(p for p in setup.onnx_dir.resolve().rglob("*")
+                 if exclude not in p.parents and p.is_file())
     stamps = {}
     for path in files:
         stat = path.stat()
@@ -91,6 +94,12 @@ def input_stamps(setup, files=None):
 
 
 def capture(questions, slots, setup, config):
+    setup.scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="mcp-gate-", dir=setup.scratch.resolve()) as root:
+        return capture_in_root(questions, slots, replace(setup, scratch=Path(root)), config)
+
+
+def capture_in_root(questions, slots, setup, config):
     stamps = input_stamps(setup)
     provenance = setup.provenance()
     changed = "Daemon or embedding inputs changed during capture. Retry with a stable build."
@@ -100,9 +109,9 @@ def capture(questions, slots, setup, config):
         if input_stamps(setup) != stamps:
             raise BenchError(changed)
         with setup.bank(config) as bank:
-            # Scratch can be inside the export. While a bank owns temporary
-            # files, check the original paths only. Scan again after teardown.
-            if input_stamps(setup, files=stamps) != stamps:
+            # Scan for newly loaded metadata even when the caller's scratch
+            # directory is the export itself. Only this capture's root is ours.
+            if input_stamps(setup, exclude=setup.scratch) != stamps:
                 raise BenchError(changed)
             for session in lme.chronological_turns(question):
                 for turn in session:
