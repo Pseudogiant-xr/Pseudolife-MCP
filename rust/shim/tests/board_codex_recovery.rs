@@ -291,7 +291,7 @@ async fn codex_startup_failures_name_the_attachment() {
         (
             "busy",
             "attach",
-            Answer::json(409, json!({"error":"attachment_busy"})),
+            Answer::json(400, json!({"error":"attachment_busy"})),
             "Coordination: identity attachment is busy (attachment_busy); saved state was preserved. Wait for the prior attachment lease to expire.",
         ),
         (
@@ -343,7 +343,7 @@ async fn codex_resumed_board_call_recovers_when_previous_attachment_detaches() {
         // board call skip recovery just because the negative cache is warm.
         fixture.answer(
             "attach",
-            Answer::json(409, json!({"error":"attachment_busy"})),
+            Answer::json(400, json!({"error":"attachment_busy"})),
         );
         let Ok(Preparation::Forward(ordinary)) = board
             .prepare_call("memory_search", None, &json!({"threadId":BANK}))
@@ -352,7 +352,7 @@ async fn codex_resumed_board_call_recovers_when_previous_attachment_detaches() {
             panic!("initial ordinary call was refused");
         };
         assert!(!ordinary.operation.headers.contains_key("x-pl-agent"));
-        let (busy, mut gate) = Answer::json(409, json!({"error":"attachment_busy"})).gated();
+        let (busy, mut gate) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
         fixture.answer("attach", busy);
         let resumed = {
             let board = board.clone();
@@ -414,7 +414,7 @@ async fn codex_resumed_board_call_refuses_a_continuing_holder_then_recovers() {
     for _ in 0..12 {
         fixture.answer(
             "attach",
-            Answer::json(409, json!({"error":"attachment_busy"})),
+            Answer::json(400, json!({"error":"attachment_busy"})),
         );
     }
     let board = Board::attach_options(runtime.clone(), options).await;
@@ -466,7 +466,7 @@ async fn codex_cancelled_attach_can_be_recovered_by_the_same_shim() {
     previous.close().await;
     fixture.answer(
         "attach",
-        Answer::json(409, json!({"error":"attachment_busy"})),
+        Answer::json(400, json!({"error":"attachment_busy"})),
     );
     let (accepted, mut reply) = Answer::json(200, json!({"generation":2})).gated();
     fixture.answer("attach", accepted);
@@ -513,7 +513,7 @@ async fn codex_attachment_recovery_fences_a_changed_credential_or_shutdown() {
         previous.close().await;
         fixture.answer(
             "attach",
-            Answer::json(409, json!({"error":"attachment_busy"})),
+            Answer::json(400, json!({"error":"attachment_busy"})),
         );
         // The resumed attempt checks the context twice before its first
         // attach. Hold the third check, before it can resend the agent key.

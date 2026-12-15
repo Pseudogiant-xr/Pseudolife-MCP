@@ -352,7 +352,9 @@ impl Failure {
         self.code == "timeout" && self.overrun.as_ref().is_some_and(|o| o.request.is_some())
     }
     pub(super) fn attachment_busy(&self) -> bool {
-        self.status == Some(409) && self.code == "attachment_busy"
+        // The daemon serves this refusal as 400. Accept a conflict response
+        // with the same code as well, but never treat an access refusal as busy.
+        matches!(self.status, Some(400 | 409)) && self.code == "attachment_busy"
     }
     /// A step that stops registration was cut by the start's total for
     /// local steps, not its own bound: the caller retries it in the
