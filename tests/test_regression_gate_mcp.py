@@ -1,9 +1,11 @@
 """The MCP gate records the text block verbatim, including empty search results."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import tempfile
+from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
@@ -72,6 +74,55 @@ def test_temporary_bank_files_are_not_embedding_inputs(tmp_path, monkeypatch, sc
     assert gate.main(args + ["--check"]) == 0
     artifact = json.loads((tmp_path / "mcp-contexts.json").read_bytes())
     assert set(artifact["daemon"]["embedding_files"]) == {"model"}
+
+
+@pytest.mark.parametrize("scratch", ["graph", "graph/scratch", "separate"])
+def test_simultaneous_captures_sharing_an_export(tmp_path, monkeypatch, scratch):
+    from evals import regression_gate_mcp as gate
+
+    args = inputs(tmp_path, monkeypatch, {"one": []})
+    parent = tmp_path / scratch
+    stub_banks(tmp_path, monkeypatch, scratch=parent)
+    if scratch == "separate":
+        monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "graph"))
+    original = retained_daemon.DaemonSetup.bank
+    barrier = Barrier(2, timeout=15)
+    roots = []
+
+    @contextmanager
+    def synchronized(setup, config):
+        roots.append(setup.scratch)
+        barrier.wait()  # Both captures have recorded their inputs.
+        with original(setup, config) as bank:
+            barrier.wait()  # Both daemon logs exist for both startup scans.
+            try:
+                yield bank
+            finally:
+                barrier.wait()
+
+    monkeypatch.setattr(retained_daemon.DaemonSetup, "bank", synchronized)
+    runs = [[*args[:-1], str(tmp_path / name)] for name in ("first", "second")]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(gate.main, runs)) == [0, 0]
+    assert len(set(roots)) == 2
+    for root in roots:
+        assert not root.exists() and not root.is_relative_to((tmp_path / "graph").resolve())
+        if scratch == "separate":
+            assert root.parent == parent.resolve()
+    for run in runs:
+        assert gate.main(run + ["--check"]) == 0
+
+
+def test_nested_system_temp_requires_separate_scratch(tmp_path, monkeypatch, capsys):
+    from evals import regression_gate_mcp as gate
+
+    args = inputs(tmp_path, monkeypatch, {"one": []})
+    graph = tmp_path / "graph"
+    stub_banks(tmp_path, monkeypatch, scratch=graph)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(graph))
+    assert gate.main(args) == 2
+    assert "Set --scratch" in capsys.readouterr().err
+    assert not (tmp_path / "mcp-contexts.json").exists()
 
 
 @pytest.mark.parametrize("relative", ["sentence_bert_config.json", "mcp-gate-other/config.json"])
@@ -207,6 +258,7 @@ def test_daemon_replies_and_interrupted_retry(tmp_path, monkeypatch):
              "superseded": [], "contested": []}
     args = inputs(tmp_path, monkeypatch, cases)
     scratch = graph / "scratch"
+    roots = set()
     run = args + ["--daemon", os.environ["MCP_GATE_TEST_DAEMON"], "--daemon-revision", "a" * 40,
                   "--onnx-dir", str(graph), "--ort-library", str(library), "--scratch", str(scratch)]
     original_bank = retained_daemon.DaemonSetup.bank
@@ -235,6 +287,7 @@ def test_daemon_replies_and_interrupted_retry(tmp_path, monkeypatch):
 
     @contextmanager
     def seeded(setup, config):
+        roots.add(setup.scratch)
         case = list(cases)[len(observed)]
         if case == "low":
             config = {**config, "memory": {**config["memory"], "search_confidence_floor": 1.0}}
@@ -260,13 +313,13 @@ def test_daemon_replies_and_interrupted_retry(tmp_path, monkeypatch):
         gate.main(run)
     assert len(observed) == 1
     observed.clear()
-    assert not path.exists() and not any(scratch.iterdir()) and not pg.existing()
+    assert not path.exists() and not any(root.exists() for root in roots) and not pg.existing()
     for failure in ("unavailable", "verbose"):
         assert gate.main(run) == 2
-        assert not path.exists() and not any(scratch.iterdir()) and not pg.existing()
+        assert not path.exists() and not any(root.exists() for root in roots) and not pg.existing()
     failure = None
     assert gate.main(run) == 0
-    assert not any(scratch.iterdir()) and not pg.existing()
+    assert not scratch.exists() and not any(root.exists() for root in roots) and not pg.existing()
     assert gate.main(args + ["--check"]) == 0
     rows = json.loads(path.read_bytes())["rows"]
     assert [row["context"].encode() for row in rows] == observed

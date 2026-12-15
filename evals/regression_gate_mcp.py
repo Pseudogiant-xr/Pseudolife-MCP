@@ -81,11 +81,10 @@ def search(session, query):
             "context": reply_text(frame, session.next_id, query)}
 
 
-def input_stamps(setup, *, exclude=None):
+def input_stamps(setup):
     """Catch a rebuild between launches without hashing a large model for every question."""
     files = [setup.binary, setup.ort_library]
-    files.extend(p for p in setup.onnx_dir.resolve().rglob("*")
-                 if exclude not in p.parents and p.is_file())
+    files.extend(p for p in setup.onnx_dir.resolve().rglob("*") if p.is_file())
     stamps = {}
     for path in files:
         stat = path.stat()
@@ -94,8 +93,17 @@ def input_stamps(setup, *, exclude=None):
 
 
 def capture(questions, slots, setup, config):
-    setup.scratch.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="mcp-gate-", dir=setup.scratch.resolve()) as root:
+    # Keep each bank out of every capture's scan of this export, including
+    # concurrent readers that have no way to identify another run's files.
+    export = setup.onnx_dir.resolve()
+    scratch = setup.scratch.resolve()
+    if scratch.is_relative_to(export):
+        scratch = Path(tempfile.gettempdir()).resolve()
+        if scratch.is_relative_to(export):
+            raise BenchError("Both scratch and the system temporary directory are inside the "
+                             "ONNX export. Set --scratch to a directory outside --onnx-dir.")
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="mcp-gate-", dir=scratch) as root:
         return capture_in_root(questions, slots, replace(setup, scratch=Path(root)), config)
 
 
@@ -109,9 +117,7 @@ def capture_in_root(questions, slots, setup, config):
         if input_stamps(setup) != stamps:
             raise BenchError(changed)
         with setup.bank(config) as bank:
-            # Scan for newly loaded metadata even when the caller's scratch
-            # directory is the export itself. Only this capture's root is ours.
-            if input_stamps(setup, exclude=setup.scratch) != stamps:
+            if input_stamps(setup) != stamps:
                 raise BenchError(changed)
             for session in lme.chronological_turns(question):
                 for turn in session:
