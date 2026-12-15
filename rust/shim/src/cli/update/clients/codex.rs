@@ -517,8 +517,15 @@ pub fn codex_step(
     shim: &Value,
     options: &super::super::Options,
 ) -> Value {
+    let home = match super::super::update_home(std::env::var_os("CODEX_HOME").as_deref()) {
+        Ok(home) => home,
+        Err(reason) => return json!({"state":"failed", "detail":reason}),
+    };
+    if let Some(report) = profile_refusal_or_skip(&home) {
+        return report;
+    }
     let mut result = step_around(
-        &registrations::codex_home(),
+        &home,
         repo,
         daemon_digest,
         shim,
@@ -599,7 +606,7 @@ pub(super) fn finish_retry(report: &mut Value, shim: &Value, url: &str, downgrad
         ""
     };
     report["detail"] = json!(format!(
-        "Codex plugin refresh deferred ({reason}).{replace} To set or change your choice, append --codex-hook-trust yes or --codex-hook-trust no. To finish, run in {shell}:\n{retry}"
+        "Codex plugin refresh deferred ({reason}).{replace} To set or change your choice, append --codex-hook-trust yes or --codex-hook-trust no. Keep the same working directory and CODEX_HOME. To finish, run in {shell}:\n{retry}"
     ));
     report["retry"] = json!(retry);
 }
@@ -1226,6 +1233,51 @@ pub(super) fn check_with(
     check_in(home, repo, daemon_digest, refresh, runner, &plugins_root())
 }
 
+fn not_configured(home: &Path) -> Value {
+    // Missing files are normal in a new profile. A missing link target
+    // can hide an existing plugin or manual hooks from either probe.
+    for path in [home.join("config.toml"), home.join("pseudolife/hooks")] {
+        if crate::setup::codex::resolved_path(&path).is_err() {
+            return result(
+                "failed",
+                "The Codex profile, config or hook path is unavailable. Restore the link target or set CODEX_HOME to the intended trusted directory, then retry.",
+            );
+        }
+    }
+    result(
+        "not-configured",
+        "no Codex hook copies or plugin under the Codex home",
+    )
+}
+
+fn plugin_config(home: &Path) -> Result<Option<toml::Value>, String> {
+    let Some(bytes) = registrations::read_optional(&home.join("config.toml"))? else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| "Codex config is not UTF-8; hook approval is unknown")?;
+    let config: toml::Value = toml::from_str(text)
+        .map_err(|_| "Codex config is not valid TOML; hook approval is unknown")?;
+    Ok((config.get("plugins").and_then(|v| v.get(PLUGIN)).is_some()
+        || text.contains(&format!("\"{PLUGIN}\"")))
+    .then_some(config))
+}
+
+/// The client-config policy may establish that there is nothing to update.
+/// Only the stricter private-path policy can let the hook step proceed.
+fn profile_refusal_or_skip(home: &Path) -> Option<Value> {
+    if crate::private_path::check_path(home).is_ok() {
+        return None;
+    }
+    if crate::private_path::check_client_config_ancestors(&home.join("config.toml")).is_ok()
+        && matches!(home.join("pseudolife/hooks").try_exists(), Ok(false))
+        && matches!(plugin_config(home), Ok(None))
+    {
+        return Some(not_configured(home));
+    }
+    Some(result("failed", super::super::INVALID_PROFILE))
+}
+
 /// [`check_with`] with Claude Code's plugin root `plugins`, where a release
 /// update finds the daemon's scripts to compare with.
 fn check_in(
@@ -1241,25 +1293,9 @@ fn check_in(
         if manual.is_dir() {
             return manual_hooks(home, repo, refresh);
         }
-        let bytes = registrations::read_optional(&home.join("config.toml"))?;
-        let Some(bytes) = bytes else {
-            return Ok(result(
-                "not-configured",
-                "no Codex hook copies or plugin under the Codex home",
-            ));
+        let Some(config) = plugin_config(home)? else {
+            return Ok(not_configured(home));
         };
-        let text = std::str::from_utf8(&bytes)
-            .map_err(|_| "Codex config is not UTF-8; hook approval is unknown")?;
-        let config: toml::Value = toml::from_str(text)
-            .map_err(|_| "Codex config is not valid TOML; hook approval is unknown")?;
-        if config.get("plugins").and_then(|v| v.get(PLUGIN)).is_none()
-            && !text.contains(&format!("\"{PLUGIN}\""))
-        {
-            return Ok(result(
-                "not-configured",
-                "no Codex hook copies or plugin under the Codex home",
-            ));
-        }
         let installed = plugin_hooks(home);
         let reference = reference(repo, daemon_digest, plugins);
         let current = repo
@@ -1771,6 +1807,63 @@ fn refused_hooks_text(report: Option<&Value>) -> String {
 #[cfg(test)]
 mod runtime_trust_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_only_link_can_skip_but_never_authorize_hook_work() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = crate::cli::update::seams::private_scratch("optional-profile").unwrap();
+        let holder = root.join("links");
+        let home = root.join("profile");
+        let link = holder.join("current");
+        fs::create_dir(&holder).unwrap();
+        fs::create_dir(&home).unwrap();
+        symlink(&home, &link).unwrap();
+        let config = home.join("config.toml");
+        fs::write(&config, "[projects]").unwrap();
+        fs::set_permissions(&holder, fs::Permissions::from_mode(0o770)).unwrap();
+        // Only hosts with a verified user-private group allow the read.
+        let allowed =
+            crate::private_path::check_client_config_ancestors(&link.join("config.toml")).is_ok();
+        let state = || profile_refusal_or_skip(&link).unwrap()["state"].clone();
+        assert_eq!(state(), if allowed { "not-configured" } else { "failed" });
+        fs::write(&config, format!("[plugins.\"{PLUGIN}\"]")).unwrap();
+        assert_eq!(state(), "failed");
+        let parked = root.join("parked");
+        fs::rename(&home, &parked).unwrap();
+        assert_eq!(state(), "failed");
+        fs::rename(&parked, &home).unwrap();
+        assert_eq!(state(), "failed");
+        fs::write(&config, "[projects]").unwrap();
+        fs::create_dir_all(home.join("pseudolife/hooks")).unwrap();
+        assert_eq!(state(), "failed");
+        fs::set_permissions(&holder, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(profile_refusal_or_skip(&link).is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_files_can_skip_but_unavailable_link_targets_cannot() {
+        use std::os::unix::fs::symlink;
+        let root = crate::cli::update::seams::private_scratch("missing-profile").unwrap();
+        let home = root.join("profile");
+        let link = root.join("current");
+        let check = |path: &Path| check_with(path, None, None, false, &NativeRunner);
+        assert_eq!(check(&home)["state"], "not-configured");
+        symlink(&home, &link).unwrap();
+        assert_eq!(check(&link)["state"], "failed");
+        assert_eq!(check(&link.join("nested"))["state"], "failed");
+        fs::create_dir(&home).unwrap();
+        assert_eq!(check(&link)["state"], "not-configured");
+        symlink(home.join("missing"), home.join("config.toml")).unwrap();
+        assert_eq!(check(&link)["state"], "failed");
+        fs::remove_file(home.join("config.toml")).unwrap();
+        symlink(home.join("missing"), home.join("pseudolife")).unwrap();
+        assert_eq!(check(&link)["state"], "failed");
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn runtime_verdict_distinguishes_trust_disabled_and_foreign_handlers() {
         let key = format!("{PLUGIN}:hooks/hooks.json:session_start:0:0");

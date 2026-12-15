@@ -164,6 +164,8 @@ fn app_server(
     command
         .args(["app-server", "--stdio"])
         .current_dir(cwd)
+        // A parent such as T3 can otherwise replace CLIENT_NAME in userAgent.
+        .env_remove("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
         .env("CODEX_HOME", home);
     Ok(command)
 }
@@ -563,7 +565,7 @@ pub fn resolve_codex() -> Result<PathBuf, SetupError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{app_server_with, ensure_home, started_command};
+    use super::{app_server, app_server_with, codex_version, ensure_home, started_command};
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -629,6 +631,23 @@ mod tests {
             "{error}"
         );
         assert!(scratch.0.join("blocker").is_file());
+    }
+
+    #[test]
+    fn setup_owns_its_originator_even_inside_another_codex_client() {
+        let scratch = Scratch::new();
+        let home = scratch.0.join(".codex");
+        let program = scratch.0.join("codex");
+        for command in [
+            app_server(&program, &home, &scratch.0).unwrap(),
+            app_server_with(&program, &home, &scratch.0, &json!({}), &[]).unwrap(),
+        ] {
+            assert!(command.as_std().get_envs().any(|(key, value)| {
+                key == "CODEX_INTERNAL_ORIGINATOR_OVERRIDE" && value.is_none()
+            }));
+        }
+        assert_eq!(codex_version("other/0.177.0 (Windows)"), None);
+        assert_eq!(codex_version("pseudolife_hook_setup/0.177.0-beta"), None);
     }
 
     /// The hook verification session passes `-c` overrides naming a fixture

@@ -8383,7 +8383,12 @@ host's shell does not inherit the MCP server's environment. An explicit
 `PSEUDOLIFE_MCP_DAEMON_URL` stays authoritative. If an ambient credential
 differs from that saved connection, the command refuses: set
 `PSEUDOLIFE_MCP_DAEMON_URL` to the intended daemon and retry with its
-matching credential. This does not grant Codex hook approval; see
+matching credential. To test the saved connection instead, run the command
+in the diagnostic. It starts `doctor` without either token override in a
+child process. It leaves your shell, Windows User environment and saved
+credential unchanged. If the test works, check the launching app and your
+environment for an outdated override before restarting the app.
+This does not grant Codex hook approval; see
 [hook diagnosis](#codex-hook-re-approval-on-every-update-path).
 
 Once a task's mailbox is attached, each later coordination call first
@@ -12418,6 +12423,19 @@ After that, `pseudolife-mcp update` exists. The installers make
 in a terminal opened before that, or when `~/.local/bin` is not on `PATH`,
 run the launcher by the full path the installer and the session notices
 print.
+
+On a client machine, `pseudolife-mcp update --clients-only` uses
+`--daemon-url` first, then `PSEUDOLIFE_MCP_DAEMON_URL`. If neither is set
+and no local daemon container was found, it can read the private
+`pseudolife/connection.json` in the selected Codex home. It asks that
+daemon directly for its release on `/health` without a credential. A
+local container keeps the Docker update path. If Docker is installed but
+unavailable, only a remote connection can take the client path.
+
+An older updater such as 0.29.0 needs the URL before it can install the
+new client. Run `pseudolife-mcp update --clients-only --daemon-url https://bank.example.com`
+with your own daemon origin. If Codex refresh is deferred, run the printed
+command in a terminal to answer the hook approval question.
 
 | command | what it does |
 |---|---|

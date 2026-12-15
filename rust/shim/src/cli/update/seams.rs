@@ -355,7 +355,10 @@ fn daemon_get(
     })
 }
 pub(crate) fn fetch_health_json(url: &str, timeout: u64) -> Option<Value> {
-    let reply = daemon_get(url, "", None, timeout, true)?;
+    health_json(url, timeout, true)
+}
+pub(super) fn health_json(url: &str, timeout: u64, follow: bool) -> Option<Value> {
+    let reply = daemon_get(url, "", None, timeout, follow)?;
     if !(200..300).contains(&reply.status) {
         return None;
     }

@@ -67,6 +67,41 @@ fn selected(mode: &str, arguments: &[String]) -> bool {
     }
 }
 
+fn conflict(file: bool, reason: &str, literal: Option<&str>) -> SetupError {
+    use crate::extractor_shim::restart::quoted_command;
+    let key = if file { FILE_KEY } else { TOKEN_KEY };
+    // PATH may still name the pre-upgrade client. Quote both the command
+    // and the PowerShell script that carries it into the child process.
+    let program = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.into_os_string().into_string().ok())
+        .filter(|path| !path.contains(char::is_control) && !path.contains('`'))
+        .filter(|path| !literal.is_some_and(|v| !v.is_empty() && path.contains(v)))
+        .unwrap_or_else(|| "pseudolife-mcp".into());
+    let doctor = quoted_command(&[program, "doctor".into()]);
+    let test = if cfg!(windows) {
+        let script = format!(
+            "Remove-Item Env:{FILE_KEY},Env:{TOKEN_KEY} -ErrorAction SilentlyContinue; {doctor}"
+        );
+        let command = quoted_command(&[
+            "powershell.exe".into(),
+            "-NoProfile".into(),
+            "-Command".into(),
+            script,
+        ]);
+        format!(
+            "In PowerShell, test the saved connection in a child process with `{command}`. If it works, check the Windows User environment and the launching app for an outdated override. Restart the app after correcting it."
+        )
+    } else {
+        format!(
+            "Test the saved connection with `env -u {FILE_KEY} -u {TOKEN_KEY} {doctor}`. If it works, check your shell profile and the launching app for an outdated override."
+        )
+    };
+    SetupError::detail(format!(
+        "The active {key} {reason}. {test} If the override is intentional, use its matching daemon. Set PSEUDOLIFE_MCP_DAEMON_URL to the intended daemon and retry."
+    ))
+}
+
 fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Environment, SetupError> {
     let truthy = |key| lookup(key).is_some_and(|value| !value.is_empty());
     if lookup(URL_KEY).is_some() || !(truthy("CODEX_SESSION_ID") || truthy("CODEX_THREAD_ID")) {
@@ -83,28 +118,32 @@ fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Environment,
     };
     let url = codex::validated_daemon_url(&url)?;
     let mut additions = vec![(URL_KEY.to_owned(), url)];
-    if lookup(FILE_KEY).is_some() || truthy(TOKEN_KEY) {
-        const UNMATCHED: SetupError = SetupError(
-            "The Codex command's credential could not be matched to its saved daemon. Set PSEUDOLIFE_MCP_DAEMON_URL to the intended daemon and retry.",
-        );
+    let file = lookup(FILE_KEY).is_some();
+    if file || truthy(TOKEN_KEY) {
+        let problem = |reason| {
+            conflict(
+                file,
+                reason,
+                lookup(TOKEN_KEY).as_deref().and_then(|v| v.to_str()),
+            )
+        };
+        let unmatched = || problem("could not be matched to the saved Codex connection");
         let ambient = CredentialProvider::from_lookup(&lookup)
             .and_then(|provider| provider.snapshot())
-            .map_err(|_| UNMATCHED)?;
+            .map_err(|_| unmatched())?;
         let saved = if token_file.is_empty() {
             None
         } else {
             CredentialProvider::new(None, Some(PathBuf::from(&token_file)))
                 .and_then(|provider| provider.snapshot())
-                .map_err(|_| UNMATCHED)?
+                .map_err(|_| unmatched())?
                 .token()
                 .map(str::to_owned)
         };
         if !ambient.token().zip(saved.as_deref()).is_some_and(|(a, b)| {
             crate::board::identity::constant_time_equal(a.as_bytes(), b.as_bytes())
         }) {
-            return Err(SetupError(
-                "The Codex command's credential differs from its saved daemon connection. Set PSEUDOLIFE_MCP_DAEMON_URL to the intended daemon and retry.",
-            ));
+            return Err(problem("differs from the saved Codex connection"));
         }
     } else if !token_file.is_empty() {
         additions.push((FILE_KEY.to_owned(), token_file));
