@@ -319,6 +319,7 @@ jobs:
         run: >-
           python -m pytest -q
           tests/test_release_ux.py tests/test_eval_evidence.py tests/test_retained_evals.py
+          tests/test_regression_gate_mcp.py
           tests/test_atlas_currency.py tests/test_client_install_ux.py
           tests/test_codex_hook_launcher.py
           tests/test_plugin_packaging.py
