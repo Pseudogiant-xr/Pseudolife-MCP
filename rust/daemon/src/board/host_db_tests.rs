@@ -207,6 +207,33 @@ async fn host_identity_through_dispatch() {
     no_ids(&event, "the attach audit event");
     assert!(event.contains("\"host\""), "{event}");
 
+    // Recover the fence without renewing the attachment or revealing a
+    // different attachment's fence, even to a caller with this mailbox key.
+    let lease_sql = "SELECT lease_until FROM coordination_agents WHERE agent_id=$1";
+    let lease: f64 = f.sql(lease_sql, &r).await[0].get(0);
+    let attachment = json!({"attachment_id":"a".repeat(32)});
+    assert_eq!(
+        f.call("attachment", attachment.clone(), &rh, "alice").await,
+        json!({"generation":attached["generation"]})
+    );
+    for (id, principal, code) in [
+        ('b', "alice", "stale_attachment"),
+        ('a', "bob", "invalid_credential"),
+    ] {
+        let err = f
+            .board
+            .dispatch(
+                "attachment",
+                params(json!({"attachment_id":id.to_string().repeat(32)})),
+                &rh,
+                principal,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err.public().code, code);
+    }
+    assert_eq!(f.sql(lease_sql, &r).await[0].get::<_, f64>(0), lease);
+
     // Redaction (test 5): host_kind for everyone, never the ids.
     let (_s, sh) = f.register("alice", "owner sender", json!({})).await;
     let (_b, bh) = f.register("bob", "other sender", json!({})).await;
@@ -230,6 +257,12 @@ async fn host_identity_through_dispatch() {
 
     // Detached: host_unattended; ids and the fixed line for the owner only.
     f.detach(&rh, "alice", &attached, 'a').await;
+    let err = f
+        .board
+        .dispatch("attachment", params(attachment), &rh, "alice")
+        .await
+        .unwrap_err();
+    assert_eq!(err.public().code, "stale_attachment");
     f.idle(&r).await;
     let owner = f.send(&sh, "alice", &r, "owner").await;
     let w = &owner["wake"];

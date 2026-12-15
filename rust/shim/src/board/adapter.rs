@@ -1048,7 +1048,7 @@ struct RetryAttach {
     client: Client,
     config: Config,
     identity: Value,
-    body: Value,
+    attachment: Value,
     reply: Option<tokio::task::JoinHandle<Result<Value, Failure>>>,
     generation: Option<i64>,
 }
@@ -1073,7 +1073,7 @@ impl AttachmentRecovery {
             client: client.clone(),
             config: config.clone(),
             identity: identity.clone(),
-            body: body.clone(),
+            attachment: body["attachment_id"].clone(),
             reply: Some(tokio::spawn(async move {
                 request(&http, &settings, &credential, "attach", &input, headers).await
             })),
@@ -1082,13 +1082,12 @@ impl AttachmentRecovery {
         self.settle().await.expect("the retry just started")
     }
 
-    pub(super) async fn in_flight(&self) -> bool {
+    pub(super) async fn awaiting_reply(&self) -> bool {
         self.attempt
             .lock()
             .await
             .as_ref()
-            .and_then(|attempt| attempt.reply.as_ref())
-            .is_some_and(|reply| !reply.is_finished())
+            .is_some_and(|attempt| attempt.reply.is_some())
     }
 
     pub(super) async fn settle(&self) -> Option<Result<Value, Failure>> {
@@ -1135,14 +1134,14 @@ impl RetryAttach {
         let headers = bound_headers(&snapshot, &context, &self.identity, true)?;
         let generation = match self.generation {
             Some(generation) => generation,
-            // If the reply was lost, the same attachment can recover its
-            // fence. A different live holder still refuses this request.
+            // A lost reply requires a read-only lookup. Attaching again
+            // could acquire a fresh lease while the shim is exiting.
             None => request(
                 &self.client,
                 &self.config,
                 &snapshot,
-                "attach",
-                &self.body,
+                "attachment",
+                &json!({"attachment_id":self.attachment}),
                 headers.clone(),
             )
             .await?["generation"]
@@ -1154,7 +1153,7 @@ impl RetryAttach {
             &self.config,
             &snapshot,
             "detach",
-            &json!({"attachment_id":self.body["attachment_id"],"generation":generation}),
+            &json!({"attachment_id":self.attachment,"generation":generation}),
             headers,
         )
         .await?;
@@ -1915,21 +1914,17 @@ impl Adapter {
                 // Ten seconds allows a graceful handoff without waiting out
                 // a full 60-second lease. The proxy also bounds the entire
                 // preparation and drops it on cancellation or EOF.
-                let (resume, caller_deadline) = budget.resume.as_ref().unwrap();
+                let (resume, cutoff) = budget.resume.as_ref().unwrap();
                 let now = tokio::time::Instant::now();
                 let mut deadline = now + Duration::from_secs(10);
-                if let Some(caller_deadline) = caller_deadline {
-                    // Leave time to forward the reduced roster and its busy
-                    // warning if this caller cannot wait the full window.
-                    let remaining = caller_deadline.saturating_duration_since(now);
-                    let reserve = (remaining / 2).min(Duration::from_secs(1));
-                    deadline = deadline.min(*caller_deadline - reserve);
+                if let Some(cutoff) = cutoff {
+                    deadline = deadline.min(*cutoff);
                 }
                 let interval = Duration::from_secs(1);
                 if deadline <= now + interval {
                     return Err(busy);
                 }
-                tokio::time::timeout_at(deadline, async {
+                match tokio::time::timeout_at(deadline, async {
                     loop {
                         tokio::time::sleep(interval).await;
                         context = fetch_context(&client, &config, &snapshot, None, false).await?;
@@ -1952,7 +1947,13 @@ impl Adapter {
                     }
                 })
                 .await
-                .unwrap_or(Err(busy))?
+                {
+                    Ok(result) => result?,
+                    Err(_) if resume.awaiting_reply().await => {
+                        return Err(Failure::local("attachment_pending"));
+                    }
+                    Err(_) => return Err(busy),
+                }
             }
             other => other?,
         };

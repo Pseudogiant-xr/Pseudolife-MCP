@@ -131,6 +131,89 @@ async fn a_short_board_call_preserves_the_reduced_list_warning() {
     previous.close().await;
 }
 
+#[tokio::test]
+async fn a_pending_retry_preserves_the_next_calls_budget_and_identity() {
+    for cancel_call in [true, false] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let previous = codex_board(&fixture, &home, |_| {}).await;
+        enter_thread(&previous).await.unwrap();
+        previous.close().await;
+        fixture.answer(
+            "attach",
+            Answer::json(400, json!({"error":"attachment_busy"})),
+        );
+        let (accepted, mut reply) = Answer::json(200, json!({"generation":3})).gated();
+        fixture.answer("attach", accepted);
+        let resumed = codex_board(&fixture, &home, |_| {}).await;
+        let update = {
+            let resumed = resumed.clone();
+            tokio::spawn(async move {
+                resumed
+                    .prepare_call_before(
+                        "memory_agents",
+                        json!({"action":"update"}).as_object().cloned(),
+                        &json!({"threadId":BANK}),
+                        Some(tokio::time::Instant::now() + Duration::from_secs(5)),
+                    )
+                    .await
+            })
+        };
+        reply.wait().await;
+        if cancel_call {
+            update.abort();
+            assert!(matches!(update.await, Err(error) if error.is_cancelled()));
+        } else {
+            let data = update
+                .await
+                .unwrap()
+                .err()
+                .expect("update forwarded before the grant arrived")
+                .data
+                .unwrap();
+            assert_eq!(data["operation_outcome"], "not_dispatched");
+            assert!(
+                data["hint"]
+                    .as_str()
+                    .unwrap()
+                    .contains("still being checked")
+            );
+        }
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let meta = json!({"threadId":BANK});
+        let Ok(Ok(super::Preparation::Forward(list))) = tokio::time::timeout_at(
+            deadline,
+            resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline)),
+        )
+        .await
+        else {
+            panic!("the next list must leave time to forward the reduced roster")
+        };
+        assert!(!list.operation.headers.contains_key("x-pl-agent"));
+        let hint = resumed
+            .finish_call(&list, &mut rmcp::model::CallToolResult::success(vec![]))
+            .await
+            .unwrap();
+        assert!(hint.contains("still being checked"));
+
+        reply.release();
+        let Ok(super::Preparation::Forward(call)) = resumed
+            .prepare_call(
+                "memory_agents",
+                json!({"action":"update"}).as_object().cloned(),
+                &meta,
+            )
+            .await
+        else {
+            panic!("a pending grant should not leave a cached busy refusal")
+        };
+        assert_eq!(call.operation.headers["x-pl-agent"], "fixture-agent");
+        assert_eq!(fixture.count("/register"), 1);
+        resumed.close().await;
+    }
+}
+
 /// `Adapter::enter_within` with no start total, as a Codex thread enters.
 async fn enter_within(
     config: super::adapter::Config,

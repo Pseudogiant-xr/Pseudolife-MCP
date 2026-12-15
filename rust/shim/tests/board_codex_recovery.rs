@@ -501,7 +501,7 @@ async fn codex_cancelled_attach_can_be_recovered_by_the_same_shim() {
 
 #[tokio::test]
 async fn codex_shutdown_detaches_the_retried_attachment_before_exit() {
-    for lost_reply in [false, true] {
+    for (lost_reply, granted) in [(false, true), (true, true), (true, false)] {
         let fixture = Fixture::new(0);
         let home = Home::new();
         let runtime = codex_runtime(&fixture, None);
@@ -522,7 +522,14 @@ async fn codex_shutdown_detaches_the_retried_attachment_before_exit() {
         .gated();
         fixture.answer("attach", answer);
         if lost_reply {
-            fixture.answer("attach", accepted());
+            fixture.answer(
+                "attachment",
+                if granted {
+                    accepted()
+                } else {
+                    Answer::json(400, json!({"error":"stale_attachment"}))
+                },
+            );
         }
         let board = Board::attach_options(runtime, options).await;
         let pending = {
@@ -556,19 +563,25 @@ async fn codex_shutdown_detaches_the_retried_attachment_before_exit() {
             .iter()
             .filter(|request| request.path.ends_with("/detach"))
             .collect();
-        assert_eq!(attaches.len(), 3 + usize::from(lost_reply));
+        assert_eq!(attaches.len(), 3);
         if lost_reply {
+            let checked = log
+                .iter()
+                .find(|request| request.path.ends_with("/attachment"))
+                .unwrap();
             assert_eq!(
-                attaches[2].body["attachment_id"],
-                attaches[3].body["attachment_id"]
+                checked.body["attachment_id"],
+                attaches[2].body["attachment_id"]
             );
         }
-        assert_eq!(detaches.len(), 2);
-        assert_eq!(
-            detaches[1].body["attachment_id"],
-            attaches[2].body["attachment_id"]
-        );
-        assert_eq!(detaches[1].body["generation"], 3);
+        assert_eq!(detaches.len(), 1 + usize::from(granted));
+        if granted {
+            assert_eq!(
+                detaches[1].body["attachment_id"],
+                attaches[2].body["attachment_id"]
+            );
+            assert_eq!(detaches[1].body["generation"], 3);
+        }
     }
 }
 

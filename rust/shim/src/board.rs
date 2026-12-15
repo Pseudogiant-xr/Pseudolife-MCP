@@ -244,6 +244,18 @@ struct ThreadRetry {
     failed_at: tokio::time::Instant,
     busy_without_wait: bool,
 }
+
+async fn before_cutoff<T>(
+    cutoff: Option<tokio::time::Instant>,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    match cutoff {
+        Some(cutoff) => tokio::time::timeout_at(cutoff, work)
+            .await
+            .map_err(|_| policy::ATTACHMENT_PENDING.into()),
+        None => Ok(work.await),
+    }
+}
 pub struct Board {
     runtime: Arc<Runtime>,
     options: Options,
@@ -831,7 +843,7 @@ impl Board {
         parent: Option<String>,
         snapshot: &crate::credentials::CredentialSnapshot,
         board_call: bool,
-        deadline: Option<tokio::time::Instant>,
+        cutoff: Option<tokio::time::Instant>,
     ) -> Result<Arc<Adapter>, String> {
         let entry = {
             let mut threads = self.threads.lock().await;
@@ -870,7 +882,7 @@ impl Board {
             tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
-                entry = entry.lock() => entry,
+                entry = before_cutoff(cutoff, entry.lock()) => entry?,
             }
         } else {
             // An ordinary tool can use its session headers while a board
@@ -921,6 +933,20 @@ impl Board {
             }
             unreachable!("the second attempt always returns");
         }
+        if !board_call && entry.recovery.awaiting_reply().await {
+            return Err(policy::ATTACHMENT_PENDING.into());
+        }
+        // A caller left an attach in flight. Let that request finish before
+        // sending another with the same ID. Close can settle it in turn if
+        // this caller also leaves while it waits.
+        let settled = tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
+            result = before_cutoff(cutoff, entry.recovery.settle()) => result?,
+        };
+        if settled.is_some() {
+            entry.retry = None;
+        }
         if entry.retry.as_ref().is_some_and(|retry| {
             &retry.generation == snapshot.generation()
                 && retry.failed_at.elapsed() < self.options.timing.registry_retry
@@ -928,22 +954,10 @@ impl Board {
         }) {
             return Err(entry.failure_hint.clone());
         }
-        if !board_call && entry.recovery.in_flight().await {
-            return Err(
-                "Coordination: another call is preparing this thread's board identity.".into(),
-            );
-        }
-        // A caller left an attach in flight. Let that request finish before
-        // sending another with the same ID. Close can settle it in turn if
-        // this caller also leaves while it waits.
-        tokio::select! {
-            biased;
-            _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
-            _ = entry.recovery.settle() => {},
-        }
         #[cfg(feature = "codex-delivery")]
-        if let Some(delivery) = entry.delivery.take() {
-            delivery.close().await;
+        if let Some(delivery) = &entry.delivery {
+            before_cutoff(cutoff, delivery.close()).await?;
+            entry.delivery = None;
         }
         let mut config = self.config(Some(thread), parent);
         config.initial_snapshot = Some(snapshot.clone());
@@ -982,7 +996,7 @@ impl Board {
         }
         let doorbell = self.doorbell.lock().await.clone();
         config.ring = doorbell.is_some();
-        let resume = board_call.then(|| (entry.recovery.clone(), deadline));
+        let resume = board_call.then(|| (entry.recovery.clone(), cutoff));
         let result = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
@@ -990,9 +1004,13 @@ impl Board {
         };
         let adapter = match result {
             Ok(adapter) => adapter,
+            Err(failure) if failure.code == "attachment_pending" => {
+                entry.retry = None;
+                return Err(policy::ATTACHMENT_PENDING.into());
+            }
             Err(failure) => {
                 return Err(self
-                    .thread_failed(&mut entry, snapshot, failure, board_call)
+                    .thread_failed(&mut entry, snapshot, failure, board_call, cutoff)
                     .await);
             }
         };
@@ -1040,10 +1058,15 @@ impl Board {
         snapshot: &crate::credentials::CredentialSnapshot,
         failure: adapter::Failure,
         board_call: bool,
+        #[cfg_attr(not(feature = "codex-delivery"), allow(unused_variables))] cutoff: Option<
+            tokio::time::Instant,
+        >,
     ) -> String {
         #[cfg(feature = "codex-delivery")]
-        if let Some(delivery) = entry.delivery.take() {
-            delivery.close().await;
+        if let Some(delivery) = &entry.delivery
+            && before_cutoff(cutoff, delivery.close()).await.is_ok()
+        {
+            entry.delivery = None;
         }
         entry.retry = Some(ThreadRetry {
             generation: snapshot.generation().clone(),
@@ -1082,6 +1105,13 @@ impl Board {
         let arguments = arguments.unwrap_or_default();
         let required = policy::requires_identity(name, &Value::Object(arguments.clone()));
         let board_call = matches!(name, "memory_agents" | "memory_message");
+        // Leave time to forward a reduced roster after a busy or pending
+        // attachment, including a wait behind another call on this thread.
+        let cutoff = board_call.then_some(deadline).flatten().map(|deadline| {
+            deadline
+                - (deadline.saturating_duration_since(tokio::time::Instant::now()) / 2)
+                    .min(Duration::from_secs(1))
+        });
         if self.options.shared && required {
             return Err(coordination_error(Some(policy::SHARED_REFUSAL), None));
         }
@@ -1133,7 +1163,7 @@ impl Board {
                         policy::parent_thread(meta, thread),
                         &snapshot,
                         board_call,
-                        deadline,
+                        cutoff,
                     )
                     .await
                 {

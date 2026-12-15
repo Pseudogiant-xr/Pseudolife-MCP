@@ -12,10 +12,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `_PARAMETERS`, in sorted action order.
-pub const ACTIONS: [&str; 16] = [
+pub const ACTIONS: [&str; 17] = [
     "ack",
     "agents",
     "attach",
+    "attachment",
     "attempt",
     "context",
     "detach",
@@ -86,6 +87,7 @@ pub fn parameters(action: &str) -> &'static [&'static str] {
             "turn",
             "turn_end",
         ],
+        "attachment" => &["attachment_id"],
         "detach" => &["attachment_id", "generation"],
         "send" => &["to", "text", "request_id", "reply_to", "clears", "urgent"],
         "receive" => &["after", "limit", "attachment_id", "generation", "ack"],
@@ -99,7 +101,7 @@ pub fn parameters(action: &str) -> &'static [&'static str] {
 
 fn required(action: &str) -> &'static [&'static str] {
     match action {
-        "attach" => &["attachment_id"],
+        "attach" | "attachment" => &["attachment_id"],
         "heartbeat" | "detach" => &["attachment_id", "generation"],
         "send" => &["text", "request_id"],
         "ack" => &["message_id"],
@@ -483,7 +485,14 @@ impl Board {
             }
             if let Some(binding) = binding {
                 let context = self
-                    .context(&storage, client, principal, None, None, false)
+                    .context(
+                        &storage,
+                        client,
+                        principal,
+                        None,
+                        None,
+                        action == "attachment",
+                    )
                     .await?;
                 let found = (
                     context["bank_id"].as_str().unwrap_or("").to_string(),
@@ -617,6 +626,17 @@ impl Board {
                         self.owner(principal),
                     )
                     .await?
+            }
+            // Resolve a lost attach reply for the authenticated mailbox.
+            // Only the caller's still-current attachment can be identified,
+            // and the lookup does not acquire, renew or detach a lease.
+            "attachment" => {
+                let row = self
+                    .store
+                    .auth(client, principal, &agent_id, &credential, false)
+                    .await?;
+                super::store::Store::attachment(&row, &params["attachment_id"], row.generation)?;
+                json!({"generation":row.generation})
             }
             "heartbeat" => {
                 self.store
