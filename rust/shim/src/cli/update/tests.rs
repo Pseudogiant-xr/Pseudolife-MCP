@@ -99,6 +99,18 @@ fn private_profile_links_must_be_trusted_before_selecting_the_daemon() {
     assert_eq!(update.o.origin, options::Origin::Default);
     fs::set_permissions(&links, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(update_home(Some(link.as_os_str())).unwrap(), link);
+    let away = root.join("away");
+    fs::rename(&home, &away).unwrap();
+    for broken in [&link, &link.join("nested")] {
+        let error = update.release_tier(Some(broken.as_os_str())).unwrap_err();
+        assert!(error.message.contains("--daemon-url"));
+        assert_eq!(update.o.origin, options::Origin::Default);
+    }
+    fs::rename(&away, &home).unwrap();
+    let profile = root.join("other");
+    fs::create_dir(&profile).unwrap();
+    symlink(&away, profile.join("pseudolife")).unwrap();
+    assert!(update.release_tier(Some(profile.as_os_str())).is_err());
     assert_eq!(
         update.release_tier(Some(link.as_os_str())).unwrap(),
         "client"

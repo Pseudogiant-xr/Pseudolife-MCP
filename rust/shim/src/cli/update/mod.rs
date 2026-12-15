@@ -864,9 +864,15 @@ impl Update {
             )
         };
         let home = update_home(codex_home).map_err(UpdateError::usage)?;
-        let Some((url, _)) =
-            codex::read_connection(&codex::connection_path(&home)).map_err(|_| invalid())?
-        else {
+        let path = codex::connection_path(&home);
+        crate::private_path::check_ancestors(&path).map_err(|_| invalid())?;
+        let Some((url, _)) = codex::read_connection(&path).map_err(|_| invalid())? else {
+            // NotFound also covers a link whose target vanished. Only a
+            // genuinely missing suffix permits the default daemon. Resolve
+            // after the private checks and never read via the resolved path.
+            codex::resolved_path(&path).map_err(|_| UpdateError::usage(
+                "The saved Codex connection path is broken or unavailable. Restore the target or retry with --daemon-url http(s)://<host>:<port> for the intended daemon. Nothing was changed",
+            ))?;
             return tier;
         };
         let origin = codex::validated_daemon_url(&url).map_err(|_| invalid())?;
@@ -1604,15 +1610,14 @@ pub(super) fn retired_option(arguments: &[OsString]) -> Option<&'static str> {
     )
 }
 
+const INVALID_PROFILE: &str =
+    "Cannot verify the Codex profile. Set CODEX_HOME to a trusted absolute path and retry.";
+
 /// Codex runs in a private scratch directory. Anchor its profile in the
 /// caller's directory, retaining the links for each private file check.
 fn update_home(value: Option<&std::ffi::OsStr>) -> std::result::Result<PathBuf, &'static str> {
-    const INVALID: &str =
-        "Cannot verify the Codex profile. Set CODEX_HOME to a trusted absolute path and retry.";
-    let home = crate::setup::codex::expanded_home(value).map_err(|_| INVALID)?;
-    let home = std::path::absolute(home).map_err(|_| INVALID)?;
-    crate::private_path::check_path(&home).map_err(|_| INVALID)?;
-    Ok(home)
+    let home = crate::setup::codex::expanded_home(value).map_err(|_| INVALID_PROFILE)?;
+    std::path::absolute(home).map_err(|_| INVALID_PROFILE)
 }
 
 pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
@@ -1682,9 +1687,9 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
             };
             if o.codex_hook_trust.is_some() {
                 let home = match update_home(std::env::var_os("CODEX_HOME").as_deref()) {
-                    Ok(home) => home,
-                    Err(reason) => {
-                        print(reason);
+                    Ok(home) if crate::private_path::check_path(&home).is_ok() => home,
+                    _ => {
+                        print(INVALID_PROFILE);
                         return 2;
                     }
                 };
