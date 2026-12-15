@@ -36,21 +36,26 @@ const DEFAULT_WINDOW_DAYS: f64 = 7.0;
 const DEADLINE: Duration = Duration::from_secs(240);
 /// The largest report accepted from a container: a report is a few kilobytes.
 const MAX_REPORT_BYTES: usize = 1 << 20;
-/// The host's wait for `docker exec`, a little longer than the read inside it, so
-/// the inside's own, more specific refusal arrives first. It does not include the
-/// `docker inspect` probes that choose the container.
+/// The host's wait for `docker exec`, longer than the read inside it so the
+/// inside's own, more specific refusal normally arrives first. The host's time
+/// also covers starting the command and draining its output, so a shorter inner
+/// limit alone does not guarantee that. It does not include the `docker inspect`
+/// probes that choose the container.
 const CONTAINER_DEADLINE: Duration = Duration::from_secs(260);
 /// Test seams, not settings: they only shorten the two deadlines (never lengthen
 /// them), so a test can wait seconds instead of minutes. A real `docker exec`
 /// does not carry the host's environment into the container, so a shortened read
-/// deadline is passed to the container as an exec option (`forward_read_deadline`):
-/// the host then never waits less than the read it started really runs for, and
-/// with no seam set the exec arguments are exactly the ordinary ones.
+/// deadline is passed to the container as an exec option (`forward_read_deadline`),
+/// so the host is not waiting on a longer read than the one it started; with no
+/// seam set the exec arguments are exactly the ordinary ones. A variable left
+/// exported on purpose therefore shortens real Docker reads too, and a report
+/// slower than it fails until the variable is unset.
 const DEADLINE_ENV: &str = "PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS";
 const CONTAINER_DEADLINE_ENV: &str = "PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SECONDS";
 
-/// The two deadlines of one run. The host's wait always exceeds the read's, so
-/// the read's own refusal arrives before the host gives up on it.
+/// The two deadlines of one run. The host's wait always exceeds the read's, so the
+/// read's own refusal normally arrives before the host gives up on it (the host's
+/// time also covers startup and draining, so the margin is not a guarantee).
 #[derive(Debug, PartialEq)]
 struct Deadlines {
     read: Duration,
@@ -357,12 +362,13 @@ async fn from_container(since: f64, until: f64, deadlines: &Deadlines) -> Result
     Ok(text)
 }
 
-/// The host's wait for `docker exec` ran out. The read inside the container has
-/// its own, shorter limit and would have answered first, so this is Docker or the
-/// container, never the database or the window: narrowing the window cannot help.
+/// The host's wait for `docker exec` ran out. It says what is known (the
+/// end-to-end wait expired and nothing was written) and where to look first, and
+/// does not claim which phase stalled: the host's time covers starting the
+/// command, the read and draining its output.
 fn exec_deadline_message(limit: Duration) -> String {
     format!(
-        "docker exec did not finish within {} seconds (the read inside the container has a shorter limit of its own and would have answered first, so Docker or the pseudolife-mcp-daemon container is not responding); nothing was written; check that Docker and the daemon container respond, then rerun the report",
+        "docker exec did not finish within {} seconds; nothing was written; check that Docker and the daemon container respond, then rerun the report",
         limit.as_secs()
     )
 }
@@ -576,7 +582,7 @@ mod tests {
             Ok((secs(1), secs(260), true))
         );
         // A host wait alone must still clear the read the container really runs
-        // for (the default), so it can never preempt it.
+        // for (the default), so it is longer than that read.
         assert!(Deadlines::resolve(None, Some("240")).is_err());
         assert_eq!(
             Deadlines::resolve(None, Some("241")).map(|d| (d.read, d.container, d.pass_read)),

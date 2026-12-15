@@ -563,7 +563,8 @@ fn a_stalled_exec_is_ended_at_the_hosts_deadline_and_a_retry_on_the_same_path_su
     assert_eq!(output.status.code(), Some(2), "{}", text(&output.stderr));
     assert!(output.stdout.is_empty());
     let stderr = text(&output.stderr);
-    // The host's own wait names Docker, not the read or the window.
+    // The host's own wait says what is known (the wait expired, nothing written)
+    // and where to look; it does not claim a phase or point at the window.
     assert!(
         stderr.contains("docker exec did not finish within 3 seconds"),
         "{stderr}"
