@@ -147,12 +147,17 @@ async fn attach_projection(
             if tokio::time::Instant::now() >= deadline {
                 return Ok(0);
             }
-            db.execute(
-                "UPDATE retrieval_events SET params = jsonb_set(params, '{mcp_serve}', $1) \
-                 WHERE id = $2 AND jsonb_typeof(params) = 'object'",
-                &[&observation, &event_id],
-            )
-            .await
+            let update = db
+                .prepare(
+                    "UPDATE retrieval_events SET params = jsonb_set(params, '{mcp_serve}', $1) \
+                     WHERE id = $2 AND jsonb_typeof(params) = 'object'",
+                )
+                .await?;
+            // Preparation can wait on a table lock past the reply deadline.
+            if tokio::time::Instant::now() >= deadline {
+                return Ok(0);
+            }
+            db.execute(&update, &[&observation, &event_id]).await
         })
         .await
     });
