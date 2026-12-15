@@ -351,6 +351,9 @@ impl Failure {
     pub fn network_timeout(&self) -> bool {
         self.code == "timeout" && self.overrun.as_ref().is_some_and(|o| o.request.is_some())
     }
+    pub(super) fn attachment_busy(&self) -> bool {
+        self.status == Some(409) && self.code == "attachment_busy"
+    }
     /// A step that stops registration was cut by the start's total for
     /// local steps, not its own bound: the caller retries it in the
     /// background, as a start that outlasted its budget was.
@@ -957,6 +960,7 @@ pub(super) async fn wait_local<T>(
 /// a total for them.
 struct Budget {
     network: Option<Duration>,
+    wait_for_attachment: bool,
     local: Bound,
     spent: std::sync::Mutex<Duration>,
     step: std::sync::Mutex<Step>,
@@ -965,6 +969,7 @@ impl Budget {
     fn new(network: Option<Duration>, local: Bound) -> Self {
         Self {
             network,
+            wait_for_attachment: false,
             local,
             spent: std::sync::Mutex::new(Duration::ZERO),
             step: std::sync::Mutex::new(Step::BankCheck),
@@ -1295,6 +1300,23 @@ impl Adapter {
         local: Duration,
         total: Option<Duration>,
     ) -> Result<Arc<Self>, Failure> {
+        Self::enter_bounded(config, network, local, total, false).await
+    }
+    pub(super) async fn enter_codex_thread(
+        config: Config,
+        network: Duration,
+        local: Duration,
+        wait_for_attachment: bool,
+    ) -> Result<Arc<Self>, Failure> {
+        Self::enter_bounded(config, network, local, None, wait_for_attachment).await
+    }
+    async fn enter_bounded(
+        config: Config,
+        network: Duration,
+        local: Duration,
+        total: Option<Duration>,
+        wait_for_attachment: bool,
+    ) -> Result<Arc<Self>, Failure> {
         let local = Bound {
             step: Some(local),
             total: total.map(|limit| {
@@ -1304,7 +1326,8 @@ impl Adapter {
                 })
             }),
         };
-        let budget = Budget::new(Some(network), local);
+        let mut budget = Budget::new(Some(network), local);
+        budget.wait_for_attachment = wait_for_attachment;
         Self::enter_transport(config, RETIRE_ATTEMPTS, false, &budget).await
     }
     /// Enter an explicitly local transport, such as the disposable proof,
@@ -1757,7 +1780,40 @@ impl Adapter {
             ))
             .await;
         }
-        let attached = attached?;
+        let attached = match attached {
+            Err(busy) if busy.attachment_busy() && was_saved && budget.wait_for_attachment => {
+                // An older shim may be closing. Stay inside this call and
+                // retry only the refused attach to this saved address. The
+                // daemon remains the authority on when the lease clears.
+                // Ten seconds allows a graceful handoff without waiting out
+                // a full 60-second lease. The proxy also bounds the entire
+                // preparation and drops it on cancellation or EOF.
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        context = fetch_context(&client, &config, &snapshot, None, false).await?;
+                        context
+                            .check_binding(&identity)
+                            .map_err(|_| Failure::binding(&context, &identity).about(&source))?;
+                        let result = request(
+                            &client,
+                            &config,
+                            &snapshot,
+                            "attach",
+                            &body,
+                            bound_headers(&snapshot, &context, &identity, true)?,
+                        )
+                        .await;
+                        if !result.as_ref().is_err_and(Failure::attachment_busy) {
+                            return result;
+                        }
+                    }
+                })
+                .await
+                .unwrap_or(Err(busy))?
+            }
+            other => other?,
+        };
         let generation = attached
             .get("generation")
             .and_then(Value::as_i64)

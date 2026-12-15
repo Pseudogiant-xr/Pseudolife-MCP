@@ -228,12 +228,20 @@ struct Status {
 }
 struct ThreadEntry {
     adapter: Option<Arc<Adapter>>,
+    // Reuse the same attachment after cancellation or a lost reply. Only
+    // this shim's entry has this ID, so a different shim still has to wait.
+    attachment: String,
     #[cfg(feature = "codex-delivery")]
     delivery: Option<Arc<delivery::Delivery>>,
-    retry: Option<(crate::credentials::Generation, tokio::time::Instant)>,
+    retry: Option<ThreadRetry>,
     late_note: bool,
     delivery_failed: Arc<AtomicBool>,
     failure_hint: String,
+}
+struct ThreadRetry {
+    generation: crate::credentials::Generation,
+    failed_at: tokio::time::Instant,
+    busy_without_wait: bool,
 }
 pub struct Board {
     runtime: Arc<Runtime>,
@@ -457,6 +465,12 @@ fn unavailable_line(failure: &adapter::Failure, state: Option<&std::path::Path>)
         .map(|path| format!(" ({})", path.display()))
         .unwrap_or_default();
     let code = failure.code;
+    if failure.attachment_busy() {
+        let hint = policy::registry_failure_hint(code, failure.status, false, None);
+        return format!(
+            "pseudolife-mcp: coordination unavailable; memory proxy remains active. {hint}"
+        );
+    }
     if code == "bank_identity_mismatch" {
         // A principal change on the same bank re-registers at startup, so
         // what still lands here is a saved address for another bank (or a
@@ -815,6 +829,7 @@ impl Board {
         thread: &str,
         parent: Option<String>,
         snapshot: &crate::credentials::CredentialSnapshot,
+        board_call: bool,
     ) -> Result<Arc<Adapter>, String> {
         let entry = {
             let mut threads = self.threads.lock().await;
@@ -837,6 +852,7 @@ impl Board {
                 .or_insert_with(|| {
                     Arc::new(Mutex::new(ThreadEntry {
                         adapter: None,
+                        attachment: uuid::Uuid::new_v4().simple().to_string(),
                         #[cfg(feature = "codex-delivery")]
                         delivery: None,
                         retry: None,
@@ -847,7 +863,22 @@ impl Board {
                 })
                 .clone()
         };
-        let mut entry = entry.lock().await;
+        let mut entry = if board_call {
+            tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
+                entry = entry.lock() => entry,
+            }
+        } else {
+            // An ordinary tool can use its session headers while a board
+            // call is waiting for this thread's attachment.
+            entry.try_lock().map_err(|_| {
+                "Coordination: another call is preparing this thread's board identity.".to_owned()
+            })?
+        };
+        if self.closing.load(Ordering::Acquire) {
+            return Err("Coordination: session is closing.".into());
+        }
         if let Some(adapter) = entry.adapter.clone() {
             // Python #637 `_verified_existing`: an existing thread's check
             // is retried once, at once, when it failed transiently and the
@@ -887,9 +918,10 @@ impl Board {
             }
             unreachable!("the second attempt always returns");
         }
-        if entry.retry.as_ref().is_some_and(|(generation, time)| {
-            generation == snapshot.generation()
-                && time.elapsed() < self.options.timing.registry_retry
+        if entry.retry.as_ref().is_some_and(|retry| {
+            &retry.generation == snapshot.generation()
+                && retry.failed_at.elapsed() < self.options.timing.registry_retry
+                && !(board_call && retry.busy_without_wait)
         }) {
             return Err(entry.failure_hint.clone());
         }
@@ -899,6 +931,7 @@ impl Board {
         }
         let mut config = self.config(Some(thread), parent);
         config.initial_snapshot = Some(snapshot.clone());
+        config.attachment = Some(entry.attachment.clone());
         config.legacy_state = snapshot.token().map(|token| {
             identity::legacy_state_path(&self.options.state_root, &self.runtime.url, token, thread)
         });
@@ -933,10 +966,18 @@ impl Board {
         }
         let doorbell = self.doorbell.lock().await.clone();
         config.ring = doorbell.is_some();
-        let result = tokio::select! {_=self.cancel.cancelled()=>return Err("Coordination: session is closing.".into()),result=Adapter::enter_within(config,self.options.timing.startup,self.options.timing.local_step,None)=>result};
+        let result = tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
+            result = Adapter::enter_codex_thread(config, self.options.timing.startup, self.options.timing.local_step, board_call) => result,
+        };
         let adapter = match result {
             Ok(adapter) => adapter,
-            Err(failure) => return Err(self.thread_failed(&mut entry, snapshot, failure).await),
+            Err(failure) => {
+                return Err(self
+                    .thread_failed(&mut entry, snapshot, failure, board_call)
+                    .await);
+            }
         };
         {
             if self.closing.load(Ordering::Acquire) {
@@ -979,12 +1020,17 @@ impl Board {
         entry: &mut ThreadEntry,
         snapshot: &crate::credentials::CredentialSnapshot,
         failure: adapter::Failure,
+        board_call: bool,
     ) -> String {
         #[cfg(feature = "codex-delivery")]
         if let Some(delivery) = entry.delivery.take() {
             delivery.close().await;
         }
-        entry.retry = Some((snapshot.generation().clone(), tokio::time::Instant::now()));
+        entry.retry = Some(ThreadRetry {
+            generation: snapshot.generation().clone(),
+            failed_at: tokio::time::Instant::now(),
+            busy_without_wait: failure.attachment_busy() && !board_call,
+        });
         entry.failure_hint =
             policy::registry_failure_hint(failure.code, failure.status, false, failure.binding);
         if !self.registry_failure_reported.swap(true, Ordering::AcqRel) {
@@ -1007,6 +1053,7 @@ impl Board {
         }
         let arguments = arguments.unwrap_or_default();
         let required = policy::requires_identity(name, &Value::Object(arguments.clone()));
+        let board_call = matches!(name, "memory_agents" | "memory_message");
         if self.options.shared && required {
             return Err(coordination_error(Some(policy::SHARED_REFUSAL), None));
         }
@@ -1053,7 +1100,12 @@ impl Board {
         let mut adapter = if registry {
             if let Some(thread) = &thread {
                 match self
-                    .thread_adapter(thread, policy::parent_thread(meta, thread), &snapshot)
+                    .thread_adapter(
+                        thread,
+                        policy::parent_thread(meta, thread),
+                        &snapshot,
+                        board_call,
+                    )
                     .await
                 {
                     Ok(adapter) => Some(adapter),
@@ -1167,19 +1219,17 @@ impl Board {
                 hints.push(note.to_owned());
             }
         }
-        if let Some(thread) = &call.thread {
+        let failed = if let Some(thread) = &call.thread {
             let entry = self.threads.lock().await.get(thread).cloned();
-            if let Some(entry) = entry {
-                let mut entry = entry.lock().await;
+            // These notifications can wait for the next call that can read
+            // the entry. Finishing an ordinary tool must not wait for it.
+            if let Some(entry) = &entry
+                && let Ok(mut entry) = entry.try_lock()
+            {
                 if call.adapter.is_some() && std::mem::take(&mut entry.late_note) {
                     hints.push(policy::REGISTERED.to_owned());
                 }
-            }
-        }
-        let failed = if let Some(thread) = &call.thread {
-            let entry = self.threads.lock().await.get(thread).cloned();
-            if let Some(entry) = entry {
-                entry.lock().await.delivery_failed.load(Ordering::Acquire)
+                entry.delivery_failed.load(Ordering::Acquire)
             } else {
                 false
             }

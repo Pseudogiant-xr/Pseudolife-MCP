@@ -294,6 +294,12 @@ async fn codex_startup_failures_name_the_attachment() {
             Answer::json(409, json!({"error":"attachment_busy"})),
             "Coordination: identity attachment is busy (attachment_busy); saved state was preserved. Wait for the prior attachment lease to expire.",
         ),
+        (
+            "access",
+            "attach",
+            Answer::json(403, json!({"error":"attachment_busy"})),
+            "Coordination: identity attachment was refused by authentication or access policy; saved state was preserved. Check the configured credential and access.",
+        ),
     ] {
         let fixture = Fixture::new(0);
         let home = Home::new();
@@ -311,6 +317,247 @@ async fn codex_startup_failures_name_the_attachment() {
         let board = Board::attach_options(runtime.clone(), options).await;
         let error = ack(&board).await.err().unwrap();
         assert_eq!(error.data.unwrap()["hint"], hint, "{name}");
+        assert!(fixture.count("/attach") <= 1);
+        board.close().await;
+    }
+}
+
+#[tokio::test]
+async fn codex_resumed_board_call_recovers_when_previous_attachment_detaches() {
+    for (name, args) in [
+        ("memory_agents", json!({"action":"list"})),
+        (
+            "memory_agents",
+            json!({"action":"update","status":"resumed"}),
+        ),
+        ("memory_message", json!({"action":"receive","ack":true})),
+    ] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let runtime = codex_runtime(&fixture, None);
+        let options = codex_options(&runtime, &home);
+        let previous = Board::attach_options(runtime.clone(), options.clone()).await;
+        attached(&fixture, &previous).await;
+        let board = Board::attach_options(runtime, options).await;
+        // A busy result from an ordinary call must not make the following
+        // board call skip recovery just because the negative cache is warm.
+        fixture.answer(
+            "attach",
+            Answer::json(409, json!({"error":"attachment_busy"})),
+        );
+        let Ok(Preparation::Forward(ordinary)) = board
+            .prepare_call("memory_search", None, &json!({"threadId":BANK}))
+            .await
+        else {
+            panic!("initial ordinary call was refused");
+        };
+        assert!(!ordinary.operation.headers.contains_key("x-pl-agent"));
+        let (busy, mut gate) = Answer::json(409, json!({"error":"attachment_busy"})).gated();
+        fixture.answer("attach", busy);
+        let resumed = {
+            let board = board.clone();
+            tokio::spawn(async move {
+                board
+                    .prepare_call(name, args.as_object().cloned(), &json!({"threadId":BANK}))
+                    .await
+            })
+        };
+        gate.wait().await;
+        // Ordinary work on the same thread can reach the upstream and
+        // return while this call is still inside its attachment attempt.
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let Ok(Preparation::Forward(call)) = board
+                .prepare_call("memory_search", None, &json!({"threadId":BANK}))
+                .await
+            else {
+                panic!("ordinary memory call was refused");
+            };
+            assert!(!call.operation.headers.contains_key("x-pl-agent"));
+            board
+                .finish_call(&call, &mut rmcp::model::CallToolResult::success(vec![]))
+                .await;
+        })
+        .await
+        .expect("ordinary memory call was held behind board attachment");
+        previous.close().await;
+        assert_eq!(fixture.count("/detach"), 1);
+        gate.release();
+
+        let Ok(Preparation::Forward(call)) = resumed.await.unwrap() else {
+            panic!("{name}: resumed call was refused after the prior attachment detached");
+        };
+        assert_eq!(
+            call.operation
+                .headers
+                .get("x-pl-agent")
+                .and_then(|v| v.to_str().ok()),
+            Some("fixture-agent"),
+            "{name}: resumed call fell back to an unbound request"
+        );
+        assert_eq!(fixture.count("/attach"), 4);
+        assert_eq!(fixture.count("/register"), 1);
+        board.close().await;
+    }
+}
+
+#[tokio::test]
+async fn codex_resumed_board_call_refuses_a_continuing_holder_then_recovers() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let runtime = codex_runtime(&fixture, None);
+    let mut options = codex_options(&runtime, &home);
+    options.timing.registry_retry = Duration::from_secs(1);
+    let previous = Board::attach_options(runtime.clone(), options.clone()).await;
+    attached(&fixture, &previous).await;
+    // The fixture holds the competing generation for the whole wait. The
+    // explicit expiry below stands in for the daemon's lease clock.
+    for _ in 0..12 {
+        fixture.answer(
+            "attach",
+            Answer::json(409, json!({"error":"attachment_busy"})),
+        );
+    }
+    let board = Board::attach_options(runtime.clone(), options).await;
+    let error = tokio::time::timeout(Duration::from_secs(15), ack(&board))
+        .await
+        .expect("a busy attachment outlasted the call's recovery period")
+        .err()
+        .expect("a board write was prepared while the prior holder still owned the lease");
+    let data = error.data.unwrap();
+    assert_eq!(data["operation_outcome"], "not_dispatched");
+    assert!(data["hint"].as_str().unwrap().contains("attachment_busy"));
+    let attempts = fixture.count("/attach");
+    assert!((3..=11).contains(&attempts), "attach attempts: {attempts}");
+    let Ok(Preparation::Forward(list)) = board
+        .prepare_call("memory_agents", None, &json!({"threadId":BANK}))
+        .await
+    else {
+        panic!("reduced list was refused");
+    };
+    assert!(!list.operation.headers.contains_key("x-pl-agent"));
+    let hint = board
+        .finish_call(&list, &mut rmcp::model::CallToolResult::success(vec![]))
+        .await
+        .unwrap();
+    assert!(hint.contains("attachment_busy"));
+    assert_eq!(fixture.count("/attach"), attempts);
+    assert_eq!(fixture.count("/detach"), 0);
+    // The remaining scripted refusals model a stale lease while its holder
+    // has stopped heartbeating. It clears without a detach or a new address.
+    fixture.answers.lock().unwrap().remove("attach");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let Ok(Preparation::Forward(call)) = ack(&board).await else {
+        panic!("the next call did not recover after expiry");
+    };
+    assert_eq!(call.operation.headers["x-pl-agent"], "fixture-agent");
+    assert_eq!(fixture.count("/register"), 1);
+    board.close().await;
+    previous.close().await;
+}
+
+#[tokio::test]
+async fn codex_cancelled_attach_can_be_recovered_by_the_same_shim() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let runtime = codex_runtime(&fixture, None);
+    let options = codex_options(&runtime, &home);
+    let previous = Board::attach_options(runtime.clone(), options.clone()).await;
+    attached(&fixture, &previous).await;
+    previous.close().await;
+    fixture.answer(
+        "attach",
+        Answer::json(409, json!({"error":"attachment_busy"})),
+    );
+    let (accepted, mut reply) = Answer::json(200, json!({"generation":2})).gated();
+    fixture.answer("attach", accepted);
+    let board = Board::attach_options(runtime, options).await;
+    let pending = {
+        let board = board.clone();
+        tokio::spawn(async move { ack(&board).await })
+    };
+    reply.wait().await;
+    pending.abort();
+    assert!(matches!(pending.await, Err(error) if error.is_cancelled()));
+    reply.release();
+    let Ok(Preparation::Forward(call)) = ack(&board).await else {
+        panic!("the next call could not complete attachment");
+    };
+    assert_eq!(call.operation.headers["x-pl-agent"], "fixture-agent");
+    {
+        let log = fixture.requests.lock().unwrap();
+        let attachments: Vec<_> = log
+            .iter()
+            .filter(|request| request.path.ends_with("/attach"))
+            .map(|request| &request.body["attachment_id"])
+            .collect();
+        assert_eq!(attachments.len(), 4);
+        assert_ne!(attachments[0], attachments[1]);
+        assert_eq!(attachments[1], attachments[2]);
+        assert_eq!(attachments[2], attachments[3]);
+    }
+    assert_eq!(fixture.count("/register"), 1);
+    board.close().await;
+}
+
+#[tokio::test]
+async fn codex_attachment_recovery_fences_a_changed_credential_or_shutdown() {
+    for shutdown in [false, true] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let token = home.0.join("bearer");
+        pseudolife_stdio::board::state::atomic_write(&token, b"fictional-bank-a\n", None).unwrap();
+        let runtime = codex_runtime(&fixture, Some(token.clone()));
+        let options = codex_options(&runtime, &home);
+        let previous = Board::attach_options(runtime.clone(), options.clone()).await;
+        attached(&fixture, &previous).await;
+        previous.close().await;
+        fixture.answer(
+            "attach",
+            Answer::json(409, json!({"error":"attachment_busy"})),
+        );
+        // The resumed attempt checks the context twice before its first
+        // attach. Hold the third check, before it can resend the agent key.
+        for _ in 0..2 {
+            fixture.answer(
+                "context",
+                Answer::json(200, json!({"bank_id":BANK,"principal":"fixture"})),
+            );
+        }
+        let (context, mut reply) =
+            Answer::json(200, json!({"bank_id":BANK,"principal":"fixture"})).gated();
+        fixture.answer("context", context);
+        let board = Board::attach_options(runtime, options).await;
+        let pending = {
+            let board = board.clone();
+            tokio::spawn(async move { ack(&board).await })
+        };
+        reply.wait().await;
+        if shutdown {
+            tokio::time::timeout(Duration::from_secs(3), board.close())
+                .await
+                .unwrap();
+        } else {
+            pseudolife_stdio::board::state::atomic_write(&token, b"fictional-bank-b\n", None)
+                .unwrap();
+        }
+        reply.release();
+        let error = pending
+            .await
+            .unwrap()
+            .err()
+            .expect("call forwarded with stale authority");
+        let data = error.data.unwrap();
+        assert_eq!(data["operation_outcome"], "not_dispatched");
+        assert_eq!(
+            data["hint"],
+            if shutdown {
+                "Coordination: session is closing."
+            } else {
+                CREDENTIAL
+            }
+        );
+        assert_eq!(fixture.count("/attach"), 2);
+        assert_eq!(fixture.count("/detach"), 1);
         board.close().await;
     }
 }

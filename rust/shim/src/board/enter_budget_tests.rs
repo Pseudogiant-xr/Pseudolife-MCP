@@ -92,7 +92,7 @@ async fn codex_board(
 
 async fn enter_thread(board: &Board) -> Result<Arc<Adapter>, String> {
     let snapshot = board.runtime.provider.snapshot().unwrap();
-    board.thread_adapter(BANK, None, &snapshot).await
+    board.thread_adapter(BANK, None, &snapshot, true).await
 }
 
 /// `Adapter::enter_within` with no start total, as a Codex thread enters.
