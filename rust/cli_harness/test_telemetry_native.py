@@ -192,6 +192,25 @@ def home(tmp_path):
     return tmp_path / "home"
 
 
+def test_mcp_projection_distinguishes_empty_from_unknown(candidate, bank, home):
+    name, url = bank
+    assert records(run(candidate, home, *window(), dsn=url))["events"]["mcp_serve"]["status"] == "absent"
+    with _bank.connect(name) as conn:
+        seed = Seed(conn)
+        shown = {"entry_id": 102, "rank": 0, "rendered_chars": 5, "truncated": True,
+                 "superseded": False, "age_seconds": 123.5}
+        empty = {"version": 1, "top_k": 2, "elapsed_ms": 1.5, "entries": []}
+        for observation in [empty, dict(empty, entries=[shown]), dict(empty, version=2),
+                            dict(empty, entries=None), {"entries": []}, None]:
+            event = seed.event(T0, "s1", [row(101, 0), row(102, 1)])
+            conn.execute("UPDATE retrieval_events SET params = %s::jsonb WHERE id = %s",
+                         (json.dumps({"mcp_serve": observation}), event))
+    events = records(run(candidate, home, *window(), dsn=url))["events"]
+    assert events["mcp_serve"] == {"status": "ok", "observed_events": 2, "empty_events": 1,
+                                   "displayed_rows": 1, "unobserved_events": events["events"] - 2}
+    assert events["events_empty"] == 2  # Pre-projection statistics keep their old meaning.
+
+
 def test_report_counts_the_fixture_exactly(candidate, bank, home):
     name, url = bank
     before = _bank.dump(name)
@@ -483,10 +502,12 @@ def test_old_schema_reports_missing_not_zero(candidate, bank, home):
         conn.execute("DROP TABLE lesson_search_events")
         conn.execute("ALTER TABLE outcome_signals DROP COLUMN used_ids")
         conn.execute("ALTER TABLE retrieval_events DROP COLUMN served_facts")
+        conn.execute("ALTER TABLE retrieval_events DROP COLUMN params")
         conn.execute("DROP TABLE retrieval_uses")
     got = records(run(candidate, home, *window(), dsn=url))
     assert got["events"]["events"] == 9
     assert got["events"]["served_facts"]["status"] == "absent"
+    assert got["events"]["mcp_serve"]["status"] == "absent"
     for name_, key in [("lessons", "lessons"), ("used_ids", "used_ids"), ("labels", "labels")]:
         assert got[key]["status"] == "absent" and got[key]["reason"], name_
         assert set(got[key]) == {"record", "status", "reason"}, "an absent section carries no numbers"

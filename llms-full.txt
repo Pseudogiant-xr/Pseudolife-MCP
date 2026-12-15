@@ -3660,6 +3660,31 @@ retrieval log is off, and also when this best-effort write itself failed
 over non-`NULL` rows skips those outcomes. Like the retrieval log, the
 column stays out of portable exports.
 
+**What MCP rendered.** The `served` list in `retrieval_events` preserves
+ranking candidates for credit matching. MCP drops entries that restate a
+returned fact and can shorten the remaining text. For a logged
+`memory_search`, `params.mcp_serve` records the result of that projection
+without copying the text. Version 1 contains the applied `top_k`,
+`elapsed_ms` (handler time through projection and any explain trace, before
+the final log update and transport), and `entries` in display order. Each
+row carries `entry_id` (null for a reference chunk), zero-based `rank`,
+`rendered_chars` (Unicode code points in the displayed text, including any
+ellipsis), `truncated`, `superseded` and `age_seconds` at projection.
+This records what the daemon prepared. It cannot establish delivery,
+attention or which repeated search led to an outcome.
+
+`pseudolife-mcp telemetry report` counts those observations under
+`events.mcp_serve`. Only an explicit empty list counts as an empty
+projection. Older events, REST calls, warmup probes and interrupted writes
+can lack the observation. With none in the window the section reports
+`status: "absent"`. The other rank and credit statistics still describe
+the candidate lists. The daemon waits up to 500 ms for this optional
+update. A failure or timeout increments `retrieval_log.write_errors` and
+leaves the reply available. An update already sent may still commit after
+a timeout. Blank queries bypass retrieval,
+and disabling `memory.retrieval_log.enabled` stops new observations along
+with the event log.
+
 `memory_lesson_search` calls are logged too (schema v44), in their own
 `lesson_search_events` table: the query, the caller's session, and the
 lessons served by `(task, aspect)` slot key (stored as `entity_norm` /

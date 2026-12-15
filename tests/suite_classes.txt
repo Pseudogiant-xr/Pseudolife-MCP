@@ -144,6 +144,7 @@ live test_rebuild_contexts_stripping.py
 live test_register_claude_desktop.py
 live test_regression_gate_defaults.py
 live test_regression_gate_inputs.py
+live test_regression_gate_mcp.py
 live test_release_ux.py
 live test_report_redaction.py
 live test_retained_evals.py
