@@ -142,9 +142,11 @@ file before starting Python. Use the gate's neutral fixture, oracle data,
 checkout-built daemon, CPU ONNX export and ORT library. Keep the output
 private and outside the export. Each capture uses a private directory under
 `--scratch`. If that path is the export or inside it, the driver creates
-the private directory under `--out` instead. This keeps temporary files
-out of concurrent captures' input scans even when `TMPDIR` points into
-the export. The driver refuses an output directory in the export.
+the private directory under `--out` instead. The driver refuses an output
+directory in the export. The daemon also inherits `TMPDIR`, `TMP` and
+`TEMP`. If any points to the export or a directory inside it, capture
+stops before daemon launch. Set the named variable to a writable temporary
+directory outside the export and retry.
 
 From the repository root, run the first command to capture and the
 second to repeat the byte comparison offline with the same checkout and inputs.

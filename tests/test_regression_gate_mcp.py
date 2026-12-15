@@ -83,9 +83,7 @@ def test_simultaneous_captures_sharing_an_export(tmp_path, monkeypatch, scratch)
     args = inputs(tmp_path, monkeypatch, {"one": []})
     parent = tmp_path / scratch
     stub_banks(tmp_path, monkeypatch, scratch=parent)
-    # Simulate first use in a fresh process. Even resolving the default
-    # temporary directory would write a probe file into the shared export.
-    monkeypatch.setenv("TMPDIR", str(tmp_path / "graph"))
+    # No capture should need to probe the default temporary directory.
     monkeypatch.setattr(tempfile, "tempdir", None)
     original = retained_daemon.DaemonSetup.bank
     barrier = Barrier(2, timeout=15)
@@ -114,6 +112,48 @@ def test_simultaneous_captures_sharing_an_export(tmp_path, monkeypatch, scratch)
             assert root.parent == parent.resolve()
     for run in runs:
         assert gate.main(run + ["--check"]) == 0
+
+
+@pytest.mark.parametrize("name", ["TMPDIR", "TMP", "TEMP"])
+@pytest.mark.parametrize("scratch", ["graph", "separate"])
+def test_refuse_inherited_temp_in_export_before_launch(tmp_path, monkeypatch, capsys, name, scratch):
+    from evals import regression_gate_mcp as gate
+
+    args = inputs(tmp_path, monkeypatch, {"one": []})
+    launches = []
+    stub_banks(tmp_path, monkeypatch, lambda: launches.append(True), tmp_path / scratch)
+    graph = tmp_path / "graph"
+    nested = graph if scratch == "graph" else graph / "temp"
+    nested.mkdir(exist_ok=True)
+    before = set(graph.rglob("*"))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    monkeypatch.setenv(name, str(nested))
+    assert gate.main(args) == 2
+    assert name in capsys.readouterr().err
+    assert tempfile.tempdir is None and not launches
+    assert set(graph.rglob("*")) == before
+    assert not (tmp_path / "mcp-contexts.json").exists()
+    monkeypatch.setenv(name, str(tmp_path))
+    assert gate.main(args) == 0
+    assert launches == [True]
+    assert gate.main(args + ["--check"]) == 0
+
+
+def test_recheck_temp_before_each_launch(tmp_path, monkeypatch):
+    from evals import regression_gate_mcp as gate
+
+    args = inputs(tmp_path, monkeypatch, {"one": [], "two": []})
+    launches = []
+
+    def change_temp():
+        launches.append(True)
+        monkeypatch.setenv("TMPDIR", str(tmp_path / "graph"))
+
+    stub_banks(tmp_path, monkeypatch, change_temp)
+    assert gate.main(args) == 2
+    assert launches == [True]
+    assert not (tmp_path / "mcp-contexts.json").exists()
+    assert not any((tmp_path / "scratch").iterdir())
 
 
 @pytest.mark.parametrize("scratch", ["graph", "separate"])

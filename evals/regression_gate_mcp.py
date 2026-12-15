@@ -5,6 +5,7 @@ import argparse
 from dataclasses import replace
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -109,6 +110,7 @@ def capture(questions, slots, setup, config, *, output):
 
 
 def capture_in_root(questions, slots, setup, config):
+    export = setup.onnx_dir.resolve()
     stamps = input_stamps(setup)
     provenance = setup.provenance()
     changed = "Daemon or embedding inputs changed during capture. Retry with a stable build."
@@ -117,6 +119,12 @@ def capture_in_root(questions, slots, setup, config):
         qid = question["question_id"]
         if input_stamps(setup) != stamps:
             raise BenchError(changed)
+        # The daemon inherits these independently of its disposable home.
+        # Check the paths without probing or changing the process environment.
+        for name in ("TMPDIR", "TMP", "TEMP"):
+            directory = os.environ.get(name)
+            if directory and Path(directory).resolve().is_relative_to(export):
+                raise BenchError(f"Set {name} to a temporary directory outside --onnx-dir and retry.")
         with setup.bank(config) as bank:
             if input_stamps(setup) != stamps:
                 raise BenchError(changed)
