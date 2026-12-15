@@ -112,10 +112,10 @@ run directory, and the maintainer commits a reviewed candidate as
 `tests/test_regression_gate_defaults.py` pins. The first one was established on
 25 November 2026 on the reproducible Qwen server. The historical
 `results/regression_gate.baseline.json` was measured on the Python engine and
-remains frozen. The gate reads its search hits through REST `/api/search`
-(`regression_gate.py` `contexts_for`), which serves each entry's full text, so
-it does not observe the MCP `memory_search` projection, such as the entry text
-cut `memory.mcp.entry_text_chars`. The gate builds and records
+remains frozen. The judged gate reads full entries through REST `/api/search`
+(`regression_gate.py` `contexts_for`). For the compact reply an agent sees,
+use the separate [MCP context check](#mcp-context-check) below.
+The judged gate builds and records
 every context before it starts the model server, so the GPU is held only for
 answering and judging. It builds several cells at once (`-ContextWorkers`; the
 default 0 sizes the pool to free memory and cores, at most eight; a larger
@@ -126,6 +126,47 @@ The drivers take a checkout-built daemon, a CPU ONNX embedder and ORT library,
 test PostgreSQL, and explicit model endpoints. Their `--help` lists the inputs
 for each phase. Keep context and answer artifacts outside the repository until
 reviewed for publication.
+
+### MCP context check
+
+`regression_gate_mcp.py` replays the same pinned questions, dated turns and
+slot writes as the REST gate. Each question gets a new disposable bank. The
+driver calls `memory_search` once over MCP with the bench source, six hits,
+recency boost disabled and both verbose and explain off. Its context is the
+entire returned text block, including formatting, corrections, truncation
+and low-confidence or empty results. It adds no history or prompt wrapper.
+
+For an authorised capture, set `PSEUDOLIFE_TEST_PG_HOST_PORT` to the loopback
+test PostgreSQL address and `PSEUDOLIFE_TEST_PG_LOGIN_FILE` to its test login
+file before starting Python. Use the gate's neutral fixture, oracle data,
+checkout-built daemon, CPU ONNX export and ORT library. Keep the output
+private. From the repository root, run the first command to capture and the
+second to repeat the byte comparison offline with the same checkout and inputs.
+
+```sh
+python evals/regression_gate_mcp.py --fixture "$FIXTURE" --data "$DATA" --out "$RUN" \
+  --daemon "$DAEMON" --daemon-revision "$REVISION" --onnx-dir "$ONNX_DIR" \
+  --ort-library "$ORT_LIBRARY" --scratch "$SCRATCH"
+python evals/regression_gate_mcp.py --fixture "$FIXTURE" --data "$DATA" --out "$RUN" --check
+```
+
+`mcp-contexts.json` records the instrument, inputs and daemon provenance,
+then each question ID, confirmed writes, JSON-RPC frame and context. Exit 0
+means every saved context matched the UTF-8 bytes of its reply text. A new
+search can return different dates, ages or scores. This check compares the
+same exchange and does not predict the bytes of a future search. Exit 2
+means incomplete or invalid evidence. A failed or interrupted capture can
+be retried from the beginning. An existing capture is never replaced. Use
+`--check` to inspect it or a fresh directory to capture again.
+
+This command neither starts a model server nor produces a score, baseline
+candidate or REST verdict. Its output cannot resume a judged REST run.
+To exercise the wire path with synthetic data only, set the same two test
+PostgreSQL variables and point `MCP_GATE_TEST_DAEMON` at a daemon built with
+`cargo build --manifest-path rust/Cargo.toml -p pseudolife-daemon --features harness --bin pseudolife-daemon`.
+With the harness and ONNX fixture dependencies installed, run
+`python -m pytest tests/test_regression_gate_mcp.py -q`. The native test
+uses a tiny synthetic embedding graph and skips when that variable is unset.
 
 ## Deleted frozen-Python benches
 

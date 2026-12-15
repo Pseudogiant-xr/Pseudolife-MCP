@@ -1,0 +1,185 @@
+"""The MCP gate records the text block verbatim, including empty search results."""
+from contextlib import contextmanager, nullcontext
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from evals import regression_gate as rest, retained_daemon
+from evals.retained_daemon import BenchError
+
+
+def response(payload, **changes):
+    result = {"isError": False, "structuredContent": payload,
+              "content": [{"type": "text", "text": json.dumps(payload, indent=3)}], **changes}
+    return {"status": 200, "headers": [("content-type", "application/json")],
+            "body": json.dumps({"jsonrpc": "2.0", "id": 3, "result": result}).encode()}
+
+
+EMPTY = {"query": "river", "count": 0, "entries": [], "cortex": [], "low_confidence": True}
+
+
+@pytest.mark.parametrize("reply", [
+    response(EMPTY, isError=True), response(EMPTY, content=[]),
+    response(EMPTY, structuredContent={}), response({}), response(dict(EMPTY, query="elsewhere")),
+    response(dict(EMPTY, count=1)), response(dict(EMPTY, trace=None)),
+    response(dict(EMPTY, entries=[{"text": "full", "timestamp": 42, "id": 1, "score": 1,
+                                  "source": "bench", "date": "2026-01-01"}], count=1)),
+    response(dict(EMPTY, cortex=[{}])), response(dict(EMPTY, low_confidence=0)),
+    {"status": 503}, {"status": 200, "headers": [], "body": b"{"},
+])
+def test_invalid_search_is_never_an_empty_context(reply):
+    from evals import regression_gate_mcp as gate
+
+    session = SimpleNamespace(tool=lambda *args: reply, next_id=3)
+    with pytest.raises(BenchError, match="memory_search"):
+        gate.search(session, "river")
+
+
+def test_offline_parity_rejects_even_whitespace_drift(tmp_path, monkeypatch):
+    from evals import regression_gate_mcp as gate
+
+    args = inputs(tmp_path, monkeypatch, {"one": []})
+    reply = response(EMPTY)
+    session = SimpleNamespace(tool=lambda *args: reply, next_id=3)
+    setup = SimpleNamespace(bank=lambda config: nullcontext(SimpleNamespace(session=session)),
+                            provenance=lambda: {"revision": "a" * 40}, preflight_database=lambda: None)
+    monkeypatch.setattr(gate, "daemon_setup", lambda args: setup)
+    assert gate.main(args) == 0
+    path = tmp_path / "mcp-contexts.json"
+    original = path.read_bytes()
+    assert gate.main(args + ["--check"]) == 0
+    assert gate.main(args) == 2
+    assert path.read_bytes() == original
+    artifact = json.loads(original)
+    row, = artifact["rows"]
+    assert row["context"] == json.dumps(EMPTY, indent=3)
+    row["context"] += " "
+    path.write_text(json.dumps(artifact), encoding="utf-8")
+    assert gate.main(args + ["--check"]) == 2
+    path.write_bytes(rest.BASELINE.read_bytes())
+    assert gate.main(args + ["--check"]) == 2
+
+
+def test_rest_gate_keeps_its_instrument_identity():
+    assert rest.instrument_digests() == json.loads(rest.BASELINE.read_bytes())["manifest"]["instrument_sha256"]
+
+
+def inputs(root, monkeypatch, cases):
+    from evals import rebuild_contexts as rebuild
+
+    questions = [{"question_id": key, "question": "river", "question_type": "knowledge-update",
+                  "answer": "test", "question_date": "2026/01/02", "haystack_dates": ["2026/01/01"],
+                  "haystack_sessions": [[{"role": "user", "content": text} for text in texts]]}
+                 for key, texts in cases.items()]
+    monkeypatch.setattr(rebuild, "pinned_rows", lambda: questions)
+    cells = [{"question_id": q["question_id"], "question_sha256": rebuild.question_stamp(q),
+              "source_sha256": "0" * 64, "slots": []} for q in questions]
+    for cell in cells:
+        if cell["question_id"] == "restatement":
+            cell["slots"].append({"entity": "river", "attribute": "route", "kind": "scalar",
+                                  "values": ["former route", cases["restatement"][0]]})
+    data, fixture = root / "data.json", root / "fixture.json"
+    data.write_text(json.dumps(questions), encoding="utf-8")
+    fixture.write_text(json.dumps({"schema": rebuild.SCHEMA, "cells": cells}), encoding="utf-8")
+    return ["--data", str(data), "--fixture", str(fixture), "--out", str(root)]
+
+
+@pytest.mark.skipif(not os.environ.get("MCP_GATE_TEST_DAEMON"), reason="needs the local harness daemon")
+def test_daemon_replies_and_interrupted_retry(tmp_path, monkeypatch):
+    """Use a tiny ONNX graph, real disposable banks and the shipped /mcp handler."""
+    from evals import regression_gate_mcp as gate
+    from rust.daemon.harness import embedding_fixture, mcp_wire, pgdisposable
+    import onnxruntime
+
+    graph = tmp_path / "graph"
+    embedding_fixture.create(graph, dimension=1024)
+    capi = Path(onnxruntime.__file__).parent / "capi"
+    library = next(p for p in capi.iterdir() if p.name == "onnxruntime.dll"
+                   or p.name.startswith("libonnxruntime.so.")
+                   or (p.name.endswith(".dylib") and p.name.startswith("libonnxruntime.")))
+    prefix = "[2026/01/01] user: "
+    intact = "水" * (1199 - len(prefix)) + "🐋"
+    value = "the river ferry now follows the sheltered eastern channel"
+    cases = {"cut": [intact + "x"], "intact": [intact], "empty": [], "low": ["memory cache"],
+             "restatement": [value, "the river ferry was cancelled until further notice"],
+             "superseded": [], "contested": []}
+    args = inputs(tmp_path, monkeypatch, cases)
+    scratch = tmp_path / "scratch"
+    run = args + ["--daemon", os.environ["MCP_GATE_TEST_DAEMON"], "--daemon-revision", "a" * 40,
+                  "--onnx-dir", str(graph), "--ort-library", str(library), "--scratch", str(scratch)]
+    original_bank = retained_daemon.DaemonSetup.bank
+    request = mcp_wire.request
+    observed = []
+    failure = "interrupt"
+
+    def observe(port, method, body, headers, **kwargs):
+        if not body or body.get("params", {}).get("name") != "memory_search":
+            return request(port, method, body, headers, **kwargs)
+        assert body["method"] == "tools/call"
+        assert body["params"]["arguments"] == {
+            "query": "river", "sources": ["bench"], "top_k": 6,
+            "disable_recency_boost": True, "verbose": False, "explain": False}
+        if failure == "verbose":
+            body["params"]["arguments"]["verbose"] = True
+        response = request(port, method, body, headers, **kwargs)
+        if failure == "interrupt" and observed:
+            raise KeyboardInterrupt
+        if failure == "unavailable":
+            raise ConnectionError("test disconnect")
+        if failure != "verbose":
+            event, = mcp_wire.sse_data(response)
+            observed.append(json.loads(event)["result"]["content"][0]["text"].encode())
+        return response
+
+    @contextmanager
+    def seeded(setup, config):
+        case = list(cases)[len(observed)]
+        if case == "low":
+            config = {**config, "memory": {**config["memory"], "search_confidence_floor": 1.0}}
+        if case == "contested":
+            config = retained_daemon.bench_config()
+            config["memory"]["cortex"]["protect_provenance"] = True
+        with original_bank(setup, config) as bank:
+            if case == "superseded":
+                bank.store("river ferry at north pier")
+                bank.tool("memory_supersede", old_text="river ferry at north pier",
+                          new_text="river ferry at south pier")
+            if case == "contested":
+                bank.tool("memory_fact_set", entity="river", attribute="pier", value="north", origin="user")
+                bank.tool("memory_fact_set", entity="river", attribute="pier", value="south")
+            yield bank
+
+    monkeypatch.setattr(mcp_wire, "request", observe)
+    monkeypatch.setattr(retained_daemon.DaemonSetup, "bank", seeded)
+    monkeypatch.setattr(retained_daemon.Bank, "get", lambda *a, **kw: pytest.fail("REST fallback"))
+    path = tmp_path / "mcp-contexts.json"
+    pg = pgdisposable.Slice("w0e")
+    with pytest.raises(KeyboardInterrupt):
+        gate.main(run)
+    assert len(observed) == 1
+    observed.clear()
+    assert not path.exists() and not any(scratch.iterdir()) and not pg.existing()
+    for failure in ("unavailable", "verbose"):
+        assert gate.main(run) == 2
+        assert not path.exists() and not any(scratch.iterdir()) and not pg.existing()
+    failure = None
+    assert gate.main(run) == 0
+    assert not any(scratch.iterdir()) and not pg.existing()
+    assert gate.main(args + ["--check"]) == 0
+    rows = json.loads(path.read_bytes())["rows"]
+    assert [row["context"].encode() for row in rows] == observed
+    hits = {row["question_id"]: json.loads(row["context"]) for row in rows}
+    cut, = hits["cut"]["entries"]
+    assert cut["text"] == prefix + intact + "…" and cut["truncated"]
+    full, = hits["intact"]["entries"]
+    assert full["text"] == prefix + intact and "truncated" not in full
+    assert hits["empty"] == EMPTY
+    assert hits["low"]["entries"] and hits["low"]["low_confidence"]
+    assert hits["restatement"]["cortex"][0]["value"] == value
+    assert [e["text"] for e in hits["restatement"]["entries"]] == [prefix + cases["restatement"][1]]
+    old = next(e for e in hits["superseded"]["entries"] if e.get("superseded"))
+    assert old["replaced_by"]["preview"] == "river ferry at south pier"
+    assert hits["contested"]["correction_note"] and hits["contested"]["cortex"][0]["correct_with"]
