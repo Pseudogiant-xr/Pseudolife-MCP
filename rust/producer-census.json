@@ -31,7 +31,7 @@
     "docs/guide/dreaming.md": "461cffeaf47b38e470d7387a4461d8d15b11b82ded250a2f14a81169480a2429",
     "docs/guide/episodes.md": "d8d17a3661d7a100ecaf3b8a9940f9cedb9a599b50089b713c5705ffc5ebb16b",
     "docs/guide/install-and-move.md": "98f1c38c3bbc480a8745b6b702c94d15f7a0788570a998a39f2be0df5a37fea8",
-    "docs/guide/memory-model.md": "6d3440139ff667b044e63a3c479ad22a4cfd0d4e094e5c25395420d5ff370f6f",
+    "docs/guide/memory-model.md": "1db7a1db160a83a6b03b1ecd4b190b43b9cdcf08045ac3debca66e1a401771a6",
     "docs/guide/providers.md": "62cde94e23afa9a4bf440541587a75f1a77099bba7330804d39506154ea1e59f",
     "docs/guide/remote-bank.md": "ad4580e57b03f8c70a8830808d5c9efe145c6b46326b4b331d05bd548f181536",
     "docs/guide/retrieval.md": "4a03c73e9787c6dc62988673ee398f13bc582a6756d0e1544c1af9491971f96e",
@@ -381,10 +381,10 @@
     "rust/shim/src/cli/board_audit/redact.rs": "7055da0e108bc7ffd31f0e622486e42f111c7da5c7f51a002a08cb7996bcdea8",
     "rust/shim/src/cli/board_audit/stats.rs": "10ed6b288542094f853127fb183814d808d621ac71a3a441d6cd761d5fdb2a8d",
     "rust/shim/src/cli/board_audit/telemetry/args.rs": "173428df0d97284cf8c59cfadc8a57003f1b81e143457dc0d2af9d6bcf618580",
-    "rust/shim/src/cli/board_audit/telemetry/help.txt": "9c3d5fb87c0ae9de9cbfad098d0d3843941ed134abaac58ea08cb6b679f90e1c",
+    "rust/shim/src/cli/board_audit/telemetry/help.txt": "5a08b57cfe2e9832337aa85131e8263e0b3e9a7784e6eb1bc8dbbbef164335a7",
     "rust/shim/src/cli/board_audit/telemetry/mod.rs": "a1e69ae867fb61c9885601ca79f8d66155a66dddc61063e6a8549be54062ee71",
-    "rust/shim/src/cli/board_audit/telemetry/query.rs": "497bc093c169eef4dd7a3471cb49f75d8572339ff85b03e63a06b305fca4bbba",
-    "rust/shim/src/cli/board_audit/telemetry/report.rs": "efdcecda5c7889170e8b1bee7df78412aeee6b233b2ad61fa4c1b8d83699f20e",
+    "rust/shim/src/cli/board_audit/telemetry/query.rs": "3584e6acc75346ab504cf278c018d08458f6b6e0066fe14c44f338f0db1daf91",
+    "rust/shim/src/cli/board_audit/telemetry/report.rs": "e7320ed089b0b836b7b00588fae728289adad9964d41bf34ea0a02846775210a",
     "rust/shim/src/cli/board_audit/testdata/stats.json": "2dbbc7c653b2f2152f2266068b0ec26b189c67810e10126f9eb5ff02f28ccad7",
     "rust/shim/src/cli/board_audit/time.rs": "980e3c801c406fa063112c420bf0fe8c676835f3cbd3cbaab19b3ed62becfbef",
     "rust/shim/src/cli/board_audit/transport.rs": "de07dfa8433fbcd1d13222c4acc01bdf7feaa54a1d968af492ae4dbb96bcc15c",
@@ -1913,7 +1913,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:967",
+          "location": "docs/guide/memory-model.md:992",
           "shape": {
             "argv_source": "briefing",
             "channel": "argv",
@@ -19763,7 +19763,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:937",
+          "location": "docs/guide/memory-model.md:962",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -20059,7 +20059,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:937",
+          "location": "docs/guide/memory-model.md:962",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -23846,7 +23846,23 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:918",
+          "location": "docs/guide/memory-model.md:926",
+          "shape": {
+            "channel": "config",
+            "complete": false,
+            "omitted_optional": null,
+            "parameters": {
+              "enabled": {
+                "expression": "field reference"
+              }
+            }
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/memory-model.md:943",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -23928,6 +23944,19 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
+          "location": "docs/guide/memory-model.md:926",
+          "shape": {
+            "channel": "config",
+            "complete": false,
+            "expression": "documented key",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
           "location": "docs/guide/retrieval.md:323",
           "shape": {
             "channel": "config",
@@ -23983,7 +24012,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:918",
+          "location": "docs/guide/memory-model.md:943",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -55285,7 +55314,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:1058",
+          "location": "docs/guide/memory-model.md:1083",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -63556,7 +63585,7 @@
       "producers": [
         {
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:977",
+          "location": "docs/guide/memory-model.md:1002",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -63588,7 +63617,7 @@
       "producers": [
         {
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:979",
+          "location": "docs/guide/memory-model.md:1004",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -65681,7 +65710,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:1128",
+          "location": "docs/guide/memory-model.md:1153",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -66490,7 +66519,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:1068",
+          "location": "docs/guide/memory-model.md:1093",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -69301,7 +69330,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:1064",
+          "location": "docs/guide/memory-model.md:1089",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -71276,7 +71305,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/memory-model.md:1125",
+          "location": "docs/guide/memory-model.md:1150",
           "shape": {
             "channel": "parameters",
             "complete": true,
@@ -88132,6 +88161,18 @@
     {
       "evidence": "documented",
       "kind": "cli",
+      "location": "docs/guide/memory-model.md:917",
+      "name": "telemetry",
+      "shape": {
+        "argv_source": "telemetry report",
+        "channel": "argv",
+        "complete": true,
+        "parameters": {}
+      }
+    },
+    {
+      "evidence": "documented",
+      "kind": "cli",
       "location": "docs/guide/providers.md:171",
       "name": "installer",
       "shape": {
@@ -97956,20 +97997,20 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/memory-model.md:1058",
+      "location": "docs/guide/memory-model.md:1022",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/memory-model.md:1083",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_WRITER_ID"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/memory-model.md:1068",
+      "location": "docs/guide/memory-model.md:1093",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_fact_get"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/memory-model.md:1134",
-      "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
@@ -97979,7 +98020,12 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/memory-model.md:1155",
+      "location": "docs/guide/memory-model.md:1159",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/memory-model.md:1180",
       "reason": "forwarded parameters"
     },
     {
@@ -98230,32 +98276,39 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/memory-model.md:918",
+      "location": "docs/guide/memory-model.md:926",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:RetrievalLogConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/memory-model.md:918",
+      "location": "docs/guide/memory-model.md:926",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:RetrievalLogConfig.enabled"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/memory-model.md:943",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "config:RetrievalLogConfig"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/memory-model.md:943",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:RetrievalLogConfig.use_window_seconds"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/memory-model.md:937",
+      "location": "docs/guide/memory-model.md:962",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:LessonsConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/memory-model.md:937",
+      "location": "docs/guide/memory-model.md:962",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:LessonsConfig.rule_mode"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/memory-model.md:997",
-      "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
