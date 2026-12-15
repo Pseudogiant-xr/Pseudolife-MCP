@@ -1,8 +1,9 @@
 """The MCP gate records the text block verbatim, including empty search results."""
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 
 import pytest
@@ -38,26 +39,42 @@ def test_invalid_search_is_never_an_empty_context(reply):
         gate.search(session, "river")
 
 
-def stub_banks(tmp_path, monkeypatch, on_open=lambda: None):
+def stub_banks(tmp_path, monkeypatch, on_open=lambda: None, scratch=None):
     from evals import regression_gate_mcp as gate
 
     setup = retained_daemon.DaemonSetup(tmp_path / "daemon", "a" * 40, tmp_path / "graph",
-                                        tmp_path / "ort", tmp_path / "scratch")
+                                        tmp_path / "ort", scratch or tmp_path / "scratch")
     setup.onnx_dir.mkdir()
     for path in (setup.binary, setup.ort_library, setup.onnx_dir / "model"):
         path.write_bytes(b"original")
 
+    @contextmanager
     def bank(self, config):
-        on_open()
-        session = SimpleNamespace(tool=lambda *args: response(EMPTY), next_id=3)
-        return nullcontext(SimpleNamespace(session=session))
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=self.scratch) as home:
+            (Path(home) / "daemon.log").touch()
+            on_open()
+            session = SimpleNamespace(tool=lambda *args: response(EMPTY), next_id=3)
+            yield SimpleNamespace(session=session)
 
     monkeypatch.setattr(type(setup), "bank", bank)
     monkeypatch.setattr(type(setup), "preflight_database", lambda self: None)
     monkeypatch.setattr(gate, "daemon_setup", lambda args: setup)
 
 
-@pytest.mark.parametrize("file", ["daemon", "ort", "graph/model"])
+@pytest.mark.parametrize("scratch", ["graph", "graph/scratch"])
+def test_temporary_bank_files_are_not_embedding_inputs(tmp_path, monkeypatch, scratch):
+    from evals import regression_gate_mcp as gate
+
+    args = inputs(tmp_path, monkeypatch, {"one": [], "two": []})
+    stub_banks(tmp_path, monkeypatch, scratch=tmp_path / scratch)
+    assert gate.main(args) == 0
+    assert gate.main(args + ["--check"]) == 0
+    artifact = json.loads((tmp_path / "mcp-contexts.json").read_bytes())
+    assert set(artifact["daemon"]["embedding_files"]) == {"model"}
+
+
+@pytest.mark.parametrize("file", ["daemon", "ort", "graph/model", "graph/new-file"])
 def test_changed_daemon_inputs_abort_before_publication(tmp_path, monkeypatch, file):
     from evals import regression_gate_mcp as gate
 
@@ -156,7 +173,7 @@ def test_daemon_replies_and_interrupted_retry(tmp_path, monkeypatch):
              "restatement": [value, "the river ferry was cancelled until further notice"],
              "superseded": [], "contested": []}
     args = inputs(tmp_path, monkeypatch, cases)
-    scratch = tmp_path / "scratch"
+    scratch = graph / "scratch"
     run = args + ["--daemon", os.environ["MCP_GATE_TEST_DAEMON"], "--daemon-revision", "a" * 40,
                   "--onnx-dir", str(graph), "--ort-library", str(library), "--scratch", str(scratch)]
     original_bank = retained_daemon.DaemonSetup.bank

@@ -79,9 +79,10 @@ def search(session, query):
             "context": reply_text(frame, session.next_id, query)}
 
 
-def input_stamps(setup):
+def input_stamps(setup, files=None):
     """Catch a rebuild between launches without hashing a large model for every question."""
-    files = [setup.binary, setup.ort_library, *(p for p in setup.onnx_dir.rglob("*") if p.is_file())]
+    if files is None:
+        files = [setup.binary, setup.ort_library, *(p for p in setup.onnx_dir.rglob("*") if p.is_file())]
     stamps = {}
     for path in files:
         stat = path.stat()
@@ -99,7 +100,9 @@ def capture(questions, slots, setup, config):
         if input_stamps(setup) != stamps:
             raise BenchError(changed)
         with setup.bank(config) as bank:
-            if input_stamps(setup) != stamps:
+            # Scratch can be inside the export. While a bank owns temporary
+            # files, check the original paths only. Scan again after teardown.
+            if input_stamps(setup, files=stamps) != stamps:
                 raise BenchError(changed)
             for session in lme.chronological_turns(question):
                 for turn in session:
