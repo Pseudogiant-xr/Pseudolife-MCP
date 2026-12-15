@@ -1323,7 +1323,7 @@ jobs:
       # cases hold table locks and drop a connection, so it runs on Linux only:
       # a Windows leg would put socket-bound tests on windows-latest, which
       # first needs 20 clean hosted runs (CLAUDE.md). Linux dev box 2026-12-15:
-      # 21 cases in 14-18 s; five minutes is far above that and still bounds a
+      # 22 cases in about 14 s; five minutes is far above that and still bounds a
       # hung case (a locked table waits at most 5 s, a statement 60 s).
       - name: Telemetry report harness
         if: matrix.suite == 'cli' && runner.os == 'Linux'

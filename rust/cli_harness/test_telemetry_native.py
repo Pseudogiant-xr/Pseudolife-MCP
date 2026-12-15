@@ -418,6 +418,35 @@ def test_container_route_writes_the_same_report_whole_or_not_at_all(candidate, b
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake docker is a shell script")
+def test_container_route_reads_a_window_before_1970_through_the_real_inner_parser(
+        candidate, bank, home):
+    """A negative bound is forwarded joined (`--since=-86400.0`); sent as two tokens
+    the inner command's own parser refuses it, so this runs the real inner command."""
+    name, url = bank
+    with _bank.connect(name) as conn:
+        seed = Seed(conn)
+        seed.event(-3600.0, "s1", [row(101, 0)])       # inside the window
+        seed.event(-90_000.0, "s1", [row(101, 0)])     # before it
+        conn.commit()
+    pre = ["report", "--since=-86400", "--until=86400"]
+    target = home / "before-1970.jsonl"
+    done = container(candidate, home, url, "ok", *pre, "--out", target)
+    assert done.returncode == 0, done.stderr.decode()
+    assert b"expected one argument" not in done.stderr
+    direct = run(candidate, home, *pre, dsn=url)
+
+    def stable(raw):
+        return [{k: v for k, v in json.loads(line).items() if not k.startswith("generated_at")}
+                for line in raw.decode().splitlines()]
+    got = stable(target.read_bytes())
+    assert got == stable(direct.stdout)
+    meta = got[0]["window"]
+    assert (meta["since"], meta["until"]) == (-86_400.0, 86_400.0)
+    assert (meta["since_utc"], meta["until_utc"]) == ("1969-12-31T00:00:00Z", "1970-01-02T00:00:00Z")
+    assert next(r for r in got if r["record"] == "events")["events"] == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake docker is a shell script")
 @pytest.mark.parametrize("mode,needle,absent", [
     ("old", b"predates this command", b"container is restarting"),
     ("broken", b"container is restarting", b"update the daemon"),

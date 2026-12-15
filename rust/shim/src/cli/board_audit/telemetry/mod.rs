@@ -40,6 +40,68 @@ const MAX_REPORT_BYTES: usize = 1 << 20;
 /// the inside's own, more specific refusal arrives first. It does not include the
 /// `docker inspect` probes that choose the container.
 const CONTAINER_DEADLINE: Duration = Duration::from_secs(260);
+/// Test seams, not settings: they only shorten the two deadlines (never lengthen
+/// them), so a test can wait seconds instead of minutes. A real `docker exec`
+/// does not carry the host's environment into the container, so on the real
+/// route the read inside always runs under `DEADLINE`.
+const DEADLINE_ENV: &str = "PSEUDOLIFE_TELEMETRY_DEADLINE_SECONDS";
+const CONTAINER_DEADLINE_ENV: &str = "PSEUDOLIFE_TELEMETRY_CONTAINER_DEADLINE_SECONDS";
+
+/// The two deadlines of one run. The host's wait always exceeds the read's, so
+/// the read's own refusal arrives before the host gives up on it.
+#[derive(Debug, PartialEq)]
+struct Deadlines {
+    read: Duration,
+    container: Duration,
+}
+
+impl Deadlines {
+    fn from_env() -> Result<Self, String> {
+        let get = |name: &str| match std::env::var(name) {
+            Ok(value) => Ok(Some(value)),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(std::env::VarError::NotUnicode(_)) => Err(format!(
+                "{name} is not Unicode; unset it or give whole seconds"
+            )),
+        };
+        Self::resolve(
+            get(DEADLINE_ENV)?.as_deref(),
+            get(CONTAINER_DEADLINE_ENV)?.as_deref(),
+        )
+    }
+
+    fn resolve(read: Option<&str>, container: Option<&str>) -> Result<Self, String> {
+        let seconds = |name: &str, value: Option<&str>, lowest: u64, highest: u64, default| {
+            match value {
+                None => Ok(default),
+                Some(text) => match text.parse::<u64>() {
+                    Ok(n) if (lowest..=highest).contains(&n) => Ok(n),
+                    _ => Err(format!(
+                        "{name} must be whole seconds from {lowest} to {highest}; unset it to use {default}"
+                    )),
+                },
+            }
+        };
+        let read = seconds(
+            DEADLINE_ENV,
+            read,
+            1,
+            DEADLINE.as_secs(),
+            DEADLINE.as_secs(),
+        )?;
+        let container = seconds(
+            CONTAINER_DEADLINE_ENV,
+            container,
+            read + 1,
+            CONTAINER_DEADLINE.as_secs(),
+            CONTAINER_DEADLINE.as_secs(),
+        )?;
+        Ok(Self {
+            read: Duration::from_secs(read),
+            container: Duration::from_secs(container),
+        })
+    }
+}
 
 fn fail(message: impl std::fmt::Display) -> u8 {
     crate::stderrln!("pseudolife-mcp telemetry: {message}");
@@ -211,7 +273,7 @@ const INCOMPLETE: &str = "the report arrived without its end record, so it is cu
 /// back before anything is written (so an interrupt or a failed run leaves no
 /// staging file behind). An image that predates this command answers "unknown
 /// mode", which is named as the cause; any other failure is relayed as it is.
-async fn from_container(since: f64, until: f64) -> Result<String, u8> {
+async fn from_container(since: f64, until: f64, wait: Duration) -> Result<String, u8> {
     if let Some(code) = local_refusal() {
         return Err(code);
     }
@@ -243,14 +305,14 @@ async fn from_container(since: f64, until: f64) -> Result<String, u8> {
         .map_err(|_| {
             fail("could not start docker; start Docker, or set PSEUDOLIFE_MCP_DATABASE_URL to the bank's database URL")
         })?;
-    let output = match tokio::time::timeout(CONTAINER_DEADLINE, child.wait_with_output()).await {
+    let output = match tokio::time::timeout(wait, child.wait_with_output()).await {
         Ok(Ok(output)) => output,
         Ok(Err(_)) => {
             return Err(fail(
                 "the container run could not be read; nothing was written; rerun the report",
             ));
         }
-        Err(_) => return Err(fail(deadline_message(CONTAINER_DEADLINE))),
+        Err(_) => return Err(fail(deadline_message(wait))),
     };
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
@@ -314,6 +376,10 @@ fn report(options: args::Options) -> u8 {
     {
         return fail(message);
     }
+    let deadlines = match Deadlines::from_env() {
+        Ok(deadlines) => deadlines,
+        Err(message) => return fail(message),
+    };
     let bank = bank();
     if let Bank::Refused(code) = bank {
         return code;
@@ -326,11 +392,11 @@ fn report(options: args::Options) -> u8 {
     };
     let text = match bank {
         Bank::Url(dsn) => {
-            let counts = match runtime.block_on(bounded(DEADLINE, query::read(&dsn, since, until)))
-            {
-                Ok(counts) => counts,
-                Err(message) => return fail(message),
-            };
+            let counts =
+                match runtime.block_on(bounded(deadlines.read, query::read(&dsn, since, until))) {
+                    Ok(counts) => counts,
+                    Err(message) => return fail(message),
+                };
             let window = report::Window {
                 since,
                 until,
@@ -345,7 +411,7 @@ fn report(options: args::Options) -> u8 {
                 }
             }
         }
-        _ => match runtime.block_on(from_container(since, until)) {
+        _ => match runtime.block_on(from_container(since, until, deadlines.container)) {
             Ok(text) => text,
             Err(code) => return code,
         },
@@ -446,6 +512,50 @@ mod tests {
             })),
             Err("refused".to_owned())
         );
+    }
+
+    #[test]
+    fn the_deadline_seams_only_shorten_and_keep_the_host_waiting_longer() {
+        let secs = Duration::from_secs;
+        assert_eq!(
+            Deadlines::resolve(None, None),
+            Ok(Deadlines {
+                read: secs(240),
+                container: secs(260)
+            })
+        );
+        assert_eq!(
+            Deadlines::resolve(Some("2"), Some("9")),
+            Ok(Deadlines {
+                read: secs(2),
+                container: secs(9)
+            })
+        );
+        // A shortened read alone leaves the host's default wait, still longer.
+        assert_eq!(
+            Deadlines::resolve(Some("1"), None).map(|d| (d.read, d.container)),
+            Ok((secs(1), secs(260)))
+        );
+        for (read, container, name) in [
+            (Some("0"), None, DEADLINE_ENV),
+            (Some("241"), None, DEADLINE_ENV),
+            (Some("1.5"), None, DEADLINE_ENV),
+            (Some("-3"), None, DEADLINE_ENV),
+            (Some(""), None, DEADLINE_ENV),
+            (Some("soon"), None, DEADLINE_ENV),
+            // Never the same as the read's (the host would speak first or tie)...
+            (Some("5"), Some("5"), CONTAINER_DEADLINE_ENV),
+            (Some("5"), Some("4"), CONTAINER_DEADLINE_ENV),
+            // ...and never longer than the production wait.
+            (Some("5"), Some("261"), CONTAINER_DEADLINE_ENV),
+        ] {
+            let message = Deadlines::resolve(read, container).unwrap_err();
+            assert!(
+                message.starts_with(name),
+                "{read:?} {container:?}: {message}"
+            );
+            assert!(message.contains("whole seconds"), "{message}");
+        }
     }
 
     #[test]
