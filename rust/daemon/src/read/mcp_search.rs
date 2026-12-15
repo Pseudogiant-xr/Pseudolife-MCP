@@ -31,6 +31,7 @@ pub(crate) fn strings(v: Option<&Value>) -> Option<Vec<String>> {
 
 fn mcp_memory_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {
     Box::pin(async move {
+        let started = std::time::Instant::now();
         let a = call.args;
         let flag = |k: &str| a.get(k).and_then(Value::as_bool).unwrap_or(false);
         let (verbose, explain) = (flag("verbose"), flag("explain"));
@@ -57,7 +58,7 @@ fn mcp_memory_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
             let Value::Object(blank) = blank else {
                 unreachable!()
             };
-            let mut result = project(blank, &[], compact, text_chars)?;
+            let mut result = project(blank, &[], compact, text_chars, None)?;
             if explain {
                 result["trace"] = Value::Null;
             }
@@ -101,7 +102,14 @@ fn mcp_memory_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
         let (searched, facts) = search_with_facts(&app.service, &ready, req, raw_q, fact_k)
             .await
             .map_err(ToolError::Internal)?;
-        let mut result = project(searched.body, &facts, compact, text_chars)?;
+        let mut displayed = searched.event_id.map(|_| Vec::new());
+        let mut result = project(
+            searched.body,
+            &facts,
+            compact,
+            text_chars,
+            displayed.as_mut(),
+        )?;
         if let Some(req) = trace_req {
             let traced = super::trace::trace(&app.service, &ready, req)
                 .await
@@ -110,8 +118,34 @@ fn mcp_memory_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
             mcp_trace_numbers(&mut trace);
             result["trace"] = trace;
         }
+        if let (Some(event_id), Some(entries)) = (searched.event_id, displayed) {
+            let observation = json!({
+                "version": 1, "entries": entries, "top_k": top_k,
+                "elapsed_ms": started.elapsed().as_secs_f64() * 1000.0,
+            });
+            attach_projection(ready.storage.client(), event_id, observation).await;
+        }
         Ok(result)
     })
+}
+
+/// Only a completed projection (including any requested trace) gets a record.
+/// One statement makes interruption indistinguishable from an older writer
+/// until the whole record commits. Never replace the ranking or credit inputs.
+async fn attach_projection(db: &tokio_postgres::Client, event_id: i64, observation: Value) {
+    let write = crate::txn::with_client(db, |db| async move {
+        db.execute(
+            "UPDATE retrieval_events SET params = jsonb_set(params, '{mcp_serve}', $1) \
+             WHERE id = $2 AND jsonb_typeof(params) = 'object'",
+            &[&observation, &event_id],
+        )
+        .await
+    })
+    .await;
+    if !matches!(write, Ok(1)) {
+        crate::read::stats::record_retrieval_log_error();
+        eprintln!("MCP search projection could not be recorded for event {event_id}");
+    }
 }
 
 /// Pydantic serializes the MCP trace's non-finite floats as null; the REST
@@ -144,6 +178,7 @@ fn project(
     facts: &[Value],
     compact: bool,
     text_chars: Option<i64>,
+    mut displayed: Option<&mut Vec<Value>>,
 ) -> Result<Value, ToolError> {
     if !result.contains_key("cortex") {
         result.insert("cortex".into(), json!([]));
@@ -198,17 +233,25 @@ fn project(
         .and_then(Value::as_array)
         .is_some_and(|c| !c.is_empty());
     result.insert("low_confidence".into(), json!(low && !any_cortex));
-    if compact {
-        let entries = result
-            .get("entries")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let compacted = entries
-            .iter()
-            .map(|e| compact_entry(e, text_chars))
-            .collect();
-        result.insert("entries".into(), Value::Array(compacted));
+    // Keep the original timestamp only until compaction replaces it with a
+    // date. Reference chunks have a null id but still occupy a display rank.
+    let served_at = now();
+    if let Some(entries) = result.get_mut("entries").and_then(Value::as_array_mut) {
+        for (rank, entry) in entries.iter_mut().enumerate() {
+            let timestamp = entry["timestamp"].as_f64();
+            if compact {
+                *entry = compact_entry(entry, text_chars);
+            }
+            if let Some(rows) = &mut displayed {
+                rows.push(json!({
+                    "entry_id": entry["id"], "rank": rank,
+                    "rendered_chars": entry["text"].as_str().map(|s| s.chars().count()),
+                    "truncated": truthy(entry.get("truncated")),
+                    "superseded": truthy(entry.get("superseded")),
+                    "age_seconds": timestamp.map(|ts| served_at - ts),
+                }));
+            }
+        }
     }
     Ok(Value::Object(result))
 }
@@ -524,6 +567,45 @@ mod tests {
     }
 
     #[test]
+    fn projection_records_only_rendered_rows_even_when_scores_tie() {
+        let body = json!({"entries": [
+            {"id": 7, "score": 0.8, "text": "cursor", "timestamp": 10.0},
+            {"id": null, "score": 0.8, "text": "doc", "timestamp": 11.0},
+            {"id": 8, "score": 0.8, "text": "cursoré💡more", "timestamp": 12.0,
+             "superseded": true}
+        ]});
+        let Value::Object(body) = body else {
+            unreachable!()
+        };
+        let facts = [json!({"value": "cursor"})];
+        for compact in [true, false] {
+            let mut rows = vec![];
+            let reply = project(body.clone(), &facts, compact, Some(8), Some(&mut rows)).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["entry_id"], Value::Null);
+            assert_eq!(rows[0]["rank"], 0);
+            assert_eq!(rows[1]["entry_id"], 8);
+            assert_eq!(rows[1]["rank"], 1);
+            assert_eq!(rows[1]["superseded"], true);
+            assert_eq!(rows[1]["truncated"], compact);
+            assert_eq!(rows[1]["rendered_chars"], if compact { 9 } else { 12 });
+            assert_eq!(
+                reply["entries"][1]["text"],
+                if compact {
+                    "cursoré💡…"
+                } else {
+                    "cursoré💡more"
+                }
+            );
+            assert_eq!(
+                rows[0]["age_seconds"].as_f64().unwrap() - rows[1]["age_seconds"].as_f64().unwrap(),
+                1.0
+            );
+            assert!(!json!(rows).to_string().contains("cursor"));
+        }
+    }
+
+    #[test]
     fn restated_values_need_a_bounded_dominant_match() {
         assert!(restates_fact("PostgreSQL 18", "postgresql 18"));
         assert!(!restates_fact("postgresql is the store", "postgres"));
@@ -555,7 +637,7 @@ mod tests {
         let Value::Object(m) = blank else {
             unreachable!()
         };
-        let out = project(m, &[], true, Some(600)).unwrap();
+        let out = project(m, &[], true, Some(600), None).unwrap();
         assert_eq!(
             out.to_string(),
             r#"{"entries":[],"query":"","count":0,"low_confidence":true,"cortex":[]}"#
@@ -569,7 +651,7 @@ mod tests {
         let m = json!({"query": "q", "count": 1, "low_confidence": true,
                        "entries": [{"id": 1, "text": "8765", "score": 0.9}]});
         let Value::Object(m) = m else { unreachable!() };
-        let out = project(m, &[fact], true, Some(600)).unwrap();
+        let out = project(m, &[fact], true, Some(600), None).unwrap();
         let cw = out["cortex"][0]["correct_with"].as_str().unwrap();
         assert!(
             cw.starts_with("memory_fact_get(entity='pl', attribute='port')"),

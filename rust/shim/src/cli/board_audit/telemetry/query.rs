@@ -87,6 +87,7 @@ pub(super) struct Schema {
     pub outcomes: bool,
     pub entries: bool,
     pub served_facts: bool,
+    pub params: bool,
     pub used_ids: bool,
 }
 
@@ -109,6 +110,9 @@ pub(super) struct Events {
     pub origin_other: i64,
     pub facts_events: i64,
     pub facts_rows: i64,
+    pub mcp_observed: i64,
+    pub mcp_empty: i64,
+    pub mcp_rows: i64,
     pub first: Option<f64>,
     pub last: Option<f64>,
 }
@@ -276,7 +280,9 @@ async fn schema(tx: &impl GenericClient) -> Result<Schema, Refusal> {
                 EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('retrieval_events') \
                         AND attname = 'served_facts' AND attnum > 0 AND NOT attisdropped), \
                 EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('outcome_signals') \
-                        AND attname = 'used_ids' AND attnum > 0 AND NOT attisdropped)",
+                        AND attname = 'used_ids' AND attnum > 0 AND NOT attisdropped), \
+                EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('retrieval_events') \
+                        AND attname = 'params' AND attnum > 0 AND NOT attisdropped)",
         &[],
     )
     .await?;
@@ -289,6 +295,7 @@ async fn schema(tx: &impl GenericClient) -> Result<Schema, Refusal> {
         entries: flag(4)?,
         served_facts: flag(5)?,
         used_ids: flag(6)?,
+        params: flag(7)?,
     })
 }
 
@@ -310,9 +317,24 @@ async fn events(
     schema: Schema,
     w: &[&(dyn ToSql + Sync)],
 ) -> Result<Events, Refusal> {
+    // Never turn an absent or unrecognised observation into an empty array.
+    // Keep params out of the rank, stale and credit queries.
+    let projection = if schema.params {
+        "params -> 'mcp_serve'"
+    } else {
+        "NULL::jsonb"
+    };
+    let events = EV.replace("@FACTS@", &format!("{projection} AS observation, @FACTS@"));
     let sql = with(
         schema.served_facts,
-        &[EV],
+        &[
+            &events,
+            "observed AS (SELECT ev.*, CASE WHEN observation -> 'version' = '1'::jsonb \
+           AND jsonb_typeof(observation -> 'top_k') = 'number' \
+           AND jsonb_typeof(observation -> 'elapsed_ms') = 'number' \
+           AND jsonb_typeof(observation -> 'entries') = 'array' \
+           THEN jsonb_array_length(observation -> 'entries') END AS displayed FROM ev)",
+        ],
         &format!(
             "SELECT count(*), \
                 count(*) FILTER (WHERE NOT served_bad AND jsonb_array_length(arr) > 0), \
@@ -325,8 +347,9 @@ async fn events(
                 count(*) FILTER (WHERE origin IS DISTINCT FROM 'search'), \
                 count(*) FILTER (WHERE jsonb_typeof(facts) = 'array'), \
                 COALESCE(sum({}), 0)::bigint, \
-                min(created_at), max(created_at) \
-             FROM ev",
+                min(created_at), max(created_at), count(displayed), \
+                count(*) FILTER (WHERE displayed = 0), coalesce(sum(displayed), 0)::bigint \
+             FROM observed",
             array_len("facts")
         ),
     );
@@ -345,6 +368,9 @@ async fn events(
         facts_rows: count(&row, 10)?,
         first: stamp(&row, 11)?,
         last: stamp(&row, 12)?,
+        mcp_observed: count(&row, 13)?,
+        mcp_empty: count(&row, 14)?,
+        mcp_rows: count(&row, 15)?,
     })
 }
 

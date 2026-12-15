@@ -45,6 +45,27 @@ def register(harness):
             return super().prepare_home(home)
 
         def normalize_db(self, state, before, side):
+            events = state["rows"]["public.retrieval_events"]
+            rows = [dict(zip(events["columns"], row)) for row in events["rows"]]
+            searches = [row for row in rows if row["query_text"] == "memory"]
+            for row, reply in zip(searches, self.replies[side], strict=True):
+                # Check the additive record separately so the byte-comparison
+                # harness can compare the remaining bank to an older daemon.
+                observation = row["params"].pop("mcp_serve", None)
+                if side == "python" and observation is None:
+                    continue
+                assert observation, "missing post-projection MCP observation"
+                assert observation["version"] == 1
+                assert observation["top_k"] == row["params"]["top_k"]
+                start, end = self.clock_window(side)[0]
+                assert 0 < observation["elapsed_ms"] <= (end - start) * 1000
+                for rank, (entry, shown) in enumerate(zip(observation["entries"], reply, strict=True)):
+                    assert entry["entry_id"] == shown["id"] and entry["rank"] == rank
+                    assert entry["rendered_chars"] == len(shown["text"])
+                    assert entry["truncated"] == shown.get("truncated", False)
+                    assert entry["superseded"] == shown.get("superseded", False)
+                    served_at = entry["age_seconds"] + 1700000000
+                    assert row["created_at"] <= served_at <= end
             clocks = {**harness.DB_NONDETERMINISTIC,
                       ("retrieval_events", "created_at"): "clock: per retrieval event"}
             return harness.dbstate.normalize(state, clocks, before, windows=self.clock_window(side))
@@ -52,6 +73,7 @@ def register(harness):
         def timeline(self, procs, holders):
             sessions = {side: Session(proc.port, harness.T_DEFAULT) for side, proc in procs.items()}
             plain_ranking = {}
+            self.replies = {side: [] for side in sessions}
             try:
                 cases = [
                     ("compact before explain", {"query": "memory"}),
@@ -70,6 +92,8 @@ def register(harness):
                         raw = session.tool("memory_search", args)
                         result = json.loads(sse_data(raw)[0])["result"]
                         payload = result.get("structuredContent")
+                        if args["query"].strip() and not result.get("isError"):
+                            self.replies[side].append(payload["entries"])
                         if name in ("compact before explain", "explain implies verbose"):
                             ranking = [(entry["id"], entry["score"]) for entry in payload.get("entries", [])]
                             if name == "compact before explain":
