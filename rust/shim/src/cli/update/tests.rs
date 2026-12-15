@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn direct_client_failure_reports_daemon_success_only_after_a_deploy() {
+    for (clients_only, tier, deployed) in [
+        (true, "docker", false),
+        (false, "client", false),
+        (true, "client", false),
+        (false, "docker", true),
+    ] {
+        let mut update = Update::new(Options {
+            as_json: true,
+            clients_only,
+            ..Options::default()
+        });
+        update.report.tier = tier.into();
+        update.finish_client_steps(json!({
+            "ok": false,
+            "codex": {"state": "failed", "detail": "Restore the link target"}
+        }));
+        assert!(!update.report.ok);
+        assert_eq!(update.report.exit_code, 5);
+        let warning = &update.report.steps[0];
+        assert!(warning.contains("a client-side step failed"));
+        assert_eq!(
+            warning.contains("the daemon update itself succeeded"),
+            deployed
+        );
+        assert_eq!(
+            update.report.clients.unwrap()["codex"]["detail"],
+            "Restore the link target"
+        );
+    }
+}
+
+#[test]
 fn client_update_uses_the_private_saved_origin_without_a_local_daemon() {
     use crate::setup::codex;
     let home = seams::private_scratch("client-origin").unwrap();

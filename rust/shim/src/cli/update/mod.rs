@@ -1289,8 +1289,19 @@ impl Update {
                 }
             }
         }
+        self.finish_client_steps(report);
+    }
+    fn client_steps_only(&self) -> bool {
+        self.o.clients_only || self.report.tier == "client"
+    }
+    fn finish_client_steps(&mut self, report: Value) {
         if report["ok"] != true {
-            self.warn("a client-side step failed (see the ladder above); the daemon update itself succeeded");
+            let failure = "a client-side step failed (see the ladder above)";
+            if self.client_steps_only() {
+                self.warn(failure);
+            } else {
+                self.warn(format!("{failure}; the daemon update itself succeeded"));
+            }
             self.report.ok = false;
             self.report.exit_code = 5;
         }
@@ -1317,7 +1328,7 @@ impl Update {
             self.report.ok = false;
             // After a daemon deploy the run's code says the client half
             // failed (5); a clients-only run carries the child's own code.
-            let alone = self.o.clients_only || self.report.tier == "client";
+            let alone = self.client_steps_only();
             self.report.exit_code = if alone && outcome.exit_code != 0 {
                 outcome.exit_code
             } else {
