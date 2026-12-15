@@ -38,15 +38,64 @@ def test_invalid_search_is_never_an_empty_context(reply):
         gate.search(session, "river")
 
 
+def stub_banks(tmp_path, monkeypatch, on_open=lambda: None):
+    from evals import regression_gate_mcp as gate
+
+    setup = retained_daemon.DaemonSetup(tmp_path / "daemon", "a" * 40, tmp_path / "graph",
+                                        tmp_path / "ort", tmp_path / "scratch")
+    setup.onnx_dir.mkdir()
+    for path in (setup.binary, setup.ort_library, setup.onnx_dir / "model"):
+        path.write_bytes(b"original")
+
+    def bank(self, config):
+        on_open()
+        session = SimpleNamespace(tool=lambda *args: response(EMPTY), next_id=3)
+        return nullcontext(SimpleNamespace(session=session))
+
+    monkeypatch.setattr(type(setup), "bank", bank)
+    monkeypatch.setattr(type(setup), "preflight_database", lambda self: None)
+    monkeypatch.setattr(gate, "daemon_setup", lambda args: setup)
+
+
+@pytest.mark.parametrize("file", ["daemon", "ort", "graph/model"])
+def test_changed_daemon_inputs_abort_before_publication(tmp_path, monkeypatch, file):
+    from evals import regression_gate_mcp as gate
+
+    args = inputs(tmp_path, monkeypatch, {"one": [], "two": []})
+    launches = []
+
+    def rebuild():
+        launches.append(True)
+        if len(launches) == 2:
+            (tmp_path / file).write_bytes(b"rebuilt")
+
+    stub_banks(tmp_path, monkeypatch, rebuild)
+    assert gate.main(args) == 2
+    assert not (tmp_path / "mcp-contexts.json").exists()
+    assert gate.main(args) == 0
+    assert gate.main(args + ["--check"]) == 0
+
+
+@pytest.mark.parametrize("field", ["revision", "binary_sha256", "embedding_files", "ort_sha256",
+                                   "echo_confirmed"])
+def test_check_needs_complete_provenance(tmp_path, monkeypatch, field):
+    from evals import regression_gate_mcp as gate
+
+    args = inputs(tmp_path, monkeypatch, {"one": []})
+    stub_banks(tmp_path, monkeypatch)
+    assert gate.main(args) == 0
+    path = tmp_path / "mcp-contexts.json"
+    artifact = json.loads(path.read_bytes())
+    del (artifact["rows"][0] if field == "echo_confirmed" else artifact["daemon"])[field]
+    path.write_text(json.dumps(artifact), encoding="utf-8")
+    assert gate.main(args + ["--check"]) == 2
+
+
 def test_offline_parity_rejects_even_whitespace_drift(tmp_path, monkeypatch):
     from evals import regression_gate_mcp as gate
 
     args = inputs(tmp_path, monkeypatch, {"one": []})
-    reply = response(EMPTY)
-    session = SimpleNamespace(tool=lambda *args: reply, next_id=3)
-    setup = SimpleNamespace(bank=lambda config: nullcontext(SimpleNamespace(session=session)),
-                            provenance=lambda: {"revision": "a" * 40}, preflight_database=lambda: None)
-    monkeypatch.setattr(gate, "daemon_setup", lambda args: setup)
+    stub_banks(tmp_path, monkeypatch)
     assert gate.main(args) == 0
     path = tmp_path / "mcp-contexts.json"
     original = path.read_bytes()

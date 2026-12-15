@@ -5,6 +5,7 @@ import argparse
 import http.client
 import json
 from pathlib import Path
+import re
 import sys
 
 if not __package__:
@@ -78,11 +79,28 @@ def search(session, query):
             "context": reply_text(frame, session.next_id, query)}
 
 
-def capture(questions, slots, open_bank):
+def input_stamps(setup):
+    """Catch a rebuild between launches without hashing a large model for every question."""
+    files = [setup.binary, setup.ort_library, *(p for p in setup.onnx_dir.rglob("*") if p.is_file())]
+    stamps = {}
+    for path in files:
+        stat = path.stat()
+        stamps[path] = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return stamps
+
+
+def capture(questions, slots, setup, config):
+    stamps = input_stamps(setup)
+    provenance = setup.provenance()
+    changed = "Daemon or embedding inputs changed during capture. Retry with a stable build."
     rows = []
     for question in questions:
         qid = question["question_id"]
-        with open_bank() as bank:
+        if input_stamps(setup) != stamps:
+            raise BenchError(changed)
+        with setup.bank(config) as bank:
+            if input_stamps(setup) != stamps:
+                raise BenchError(changed)
             for session in lme.chronological_turns(question):
                 for turn in session:
                     bank.store(turn)
@@ -90,16 +108,38 @@ def capture(questions, slots, open_bank):
             reply = search(bank.session, question["question"])
         rows.append({"question_id": qid, "echo_confirmed": echoes, **reply})
         print(f"MCP context {len(rows)}/{len(questions)} captured: {qid}", flush=True)
-    return rows
+    if input_stamps(setup) != stamps or setup.provenance() != provenance:
+        raise BenchError(changed)
+    return {"daemon": provenance, "rows": rows}
+
+
+def valid_provenance(daemon):
+    def digest(value, size=64):
+        return (isinstance(value, str) and len(value) == size
+                and re.fullmatch("[0-9a-f]+", value) is not None)
+
+    if not isinstance(daemon, dict):
+        return False
+    files = daemon.get("embedding_files")
+    return (daemon.get("engine") == "rust" and digest(daemon.get("revision"), 40)
+            and digest(daemon.get("binary_sha256")) and digest(daemon.get("ort_sha256"))
+            and isinstance(files, dict) and bool(files)
+            and all(name and digest(value) for name, value in files.items()))
 
 
 def check(artifact, manifest, questions):
-    if artifact.get("manifest") != manifest or not artifact.get("daemon"):
+    if artifact.get("manifest") != manifest or not valid_provenance(artifact.get("daemon", {})):
         raise BenchError("MCP capture inputs differ. Use the original inputs or a fresh output directory.")
     rows = artifact["rows"]
     if [row["question_id"] for row in rows] != manifest["question_ids"]:
         raise BenchError("MCP capture does not cover the ordered gate questions. Repeat the capture.")
     for row, question in zip(rows, questions, strict=True):
+        echoes = row.get("echo_confirmed")
+        if not isinstance(echoes, list) or any(
+                not isinstance(echo, dict) or echo.get("question_id") != row["question_id"]
+                or not all(isinstance(echo.get(key), str) and echo[key]
+                           for key in ("entity", "attribute", "written", "kept")) for echo in echoes):
+            raise BenchError(f"Incomplete confirmed writes for {row['question_id']}. Repeat the capture.")
         expected = reply_text(row["frame"], row["request_id"], question["question"])
         if row["context"].encode("utf-8") != expected.encode("utf-8"):
             raise BenchError(f"MCP context differs from the reply for {row['question_id']}. Repeat the capture.")
@@ -139,8 +179,7 @@ def main(argv=None):
         if not args.check:
             setup = daemon_setup(args)
             setup.preflight_database()
-            artifact = {"manifest": manifest, "daemon": setup.provenance(),
-                        "rows": capture(questions, slots, lambda: setup.bank(config))}
+            artifact = {"manifest": manifest, **capture(questions, slots, setup, config)}
             check(artifact, manifest, questions)
             record(target, artifact)
         check(read_json(target), manifest, questions)
