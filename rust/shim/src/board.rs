@@ -245,6 +245,14 @@ struct ThreadRetry {
     busy_without_wait: bool,
 }
 
+impl ThreadEntry {
+    fn remember_refusal(&mut self, retry: ThreadRetry, failure: &adapter::Failure) {
+        self.retry = Some(retry);
+        self.failure_hint =
+            policy::registry_failure_hint(failure.code, failure.status, false, failure.binding);
+    }
+}
+
 async fn before_cutoff<T>(
     cutoff: Option<tokio::time::Instant>,
     work: impl std::future::Future<Output = T>,
@@ -933,7 +941,7 @@ impl Board {
             }
             unreachable!("the second attempt always returns");
         }
-        if !board_call && entry.recovery.awaiting_reply().await {
+        if !board_call && entry.recovery.in_flight().await {
             return Err(policy::ATTACHMENT_PENDING.into());
         }
         // A caller left an attach in flight. Let that request finish before
@@ -944,8 +952,20 @@ impl Board {
             _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
             result = before_cutoff(cutoff, entry.recovery.settle()) => result?,
         };
-        if settled.is_some() {
+        if let Some(settled) = settled {
             entry.retry = None;
+            if let Err(failure) = settled.outcome
+                && failure.attachment_busy()
+            {
+                entry.remember_refusal(
+                    ThreadRetry {
+                        generation: settled.credential_generation,
+                        failed_at: settled.finished_at,
+                        busy_without_wait: false,
+                    },
+                    &failure,
+                );
+            }
         }
         if entry.retry.as_ref().is_some_and(|retry| {
             &retry.generation == snapshot.generation()
@@ -1068,13 +1088,14 @@ impl Board {
         {
             entry.delivery = None;
         }
-        entry.retry = Some(ThreadRetry {
-            generation: snapshot.generation().clone(),
-            failed_at: tokio::time::Instant::now(),
-            busy_without_wait: failure.attachment_busy() && !board_call,
-        });
-        entry.failure_hint =
-            policy::registry_failure_hint(failure.code, failure.status, false, failure.binding);
+        entry.remember_refusal(
+            ThreadRetry {
+                generation: snapshot.generation().clone(),
+                failed_at: tokio::time::Instant::now(),
+                busy_without_wait: failure.attachment_busy() && !board_call,
+            },
+            &failure,
+        );
         if !self.registry_failure_reported.swap(true, Ordering::AcqRel) {
             // Name the saved file only for a refusal about one: the
             // bound or legacy record the adapter loaded (Python's

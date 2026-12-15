@@ -1049,11 +1049,28 @@ struct RetryAttach {
     config: Config,
     identity: Value,
     attachment: Value,
-    reply: Option<tokio::task::JoinHandle<Result<Value, Failure>>>,
+    reply: Option<tokio::task::JoinHandle<(tokio::time::Instant, Result<Value, Failure>)>>,
+    credential_generation: crate::credentials::Generation,
     generation: Option<i64>,
 }
 
+pub(super) struct SettledAttach {
+    pub finished_at: tokio::time::Instant,
+    pub credential_generation: crate::credentials::Generation,
+    pub outcome: Result<Value, Failure>,
+}
+
 impl AttachmentRecovery {
+    #[cfg(test)]
+    pub(super) async fn reply_finished(&self) -> bool {
+        self.attempt
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|attempt| attempt.reply.as_ref())
+            .is_some_and(|reply| reply.is_finished())
+    }
+
     async fn send(
         &self,
         client: &Client,
@@ -1075,11 +1092,23 @@ impl AttachmentRecovery {
             identity: identity.clone(),
             attachment: body["attachment_id"].clone(),
             reply: Some(tokio::spawn(async move {
-                request(&http, &settings, &credential, "attach", &input, headers).await
+                let outcome =
+                    request(&http, &settings, &credential, "attach", &input, headers).await;
+                (tokio::time::Instant::now(), outcome)
             })),
+            credential_generation: snapshot.generation().clone(),
             generation: None,
         });
-        self.settle().await.expect("the retry just started")
+        self.settle().await.expect("the retry just started").outcome
+    }
+
+    pub(super) async fn in_flight(&self) -> bool {
+        self.attempt
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|attempt| attempt.reply.as_ref())
+            .is_some_and(|reply| !reply.is_finished())
     }
 
     pub(super) async fn awaiting_reply(&self) -> bool {
@@ -1090,21 +1119,27 @@ impl AttachmentRecovery {
             .is_some_and(|attempt| attempt.reply.is_some())
     }
 
-    pub(super) async fn settle(&self) -> Option<Result<Value, Failure>> {
+    pub(super) async fn settle(&self) -> Option<SettledAttach> {
         let mut slot = self.attempt.lock().await;
         let attempt = slot.as_mut()?;
-        let result = attempt
-            .reply
-            .as_mut()?
-            .await
-            .unwrap_or_else(|_| Err(Failure::local("transport_unavailable")));
+        let (finished_at, outcome) = attempt.reply.as_mut()?.await.unwrap_or_else(|_| {
+            (
+                tokio::time::Instant::now(),
+                Err(Failure::local("transport_unavailable")),
+            )
+        });
         attempt.reply = None;
-        match &result {
+        let credential_generation = attempt.credential_generation.clone();
+        match &outcome {
             Ok(value) => attempt.generation = value.get("generation").and_then(Value::as_i64),
             Err(failure) if matches!(failure.status, Some(400..=499)) => *slot = None,
             Err(_) => {}
         }
-        Some(result)
+        Some(SettledAttach {
+            finished_at,
+            credential_generation,
+            outcome,
+        })
     }
 
     pub(super) async fn installed(&self) {

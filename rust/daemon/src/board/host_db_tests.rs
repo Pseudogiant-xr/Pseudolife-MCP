@@ -486,6 +486,80 @@ async fn host_identity_through_dispatch() {
         "the attach did not wait for the route lock"
     );
     assert_eq!(reply["host"], json!({"kind": "t3", "generation": 1}));
+
+    // Queue a notice through the store so no dispatch has drained it yet.
+    // Both an admitted lookup and a refused mailbox key must leave it for
+    // an ordinary board action to send.
+    let (holder, holder_headers) = f.register("alice", "lease holder", json!({})).await;
+    let (waiter, waiter_headers) = f.register("bob", "lease waiter", json!({})).await;
+    let attached = f.attach(&waiter_headers, "bob", 'd', None).await;
+    let name = json!("attachment-lookup-outbox");
+    {
+        let mut conn = f.board.conn.lock().await;
+        let client = conn.client().await.unwrap();
+        let store = &f.board.store;
+        let key = &holder_headers["x-pl-agent-key"];
+        store
+            .acquire_lease(client, "alice", &holder, key, &name, None, None, None)
+            .await
+            .unwrap();
+        let queued = store
+            .acquire_lease(
+                client,
+                "bob",
+                &waiter,
+                &waiter_headers["x-pl-agent-key"],
+                &name,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(queued["state"], "queued");
+        assert_eq!(
+            store
+                .release_lease(client, "alice", &holder, key, &name)
+                .await
+                .unwrap()["released"],
+            true
+        );
+    }
+    let grants = f
+        .sql(
+            "SELECT 1 FROM coordination_events WHERE event='lease_grant' AND agent_id=$1",
+            &waiter,
+        )
+        .await;
+    assert_eq!(grants.len(), 1);
+    let notices = "SELECT 1 FROM coordination_messages WHERE recipient_agent_id=$1 AND request_id LIKE 'lease-grant:%'";
+    assert!(f.sql(notices, &waiter).await.is_empty());
+
+    let attachment = json!({"attachment_id":"d".repeat(32)});
+    let refused = f
+        .board
+        .dispatch(
+            "attachment",
+            params(attachment.clone()),
+            &waiter_headers,
+            "alice",
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.public().code, "invalid_credential");
+    let after_refusal = f.sql(notices, &waiter).await.len();
+    let lookup = f
+        .call("attachment", attachment, &waiter_headers, "bob")
+        .await;
+    assert_eq!(lookup["generation"], attached["generation"]);
+    let after_lookup = f.sql(notices, &waiter).await.len();
+    assert_eq!(
+        (after_refusal, after_lookup),
+        (0, 0),
+        "attachment lookup drained the lease notice"
+    );
+    f.call("agents", json!({}), &waiter_headers, "bob").await;
+    assert_eq!(f.sql(notices, &waiter).await.len(), 1);
 }
 
 /// `agents` with `episode` (#2390): the live rows besides the caller that

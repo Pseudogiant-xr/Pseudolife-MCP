@@ -214,6 +214,131 @@ async fn a_pending_retry_preserves_the_next_calls_budget_and_identity() {
     }
 }
 
+async fn cancel_at_retry(
+    board: &Arc<Board>,
+    reply: &mut fixture::ResponseGate,
+) -> Arc<super::adapter::AttachmentRecovery> {
+    let call = {
+        let board = board.clone();
+        tokio::spawn(async move { enter_thread(&board).await })
+    };
+    reply.wait().await;
+    call.abort();
+    assert!(matches!(call.await, Err(error) if error.is_cancelled()));
+    let entry = board.threads.lock().await.get(BANK).unwrap().clone();
+    let recovery = entry.lock().await.recovery.clone();
+    recovery
+}
+
+async fn wait_for_retry_reply(recovery: &super::adapter::AttachmentRecovery) {
+    tokio::time::timeout(SOON, async {
+        while !recovery.reply_finished().await {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("the owned retry did not receive its released reply");
+}
+
+#[tokio::test]
+async fn an_ordinary_call_recovers_a_finished_retry_without_waiting_for_an_unfinished_one() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    previous.close().await;
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let (answer, mut reply) = Answer::json(200, json!({"generation":3})).gated();
+    fixture.answer("attach", answer);
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let recovery = cancel_at_retry(&resumed, &mut reply).await;
+    let meta = json!({"threadId":BANK});
+
+    let Ok(Ok(super::Preparation::Forward(call))) = tokio::time::timeout(
+        Duration::from_secs(2),
+        resumed.prepare_call("memory_search", None, &meta),
+    )
+    .await
+    else {
+        panic!("ordinary memory waited for the held retry")
+    };
+    assert!(!call.operation.headers.contains_key("x-pl-agent"));
+    assert_eq!(fixture.count("/attach"), 3);
+
+    reply.release();
+    wait_for_retry_reply(&recovery).await;
+    let Ok(super::Preparation::Forward(call)) =
+        resumed.prepare_call("memory_search", None, &meta).await
+    else {
+        panic!("ordinary memory was refused after the grant")
+    };
+    assert_eq!(
+        call.operation
+            .headers
+            .get("x-pl-agent")
+            .and_then(|agent| agent.to_str().ok()),
+        Some("fixture-agent")
+    );
+    assert_eq!(fixture.count("/register"), 1);
+    assert_eq!(fixture.count("/attach"), 4);
+    resumed.close().await;
+}
+
+#[tokio::test]
+async fn a_late_busy_reply_uses_the_cooldown_until_the_next_attachment_attempt() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    let busy = || Answer::json(400, json!({"error":"attachment_busy"}));
+    fixture.answer("attach", busy());
+    let (answer, mut reply) = busy().gated();
+    fixture.answer("attach", answer);
+    let resumed = codex_board(&fixture, &home, |options| {
+        options.timing.registry_retry = Duration::from_secs(10);
+    })
+    .await;
+    let recovery = cancel_at_retry(&resumed, &mut reply).await;
+    reply.release();
+    wait_for_retry_reply(&recovery).await;
+
+    let meta = json!({"threadId":BANK});
+    let Ok(super::Preparation::Forward(list)) =
+        resumed.prepare_call("memory_agents", None, &meta).await
+    else {
+        panic!("a busy attachment should still return the reduced list")
+    };
+    assert!(!list.operation.headers.contains_key("x-pl-agent"));
+    let hint = resumed
+        .finish_call(&list, &mut rmcp::model::CallToolResult::success(vec![]))
+        .await
+        .unwrap();
+    assert!(hint.contains("attachment_busy"));
+    let error = resumed
+        .prepare_call(
+            "memory_message",
+            Some(json!({"action":"receive"}).as_object().unwrap().clone()),
+            &meta,
+        )
+        .await
+        .err()
+        .expect("receive must be refused while a competing attachment still holds the lease");
+    assert_eq!(error.data.unwrap()["operation_outcome"], "not_dispatched");
+    assert_eq!(fixture.count("/attach"), 3);
+
+    previous.close().await;
+    // Advance just the recorded failure time beyond the cache period.
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    entry.lock().await.retry.as_mut().unwrap().failed_at -= resumed.options.timing.registry_retry;
+    enter_thread(&resumed).await.unwrap();
+    assert_eq!(fixture.count("/attach"), 4);
+    assert_eq!(fixture.count("/register"), 1);
+    resumed.close().await;
+}
+
 /// `Adapter::enter_within` with no start total, as a Codex thread enters.
 async fn enter_within(
     config: super::adapter::Config,
