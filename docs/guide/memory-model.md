@@ -776,15 +776,16 @@ memory_lesson_search("how do I deploy the engine to a host")
 # → [{task, aspect, lesson, about, polarity:"-"|"+", outcome, confidence, score}, ...]
 ```
 
-Not every synthesized lesson is written: one that near-matches an existing
-*current* lesson at a different key with the same polarity is skipped as a
-duplicate and counted (`lessons_deduped` in the dream-run row;
-`memory.lessons.synthesis_dedup_min_similarity`, default `0.88`, `0`
-disables). Opposite-polarity near-matches always write — a dead-end and a
-success about the same thing are both worth keeping — and explicit
-`lesson_write` calls are never gated. The comparison covers the lessons the
-same batch has already staged, so two near-identical claims in one batch
-write once.
+The dream keeps distinct advice even when two lessons score highly for
+similarity. It checks the three closest current lessons at or above
+`memory.lessons.synthesis_dedup_min_similarity` (default `0.88`, `0`
+disables), including lessons staged earlier in the same batch. To count as
+a duplicate, a match must be at a different slot and have the same polarity
+and the same lesson text after trimming and case folding. If a later claim
+in the batch could replace that match or change its polarity, the dream
+keeps the new advice unless another match still covers it. The dream
+counts skipped duplicates in `lessons_deduped` in the dream-run row.
+Rule claims and explicit `lesson_write` calls bypass this check.
 
 In PostgreSQL, synthesis stages lesson changes in memory and commits the
 lessons, their graph updates, and the handled signals' acknowledgements in one

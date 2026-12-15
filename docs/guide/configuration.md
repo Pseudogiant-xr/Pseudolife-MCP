@@ -4005,12 +4005,12 @@ The LongMemEval measurements cited in this section came from the Python engine.
   prompt is unchanged, and the setting is unmeasured
   ([the literal gate's exemption](dreaming.md#what-the-extractor-captures)).
 - **Lesson-synthesis dedup on**
-  (`memory.lessons.synthesis_dedup_min_similarity = 0.88`) — a synthesized
-  lesson that near-matches an existing *current* lesson at a different key
-  with the same polarity is silently skipped and counted (`lessons_deduped`
-  beside `lesson_signals`/`lessons_written` in the dream-run row).
-  Opposite-polarity matches and explicit `lesson_write` callers are never
-  gated. `0` disables.
+  (`memory.lessons.synthesis_dedup_min_similarity = 0.88`) — the dream checks
+  the three most similar current lessons at or above this cosine threshold.
+  It skips a claim only if a hit at another slot has the same polarity and
+  the same lesson text after trimming and case folding. The dream-run row
+  counts skips in `lessons_deduped`. Rule claims and explicit `lesson_write`
+  calls are exempt. `0` disables this check.
 - **Session-start lessons fit the session's project**
   (`memory.lessons.briefing_min_score = 0.45`). The session-start hooks and
   `pseudolife-mcp briefing` send the session's project by name: in a
