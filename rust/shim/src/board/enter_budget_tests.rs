@@ -1118,13 +1118,14 @@ async fn install_proof_preserves_mail_hints_until_a_real_empty_heartbeat() {
 #[tokio::test]
 async fn expired_pull_verifies_delivery_for_its_replacement() {
     use super::Preparation;
-    for fast in [true, false] {
+    for (fast, busy) in [(true, true), (false, true), (true, false), (false, false)] {
         let fixture = Fixture::new(0);
         let home = Home::new();
         let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
         let meta = json!({"threadId":BANK});
         let list = || async {
-            let deadline = tokio::time::Instant::now() + Duration::from_millis(2000);
+            let deadline =
+                tokio::time::Instant::now() + Duration::from_millis(if busy { 2500 } else { 1500 });
             resumed
                 .prepare_call_before("memory_agents", None, &meta, Some(deadline))
                 .await
@@ -1152,6 +1153,14 @@ async fn expired_pull_verifies_delivery_for_its_replacement() {
             "attachment",
             Answer::json(400, json!({"error":"stale_attachment"})),
         );
+        if busy {
+            // A temporary holder refuses the first replacement, then leaves
+            // before the normal one-second retry.
+            fixture.answer(
+                "attach",
+                Answer::json(400, json!({"error":"attachment_busy"})),
+            );
+        }
         fixture.answer("attach", Answer::json(200, json!({"generation":4})));
         let second = list();
         tokio::pin!(second);
@@ -1165,8 +1174,14 @@ async fn expired_pull_verifies_delivery_for_its_replacement() {
         let Preparation::Forward(full) = second.await else {
             panic!("missing full list")
         };
+        assert!(
+            full.operation.headers.contains_key("x-pl-agent"),
+            "lost handoff: fast={fast}, busy={busy}"
+        );
         assert_eq!(full.operation.headers["x-pl-agent"], "fixture-agent");
-        assert_eq!(fixture.count("/attach"), 4);
+        assert_eq!(fixture.count("/attach"), if busy { 5 } else { 4 });
+        enter_thread(&resumed).await.unwrap();
+        assert_eq!(fixture.count("/register"), 1);
         let wake = fixture
             .requests
             .lock()

@@ -822,6 +822,8 @@ fn stale_path(path: &std::path::Path) -> Option<PathBuf> {
 /// for ever (Python `_RETIRE_ATTEMPTS`).
 const RETIRE_ATTEMPTS: u8 = 3;
 
+pub(super) const BUSY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
 /// What a session's start allows its awaited local steps in all
 /// (`Timing::startup_local_total`): the time spent waiting on them is
 /// counted, and each wait is cut at what is left.
@@ -2198,7 +2200,7 @@ impl Adapter {
                 if let Some(cutoff) = codex.cutoff {
                     deadline = deadline.min(cutoff);
                 }
-                let interval = Duration::from_secs(1);
+                let interval = BUSY_RETRY_INTERVAL;
                 if deadline <= now + interval {
                     return Err(busy);
                 }
