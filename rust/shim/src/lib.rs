@@ -68,8 +68,12 @@ impl Proxy {
             deadline,
             &self.upstream.ownership,
             &context.ct,
-            self.board
-                .prepare_call(&params.name, params.arguments.take(), &meta),
+            self.board.prepare_call_before(
+                &params.name,
+                params.arguments.take(),
+                &meta,
+                Some(deadline),
+            ),
         )
         .await?;
         let prepared = match prepared {

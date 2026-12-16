@@ -228,12 +228,56 @@ struct Status {
 }
 struct ThreadEntry {
     adapter: Option<Arc<Adapter>>,
+    // Reuse the same attachment after cancellation or a lost reply. Only
+    // this shim's entry has this ID, so a different shim still has to wait.
+    attachment: String,
+    recovery: Arc<adapter::AttachmentRecovery>,
     #[cfg(feature = "codex-delivery")]
     delivery: Option<Arc<delivery::Delivery>>,
-    retry: Option<(crate::credentials::Generation, tokio::time::Instant)>,
+    retry: Option<ThreadRetry>,
     late_note: bool,
     delivery_failed: Arc<AtomicBool>,
     failure_hint: String,
+}
+struct ThreadRetry {
+    generation: crate::credentials::Generation,
+    failed_at: tokio::time::Instant,
+    busy_without_wait: bool,
+}
+
+enum ThreadAccess {
+    Adapter(Arc<Adapter>),
+    Recovered(reqwest::header::HeaderMap),
+}
+
+fn extend_board_headers(dst: &mut reqwest::header::HeaderMap, source: reqwest::header::HeaderMap) {
+    for (name, value) in source {
+        if let Some(name) = name
+            && name.as_str().starts_with("x-pl-")
+        {
+            dst.insert(name, value);
+        }
+    }
+}
+
+impl ThreadEntry {
+    fn remember_refusal(&mut self, retry: ThreadRetry, failure: &adapter::Failure) {
+        self.retry = Some(retry);
+        self.failure_hint =
+            policy::registry_failure_hint(failure.code, failure.status, false, failure.binding);
+    }
+}
+
+async fn before_cutoff<T>(
+    cutoff: Option<tokio::time::Instant>,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    match cutoff {
+        Some(cutoff) => tokio::time::timeout_at(cutoff, work)
+            .await
+            .map_err(|_| policy::ATTACHMENT_PENDING.into()),
+        None => Ok(work.await),
+    }
 }
 pub struct Board {
     runtime: Arc<Runtime>,
@@ -457,6 +501,12 @@ fn unavailable_line(failure: &adapter::Failure, state: Option<&std::path::Path>)
         .map(|path| format!(" ({})", path.display()))
         .unwrap_or_default();
     let code = failure.code;
+    if failure.attachment_busy() {
+        let hint = policy::registry_failure_hint(code, failure.status, false, None);
+        return format!(
+            "pseudolife-mcp: coordination unavailable; memory proxy remains active. {hint}"
+        );
+    }
     if code == "bank_identity_mismatch" {
         // A principal change on the same bank re-registers at startup, so
         // what still lands here is a saved address for another bank (or a
@@ -815,7 +865,9 @@ impl Board {
         thread: &str,
         parent: Option<String>,
         snapshot: &crate::credentials::CredentialSnapshot,
-    ) -> Result<Arc<Adapter>, String> {
+        board_call: bool,
+        cutoff: Option<tokio::time::Instant>,
+    ) -> Result<ThreadAccess, String> {
         let entry = {
             let mut threads = self.threads.lock().await;
             if self.closing.load(Ordering::Acquire) {
@@ -837,6 +889,8 @@ impl Board {
                 .or_insert_with(|| {
                     Arc::new(Mutex::new(ThreadEntry {
                         adapter: None,
+                        attachment: uuid::Uuid::new_v4().simple().to_string(),
+                        recovery: Arc::default(),
                         #[cfg(feature = "codex-delivery")]
                         delivery: None,
                         retry: None,
@@ -847,7 +901,22 @@ impl Board {
                 })
                 .clone()
         };
-        let mut entry = entry.lock().await;
+        let mut entry = if board_call {
+            tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
+                entry = before_cutoff(cutoff, entry.lock()) => entry?,
+            }
+        } else {
+            // An ordinary tool can use its session headers while a board
+            // call is waiting for this thread's attachment.
+            entry.try_lock().map_err(|_| {
+                "Coordination: another call is preparing this thread's board identity.".to_owned()
+            })?
+        };
+        if self.closing.load(Ordering::Acquire) {
+            return Err("Coordination: session is closing.".into());
+        }
         if let Some(adapter) = entry.adapter.clone() {
             // Python #637 `_verified_existing`: an existing thread's check
             // is retried once, at once, when it failed transiently and the
@@ -865,7 +934,7 @@ impl Board {
                             return Err("Coordination: session is closing.".into());
                         }
                         entry.failure_hint.clear();
-                        return Ok(adapter);
+                        return Ok(ThreadAccess::Adapter(adapter));
                     }
                     Ok(Err(failure)) => (failure.code, failure.status, failure.binding),
                     Err(_) => ("timeout", None, None),
@@ -887,70 +956,221 @@ impl Board {
             }
             unreachable!("the second attempt always returns");
         }
-        if entry.retry.as_ref().is_some_and(|(generation, time)| {
-            generation == snapshot.generation()
-                && time.elapsed() < self.options.timing.registry_retry
-        }) {
+        if !board_call && entry.recovery.in_flight().await {
+            return Err(policy::ATTACHMENT_PENDING.into());
+        }
+        // A caller left an attach in flight. Let that request finish before
+        // sending another with the same ID. Close can settle it in turn if
+        // this caller also leaves while it waits.
+        let settled = tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
+            result = before_cutoff(cutoff, entry.recovery.settle()) => result?,
+        };
+        if let Some(settled) = settled {
+            entry.retry = None;
+            if let Err(failure) = settled.outcome
+                && failure.attachment_busy()
+            {
+                entry.remember_refusal(
+                    ThreadRetry {
+                        generation: settled.credential_generation,
+                        failed_at: settled.finished_at,
+                        busy_without_wait: settled.busy_without_wait,
+                    },
+                    &failure,
+                );
+            }
+        }
+        let refusal = entry
+            .retry
+            .as_ref()
+            .filter(|retry| &retry.generation == snapshot.generation());
+        let reentering_after_busy =
+            board_call && refusal.is_some_and(|retry| retry.busy_without_wait);
+        if refusal
+            .is_some_and(|retry| retry.failed_at.elapsed() < self.options.timing.registry_retry)
+            && !reentering_after_busy
+        {
             return Err(entry.failure_hint.clone());
         }
-        #[cfg(feature = "codex-delivery")]
-        if let Some(delivery) = entry.delivery.take() {
-            delivery.close().await;
+        if !board_call {
+            let probe = tokio::time::Instant::now() + self.options.timing.probe;
+            let probe = Some(cutoff.map_or(probe, |cutoff| probe.min(cutoff)));
+            let recovered = tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
+                result = before_cutoff(probe, entry.recovery.recovered_headers(snapshot)) => result?,
+            };
+            match recovered {
+                Ok(Some(headers)) => return Ok(ThreadAccess::Recovered(headers)),
+                Ok(None) => {}
+                Err(failure) if failure.code == "stale_attachment" => {
+                    return Err("Coordination: the saved grant is no longer current. The next board call can attach again.".into());
+                }
+                Err(failure) => {
+                    return Err(policy::registry_failure_hint(
+                        failure.code,
+                        failure.status,
+                        true,
+                        failure.binding,
+                    ));
+                }
+            }
         }
-        let mut config = self.config(Some(thread), parent);
-        config.initial_snapshot = Some(snapshot.clone());
-        config.legacy_state = snapshot.token().map(|token| {
-            identity::legacy_state_path(&self.options.state_root, &self.runtime.url, token, thread)
-        });
+        // Settlement can clear the busy refusal before the adapter exists.
+        // Keep the roster reserve while recovery still owns the attach.
+        let recovering = reentering_after_busy
+            || (board_call
+                && cutoff.is_some()
+                && entry
+                    .recovery
+                    .has_uninstalled_attach(snapshot.generation())
+                    .await);
+        let reentry_cutoff = cutoff.filter(|_| recovering);
         #[cfg(feature = "codex-delivery")]
-        if self.bridge_enabled.load(Ordering::Acquire) {
-            let connected = tokio::select! {_=self.cancel.cancelled()=>return Err("Coordination: session is closing.".into()),result=tokio::time::timeout(self.options.timing.startup,delivery::Delivery::connect(self.options.delivery_url.as_deref().unwrap_or(""),self.options.delivery_token.as_deref().unwrap_or(""),thread))=>result};
-            match connected {
-                Ok(Ok(delivery)) => {
-                    entry.delivery = Some(delivery.clone());
-                    let verified = tokio::select! {_=self.cancel.cancelled()=>false,result=tokio::time::timeout(self.options.timing.startup,delivery.verify())=>matches!(result,Ok(Ok(())))};
-                    if verified {
-                        entry.delivery = Some(delivery);
-                        config.wake = true;
-                    } else {
-                        entry.delivery = None;
-                        delivery.close().await;
+        let delivery_cutoff = reentry_cutoff.map(|cutoff| {
+            let now = tokio::time::Instant::now();
+            // Reserve part of the re-entry window for the pull attachment.
+            now + cutoff.saturating_duration_since(now) / 2
+        });
+        // Defer verification until we know whether a pull grant needs
+        // replacing. Installing a current pull grant uses no bridge.
+        #[cfg(feature = "codex-delivery")]
+        let resume_pull = board_call && entry.recovery.has_pull_grant(snapshot.generation()).await;
+        #[cfg(feature = "codex-delivery")]
+        let can_connect = if let Some(delivery) = &entry.delivery {
+            match before_cutoff(delivery_cutoff.or(cutoff), delivery.close()).await {
+                Ok(()) => {
+                    entry.delivery = None;
+                    true
+                }
+                Err(_) if delivery_cutoff.is_some() => false,
+                Err(hint) => return Err(hint),
+            }
+        } else {
+            true
+        };
+        let setup = async {
+            let mut config = self.config(Some(thread), parent);
+            config.initial_snapshot = Some(snapshot.clone());
+            config.attachment = Some(entry.attachment.clone());
+            config.legacy_state = snapshot.token().map(|token| {
+                identity::legacy_state_path(
+                    &self.options.state_root,
+                    &self.runtime.url,
+                    token,
+                    thread,
+                )
+            });
+            let recovery = entry.recovery.clone();
+            #[cfg(feature = "codex-delivery")]
+            let mut delivery_ready = false;
+            #[cfg(feature = "codex-delivery")]
+            let deferred = if can_connect && self.bridge_enabled.load(Ordering::Acquire) {
+                let verify: futures::future::BoxFuture<'_, bool> = Box::pin(async {
+                    let verified = before_cutoff(
+                        delivery_cutoff,
+                        Box::pin(async {
+                            let delivery = tokio::time::timeout(
+                                self.options.timing.startup,
+                                delivery::Delivery::connect(
+                                    self.options.delivery_url.as_deref().unwrap_or(""),
+                                    self.options.delivery_token.as_deref().unwrap_or(""),
+                                    thread,
+                                ),
+                            )
+                            .await
+                            .ok()?
+                            .ok()?;
+                            entry.delivery = Some(delivery.clone());
+                            tokio::time::timeout(self.options.timing.startup, delivery.verify())
+                                .await
+                                .ok()?
+                                .ok()
+                        }),
+                    )
+                    .await
+                    .is_ok_and(|verified| verified.is_some());
+                    if !verified {
+                        // A closing connection stays owned by the entry until
+                        // cleanup finishes. Only a verified bridge can pump.
+                        if let Some(delivery) = &entry.delivery
+                            && before_cutoff(delivery_cutoff, delivery.close())
+                                .await
+                                .is_ok()
+                        {
+                            entry.delivery = None;
+                        }
                         if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) {
                             crate::stderrln!(
                                 "pseudolife-mcp: Codex live delivery unavailable; using pull coordination."
                             );
                         }
                     }
+                    delivery_ready = verified;
+                    verified
+                });
+                if resume_pull {
+                    Some(verify)
+                } else {
+                    config.wake = verify.await;
+                    None
                 }
-                _ => {
-                    if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) {
-                        crate::stderrln!(
-                            "pseudolife-mcp: Codex live delivery unavailable; using pull coordination."
-                        );
-                    }
-                }
-            }
-        }
-        let doorbell = self.doorbell.lock().await.clone();
-        config.ring = doorbell.is_some();
-        let result = tokio::select! {_=self.cancel.cancelled()=>return Err("Coordination: session is closing.".into()),result=Adapter::enter_within(config,self.options.timing.startup,self.options.timing.local_step,None)=>result};
+            } else {
+                None
+            };
+            #[cfg(not(feature = "codex-delivery"))]
+            let (delivery_ready, deferred) = (false, None);
+            let doorbell = self.doorbell.lock().await.clone();
+            config.ring = doorbell.is_some();
+            // Keep the attachment state machine out of the proxy's stdio
+            // request future, which is also built on Windows' main stack.
+            let result = Box::pin(Adapter::enter_codex_thread(
+                config,
+                self.options.timing.startup,
+                self.options.timing.local_step,
+                recovery,
+                board_call,
+                cutoff,
+                deferred,
+            ))
+            .await;
+            (result, doorbell, delivery_ready)
+        };
+        #[cfg_attr(not(feature = "codex-delivery"), allow(unused_variables))]
+        let (result, doorbell, delivery_ready) = tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
+            setup = before_cutoff(reentry_cutoff, Box::pin(setup)) => setup?,
+        };
         let adapter = match result {
             Ok(adapter) => adapter,
-            Err(failure) => return Err(self.thread_failed(&mut entry, snapshot, failure).await),
+            Err(failure) if failure.code == "attachment_pending" => {
+                entry.retry = None;
+                return Err(policy::ATTACHMENT_PENDING.into());
+            }
+            Err(failure) => {
+                return Err(self
+                    .thread_failed(&mut entry, snapshot, failure, board_call, cutoff)
+                    .await);
+            }
         };
         {
+            // Publish before any await so shutdown owns either the adapter
+            // or the still-pending retry, even if this call is cancelled.
+            entry.adapter = Some(adapter.clone());
+            entry.recovery.installed().await;
             if self.closing.load(Ordering::Acquire) {
-                adapter.close().await;
                 return Err("Coordination: session is closing.".into());
             }
-            entry.adapter = Some(adapter.clone());
             entry.retry = None;
             entry.failure_hint.clear();
             self.registry_failure_reported
                 .store(false, Ordering::Release);
             entry.late_note = self.status.lock().await.note == Some(policy::REGISTERED);
             #[cfg(feature = "codex-delivery")]
-            if let Some(delivery) = &entry.delivery {
+            if let Some(delivery) = entry.delivery.as_ref().filter(|_| delivery_ready) {
                 let (owned, delivery, cancel) =
                     (adapter.clone(), delivery.clone(), self.cancel.clone());
                 let failed = entry.delivery_failed.clone();
@@ -968,7 +1188,7 @@ impl Board {
             if let Some(doorbell) = doorbell {
                 doorbell.watch(thread, adapter.clone(), false).await;
             }
-            Ok(adapter)
+            Ok(ThreadAccess::Adapter(adapter))
         }
     }
     /// A thread whose registration failed: retried after
@@ -979,14 +1199,28 @@ impl Board {
         entry: &mut ThreadEntry,
         snapshot: &crate::credentials::CredentialSnapshot,
         failure: adapter::Failure,
+        board_call: bool,
+        #[cfg_attr(not(feature = "codex-delivery"), allow(unused_variables))] cutoff: Option<
+            tokio::time::Instant,
+        >,
     ) -> String {
+        // Publish the final failure before cancellable cleanup. A binding
+        // refusal during validation must supersede the previous busy reply.
+        entry.recovery.take_busy();
+        entry.remember_refusal(
+            ThreadRetry {
+                generation: snapshot.generation().clone(),
+                failed_at: tokio::time::Instant::now(),
+                busy_without_wait: failure.attachment_busy() && !board_call,
+            },
+            &failure,
+        );
         #[cfg(feature = "codex-delivery")]
-        if let Some(delivery) = entry.delivery.take() {
-            delivery.close().await;
+        if let Some(delivery) = &entry.delivery
+            && before_cutoff(cutoff, delivery.close()).await.is_ok()
+        {
+            entry.delivery = None;
         }
-        entry.retry = Some((snapshot.generation().clone(), tokio::time::Instant::now()));
-        entry.failure_hint =
-            policy::registry_failure_hint(failure.code, failure.status, false, failure.binding);
         if !self.registry_failure_reported.swap(true, Ordering::AcqRel) {
             // Name the saved file only for a refusal about one: the
             // bound or legacy record the adapter loaded (Python's
@@ -1002,11 +1236,28 @@ impl Board {
         arguments: Option<Map<String, Value>>,
         meta: &Value,
     ) -> Result<Preparation, ErrorData> {
+        self.prepare_call_before(name, arguments, meta, None).await
+    }
+    pub(crate) async fn prepare_call_before(
+        &self,
+        name: &str,
+        arguments: Option<Map<String, Value>>,
+        meta: &Value,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<Preparation, ErrorData> {
         if self.closing.load(Ordering::Acquire) {
             return Err(coordination_error(None, None));
         }
         let arguments = arguments.unwrap_or_default();
         let required = policy::requires_identity(name, &Value::Object(arguments.clone()));
+        let board_call = matches!(name, "memory_agents" | "memory_message");
+        // Leave time to forward a reduced roster after a busy or pending
+        // attachment, including a wait behind another call on this thread.
+        let cutoff = deadline.map(|deadline| {
+            deadline
+                - (deadline.saturating_duration_since(tokio::time::Instant::now()) / 2)
+                    .min(Duration::from_secs(1))
+        });
         if self.options.shared && required {
             return Err(coordination_error(Some(policy::SHARED_REFUSAL), None));
         }
@@ -1053,10 +1304,20 @@ impl Board {
         let mut adapter = if registry {
             if let Some(thread) = &thread {
                 match self
-                    .thread_adapter(thread, policy::parent_thread(meta, thread), &snapshot)
+                    .thread_adapter(
+                        thread,
+                        policy::parent_thread(meta, thread),
+                        &snapshot,
+                        board_call,
+                        cutoff,
+                    )
                     .await
                 {
-                    Ok(adapter) => Some(adapter),
+                    Ok(ThreadAccess::Adapter(adapter)) => Some(adapter),
+                    Ok(ThreadAccess::Recovered(identity)) => {
+                        extend_board_headers(&mut headers, identity);
+                        None
+                    }
                     Err(hint) if required => return Err(coordination_error(None, Some(hint))),
                     Err(hint) => {
                         registry_hint = Some(hint);
@@ -1091,13 +1352,7 @@ impl Board {
             }
             match checked {
                 Ok(identity) => {
-                    for (name, value) in identity {
-                        if let Some(name) = name
-                            && name.as_str().starts_with("x-pl-")
-                        {
-                            headers.insert(name, value);
-                        }
-                    }
+                    extend_board_headers(&mut headers, identity);
                     bound.note_turn().await;
                     self.status.lock().await.validated = true;
                 }
@@ -1167,19 +1422,17 @@ impl Board {
                 hints.push(note.to_owned());
             }
         }
-        if let Some(thread) = &call.thread {
+        let failed = if let Some(thread) = &call.thread {
             let entry = self.threads.lock().await.get(thread).cloned();
-            if let Some(entry) = entry {
-                let mut entry = entry.lock().await;
+            // These notifications can wait for the next call that can read
+            // the entry. Finishing an ordinary tool must not wait for it.
+            if let Some(entry) = &entry
+                && let Ok(mut entry) = entry.try_lock()
+            {
                 if call.adapter.is_some() && std::mem::take(&mut entry.late_note) {
                     hints.push(policy::REGISTERED.to_owned());
                 }
-            }
-        }
-        let failed = if let Some(thread) = &call.thread {
-            let entry = self.threads.lock().await.get(thread).cloned();
-            if let Some(entry) = entry {
-                entry.lock().await.delivery_failed.load(Ordering::Acquire)
+                entry.delivery_failed.load(Ordering::Acquire)
             } else {
                 false
             }
@@ -1286,6 +1539,8 @@ impl Board {
             }
             if let Some(adapter) = entry.adapter.take() {
                 adapter.close().await;
+            } else {
+                entry.recovery.close().await;
             }
             // Likewise for a thread's registration cancelled mid-save.
             if let Some(path) = self.config(Some(&thread), None).state {
