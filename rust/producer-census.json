@@ -223,8 +223,8 @@
     "examples/commands/dream.md": "874b42cb80c98c1e73ce1b9d5401036c22827439f58e87be08dd18afba2b4915",
     "examples/hook-instructions.md": "dae04367333da6a975a371d9506536ccd2bac2c124f0b21e9e62cff524d7e7ee",
     "frontend/dist/assets/Geist-LICENSE.txt": "930853ee1daa68554d9e35c8a9175affb74f699fad9a5da6ee5ebe76379d9137",
-    "frontend/dist/assets/index-Bnwh4bcS.js": "ad2e4bef2008bddfa158a234185f49028324214dd773da7f00f9cfe58b6990d7",
-    "frontend/dist/index.html": "3bed1705a67174d3f56349af4ced4aeef5c14e5d77bc23392da9faed379540a1",
+    "frontend/dist/assets/index-DEU--hOV.js": "aa4d2b189c91c311e62a7083526bc20bedd23ad1057242c5efc30dbfb16a9f61",
+    "frontend/dist/index.html": "1330362dcf5bebf06a7e6aa7ea766f902b72aa4c534d7a2fc91f20ff50b63956",
     "frontend/dist/theme.js": "f2399e3aaa94b61d639937aab791511ef83efb27276330b82324a21be9eea17e",
     "ops/.env.example": "ced09951c5a72a427b1ca571a865a7792a2f6faa58e124d049dbb30e8b60a66e",
     "ops/Dockerfile.daemon-rust": "1ba6bd2cabdf970544e94a3288a88a60f0363f02b5757c45d2b17c15834aeb9a",
@@ -340,8 +340,8 @@
     "pseudolife_memory/web/routes.py": "5c40b6df4a1b6db200bf84a93c6a83ab2f3ab1d98e0bed02f0de4f9102793d20",
     "rust/contract-inventory.json": "27555edf13a3f8c27cae2c68fa0cf6e5d11f5695fe3ecb28563a6cb97f1d09cc",
     "rust/shim/src/argv.rs": "0273c36c6b105f38ec77692a9835868bf9695dd31920cdda3b98926f9dfbf5bb",
-    "rust/shim/src/board.rs": "4fbc533062ff839a29db7bd3be345e618e674e09bc3779ecd9d71665f67d5172",
-    "rust/shim/src/board/adapter.rs": "51ddf59ede6d061ed39cf9fe8cb38c513fe270427a71f8b1cbe33d92caeca762",
+    "rust/shim/src/board.rs": "d3b6d39cda3f801ef2fb6d8268de9ba9287ec391e69b65e1dd390832bd674a9f",
+    "rust/shim/src/board/adapter.rs": "be4f66d9e316e76bd0286a9104347956e442c9f42a26edc2fa164efa035695a0",
     "rust/shim/src/board/claim_name.rs": "b02abab0114e281ee82f1c7ec1d52e797b16afec2964ca0d88e41bd06116bab6",
     "rust/shim/src/board/claims.rs": "1a287a8dc7e0a5c73e356174ed921e216e4feb00cb07f6d939cb51f4ddc3ea2b",
     "rust/shim/src/board/delivery.rs": "9607cc730219593fa71a82f66b3f9dd505bfa80963819472c88e9c4beb0d0f25",
@@ -353,7 +353,7 @@
     "rust/shim/src/board/identity.rs": "a079e934356549286784b7d111621160f20a53e14b6196f678d3c7618c32ba9d",
     "rust/shim/src/board/liveness.rs": "32c8a0ebf2573c55465162a77271abd05db1c1fd67335303dc3f8b7efb6af846",
     "rust/shim/src/board/notice.rs": "d00a9bde9899eb9d9379848dc69bf19ff5cdc3222079067a6bfd80186b0d25a5",
-    "rust/shim/src/board/policy.rs": "bc54df3280723eb78c441d348d53dc6519cbe91564ca9d2f84ebbcff5b6f9213",
+    "rust/shim/src/board/policy.rs": "42d731ccc34c116554efb5730508d20931e4da5e2bdacfb13257c9ebebbab962",
     "rust/shim/src/board/state.rs": "955533b358541e8b4dd4e461704a2f5aba9b5c3d33b838d5be0e9872b62a569b",
     "rust/shim/src/board/t3_claims.rs": "19273570a0759223680a83681c83c7a20c5845297aca4039ce0b53d91325f0e3",
     "rust/shim/src/board/t3_exec.rs": "8b051022cdc29dbd1237fa36831da8b0d3efe074dbbff982e4ba785cf6fff3bd",
@@ -624,7 +624,7 @@
     "rust/shim/src/extractor_shim/restart.rs": "8bc2fe5f01f304df1a683595c8b5c26dc03dd778ba0eb0205a16be3f6168c796",
     "rust/shim/src/extractor_shim/tool_preamble.txt": "bf23e1413f76e349563368df84da07a57ce33cc5dbd795218a32a70b489aacdb",
     "rust/shim/src/extractor_shim/tools.rs": "53fa2e0a24cb81bc14b290179a8c5d5a6745cb23a1efe683d37cb7c2fd6bb8d2",
-    "rust/shim/src/lib.rs": "37a390db49b086bfbecced7089bb0c1145e800a2dcd8bb28312e4095f7d9c35b",
+    "rust/shim/src/lib.rs": "77daa71dfb70093668c44c4b7f24dc4ff85de9e7e7ff4e15bf01c5c33cbd5466",
     "rust/shim/src/lifecycle.rs": "c0c7400ebdba05859684387fe7953b1a556fa63dcc046a8775613100b74eee75",
     "rust/shim/src/lifecycle_executable.rs": "da0f66066d4e12bd383ce4b505c0882425a8897a2ca6c548a2b6e7b3246f6995",
     "rust/shim/src/main.rs": "080b3fa0c52c09fa8b434ae8c2665944c54871ca04db9857b83e3532b60c4abf",
@@ -735,7 +735,7 @@
       "dynamic": "unresolved",
       "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn.",
       "expected_sha256": "e033c719f4f32ee2a3513923481e5ef9c75617a143981ca2c814e4b6e2c4fffc",
-      "actual_sha256": "51ddf59ede6d061ed39cf9fe8cb38c513fe270427a71f8b1cbe33d92caeca762"
+      "actual_sha256": "be4f66d9e316e76bd0286a9104347956e442c9f42a26edc2fa164efa035695a0"
     },
     {
       "path": "rust/shim/src/cli/episode.rs",
@@ -2866,7 +2866,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board/policy.rs:21",
+          "location": "rust/shim/src/board/policy.rs:22",
           "shape": {
             "argv_source": "doctor `.\"",
             "channel": "argv",
@@ -26329,7 +26329,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board/adapter.rs:694",
+          "location": "rust/shim/src/board/adapter.rs:699",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -28252,7 +28252,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:594",
+          "location": "rust/shim/src/board.rs:644",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28502,7 +28502,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:359",
+          "location": "rust/shim/src/board.rs:403",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -28627,7 +28627,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:359",
+          "location": "rust/shim/src/board.rs:403",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30381,7 +30381,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:565",
+          "location": "rust/shim/src/board.rs:615",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30394,7 +30394,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:568",
+          "location": "rust/shim/src/board.rs:618",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30508,7 +30508,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:588",
+          "location": "rust/shim/src/board.rs:638",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -30521,7 +30521,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:597",
+          "location": "rust/shim/src/board.rs:647",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45438,7 +45438,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45451,7 +45451,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:3",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:3",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46231,7 +46231,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:493",
+          "location": "rust/shim/src/board.rs:543",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47543,7 +47543,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47556,7 +47556,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:3",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:3",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -56604,7 +56604,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -56941,7 +56941,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:21",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:21",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57019,7 +57019,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:27",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:27",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57029,7 +57029,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:5",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:5",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57095,7 +57095,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:5",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:5",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57138,7 +57138,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:21",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:21",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57260,7 +57260,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57270,7 +57270,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:27",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:27",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57368,7 +57368,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:5",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:5",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57540,7 +57540,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:26",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:26",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57585,7 +57585,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:26",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:26",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57647,14 +57647,14 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:6",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:6",
           "shape": {
             "channel": "query",
             "complete": true,
             "omitted_optional": [],
             "parameters": {
               "limit": {
-                "expression": "lm"
+                "expression": "pm"
               }
             }
           }
@@ -57734,7 +57734,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:17",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:17",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57751,7 +57751,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:6",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:6",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58156,7 +58156,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:17",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:17",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58369,7 +58369,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:22",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:22",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58422,7 +58422,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:21",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:21",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58558,7 +58558,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:13",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:13",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58774,7 +58774,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:17",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:17",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58784,7 +58784,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:21",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:21",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -59116,7 +59116,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:17",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:17",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -59130,7 +59130,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:21",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:21",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -59240,7 +59240,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/board.rs:672",
+          "location": "rust/shim/src/board.rs:722",
           "shape": {
             "channel": "query",
             "complete": false,
@@ -59795,14 +59795,14 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:6",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:6",
           "shape": {
             "channel": "query",
             "complete": true,
             "omitted_optional": [],
             "parameters": {
               "limit": {
-                "expression": "lm"
+                "expression": "pm"
               }
             }
           }
@@ -59869,7 +59869,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -59962,7 +59962,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:13",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:13",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60021,7 +60021,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60041,7 +60041,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:5",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:5",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60120,7 +60120,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:5",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:5",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60200,7 +60200,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:5",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:5",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60303,7 +60303,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:5",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:5",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60549,7 +60549,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:17",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:17",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60607,14 +60607,14 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:6",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:6",
           "shape": {
             "channel": "query",
             "complete": true,
             "omitted_optional": [],
             "parameters": {
               "limit": {
-                "expression": "lm"
+                "expression": "pm"
               }
             }
           }
@@ -60819,7 +60819,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:27",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:27",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -60908,7 +60908,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -61221,7 +61221,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -61893,7 +61893,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:6",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:6",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -61939,7 +61939,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:6",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:6",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62034,7 +62034,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:6",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:6",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -62109,7 +62109,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62224,7 +62224,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62276,7 +62276,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62415,7 +62415,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62447,7 +62447,7 @@
       "producers": [
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62578,7 +62578,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62606,7 +62606,7 @@
       "producers": [
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62623,7 +62623,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62741,7 +62741,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62821,7 +62821,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62873,7 +62873,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62916,7 +62916,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:21",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:21",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62947,7 +62947,7 @@
       "producers": [
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -63080,7 +63080,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+          "location": "frontend/dist/assets/index-DEU--hOV.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -76641,7 +76641,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "rust/shim/src/board.rs:478",
+      "location": "rust/shim/src/board.rs:528",
       "name": "status",
       "shape": {
         "argv_source": "status ), then restart the session.\",",
@@ -82831,7 +82831,21 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
+      "method": "GET",
+      "name": "/api/maintainer",
+      "shape": {
+        "channel": "query",
+        "complete": false,
+        "expression": "void 0",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "POST",
       "name": "/api/maintainer/cancel",
       "shape": {
@@ -82845,7 +82859,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "POST",
       "name": "/api/maintainer/challenge",
       "shape": {
@@ -82859,7 +82873,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "POST",
       "name": "/api/maintainer/enrol",
       "shape": {
@@ -82873,7 +82887,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "POST",
       "name": "/api/maintainer/enrol",
       "shape": {
@@ -82887,7 +82901,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "POST",
       "name": "/api/maintainer/repudiate",
       "shape": {
@@ -82901,7 +82915,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "POST",
       "name": "/api/maintainer/revoke",
       "shape": {
@@ -82915,7 +82929,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "POST",
       "name": "/api/maintainer/role",
       "shape": {
@@ -82929,7 +82943,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "POST",
       "name": "/api/maintainer/send",
       "shape": {
@@ -82943,7 +82957,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "rust/shim/src/board/adapter.rs:593",
+      "location": "rust/shim/src/board/adapter.rs:598",
       "method": "POST",
       "name": "/api/coordination/{action}",
       "shape": {
@@ -92605,19 +92619,7 @@
     {
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
-      "method": "GET",
-      "name": "/api/maintainer",
-      "shape": {
-        "channel": "query",
-        "complete": true,
-        "parameters": {}
-      }
-    },
-    {
-      "evidence": "static",
-      "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "GET",
       "name": "/api/maintainer/inbox",
       "shape": {
@@ -92633,7 +92635,7 @@
     {
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "method": "GET",
       "name": "/api/maintainer/sent",
       "shape": {
@@ -92784,14 +92786,6 @@
       "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
     },
     {
-      "actual_sha256": "51ddf59ede6d061ed39cf9fe8cb38c513fe270427a71f8b1cbe33d92caeca762",
-      "dynamic": "unresolved",
-      "expected_sha256": "e033c719f4f32ee2a3513923481e5ef9c75617a143981ca2c814e4b6e2c4fffc",
-      "location": "rust/shim/src/board/adapter.rs:1",
-      "path": "rust/shim/src/board/adapter.rs",
-      "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
-    },
-    {
       "actual_sha256": "5eeb3937046668fc785e9c03773f3ac6d955322527c5e198f6ad8eecb55860b2",
       "dynamic": "unresolved",
       "expected_sha256": "dd4b3363c862443c89e613887c551179f76b874a1f8098002730532c6da30463",
@@ -92813,6 +92807,14 @@
       "expected_sha256": "d98b867a79d74049802aee8a6457708c0c28844b11a679bb198d90b2c2d2e798",
       "location": "plugin/hooks/session-start.sh:1",
       "path": "plugin/hooks/session-start.sh",
+      "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
+    },
+    {
+      "actual_sha256": "be4f66d9e316e76bd0286a9104347956e442c9f42a26edc2fa164efa035695a0",
+      "dynamic": "unresolved",
+      "expected_sha256": "e033c719f4f32ee2a3513923481e5ef9c75617a143981ca2c814e4b6e2c4fffc",
+      "location": "rust/shim/src/board/adapter.rs:1",
+      "path": "rust/shim/src/board/adapter.rs",
       "reason": "Manual source fingerprint changed or source is missing; prior trusted shapes withdrawn."
     },
     {
@@ -109186,159 +109188,165 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:1",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:1",
       "reason": "forwarded parameters, request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:10",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:10",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:11",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:11",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:13",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:13",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:16",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:16",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:17",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:17",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:19",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:19",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/maintainer"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer/cancel"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer/challenge"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer/enrol"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer/repudiate"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer/revoke"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer/role"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer/send"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:2",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:2",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:21",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:21",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:22",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:22",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:26",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:26",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:27",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:27",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:3",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:3",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:3",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:3",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:31",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:31",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:39",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:46",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:46",
-      "reason": "forwarded parameters"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:5",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:5",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:6",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:53",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:6",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/facts/set"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-Bnwh4bcS.js:6",
+      "location": "frontend/dist/assets/index-DEU--hOV.js:6",
       "reason": "forwarded parameters, built URL"
     },
     {
@@ -116260,77 +116268,77 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:359",
+      "location": "rust/shim/src/board.rs:403",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_STATE"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:359",
+      "location": "rust/shim/src/board.rs:403",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_STATE_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:478",
+      "location": "rust/shim/src/board.rs:528",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:status"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:493",
+      "location": "rust/shim/src/board.rs:543",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:565",
+      "location": "rust/shim/src/board.rs:615",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_BIN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:568",
+      "location": "rust/shim/src/board.rs:618",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_BIN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:588",
+      "location": "rust/shim/src/board.rs:638",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_DOORBELL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:597",
+      "location": "rust/shim/src/board.rs:647",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_CODEX_DOORBELL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:672",
+      "location": "rust/shim/src/board.rs:722",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:GET /api/hook/coordination-start"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board.rs:672",
+      "location": "rust/shim/src/board.rs:722",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:593",
+      "location": "rust/shim/src/board/adapter.rs:598",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/coordination/{action}"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:593",
+      "location": "rust/shim/src/board/adapter.rs:598",
       "reason": "built URL, forwarded request action/body"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board/adapter.rs:694",
+      "location": "rust/shim/src/board/adapter.rs:699",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "coordination:context"
     },
@@ -116342,7 +116350,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/board/policy.rs:21",
+      "location": "rust/shim/src/board/policy.rs:22",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:doctor"
     },
