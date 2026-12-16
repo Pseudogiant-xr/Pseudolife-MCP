@@ -64,7 +64,7 @@ async function parse(res: Response): Promise<unknown> {
 async function request<T>(
   method: "GET" | "POST",
   path: string,
-  opts: { params?: Params; body?: unknown; acceptStatus?: number[] } = {},
+  opts: { params?: Params; body?: unknown; acceptStatus?: number[]; signal?: AbortSignal } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const token = readKey(TOKEN_KEY);
@@ -75,6 +75,7 @@ async function request<T>(
   try {
     res = await fetch(buildUrl(path, opts.params), {
       method,
+      signal: opts.signal,
       headers,
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
       cache: "no-store",
@@ -99,8 +100,8 @@ async function request<T>(
 }
 
 /** GET a JSON route. Empty and null params are dropped; arrays join with commas. */
-export function get<T>(path: string, params?: Params): Promise<T> {
-  return request<T>("GET", path, { params });
+export function get<T>(path: string, params?: Params, signal?: AbortSignal): Promise<T> {
+  return request<T>("GET", path, { params, signal });
 }
 
 /** POST a JSON object. The daemon requires an object body on every POST. */
