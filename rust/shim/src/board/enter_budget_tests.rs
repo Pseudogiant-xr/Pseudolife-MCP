@@ -30,6 +30,54 @@ const SOON: Duration = Duration::from_secs(20);
 /// what a loaded runner's healthy steps take before the hung one.
 const TOTAL: Duration = Duration::from_secs(10);
 
+/// Drive the deadlines at fixture gates, so socket and disk scheduling cannot
+/// consume the part of the budget the test assigns to a different phase.
+struct ManualClock {
+    _release: std::sync::mpsc::Sender<()>,
+    expired: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ManualClock {
+    fn pause() -> Self {
+        let (release, hold) = std::sync::mpsc::channel();
+        let expired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watchdog = expired.clone();
+        // A blocking task prevents Tokio from auto-advancing while a real
+        // socket or disk job is outstanding. Give it a wall-clock bound.
+        tokio::task::spawn_blocking(move || {
+            if hold.recv_timeout(SOON) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                watchdog.store(true, std::sync::atomic::Ordering::Release);
+            }
+        });
+        tokio::time::pause();
+        Self {
+            _release: release,
+            expired,
+        }
+    }
+}
+
+impl Drop for ManualClock {
+    fn drop(&mut self) {
+        tokio::time::resume();
+        if !std::thread::panicking() {
+            assert!(
+                !self.expired.load(std::sync::atomic::Ordering::Acquire),
+                "fixture did not reach the next clock advance"
+            );
+        }
+    }
+}
+
+async fn assert_pending_list(board: &Board, call: &super::PreparedCall) {
+    assert!(!call.operation.headers.contains_key("x-pl-agent"));
+    let hint = board
+        .finish_call(call, &mut rmcp::model::CallToolResult::success(vec![]))
+        .await
+        .unwrap();
+    assert!(hint.contains("still being checked"), "{hint}");
+}
+
 /// Run test `name` alone in a child process and return its stderr, which
 /// the shim writes past the test harness's capture; `None` in the child.
 fn child_stderr(name: &str) -> Option<String> {
@@ -406,8 +454,7 @@ async fn cancel_at_retry(
     call.abort();
     assert!(matches!(call.await, Err(error) if error.is_cancelled()));
     let entry = board.threads.lock().await.get(BANK).unwrap().clone();
-    let recovery = entry.lock().await.recovery.clone();
-    recovery
+    entry.lock().await.recovery.clone()
 }
 
 async fn wait_for_retry_reply(recovery: &super::adapter::AttachmentRecovery) {
@@ -959,22 +1006,14 @@ async fn slow_optional_delivery_cannot_starve_a_saved_board_attachment() {
 async fn pull_grants_keep_the_short_roster_budget_through_installation() {
     use super::Preparation;
 
-    let mut failed_lists = Vec::new();
     for (late, recall) in [(false, false), (false, true), (true, false), (true, true)] {
         let fixture = Fixture::new(0);
         let home = Home::new();
         let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
         let meta = json!({"threadId":BANK});
         let grant = || Answer::json(200, json!({"generation":3}));
-        let mut held = if late {
-            let (answer, gate) = grant().gated();
-            fixture.answer("attach", answer);
-            fixture.answer("attach", grant());
-            Some(gate)
-        } else {
-            fixture.answer("attach", grant());
-            None
-        };
+        let (answer, mut held) = grant().gated();
+        fixture.answer("attach", answer);
         let short_list = || async {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
             tokio::time::timeout_at(
@@ -983,19 +1022,24 @@ async fn pull_grants_keep_the_short_roster_budget_through_installation() {
             )
             .await
         };
+        let clock = ManualClock::pause();
         let first = short_list();
         tokio::pin!(first);
         let release = tokio::select! {
             result = &mut first => panic!("the fixture bridge never tried to verify: {}", result.is_ok()),
             release = checks.recv() => release.unwrap(),
         };
-        // The bridge stays slow until this call has either installed the
-        // pull adapter or forwarded the reduced roster.
-        if let Some(gate) = held.as_mut() {
-            tokio::select! {
-                _ = gate.wait() => {}
-                _ = &mut first => panic!("the first short list did not attempt a pull attach"),
-            }
+        // With a 3 s caller deadline, stop waiting for the bridge after 1 s.
+        tokio::time::advance(Duration::from_millis(1001)).await;
+        tokio::select! {
+            _ = held.wait() => {}
+            _ = &mut first => panic!("the first short list did not attempt a pull attach"),
+        }
+        if late {
+            // Keep the attach outstanding beyond the 2 s roster cutoff.
+            tokio::time::advance(Duration::from_secs(1)).await;
+        } else {
+            held.release();
         }
         let Ok(Ok(Preparation::Forward(list))) = first.await else {
             panic!("the first short list must forward");
@@ -1003,10 +1047,13 @@ async fn pull_grants_keep_the_short_roster_budget_through_installation() {
         drop(release);
         assert_eq!(list.operation.headers.contains_key("x-pl-agent"), !late);
         assert_eq!(fixture.count("/attach"), 3);
-        if let Some(gate) = held.take() {
+        if late {
+            assert_pending_list(&resumed, &list).await;
             let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
             let recovery = entry.lock().await.recovery.clone();
-            gate.release();
+            assert!(recovery.awaiting_reply().await);
+            drop(clock);
+            held.release();
             wait_for_retry_reply(&recovery).await;
             if recall {
                 fixture.answer("attachment", grant());
@@ -1019,7 +1066,10 @@ async fn pull_grants_keep_the_short_roster_budget_through_installation() {
                 ),
             );
             fixture.answer("heartbeat", grant());
+        } else {
+            drop(clock);
         }
+        let clock = ManualClock::pause();
         if recall {
             let Preparation::Forward(read) = resumed
                 .prepare_call("memory_search", None, &meta)
@@ -1032,41 +1082,35 @@ async fn pull_grants_keep_the_short_roster_budget_through_installation() {
             assert_eq!(fixture.count("/attach"), 3, "recall sent a fresh attach");
         }
 
-        for call in 1..=2 {
+        for _ in 0..2 {
             let list = short_list();
             tokio::pin!(list);
             let prepared = tokio::select! {
                 prepared = &mut list => prepared,
-                Some(_release) = checks.recv() => list.await,
+                Some(_) = checks.recv() => panic!("a current pull grant must not need bridge verification"),
             };
-            if !matches!(prepared, Ok(Ok(Preparation::Forward(list)))
-                if list.operation.headers.get("x-pl-agent").is_some_and(|id| id == "fixture-agent"))
-            {
-                failed_lists.push((late, recall, call, fixture.count("/attach")));
-            }
+            let Ok(Ok(Preparation::Forward(list))) = prepared else {
+                panic!("missing roster after pull grant, late={late}, recall={recall}");
+            };
+            assert_eq!(list.operation.headers["x-pl-agent"], "fixture-agent");
         }
 
-        // A fast bridge is the recovery control on the unfixed build. On
-        // the fixed build the installed pull adapter already serves this.
-        let update = resumed.prepare_call(
-            "memory_agents",
-            Some(json!({"action":"update"}).as_object().unwrap().clone()),
-            &meta,
-        );
-        tokio::pin!(update);
-        let updated = tokio::select! {
-            updated = &mut update => updated,
-            Some(release) = checks.recv() => {
-                let _ = release.send(());
-                update.await
-            }
-        };
-        let Preparation::Forward(update) = updated.unwrap() else {
+        let Preparation::Forward(update) = resumed
+            .prepare_call_before(
+                "memory_agents",
+                json!({"action":"update"}).as_object().cloned(),
+                &meta,
+                Some(tokio::time::Instant::now() + Duration::from_secs(3)),
+            )
+            .await
+            .unwrap()
+        else {
             panic!("identity-bound update must forward");
         };
         assert_eq!(update.operation.headers["x-pl-agent"], "fixture-agent");
         assert_eq!(fixture.count("/register"), 1);
         assert_eq!(fixture.count("/attach"), 3);
+        drop(clock);
         resumed.close().await;
         bridge.abort();
         let requests = fixture.requests.lock().unwrap();
@@ -1084,10 +1128,6 @@ async fn pull_grants_keep_the_short_roster_budget_through_installation() {
             .unwrap();
         assert_eq!(detached.body["generation"], 3);
     }
-    assert!(
-        failed_lists.is_empty(),
-        "lists without the saved identity (late grant, intervening recall, list number, total attaches): {failed_lists:?}"
-    );
 }
 
 #[tokio::test]
@@ -1114,12 +1154,8 @@ async fn slow_pull_replies_leave_a_current_grant_ready_to_install() {
     assert!(!ordinary.operation.headers.contains_key("x-pl-agent"));
     previous.close().await;
     assert_eq!(fixture.count("/detach"), 1);
-    for _ in 0..4 {
-        fixture.answer(
-            "attach",
-            Answer::json(200, json!({"generation":3})).delayed(Duration::from_millis(950)),
-        );
-    }
+    let (grant, mut attach) = Answer::json(200, json!({"generation":3})).gated();
+    fixture.answer("attach", grant);
     fixture.answer(
         "attachment",
         Answer::json(
@@ -1136,31 +1172,61 @@ async fn slow_pull_replies_leave_a_current_grant_ready_to_install() {
             resumed.prepare_call_before("memory_agents", arguments, &meta, Some(deadline)),
         )
     };
-    let Ok(Ok(Preparation::Forward(list))) = prepare(None).await else {
+    let clock = ManualClock::pause();
+    let first = prepare(None);
+    tokio::pin!(first);
+    tokio::select! {
+        _ = attach.wait() => {}
+        _ = &mut first => panic!("the first roster did not attempt an attach"),
+    }
+    tokio::time::advance(Duration::from_millis(751)).await;
+    let Ok(Ok(Preparation::Forward(list))) = first.await else {
         panic!("the pending initial attach should still leave time to send a roster");
     };
-    assert!(!list.operation.headers.contains_key("x-pl-agent"));
+    assert_pending_list(&resumed, &list).await;
     assert_eq!(fixture.count("/attach"), 3);
     let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
     let recovery = entry.lock().await.recovery.clone();
+    assert!(recovery.awaiting_reply().await);
+    tokio::time::advance(Duration::from_millis(199)).await;
+    drop(clock);
+    attach.release();
     wait_for_retry_reply(&recovery).await;
 
-    let mut results = Vec::new();
+    // The next cutoff can expire during context validation, after the
+    // attach reply has settled. The grant is still available to install.
+    let clock = ManualClock::pause();
+    let (context, mut validation) =
+        Answer::json(200, json!({"bank_id":BANK,"principal":"fixture"})).gated();
+    fixture.answer("context", context);
+    let second = prepare(None);
+    tokio::pin!(second);
+    tokio::select! {
+        _ = validation.wait() => {}
+        _ = &mut second => panic!("recovery skipped context validation"),
+    }
+    tokio::time::advance(Duration::from_millis(751)).await;
+    let Ok(Ok(Preparation::Forward(list))) = second.await else {
+        panic!("the interrupted validation must leave time for a reduced roster");
+    };
+    assert_pending_list(&resumed, &list).await;
+    assert!(!recovery.awaiting_reply().await);
+    assert_eq!(fixture.count("/attach"), 3);
+    validation.release();
+
     for _ in 0..2 {
         let Ok(Ok(Preparation::Forward(list))) = prepare(None).await else {
             panic!("the short list must have time to forward");
         };
-        results.push((
-            list.operation.headers.contains_key("x-pl-agent"),
-            fixture.count("/attach"),
-        ));
-        if !results.last().unwrap().0 {
-            wait_for_retry_reply(&recovery).await;
-        }
+        assert_eq!(list.operation.headers["x-pl-agent"], "fixture-agent");
+        assert_eq!(fixture.count("/attach"), 3, "the grant was already owned");
     }
     let updated = prepare(json!({"action":"update"}).as_object().cloned()).await;
     let dispatched = matches!(updated, Ok(Ok(Preparation::Forward(call)))
         if call.operation.headers.get("x-pl-agent").is_some_and(|id| id == "fixture-agent"));
+    assert!(dispatched, "identity-bound update must forward");
+    assert_eq!(fixture.count("/attach"), 3);
+    drop(clock);
     resumed.close().await;
     assert_eq!(fixture.count("/register"), 1);
     let detached = fixture
@@ -1174,15 +1240,6 @@ async fn slow_pull_replies_leave_a_current_grant_ready_to_install() {
         .body["generation"]
         .clone();
     assert_eq!(detached, json!(3));
-    assert_eq!(
-        results,
-        [(true, 3), (true, 3)],
-        "identity and attach counts while the pull delay remains"
-    );
-    assert!(
-        dispatched,
-        "identity-bound update must forward while the pull delay remains"
-    );
 }
 
 #[tokio::test]
@@ -1294,17 +1351,18 @@ async fn install_proof_preserves_mail_hints_until_a_real_empty_heartbeat() {
 #[tokio::test]
 async fn expired_pull_verifies_delivery_for_its_replacement() {
     use super::Preparation;
-    for (fast, busy, millis) in [
-        (true, true, 2500),
-        (false, true, 2500),
-        (true, false, 1500),
-        (false, false, 1500),
-        (true, false, 2200),
+    for (fast, busy, millis, cutoff) in [
+        (true, true, 2500, 1500),
+        (false, true, 2500, 1500),
+        (true, false, 1500, 750),
+        (false, false, 1500, 750),
+        (true, false, 2200, 1200),
     ] {
         let fixture = Fixture::new(0);
         let home = Home::new();
         let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
         let meta = json!({"threadId":BANK});
+        let bridge_cutoff = cutoff / 2;
         let list = || async {
             let deadline = tokio::time::Instant::now() + Duration::from_millis(millis);
             resumed
@@ -1314,48 +1372,92 @@ async fn expired_pull_verifies_delivery_for_its_replacement() {
         };
         let (answer, mut gate) = Answer::json(200, json!({"generation":3})).gated();
         fixture.answer("attach", answer);
+        let clock = ManualClock::pause();
         let first = list();
         tokio::pin!(first);
         let held = tokio::select! {
             _ = &mut first => panic!("missing initial bridge check"),
             held = checks.recv() => held.unwrap(),
         };
+        tokio::time::advance(Duration::from_millis(bridge_cutoff + 1)).await;
+        tokio::select! {
+            _ = gate.wait() => {}
+            _ = &mut first => panic!("missing pull attach"),
+        }
+        tokio::time::advance(Duration::from_millis(cutoff - bridge_cutoff)).await;
         let Preparation::Forward(reduced) = first.await else {
             panic!("missing reduced list")
         };
-        assert!(!reduced.operation.headers.contains_key("x-pl-agent"));
+        assert_pending_list(&resumed, &reduced).await;
         drop(held);
-        gate.wait().await;
         let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
         let recovery = entry.lock().await.recovery.clone();
+        assert!(recovery.awaiting_reply().await);
+        drop(clock);
         gate.release();
         wait_for_retry_reply(&recovery).await;
+
         let stale = Answer::json(400, json!({"error":"stale_attachment"}));
-        fixture.answer(
-            "attachment",
-            if millis == 2200 {
-                stale.delayed(Duration::from_millis(160))
-            } else {
-                stale
-            },
-        );
-        if busy {
+        let mut lookup = if millis == 2200 {
+            let (answer, gate) = stale.gated();
+            fixture.answer("attachment", answer);
+            Some(gate)
+        } else {
+            fixture.answer("attachment", stale);
+            None
+        };
+        let mut busy_reply = if busy {
             // A temporary holder refuses the first replacement, then leaves
             // before the retry.
-            fixture.answer(
-                "attach",
-                Answer::json(400, json!({"error":"attachment_busy"})),
-            );
-        }
+            let (answer, gate) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+            fixture.answer("attach", answer);
+            Some(gate)
+        } else {
+            None
+        };
         fixture.answer("attach", Answer::json(200, json!({"generation":4})));
+        let clock = ManualClock::pause();
+        let started = tokio::time::Instant::now();
         let second = list();
         tokio::pin!(second);
+        if let Some(gate) = lookup.as_mut() {
+            tokio::select! {
+                _ = gate.wait() => {}
+                _ = &mut second => panic!("replacement skipped grant lookup"),
+            }
+            tokio::time::advance(Duration::from_millis(160)).await;
+            gate.release();
+        }
         let release = tokio::select! {
             _ = &mut second => panic!("replacement skipped bridge verification"),
             release = checks.recv() => release.unwrap(),
         };
         if fast {
             release.send(()).unwrap();
+        } else {
+            tokio::time::advance(Duration::from_millis(bridge_cutoff + 1)).await;
+        }
+        if let Some(gate) = busy_reply.as_mut() {
+            tokio::select! {
+                _ = gate.wait() => {}
+                _ = &mut second => panic!("missing first replacement attach"),
+            }
+            gate.release();
+            // The fixture sending the response is not enough. The shim
+            // must consume busy before it can calculate the retry wait.
+            tokio::select! {
+                _ = async {
+                    while recovery.awaiting_reply().await {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+                _ = &mut second => panic!("replacement stopped before busy backoff"),
+            }
+            let backoff_until = if fast { 1001 } else { cutoff - 249 };
+            tokio::time::advance(
+                Duration::from_millis(backoff_until).saturating_sub(started.elapsed()),
+            )
+            .await;
         }
         let Preparation::Forward(full) = second.await else {
             panic!("missing full list")
@@ -1379,8 +1481,15 @@ async fn expired_pull_verifies_delivery_for_its_replacement() {
             .body["wake_enabled"]
             .clone();
         assert_eq!(wake, json!(fast));
+        drop(clock);
         resumed.close().await;
         bridge.abort();
+        let requests = fixture.requests.lock().unwrap();
+        let detached = requests
+            .iter()
+            .rfind(|request| request.path.ends_with("/detach"))
+            .unwrap();
+        assert_eq!(detached.body["generation"], 4);
     }
 }
 
