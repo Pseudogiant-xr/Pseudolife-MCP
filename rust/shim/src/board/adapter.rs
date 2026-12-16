@@ -351,6 +351,11 @@ impl Failure {
     pub fn network_timeout(&self) -> bool {
         self.code == "timeout" && self.overrun.as_ref().is_some_and(|o| o.request.is_some())
     }
+    pub(super) fn attachment_busy(&self) -> bool {
+        // The daemon serves this refusal as 400. Accept a conflict response
+        // with the same code as well, but never treat an access refusal as busy.
+        matches!(self.status, Some(400 | 409)) && self.code == "attachment_busy"
+    }
     /// A step that stops registration was cut by the start's total for
     /// local steps, not its own bound: the caller retries it in the
     /// background, as a start that outlasted its budget was.
@@ -817,6 +822,43 @@ fn stale_path(path: &std::path::Path) -> Option<PathBuf> {
 /// for ever (Python `_RETIRE_ATTEMPTS`).
 const RETIRE_ATTEMPTS: u8 = 3;
 
+const BUSY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+fn busy_retry_wait(remaining: Duration, caller_limited: bool) -> Option<Duration> {
+    // Budget 250 ms for context validation and the attach reply before
+    // choosing a wait. Slower replies still belong to recovery at timeout.
+    // Only shorten the normal cadence for a caller deadline. A shortened
+    // wait consumes all but the reserve, so it can happen at most once.
+    let reserve = Duration::from_millis(250);
+    let available = remaining.saturating_sub(reserve);
+    if available >= BUSY_RETRY_INTERVAL {
+        Some(BUSY_RETRY_INTERVAL)
+    } else if caller_limited && available > reserve {
+        Some(available)
+    } else {
+        None
+    }
+}
+
+#[test]
+fn busy_wait_reserves_validation_time_before_selecting_the_interval() {
+    let ms = Duration::from_millis;
+    for (remaining, wait) in [
+        (0, None),
+        (500, None),
+        (501, Some(251)),
+        (1000, Some(750)),
+        (1001, Some(751)),
+        (1249, Some(999)),
+        (1250, Some(1000)),
+        (2000, Some(1000)),
+    ] {
+        assert_eq!(busy_retry_wait(ms(remaining), true), wait.map(ms));
+    }
+    assert_eq!(busy_retry_wait(ms(1249), false), None);
+    assert_eq!(busy_retry_wait(ms(1250), false), Some(ms(1000)));
+}
+
 /// What a session's start allows its awaited local steps in all
 /// (`Timing::startup_local_total`): the time spent waiting on them is
 /// counted, and each wait is cut at what is left.
@@ -957,14 +999,23 @@ pub(super) async fn wait_local<T>(
 /// a total for them.
 struct Budget {
     network: Option<Duration>,
+    codex: Option<CodexAttach>,
     local: Bound,
     spent: std::sync::Mutex<Duration>,
     step: std::sync::Mutex<Step>,
 }
+
+struct CodexAttach {
+    recovery: Arc<AttachmentRecovery>,
+    retry_busy: bool,
+    cutoff: Option<tokio::time::Instant>,
+}
+
 impl Budget {
     fn new(network: Option<Duration>, local: Bound) -> Self {
         Self {
             network,
+            codex: None,
             local,
             spent: std::sync::Mutex::new(Duration::ZERO),
             step: std::sync::Mutex::new(Step::BankCheck),
@@ -975,6 +1026,27 @@ impl Budget {
     }
     fn set(&self, step: Step) {
         *lock(&self.step) = step;
+    }
+
+    async fn attach(
+        &self,
+        client: &Client,
+        config: &Config,
+        snapshot: &CredentialSnapshot,
+        headers: HeaderMap,
+        identity: &Value,
+        body: &Value,
+    ) -> Result<Value, Failure> {
+        self.network("attach", async {
+            if let Some(codex) = &self.codex {
+                codex
+                    .send(client, config, snapshot, headers, identity, body)
+                    .await
+            } else {
+                request(client, config, snapshot, "attach", body, headers).await
+            }
+        })
+        .await
     }
     /// The daemon's answer to `request`, within what is left of the network
     /// budget. A deadline that runs out names this request: the one in
@@ -1027,6 +1099,301 @@ impl Budget {
                     ..Failure::local("state_unavailable")
                 })
             })
+    }
+}
+
+/// A Codex attach can commit after its caller stops waiting. Keep its
+/// request and answer until the registry installs the resulting adapter.
+#[derive(Default)]
+pub(super) struct AttachmentRecovery {
+    attempt: Mutex<Option<RetryAttach>>,
+    // A caller can leave during backoff or validation, after consuming
+    // the reply but before the registry records the refusal.
+    busy: std::sync::Mutex<Option<SettledAttach>>,
+}
+
+struct RetryAttach {
+    client: Client,
+    config: Config,
+    identity: Value,
+    attachment: Value,
+    reply: Option<tokio::task::JoinHandle<(tokio::time::Instant, Result<Value, Failure>)>>,
+    credential_generation: crate::credentials::Generation,
+    busy_without_wait: bool,
+    generation: Option<i64>,
+    previous_grant: bool,
+    body: Value,
+    granted: bool,
+}
+
+struct RetainedGrant {
+    generation: i64,
+    body: Value,
+}
+
+pub(super) struct SettledAttach {
+    pub finished_at: tokio::time::Instant,
+    pub credential_generation: crate::credentials::Generation,
+    pub busy_without_wait: bool,
+    pub outcome: Result<Value, Failure>,
+}
+
+impl CodexAttach {
+    async fn send(
+        &self,
+        client: &Client,
+        config: &Config,
+        snapshot: &CredentialSnapshot,
+        headers: HeaderMap,
+        identity: &Value,
+        body: &Value,
+    ) -> Result<Value, Failure> {
+        let (http, settings, credential, input) = (
+            client.clone(),
+            config.clone(),
+            snapshot.clone(),
+            body.clone(),
+        );
+        let mut slot = self.recovery.attempt.lock().await;
+        let previous = slot.as_ref().filter(|attempt| {
+            attempt.identity == *identity && attempt.attachment == body["attachment_id"]
+        });
+        let generation = previous.and_then(|attempt| attempt.generation);
+        let previous_grant = previous.is_some();
+        *slot = Some(RetryAttach {
+            client: client.clone(),
+            config: config.clone(),
+            identity: identity.clone(),
+            attachment: body["attachment_id"].clone(),
+            reply: Some(tokio::spawn(async move {
+                let outcome =
+                    request(&http, &settings, &credential, "attach", &input, headers).await;
+                (tokio::time::Instant::now(), outcome)
+            })),
+            credential_generation: snapshot.generation().clone(),
+            busy_without_wait: !self.retry_busy,
+            generation,
+            previous_grant,
+            body: body.clone(),
+            granted: false,
+        });
+        // The new owned request now decides the outcome, even if its
+        // caller is cancelled before seeing the reply.
+        self.recovery.take_busy();
+        drop(slot);
+        let settled = self
+            .recovery
+            .settle()
+            .await
+            .expect("the attach just started");
+        if let Err(failure) = &settled.outcome
+            && failure.attachment_busy()
+        {
+            let failure = failure.clone();
+            *lock(&self.recovery.busy) = Some(settled);
+            return Err(failure);
+        }
+        settled.outcome
+    }
+}
+
+impl AttachmentRecovery {
+    pub(super) fn take_busy(&self) -> Option<SettledAttach> {
+        lock(&self.busy).take()
+    }
+
+    #[cfg(test)]
+    pub(super) async fn reply_finished(&self) -> bool {
+        self.attempt
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|attempt| attempt.reply.as_ref())
+            .is_some_and(|reply| reply.is_finished())
+    }
+
+    pub(super) async fn in_flight(&self) -> bool {
+        self.attempt
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|attempt| attempt.reply.as_ref())
+            .is_some_and(|reply| !reply.is_finished())
+    }
+
+    pub(super) async fn awaiting_reply(&self) -> bool {
+        self.attempt
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|attempt| attempt.reply.is_some())
+    }
+
+    pub(super) async fn has_uninstalled_attach(
+        &self,
+        generation: &crate::credentials::Generation,
+    ) -> bool {
+        self.attempt
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|attempt| &attempt.credential_generation == generation)
+    }
+
+    #[cfg(feature = "codex-delivery")]
+    pub(super) async fn has_pull_grant(&self, generation: &crate::credentials::Generation) -> bool {
+        self.attempt.lock().await.as_ref().is_some_and(|attempt| {
+            &attempt.credential_generation == generation
+                && attempt.granted
+                && attempt.body["wake_enabled"] == false
+        })
+    }
+
+    async fn retained_grant(
+        &self,
+        config: &Config,
+        snapshot: &CredentialSnapshot,
+        identity: &Value,
+        attachment: &str,
+    ) -> Option<RetainedGrant> {
+        let slot = self.attempt.lock().await;
+        let attempt = slot.as_ref()?;
+        if !attempt.granted
+            || &attempt.credential_generation != snapshot.generation()
+            || attempt.config.url != config.url
+            || attempt.config.host != config.host
+            || attempt.config.ring != config.ring
+            || attempt.config.wake != config.wake
+            || &attempt.identity != identity
+            || attempt.attachment != attachment
+        {
+            return None;
+        }
+        Some(RetainedGrant {
+            generation: attempt.generation?,
+            body: attempt.body.clone(),
+        })
+    }
+
+    pub(super) async fn settle(&self) -> Option<SettledAttach> {
+        let mut slot = self.attempt.lock().await;
+        let Some(attempt) = slot.as_mut() else {
+            return self.take_busy();
+        };
+        let (finished_at, outcome) = attempt.reply.as_mut()?.await.unwrap_or_else(|_| {
+            (
+                tokio::time::Instant::now(),
+                Err(Failure::local("transport_unavailable")),
+            )
+        });
+        attempt.reply = None;
+        let credential_generation = attempt.credential_generation.clone();
+        let busy_without_wait = attempt.busy_without_wait;
+        match &outcome {
+            Ok(value) => {
+                attempt.generation = value.get("generation").and_then(Value::as_i64);
+                attempt.granted = attempt.generation.is_some();
+            }
+            Err(failure) if matches!(failure.status, Some(400..=499)) => {
+                if !attempt.previous_grant || failure.attachment_busy() {
+                    *slot = None;
+                }
+            }
+            // The new request might have committed a different generation.
+            Err(_) => attempt.generation = None,
+        }
+        Some(SettledAttach {
+            finished_at,
+            credential_generation,
+            busy_without_wait,
+            outcome,
+        })
+    }
+
+    /// Ordinary work can use a verified grant without starting the adapter
+    /// or sending an attach. Keep the grant here for shutdown and the next
+    /// board operation, which can finish installing the adapter.
+    pub(super) async fn recovered_headers(
+        &self,
+        snapshot: &CredentialSnapshot,
+    ) -> Result<Option<HeaderMap>, Failure> {
+        let slot = self.attempt.lock().await;
+        let Some(attempt) = slot.as_ref() else {
+            return Ok(None);
+        };
+        let generation = attempt
+            .generation
+            .ok_or(Failure::local("invalid_response"))?;
+        let headers = attempt.validated_headers(snapshot).await?;
+        if attempt.lookup_generation(snapshot, headers.clone()).await? != generation {
+            return Err(Failure::local("stale_attachment"));
+        }
+        Ok(Some(headers))
+    }
+
+    pub(super) async fn installed(&self) {
+        self.attempt.lock().await.take();
+    }
+
+    pub(super) async fn close(&self) {
+        self.settle().await;
+        let Some(attempt) = self.attempt.lock().await.take() else {
+            return;
+        };
+        let _ = attempt.detach().await;
+    }
+}
+
+impl RetryAttach {
+    async fn validated_headers(&self, snapshot: &CredentialSnapshot) -> Result<HeaderMap, Failure> {
+        let context = fetch_context(&self.client, &self.config, snapshot, None, true).await?;
+        context
+            .check_binding(&self.identity)
+            .map_err(|_| Failure::binding(&context, &self.identity))?;
+        bound_headers(snapshot, &context, &self.identity, true)
+    }
+
+    async fn lookup_generation(
+        &self,
+        snapshot: &CredentialSnapshot,
+        headers: HeaderMap,
+    ) -> Result<i64, Failure> {
+        request(
+            &self.client,
+            &self.config,
+            snapshot,
+            "attachment",
+            &json!({"attachment_id":self.attachment}),
+            headers,
+        )
+        .await?["generation"]
+            .as_i64()
+            .ok_or(Failure::local("invalid_response"))
+    }
+
+    async fn detach(self) -> Result<(), Failure> {
+        let snapshot = self
+            .config
+            .provider
+            .snapshot()
+            .map_err(|_| Failure::local("credential_unavailable"))?;
+        let headers = self.validated_headers(&snapshot).await?;
+        let generation = match self.generation {
+            Some(generation) => generation,
+            // A lost reply requires a read-only lookup. Attaching again
+            // could acquire a fresh lease while the shim is exiting.
+            None => self.lookup_generation(&snapshot, headers.clone()).await?,
+        };
+        request(
+            &self.client,
+            &self.config,
+            &snapshot,
+            "detach",
+            &json!({"attachment_id":self.attachment,"generation":generation}),
+            headers,
+        )
+        .await?;
+        Ok(())
     }
 }
 impl Late {
@@ -1295,6 +1662,39 @@ impl Adapter {
         local: Duration,
         total: Option<Duration>,
     ) -> Result<Arc<Self>, Failure> {
+        Self::enter_bounded(config, network, local, total, None, None).await
+    }
+    pub(super) async fn enter_codex_thread(
+        config: Config,
+        network: Duration,
+        local: Duration,
+        recovery: Arc<AttachmentRecovery>,
+        retry_busy: bool,
+        cutoff: Option<tokio::time::Instant>,
+        delivery: Option<futures::future::BoxFuture<'_, bool>>,
+    ) -> Result<Arc<Self>, Failure> {
+        Self::enter_bounded(
+            config,
+            network,
+            local,
+            None,
+            Some(CodexAttach {
+                recovery,
+                retry_busy,
+                cutoff,
+            }),
+            delivery,
+        )
+        .await
+    }
+    async fn enter_bounded(
+        config: Config,
+        network: Duration,
+        local: Duration,
+        total: Option<Duration>,
+        codex: Option<CodexAttach>,
+        delivery: Option<futures::future::BoxFuture<'_, bool>>,
+    ) -> Result<Arc<Self>, Failure> {
         let local = Bound {
             step: Some(local),
             total: total.map(|limit| {
@@ -1304,8 +1704,9 @@ impl Adapter {
                 })
             }),
         };
-        let budget = Budget::new(Some(network), local);
-        Self::enter_transport(config, RETIRE_ATTEMPTS, false, &budget).await
+        let mut budget = Budget::new(Some(network), local);
+        budget.codex = codex;
+        Self::enter_transport(config, RETIRE_ATTEMPTS, false, &budget, delivery).await
     }
     /// Enter an explicitly local transport, such as the disposable proof,
     /// without consulting ambient HTTP proxy configuration.
@@ -1315,6 +1716,7 @@ impl Adapter {
             RETIRE_ATTEMPTS,
             true,
             &Budget::new(None, Bound::default()),
+            None,
         )
         .await
     }
@@ -1327,6 +1729,7 @@ impl Adapter {
             retires_left,
             false,
             &Budget::new(None, Bound::default()),
+            None,
         )
         .await
     }
@@ -1335,15 +1738,17 @@ impl Adapter {
         retires_left: u8,
         direct: bool,
         budget: &Budget,
+        delivery: Option<futures::future::BoxFuture<'_, bool>>,
     ) -> Result<Arc<Self>, Failure> {
-        let entered = Self::enter_steps(config, retires_left, direct, budget).await;
+        let entered = Self::enter_steps(config, retires_left, direct, budget, delivery).await;
         entered.map_err(|failure| failure.at(budget.step()))
     }
     async fn enter_steps(
-        config: Config,
+        mut config: Config,
         retires_left: u8,
         direct: bool,
         budget: &Budget,
+        mut delivery: Option<futures::future::BoxFuture<'_, bool>>,
     ) -> Result<Arc<Self>, Failure> {
         // A re-entry starts again at the bank check, as each attempt did.
         budget.set(Step::BankCheck);
@@ -1509,6 +1914,7 @@ impl Adapter {
                             retires_left - 1,
                             direct,
                             budget,
+                            delivery,
                         ))
                         .await;
                     }
@@ -1520,6 +1926,9 @@ impl Adapter {
             }
             saved
         } else {
+            if let Some(verify) = delivery.take() {
+                config.wake = verify.await;
+            }
             budget.set(Step::Registration);
             context = budget
                 .network(
@@ -1609,6 +2018,64 @@ impl Adapter {
             .clone()
             .filter(|id| turns::attachment_id(id))
             .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+        let mut recovered = None;
+        let mut recovered_until = None;
+        if let Some(codex) = &budget.codex
+            && codex.retry_busy
+            && let Some(grant) = codex
+                .recovery
+                .retained_grant(&config, &snapshot, &identity, &attachment)
+                .await
+        {
+            // Read-only proof of the exact saved grant, under the current
+            // bank and instance credentials. Only a matching generation
+            // can resume installation. A daemon without this endpoint
+            // falls back to the ordinary authenticated attach.
+            let checked_at = tokio::time::Instant::now();
+            let lookup = budget
+                .network(
+                    "attachment",
+                    request(
+                        &client,
+                        &config,
+                        &snapshot,
+                        "attachment",
+                        &json!({"attachment_id":attachment,"install":true}),
+                        bound_headers(&snapshot, &context, &identity, true)?,
+                    ),
+                )
+                .await;
+            match lookup {
+                Ok(current)
+                    if current["generation"].as_i64() == Some(grant.generation)
+                        && current["wake_enabled"].as_bool() == Some(config.wake) =>
+                {
+                    // Start at the request, so network time and different
+                    // client/server clocks cannot extend the proven lease.
+                    recovered_until = current["lease_remaining"]
+                        .as_f64()
+                        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+                        .and_then(|remaining| checked_at.checked_add(remaining))
+                        .filter(|expires| *expires > tokio::time::Instant::now());
+                    if recovered_until.is_some() {
+                        recovered = Some((grant, current));
+                    }
+                }
+                Ok(_) => {}
+                Err(failure)
+                    if matches!(failure.code, "stale_attachment" | "unexpected_parameter")
+                        || (failure.status == Some(400)
+                            && failure.code == "unknown_coordination_action")
+                        || matches!(failure.status, Some(404 | 405)) => {}
+                Err(failure) => return Err(failure.about(&source)),
+            }
+        }
+        if recovered.is_none()
+            && let Some(verify) = delivery.take()
+        {
+            config.wake = verify.await;
+            current(&config.provider, &snapshot)?;
+        }
         let agent = identity
             .get("agent_id")
             .and_then(Value::as_str)
@@ -1632,7 +2099,9 @@ impl Adapter {
                 )
             });
         let mut early_agent = None;
-        if let Some((digest, marker)) = &marker {
+        if recovered.is_none()
+            && let Some((digest, marker)) = &marker
+        {
             let (marker_file, agent_file) =
                 (turns::marker_path(digest), digest.with_extension("agent"));
             let (bytes, body) = (
@@ -1659,39 +2128,52 @@ impl Adapter {
             }
             budget.set(Step::Attach);
         }
-        let binding = saved_binding(&config, &context.bank_id, &agent, &budget.local).await;
+        let binding = match &recovered {
+            Some((grant, _)) => grant.body["binding"].as_i64(),
+            None => saved_binding(&config, &context.bank_id, &agent, &budget.local).await,
+        };
         let mut body =
             json!({"attachment_id":attachment,"wake_enabled":config.wake,"ring":config.ring});
         let mut ring_liveness = true;
         let mut ring_attach = true;
         let mut host_attach = true;
         let mut t3_attach = true;
-        if config.ring {
-            body["ring_armed_until"] =
-                json!(armed_until(config.digest.as_deref(), &budget.local).await);
-        }
-        if let Some(host) = config.host.parameter() {
-            body["host"] = host;
-        }
-        body.as_object_mut().unwrap().extend(t3_attach_fields(
-            &config,
-            true,
-            binding,
-            turn_report(&config, &budget.local).await,
-        ));
-        let mut attached = budget
-            .network(
-                "attach",
-                request(
+        let resumed = recovered.is_some();
+        let mut attached = if let Some((grant, current)) = recovered {
+            ring_attach = grant.body.get("ring").is_some();
+            ring_liveness = !config.ring || grant.body.get("ring_armed_until").is_some();
+            host_attach = config.host.parameter().is_none() || grant.body.get("host").is_some();
+            t3_attach = !(matches!(config.host, host::Detected::Route { .. })
+                || config.executor.is_some())
+                || has_t3_fields(&grant.body);
+            // Do not process mailbox, route offers or claims from an old
+            // response. The first heartbeat reads fresh state.
+            Ok(current)
+        } else {
+            if config.ring {
+                body["ring_armed_until"] =
+                    json!(armed_until(config.digest.as_deref(), &budget.local).await);
+            }
+            if let Some(host) = config.host.parameter() {
+                body["host"] = host;
+            }
+            body.as_object_mut().unwrap().extend(t3_attach_fields(
+                &config,
+                true,
+                binding,
+                turn_report(&config, &budget.local).await,
+            ));
+            budget
+                .attach(
                     &client,
                     &config,
                     &snapshot,
-                    "attach",
-                    &body,
                     bound_headers(&snapshot, &context, &identity, true)?,
-                ),
-            )
-            .await;
+                    &identity,
+                    &body,
+                )
+                .await
+        };
         while attached.as_ref().is_err_and(refused_parameter) {
             // The newest fields go first: a daemon from before phase 2a
             // refuses them and still takes `host`, and one from before host
@@ -1717,16 +2199,13 @@ impl Adapter {
                 break;
             }
             attached = budget
-                .network(
-                    "attach",
-                    request(
-                        &client,
-                        &config,
-                        &snapshot,
-                        "attach",
-                        &body,
-                        bound_headers(&snapshot, &context, &identity, true)?,
-                    ),
+                .attach(
+                    &client,
+                    &config,
+                    &snapshot,
+                    bound_headers(&snapshot, &context, &identity, true)?,
+                    &identity,
+                    &body,
                 )
                 .await;
         }
@@ -1754,10 +2233,66 @@ impl Adapter {
                 retires_left - 1,
                 direct,
                 budget,
+                delivery,
             ))
             .await;
         }
-        let attached = attached?;
+        let attached = match attached {
+            Err(busy)
+                if busy.attachment_busy()
+                    && was_saved
+                    && budget.codex.as_ref().is_some_and(|codex| codex.retry_busy) =>
+            {
+                // An older shim may be closing. Stay inside this call and
+                // retry only the refused attach to this saved address. The
+                // daemon remains the authority on when the lease clears.
+                // Ten seconds allows a graceful handoff without waiting out
+                // a full 60-second lease. The proxy also bounds the entire
+                // preparation and drops it on cancellation or EOF.
+                let codex = budget.codex.as_ref().unwrap();
+                let now = tokio::time::Instant::now();
+                let limit = now + Duration::from_secs(10);
+                let deadline = codex.cutoff.map_or(limit, |cutoff| cutoff.min(limit));
+                match tokio::time::timeout_at(deadline, async {
+                    loop {
+                        let now = tokio::time::Instant::now();
+                        let Some(wait) = busy_retry_wait(
+                            deadline.saturating_duration_since(now),
+                            deadline < limit,
+                        ) else {
+                            return Err(busy.clone());
+                        };
+                        tokio::time::sleep_until(now + wait).await;
+                        context = fetch_context(&client, &config, &snapshot, None, false).await?;
+                        context
+                            .check_binding(&identity)
+                            .map_err(|_| Failure::binding(&context, &identity).about(&source))?;
+                        let result = codex
+                            .send(
+                                &client,
+                                &config,
+                                &snapshot,
+                                bound_headers(&snapshot, &context, &identity, true)?,
+                                &identity,
+                                &body,
+                            )
+                            .await;
+                        if !result.as_ref().is_err_and(Failure::attachment_busy) {
+                            return result;
+                        }
+                    }
+                })
+                .await
+                {
+                    Ok(result) => result?,
+                    Err(_) if codex.recovery.awaiting_reply().await => {
+                        return Err(Failure::local("attachment_pending"));
+                    }
+                    Err(_) => return Err(busy),
+                }
+            }
+            other => other?,
+        };
         let generation = attached
             .get("generation")
             .and_then(Value::as_i64)
@@ -1825,6 +2360,9 @@ impl Adapter {
             });
             let _ = quietly_bounded(&budget.local, path, job).await;
         }
+        if recovered_until.is_some_and(|expires| expires <= tokio::time::Instant::now()) {
+            return Err(Failure::local("stale_attachment"));
+        }
         let wake = config.wake;
         let adapter = Arc::new_cyclic(|me| Self {
             me: me.clone(),
@@ -1856,10 +2394,22 @@ impl Adapter {
             start_total: std::sync::Mutex::new(budget.local.total.clone()),
         });
         adapter.note_attach(&attached).await;
-        adapter.update_mailbox(&attached).await;
-        adapter.bind_route(&attached).await;
+        adapter.apply_reply(&attached, !resumed).await;
+        if !resumed {
+            adapter.bind_route(&attached).await;
+        }
         adapter.agree(&attached).await;
+        if let Some(expires) = recovered_until {
+            current(&adapter.config.provider, &snapshot)?;
+            if expires <= tokio::time::Instant::now() {
+                return Err(Failure::local("stale_attachment"));
+            }
+            adapter.bind_route(&attached).await;
+        }
         *lock(&adapter.start_total) = None;
+        if resumed {
+            adapter.beat.notify_one();
+        }
         let owned = adapter.clone();
         adapter.tasks.spawn(async move {
             owned.renew().await;
@@ -2662,6 +3212,12 @@ impl Adapter {
         }
     }
     pub async fn update_mailbox(&self, value: &Value) {
+        self.apply_reply(value, true).await;
+    }
+
+    // Installation proof refreshes routing and identity markers only. It
+    // says nothing about pending mail until the first real heartbeat.
+    async fn apply_reply(&self, value: &Value, has_mailbox: bool) {
         if self.closing.load(Ordering::Acquire) {
             return;
         }
@@ -2779,21 +3335,21 @@ impl Adapter {
         } else if via {
             self.stood_down.store(true, Ordering::Release);
         }
-        mailbox.count = value.get("pending_count").and_then(Value::as_u64);
-        mailbox.preview = value
-            .get("pending_preview")
-            .and_then(Value::as_array)
-            .filter(|entries| entries.iter().all(valid_preview))
-            .cloned()
-            .unwrap_or_default();
-        // Numbered files wait until the watermark on disk is known: one
-        // numbered below what the hooks saw would be ignored by them. The
-        // digest is still rendered and counted here, so in-band hints go on
-        // (`deliver_hint`); its file is written once the watermark is read
-        // (above). The wake and its `.ring` wait too: the next update judges
-        // them afresh.
         let known = mailbox.watermark_known;
-        {
+        if has_mailbox {
+            mailbox.count = value.get("pending_count").and_then(Value::as_u64);
+            mailbox.preview = value
+                .get("pending_preview")
+                .and_then(Value::as_array)
+                .filter(|entries| entries.iter().all(valid_preview))
+                .cloned()
+                .unwrap_or_default();
+            // Numbered files wait until the watermark on disk is known: one
+            // numbered below what the hooks saw would be ignored by them. The
+            // digest is still rendered and counted here, so in-band hints go on
+            // (`deliver_hint`); its file is written once the watermark is read
+            // (above). The wake and its `.ring` wait too: the next update judges
+            // them afresh.
             let count = mailbox.count.unwrap_or(0);
             let mut digest = render_digest(count, &mailbox.preview);
             if count > 0
@@ -2894,7 +3450,7 @@ impl Adapter {
                 }),
             ));
         }
-        let wake = value.get("wake").filter(|_| known);
+        let wake = value.get("wake").filter(|_| has_mailbox && known);
         let signature = wake.and_then(|wake| {
             let decision = wake.get("decision")?.as_str()?;
             let reason = super::liveness::reason(wake.get("reason")?.as_str()?);
@@ -2911,7 +3467,9 @@ impl Adapter {
         });
         // `signature` is `None` while the watermark is unknown, so neither
         // branch runs then.
-        if known && (mailbox.count.unwrap_or(0) == 0 || (signature.is_none() && self.config.codex))
+        if has_mailbox
+            && known
+            && (mailbox.count.unwrap_or(0) == 0 || (signature.is_none() && self.config.codex))
         {
             mailbox.wake = None;
             mailbox.wake_watermark = None;

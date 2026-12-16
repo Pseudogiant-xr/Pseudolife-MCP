@@ -4,7 +4,9 @@ import type { KeyChange, MaintainerStatus, Passkey } from "./api/maintainer";
 import type { BoardAgent, Lease } from "./api/types";
 import {
   addToList,
+  bootstrapReadiness,
   challengeExpiry,
+  challengeFailure,
   changeId,
   defaultProject,
   displacedLines,
@@ -271,6 +273,21 @@ describe("roles", () => {
 });
 
 describe("readiness", () => {
+  it("blocks cached key actions after a failed refresh and recovers on a fresh read", () => {
+    const statusError = new ApiError(0, "network", null);
+    const status = { available: false, reason: "maintainer_not_enrolled", passkeys: [] };
+    const input = { status, support: okSupport, pageOrigin: "https://example.com", fixtures: false };
+    expect(bootstrapReadiness({ ...input, statusError }).ok).toBe(false);
+    expect(bootstrapReadiness({ ...input, statusError: null }).ok).toBe(true);
+    expect(ready({ available: true, passkeys: [key()] }, { statusError }).ok).toBe(false);
+  });
+
+  it("does not trust a cached key that leaves quarantine during a status outage", () => {
+    const status = { available: false, reason: "maintainer_not_enrolled", passkeys: [key({ active_from: NOW - 1 })] };
+    expect(ready(status, { statusError: new ApiError(503, "offline", null) }).ok).toBe(false);
+    expect(ready({ ...status, available: true }).ok).toBe(true);
+  });
+
   it("names the HTTPS fix with the tailscale command", () => {
     const r = ready({ available: false, reason: "maintainer_https_required" });
     expect(r.ok).toBe(false);
@@ -297,6 +314,8 @@ describe("readiness", () => {
       passkeys: [key({ state: "pending", credential_id: "abcdef123456789xyz" })],
     });
     expect(served.ok === false && served.command).toBe("pseudolife-mcp maintainer confirm abcdef123456");
+    expect(served.ok === false && served.body).toContain("computer running the daemon");
+    expect(served.ok === false && served.body).toContain("label and prefix");
   });
 
   it("does not let a quarantined key sign", () => {
@@ -327,6 +346,16 @@ describe("readiness", () => {
 });
 
 describe("errors in plain words", () => {
+  it("refreshes stale passkeys on a refused challenge without treating a network error as revocation", () => {
+    for (const status of [409, 200]) {
+      const failure = challengeFailure(new ApiError(status, "maintainer_not_enrolled", null));
+      expect(failure.refreshKeys).toBe(true);
+      expect(failure.message).toContain("Your passkeys");
+    }
+    expect(challengeFailure(new ApiError(0, "network", null)).refreshKeys).toBe(false);
+    expect(challengeFailure(new ApiError(409, "role_changed", null)).refreshKeys).toBe(false);
+  });
+
   it("explains every contract error code", () => {
     for (const code of [
       "maintainer_https_required",

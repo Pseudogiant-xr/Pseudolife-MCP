@@ -12,10 +12,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `_PARAMETERS`, in sorted action order.
-pub const ACTIONS: [&str; 16] = [
+pub const ACTIONS: [&str; 17] = [
     "ack",
     "agents",
     "attach",
+    "attachment",
     "attempt",
     "context",
     "detach",
@@ -86,6 +87,7 @@ pub fn parameters(action: &str) -> &'static [&'static str] {
             "turn",
             "turn_end",
         ],
+        "attachment" => &["attachment_id", "install"],
         "detach" => &["attachment_id", "generation"],
         "send" => &["to", "text", "request_id", "reply_to", "clears", "urgent"],
         "receive" => &["after", "limit", "attachment_id", "generation", "ack"],
@@ -99,7 +101,7 @@ pub fn parameters(action: &str) -> &'static [&'static str] {
 
 fn required(action: &str) -> &'static [&'static str] {
     match action {
-        "attach" => &["attachment_id"],
+        "attach" | "attachment" => &["attachment_id"],
         "heartbeat" | "detach" => &["attachment_id", "generation"],
         "send" => &["text", "request_id"],
         "ack" => &["message_id"],
@@ -459,13 +461,19 @@ impl Board {
             };
             Some((agent.clone(), key.clone()))
         };
-        if action == "context"
-            && params.get("read_only") == Some(&Value::Bool(true))
-            && self.service.snapshot().storage.is_none()
-        {
-            return Err(BoardError::code("coordination_unavailable"));
-        }
-        let storage = self.ensure_tier().await?;
+        let read_only = action == "attachment"
+            || (action == "context" && params.get("read_only") == Some(&Value::Bool(true)));
+        let storage = if action == "attachment" {
+            self.service
+                .snapshot()
+                .storage
+                .ok_or_else(|| BoardError::code("coordination_unavailable"))?
+        } else {
+            if read_only && self.service.snapshot().storage.is_none() {
+                return Err(BoardError::code("coordination_unavailable"));
+            }
+            self.ensure_tier().await?
+        };
         let mut conn = self.conn.lock().await;
         {
             let client = conn.client().await?;
@@ -477,13 +485,13 @@ impl Board {
                         principal,
                         params.get("agent_id").and_then(Value::as_str),
                         params.get("nonce").and_then(Value::as_str),
-                        params.get("read_only") == Some(&Value::Bool(true)),
+                        read_only,
                     )
                     .await;
             }
             if let Some(binding) = binding {
                 let context = self
-                    .context(&storage, client, principal, None, None, false)
+                    .context(&storage, client, principal, None, None, read_only)
                     .await?;
                 let found = (
                     context["bank_id"].as_str().unwrap_or("").to_string(),
@@ -492,6 +500,35 @@ impl Board {
                 if binding != found {
                     return Err(BoardError::code("bank_identity_mismatch"));
                 }
+            }
+            // Shutdown can resolve a lost attach reply without running the
+            // write preamble or acquiring, renewing or detaching a lease.
+            if action == "attachment" {
+                let (agent, credential) = instance.expect("attachment lookup is authenticated");
+                let row = self
+                    .store
+                    .auth(client, principal, &agent, &credential, false)
+                    .await?;
+                super::store::Store::attachment(&row, &params["attachment_id"], row.generation)?;
+                let mut reply = json!({"generation":row.generation});
+                if let Some(install) = params.get("install") {
+                    if !install.is_boolean() {
+                        return Err(BoardError::code("unexpected_parameter"));
+                    }
+                    if install == &Value::Bool(true) {
+                        // A resumed installer needs current delivery and
+                        // route state, without another attach or wake offer.
+                        reply["wake_enabled"] = json!(row.wake_enabled);
+                        reply["lease_remaining"] =
+                            json!((row.lease_until.unwrap_or(0.0) - super::store::now()).max(0.0));
+                        if row.t3_admitted() {
+                            reply["host"] =
+                                json!({"kind":super::host::T3,"generation":row.host_generation});
+                        }
+                        super::t3::reply_fields(&row, &mut reply);
+                    }
+                }
+                return Ok(reply);
             }
         }
         // Only send needs the full service, paid after the cheap refusals

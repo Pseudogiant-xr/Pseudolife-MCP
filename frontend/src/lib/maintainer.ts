@@ -291,12 +291,8 @@ function statusBlocked(status: MaintainerStatus | null, statusError: ApiError | 
           command: HTTPS_COMMAND,
         };
       case "maintainer_not_enrolled":
-        return {
-          ok: false,
-          title: "No passkey is enrolled",
-          body: "Print a one-time code on the daemon host, then enrol a passkey in Settings, Your passkeys.",
-          command: ENROL_COMMAND,
-        };
+        // Only a successful read can defer to the pending/quarantined key list.
+        return null;
       case "authentication_required":
         return {
           ok: false,
@@ -328,8 +324,7 @@ export function signReadiness(input: {
 }): Readiness {
   // "Not enrolled" is also the answer while the only key is pending or in
   // quarantine: the key list below says which, and what to do.
-  const notEnrolled = input.status?.available === false && input.status.reason === "maintainer_not_enrolled";
-  const blocked = notEnrolled ? null : statusBlocked(input.status, input.statusError);
+  const blocked = statusBlocked(input.status, input.statusError);
   if (blocked) return blocked;
   const keys = input.status?.passkeys ?? [];
   if (!keys.some((k) => usableKey(k, input.nowMs))) {
@@ -337,8 +332,8 @@ export function signReadiness(input: {
     if (pending) {
       return {
         ok: false,
-        title: "Your passkey waits for the host confirm",
-        body: `Check that the prefix matches the key in Settings, then confirm it on the daemon host.`,
+        title: "Your passkey needs confirmation",
+        body: "Compare the label and prefix in Settings → Your passkeys with your enrol-code output on the computer running the daemon. Run this command there only if you created the key and both match.",
         command: `pseudolife-mcp maintainer confirm ${keyPrefix(pending.credential_id)}`,
       };
     }
@@ -381,10 +376,8 @@ export function bootstrapReadiness(input: {
   fixtures: boolean;
 }): Readiness {
   const s = input.status;
-  if (!(s && !s.available && s.reason === "maintainer_not_enrolled")) {
-    const blocked = statusBlocked(s, input.statusError);
-    if (blocked) return blocked;
-  }
+  const blocked = statusBlocked(s, input.statusError);
+  if (blocked) return blocked;
   if (input.fixtures) return { ok: true };
   if (!input.support.ok) {
     return { ok: false, title: "This browser cannot create a passkey here", body: input.support.message };
@@ -403,7 +396,7 @@ export function bootstrapReadiness(input: {
 
 const REASONS: Record<string, string> = {
   maintainer_https_required: "passkeys need HTTPS at the configured address, and this daemon has none set up.",
-  maintainer_not_enrolled: "no active passkey is enrolled. Enrol one in Settings, Your passkeys.",
+  maintainer_not_enrolled: "no passkey can sign yet. Check the current key status in Settings → Your passkeys.",
   challenge_expired: "the signature came after the two-minute challenge ran out. Try again.",
   challenge_spent: "that signature was already used once. Try again for a fresh challenge.",
   assertion_invalid:
@@ -440,6 +433,14 @@ export function maintainerReason(e: unknown): string {
 /** "Your message was not sent: the signature came after ..." */
 export function failureLine(failure: string, e: unknown): string {
   return `${failure}: ${maintainerReason(e)}`;
+}
+
+/** A host change can invalidate the open form before the browser even asks for a passkey. */
+export function challengeFailure(e: unknown) {
+  return {
+    message: maintainerReason(e),
+    refreshKeys: e instanceof ApiError && e.code === "maintainer_not_enrolled",
+  };
 }
 
 // ---- the signed exchange ----------------------------------------------------------

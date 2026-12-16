@@ -217,7 +217,7 @@ export interface InboxMessage {
 }
 
 export const maintainerApi = {
-  status: () => get<MaintainerStatus>("/api/maintainer"),
+  status: (signal?: AbortSignal) => get<MaintainerStatus>("/api/maintainer", undefined, signal),
   challenge: (body: ChallengeBody) => post<ChallengeAnswer>("/api/maintainer/challenge", body),
   /** Bootstrap or the second step of adding a key: {payload, mac, attestation, code?}. */
   enrol: (body: { payload: unknown; mac: string; attestation: AttestationJSON; code?: string }) =>

@@ -30,6 +30,54 @@ const SOON: Duration = Duration::from_secs(20);
 /// what a loaded runner's healthy steps take before the hung one.
 const TOTAL: Duration = Duration::from_secs(10);
 
+/// Drive the deadlines at fixture gates, so socket and disk scheduling cannot
+/// consume the part of the budget the test assigns to a different phase.
+struct ManualClock {
+    _release: std::sync::mpsc::Sender<()>,
+    expired: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ManualClock {
+    fn pause() -> Self {
+        let (release, hold) = std::sync::mpsc::channel();
+        let expired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watchdog = expired.clone();
+        // A blocking task prevents Tokio from auto-advancing while a real
+        // socket or disk job is outstanding. Give it a wall-clock bound.
+        tokio::task::spawn_blocking(move || {
+            if hold.recv_timeout(SOON) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                watchdog.store(true, std::sync::atomic::Ordering::Release);
+            }
+        });
+        tokio::time::pause();
+        Self {
+            _release: release,
+            expired,
+        }
+    }
+}
+
+impl Drop for ManualClock {
+    fn drop(&mut self) {
+        tokio::time::resume();
+        if !std::thread::panicking() {
+            assert!(
+                !self.expired.load(std::sync::atomic::Ordering::Acquire),
+                "fixture did not reach the next clock advance"
+            );
+        }
+    }
+}
+
+async fn assert_pending_list(board: &Board, call: &super::PreparedCall) {
+    assert!(!call.operation.headers.contains_key("x-pl-agent"));
+    let hint = board
+        .finish_call(call, &mut rmcp::model::CallToolResult::success(vec![]))
+        .await
+        .unwrap();
+    assert!(hint.contains("still being checked"), "{hint}");
+}
+
 /// Run test `name` alone in a child process and return its stderr, which
 /// the shim writes past the test harness's capture; `None` in the child.
 fn child_stderr(name: &str) -> Option<String> {
@@ -92,7 +140,1357 @@ async fn codex_board(
 
 async fn enter_thread(board: &Board) -> Result<Arc<Adapter>, String> {
     let snapshot = board.runtime.provider.snapshot().unwrap();
-    board.thread_adapter(BANK, None, &snapshot).await
+    match board
+        .thread_adapter(BANK, None, &snapshot, true, None)
+        .await?
+    {
+        super::ThreadAccess::Adapter(adapter) => Ok(adapter),
+        super::ThreadAccess::Recovered(_) => panic!("a board operation must install an adapter"),
+    }
+}
+
+#[tokio::test]
+async fn a_short_board_call_preserves_the_reduced_list_warning() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    let Ok(super::Preparation::Forward(call)) = resumed
+        .prepare_call_before(
+            "memory_agents",
+            None,
+            &json!({"threadId":BANK}),
+            Some(deadline),
+        )
+        .await
+    else {
+        panic!("the short list should forward without the board identity");
+    };
+    assert!(!call.operation.headers.contains_key("x-pl-agent"));
+    let hint = resumed
+        .finish_call(&call, &mut rmcp::model::CallToolResult::success(vec![]))
+        .await
+        .unwrap();
+    assert!(hint.contains("attachment_busy"));
+    assert_eq!(fixture.count("/attach"), 2);
+    resumed.close().await;
+    previous.close().await;
+}
+
+#[tokio::test]
+async fn a_short_busy_window_allows_only_one_final_attempt() {
+    for held in [true, false] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let previous = codex_board(&fixture, &home, |_| {}).await;
+        enter_thread(&previous).await.unwrap();
+        let resumed = codex_board(&fixture, &home, |_| {}).await;
+        let busy = || Answer::json(400, json!({"error":"attachment_busy"}));
+        let (answer, mut gate) = busy().gated();
+        fixture.answer("attach", answer);
+        if held {
+            fixture.answer("attach", busy());
+        }
+        let meta = json!({"threadId":BANK});
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1800);
+        let list = resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline));
+        tokio::pin!(list);
+        tokio::select! {
+            _ = gate.wait() => {}
+            _ = &mut list => panic!("missing initial attach"),
+        }
+        if !held {
+            previous.close().await;
+        }
+        gate.release();
+        let Ok(Ok(super::Preparation::Forward(call))) =
+            tokio::time::timeout_at(deadline, list).await
+        else {
+            panic!("the roster must forward within budget");
+        };
+        assert_eq!(fixture.count("/attach"), 3);
+        assert_eq!(call.operation.headers.contains_key("x-pl-agent"), !held);
+        let update = resumed
+            .prepare_call(
+                "memory_agents",
+                json!({"action":"update"}).as_object().cloned(),
+                &meta,
+            )
+            .await;
+        if held {
+            assert_eq!(
+                update.err().unwrap().data.unwrap()["operation_outcome"],
+                "not_dispatched"
+            );
+        } else {
+            let super::Preparation::Forward(update) = update.unwrap() else {
+                panic!("missing update")
+            };
+            assert_eq!(update.operation.headers["x-pl-agent"], "fixture-agent");
+        }
+        assert_eq!(fixture.count("/attach"), 3);
+        resumed.close().await;
+        previous.close().await;
+    }
+}
+
+#[tokio::test]
+async fn cancelling_busy_backoff_keeps_the_confirmed_refusal() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    // The board refusal must replace the ordinary call's retry eligibility.
+    let recovery = cancel_ordinary_attach_with_late_busy(&fixture, &resumed).await;
+    let (answer, mut gate) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+    fixture.answer("attach", answer);
+    let meta = json!({"threadId":BANK});
+    {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1800);
+        let list = resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline));
+        tokio::pin!(list);
+        tokio::select! {
+            _ = gate.wait() => {}
+            _ = &mut list => panic!("missing initial attach"),
+        }
+        gate.release();
+        // Settlement holds the attempt lock through the reply. Drop the
+        // list as soon as it releases that lock to start the backoff.
+        tokio::select! {
+            pending = recovery.awaiting_reply() => assert!(!pending),
+            _ = &mut list => panic!("list completed before cancellation"),
+        }
+    }
+    assert_eq!(fixture.count("/attach"), 3);
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    let update = resumed
+        .prepare_call(
+            "memory_agents",
+            json!({"action":"update"}).as_object().cloned(),
+            &meta,
+        )
+        .await;
+    assert_eq!(
+        fixture.count("/attach"),
+        3,
+        "the cancelled wait lost its busy refusal"
+    );
+    assert_eq!(
+        update.err().unwrap().data.unwrap()["operation_outcome"],
+        "not_dispatched"
+    );
+    previous.close().await;
+    entry.lock().await.retry.as_mut().unwrap().failed_at -= resumed.options.timing.registry_retry;
+    enter_thread(&resumed).await.unwrap();
+    assert_eq!(fixture.count("/attach"), 4);
+    resumed.close().await;
+}
+
+#[tokio::test]
+async fn a_changed_binding_supersedes_busy_before_another_attach() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let (answer, mut gate) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+    fixture.answer("attach", answer);
+    let call = enter_thread(&resumed);
+    tokio::pin!(call);
+    tokio::select! {
+        _ = gate.wait() => {}
+        _ = &mut call => panic!("missing initial attach"),
+    }
+    fixture.answer(
+        "context",
+        Answer::json(200, json!({"bank_id":BANK,"principal":"changed"})),
+    );
+    gate.release();
+    let hint = call.await.err().unwrap();
+    assert!(hint.contains("different principal"), "{hint}");
+    assert_eq!(enter_thread(&resumed).await.err().unwrap(), hint);
+    assert_eq!(fixture.count("/attach"), 2);
+    resumed.close().await;
+    previous.close().await;
+}
+
+#[tokio::test]
+async fn busy_retry_leaves_time_for_validation_after_backoff() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    previous.close().await;
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let (answer, mut gate) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+    fixture.answer("attach", answer);
+    let meta = json!({"threadId":BANK});
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(2100);
+    let list = resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline));
+    tokio::pin!(list);
+    tokio::select! {
+        _ = gate.wait() => {}
+        _ = &mut list => panic!("missing initial attach"),
+    }
+    fixture.answer(
+        "context",
+        Answer::json(200, json!({"bank_id":BANK,"principal":"fixture"}))
+            .delayed(Duration::from_millis(120)),
+    );
+    gate.release();
+    let super::Preparation::Forward(call) = list.await.unwrap() else {
+        panic!("missing list")
+    };
+    assert_eq!(
+        fixture.count("/attach"),
+        3,
+        "validation exhausted the remaining window"
+    );
+    assert_eq!(call.operation.headers["x-pl-agent"], "fixture-agent");
+    resumed.close().await;
+}
+
+#[tokio::test]
+async fn a_pending_retry_preserves_the_next_calls_budget_and_identity() {
+    for cancel_call in [true, false] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let previous = codex_board(&fixture, &home, |_| {}).await;
+        enter_thread(&previous).await.unwrap();
+        previous.close().await;
+        fixture.answer(
+            "attach",
+            Answer::json(400, json!({"error":"attachment_busy"})),
+        );
+        let (accepted, mut reply) = Answer::json(200, json!({"generation":3})).gated();
+        fixture.answer("attach", accepted);
+        let resumed = codex_board(&fixture, &home, |_| {}).await;
+        let update = {
+            let resumed = resumed.clone();
+            tokio::spawn(async move {
+                resumed
+                    .prepare_call_before(
+                        "memory_agents",
+                        json!({"action":"update"}).as_object().cloned(),
+                        &json!({"threadId":BANK}),
+                        Some(tokio::time::Instant::now() + Duration::from_secs(5)),
+                    )
+                    .await
+            })
+        };
+        reply.wait().await;
+        if cancel_call {
+            update.abort();
+            assert!(matches!(update.await, Err(error) if error.is_cancelled()));
+        } else {
+            let data = update
+                .await
+                .unwrap()
+                .err()
+                .expect("update forwarded before the grant arrived")
+                .data
+                .unwrap();
+            assert_eq!(data["operation_outcome"], "not_dispatched");
+            assert!(
+                data["hint"]
+                    .as_str()
+                    .unwrap()
+                    .contains("still being checked")
+            );
+        }
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let meta = json!({"threadId":BANK});
+        let Ok(Ok(super::Preparation::Forward(list))) = tokio::time::timeout_at(
+            deadline,
+            resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline)),
+        )
+        .await
+        else {
+            panic!("the next list must leave time to forward the reduced roster")
+        };
+        assert!(!list.operation.headers.contains_key("x-pl-agent"));
+        let hint = resumed
+            .finish_call(&list, &mut rmcp::model::CallToolResult::success(vec![]))
+            .await
+            .unwrap();
+        assert!(hint.contains("still being checked"));
+
+        let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+        assert!(entry.lock().await.recovery.take_busy().is_none());
+        reply.release();
+        let Ok(super::Preparation::Forward(call)) = resumed
+            .prepare_call(
+                "memory_agents",
+                json!({"action":"update"}).as_object().cloned(),
+                &meta,
+            )
+            .await
+        else {
+            panic!("a pending grant should not leave a cached busy refusal")
+        };
+        assert_eq!(call.operation.headers["x-pl-agent"], "fixture-agent");
+        assert_eq!(fixture.count("/register"), 1);
+        resumed.close().await;
+    }
+}
+
+async fn cancel_at_retry(
+    board: &Arc<Board>,
+    reply: &mut fixture::ResponseGate,
+) -> Arc<super::adapter::AttachmentRecovery> {
+    let call = {
+        let board = board.clone();
+        tokio::spawn(async move { enter_thread(&board).await })
+    };
+    reply.wait().await;
+    call.abort();
+    assert!(matches!(call.await, Err(error) if error.is_cancelled()));
+    let entry = board.threads.lock().await.get(BANK).unwrap().clone();
+    entry.lock().await.recovery.clone()
+}
+
+async fn wait_for_retry_reply(recovery: &super::adapter::AttachmentRecovery) {
+    tokio::time::timeout(SOON, async {
+        while !recovery.reply_finished().await {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .expect("the owned retry did not receive its released reply");
+}
+
+#[tokio::test]
+async fn an_ordinary_call_recovers_a_finished_retry_without_waiting_for_an_unfinished_one() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    previous.close().await;
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let (answer, mut reply) = Answer::json(200, json!({"generation":3})).gated();
+    fixture.answer("attach", answer);
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let recovery = cancel_at_retry(&resumed, &mut reply).await;
+    let meta = json!({"threadId":BANK});
+
+    let Ok(Ok(super::Preparation::Forward(call))) = tokio::time::timeout(
+        Duration::from_secs(2),
+        resumed.prepare_call("memory_search", None, &meta),
+    )
+    .await
+    else {
+        panic!("ordinary memory waited for the held retry")
+    };
+    assert!(!call.operation.headers.contains_key("x-pl-agent"));
+    assert_eq!(fixture.count("/attach"), 3);
+
+    reply.release();
+    wait_for_retry_reply(&recovery).await;
+    fixture.answer("attachment", Answer::json(200, json!({"generation":3})));
+    let Ok(super::Preparation::Forward(call)) =
+        resumed.prepare_call("memory_search", None, &meta).await
+    else {
+        panic!("ordinary memory was refused after the grant")
+    };
+    assert_eq!(
+        call.operation
+            .headers
+            .get("x-pl-agent")
+            .and_then(|agent| agent.to_str().ok()),
+        Some("fixture-agent")
+    );
+    assert_eq!(fixture.count("/register"), 1);
+    assert_eq!(fixture.count("/attach"), 3);
+    assert_eq!(fixture.count("/attachment"), 1);
+    resumed.close().await;
+}
+
+#[tokio::test]
+async fn an_expired_retry_cannot_strand_a_fresh_grant_during_shutdown() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    previous.close().await;
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let (answer, mut reply) = Answer::json(200, json!({"generation":3,"lease_until":1})).gated();
+    fixture.answer("attach", answer);
+    let resumed = codex_board(&fixture, &home, |options| options.timing.local_step = LONG).await;
+    let recovery = cancel_at_retry(&resumed, &mut reply).await;
+    reply.release();
+    wait_for_retry_reply(&recovery).await;
+    fixture.answer(
+        "attachment",
+        Answer::json(400, json!({"error":"stale_attachment"})),
+    );
+    fixture.answer("attach", Answer::json(200, json!({"generation":4})));
+
+    // The digest queue holds setup after attach commits and before the
+    // registry can install the adapter. The ordinary call must bypass it.
+    let digest = home.0.join("digests").join(digest_name());
+    let (held, running, release) = gated_job(&digest, || ());
+    drop(held);
+    running.await.unwrap();
+    let queued = state::slow_disk::queued(&digest);
+    let wait_for_setup = || async {
+        tokio::time::timeout(SOON, async {
+            while state::slow_disk::queued(&digest) == queued {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("the granted attach did not reach adapter setup");
+    };
+    let mut search = {
+        let resumed = resumed.clone();
+        tokio::spawn(async move {
+            resumed
+                .prepare_call("memory_search", None, &json!({"threadId":BANK}))
+                .await
+        })
+    };
+    let result = tokio::select! {
+        result = &mut search => Some(result.unwrap()),
+        _ = wait_for_setup() => None,
+    };
+
+    let (forwarded, pending) = if let Some(result) = result {
+        let Ok(super::Preparation::Forward(call)) = result else {
+            panic!("ordinary memory was refused")
+        };
+        let snapshot = resumed.runtime.provider.snapshot().unwrap();
+        let session = resumed
+            .runtime
+            .session
+            .headers(&snapshot, Some(BANK))
+            .unwrap();
+        assert!(
+            call.operation.headers == session,
+            "ordinary memory must use session headers after expiry"
+        );
+        assert_eq!(fixture.count("/attach"), 3);
+        let board_call = {
+            let resumed = resumed.clone();
+            tokio::spawn(async move {
+                resumed
+                    .prepare_call(
+                        "memory_agents",
+                        json!({"action":"update"}).as_object().cloned(),
+                        &json!({"threadId":BANK}),
+                    )
+                    .await
+            })
+        };
+        wait_for_setup().await;
+        (true, board_call)
+    } else {
+        // The previous code reaches setup through the ordinary call.
+        (false, search)
+    };
+
+    let closing = {
+        let resumed = resumed.clone();
+        tokio::spawn(async move { resumed.close().await })
+    };
+    let interrupted = tokio::time::timeout(SOON, pending).await.unwrap().unwrap();
+    if forwarded {
+        assert_eq!(
+            interrupted.err().unwrap().data.unwrap()["operation_outcome"],
+            "not_dispatched"
+        );
+    }
+    drop(release);
+    tokio::time::timeout(SOON, closing).await.unwrap().unwrap();
+    let detached_generation = fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .rfind(|request| request.path.ends_with("/detach"))
+        .map(|request| request.body["generation"].clone());
+    assert!(
+        forwarded,
+        "ordinary memory issued a fresh attach and blocked in setup. Shutdown detached generation {detached_generation:?} instead of 4"
+    );
+    assert_eq!(detached_generation, Some(json!(4)));
+
+    let next = codex_board(&fixture, &home, |_| {}).await;
+    let adapter = enter_thread(&next).await.unwrap();
+    let snapshot = next.runtime.provider.snapshot().unwrap();
+    assert_eq!(
+        adapter.instance_headers(&snapshot).await.unwrap()["x-pl-agent"],
+        "fixture-agent"
+    );
+    assert_eq!(fixture.count("/register"), 1);
+    next.close().await;
+}
+
+#[tokio::test]
+async fn a_late_busy_reply_uses_the_cooldown_until_the_next_attachment_attempt() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    let busy = || Answer::json(400, json!({"error":"attachment_busy"}));
+    fixture.answer("attach", busy());
+    let (answer, mut reply) = busy().gated();
+    fixture.answer("attach", answer);
+    let resumed = codex_board(&fixture, &home, |options| {
+        options.timing.registry_retry = Duration::from_secs(10);
+    })
+    .await;
+    let recovery = cancel_at_retry(&resumed, &mut reply).await;
+    reply.release();
+    wait_for_retry_reply(&recovery).await;
+
+    let meta = json!({"threadId":BANK});
+    let Ok(super::Preparation::Forward(list)) =
+        resumed.prepare_call("memory_agents", None, &meta).await
+    else {
+        panic!("a busy attachment should still return the reduced list")
+    };
+    assert!(!list.operation.headers.contains_key("x-pl-agent"));
+    let hint = resumed
+        .finish_call(&list, &mut rmcp::model::CallToolResult::success(vec![]))
+        .await
+        .unwrap();
+    assert!(hint.contains("attachment_busy"));
+    let error = resumed
+        .prepare_call(
+            "memory_message",
+            Some(json!({"action":"receive"}).as_object().unwrap().clone()),
+            &meta,
+        )
+        .await
+        .err()
+        .expect("receive must be refused while a competing attachment still holds the lease");
+    assert_eq!(error.data.unwrap()["operation_outcome"], "not_dispatched");
+    assert_eq!(fixture.count("/attach"), 3);
+
+    previous.close().await;
+    // Advance just the recorded failure time beyond the cache period.
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    entry.lock().await.retry.as_mut().unwrap().failed_at -= resumed.options.timing.registry_retry;
+    enter_thread(&resumed).await.unwrap();
+    assert_eq!(fixture.count("/attach"), 4);
+    assert_eq!(fixture.count("/register"), 1);
+    resumed.close().await;
+}
+
+#[tokio::test]
+async fn a_cancelled_ordinary_attach_allows_the_next_board_call_after_detach() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+
+    let resumed = codex_board(&fixture, &home, |options| {
+        options.timing.registry_retry = LONG;
+    })
+    .await;
+    cancel_ordinary_attach_with_late_busy(&fixture, &resumed).await;
+    previous.close().await;
+    assert_eq!(fixture.count("/detach"), 1);
+
+    let meta = json!({"threadId":BANK});
+    let Ok(super::Preparation::Forward(list)) =
+        resumed.prepare_call("memory_agents", None, &meta).await
+    else {
+        panic!("the next board list was refused")
+    };
+    assert!(
+        list.operation.headers.contains_key("x-pl-agent"),
+        "the next board list was reduced after the cancelled search and predecessor detach"
+    );
+    assert_eq!(list.operation.headers["x-pl-agent"], "fixture-agent");
+    assert_eq!(fixture.count("/attach"), 3);
+    assert_eq!(fixture.count("/register"), 1);
+    resumed.close().await;
+}
+
+async fn cancel_ordinary_attach_with_late_busy(
+    fixture: &Fixture,
+    resumed: &Arc<Board>,
+) -> Arc<super::adapter::AttachmentRecovery> {
+    let (busy, mut reply) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+    fixture.answer("attach", busy);
+    let resumed_call = resumed.clone();
+    let ordinary = tokio::spawn(async move {
+        resumed_call
+            .prepare_call("memory_search", None, &json!({"threadId":BANK}))
+            .await
+    });
+    reply.wait().await;
+    ordinary.abort();
+    assert!(matches!(ordinary.await, Err(error) if error.is_cancelled()));
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    let recovery = entry.lock().await.recovery.clone();
+    reply.release();
+    wait_for_retry_reply(&recovery).await;
+    recovery
+}
+
+#[tokio::test]
+async fn a_slow_first_reattach_leaves_time_for_the_reduced_roster() {
+    for granted in [false, true] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let previous = codex_board(&fixture, &home, |_| {}).await;
+        enter_thread(&previous).await.unwrap();
+        let resumed = codex_board(&fixture, &home, |options| {
+            options.timing.startup = LONG;
+            options.timing.registry_retry = LONG;
+        })
+        .await;
+        let recovery = cancel_ordinary_attach_with_late_busy(&fixture, &resumed).await;
+        if granted {
+            previous.close().await;
+        }
+
+        let answer = if granted {
+            Answer::json(200, json!({"generation":3}))
+        } else {
+            Answer::json(400, json!({"error":"attachment_busy"}))
+        };
+        let (answer, mut reply) = answer.gated();
+        fixture.answer("attach", answer);
+        let meta = json!({"threadId":BANK});
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+        let list = resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline));
+        tokio::pin!(list);
+        tokio::select! {
+            _ = reply.wait() => {}
+            _ = &mut list => panic!("the roster returned before it tried to reattach"),
+        }
+        // The first request is held until we release it. Move into the
+        // one-second reserve for forwarding without running out the
+        // request's own deadline or relying on the fixture's reply speed.
+        tokio::time::pause();
+        let forward_by = deadline - Duration::from_millis(250);
+        let prepared = tokio::time::timeout_at(forward_by, &mut list).await;
+        tokio::time::resume();
+        let Ok(Ok(super::Preparation::Forward(list))) = prepared else {
+            panic!("the first reattach consumed the roster's forwarding reserve");
+        };
+        assert!(!list.operation.headers.contains_key("x-pl-agent"));
+        let hint = resumed
+            .finish_call(&list, &mut rmcp::model::CallToolResult::success(vec![]))
+            .await
+            .unwrap();
+        assert!(hint.contains("still being checked"));
+        assert_eq!(fixture.count("/attach"), 3);
+
+        reply.release();
+        wait_for_retry_reply(&recovery).await;
+        if granted {
+            resumed.close().await;
+            let generation = fixture
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .rfind(|request| request.path.ends_with("/detach"))
+                .map(|request| request.body["generation"].clone());
+            assert_eq!(generation, Some(json!(3)));
+            assert_eq!(fixture.count("/attach"), 3);
+        } else {
+            let refused = resumed
+                .prepare_call("memory_message", None, &meta)
+                .await
+                .err()
+                .expect("receive must be refused while the predecessor still owns the lease");
+            let data = refused.data.unwrap();
+            assert_eq!(data["operation_outcome"], "not_dispatched");
+            assert!(data["hint"].as_str().unwrap().contains("attachment_busy"));
+            assert_eq!(fixture.count("/attach"), 3);
+
+            previous.close().await;
+            let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+            entry.lock().await.retry.as_mut().unwrap().failed_at -= LONG;
+            let adapter = enter_thread(&resumed).await.unwrap();
+            let snapshot = resumed.runtime.provider.snapshot().unwrap();
+            assert_eq!(
+                adapter.instance_headers(&snapshot).await.unwrap()["x-pl-agent"],
+                "fixture-agent"
+            );
+            assert_eq!(fixture.count("/attach"), 4);
+            resumed.close().await;
+        }
+        assert_eq!(fixture.count("/register"), 1);
+    }
+}
+
+#[cfg(feature = "codex-delivery")]
+async fn resume_with_slow_delivery(
+    fixture: &Fixture,
+    home: &Home,
+) -> (
+    Arc<Board>,
+    tokio::sync::mpsc::UnboundedReceiver<tokio::sync::oneshot::Sender<()>>,
+    tokio::task::JoinHandle<()>,
+) {
+    use super::Preparation;
+    use futures::{SinkExt, StreamExt};
+    use tokio::sync::{mpsc, oneshot};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let previous = codex_board(fixture, home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+    let (checking, checks) = mpsc::unbounded_channel::<oneshot::Sender<()>>();
+    let bridge = tokio::spawn(async move {
+        let mut first = true;
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let request: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let result = match request["method"].as_str() {
+                    Some("initialize") => json!({}),
+                    Some("initialized") => continue,
+                    Some("thread/loaded/list") => {
+                        if !std::mem::take(&mut first) {
+                            let (release, waiting) = oneshot::channel();
+                            checking.send(release).unwrap();
+                            if waiting.await.is_err() {
+                                break;
+                            }
+                        }
+                        json!({"data":[BANK]})
+                    }
+                    method => panic!("unexpected fixture bridge request {method:?}"),
+                };
+                if socket
+                    .send(Message::Text(
+                        json!({
+                            "jsonrpc":"2.0", "id":request["id"], "result":result,
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
+    });
+
+    let resumed = codex_board(fixture, home, |options| {
+        options.wake = true;
+        options.delivery_url = Some(endpoint);
+        options.delivery_token = Some("fictional-host-token".into());
+    })
+    .await;
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let meta = json!({"threadId":BANK});
+    let Preparation::Forward(ordinary) = resumed
+        .prepare_call("memory_search", None, &meta)
+        .await
+        .unwrap()
+    else {
+        panic!("recall must remain available");
+    };
+    assert!(!ordinary.operation.headers.contains_key("x-pl-agent"));
+    assert_eq!(fixture.count("/attach"), 2);
+    previous.close().await;
+    assert_eq!(fixture.count("/detach"), 1);
+    (resumed, checks, bridge)
+}
+
+#[cfg(feature = "codex-delivery")]
+#[tokio::test]
+async fn slow_optional_delivery_cannot_starve_a_saved_board_attachment() {
+    use super::Preparation;
+
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
+    let meta = json!({"threadId":BANK});
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    let mut lists = Vec::new();
+    let mut verifications = 0;
+    for _ in 0..2 {
+        // A remaining refusal is older than the normal five-second cooldown.
+        if let Some(retry) = entry.lock().await.retry.as_mut() {
+            retry.failed_at -= Duration::from_secs(6);
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+        let prepare = tokio::time::timeout_at(
+            deadline,
+            resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline)),
+        );
+        tokio::pin!(prepare);
+        let prepared = tokio::select! {
+            prepared = &mut prepare => prepared,
+            Some(release) = checks.recv() => {
+                verifications += 1;
+                // A valid verification arrives after the roster cutoff but
+                // with time left under the full caller deadline.
+                tokio::select! {
+                    prepared = &mut prepare => prepared,
+                    _ = tokio::time::sleep_until(deadline - Duration::from_millis(750)) => {
+                        let _ = release.send(());
+                        prepare.await
+                    }
+                }
+            }
+        };
+        let Ok(Ok(Preparation::Forward(list))) = prepared else {
+            panic!("short list must forward within its deadline");
+        };
+        lists.push((
+            list.operation.headers.get("x-pl-agent").cloned(),
+            fixture.count("/attach"),
+        ));
+    }
+
+    // Control: if both short calls starved, the same saved address must
+    // still attach when the valid bridge verification is allowed to finish.
+    let recover = resumed.prepare_call("memory_message", None, &meta);
+    tokio::pin!(recover);
+    let received = tokio::time::timeout(SOON, async {
+        tokio::select! {
+            received = &mut recover => received,
+            Some(release) = checks.recv() => {
+                let _ = release.send(());
+                recover.await
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let Preparation::Forward(receive) = received.unwrap() else {
+        panic!("receive must recover with the saved identity");
+    };
+    assert_eq!(receive.operation.headers["x-pl-agent"], "fixture-agent");
+    assert_eq!(fixture.count("/register"), 1);
+    assert_eq!(fixture.count("/attach"), 3);
+    resumed.close().await;
+    bridge.abort();
+    assert_eq!(
+        lists,
+        vec![
+            (
+                Some(reqwest::header::HeaderValue::from_static("fixture-agent")),
+                3
+            );
+            2
+        ],
+        "short lists after detach must attach once and use the saved identity; slow verifications: {verifications}"
+    );
+}
+
+#[cfg(feature = "codex-delivery")]
+#[tokio::test]
+async fn pull_grants_keep_the_short_roster_budget_through_installation() {
+    use super::Preparation;
+
+    for (late, recall) in [(false, false), (false, true), (true, false), (true, true)] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
+        let meta = json!({"threadId":BANK});
+        let grant = || Answer::json(200, json!({"generation":3}));
+        let (answer, mut held) = grant().gated();
+        fixture.answer("attach", answer);
+        let short_list = || async {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            tokio::time::timeout_at(
+                deadline,
+                resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline)),
+            )
+            .await
+        };
+        let clock = ManualClock::pause();
+        let first = short_list();
+        tokio::pin!(first);
+        let release = tokio::select! {
+            result = &mut first => panic!("the fixture bridge never tried to verify: {}", result.is_ok()),
+            release = checks.recv() => release.unwrap(),
+        };
+        // With a 3 s caller deadline, stop waiting for the bridge after 1 s.
+        tokio::time::advance(Duration::from_millis(1001)).await;
+        tokio::select! {
+            _ = held.wait() => {}
+            _ = &mut first => panic!("the first short list did not attempt a pull attach"),
+        }
+        if late {
+            // Keep the attach outstanding beyond the 2 s roster cutoff.
+            tokio::time::advance(Duration::from_secs(1)).await;
+        } else {
+            held.release();
+        }
+        let Ok(Ok(Preparation::Forward(list))) = first.await else {
+            panic!("the first short list must forward");
+        };
+        drop(release);
+        assert_eq!(list.operation.headers.contains_key("x-pl-agent"), !late);
+        assert_eq!(fixture.count("/attach"), 3);
+        if late {
+            assert_pending_list(&resumed, &list).await;
+            let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+            let recovery = entry.lock().await.recovery.clone();
+            assert!(recovery.awaiting_reply().await);
+            drop(clock);
+            held.release();
+            wait_for_retry_reply(&recovery).await;
+            if recall {
+                fixture.answer("attachment", grant());
+            }
+            fixture.answer(
+                "attachment",
+                Answer::json(
+                    200,
+                    json!({"generation":3,"wake_enabled":false,"lease_remaining":60}),
+                ),
+            );
+            fixture.answer("heartbeat", grant());
+        } else {
+            drop(clock);
+        }
+        let clock = ManualClock::pause();
+        if recall {
+            let Preparation::Forward(read) = resumed
+                .prepare_call("memory_search", None, &meta)
+                .await
+                .unwrap()
+            else {
+                panic!("ordinary recall must forward");
+            };
+            assert_eq!(read.operation.headers["x-pl-agent"], "fixture-agent");
+            assert_eq!(fixture.count("/attach"), 3, "recall sent a fresh attach");
+        }
+
+        for _ in 0..2 {
+            let list = short_list();
+            tokio::pin!(list);
+            let prepared = tokio::select! {
+                prepared = &mut list => prepared,
+                Some(_) = checks.recv() => panic!("a current pull grant must not need bridge verification"),
+            };
+            let Ok(Ok(Preparation::Forward(list))) = prepared else {
+                panic!("missing roster after pull grant, late={late}, recall={recall}");
+            };
+            assert_eq!(list.operation.headers["x-pl-agent"], "fixture-agent");
+        }
+
+        let Preparation::Forward(update) = resumed
+            .prepare_call_before(
+                "memory_agents",
+                json!({"action":"update"}).as_object().cloned(),
+                &meta,
+                Some(tokio::time::Instant::now() + Duration::from_secs(3)),
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("identity-bound update must forward");
+        };
+        assert_eq!(update.operation.headers["x-pl-agent"], "fixture-agent");
+        assert_eq!(fixture.count("/register"), 1);
+        assert_eq!(fixture.count("/attach"), 3);
+        drop(clock);
+        resumed.close().await;
+        bridge.abort();
+        let requests = fixture.requests.lock().unwrap();
+        let mut pulls = requests
+            .iter()
+            .filter(|request| request.path.ends_with("/attach"))
+            .skip(1);
+        let saved_attachment = &pulls.next().unwrap().body["attachment_id"];
+        for attach in pulls {
+            assert_eq!(&attach.body["attachment_id"], saved_attachment);
+        }
+        let detached = requests
+            .iter()
+            .rfind(|request| request.path.ends_with("/detach"))
+            .unwrap();
+        assert_eq!(detached.body["generation"], 3);
+    }
+}
+
+#[tokio::test]
+async fn slow_pull_replies_leave_a_current_grant_ready_to_install() {
+    use super::Preparation;
+
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let meta = json!({"threadId":BANK});
+    let Preparation::Forward(ordinary) = resumed
+        .prepare_call("memory_search", None, &meta)
+        .await
+        .unwrap()
+    else {
+        panic!("ordinary recall should forward during contention");
+    };
+    assert!(!ordinary.operation.headers.contains_key("x-pl-agent"));
+    previous.close().await;
+    assert_eq!(fixture.count("/detach"), 1);
+    let (grant, mut attach) = Answer::json(200, json!({"generation":3})).gated();
+    fixture.answer("attach", grant);
+    fixture.answer(
+        "attachment",
+        Answer::json(
+            200,
+            json!({"generation":3,"wake_enabled":false,"lease_remaining":60}),
+        ),
+    );
+    fixture.answer("heartbeat", Answer::json(200, json!({"generation":3})));
+
+    let prepare = |arguments| {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+        tokio::time::timeout_at(
+            deadline,
+            resumed.prepare_call_before("memory_agents", arguments, &meta, Some(deadline)),
+        )
+    };
+    let clock = ManualClock::pause();
+    let first = prepare(None);
+    tokio::pin!(first);
+    tokio::select! {
+        _ = attach.wait() => {}
+        _ = &mut first => panic!("the first roster did not attempt an attach"),
+    }
+    tokio::time::advance(Duration::from_millis(751)).await;
+    let Ok(Ok(Preparation::Forward(list))) = first.await else {
+        panic!("the pending initial attach should still leave time to send a roster");
+    };
+    assert_pending_list(&resumed, &list).await;
+    assert_eq!(fixture.count("/attach"), 3);
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    let recovery = entry.lock().await.recovery.clone();
+    assert!(recovery.awaiting_reply().await);
+    tokio::time::advance(Duration::from_millis(199)).await;
+    drop(clock);
+    attach.release();
+    wait_for_retry_reply(&recovery).await;
+
+    // The next cutoff can expire during context validation, after the
+    // attach reply has settled. The grant is still available to install.
+    let clock = ManualClock::pause();
+    let (context, mut validation) =
+        Answer::json(200, json!({"bank_id":BANK,"principal":"fixture"})).gated();
+    fixture.answer("context", context);
+    let second = prepare(None);
+    tokio::pin!(second);
+    tokio::select! {
+        _ = validation.wait() => {}
+        _ = &mut second => panic!("recovery skipped context validation"),
+    }
+    tokio::time::advance(Duration::from_millis(751)).await;
+    let Ok(Ok(Preparation::Forward(list))) = second.await else {
+        panic!("the interrupted validation must leave time for a reduced roster");
+    };
+    assert_pending_list(&resumed, &list).await;
+    assert!(!recovery.awaiting_reply().await);
+    assert_eq!(fixture.count("/attach"), 3);
+    validation.release();
+
+    for _ in 0..2 {
+        let Ok(Ok(Preparation::Forward(list))) = prepare(None).await else {
+            panic!("the short list must have time to forward");
+        };
+        assert_eq!(list.operation.headers["x-pl-agent"], "fixture-agent");
+        assert_eq!(fixture.count("/attach"), 3, "the grant was already owned");
+    }
+    let updated = prepare(json!({"action":"update"}).as_object().cloned()).await;
+    let dispatched = matches!(updated, Ok(Ok(Preparation::Forward(call)))
+        if call.operation.headers.get("x-pl-agent").is_some_and(|id| id == "fixture-agent"));
+    assert!(dispatched, "identity-bound update must forward");
+    assert_eq!(fixture.count("/attach"), 3);
+    drop(clock);
+    resumed.close().await;
+    assert_eq!(fixture.count("/register"), 1);
+    let detached = fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|request| request.path.ends_with("/detach"))
+        .unwrap()
+        .body["generation"]
+        .clone();
+    assert_eq!(detached, json!(3));
+}
+
+#[tokio::test]
+async fn installation_cannot_reuse_a_grant_the_daemon_no_longer_confirms() {
+    for (status, lookup, new_grant) in [
+        (400, json!({"error":"unknown_coordination_action"}), true),
+        (403, json!({"error":"unknown_coordination_action"}), false),
+        (400, json!({"error":"stale_attachment"}), true),
+        (403, json!({"error":"invalid_credential"}), false),
+        (
+            200,
+            json!({"generation":3,"wake_enabled":false,"lease_remaining":0}),
+            true,
+        ),
+    ] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let resumed = codex_board(&fixture, &home, |_| {}).await;
+        let (answer, mut gate) = Answer::json(200, json!({"generation":3})).gated();
+        fixture.answer("attach", answer);
+        let recovery = cancel_at_retry(&resumed, &mut gate).await;
+        gate.release();
+        wait_for_retry_reply(&recovery).await;
+
+        fixture.answer("attachment", Answer::json(status, lookup));
+        if new_grant {
+            fixture.answer("attach", Answer::json(200, json!({"generation":4})));
+            enter_thread(&resumed).await.unwrap();
+            assert_eq!(fixture.count("/attach"), 2);
+            assert!(
+                fixture
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|request| request.path.ends_with("/attach"))
+                    .all(|request| {
+                        let headers = request.headers.to_ascii_lowercase();
+                        headers.contains("x-pl-agent: fixture-agent")
+                            && headers.contains("x-pl-agent-key:")
+                    })
+            );
+        } else {
+            assert!(enter_thread(&resumed).await.is_err());
+            assert_eq!(fixture.count("/attach"), 1);
+        }
+        assert_eq!(fixture.count("/attachment"), 1);
+        resumed.close().await;
+        let generation = fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|request| request.path.ends_with("/detach"))
+            .unwrap()
+            .body["generation"]
+            .clone();
+        assert_eq!(generation, if new_grant { json!(4) } else { json!(3) });
+    }
+}
+
+#[tokio::test]
+async fn install_proof_preserves_mail_hints_until_a_real_empty_heartbeat() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let (answer, mut gate) = Answer::json(200, json!({"generation":3})).gated();
+    fixture.answer("attach", answer);
+    let recovery = cancel_at_retry(&resumed, &mut gate).await;
+    gate.release();
+    wait_for_retry_reply(&recovery).await;
+    let digest = home.0.join("digests").join(digest_name());
+    let ring = digest.with_extension("ring");
+    state::private_dir(digest.parent().unwrap()).unwrap();
+    state::atomic_write(&digest, b"17\npending mail\n", None).unwrap();
+    state::atomic_write(&ring, b"17\n", None).unwrap();
+    let proof = Answer::json(
+        200,
+        json!({"generation":3,"wake_enabled":false,"lease_remaining":60}),
+    );
+    let (interrupted, mut checking) = proof.clone().gated();
+    fixture.answer("attachment", interrupted);
+    cancel_at_retry(&resumed, &mut checking).await;
+    checking.release();
+    assert_eq!(std::fs::read(&digest).unwrap(), b"17\npending mail\n");
+    assert_eq!(std::fs::read(&ring).unwrap(), b"17\n");
+    fixture.answer("attachment", proof);
+    let (reply, mut beat) = Answer::json(200, json!({"generation":3,"pending_count":0})).gated();
+    fixture.answer("heartbeat", reply);
+    let _adapter = enter_thread(&resumed).await.unwrap();
+    beat.wait().await;
+    assert_eq!(std::fs::read(&digest).unwrap(), b"17\npending mail\n");
+    assert_eq!(std::fs::read(&ring).unwrap(), b"17\n");
+    assert!(digest.with_extension("agent").exists());
+    beat.release();
+    tokio::time::timeout(SOON, async {
+        while ring.exists() || std::fs::read(&digest).unwrap() == b"17\npending mail\n" {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(fixture.count("/attach"), 1);
+    resumed.close().await;
+}
+
+#[cfg(feature = "codex-delivery")]
+#[tokio::test]
+async fn expired_pull_verifies_delivery_for_its_replacement() {
+    use super::Preparation;
+    for (fast, busy, millis, cutoff) in [
+        (true, true, 2500, 1500),
+        (false, true, 2500, 1500),
+        (true, false, 1500, 750),
+        (false, false, 1500, 750),
+        (true, false, 2200, 1200),
+    ] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
+        let meta = json!({"threadId":BANK});
+        let bridge_cutoff = cutoff / 2;
+        let list = || async {
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(millis);
+            resumed
+                .prepare_call_before("memory_agents", None, &meta, Some(deadline))
+                .await
+                .unwrap()
+        };
+        let (answer, mut gate) = Answer::json(200, json!({"generation":3})).gated();
+        fixture.answer("attach", answer);
+        let clock = ManualClock::pause();
+        let first = list();
+        tokio::pin!(first);
+        let held = tokio::select! {
+            _ = &mut first => panic!("missing initial bridge check"),
+            held = checks.recv() => held.unwrap(),
+        };
+        tokio::time::advance(Duration::from_millis(bridge_cutoff + 1)).await;
+        tokio::select! {
+            _ = gate.wait() => {}
+            _ = &mut first => panic!("missing pull attach"),
+        }
+        tokio::time::advance(Duration::from_millis(cutoff - bridge_cutoff)).await;
+        let Preparation::Forward(reduced) = first.await else {
+            panic!("missing reduced list")
+        };
+        assert_pending_list(&resumed, &reduced).await;
+        drop(held);
+        let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+        let recovery = entry.lock().await.recovery.clone();
+        assert!(recovery.awaiting_reply().await);
+        drop(clock);
+        gate.release();
+        wait_for_retry_reply(&recovery).await;
+
+        let stale = Answer::json(400, json!({"error":"stale_attachment"}));
+        let mut lookup = if millis == 2200 {
+            let (answer, gate) = stale.gated();
+            fixture.answer("attachment", answer);
+            Some(gate)
+        } else {
+            fixture.answer("attachment", stale);
+            None
+        };
+        let mut busy_reply = if busy {
+            // A temporary holder refuses the first replacement, then leaves
+            // before the retry.
+            let (answer, gate) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+            fixture.answer("attach", answer);
+            Some(gate)
+        } else {
+            None
+        };
+        fixture.answer("attach", Answer::json(200, json!({"generation":4})));
+        let clock = ManualClock::pause();
+        let started = tokio::time::Instant::now();
+        let second = list();
+        tokio::pin!(second);
+        if let Some(gate) = lookup.as_mut() {
+            tokio::select! {
+                _ = gate.wait() => {}
+                _ = &mut second => panic!("replacement skipped grant lookup"),
+            }
+            tokio::time::advance(Duration::from_millis(160)).await;
+            gate.release();
+        }
+        let release = tokio::select! {
+            _ = &mut second => panic!("replacement skipped bridge verification"),
+            release = checks.recv() => release.unwrap(),
+        };
+        if fast {
+            release.send(()).unwrap();
+        } else {
+            tokio::time::advance(Duration::from_millis(bridge_cutoff + 1)).await;
+        }
+        if let Some(gate) = busy_reply.as_mut() {
+            tokio::select! {
+                _ = gate.wait() => {}
+                _ = &mut second => panic!("missing first replacement attach"),
+            }
+            gate.release();
+            // The fixture sending the response is not enough. The shim
+            // must consume busy before it can calculate the retry wait.
+            tokio::select! {
+                _ = async {
+                    while recovery.awaiting_reply().await {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+                _ = &mut second => panic!("replacement stopped before busy backoff"),
+            }
+            let backoff_until = if fast { 1001 } else { cutoff - 249 };
+            tokio::time::advance(
+                Duration::from_millis(backoff_until).saturating_sub(started.elapsed()),
+            )
+            .await;
+        }
+        let Preparation::Forward(full) = second.await else {
+            panic!("missing full list")
+        };
+        assert!(
+            full.operation.headers.contains_key("x-pl-agent"),
+            "lost handoff: fast={fast}, busy={busy}"
+        );
+        assert_eq!(full.operation.headers["x-pl-agent"], "fixture-agent");
+        assert_eq!(fixture.count("/attach"), if busy { 5 } else { 4 });
+        enter_thread(&resumed).await.unwrap();
+        assert_eq!(fixture.count("/register"), 1);
+        let wake = fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|request| request.path.ends_with("/attach"))
+            .unwrap()
+            .body["wake_enabled"]
+            .clone();
+        assert_eq!(wake, json!(fast));
+        drop(clock);
+        resumed.close().await;
+        bridge.abort();
+        let requests = fixture.requests.lock().unwrap();
+        let detached = requests
+            .iter()
+            .rfind(|request| request.path.ends_with("/detach"))
+            .unwrap();
+        assert_eq!(detached.body["generation"], 4);
+    }
 }
 
 /// `Adapter::enter_within` with no start total, as a Codex thread enters.
