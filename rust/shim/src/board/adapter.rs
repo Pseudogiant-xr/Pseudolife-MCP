@@ -822,7 +822,7 @@ fn stale_path(path: &std::path::Path) -> Option<PathBuf> {
 /// for ever (Python `_RETIRE_ATTEMPTS`).
 const RETIRE_ATTEMPTS: u8 = 3;
 
-pub(super) const BUSY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+const BUSY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 /// What a session's start allows its awaited local steps in all
 /// (`Timing::startup_local_total`): the time spent waiting on them is
@@ -2196,17 +2196,25 @@ impl Adapter {
                 // preparation and drops it on cancellation or EOF.
                 let codex = budget.codex.as_ref().unwrap();
                 let now = tokio::time::Instant::now();
-                let mut deadline = now + Duration::from_secs(10);
-                if let Some(cutoff) = codex.cutoff {
-                    deadline = deadline.min(cutoff);
-                }
-                let interval = BUSY_RETRY_INTERVAL;
-                if deadline <= now + interval {
-                    return Err(busy);
-                }
+                let limit = now + Duration::from_secs(10);
+                let deadline = codex.cutoff.map_or(limit, |cutoff| cutoff.min(limit));
                 match tokio::time::timeout_at(deadline, async {
                     loop {
-                        tokio::time::sleep(interval).await;
+                        let remaining =
+                            deadline.saturating_duration_since(tokio::time::Instant::now());
+                        let last = remaining <= BUSY_RETRY_INTERVAL;
+                        if last && deadline < limit {
+                            // A caller deadline can leave less than a normal
+                            // interval. Allow one last attempt, with at least
+                            // 250 ms each for backoff and validation plus reply.
+                            let reserve = Duration::from_millis(250);
+                            if remaining <= reserve * 2 {
+                                return Err(busy.clone());
+                            }
+                            tokio::time::sleep_until(deadline - reserve).await;
+                        } else {
+                            tokio::time::sleep(BUSY_RETRY_INTERVAL).await;
+                        }
                         context = fetch_context(&client, &config, &snapshot, None, false).await?;
                         context
                             .check_binding(&identity)
@@ -2221,7 +2229,7 @@ impl Adapter {
                                 &body,
                             )
                             .await;
-                        if !result.as_ref().is_err_and(Failure::attachment_busy) {
+                        if last || !result.as_ref().is_err_and(Failure::attachment_busy) {
                             return result;
                         }
                     }

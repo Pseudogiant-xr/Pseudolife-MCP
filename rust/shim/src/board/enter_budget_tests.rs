@@ -136,6 +136,63 @@ async fn a_short_board_call_preserves_the_reduced_list_warning() {
 }
 
 #[tokio::test]
+async fn a_short_busy_window_allows_only_one_final_attempt() {
+    for held in [true, false] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let previous = codex_board(&fixture, &home, |_| {}).await;
+        enter_thread(&previous).await.unwrap();
+        let resumed = codex_board(&fixture, &home, |_| {}).await;
+        let busy = || Answer::json(400, json!({"error":"attachment_busy"}));
+        let (answer, mut gate) = busy().gated();
+        fixture.answer("attach", answer);
+        if held {
+            fixture.answer("attach", busy());
+        }
+        let meta = json!({"threadId":BANK});
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1800);
+        let list = resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline));
+        tokio::pin!(list);
+        tokio::select! {
+            _ = gate.wait() => {}
+            _ = &mut list => panic!("missing initial attach"),
+        }
+        if !held {
+            previous.close().await;
+        }
+        gate.release();
+        let Ok(Ok(super::Preparation::Forward(call))) =
+            tokio::time::timeout_at(deadline, list).await
+        else {
+            panic!("the roster must forward within budget");
+        };
+        assert_eq!(fixture.count("/attach"), 3);
+        assert_eq!(call.operation.headers.contains_key("x-pl-agent"), !held);
+        let update = resumed
+            .prepare_call(
+                "memory_agents",
+                json!({"action":"update"}).as_object().cloned(),
+                &meta,
+            )
+            .await;
+        if held {
+            assert_eq!(
+                update.err().unwrap().data.unwrap()["operation_outcome"],
+                "not_dispatched"
+            );
+        } else {
+            let super::Preparation::Forward(update) = update.unwrap() else {
+                panic!("missing update")
+            };
+            assert_eq!(update.operation.headers["x-pl-agent"], "fixture-agent");
+        }
+        assert_eq!(fixture.count("/attach"), 3);
+        resumed.close().await;
+        previous.close().await;
+    }
+}
+
+#[tokio::test]
 async fn a_pending_retry_preserves_the_next_calls_budget_and_identity() {
     for cancel_call in [true, false] {
         let fixture = Fixture::new(0);
@@ -1118,14 +1175,19 @@ async fn install_proof_preserves_mail_hints_until_a_real_empty_heartbeat() {
 #[tokio::test]
 async fn expired_pull_verifies_delivery_for_its_replacement() {
     use super::Preparation;
-    for (fast, busy) in [(true, true), (false, true), (true, false), (false, false)] {
+    for (fast, busy, millis) in [
+        (true, true, 2500),
+        (false, true, 2500),
+        (true, false, 1500),
+        (false, false, 1500),
+        (true, false, 2200),
+    ] {
         let fixture = Fixture::new(0);
         let home = Home::new();
         let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
         let meta = json!({"threadId":BANK});
         let list = || async {
-            let deadline =
-                tokio::time::Instant::now() + Duration::from_millis(if busy { 2500 } else { 1500 });
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(millis);
             resumed
                 .prepare_call_before("memory_agents", None, &meta, Some(deadline))
                 .await
@@ -1149,13 +1211,18 @@ async fn expired_pull_verifies_delivery_for_its_replacement() {
         let recovery = entry.lock().await.recovery.clone();
         gate.release();
         wait_for_retry_reply(&recovery).await;
+        let stale = Answer::json(400, json!({"error":"stale_attachment"}));
         fixture.answer(
             "attachment",
-            Answer::json(400, json!({"error":"stale_attachment"})),
+            if millis == 2200 {
+                stale.delayed(Duration::from_millis(160))
+            } else {
+                stale
+            },
         );
         if busy {
             // A temporary holder refuses the first replacement, then leaves
-            // before the normal one-second retry.
+            // before the retry.
             fixture.answer(
                 "attach",
                 Answer::json(400, json!({"error":"attachment_busy"})),

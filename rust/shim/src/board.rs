@@ -1031,16 +1031,8 @@ impl Board {
         #[cfg(feature = "codex-delivery")]
         let delivery_cutoff = reentry_cutoff.map(|cutoff| {
             let now = tokio::time::Instant::now();
-            // Reserve one feasible busy retry before splitting the remaining
-            // time between optional delivery and the attachment requests.
-            // Shorter calls still get a chance to verify a fast bridge.
-            let remaining = cutoff.saturating_duration_since(now);
-            let shared = if remaining > adapter::BUSY_RETRY_INTERVAL {
-                remaining - adapter::BUSY_RETRY_INTERVAL
-            } else {
-                remaining
-            };
-            now + shared / 2
+            // Reserve part of the re-entry window for the pull attachment.
+            now + cutoff.saturating_duration_since(now) / 2
         });
         // Defer verification until we know whether a pull grant needs
         // replacing. Installing a current pull grant uses no bridge.
