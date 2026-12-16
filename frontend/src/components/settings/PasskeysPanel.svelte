@@ -54,12 +54,13 @@
   const canSign = $derived(readiness(now));
   const canEnrol = $derived(enrolReadiness());
   const bootstrapOpen = $derived(status !== null && live.length === 0);
+  const addOpen = $derived(pending.length === 0 && keys.some((k) => usableKey(k, now)));
   const notices = $derived(keyChangeNotices(now));
   const history = $derived((status?.key_changes ?? []).slice(0, 10));
 
   function stateText(k: Passkey): { text: string; tone: string } {
     if (k.state === "revoked") return { text: "revoked", tone: "" };
-    if (k.state === "pending") return { text: "waiting for the host confirm", tone: "warn" };
+    if (k.state === "pending") return { text: "needs confirmation", tone: "warn" };
     if (inQuarantine(k, now)) return { text: `in quarantine until ${fmtDateTime(k.active_from)}`, tone: "warn" };
     if (k.state === "active") return { text: "active", tone: "ok" };
     return { text: k.state, tone: "" };
@@ -97,7 +98,7 @@
   const codeOk = $derived(/^[A-Za-z0-9]{10}$/.test(code.replace(/[\s-]/g, "")));
 
   async function bootstrap() {
-    if (enrolling || !codeOk || !label.trim()) return;
+    if (!bootstrapOpen || maintainer.loading || !canEnrol.ok || enrolling || !codeOk || !label.trim()) return;
     enrolling = true;
     try {
       const r = await enrolBootstrap(code.replace(/[\s-]/g, "").toUpperCase(), label.trim());
@@ -112,8 +113,18 @@
 
   // ---- another key ----------------------------------------------------------------
   let newLabel = $state("");
+
+  // Never restore a misplaced one-time code when the other form returns.
+  $effect(() => {
+    if (!addOpen) newLabel = "";
+    if (!bootstrapOpen) {
+      code = "";
+      label = "";
+    }
+  });
+
   async function add() {
-    if (!newLabel.trim()) return;
+    if (!addOpen || maintainer.loading || !canSign.ok || !newLabel.trim()) return;
     const r = await addKey(newLabel.trim());
     if (r) newLabel = "";
   }
@@ -123,6 +134,9 @@
   <div class="panel-head">
     <h2 id="{uid}-title" class="panel-title">Your passkeys</h2>
     {#if status?.rp_id}<span class="meta mono" title="The passkeys' site (rp_id)">{status.rp_id}</span>{/if}
+    <button type="button" class="btn btn-secondary btn-sm" onclick={() => loadMaintainer({ replace: true })}>
+      {maintainer.loading ? "Retry passkey check" : "Refresh passkeys"}
+    </button>
   </div>
   <p class="caption intro">
     Your passkey signs every message you send to a session with your authority and every role change on the Board.
@@ -137,6 +151,9 @@
   {:else if !status}
     <p class="caption">Reading your passkeys.</p>
   {:else}
+    {#if maintainer.error}
+      <p class="blocked" role="alert">Could not refresh passkeys. These details may be out of date. Try Refresh passkeys again.</p>
+    {/if}
     {#if status.reason === "maintainer_https_required"}
       <p class="blocked" role="status">
         <span class="blocked-title">Passkeys need HTTPS at a fixed name.</span>
@@ -195,10 +212,32 @@
               {/if}
             </dl>
             {#if k.state === "pending"}
+              <p class="caption">This key cannot sign yet. Only confirm a key you just created.</p>
+              <ol class="steps">
+                <li>Connect to the computer running the daemon. If it’s on a server, use a terminal on that server.</li>
+                <li>Compare the label and prefix above with the output of the
+                  <code class="mono">{ENROL_COMMAND}</code> command you ran for this key.
+                  If you cannot verify that you created it, leave it unconfirmed.</li>
+                <li>If you created the key and both match, run <code class="mono">pseudolife-mcp maintainer confirm {keyPrefix(k.credential_id)}</code>
+                  on that computer. Then choose Refresh passkeys here.</li>
+              </ol>
               <p class="caption">
-                Check that the prefix above matches what the host printed, then confirm it there:
-                <code class="mono">pseudolife-mcp maintainer confirm {keyPrefix(k.credential_id)}</code>
+                Lost the output or used <code class="mono">--no-wait</code>? Choose Refresh passkeys to check
+                the current state. If you’re unsure, leave the key alone.
               </p>
+              <details class="caption">
+                <summary>Intentionally remove this passkey</summary>
+                <p>
+                  Revocation is permanent. It removes this key even if confirmed elsewhere and ends sessions
+                  signed in with it. If it’s the only active key, you’ll lose the ability to sign.
+                </p>
+                <p>
+                  Only if you want to remove this key even when active, run
+                  <code class="mono">pseudolife-mcp maintainer revoke {keyPrefix(k.credential_id)}</code>
+                  on the computer running the daemon. Choose Refresh passkeys. If first enrolment opens,
+                  run <code class="mono">{ENROL_COMMAND}</code> there and keep the terminal open through enrolment.
+                </p>
+              </details>
             {/if}
             {#if cancellable(k)}
               <div class="key-actions">
@@ -266,12 +305,11 @@
       >
         <h3 class="sub-title">Enrol your first passkey</h3>
         <ol class="steps">
-          <li>On the daemon host, run <code class="mono">{ENROL_COMMAND}</code>. It prints a one-time code that lasts 10 minutes.</li>
-          <li>Enter the code and a label for this key below, then create the passkey when the browser asks.</li>
-          <li>
-            The host prints the new key's prefix. Check it matches the one shown here, then run
-            <code class="mono">pseudolife-mcp maintainer confirm &lt;prefix&gt;</code> there to make it active.
-          </li>
+          <li>Run <code class="mono">{ENROL_COMMAND}</code> on the computer running the daemon.
+            If the daemon is remote, connect to that server first.</li>
+          <li>Enter the code within 10 minutes. Give the key a name you’ll recognise, such as “Work laptop”.</li>
+          <li>Choose where to save the key. For Windows Hello, choose this Windows device if offered.
+            Then return here for the confirmation step.</li>
         </ol>
         <div class="field-row">
           <label class="field">
@@ -286,7 +324,7 @@
             />
           </label>
           <label class="field">
-            <span class="field-label">Label</span>
+            <span class="field-label">Label for this device</span>
             <input class="input" bind:value={label} maxlength="64" placeholder="Laptop Windows Hello" />
           </label>
         </div>
@@ -294,12 +332,12 @@
           <p class="blocked" role="status"><span class="blocked-title">{canEnrol.title}.</span> {canEnrol.body}</p>
         {/if}
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary btn-sm" disabled={!canEnrol.ok || !codeOk || !label.trim() || enrolling}>
+          <button type="submit" class="btn btn-primary btn-sm" disabled={maintainer.loading || !canEnrol.ok || !codeOk || !label.trim() || enrolling}>
             {enrolling ? "Waiting for your authenticator" : "Create the passkey"}
           </button>
         </div>
       </form>
-    {:else if pending.length === 0 && keys.some((k) => usableKey(k, now))}
+    {:else if addOpen}
       <form
         class="enrol"
         onsubmit={(e) => {
@@ -308,6 +346,8 @@
         }}
       >
         <h3 class="sub-title">Add another passkey</h3>
+        <p class="caption">Replacing a lost key with a one-time code? Choose Refresh passkeys after the last
+          key is revoked on the daemon host. Enter the code only in the One-time code field.</p>
         <p class="caption">
           An active key approves the new one, which then stays in quarantine for 24 hours: it cannot sign until then,
           and any older key can cancel it. So a key added by a tap you did not mean is visible for a day before it can
@@ -323,7 +363,7 @@
           <p class="blocked" role="status"><span class="blocked-title">{canSign.title}.</span> {canSign.body}</p>
         {/if}
         <div class="form-actions">
-          <button type="submit" class="btn btn-secondary btn-sm" disabled={!canSign.ok || !newLabel.trim()}>
+          <button type="submit" class="btn btn-secondary btn-sm" disabled={maintainer.loading || !canSign.ok || !newLabel.trim()}>
             Add a passkey
           </button>
         </div>
