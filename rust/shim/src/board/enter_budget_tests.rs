@@ -612,21 +612,25 @@ async fn a_slow_first_reattach_leaves_time_for_the_reduced_roster() {
 }
 
 #[cfg(feature = "codex-delivery")]
-#[tokio::test]
-async fn slow_optional_delivery_cannot_starve_a_saved_board_attachment() {
+async fn resume_with_slow_delivery(
+    fixture: &Fixture,
+    home: &Home,
+) -> (
+    Arc<Board>,
+    tokio::sync::mpsc::UnboundedReceiver<tokio::sync::oneshot::Sender<()>>,
+    tokio::task::JoinHandle<()>,
+) {
     use super::Preparation;
     use futures::{SinkExt, StreamExt};
     use tokio::sync::{mpsc, oneshot};
     use tokio_tungstenite::tungstenite::Message;
 
-    let fixture = Fixture::new(0);
-    let home = Home::new();
-    let previous = codex_board(&fixture, &home, |_| {}).await;
+    let previous = codex_board(fixture, home, |_| {}).await;
     enter_thread(&previous).await.unwrap();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("ws://{}", listener.local_addr().unwrap());
-    let (checking, mut checks) = mpsc::unbounded_channel::<oneshot::Sender<()>>();
+    let (checking, checks) = mpsc::unbounded_channel::<oneshot::Sender<()>>();
     let bridge = tokio::spawn(async move {
         let mut first = true;
         loop {
@@ -666,7 +670,7 @@ async fn slow_optional_delivery_cannot_starve_a_saved_board_attachment() {
         }
     });
 
-    let resumed = codex_board(&fixture, &home, |options| {
+    let resumed = codex_board(fixture, home, |options| {
         options.wake = true;
         options.delivery_url = Some(endpoint);
         options.delivery_token = Some("fictional-host-token".into());
@@ -688,7 +692,18 @@ async fn slow_optional_delivery_cannot_starve_a_saved_board_attachment() {
     assert_eq!(fixture.count("/attach"), 2);
     previous.close().await;
     assert_eq!(fixture.count("/detach"), 1);
+    (resumed, checks, bridge)
+}
 
+#[cfg(feature = "codex-delivery")]
+#[tokio::test]
+async fn slow_optional_delivery_cannot_starve_a_saved_board_attachment() {
+    use super::Preparation;
+
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
+    let meta = json!({"threadId":BANK});
     let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
     let mut lists = Vec::new();
     let mut verifications = 0;
@@ -760,6 +775,134 @@ async fn slow_optional_delivery_cannot_starve_a_saved_board_attachment() {
             2
         ],
         "short lists after detach must attach once and use the saved identity; slow verifications: {verifications}"
+    );
+}
+
+#[cfg(feature = "codex-delivery")]
+#[tokio::test]
+async fn pull_grants_keep_the_short_roster_budget_through_installation() {
+    use super::Preparation;
+
+    let mut failed_lists = Vec::new();
+    for (late, recall) in [(false, false), (false, true), (true, false), (true, true)] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
+        let meta = json!({"threadId":BANK});
+        let grant = || Answer::json(200, json!({"generation":3}));
+        let mut held = if late {
+            let (answer, gate) = grant().gated();
+            fixture.answer("attach", answer);
+            fixture.answer("attach", grant());
+            Some(gate)
+        } else {
+            fixture.answer("attach", grant());
+            None
+        };
+        let short_list = || async {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+            tokio::time::timeout_at(
+                deadline,
+                resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline)),
+            )
+            .await
+        };
+        let first = short_list();
+        tokio::pin!(first);
+        let release = tokio::select! {
+            result = &mut first => panic!("the fixture bridge never tried to verify: {}", result.is_ok()),
+            release = checks.recv() => release.unwrap(),
+        };
+        // The bridge stays slow until this call has either installed the
+        // pull adapter or forwarded the reduced roster.
+        if let Some(gate) = held.as_mut() {
+            tokio::select! {
+                _ = gate.wait() => {}
+                _ = &mut first => panic!("the first short list did not attempt a pull attach"),
+            }
+        }
+        let Ok(Ok(Preparation::Forward(list))) = first.await else {
+            panic!("the first short list must forward");
+        };
+        drop(release);
+        assert_eq!(list.operation.headers.contains_key("x-pl-agent"), !late);
+        assert_eq!(fixture.count("/attach"), 3);
+        if let Some(gate) = held.take() {
+            let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+            let recovery = entry.lock().await.recovery.clone();
+            gate.release();
+            wait_for_retry_reply(&recovery).await;
+        }
+        if recall {
+            if late {
+                fixture.answer("attachment", grant());
+            }
+            let Preparation::Forward(read) = resumed
+                .prepare_call("memory_search", None, &meta)
+                .await
+                .unwrap()
+            else {
+                panic!("ordinary recall must forward");
+            };
+            assert_eq!(read.operation.headers["x-pl-agent"], "fixture-agent");
+            assert_eq!(fixture.count("/attach"), 3, "recall sent a fresh attach");
+        }
+
+        for call in 1..=2 {
+            let list = short_list();
+            tokio::pin!(list);
+            let prepared = tokio::select! {
+                prepared = &mut list => prepared,
+                Some(_release) = checks.recv() => list.await,
+            };
+            if !matches!(prepared, Ok(Ok(Preparation::Forward(list)))
+                if list.operation.headers.get("x-pl-agent").is_some_and(|id| id == "fixture-agent"))
+            {
+                failed_lists.push((late, recall, call, fixture.count("/attach")));
+            }
+        }
+
+        // A fast bridge is the recovery control on the unfixed build. On
+        // the fixed build the installed pull adapter already serves this.
+        let update = resumed.prepare_call(
+            "memory_agents",
+            Some(json!({"action":"update"}).as_object().unwrap().clone()),
+            &meta,
+        );
+        tokio::pin!(update);
+        let updated = tokio::select! {
+            updated = &mut update => updated,
+            Some(release) = checks.recv() => {
+                let _ = release.send(());
+                update.await
+            }
+        };
+        let Preparation::Forward(update) = updated.unwrap() else {
+            panic!("identity-bound update must forward");
+        };
+        assert_eq!(update.operation.headers["x-pl-agent"], "fixture-agent");
+        assert_eq!(fixture.count("/register"), 1);
+        assert_eq!(fixture.count("/attach"), if late { 4 } else { 3 });
+        resumed.close().await;
+        bridge.abort();
+        let requests = fixture.requests.lock().unwrap();
+        let mut pulls = requests
+            .iter()
+            .filter(|request| request.path.ends_with("/attach"))
+            .skip(1);
+        let saved_attachment = &pulls.next().unwrap().body["attachment_id"];
+        for attach in pulls {
+            assert_eq!(&attach.body["attachment_id"], saved_attachment);
+        }
+        let detached = requests
+            .iter()
+            .rfind(|request| request.path.ends_with("/detach"))
+            .unwrap();
+        assert_eq!(detached.body["generation"], 3);
+    }
+    assert!(
+        failed_lists.is_empty(),
+        "lists without the saved identity (late grant, intervening recall, list number, total attaches): {failed_lists:?}"
     );
 }
 

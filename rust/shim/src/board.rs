@@ -1018,10 +1018,16 @@ impl Board {
                 }
             }
         }
-        // Bypassing an ordinary call's busy refusal must still leave time
-        // for a reduced roster. The attach reply remains owned by recovery
-        // if this call runs out of time in setup or on its first request.
-        let reentry_cutoff = cutoff.filter(|_| reentering_after_busy);
+        // Settlement can clear the busy refusal before the adapter exists.
+        // Keep the roster reserve while recovery still owns the attach.
+        let recovering = reentering_after_busy
+            || (board_call
+                && cutoff.is_some()
+                && entry
+                    .recovery
+                    .has_uninstalled_attach(snapshot.generation())
+                    .await);
+        let reentry_cutoff = cutoff.filter(|_| recovering);
         #[cfg(feature = "codex-delivery")]
         let delivery_cutoff = reentry_cutoff.map(|cutoff| {
             let now = tokio::time::Instant::now();

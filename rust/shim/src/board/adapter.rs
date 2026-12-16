@@ -1165,6 +1165,17 @@ impl AttachmentRecovery {
             .is_some_and(|attempt| attempt.reply.is_some())
     }
 
+    pub(super) async fn has_uninstalled_attach(
+        &self,
+        generation: &crate::credentials::Generation,
+    ) -> bool {
+        self.attempt
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|attempt| &attempt.credential_generation == generation)
+    }
+
     pub(super) async fn settle(&self) -> Option<SettledAttach> {
         let mut slot = self.attempt.lock().await;
         let attempt = slot.as_mut()?;
