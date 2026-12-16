@@ -87,7 +87,7 @@ pub fn parameters(action: &str) -> &'static [&'static str] {
             "turn",
             "turn_end",
         ],
-        "attachment" => &["attachment_id"],
+        "attachment" => &["attachment_id", "install"],
         "detach" => &["attachment_id", "generation"],
         "send" => &["to", "text", "request_id", "reply_to", "clears", "urgent"],
         "receive" => &["after", "limit", "attachment_id", "generation", "ack"],
@@ -510,7 +510,25 @@ impl Board {
                     .auth(client, principal, &agent, &credential, false)
                     .await?;
                 super::store::Store::attachment(&row, &params["attachment_id"], row.generation)?;
-                return Ok(json!({"generation":row.generation}));
+                let mut reply = json!({"generation":row.generation});
+                if let Some(install) = params.get("install") {
+                    if !install.is_boolean() {
+                        return Err(BoardError::code("unexpected_parameter"));
+                    }
+                    if install == &Value::Bool(true) {
+                        // A resumed installer needs current delivery and
+                        // route state, without another attach or wake offer.
+                        reply["wake_enabled"] = json!(row.wake_enabled);
+                        reply["lease_remaining"] =
+                            json!((row.lease_until.unwrap_or(0.0) - super::store::now()).max(0.0));
+                        if row.t3_admitted() {
+                            reply["host"] =
+                                json!({"kind":super::host::T3,"generation":row.host_generation});
+                        }
+                        super::t3::reply_fields(&row, &mut reply);
+                    }
+                }
+                return Ok(reply);
             }
         }
         // Only send needs the full service, paid after the cheap refusals

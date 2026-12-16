@@ -1082,6 +1082,13 @@ struct RetryAttach {
     busy_without_wait: bool,
     generation: Option<i64>,
     previous_grant: bool,
+    body: Value,
+    granted: bool,
+}
+
+struct RetainedGrant {
+    generation: i64,
+    body: Value,
 }
 
 pub(super) struct SettledAttach {
@@ -1127,6 +1134,8 @@ impl CodexAttach {
             busy_without_wait: !self.retry_busy,
             generation,
             previous_grant,
+            body: body.clone(),
+            granted: false,
         });
         drop(slot);
         self.recovery
@@ -1176,6 +1185,41 @@ impl AttachmentRecovery {
             .is_some_and(|attempt| &attempt.credential_generation == generation)
     }
 
+    #[cfg(feature = "codex-delivery")]
+    pub(super) async fn has_pull_grant(&self, generation: &crate::credentials::Generation) -> bool {
+        self.attempt.lock().await.as_ref().is_some_and(|attempt| {
+            &attempt.credential_generation == generation
+                && attempt.granted
+                && attempt.body["wake_enabled"] == false
+        })
+    }
+
+    async fn retained_grant(
+        &self,
+        config: &Config,
+        snapshot: &CredentialSnapshot,
+        identity: &Value,
+        attachment: &str,
+    ) -> Option<RetainedGrant> {
+        let slot = self.attempt.lock().await;
+        let attempt = slot.as_ref()?;
+        if !attempt.granted
+            || &attempt.credential_generation != snapshot.generation()
+            || attempt.config.url != config.url
+            || attempt.config.host != config.host
+            || attempt.config.ring != config.ring
+            || attempt.config.wake != config.wake
+            || &attempt.identity != identity
+            || attempt.attachment != attachment
+        {
+            return None;
+        }
+        Some(RetainedGrant {
+            generation: attempt.generation?,
+            body: attempt.body.clone(),
+        })
+    }
+
     pub(super) async fn settle(&self) -> Option<SettledAttach> {
         let mut slot = self.attempt.lock().await;
         let attempt = slot.as_mut()?;
@@ -1189,7 +1233,10 @@ impl AttachmentRecovery {
         let credential_generation = attempt.credential_generation.clone();
         let busy_without_wait = attempt.busy_without_wait;
         match &outcome {
-            Ok(value) => attempt.generation = value.get("generation").and_then(Value::as_i64),
+            Ok(value) => {
+                attempt.generation = value.get("generation").and_then(Value::as_i64);
+                attempt.granted = attempt.generation.is_some();
+            }
             Err(failure) if matches!(failure.status, Some(400..=499)) => {
                 if !attempt.previous_grant || failure.attachment_busy() {
                     *slot = None;
@@ -1903,6 +1950,56 @@ impl Adapter {
             .clone()
             .filter(|id| turns::attachment_id(id))
             .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+        let mut recovered = None;
+        let mut recovered_until = None;
+        if let Some(codex) = &budget.codex
+            && codex.retry_busy
+            && let Some(grant) = codex
+                .recovery
+                .retained_grant(&config, &snapshot, &identity, &attachment)
+                .await
+        {
+            // Read-only proof of the exact saved grant, under the current
+            // bank and instance credentials. Only a matching generation
+            // can resume installation. A daemon without this endpoint
+            // falls back to the ordinary authenticated attach.
+            let checked_at = tokio::time::Instant::now();
+            let lookup = budget
+                .network(
+                    "attachment",
+                    request(
+                        &client,
+                        &config,
+                        &snapshot,
+                        "attachment",
+                        &json!({"attachment_id":attachment,"install":true}),
+                        bound_headers(&snapshot, &context, &identity, true)?,
+                    ),
+                )
+                .await;
+            match lookup {
+                Ok(current)
+                    if current["generation"].as_i64() == Some(grant.generation)
+                        && current["wake_enabled"].as_bool() == Some(config.wake) =>
+                {
+                    // Start at the request, so network time and different
+                    // client/server clocks cannot extend the proven lease.
+                    recovered_until = current["lease_remaining"]
+                        .as_f64()
+                        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+                        .and_then(|remaining| checked_at.checked_add(remaining))
+                        .filter(|expires| *expires > tokio::time::Instant::now());
+                    if recovered_until.is_some() {
+                        recovered = Some((grant, current));
+                    }
+                }
+                Ok(_) => {}
+                Err(failure)
+                    if matches!(failure.code, "stale_attachment" | "unexpected_parameter")
+                        || matches!(failure.status, Some(404 | 405)) => {}
+                Err(failure) => return Err(failure.about(&source)),
+            }
+        }
         let agent = identity
             .get("agent_id")
             .and_then(Value::as_str)
@@ -1926,7 +2023,9 @@ impl Adapter {
                 )
             });
         let mut early_agent = None;
-        if let Some((digest, marker)) = &marker {
+        if recovered.is_none()
+            && let Some((digest, marker)) = &marker
+        {
             let (marker_file, agent_file) =
                 (turns::marker_path(digest), digest.with_extension("agent"));
             let (bytes, body) = (
@@ -1953,36 +2052,52 @@ impl Adapter {
             }
             budget.set(Step::Attach);
         }
-        let binding = saved_binding(&config, &context.bank_id, &agent, &budget.local).await;
+        let binding = match &recovered {
+            Some((grant, _)) => grant.body["binding"].as_i64(),
+            None => saved_binding(&config, &context.bank_id, &agent, &budget.local).await,
+        };
         let mut body =
             json!({"attachment_id":attachment,"wake_enabled":config.wake,"ring":config.ring});
         let mut ring_liveness = true;
         let mut ring_attach = true;
         let mut host_attach = true;
         let mut t3_attach = true;
-        if config.ring {
-            body["ring_armed_until"] =
-                json!(armed_until(config.digest.as_deref(), &budget.local).await);
-        }
-        if let Some(host) = config.host.parameter() {
-            body["host"] = host;
-        }
-        body.as_object_mut().unwrap().extend(t3_attach_fields(
-            &config,
-            true,
-            binding,
-            turn_report(&config, &budget.local).await,
-        ));
-        let mut attached = budget
-            .attach(
-                &client,
+        let resumed = recovered.is_some();
+        let mut attached = if let Some((grant, current)) = recovered {
+            ring_attach = grant.body.get("ring").is_some();
+            ring_liveness = !config.ring || grant.body.get("ring_armed_until").is_some();
+            host_attach = config.host.parameter().is_none() || grant.body.get("host").is_some();
+            t3_attach = !(matches!(config.host, host::Detected::Route { .. })
+                || config.executor.is_some())
+                || has_t3_fields(&grant.body);
+            // Do not process mailbox, route offers or claims from an old
+            // response. The first heartbeat reads fresh state.
+            Ok(current)
+        } else {
+            if config.ring {
+                body["ring_armed_until"] =
+                    json!(armed_until(config.digest.as_deref(), &budget.local).await);
+            }
+            if let Some(host) = config.host.parameter() {
+                body["host"] = host;
+            }
+            body.as_object_mut().unwrap().extend(t3_attach_fields(
                 &config,
-                &snapshot,
-                bound_headers(&snapshot, &context, &identity, true)?,
-                &identity,
-                &body,
-            )
-            .await;
+                true,
+                binding,
+                turn_report(&config, &budget.local).await,
+            ));
+            budget
+                .attach(
+                    &client,
+                    &config,
+                    &snapshot,
+                    bound_headers(&snapshot, &context, &identity, true)?,
+                    &identity,
+                    &body,
+                )
+                .await
+        };
         while attached.as_ref().is_err_and(refused_parameter) {
             // The newest fields go first: a daemon from before phase 2a
             // refuses them and still takes `host`, and one from before host
@@ -2167,6 +2282,9 @@ impl Adapter {
             });
             let _ = quietly_bounded(&budget.local, path, job).await;
         }
+        if recovered_until.is_some_and(|expires| expires <= tokio::time::Instant::now()) {
+            return Err(Failure::local("stale_attachment"));
+        }
         let wake = config.wake;
         let adapter = Arc::new_cyclic(|me| Self {
             me: me.clone(),
@@ -2199,9 +2317,21 @@ impl Adapter {
         });
         adapter.note_attach(&attached).await;
         adapter.update_mailbox(&attached).await;
-        adapter.bind_route(&attached).await;
+        if !resumed {
+            adapter.bind_route(&attached).await;
+        }
         adapter.agree(&attached).await;
+        if let Some(expires) = recovered_until {
+            current(&adapter.config.provider, &snapshot)?;
+            if expires <= tokio::time::Instant::now() {
+                return Err(Failure::local("stale_attachment"));
+            }
+            adapter.bind_route(&attached).await;
+        }
         *lock(&adapter.start_total) = None;
+        if resumed {
+            adapter.beat.notify_one();
+        }
         let owned = adapter.clone();
         adapter.tasks.spawn(async move {
             owned.renew().await;

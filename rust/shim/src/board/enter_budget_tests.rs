@@ -832,11 +832,19 @@ async fn pull_grants_keep_the_short_roster_budget_through_installation() {
             let recovery = entry.lock().await.recovery.clone();
             gate.release();
             wait_for_retry_reply(&recovery).await;
-        }
-        if recall {
-            if late {
+            if recall {
                 fixture.answer("attachment", grant());
             }
+            fixture.answer(
+                "attachment",
+                Answer::json(
+                    200,
+                    json!({"generation":3,"wake_enabled":false,"lease_remaining":60}),
+                ),
+            );
+            fixture.answer("heartbeat", grant());
+        }
+        if recall {
             let Preparation::Forward(read) = resumed
                 .prepare_call("memory_search", None, &meta)
                 .await
@@ -882,7 +890,7 @@ async fn pull_grants_keep_the_short_roster_budget_through_installation() {
         };
         assert_eq!(update.operation.headers["x-pl-agent"], "fixture-agent");
         assert_eq!(fixture.count("/register"), 1);
-        assert_eq!(fixture.count("/attach"), if late { 4 } else { 3 });
+        assert_eq!(fixture.count("/attach"), 3);
         resumed.close().await;
         bridge.abort();
         let requests = fixture.requests.lock().unwrap();
@@ -904,6 +912,146 @@ async fn pull_grants_keep_the_short_roster_budget_through_installation() {
         failed_lists.is_empty(),
         "lists without the saved identity (late grant, intervening recall, list number, total attaches): {failed_lists:?}"
     );
+}
+
+#[tokio::test]
+async fn slow_pull_replies_leave_a_current_grant_ready_to_install() {
+    use super::Preparation;
+
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let meta = json!({"threadId":BANK});
+    let Preparation::Forward(ordinary) = resumed
+        .prepare_call("memory_search", None, &meta)
+        .await
+        .unwrap()
+    else {
+        panic!("ordinary recall should forward during contention");
+    };
+    assert!(!ordinary.operation.headers.contains_key("x-pl-agent"));
+    previous.close().await;
+    assert_eq!(fixture.count("/detach"), 1);
+    for _ in 0..4 {
+        fixture.answer(
+            "attach",
+            Answer::json(200, json!({"generation":3})).delayed(Duration::from_millis(950)),
+        );
+    }
+    fixture.answer(
+        "attachment",
+        Answer::json(
+            200,
+            json!({"generation":3,"wake_enabled":false,"lease_remaining":60}),
+        ),
+    );
+    fixture.answer("heartbeat", Answer::json(200, json!({"generation":3})));
+
+    let prepare = |arguments| {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+        tokio::time::timeout_at(
+            deadline,
+            resumed.prepare_call_before("memory_agents", arguments, &meta, Some(deadline)),
+        )
+    };
+    let Ok(Ok(Preparation::Forward(list))) = prepare(None).await else {
+        panic!("the pending initial attach should still leave time to send a roster");
+    };
+    assert!(!list.operation.headers.contains_key("x-pl-agent"));
+    assert_eq!(fixture.count("/attach"), 3);
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    let recovery = entry.lock().await.recovery.clone();
+    wait_for_retry_reply(&recovery).await;
+
+    let mut results = Vec::new();
+    for _ in 0..2 {
+        let Ok(Ok(Preparation::Forward(list))) = prepare(None).await else {
+            panic!("the short list must have time to forward");
+        };
+        results.push((
+            list.operation.headers.contains_key("x-pl-agent"),
+            fixture.count("/attach"),
+        ));
+        if !results.last().unwrap().0 {
+            wait_for_retry_reply(&recovery).await;
+        }
+    }
+    let updated = prepare(json!({"action":"update"}).as_object().cloned()).await;
+    let dispatched = matches!(updated, Ok(Ok(Preparation::Forward(call)))
+        if call.operation.headers.get("x-pl-agent").is_some_and(|id| id == "fixture-agent"));
+    resumed.close().await;
+    assert_eq!(fixture.count("/register"), 1);
+    let detached = fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|request| request.path.ends_with("/detach"))
+        .unwrap()
+        .body["generation"]
+        .clone();
+    assert_eq!(detached, json!(3));
+    assert_eq!(
+        results,
+        [(true, 3), (true, 3)],
+        "identity and attach counts while the pull delay remains"
+    );
+    assert!(
+        dispatched,
+        "identity-bound update must forward while the pull delay remains"
+    );
+}
+
+#[tokio::test]
+async fn installation_cannot_reuse_a_grant_the_daemon_no_longer_confirms() {
+    for (status, lookup, new_grant) in [
+        (400, json!({"error":"stale_attachment"}), true),
+        (403, json!({"error":"invalid_credential"}), false),
+        (
+            200,
+            json!({"generation":3,"wake_enabled":false,"lease_remaining":0}),
+            true,
+        ),
+    ] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let resumed = codex_board(&fixture, &home, |_| {}).await;
+        let (answer, mut gate) = Answer::json(200, json!({"generation":3})).gated();
+        fixture.answer("attach", answer);
+        let recovery = cancel_at_retry(&resumed, &mut gate).await;
+        gate.release();
+        wait_for_retry_reply(&recovery).await;
+
+        fixture.answer("attachment", Answer::json(status, lookup));
+        if new_grant {
+            fixture.answer("attach", Answer::json(200, json!({"generation":4})));
+            enter_thread(&resumed).await.unwrap();
+            assert_eq!(fixture.count("/attach"), 2);
+        } else {
+            assert!(enter_thread(&resumed).await.is_err());
+            assert_eq!(fixture.count("/attach"), 1);
+        }
+        assert_eq!(fixture.count("/attachment"), 1);
+        resumed.close().await;
+        let generation = fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|request| request.path.ends_with("/detach"))
+            .unwrap()
+            .body["generation"]
+            .clone();
+        assert_eq!(generation, if new_grant { json!(4) } else { json!(3) });
+    }
 }
 
 /// `Adapter::enter_within` with no start total, as a Codex thread enters.

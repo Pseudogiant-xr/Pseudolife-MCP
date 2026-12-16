@@ -216,6 +216,14 @@ async fn host_identity_through_dispatch() {
         f.call("attachment", attachment.clone(), &rh, "alice").await,
         json!({"generation":attached["generation"]})
     );
+    let install = json!({"attachment_id":attachment["attachment_id"],"install":true});
+    let recovered = f.call("attachment", install, &rh, "alice").await;
+    assert_eq!(recovered["generation"], attached["generation"]);
+    assert_eq!(recovered["host"], attached["host"]);
+    assert_eq!(recovered["wake_enabled"], false);
+    assert!(recovered["lease_remaining"].as_f64().unwrap() > 0.0);
+    assert!(recovered.get("wake").is_none());
+    no_ids(&recovered.to_string(), "the installation lookup");
     for (id, principal, code) in [
         ('b', "alice", "stale_attachment"),
         ('a', "bob", "invalid_credential"),
@@ -224,7 +232,7 @@ async fn host_identity_through_dispatch() {
             .board
             .dispatch(
                 "attachment",
-                params(json!({"attachment_id":id.to_string().repeat(32)})),
+                params(json!({"attachment_id":id.to_string().repeat(32),"install":true})),
                 &rh,
                 principal,
             )
@@ -233,6 +241,15 @@ async fn host_identity_through_dispatch() {
         assert_eq!(err.public().code, code);
     }
     assert_eq!(f.sql(lease_sql, &r).await[0].get::<_, f64>(0), lease);
+    assert_eq!(
+        f.sql(
+            "SELECT count(*) FROM coordination_events WHERE agent_id=$1 AND event='attach'",
+            &r
+        )
+        .await[0]
+            .get::<_, i64>(0),
+        1
+    );
 
     // Redaction (test 5): host_kind for everyone, never the ids.
     let (_s, sh) = f.register("alice", "owner sender", json!({})).await;

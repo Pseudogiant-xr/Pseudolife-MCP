@@ -1034,6 +1034,10 @@ impl Board {
             // Reserve part of the re-entry window for the pull attachment.
             now + cutoff.saturating_duration_since(now) / 2
         });
+        // Finish an existing pull grant in pull mode. A newly verified
+        // bridge would require changing the daemon's attachment settings.
+        #[cfg(feature = "codex-delivery")]
+        let resume_pull = board_call && entry.recovery.has_pull_grant(snapshot.generation()).await;
         #[cfg(feature = "codex-delivery")]
         let can_connect = if let Some(delivery) = &entry.delivery {
             match before_cutoff(delivery_cutoff.or(cutoff), delivery.close()).await {
@@ -1060,7 +1064,10 @@ impl Board {
                 )
             });
             #[cfg(feature = "codex-delivery")]
-            let delivery_ready = if can_connect && self.bridge_enabled.load(Ordering::Acquire) {
+            let delivery_ready = if !resume_pull
+                && can_connect
+                && self.bridge_enabled.load(Ordering::Acquire)
+            {
                 let verified = before_cutoff(
                     delivery_cutoff,
                     Box::pin(async {
