@@ -1018,15 +1018,29 @@ impl Board {
                 }
             }
         }
-        #[cfg(feature = "codex-delivery")]
-        if let Some(delivery) = &entry.delivery {
-            before_cutoff(cutoff, delivery.close()).await?;
-            entry.delivery = None;
-        }
         // Bypassing an ordinary call's busy refusal must still leave time
         // for a reduced roster. The attach reply remains owned by recovery
         // if this call runs out of time in setup or on its first request.
         let reentry_cutoff = cutoff.filter(|_| reentering_after_busy);
+        #[cfg(feature = "codex-delivery")]
+        let delivery_cutoff = reentry_cutoff.map(|cutoff| {
+            let now = tokio::time::Instant::now();
+            // Reserve part of the re-entry window for the pull attachment.
+            now + cutoff.saturating_duration_since(now) / 2
+        });
+        #[cfg(feature = "codex-delivery")]
+        let can_connect = if let Some(delivery) = &entry.delivery {
+            match before_cutoff(delivery_cutoff.or(cutoff), delivery.close()).await {
+                Ok(()) => {
+                    entry.delivery = None;
+                    true
+                }
+                Err(_) if delivery_cutoff.is_some() => false,
+                Err(hint) => return Err(hint),
+            }
+        } else {
+            true
+        };
         let setup = async {
             let mut config = self.config(Some(thread), parent);
             config.initial_snapshot = Some(snapshot.clone());
@@ -1040,43 +1054,54 @@ impl Board {
                 )
             });
             #[cfg(feature = "codex-delivery")]
-            if self.bridge_enabled.load(Ordering::Acquire) {
-                let connected = tokio::time::timeout(
-                    self.options.timing.startup,
-                    delivery::Delivery::connect(
-                        self.options.delivery_url.as_deref().unwrap_or(""),
-                        self.options.delivery_token.as_deref().unwrap_or(""),
-                        thread,
-                    ),
-                )
-                .await;
-                match connected {
-                    Ok(Ok(delivery)) => {
+            let delivery_ready = if can_connect && self.bridge_enabled.load(Ordering::Acquire) {
+                let verified = before_cutoff(
+                    delivery_cutoff,
+                    Box::pin(async {
+                        let delivery = tokio::time::timeout(
+                            self.options.timing.startup,
+                            delivery::Delivery::connect(
+                                self.options.delivery_url.as_deref().unwrap_or(""),
+                                self.options.delivery_token.as_deref().unwrap_or(""),
+                                thread,
+                            ),
+                        )
+                        .await
+                        .ok()?
+                        .ok()?;
                         entry.delivery = Some(delivery.clone());
-                        if matches!(
-                            tokio::time::timeout(self.options.timing.startup, delivery.verify())
-                                .await,
-                            Ok(Ok(()))
-                        ) {
-                            config.wake = true;
-                        } else {
-                            delivery.close().await;
-                            entry.delivery = None;
-                            if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) {
-                                crate::stderrln!(
-                                    "pseudolife-mcp: Codex live delivery unavailable; using pull coordination."
-                                );
-                            }
-                        }
+                        tokio::time::timeout(self.options.timing.startup, delivery.verify())
+                            .await
+                            .ok()?
+                            .ok()
+                    }),
+                )
+                .await
+                .is_ok_and(|verified| verified.is_some());
+                if verified {
+                    config.wake = true;
+                } else {
+                    // A closing connection stays owned by the entry until
+                    // cleanup finishes. Only a verified bridge can pump.
+                    if let Some(delivery) = &entry.delivery
+                        && before_cutoff(delivery_cutoff, delivery.close())
+                            .await
+                            .is_ok()
+                    {
+                        entry.delivery = None;
                     }
-                    _ if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) => {
+                    if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) {
                         crate::stderrln!(
                             "pseudolife-mcp: Codex live delivery unavailable; using pull coordination."
                         );
                     }
-                    _ => {}
                 }
-            }
+                verified
+            } else {
+                false
+            };
+            #[cfg(not(feature = "codex-delivery"))]
+            let delivery_ready = false;
             let doorbell = self.doorbell.lock().await.clone();
             config.ring = doorbell.is_some();
             // Keep the attachment state machine out of the proxy's stdio
@@ -1090,9 +1115,10 @@ impl Board {
                 cutoff,
             ))
             .await;
-            (result, doorbell)
+            (result, doorbell, delivery_ready)
         };
-        let (result, doorbell) = tokio::select! {
+        #[cfg_attr(not(feature = "codex-delivery"), allow(unused_variables))]
+        let (result, doorbell, delivery_ready) = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
             setup = before_cutoff(reentry_cutoff, Box::pin(setup)) => setup?,
@@ -1123,7 +1149,7 @@ impl Board {
                 .store(false, Ordering::Release);
             entry.late_note = self.status.lock().await.note == Some(policy::REGISTERED);
             #[cfg(feature = "codex-delivery")]
-            if let Some(delivery) = &entry.delivery {
+            if let Some(delivery) = entry.delivery.as_ref().filter(|_| delivery_ready) {
                 let (owned, delivery, cancel) =
                     (adapter.clone(), delivery.clone(), self.cancel.clone());
                 let failed = entry.delivery_failed.clone();

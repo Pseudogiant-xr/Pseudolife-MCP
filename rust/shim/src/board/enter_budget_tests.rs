@@ -611,6 +611,158 @@ async fn a_slow_first_reattach_leaves_time_for_the_reduced_roster() {
     }
 }
 
+#[cfg(feature = "codex-delivery")]
+#[tokio::test]
+async fn slow_optional_delivery_cannot_starve_a_saved_board_attachment() {
+    use super::Preparation;
+    use futures::{SinkExt, StreamExt};
+    use tokio::sync::{mpsc, oneshot};
+    use tokio_tungstenite::tungstenite::Message;
+
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+    let (checking, mut checks) = mpsc::unbounded_channel::<oneshot::Sender<()>>();
+    let bridge = tokio::spawn(async move {
+        let mut first = true;
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let request: serde_json::Value = serde_json::from_str(&text).unwrap();
+                let result = match request["method"].as_str() {
+                    Some("initialize") => json!({}),
+                    Some("initialized") => continue,
+                    Some("thread/loaded/list") => {
+                        if !std::mem::take(&mut first) {
+                            let (release, waiting) = oneshot::channel();
+                            checking.send(release).unwrap();
+                            if waiting.await.is_err() {
+                                break;
+                            }
+                        }
+                        json!({"data":[BANK]})
+                    }
+                    method => panic!("unexpected fixture bridge request {method:?}"),
+                };
+                if socket
+                    .send(Message::Text(
+                        json!({
+                            "jsonrpc":"2.0", "id":request["id"], "result":result,
+                        })
+                        .to_string()
+                        .into(),
+                    ))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }
+    });
+
+    let resumed = codex_board(&fixture, &home, |options| {
+        options.wake = true;
+        options.delivery_url = Some(endpoint);
+        options.delivery_token = Some("fictional-host-token".into());
+    })
+    .await;
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let meta = json!({"threadId":BANK});
+    let Preparation::Forward(ordinary) = resumed
+        .prepare_call("memory_search", None, &meta)
+        .await
+        .unwrap()
+    else {
+        panic!("recall must remain available");
+    };
+    assert!(!ordinary.operation.headers.contains_key("x-pl-agent"));
+    assert_eq!(fixture.count("/attach"), 2);
+    previous.close().await;
+    assert_eq!(fixture.count("/detach"), 1);
+
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    let mut lists = Vec::new();
+    let mut verifications = 0;
+    for _ in 0..2 {
+        // A remaining refusal is older than the normal five-second cooldown.
+        if let Some(retry) = entry.lock().await.retry.as_mut() {
+            retry.failed_at -= Duration::from_secs(6);
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+        let prepare = tokio::time::timeout_at(
+            deadline,
+            resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline)),
+        );
+        tokio::pin!(prepare);
+        let prepared = tokio::select! {
+            prepared = &mut prepare => prepared,
+            Some(release) = checks.recv() => {
+                verifications += 1;
+                // A valid verification arrives after the roster cutoff but
+                // with time left under the full caller deadline.
+                tokio::select! {
+                    prepared = &mut prepare => prepared,
+                    _ = tokio::time::sleep_until(deadline - Duration::from_millis(750)) => {
+                        let _ = release.send(());
+                        prepare.await
+                    }
+                }
+            }
+        };
+        let Ok(Ok(Preparation::Forward(list))) = prepared else {
+            panic!("short list must forward within its deadline");
+        };
+        lists.push((
+            list.operation.headers.get("x-pl-agent").cloned(),
+            fixture.count("/attach"),
+        ));
+    }
+
+    // Control: if both short calls starved, the same saved address must
+    // still attach when the valid bridge verification is allowed to finish.
+    let recover = resumed.prepare_call("memory_message", None, &meta);
+    tokio::pin!(recover);
+    let received = tokio::time::timeout(SOON, async {
+        tokio::select! {
+            received = &mut recover => received,
+            Some(release) = checks.recv() => {
+                let _ = release.send(());
+                recover.await
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let Preparation::Forward(receive) = received.unwrap() else {
+        panic!("receive must recover with the saved identity");
+    };
+    assert_eq!(receive.operation.headers["x-pl-agent"], "fixture-agent");
+    assert_eq!(fixture.count("/register"), 1);
+    assert_eq!(fixture.count("/attach"), 3);
+    resumed.close().await;
+    bridge.abort();
+    assert_eq!(
+        lists,
+        vec![
+            (
+                Some(reqwest::header::HeaderValue::from_static("fixture-agent")),
+                3
+            );
+            2
+        ],
+        "short lists after detach must attach once and use the saved identity; slow verifications: {verifications}"
+    );
+}
+
 /// `Adapter::enter_within` with no start total, as a Codex thread enters.
 async fn enter_within(
     config: super::adapter::Config,

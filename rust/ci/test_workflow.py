@@ -75,7 +75,11 @@ NO_DEFAULT_FILTER = "test(/^board::/) | binary(/^board_/)"
 NO_DEFAULT_CONTRACT = "board_without_delivery"
 # Every source file holding a codex-delivery cfg; the filter covers the
 # board module, so a site outside it needs the filter widened.
-DELIVERY_CFG_FILES = {"rust/shim/src/board.rs", "rust/shim/src/board/adapter.rs"}
+DELIVERY_CFG_FILES = {
+    "rust/shim/src/board.rs",
+    "rust/shim/src/board/adapter.rs",
+    "rust/shim/src/board/enter_budget_tests.rs",
+}
 
 
 def workspace_manifests(root=None):
