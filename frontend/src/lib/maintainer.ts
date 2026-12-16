@@ -337,8 +337,8 @@ export function signReadiness(input: {
     if (pending) {
       return {
         ok: false,
-        title: "Your passkey waits for the host confirm",
-        body: `Check that the prefix matches the key in Settings, then confirm it on the daemon host.`,
+        title: "Your passkey needs confirmation",
+        body: "Compare the label and prefix in Settings → Your passkeys with the output on the computer running the daemon. Run this command there only if you created the key and both match.",
         command: `pseudolife-mcp maintainer confirm ${keyPrefix(pending.credential_id)}`,
       };
     }
@@ -403,7 +403,7 @@ export function bootstrapReadiness(input: {
 
 const REASONS: Record<string, string> = {
   maintainer_https_required: "passkeys need HTTPS at the configured address, and this daemon has none set up.",
-  maintainer_not_enrolled: "no active passkey is enrolled. Enrol one in Settings, Your passkeys.",
+  maintainer_not_enrolled: "no passkey can sign yet. Check the current key status in Settings → Your passkeys.",
   challenge_expired: "the signature came after the two-minute challenge ran out. Try again.",
   challenge_spent: "that signature was already used once. Try again for a fresh challenge.",
   assertion_invalid:
@@ -440,6 +440,14 @@ export function maintainerReason(e: unknown): string {
 /** "Your message was not sent: the signature came after ..." */
 export function failureLine(failure: string, e: unknown): string {
   return `${failure}: ${maintainerReason(e)}`;
+}
+
+/** A host change can invalidate the open form before the browser even asks for a passkey. */
+export function challengeFailure(e: unknown) {
+  return {
+    message: maintainerReason(e),
+    refreshKeys: e instanceof ApiError && e.code === "maintainer_not_enrolled",
+  };
 }
 
 // ---- the signed exchange ----------------------------------------------------------

@@ -10,9 +10,9 @@
     DEFAULT_HOLD,
     HOLDS,
     challengeExpiry,
+    challengeFailure,
     displacedLines,
     failureLine,
-    maintainerReason,
     payloadFields,
     payloadMismatch,
     SEND_WAKE,
@@ -59,7 +59,9 @@
     } catch (e) {
       if (mine === seq) {
         answer = null;
-        problem = sentence(maintainerReason(e));
+        const failure = challengeFailure(e);
+        problem = sentence(failure.message);
+        if (failure.refreshKeys) void loadMaintainer();
       }
       return null;
     } finally {
@@ -238,7 +240,7 @@
   {#if note}<p class="warn-line" role="status">{note}</p>{/if}
 </section>
 
-{#if req.note}
+{#if req.note && (loading || answer)}
   <p class="note">
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <rect x="3" y="7" width="10" height="7" rx="2" stroke="currentColor" stroke-width="1.4" />
@@ -249,16 +251,20 @@
 {/if}
 
 <div class="actions">
-  <button type="button" class="btn btn-secondary btn-sm" onclick={() => settleSigning(null)}>Cancel</button>
-  <button
-    type="button"
-    class="btn btn-sm {confirmClass}"
-    disabled={!answer || loading || busy}
-    aria-disabled={!answer || loading || busy}
-    onclick={confirm}
-  >
-    {busy ? "Waiting for your passkey" : req.confirmLabel}
+  <button type="button" class="btn btn-secondary btn-sm" onclick={() => settleSigning(null)}>
+    {loading || answer ? "Cancel" : "Close"}
   </button>
+  {#if loading || answer}
+    <button
+      type="button"
+      class="btn btn-sm {confirmClass}"
+      disabled={!answer || loading || busy}
+      aria-disabled={!answer || loading || busy}
+      onclick={confirm}
+    >
+      {busy ? "Waiting for your passkey" : req.confirmLabel}
+    </button>
+  {/if}
 </div>
 
 <style>

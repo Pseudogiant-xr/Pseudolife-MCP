@@ -454,7 +454,7 @@ export async function enrolBootstrap(code: string, label: string): Promise<Enrol
     const refused = (r as { error?: unknown }).error;
     if (typeof refused === "string" && refused) throw new ApiError(200, refused, null);
     rememberOwnKey(r.credential_id);
-    toast(`Passkey ${q(r.label || label)} enrolled; it waits for the host confirm.`, "ok", 6000);
+    toast(`Passkey ${q(r.label || label)} created. Confirm it on the computer running the daemon.`, "ok", 6000);
     void loadMaintainer();
     return r;
   } catch (e) {

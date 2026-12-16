@@ -59,7 +59,7 @@
 
   function stateText(k: Passkey): { text: string; tone: string } {
     if (k.state === "revoked") return { text: "revoked", tone: "" };
-    if (k.state === "pending") return { text: "waiting for the host confirm", tone: "warn" };
+    if (k.state === "pending") return { text: "needs confirmation", tone: "warn" };
     if (inQuarantine(k, now)) return { text: `in quarantine until ${fmtDateTime(k.active_from)}`, tone: "warn" };
     if (k.state === "active") return { text: "active", tone: "ok" };
     return { text: k.state, tone: "" };
@@ -123,6 +123,9 @@
   <div class="panel-head">
     <h2 id="{uid}-title" class="panel-title">Your passkeys</h2>
     {#if status?.rp_id}<span class="meta mono" title="The passkeys' site (rp_id)">{status.rp_id}</span>{/if}
+    <button type="button" class="btn btn-secondary btn-sm" disabled={maintainer.loading} onclick={() => loadMaintainer()}>
+      {maintainer.loading ? "Checking passkeys" : "Refresh passkeys"}
+    </button>
   </div>
   <p class="caption intro">
     Your passkey signs every message you send to a session with your authority and every role change on the Board.
@@ -137,6 +140,9 @@
   {:else if !status}
     <p class="caption">Reading your passkeys.</p>
   {:else}
+    {#if maintainer.error}
+      <p class="blocked" role="alert">Could not refresh passkeys. These details may be out of date. Try Refresh passkeys again.</p>
+    {/if}
     {#if status.reason === "maintainer_https_required"}
       <p class="blocked" role="status">
         <span class="blocked-title">Passkeys need HTTPS at a fixed name.</span>
@@ -195,10 +201,14 @@
               {/if}
             </dl>
             {#if k.state === "pending"}
-              <p class="caption">
-                Check that the prefix above matches what the host printed, then confirm it there:
-                <code class="mono">pseudolife-mcp maintainer confirm {keyPrefix(k.credential_id)}</code>
-              </p>
+              <p class="caption">This key cannot sign yet. Only confirm a key you just created.</p>
+              <ol class="steps">
+                <li>Connect to the computer running the daemon. If it’s on a server, use a terminal on that server.</li>
+                <li>Compare the label and prefix above with the enrolment output or
+                  <code class="mono">pseudolife-mcp maintainer list</code>.</li>
+                <li>If both match, run <code class="mono">pseudolife-mcp maintainer confirm {keyPrefix(k.credential_id)}</code>
+                  on that computer. Then choose Refresh passkeys here.</li>
+              </ol>
             {/if}
             {#if cancellable(k)}
               <div class="key-actions">
@@ -266,12 +276,11 @@
       >
         <h3 class="sub-title">Enrol your first passkey</h3>
         <ol class="steps">
-          <li>On the daemon host, run <code class="mono">{ENROL_COMMAND}</code>. It prints a one-time code that lasts 10 minutes.</li>
-          <li>Enter the code and a label for this key below, then create the passkey when the browser asks.</li>
-          <li>
-            The host prints the new key's prefix. Check it matches the one shown here, then run
-            <code class="mono">pseudolife-mcp maintainer confirm &lt;prefix&gt;</code> there to make it active.
-          </li>
+          <li>Run <code class="mono">{ENROL_COMMAND}</code> on the computer running the daemon.
+            If the daemon is remote, connect to that server first.</li>
+          <li>Enter the code within 10 minutes. Give the key a name you’ll recognise, such as “Work laptop”.</li>
+          <li>Choose where to save the key. For Windows Hello, choose this Windows device if offered.
+            Then return here for the confirmation step.</li>
         </ol>
         <div class="field-row">
           <label class="field">
@@ -286,7 +295,7 @@
             />
           </label>
           <label class="field">
-            <span class="field-label">Label</span>
+            <span class="field-label">Label for this device</span>
             <input class="input" bind:value={label} maxlength="64" placeholder="Laptop Windows Hello" />
           </label>
         </div>
@@ -308,6 +317,8 @@
         }}
       >
         <h3 class="sub-title">Add another passkey</h3>
+        <p class="caption">Replacing a lost key with a one-time code? Choose Refresh passkeys after the last
+          key is revoked on the daemon host. Enter the code only in the One-time code field.</p>
         <p class="caption">
           An active key approves the new one, which then stays in quarantine for 24 hours: it cannot sign until then,
           and any older key can cancel it. So a key added by a tap you did not mean is visible for a day before it can

@@ -5,6 +5,7 @@ import type { BoardAgent, Lease } from "./api/types";
 import {
   addToList,
   challengeExpiry,
+  challengeFailure,
   changeId,
   defaultProject,
   displacedLines,
@@ -297,6 +298,8 @@ describe("readiness", () => {
       passkeys: [key({ state: "pending", credential_id: "abcdef123456789xyz" })],
     });
     expect(served.ok === false && served.command).toBe("pseudolife-mcp maintainer confirm abcdef123456");
+    expect(served.ok === false && served.body).toContain("computer running the daemon");
+    expect(served.ok === false && served.body).toContain("label and prefix");
   });
 
   it("does not let a quarantined key sign", () => {
@@ -327,6 +330,16 @@ describe("readiness", () => {
 });
 
 describe("errors in plain words", () => {
+  it("refreshes stale passkeys on a refused challenge without treating a network error as revocation", () => {
+    for (const status of [409, 200]) {
+      const failure = challengeFailure(new ApiError(status, "maintainer_not_enrolled", null));
+      expect(failure.refreshKeys).toBe(true);
+      expect(failure.message).toContain("Your passkeys");
+    }
+    expect(challengeFailure(new ApiError(0, "network", null)).refreshKeys).toBe(false);
+    expect(challengeFailure(new ApiError(409, "role_changed", null)).refreshKeys).toBe(false);
+  });
+
   it("explains every contract error code", () => {
     for (const code of [
       "maintainer_https_required",
