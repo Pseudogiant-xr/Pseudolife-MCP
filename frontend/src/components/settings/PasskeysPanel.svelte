@@ -218,9 +218,17 @@
                 <li>Compare the label and prefix above with the output of the
                   <code class="mono">{ENROL_COMMAND}</code> command you ran for this key.
                   If you cannot verify that you created it, leave it unconfirmed.</li>
-                <li>If both match, run <code class="mono">pseudolife-mcp maintainer confirm {keyPrefix(k.credential_id)}</code>
+                <li>If you created the key and both match, run <code class="mono">pseudolife-mcp maintainer confirm {keyPrefix(k.credential_id)}</code>
                   on that computer. Then choose Refresh passkeys here.</li>
               </ol>
+              <p class="caption">
+                Lost the output or used <code class="mono">--no-wait</code>? To start over, check on the daemon host
+                with <code class="mono">pseudolife-mcp maintainer list</code> that this key is still pending.
+                Revoke only that pending key with
+                <code class="mono">pseudolife-mcp maintainer revoke {keyPrefix(k.credential_id)}</code>.
+                Choose Refresh passkeys, then run <code class="mono">{ENROL_COMMAND}</code> on the host
+                and keep the terminal open through enrolment.
+              </p>
             {/if}
             {#if cancellable(k)}
               <div class="key-actions">

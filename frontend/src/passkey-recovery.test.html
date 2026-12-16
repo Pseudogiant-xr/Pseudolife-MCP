@@ -1,0 +1,72 @@
+<!doctype html>
+<!-- With npm run dev, open /ui/src/passkey-recovery.test.html in a disposable
+     browser profile. The page supplies all responses and needs no daemon. -->
+<meta charset="utf-8">
+<title>Passkey recovery test</title>
+<main></main>
+<output>Running</output>
+<script type="module">
+  import { mount } from "svelte";
+  import PasskeysPanel from "./components/settings/PasskeysPanel.svelte";
+  import MaintainerDialog from "./components/MaintainerDialog.svelte";
+  import { ApiError } from "./lib/api/client";
+  import { maintainerApi } from "./lib/api/maintainer";
+  import { store } from "./lib/state.svelte";
+
+  const target = document.querySelector("main");
+  const result = document.querySelector("output");
+  const check = (ok, message) => {
+    if (!ok) throw new Error(message);
+  };
+  // All mocked requests resolve within the current turn.
+  const rendered = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const button = (text) => [...target.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
+  const key = { credential_id: "fixture-key-id", label: "Laptop", created_at: 1, enrolled_by: "bootstrap" };
+  let reads = 0;
+  let challenges = 0;
+  let state = "active";
+  store.health.data = { fixtures: true };
+  window.fetch = () => { throw new Error("Unexpected network request"); };
+  maintainerApi.status = async () => {
+    reads++;
+    return { available: state === "active", passkeys: [{ ...key, state }] };
+  };
+  maintainerApi.challenge = async ({ purpose }) => {
+    challenges++;
+    check(purpose === "enrol-approve", "Expected additional-key approval");
+    throw new ApiError(409, "maintainer_not_enrolled", null);
+  };
+
+  try {
+    mount(PasskeysPanel, { target });
+    mount(MaintainerDialog, { target });
+    await rendered();
+    state = "revoked";
+    const input = target.querySelector("form input");
+    input.value = "Extra device";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await rendered();
+    button("Add a passkey").click();
+    await rendered();
+    check(target.querySelector("dialog[open] [role=alert]"), "Missing refusal");
+    check(!button("Approve with passkey"), "A refused challenge still offers approval");
+    button("Close").click();
+    await rendered();
+    check(challenges === 1 && reads === 2, "Expected one challenge and one status refresh after initial load");
+    check(button("Create the passkey") && !button("Add a passkey"), "Expected first enrolment");
+
+    state = "pending";
+    button("Refresh passkeys").click();
+    await rendered();
+    check(target.textContent.includes("maintainer revoke fixture-key-"), "Missing pending-key recovery");
+    check(!button("Create the passkey"), "Pending key must block first enrolment");
+    state = "revoked";
+    button("Refresh passkeys").click();
+    await rendered();
+    check(button("Create the passkey"), "Host revocation must reopen enrolment");
+    result.textContent = "Passed";
+  } catch (error) {
+    result.textContent = "Failed: " + error.message;
+    throw error;
+  }
+</script>
