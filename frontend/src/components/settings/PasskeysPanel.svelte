@@ -54,6 +54,7 @@
   const canSign = $derived(readiness(now));
   const canEnrol = $derived(enrolReadiness());
   const bootstrapOpen = $derived(status !== null && live.length === 0);
+  const addOpen = $derived(pending.length === 0 && keys.some((k) => usableKey(k, now)));
   const notices = $derived(keyChangeNotices(now));
   const history = $derived((status?.key_changes ?? []).slice(0, 10));
 
@@ -97,7 +98,7 @@
   const codeOk = $derived(/^[A-Za-z0-9]{10}$/.test(code.replace(/[\s-]/g, "")));
 
   async function bootstrap() {
-    if (enrolling || !codeOk || !label.trim()) return;
+    if (!bootstrapOpen || maintainer.loading || !canEnrol.ok || enrolling || !codeOk || !label.trim()) return;
     enrolling = true;
     try {
       const r = await enrolBootstrap(code.replace(/[\s-]/g, "").toUpperCase(), label.trim());
@@ -112,8 +113,18 @@
 
   // ---- another key ----------------------------------------------------------------
   let newLabel = $state("");
+
+  // Never restore a misplaced one-time code when the other form returns.
+  $effect(() => {
+    if (!addOpen) newLabel = "";
+    if (!bootstrapOpen) {
+      code = "";
+      label = "";
+    }
+  });
+
   async function add() {
-    if (!newLabel.trim()) return;
+    if (!addOpen || maintainer.loading || !canSign.ok || !newLabel.trim()) return;
     const r = await addKey(newLabel.trim());
     if (r) newLabel = "";
   }
@@ -303,12 +314,12 @@
           <p class="blocked" role="status"><span class="blocked-title">{canEnrol.title}.</span> {canEnrol.body}</p>
         {/if}
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary btn-sm" disabled={!canEnrol.ok || !codeOk || !label.trim() || enrolling}>
+          <button type="submit" class="btn btn-primary btn-sm" disabled={maintainer.loading || !canEnrol.ok || !codeOk || !label.trim() || enrolling}>
             {enrolling ? "Waiting for your authenticator" : "Create the passkey"}
           </button>
         </div>
       </form>
-    {:else if pending.length === 0 && keys.some((k) => usableKey(k, now))}
+    {:else if addOpen}
       <form
         class="enrol"
         onsubmit={(e) => {
@@ -334,7 +345,7 @@
           <p class="blocked" role="status"><span class="blocked-title">{canSign.title}.</span> {canSign.body}</p>
         {/if}
         <div class="form-actions">
-          <button type="submit" class="btn btn-secondary btn-sm" disabled={!canSign.ok || !newLabel.trim()}>
+          <button type="submit" class="btn btn-secondary btn-sm" disabled={maintainer.loading || !canSign.ok || !newLabel.trim()}>
             Add a passkey
           </button>
         </div>

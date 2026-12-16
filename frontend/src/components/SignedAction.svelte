@@ -76,6 +76,12 @@
 
   async function confirm() {
     if (!answer || busy || loading) return;
+    // The reactive prop can be null or point to a replacement after an await.
+    const request = req;
+    const closed = new Error("Signing dialog closed");
+    function requireCurrent() {
+      if (signing.current !== request) throw closed;
+    }
     busy = true;
     note = "";
     let a = answer;
@@ -85,7 +91,7 @@
     if (exp !== null && exp - Date.now() / 1000 < 20) {
       const before = JSON.stringify(a.preview ?? null);
       const fresh = await fetchChallenge();
-      if (!fresh) {
+      if (!fresh || signing.current !== request) {
         busy = false;
         return;
       }
@@ -98,12 +104,21 @@
     }
     const h = Number(hold);
     try {
-      const result = await signAndComplete(a, sign, (s) => req.complete(s, a));
-      toast(req.success(result, h), "ok", 6000);
-      if (signing.current === req) settleSigning(result);
+      const result = await signAndComplete(a, sign, (s) => {
+        requireCurrent();
+        return request.complete(s, requireCurrent);
+      });
+      toast(request.success(result, h), "ok", 6000);
+      if (signing.current === request) settleSigning(result);
+      else {
+        // Closing cannot recall a write already sent to the daemon.
+        void loadMaintainer();
+        void loadBoard();
+      }
     } catch (e) {
-      if (e instanceof CeremonyError && e.code === "cancelled" && signing.current === req) {
-        // Nothing left the browser: stay open for another try on a fresh challenge.
+      if (e === closed) return;
+      if (e instanceof CeremonyError && e.code === "cancelled" && signing.current === request) {
+        // A new attempt still requires a click, even after a cancelled second prompt.
         problem = e.message;
         busy = false;
         void fetchChallenge().then((ok) => {
@@ -111,8 +126,8 @@
         });
         return;
       }
-      toast(failureLine(req.failure, e), "danger", 9000);
-      if (signing.current === req) settleSigning(null);
+      toast(failureLine(request.failure, e), "danger", 9000);
+      if (signing.current === request) settleSigning(null);
       // A refusal such as role_changed means the board moved: show it as it is now.
       void loadMaintainer();
       void loadBoard();

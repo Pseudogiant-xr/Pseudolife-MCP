@@ -4,6 +4,7 @@ import type { KeyChange, MaintainerStatus, Passkey } from "./api/maintainer";
 import type { BoardAgent, Lease } from "./api/types";
 import {
   addToList,
+  bootstrapReadiness,
   challengeExpiry,
   challengeFailure,
   changeId,
@@ -272,6 +273,21 @@ describe("roles", () => {
 });
 
 describe("readiness", () => {
+  it("blocks cached key actions after a failed refresh and recovers on a fresh read", () => {
+    const statusError = new ApiError(0, "network", null);
+    const status = { available: false, reason: "maintainer_not_enrolled", passkeys: [] };
+    const input = { status, support: okSupport, pageOrigin: "https://example.com", fixtures: false };
+    expect(bootstrapReadiness({ ...input, statusError }).ok).toBe(false);
+    expect(bootstrapReadiness({ ...input, statusError: null }).ok).toBe(true);
+    expect(ready({ available: true, passkeys: [key()] }, { statusError }).ok).toBe(false);
+  });
+
+  it("does not trust a cached key that leaves quarantine during a status outage", () => {
+    const status = { available: false, reason: "maintainer_not_enrolled", passkeys: [key({ active_from: NOW - 1 })] };
+    expect(ready(status, { statusError: new ApiError(503, "offline", null) }).ok).toBe(false);
+    expect(ready({ ...status, available: true }).ok).toBe(true);
+  });
+
   it("names the HTTPS fix with the tailscale command", () => {
     const r = ready({ available: false, reason: "maintainer_https_required" });
     expect(r.ok).toBe(false);

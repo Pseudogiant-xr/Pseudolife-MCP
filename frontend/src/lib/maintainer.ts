@@ -291,12 +291,8 @@ function statusBlocked(status: MaintainerStatus | null, statusError: ApiError | 
           command: HTTPS_COMMAND,
         };
       case "maintainer_not_enrolled":
-        return {
-          ok: false,
-          title: "No passkey is enrolled",
-          body: "Print a one-time code on the daemon host, then enrol a passkey in Settings, Your passkeys.",
-          command: ENROL_COMMAND,
-        };
+        // Only a successful read can defer to the pending/quarantined key list.
+        return null;
       case "authentication_required":
         return {
           ok: false,
@@ -328,8 +324,7 @@ export function signReadiness(input: {
 }): Readiness {
   // "Not enrolled" is also the answer while the only key is pending or in
   // quarantine: the key list below says which, and what to do.
-  const notEnrolled = input.status?.available === false && input.status.reason === "maintainer_not_enrolled";
-  const blocked = notEnrolled ? null : statusBlocked(input.status, input.statusError);
+  const blocked = statusBlocked(input.status, input.statusError);
   if (blocked) return blocked;
   const keys = input.status?.passkeys ?? [];
   if (!keys.some((k) => usableKey(k, input.nowMs))) {
@@ -381,10 +376,8 @@ export function bootstrapReadiness(input: {
   fixtures: boolean;
 }): Readiness {
   const s = input.status;
-  if (!(s && !s.available && s.reason === "maintainer_not_enrolled")) {
-    const blocked = statusBlocked(s, input.statusError);
-    if (blocked) return blocked;
-  }
+  const blocked = statusBlocked(s, input.statusError);
+  if (blocked) return blocked;
   if (input.fixtures) return { ok: true };
   if (!input.support.ok) {
     return { ok: false, title: "This browser cannot create a passkey here", body: input.support.message };

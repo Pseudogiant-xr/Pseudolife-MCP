@@ -10,7 +10,6 @@ import { untrack } from "svelte";
 import { ApiError } from "./api/client";
 import {
   maintainerApi,
-  type ChallengeAnswer,
   type ChallengeBody,
   type EnrolResult,
   type GrantResult,
@@ -185,7 +184,7 @@ export interface SignRequest<T = unknown> {
   /** The challenge for the chosen hold (ignored when askHold is false). */
   challenge: (hold: number) => ChallengeBody;
   /** The completing call (several, for adding a key). */
-  complete: (s: Signed, answer: ChallengeAnswer) => Promise<T>;
+  complete: (s: Signed, requireCurrent: () => void) => Promise<T>;
   /** The toast on the daemon's success answer. */
   success: (r: T, hold: number) => string;
   /** The start of the failure toast, e.g. "Your message was not sent". */
@@ -424,12 +423,14 @@ export function addKey(label: string) {
     tone: "canon",
     confirmLabel: "Approve with passkey",
     challenge: () => ({ purpose: "enrol-approve", label }),
-    complete: async (s) => {
+    complete: async (s, requireCurrent) => {
       const second = await maintainerApi.approveEnrol(s);
+      requireCurrent();
       if (!second || !second.payload || !second.publicKey) {
         throw new ApiError(200, (second as { error?: string })?.error || "invalid_response", null);
       }
       const attestation = await createCredential(second.publicKey, { fixtures: fixtureMode() });
+      requireCurrent();
       return maintainerApi.enrol({ payload: second.payload, mac: second.mac, attestation });
     },
     success: (r) => `${q(r.label || label)} was added; it is ${r.state === "active" ? "in its 24-hour quarantine" : r.state}.`,
