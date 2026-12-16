@@ -24,17 +24,33 @@
   const key = { credential_id: "fixture-key-id", label: "Laptop", created_at: 1, enrolled_by: "bootstrap" };
   let reads = 0;
   let challenges = 0;
+  let enrolments = 0;
+  const code = "X".repeat(10);
+  const replacement = { ...key, credential_id: "replacement-key", label: "Replacement", state: "pending" };
   let state = "active";
   store.health.data = { fixtures: true };
   window.fetch = () => { throw new Error("Unexpected network request"); };
   maintainerApi.status = async () => {
     reads++;
-    return { available: state === "active", passkeys: [{ ...key, state }] };
+    const passkeys = [{ ...key, state }];
+    if (enrolments) passkeys.push(replacement);
+    return state === "active" ? { available: true, passkeys }
+      : { available: false, reason: "maintainer_not_enrolled", passkeys };
   };
-  maintainerApi.challenge = async ({ purpose }) => {
+  maintainerApi.challenge = async ({ purpose, label }) => {
     challenges++;
+    if (purpose === "enrol-bootstrap") {
+      check(state === "revoked" && label === replacement.label, "Unexpected first-key challenge");
+      return { payload: { purpose, label }, mac: "fixture", publicKey: {} };
+    }
     check(purpose === "enrol-approve", "Expected additional-key approval");
     throw new ApiError(409, "maintainer_not_enrolled", null);
+  };
+  maintainerApi.enrol = async (body) => {
+    check(body.payload.purpose === "enrol-bootstrap" && body.payload.label === replacement.label &&
+      body.mac === "fixture" && body.code === code && body.attestation?.id, "Unexpected enrolment request");
+    enrolments++;
+    return replacement;
   };
 
   try {
@@ -58,12 +74,27 @@
     state = "pending";
     button("Refresh passkeys").click();
     await rendered();
-    check(target.textContent.includes("maintainer revoke fixture-key-"), "Missing pending-key recovery");
+    const removal = target.querySelector("details");
+    check(removal && !removal.open && removal.textContent.includes("maintainer revoke fixture-key-"),
+      "Keep intentional removal separate from confirmation");
+    check(removal.textContent.includes("confirmed elsewhere") && removal.textContent.includes("sessions"),
+      "Missing warning about removing an active key");
     check(!button("Create the passkey"), "Pending key must block first enrolment");
     state = "revoked";
     button("Refresh passkeys").click();
     await rendered();
     check(button("Create the passkey"), "Host revocation must reopen enrolment");
+    const [codeField, labelField] = target.querySelectorAll("form input");
+    codeField.value = code;
+    labelField.value = replacement.label;
+    for (const field of [codeField, labelField]) field.dispatchEvent(new Event("input", { bubbles: true }));
+    await rendered();
+    check(!button("Create the passkey").disabled, "Restart is blocked with valid fixture inputs");
+    button("Create the passkey").click();
+    await rendered();
+    check(challenges === 2 && enrolments === 1, "Expected one bootstrap challenge and one enrolment");
+    check(!button("Create the passkey") && target.textContent.includes("maintainer confirm replacement-"),
+      "Expected the replacement key to need host confirmation");
     result.textContent = "Passed";
   } catch (error) {
     result.textContent = "Failed: " + error.message;

@@ -222,13 +222,22 @@
                   on that computer. Then choose Refresh passkeys here.</li>
               </ol>
               <p class="caption">
-                Lost the output or used <code class="mono">--no-wait</code>? To start over, check on the daemon host
-                with <code class="mono">pseudolife-mcp maintainer list</code> that this key is still pending.
-                Revoke only that pending key with
-                <code class="mono">pseudolife-mcp maintainer revoke {keyPrefix(k.credential_id)}</code>.
-                Choose Refresh passkeys, then run <code class="mono">{ENROL_COMMAND}</code> on the host
-                and keep the terminal open through enrolment.
+                Lost the output or used <code class="mono">--no-wait</code>? Choose Refresh passkeys to check
+                the current state. If you’re unsure, leave the key alone.
               </p>
+              <details class="caption">
+                <summary>Intentionally remove this passkey</summary>
+                <p>
+                  Revocation is permanent. It removes this key even if confirmed elsewhere and ends sessions
+                  signed in with it. If it’s the only active key, you’ll lose the ability to sign.
+                </p>
+                <p>
+                  Only if you want to remove this key even when active, run
+                  <code class="mono">pseudolife-mcp maintainer revoke {keyPrefix(k.credential_id)}</code>
+                  on the computer running the daemon. Choose Refresh passkeys. If first enrolment opens,
+                  run <code class="mono">{ENROL_COMMAND}</code> there and keep the terminal open through enrolment.
+                </p>
+              </details>
             {/if}
             {#if cancellable(k)}
               <div class="key-actions">
