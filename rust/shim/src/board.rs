@@ -1204,12 +1204,9 @@ impl Board {
             tokio::time::Instant,
         >,
     ) -> String {
-        #[cfg(feature = "codex-delivery")]
-        if let Some(delivery) = &entry.delivery
-            && before_cutoff(cutoff, delivery.close()).await.is_ok()
-        {
-            entry.delivery = None;
-        }
+        // Publish the final failure before cancellable cleanup. A binding
+        // refusal during validation must supersede the previous busy reply.
+        entry.recovery.take_busy();
         entry.remember_refusal(
             ThreadRetry {
                 generation: snapshot.generation().clone(),
@@ -1218,6 +1215,12 @@ impl Board {
             },
             &failure,
         );
+        #[cfg(feature = "codex-delivery")]
+        if let Some(delivery) = &entry.delivery
+            && before_cutoff(cutoff, delivery.close()).await.is_ok()
+        {
+            entry.delivery = None;
+        }
         if !self.registry_failure_reported.swap(true, Ordering::AcqRel) {
             // Name the saved file only for a refusal about one: the
             // bound or legacy record the adapter loaded (Python's

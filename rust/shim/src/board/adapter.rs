@@ -824,6 +824,41 @@ const RETIRE_ATTEMPTS: u8 = 3;
 
 const BUSY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
+fn busy_retry_wait(remaining: Duration, caller_limited: bool) -> Option<Duration> {
+    // Budget 250 ms for context validation and the attach reply before
+    // choosing a wait. Slower replies still belong to recovery at timeout.
+    // Only shorten the normal cadence for a caller deadline. A shortened
+    // wait consumes all but the reserve, so it can happen at most once.
+    let reserve = Duration::from_millis(250);
+    let available = remaining.saturating_sub(reserve);
+    if available >= BUSY_RETRY_INTERVAL {
+        Some(BUSY_RETRY_INTERVAL)
+    } else if caller_limited && available > reserve {
+        Some(available)
+    } else {
+        None
+    }
+}
+
+#[test]
+fn busy_wait_reserves_validation_time_before_selecting_the_interval() {
+    let ms = Duration::from_millis;
+    for (remaining, wait) in [
+        (0, None),
+        (500, None),
+        (501, Some(251)),
+        (1000, Some(750)),
+        (1001, Some(751)),
+        (1249, Some(999)),
+        (1250, Some(1000)),
+        (2000, Some(1000)),
+    ] {
+        assert_eq!(busy_retry_wait(ms(remaining), true), wait.map(ms));
+    }
+    assert_eq!(busy_retry_wait(ms(1249), false), None);
+    assert_eq!(busy_retry_wait(ms(1250), false), Some(ms(1000)));
+}
+
 /// What a session's start allows its awaited local steps in all
 /// (`Timing::startup_local_total`): the time spent waiting on them is
 /// counted, and each wait is cut at what is left.
@@ -1072,6 +1107,9 @@ impl Budget {
 #[derive(Default)]
 pub(super) struct AttachmentRecovery {
     attempt: Mutex<Option<RetryAttach>>,
+    // A caller can leave during backoff or validation, after consuming
+    // the reply but before the registry records the refusal.
+    busy: std::sync::Mutex<Option<SettledAttach>>,
 }
 
 struct RetryAttach {
@@ -1139,16 +1177,31 @@ impl CodexAttach {
             body: body.clone(),
             granted: false,
         });
+        // The new owned request now decides the outcome, even if its
+        // caller is cancelled before seeing the reply.
+        self.recovery.take_busy();
         drop(slot);
-        self.recovery
+        let settled = self
+            .recovery
             .settle()
             .await
-            .expect("the attach just started")
-            .outcome
+            .expect("the attach just started");
+        if let Err(failure) = &settled.outcome
+            && failure.attachment_busy()
+        {
+            let failure = failure.clone();
+            *lock(&self.recovery.busy) = Some(settled);
+            return Err(failure);
+        }
+        settled.outcome
     }
 }
 
 impl AttachmentRecovery {
+    pub(super) fn take_busy(&self) -> Option<SettledAttach> {
+        lock(&self.busy).take()
+    }
+
     #[cfg(test)]
     pub(super) async fn reply_finished(&self) -> bool {
         self.attempt
@@ -1224,7 +1277,9 @@ impl AttachmentRecovery {
 
     pub(super) async fn settle(&self) -> Option<SettledAttach> {
         let mut slot = self.attempt.lock().await;
-        let attempt = slot.as_mut()?;
+        let Some(attempt) = slot.as_mut() else {
+            return self.take_busy();
+        };
         let (finished_at, outcome) = attempt.reply.as_mut()?.await.unwrap_or_else(|_| {
             (
                 tokio::time::Instant::now(),
@@ -2200,21 +2255,14 @@ impl Adapter {
                 let deadline = codex.cutoff.map_or(limit, |cutoff| cutoff.min(limit));
                 match tokio::time::timeout_at(deadline, async {
                     loop {
-                        let remaining =
-                            deadline.saturating_duration_since(tokio::time::Instant::now());
-                        let last = remaining <= BUSY_RETRY_INTERVAL;
-                        if last && deadline < limit {
-                            // A caller deadline can leave less than a normal
-                            // interval. Allow one last attempt, with at least
-                            // 250 ms each for backoff and validation plus reply.
-                            let reserve = Duration::from_millis(250);
-                            if remaining <= reserve * 2 {
-                                return Err(busy.clone());
-                            }
-                            tokio::time::sleep_until(deadline - reserve).await;
-                        } else {
-                            tokio::time::sleep(BUSY_RETRY_INTERVAL).await;
-                        }
+                        let now = tokio::time::Instant::now();
+                        let Some(wait) = busy_retry_wait(
+                            deadline.saturating_duration_since(now),
+                            deadline < limit,
+                        ) else {
+                            return Err(busy.clone());
+                        };
+                        tokio::time::sleep_until(now + wait).await;
                         context = fetch_context(&client, &config, &snapshot, None, false).await?;
                         context
                             .check_binding(&identity)
@@ -2229,7 +2277,7 @@ impl Adapter {
                                 &body,
                             )
                             .await;
-                        if last || !result.as_ref().is_err_and(Failure::attachment_busy) {
+                        if !result.as_ref().is_err_and(Failure::attachment_busy) {
                             return result;
                         }
                     }

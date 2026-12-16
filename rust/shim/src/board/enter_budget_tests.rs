@@ -193,6 +193,123 @@ async fn a_short_busy_window_allows_only_one_final_attempt() {
 }
 
 #[tokio::test]
+async fn cancelling_busy_backoff_keeps_the_confirmed_refusal() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    // The board refusal must replace the ordinary call's retry eligibility.
+    let recovery = cancel_ordinary_attach_with_late_busy(&fixture, &resumed).await;
+    let (answer, mut gate) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+    fixture.answer("attach", answer);
+    let meta = json!({"threadId":BANK});
+    {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(1800);
+        let list = resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline));
+        tokio::pin!(list);
+        tokio::select! {
+            _ = gate.wait() => {}
+            _ = &mut list => panic!("missing initial attach"),
+        }
+        gate.release();
+        // Settlement holds the attempt lock through the reply. Drop the
+        // list as soon as it releases that lock to start the backoff.
+        tokio::select! {
+            pending = recovery.awaiting_reply() => assert!(!pending),
+            _ = &mut list => panic!("list completed before cancellation"),
+        }
+    }
+    assert_eq!(fixture.count("/attach"), 3);
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    let update = resumed
+        .prepare_call(
+            "memory_agents",
+            json!({"action":"update"}).as_object().cloned(),
+            &meta,
+        )
+        .await;
+    assert_eq!(
+        fixture.count("/attach"),
+        3,
+        "the cancelled wait lost its busy refusal"
+    );
+    assert_eq!(
+        update.err().unwrap().data.unwrap()["operation_outcome"],
+        "not_dispatched"
+    );
+    previous.close().await;
+    entry.lock().await.retry.as_mut().unwrap().failed_at -= resumed.options.timing.registry_retry;
+    enter_thread(&resumed).await.unwrap();
+    assert_eq!(fixture.count("/attach"), 4);
+    resumed.close().await;
+}
+
+#[tokio::test]
+async fn a_changed_binding_supersedes_busy_before_another_attach() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let (answer, mut gate) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+    fixture.answer("attach", answer);
+    let call = enter_thread(&resumed);
+    tokio::pin!(call);
+    tokio::select! {
+        _ = gate.wait() => {}
+        _ = &mut call => panic!("missing initial attach"),
+    }
+    fixture.answer(
+        "context",
+        Answer::json(200, json!({"bank_id":BANK,"principal":"changed"})),
+    );
+    gate.release();
+    let hint = call.await.err().unwrap();
+    assert!(hint.contains("different principal"), "{hint}");
+    assert_eq!(enter_thread(&resumed).await.err().unwrap(), hint);
+    assert_eq!(fixture.count("/attach"), 2);
+    resumed.close().await;
+    previous.close().await;
+}
+
+#[tokio::test]
+async fn busy_retry_leaves_time_for_validation_after_backoff() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    previous.close().await;
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let (answer, mut gate) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+    fixture.answer("attach", answer);
+    let meta = json!({"threadId":BANK});
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(2100);
+    let list = resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline));
+    tokio::pin!(list);
+    tokio::select! {
+        _ = gate.wait() => {}
+        _ = &mut list => panic!("missing initial attach"),
+    }
+    fixture.answer(
+        "context",
+        Answer::json(200, json!({"bank_id":BANK,"principal":"fixture"}))
+            .delayed(Duration::from_millis(120)),
+    );
+    gate.release();
+    let super::Preparation::Forward(call) = list.await.unwrap() else {
+        panic!("missing list")
+    };
+    assert_eq!(
+        fixture.count("/attach"),
+        3,
+        "validation exhausted the remaining window"
+    );
+    assert_eq!(call.operation.headers["x-pl-agent"], "fixture-agent");
+    resumed.close().await;
+}
+
+#[tokio::test]
 async fn a_pending_retry_preserves_the_next_calls_budget_and_identity() {
     for cancel_call in [true, false] {
         let fixture = Fixture::new(0);
@@ -258,6 +375,8 @@ async fn a_pending_retry_preserves_the_next_calls_budget_and_identity() {
             .unwrap();
         assert!(hint.contains("still being checked"));
 
+        let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+        assert!(entry.lock().await.recovery.take_busy().is_none());
         reply.release();
         let Ok(super::Preparation::Forward(call)) = resumed
             .prepare_call(
