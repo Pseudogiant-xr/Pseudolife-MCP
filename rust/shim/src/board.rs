@@ -982,11 +982,16 @@ impl Board {
                 );
             }
         }
-        if entry.retry.as_ref().is_some_and(|retry| {
-            &retry.generation == snapshot.generation()
-                && retry.failed_at.elapsed() < self.options.timing.registry_retry
-                && !(board_call && retry.busy_without_wait)
-        }) {
+        let refusal = entry
+            .retry
+            .as_ref()
+            .filter(|retry| &retry.generation == snapshot.generation());
+        let reentering_after_busy =
+            board_call && refusal.is_some_and(|retry| retry.busy_without_wait);
+        if refusal
+            .is_some_and(|retry| retry.failed_at.elapsed() < self.options.timing.registry_retry)
+            && !reentering_after_busy
+        {
             return Err(entry.failure_hint.clone());
         }
         if !board_call {
@@ -1018,47 +1023,79 @@ impl Board {
             before_cutoff(cutoff, delivery.close()).await?;
             entry.delivery = None;
         }
-        let mut config = self.config(Some(thread), parent);
-        config.initial_snapshot = Some(snapshot.clone());
-        config.attachment = Some(entry.attachment.clone());
-        config.legacy_state = snapshot.token().map(|token| {
-            identity::legacy_state_path(&self.options.state_root, &self.runtime.url, token, thread)
-        });
-        #[cfg(feature = "codex-delivery")]
-        if self.bridge_enabled.load(Ordering::Acquire) {
-            let connected = tokio::select! {_=self.cancel.cancelled()=>return Err("Coordination: session is closing.".into()),result=tokio::time::timeout(self.options.timing.startup,delivery::Delivery::connect(self.options.delivery_url.as_deref().unwrap_or(""),self.options.delivery_token.as_deref().unwrap_or(""),thread))=>result};
-            match connected {
-                Ok(Ok(delivery)) => {
-                    entry.delivery = Some(delivery.clone());
-                    let verified = tokio::select! {_=self.cancel.cancelled()=>false,result=tokio::time::timeout(self.options.timing.startup,delivery.verify())=>matches!(result,Ok(Ok(())))};
-                    if verified {
-                        entry.delivery = Some(delivery);
-                        config.wake = true;
-                    } else {
-                        entry.delivery = None;
-                        delivery.close().await;
-                        if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) {
-                            crate::stderrln!(
-                                "pseudolife-mcp: Codex live delivery unavailable; using pull coordination."
-                            );
+        // Bypassing an ordinary call's busy refusal must still leave time
+        // for a reduced roster. The attach reply remains owned by recovery
+        // if this call runs out of time in setup or on its first request.
+        let reentry_cutoff = cutoff.filter(|_| reentering_after_busy);
+        let setup = async {
+            let mut config = self.config(Some(thread), parent);
+            config.initial_snapshot = Some(snapshot.clone());
+            config.attachment = Some(entry.attachment.clone());
+            config.legacy_state = snapshot.token().map(|token| {
+                identity::legacy_state_path(
+                    &self.options.state_root,
+                    &self.runtime.url,
+                    token,
+                    thread,
+                )
+            });
+            #[cfg(feature = "codex-delivery")]
+            if self.bridge_enabled.load(Ordering::Acquire) {
+                let connected = tokio::time::timeout(
+                    self.options.timing.startup,
+                    delivery::Delivery::connect(
+                        self.options.delivery_url.as_deref().unwrap_or(""),
+                        self.options.delivery_token.as_deref().unwrap_or(""),
+                        thread,
+                    ),
+                )
+                .await;
+                match connected {
+                    Ok(Ok(delivery)) => {
+                        entry.delivery = Some(delivery.clone());
+                        if matches!(
+                            tokio::time::timeout(self.options.timing.startup, delivery.verify())
+                                .await,
+                            Ok(Ok(()))
+                        ) {
+                            config.wake = true;
+                        } else {
+                            delivery.close().await;
+                            entry.delivery = None;
+                            if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) {
+                                crate::stderrln!(
+                                    "pseudolife-mcp: Codex live delivery unavailable; using pull coordination."
+                                );
+                            }
                         }
                     }
-                }
-                _ => {
-                    if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) {
+                    _ if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) => {
                         crate::stderrln!(
                             "pseudolife-mcp: Codex live delivery unavailable; using pull coordination."
                         );
                     }
+                    _ => {}
                 }
             }
-        }
-        let doorbell = self.doorbell.lock().await.clone();
-        config.ring = doorbell.is_some();
-        let result = tokio::select! {
+            let doorbell = self.doorbell.lock().await.clone();
+            config.ring = doorbell.is_some();
+            // Keep the attachment state machine out of the proxy's stdio
+            // request future, which is also built on Windows' main stack.
+            let result = Box::pin(Adapter::enter_codex_thread(
+                config,
+                self.options.timing.startup,
+                self.options.timing.local_step,
+                entry.recovery.clone(),
+                board_call,
+                cutoff,
+            ))
+            .await;
+            (result, doorbell)
+        };
+        let (result, doorbell) = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
-            result = Adapter::enter_codex_thread(config, self.options.timing.startup, self.options.timing.local_step, entry.recovery.clone(), board_call, cutoff) => result,
+            setup = before_cutoff(reentry_cutoff, Box::pin(setup)) => setup?,
         };
         let adapter = match result {
             Ok(adapter) => adapter,

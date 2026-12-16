@@ -475,27 +475,11 @@ async fn a_cancelled_ordinary_attach_allows_the_next_board_call_after_detach() {
     let previous = codex_board(&fixture, &home, |_| {}).await;
     enter_thread(&previous).await.unwrap();
 
-    let (busy, mut reply) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
-    fixture.answer("attach", busy);
     let resumed = codex_board(&fixture, &home, |options| {
         options.timing.registry_retry = LONG;
     })
     .await;
-    let ordinary = {
-        let resumed = resumed.clone();
-        tokio::spawn(async move {
-            resumed
-                .prepare_call("memory_search", None, &json!({"threadId":BANK}))
-                .await
-        })
-    };
-    reply.wait().await;
-    ordinary.abort();
-    assert!(matches!(ordinary.await, Err(error) if error.is_cancelled()));
-    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
-    let recovery = entry.lock().await.recovery.clone();
-    reply.release();
-    wait_for_retry_reply(&recovery).await;
+    cancel_ordinary_attach_with_late_busy(&fixture, &resumed).await;
     previous.close().await;
     assert_eq!(fixture.count("/detach"), 1);
 
@@ -513,6 +497,118 @@ async fn a_cancelled_ordinary_attach_allows_the_next_board_call_after_detach() {
     assert_eq!(fixture.count("/attach"), 3);
     assert_eq!(fixture.count("/register"), 1);
     resumed.close().await;
+}
+
+async fn cancel_ordinary_attach_with_late_busy(
+    fixture: &Fixture,
+    resumed: &Arc<Board>,
+) -> Arc<super::adapter::AttachmentRecovery> {
+    let (busy, mut reply) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+    fixture.answer("attach", busy);
+    let resumed_call = resumed.clone();
+    let ordinary = tokio::spawn(async move {
+        resumed_call
+            .prepare_call("memory_search", None, &json!({"threadId":BANK}))
+            .await
+    });
+    reply.wait().await;
+    ordinary.abort();
+    assert!(matches!(ordinary.await, Err(error) if error.is_cancelled()));
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    let recovery = entry.lock().await.recovery.clone();
+    reply.release();
+    wait_for_retry_reply(&recovery).await;
+    recovery
+}
+
+#[tokio::test]
+async fn a_slow_first_reattach_leaves_time_for_the_reduced_roster() {
+    for granted in [false, true] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let previous = codex_board(&fixture, &home, |_| {}).await;
+        enter_thread(&previous).await.unwrap();
+        let resumed = codex_board(&fixture, &home, |options| {
+            options.timing.startup = LONG;
+            options.timing.registry_retry = LONG;
+        })
+        .await;
+        let recovery = cancel_ordinary_attach_with_late_busy(&fixture, &resumed).await;
+        if granted {
+            previous.close().await;
+        }
+
+        let answer = if granted {
+            Answer::json(200, json!({"generation":3}))
+        } else {
+            Answer::json(400, json!({"error":"attachment_busy"}))
+        };
+        let (answer, mut reply) = answer.gated();
+        fixture.answer("attach", answer);
+        let meta = json!({"threadId":BANK});
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+        let list = resumed.prepare_call_before("memory_agents", None, &meta, Some(deadline));
+        tokio::pin!(list);
+        tokio::select! {
+            _ = reply.wait() => {}
+            _ = &mut list => panic!("the roster returned before it tried to reattach"),
+        }
+        // The first request is held until we release it. Move into the
+        // one-second reserve for forwarding without running out the
+        // request's own deadline or relying on the fixture's reply speed.
+        tokio::time::pause();
+        let forward_by = deadline - Duration::from_millis(250);
+        let prepared = tokio::time::timeout_at(forward_by, &mut list).await;
+        tokio::time::resume();
+        let Ok(Ok(super::Preparation::Forward(list))) = prepared else {
+            panic!("the first reattach consumed the roster's forwarding reserve");
+        };
+        assert!(!list.operation.headers.contains_key("x-pl-agent"));
+        let hint = resumed
+            .finish_call(&list, &mut rmcp::model::CallToolResult::success(vec![]))
+            .await
+            .unwrap();
+        assert!(hint.contains("still being checked"));
+        assert_eq!(fixture.count("/attach"), 3);
+
+        reply.release();
+        wait_for_retry_reply(&recovery).await;
+        if granted {
+            resumed.close().await;
+            let generation = fixture
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .rfind(|request| request.path.ends_with("/detach"))
+                .map(|request| request.body["generation"].clone());
+            assert_eq!(generation, Some(json!(3)));
+            assert_eq!(fixture.count("/attach"), 3);
+        } else {
+            let refused = resumed
+                .prepare_call("memory_message", None, &meta)
+                .await
+                .err()
+                .expect("receive must be refused while the predecessor still owns the lease");
+            let data = refused.data.unwrap();
+            assert_eq!(data["operation_outcome"], "not_dispatched");
+            assert!(data["hint"].as_str().unwrap().contains("attachment_busy"));
+            assert_eq!(fixture.count("/attach"), 3);
+
+            previous.close().await;
+            let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+            entry.lock().await.retry.as_mut().unwrap().failed_at -= LONG;
+            let adapter = enter_thread(&resumed).await.unwrap();
+            let snapshot = resumed.runtime.provider.snapshot().unwrap();
+            assert_eq!(
+                adapter.instance_headers(&snapshot).await.unwrap()["x-pl-agent"],
+                "fixture-agent"
+            );
+            assert_eq!(fixture.count("/attach"), 4);
+            resumed.close().await;
+        }
+        assert_eq!(fixture.count("/register"), 1);
+    }
 }
 
 /// `Adapter::enter_within` with no start total, as a Codex thread enters.
