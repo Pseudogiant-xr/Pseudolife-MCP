@@ -245,6 +245,21 @@ struct ThreadRetry {
     busy_without_wait: bool,
 }
 
+enum ThreadAccess {
+    Adapter(Arc<Adapter>),
+    Recovered(reqwest::header::HeaderMap),
+}
+
+fn extend_board_headers(dst: &mut reqwest::header::HeaderMap, source: reqwest::header::HeaderMap) {
+    for (name, value) in source {
+        if let Some(name) = name
+            && name.as_str().starts_with("x-pl-")
+        {
+            dst.insert(name, value);
+        }
+    }
+}
+
 impl ThreadEntry {
     fn remember_refusal(&mut self, retry: ThreadRetry, failure: &adapter::Failure) {
         self.retry = Some(retry);
@@ -852,7 +867,7 @@ impl Board {
         snapshot: &crate::credentials::CredentialSnapshot,
         board_call: bool,
         cutoff: Option<tokio::time::Instant>,
-    ) -> Result<Arc<Adapter>, String> {
+    ) -> Result<ThreadAccess, String> {
         let entry = {
             let mut threads = self.threads.lock().await;
             if self.closing.load(Ordering::Acquire) {
@@ -919,7 +934,7 @@ impl Board {
                             return Err("Coordination: session is closing.".into());
                         }
                         entry.failure_hint.clear();
-                        return Ok(adapter);
+                        return Ok(ThreadAccess::Adapter(adapter));
                     }
                     Ok(Err(failure)) => (failure.code, failure.status, failure.binding),
                     Err(_) => ("timeout", None, None),
@@ -974,6 +989,30 @@ impl Board {
         }) {
             return Err(entry.failure_hint.clone());
         }
+        if !board_call {
+            let probe = tokio::time::Instant::now() + self.options.timing.probe;
+            let probe = Some(cutoff.map_or(probe, |cutoff| probe.min(cutoff)));
+            let recovered = tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
+                result = before_cutoff(probe, entry.recovery.recovered_headers(snapshot)) => result?,
+            };
+            match recovered {
+                Ok(Some(headers)) => return Ok(ThreadAccess::Recovered(headers)),
+                Ok(None) => {}
+                Err(failure) if failure.code == "stale_attachment" => {
+                    return Err("Coordination: the saved grant is no longer current. The next board call can attach again.".into());
+                }
+                Err(failure) => {
+                    return Err(policy::registry_failure_hint(
+                        failure.code,
+                        failure.status,
+                        true,
+                        failure.binding,
+                    ));
+                }
+            }
+        }
         #[cfg(feature = "codex-delivery")]
         if let Some(delivery) = &entry.delivery {
             before_cutoff(cutoff, delivery.close()).await?;
@@ -1016,11 +1055,10 @@ impl Board {
         }
         let doorbell = self.doorbell.lock().await.clone();
         config.ring = doorbell.is_some();
-        let resume = board_call.then(|| (entry.recovery.clone(), cutoff));
         let result = tokio::select! {
             biased;
             _ = self.cancel.cancelled() => return Err("Coordination: session is closing.".into()),
-            result = Adapter::enter_codex_thread(config, self.options.timing.startup, self.options.timing.local_step, resume) => result,
+            result = Adapter::enter_codex_thread(config, self.options.timing.startup, self.options.timing.local_step, entry.recovery.clone(), board_call, cutoff) => result,
         };
         let adapter = match result {
             Ok(adapter) => adapter,
@@ -1066,7 +1104,7 @@ impl Board {
             if let Some(doorbell) = doorbell {
                 doorbell.watch(thread, adapter.clone(), false).await;
             }
-            Ok(adapter)
+            Ok(ThreadAccess::Adapter(adapter))
         }
     }
     /// A thread whose registration failed: retried after
@@ -1128,7 +1166,7 @@ impl Board {
         let board_call = matches!(name, "memory_agents" | "memory_message");
         // Leave time to forward a reduced roster after a busy or pending
         // attachment, including a wait behind another call on this thread.
-        let cutoff = board_call.then_some(deadline).flatten().map(|deadline| {
+        let cutoff = deadline.map(|deadline| {
             deadline
                 - (deadline.saturating_duration_since(tokio::time::Instant::now()) / 2)
                     .min(Duration::from_secs(1))
@@ -1188,7 +1226,11 @@ impl Board {
                     )
                     .await
                 {
-                    Ok(adapter) => Some(adapter),
+                    Ok(ThreadAccess::Adapter(adapter)) => Some(adapter),
+                    Ok(ThreadAccess::Recovered(identity)) => {
+                        extend_board_headers(&mut headers, identity);
+                        None
+                    }
                     Err(hint) if required => return Err(coordination_error(None, Some(hint))),
                     Err(hint) => {
                         registry_hint = Some(hint);
@@ -1223,13 +1265,7 @@ impl Board {
             }
             match checked {
                 Ok(identity) => {
-                    for (name, value) in identity {
-                        if let Some(name) = name
-                            && name.as_str().starts_with("x-pl-")
-                        {
-                            headers.insert(name, value);
-                        }
-                    }
+                    extend_board_headers(&mut headers, identity);
                     bound.note_turn().await;
                     self.status.lock().await.validated = true;
                 }

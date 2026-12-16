@@ -92,9 +92,13 @@ async fn codex_board(
 
 async fn enter_thread(board: &Board) -> Result<Arc<Adapter>, String> {
     let snapshot = board.runtime.provider.snapshot().unwrap();
-    board
+    match board
         .thread_adapter(BANK, None, &snapshot, true, None)
-        .await
+        .await?
+    {
+        super::ThreadAccess::Adapter(adapter) => Ok(adapter),
+        super::ThreadAccess::Recovered(_) => panic!("a board operation must install an adapter"),
+    }
 }
 
 #[tokio::test]
@@ -270,6 +274,7 @@ async fn an_ordinary_call_recovers_a_finished_retry_without_waiting_for_an_unfin
 
     reply.release();
     wait_for_retry_reply(&recovery).await;
+    fixture.answer("attachment", Answer::json(200, json!({"generation":3})));
     let Ok(super::Preparation::Forward(call)) =
         resumed.prepare_call("memory_search", None, &meta).await
     else {
@@ -283,8 +288,132 @@ async fn an_ordinary_call_recovers_a_finished_retry_without_waiting_for_an_unfin
         Some("fixture-agent")
     );
     assert_eq!(fixture.count("/register"), 1);
-    assert_eq!(fixture.count("/attach"), 4);
+    assert_eq!(fixture.count("/attach"), 3);
+    assert_eq!(fixture.count("/attachment"), 1);
     resumed.close().await;
+}
+
+#[tokio::test]
+async fn an_expired_retry_cannot_strand_a_fresh_grant_during_shutdown() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+    previous.close().await;
+    fixture.answer(
+        "attach",
+        Answer::json(400, json!({"error":"attachment_busy"})),
+    );
+    let (answer, mut reply) = Answer::json(200, json!({"generation":3,"lease_until":1})).gated();
+    fixture.answer("attach", answer);
+    let resumed = codex_board(&fixture, &home, |options| options.timing.local_step = LONG).await;
+    let recovery = cancel_at_retry(&resumed, &mut reply).await;
+    reply.release();
+    wait_for_retry_reply(&recovery).await;
+    fixture.answer(
+        "attachment",
+        Answer::json(400, json!({"error":"stale_attachment"})),
+    );
+    fixture.answer("attach", Answer::json(200, json!({"generation":4})));
+
+    // The digest queue holds setup after attach commits and before the
+    // registry can install the adapter. The ordinary call must bypass it.
+    let digest = home.0.join("digests").join(digest_name());
+    let (held, running, release) = gated_job(&digest, || ());
+    drop(held);
+    running.await.unwrap();
+    let queued = state::slow_disk::queued(&digest);
+    let wait_for_setup = || async {
+        tokio::time::timeout(SOON, async {
+            while state::slow_disk::queued(&digest) == queued {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("the granted attach did not reach adapter setup");
+    };
+    let mut search = {
+        let resumed = resumed.clone();
+        tokio::spawn(async move {
+            resumed
+                .prepare_call("memory_search", None, &json!({"threadId":BANK}))
+                .await
+        })
+    };
+    let result = tokio::select! {
+        result = &mut search => Some(result.unwrap()),
+        _ = wait_for_setup() => None,
+    };
+
+    let (forwarded, pending) = if let Some(result) = result {
+        let Ok(super::Preparation::Forward(call)) = result else {
+            panic!("ordinary memory was refused")
+        };
+        let snapshot = resumed.runtime.provider.snapshot().unwrap();
+        let session = resumed
+            .runtime
+            .session
+            .headers(&snapshot, Some(BANK))
+            .unwrap();
+        assert!(
+            call.operation.headers == session,
+            "ordinary memory must use session headers after expiry"
+        );
+        assert_eq!(fixture.count("/attach"), 3);
+        let board_call = {
+            let resumed = resumed.clone();
+            tokio::spawn(async move {
+                resumed
+                    .prepare_call(
+                        "memory_agents",
+                        json!({"action":"update"}).as_object().cloned(),
+                        &json!({"threadId":BANK}),
+                    )
+                    .await
+            })
+        };
+        wait_for_setup().await;
+        (true, board_call)
+    } else {
+        // The previous code reaches setup through the ordinary call.
+        (false, search)
+    };
+
+    let closing = {
+        let resumed = resumed.clone();
+        tokio::spawn(async move { resumed.close().await })
+    };
+    let interrupted = tokio::time::timeout(SOON, pending).await.unwrap().unwrap();
+    if forwarded {
+        assert_eq!(
+            interrupted.err().unwrap().data.unwrap()["operation_outcome"],
+            "not_dispatched"
+        );
+    }
+    drop(release);
+    tokio::time::timeout(SOON, closing).await.unwrap().unwrap();
+    let detached_generation = fixture
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .rfind(|request| request.path.ends_with("/detach"))
+        .map(|request| request.body["generation"].clone());
+    assert!(
+        forwarded,
+        "ordinary memory issued a fresh attach and blocked in setup. Shutdown detached generation {detached_generation:?} instead of 4"
+    );
+    assert_eq!(detached_generation, Some(json!(4)));
+
+    let next = codex_board(&fixture, &home, |_| {}).await;
+    let adapter = enter_thread(&next).await.unwrap();
+    let snapshot = next.runtime.provider.snapshot().unwrap();
+    assert_eq!(
+        adapter.instance_headers(&snapshot).await.unwrap()["x-pl-agent"],
+        "fixture-agent"
+    );
+    assert_eq!(fixture.count("/register"), 1);
+    next.close().await;
 }
 
 #[tokio::test]
