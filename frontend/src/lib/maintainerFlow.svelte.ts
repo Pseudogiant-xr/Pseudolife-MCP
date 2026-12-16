@@ -7,7 +7,7 @@
 // status (passkeys, roles) and the recent sent/inbox messages.
 
 import { untrack } from "svelte";
-import { ApiError } from "./api/client";
+import { ApiError, softError } from "./api/client";
 import {
   maintainerApi,
   type ChallengeBody,
@@ -29,6 +29,7 @@ import {
   SEEN_CHANGES_KEY,
   addToList,
   bootstrapReadiness,
+  challengeFailure,
   changeId,
   failureLine,
   keyNotices,
@@ -68,23 +69,32 @@ function asApiError(e: unknown): ApiError {
 // A status code the routes may answer instead of {available: false, reason}.
 const UNAVAILABLE = new Set(["maintainer_https_required", "maintainer_not_enrolled"]);
 let reloadStatus = false;
+let statusRead: AbortController | null = null;
 
 /**
  * GET /api/maintainer; untracked so an effect calling it never re-runs on
  * its writes. A load asked for while one is in flight runs once more after
  * it, so the re-read after a role change is never dropped.
  */
-export function loadMaintainer(): Promise<void> {
+export function loadMaintainer({ replace = false } = {}): Promise<void> {
   return untrack(async () => {
-    if (maintainer.loading) {
+    if (statusRead && !replace) {
       reloadStatus = true;
       return;
     }
+    // An explicit retry supersedes the stalled read and any queued refresh.
+    statusRead?.abort();
+    const read = new AbortController();
+    statusRead = read;
+    reloadStatus = false;
     maintainer.loading = true;
     try {
-      maintainer.status = await maintainerApi.status();
+      const status = await maintainerApi.status(read.signal);
+      if (read.signal.aborted) return;
+      maintainer.status = status;
       maintainer.error = null;
     } catch (e) {
+      if (read.signal.aborted) return;
       const err = asApiError(e);
       if (UNAVAILABLE.has(err.code)) {
         maintainer.status = { available: false, reason: err.code, passkeys: [] };
@@ -94,13 +104,29 @@ export function loadMaintainer(): Promise<void> {
         if (err.status === 401 || err.status === 403 || err.status === 404) maintainer.status = null;
       }
     } finally {
-      maintainer.loading = false;
+      if (statusRead === read) {
+        statusRead = null;
+        maintainer.loading = false;
+      }
     }
     if (reloadStatus) {
       reloadStatus = false;
       await loadMaintainer();
     }
   });
+}
+
+/** A refused signing challenge may invalidate Settings. Only re-read status. */
+export async function signingChallenge(body: ChallengeBody) {
+  try {
+    const answer = await maintainerApi.challenge(body);
+    const refused = softError(answer);
+    if (refused) throw new ApiError(200, refused, null);
+    return answer;
+  } catch (e) {
+    if (challengeFailure(e).refreshKeys) void loadMaintainer();
+    throw e;
+  }
 }
 
 /** The recent maintainer messages and replies the slot threads show. */

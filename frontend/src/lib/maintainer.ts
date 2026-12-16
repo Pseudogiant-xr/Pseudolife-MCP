@@ -333,7 +333,7 @@ export function signReadiness(input: {
       return {
         ok: false,
         title: "Your passkey needs confirmation",
-        body: "Compare the label and prefix in Settings → Your passkeys with the output on the computer running the daemon. Run this command there only if you created the key and both match.",
+        body: "Compare the label and prefix in Settings → Your passkeys with your enrol-code output on the computer running the daemon. Run this command there only if you created the key and both match.",
         command: `pseudolife-mcp maintainer confirm ${keyPrefix(pending.credential_id)}`,
       };
     }

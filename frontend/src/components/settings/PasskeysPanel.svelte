@@ -134,8 +134,8 @@
   <div class="panel-head">
     <h2 id="{uid}-title" class="panel-title">Your passkeys</h2>
     {#if status?.rp_id}<span class="meta mono" title="The passkeys' site (rp_id)">{status.rp_id}</span>{/if}
-    <button type="button" class="btn btn-secondary btn-sm" disabled={maintainer.loading} onclick={() => loadMaintainer()}>
-      {maintainer.loading ? "Checking passkeys" : "Refresh passkeys"}
+    <button type="button" class="btn btn-secondary btn-sm" onclick={() => loadMaintainer({ replace: true })}>
+      {maintainer.loading ? "Retry passkey check" : "Refresh passkeys"}
     </button>
   </div>
   <p class="caption intro">
@@ -215,8 +215,9 @@
               <p class="caption">This key cannot sign yet. Only confirm a key you just created.</p>
               <ol class="steps">
                 <li>Connect to the computer running the daemon. If it’s on a server, use a terminal on that server.</li>
-                <li>Compare the label and prefix above with the enrolment output or
-                  <code class="mono">pseudolife-mcp maintainer list</code>.</li>
+                <li>Compare the label and prefix above with the output of the
+                  <code class="mono">{ENROL_COMMAND}</code> command you ran for this key.
+                  If you cannot verify that you created it, leave it unconfirmed.</li>
                 <li>If both match, run <code class="mono">pseudolife-mcp maintainer confirm {keyPrefix(k.credential_id)}</code>
                   on that computer. Then choose Refresh passkeys here.</li>
               </ol>

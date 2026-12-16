@@ -4,13 +4,12 @@
   // tap, complete and report. Keyed per request, so its state starts fresh.
   import { untrack } from "svelte";
   import Segmented from "./Segmented.svelte";
-  import { ApiError, softError } from "../lib/api/client";
-  import { maintainerApi, type ChallengeAnswer } from "../lib/api/maintainer";
+  import type { ChallengeAnswer } from "../lib/api/maintainer";
   import {
     DEFAULT_HOLD,
     HOLDS,
     challengeExpiry,
-    challengeFailure,
+    maintainerReason,
     displacedLines,
     failureLine,
     payloadFields,
@@ -18,7 +17,7 @@
     SEND_WAKE,
     signAndComplete,
   } from "../lib/maintainer";
-  import { loadMaintainer, settleSigning, sign, signing, type PendingSign } from "../lib/maintainerFlow.svelte";
+  import { loadMaintainer, settleSigning, sign, signing, signingChallenge, type PendingSign } from "../lib/maintainerFlow.svelte";
   import { nameResolver } from "../lib/board";
   import { fmtClock, fmtDuration, keyPrefix, shortId } from "../lib/format";
   import { loadBoard, store } from "../lib/state.svelte";
@@ -44,9 +43,7 @@
     problem = "";
     const body = req.challenge(Number(hold));
     try {
-      const a = await maintainerApi.challenge(body);
-      const refused = softError(a);
-      if (refused) throw new ApiError(200, refused, null);
+      const a = await signingChallenge(body);
       if (mine !== seq) return null;
       const bad = payloadMismatch(body, a.payload);
       if (bad) {
@@ -59,9 +56,7 @@
     } catch (e) {
       if (mine === seq) {
         answer = null;
-        const failure = challengeFailure(e);
-        problem = sentence(failure.message);
-        if (failure.refreshKeys) void loadMaintainer();
+        problem = sentence(maintainerReason(e));
       }
       return null;
     } finally {
