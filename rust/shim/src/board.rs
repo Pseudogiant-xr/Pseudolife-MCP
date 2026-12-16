@@ -1034,8 +1034,8 @@ impl Board {
             // Reserve part of the re-entry window for the pull attachment.
             now + cutoff.saturating_duration_since(now) / 2
         });
-        // Finish an existing pull grant in pull mode. A newly verified
-        // bridge would require changing the daemon's attachment settings.
+        // Defer verification until we know whether a pull grant needs
+        // replacing. Installing a current pull grant uses no bridge.
         #[cfg(feature = "codex-delivery")]
         let resume_pull = board_call && entry.recovery.has_pull_grant(snapshot.generation()).await;
         #[cfg(feature = "codex-delivery")]
@@ -1063,58 +1063,65 @@ impl Board {
                     thread,
                 )
             });
+            let recovery = entry.recovery.clone();
             #[cfg(feature = "codex-delivery")]
-            let delivery_ready = if !resume_pull
-                && can_connect
-                && self.bridge_enabled.load(Ordering::Acquire)
-            {
-                let verified = before_cutoff(
-                    delivery_cutoff,
-                    Box::pin(async {
-                        let delivery = tokio::time::timeout(
-                            self.options.timing.startup,
-                            delivery::Delivery::connect(
-                                self.options.delivery_url.as_deref().unwrap_or(""),
-                                self.options.delivery_token.as_deref().unwrap_or(""),
-                                thread,
-                            ),
-                        )
-                        .await
-                        .ok()?
-                        .ok()?;
-                        entry.delivery = Some(delivery.clone());
-                        tokio::time::timeout(self.options.timing.startup, delivery.verify())
+            let mut delivery_ready = false;
+            #[cfg(feature = "codex-delivery")]
+            let deferred = if can_connect && self.bridge_enabled.load(Ordering::Acquire) {
+                let verify: futures::future::BoxFuture<'_, bool> = Box::pin(async {
+                    let verified = before_cutoff(
+                        delivery_cutoff,
+                        Box::pin(async {
+                            let delivery = tokio::time::timeout(
+                                self.options.timing.startup,
+                                delivery::Delivery::connect(
+                                    self.options.delivery_url.as_deref().unwrap_or(""),
+                                    self.options.delivery_token.as_deref().unwrap_or(""),
+                                    thread,
+                                ),
+                            )
                             .await
                             .ok()?
-                            .ok()
-                    }),
-                )
-                .await
-                .is_ok_and(|verified| verified.is_some());
-                if verified {
-                    config.wake = true;
+                            .ok()?;
+                            entry.delivery = Some(delivery.clone());
+                            tokio::time::timeout(self.options.timing.startup, delivery.verify())
+                                .await
+                                .ok()?
+                                .ok()
+                        }),
+                    )
+                    .await
+                    .is_ok_and(|verified| verified.is_some());
+                    if !verified {
+                        // A closing connection stays owned by the entry until
+                        // cleanup finishes. Only a verified bridge can pump.
+                        if let Some(delivery) = &entry.delivery
+                            && before_cutoff(delivery_cutoff, delivery.close())
+                                .await
+                                .is_ok()
+                        {
+                            entry.delivery = None;
+                        }
+                        if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) {
+                            crate::stderrln!(
+                                "pseudolife-mcp: Codex live delivery unavailable; using pull coordination."
+                            );
+                        }
+                    }
+                    delivery_ready = verified;
+                    verified
+                });
+                if resume_pull {
+                    Some(verify)
                 } else {
-                    // A closing connection stays owned by the entry until
-                    // cleanup finishes. Only a verified bridge can pump.
-                    if let Some(delivery) = &entry.delivery
-                        && before_cutoff(delivery_cutoff, delivery.close())
-                            .await
-                            .is_ok()
-                    {
-                        entry.delivery = None;
-                    }
-                    if !self.bridge_setup_reported.swap(true, Ordering::AcqRel) {
-                        crate::stderrln!(
-                            "pseudolife-mcp: Codex live delivery unavailable; using pull coordination."
-                        );
-                    }
+                    config.wake = verify.await;
+                    None
                 }
-                verified
             } else {
-                false
+                None
             };
             #[cfg(not(feature = "codex-delivery"))]
-            let delivery_ready = false;
+            let (delivery_ready, deferred) = (false, None);
             let doorbell = self.doorbell.lock().await.clone();
             config.ring = doorbell.is_some();
             // Keep the attachment state machine out of the proxy's stdio
@@ -1123,9 +1130,10 @@ impl Board {
                 config,
                 self.options.timing.startup,
                 self.options.timing.local_step,
-                entry.recovery.clone(),
+                recovery,
                 board_call,
                 cutoff,
+                deferred,
             ))
             .await;
             (result, doorbell, delivery_ready)

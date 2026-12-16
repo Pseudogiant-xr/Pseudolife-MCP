@@ -1605,7 +1605,7 @@ impl Adapter {
         local: Duration,
         total: Option<Duration>,
     ) -> Result<Arc<Self>, Failure> {
-        Self::enter_bounded(config, network, local, total, None).await
+        Self::enter_bounded(config, network, local, total, None, None).await
     }
     pub(super) async fn enter_codex_thread(
         config: Config,
@@ -1614,6 +1614,7 @@ impl Adapter {
         recovery: Arc<AttachmentRecovery>,
         retry_busy: bool,
         cutoff: Option<tokio::time::Instant>,
+        delivery: Option<futures::future::BoxFuture<'_, bool>>,
     ) -> Result<Arc<Self>, Failure> {
         Self::enter_bounded(
             config,
@@ -1625,6 +1626,7 @@ impl Adapter {
                 retry_busy,
                 cutoff,
             }),
+            delivery,
         )
         .await
     }
@@ -1634,6 +1636,7 @@ impl Adapter {
         local: Duration,
         total: Option<Duration>,
         codex: Option<CodexAttach>,
+        delivery: Option<futures::future::BoxFuture<'_, bool>>,
     ) -> Result<Arc<Self>, Failure> {
         let local = Bound {
             step: Some(local),
@@ -1646,7 +1649,7 @@ impl Adapter {
         };
         let mut budget = Budget::new(Some(network), local);
         budget.codex = codex;
-        Self::enter_transport(config, RETIRE_ATTEMPTS, false, &budget).await
+        Self::enter_transport(config, RETIRE_ATTEMPTS, false, &budget, delivery).await
     }
     /// Enter an explicitly local transport, such as the disposable proof,
     /// without consulting ambient HTTP proxy configuration.
@@ -1656,6 +1659,7 @@ impl Adapter {
             RETIRE_ATTEMPTS,
             true,
             &Budget::new(None, Bound::default()),
+            None,
         )
         .await
     }
@@ -1668,6 +1672,7 @@ impl Adapter {
             retires_left,
             false,
             &Budget::new(None, Bound::default()),
+            None,
         )
         .await
     }
@@ -1676,15 +1681,17 @@ impl Adapter {
         retires_left: u8,
         direct: bool,
         budget: &Budget,
+        delivery: Option<futures::future::BoxFuture<'_, bool>>,
     ) -> Result<Arc<Self>, Failure> {
-        let entered = Self::enter_steps(config, retires_left, direct, budget).await;
+        let entered = Self::enter_steps(config, retires_left, direct, budget, delivery).await;
         entered.map_err(|failure| failure.at(budget.step()))
     }
     async fn enter_steps(
-        config: Config,
+        mut config: Config,
         retires_left: u8,
         direct: bool,
         budget: &Budget,
+        mut delivery: Option<futures::future::BoxFuture<'_, bool>>,
     ) -> Result<Arc<Self>, Failure> {
         // A re-entry starts again at the bank check, as each attempt did.
         budget.set(Step::BankCheck);
@@ -1850,6 +1857,7 @@ impl Adapter {
                             retires_left - 1,
                             direct,
                             budget,
+                            delivery,
                         ))
                         .await;
                     }
@@ -1861,6 +1869,9 @@ impl Adapter {
             }
             saved
         } else {
+            if let Some(verify) = delivery.take() {
+                config.wake = verify.await;
+            }
             budget.set(Step::Registration);
             context = budget
                 .network(
@@ -1996,9 +2007,17 @@ impl Adapter {
                 Ok(_) => {}
                 Err(failure)
                     if matches!(failure.code, "stale_attachment" | "unexpected_parameter")
+                        || (failure.status == Some(400)
+                            && failure.code == "unknown_coordination_action")
                         || matches!(failure.status, Some(404 | 405)) => {}
                 Err(failure) => return Err(failure.about(&source)),
             }
+        }
+        if recovered.is_none()
+            && let Some(verify) = delivery.take()
+        {
+            config.wake = verify.await;
+            current(&config.provider, &snapshot)?;
         }
         let agent = identity
             .get("agent_id")
@@ -2157,6 +2176,7 @@ impl Adapter {
                 retires_left - 1,
                 direct,
                 budget,
+                delivery,
             ))
             .await;
         }
@@ -2316,7 +2336,7 @@ impl Adapter {
             start_total: std::sync::Mutex::new(budget.local.total.clone()),
         });
         adapter.note_attach(&attached).await;
-        adapter.update_mailbox(&attached).await;
+        adapter.apply_reply(&attached, !resumed).await;
         if !resumed {
             adapter.bind_route(&attached).await;
         }
@@ -3134,6 +3154,12 @@ impl Adapter {
         }
     }
     pub async fn update_mailbox(&self, value: &Value) {
+        self.apply_reply(value, true).await;
+    }
+
+    // Installation proof refreshes routing and identity markers only. It
+    // says nothing about pending mail until the first real heartbeat.
+    async fn apply_reply(&self, value: &Value, has_mailbox: bool) {
         if self.closing.load(Ordering::Acquire) {
             return;
         }
@@ -3251,21 +3277,21 @@ impl Adapter {
         } else if via {
             self.stood_down.store(true, Ordering::Release);
         }
-        mailbox.count = value.get("pending_count").and_then(Value::as_u64);
-        mailbox.preview = value
-            .get("pending_preview")
-            .and_then(Value::as_array)
-            .filter(|entries| entries.iter().all(valid_preview))
-            .cloned()
-            .unwrap_or_default();
-        // Numbered files wait until the watermark on disk is known: one
-        // numbered below what the hooks saw would be ignored by them. The
-        // digest is still rendered and counted here, so in-band hints go on
-        // (`deliver_hint`); its file is written once the watermark is read
-        // (above). The wake and its `.ring` wait too: the next update judges
-        // them afresh.
         let known = mailbox.watermark_known;
-        {
+        if has_mailbox {
+            mailbox.count = value.get("pending_count").and_then(Value::as_u64);
+            mailbox.preview = value
+                .get("pending_preview")
+                .and_then(Value::as_array)
+                .filter(|entries| entries.iter().all(valid_preview))
+                .cloned()
+                .unwrap_or_default();
+            // Numbered files wait until the watermark on disk is known: one
+            // numbered below what the hooks saw would be ignored by them. The
+            // digest is still rendered and counted here, so in-band hints go on
+            // (`deliver_hint`); its file is written once the watermark is read
+            // (above). The wake and its `.ring` wait too: the next update judges
+            // them afresh.
             let count = mailbox.count.unwrap_or(0);
             let mut digest = render_digest(count, &mailbox.preview);
             if count > 0
@@ -3366,7 +3392,7 @@ impl Adapter {
                 }),
             ));
         }
-        let wake = value.get("wake").filter(|_| known);
+        let wake = value.get("wake").filter(|_| has_mailbox && known);
         let signature = wake.and_then(|wake| {
             let decision = wake.get("decision")?.as_str()?;
             let reason = super::liveness::reason(wake.get("reason")?.as_str()?);
@@ -3383,7 +3409,9 @@ impl Adapter {
         });
         // `signature` is `None` while the watermark is unknown, so neither
         // branch runs then.
-        if known && (mailbox.count.unwrap_or(0) == 0 || (signature.is_none() && self.config.codex))
+        if has_mailbox
+            && known
+            && (mailbox.count.unwrap_or(0) == 0 || (signature.is_none() && self.config.codex))
         {
             mailbox.wake = None;
             mailbox.wake_watermark = None;

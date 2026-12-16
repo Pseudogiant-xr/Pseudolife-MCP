@@ -1012,6 +1012,8 @@ async fn slow_pull_replies_leave_a_current_grant_ready_to_install() {
 #[tokio::test]
 async fn installation_cannot_reuse_a_grant_the_daemon_no_longer_confirms() {
     for (status, lookup, new_grant) in [
+        (400, json!({"error":"unknown_coordination_action"}), true),
+        (403, json!({"error":"unknown_coordination_action"}), false),
         (400, json!({"error":"stale_attachment"}), true),
         (403, json!({"error":"invalid_credential"}), false),
         (
@@ -1034,6 +1036,19 @@ async fn installation_cannot_reuse_a_grant_the_daemon_no_longer_confirms() {
             fixture.answer("attach", Answer::json(200, json!({"generation":4})));
             enter_thread(&resumed).await.unwrap();
             assert_eq!(fixture.count("/attach"), 2);
+            assert!(
+                fixture
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|request| request.path.ends_with("/attach"))
+                    .all(|request| {
+                        let headers = request.headers.to_ascii_lowercase();
+                        headers.contains("x-pl-agent: fixture-agent")
+                            && headers.contains("x-pl-agent-key:")
+                    })
+            );
         } else {
             assert!(enter_thread(&resumed).await.is_err());
             assert_eq!(fixture.count("/attach"), 1);
@@ -1051,6 +1066,120 @@ async fn installation_cannot_reuse_a_grant_the_daemon_no_longer_confirms() {
             .body["generation"]
             .clone();
         assert_eq!(generation, if new_grant { json!(4) } else { json!(3) });
+    }
+}
+
+#[tokio::test]
+async fn install_proof_preserves_mail_hints_until_a_real_empty_heartbeat() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let resumed = codex_board(&fixture, &home, |_| {}).await;
+    let (answer, mut gate) = Answer::json(200, json!({"generation":3})).gated();
+    fixture.answer("attach", answer);
+    let recovery = cancel_at_retry(&resumed, &mut gate).await;
+    gate.release();
+    wait_for_retry_reply(&recovery).await;
+    let digest = home.0.join("digests").join(digest_name());
+    let ring = digest.with_extension("ring");
+    state::private_dir(digest.parent().unwrap()).unwrap();
+    state::atomic_write(&digest, b"17\npending mail\n", None).unwrap();
+    state::atomic_write(&ring, b"17\n", None).unwrap();
+    let proof = Answer::json(
+        200,
+        json!({"generation":3,"wake_enabled":false,"lease_remaining":60}),
+    );
+    let (interrupted, mut checking) = proof.clone().gated();
+    fixture.answer("attachment", interrupted);
+    cancel_at_retry(&resumed, &mut checking).await;
+    checking.release();
+    assert_eq!(std::fs::read(&digest).unwrap(), b"17\npending mail\n");
+    assert_eq!(std::fs::read(&ring).unwrap(), b"17\n");
+    fixture.answer("attachment", proof);
+    let (reply, mut beat) = Answer::json(200, json!({"generation":3,"pending_count":0})).gated();
+    fixture.answer("heartbeat", reply);
+    let _adapter = enter_thread(&resumed).await.unwrap();
+    beat.wait().await;
+    assert_eq!(std::fs::read(&digest).unwrap(), b"17\npending mail\n");
+    assert_eq!(std::fs::read(&ring).unwrap(), b"17\n");
+    assert!(digest.with_extension("agent").exists());
+    beat.release();
+    tokio::time::timeout(SOON, async {
+        while ring.exists() || std::fs::read(&digest).unwrap() == b"17\npending mail\n" {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(fixture.count("/attach"), 1);
+    resumed.close().await;
+}
+
+#[cfg(feature = "codex-delivery")]
+#[tokio::test]
+async fn expired_pull_verifies_delivery_for_its_replacement() {
+    use super::Preparation;
+    for fast in [true, false] {
+        let fixture = Fixture::new(0);
+        let home = Home::new();
+        let (resumed, mut checks, bridge) = resume_with_slow_delivery(&fixture, &home).await;
+        let meta = json!({"threadId":BANK});
+        let list = || async {
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(2000);
+            resumed
+                .prepare_call_before("memory_agents", None, &meta, Some(deadline))
+                .await
+                .unwrap()
+        };
+        let (answer, mut gate) = Answer::json(200, json!({"generation":3})).gated();
+        fixture.answer("attach", answer);
+        let first = list();
+        tokio::pin!(first);
+        let held = tokio::select! {
+            _ = &mut first => panic!("missing initial bridge check"),
+            held = checks.recv() => held.unwrap(),
+        };
+        let Preparation::Forward(reduced) = first.await else {
+            panic!("missing reduced list")
+        };
+        assert!(!reduced.operation.headers.contains_key("x-pl-agent"));
+        drop(held);
+        gate.wait().await;
+        let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+        let recovery = entry.lock().await.recovery.clone();
+        gate.release();
+        wait_for_retry_reply(&recovery).await;
+        fixture.answer(
+            "attachment",
+            Answer::json(400, json!({"error":"stale_attachment"})),
+        );
+        fixture.answer("attach", Answer::json(200, json!({"generation":4})));
+        let second = list();
+        tokio::pin!(second);
+        let release = tokio::select! {
+            _ = &mut second => panic!("replacement skipped bridge verification"),
+            release = checks.recv() => release.unwrap(),
+        };
+        if fast {
+            release.send(()).unwrap();
+        }
+        let Preparation::Forward(full) = second.await else {
+            panic!("missing full list")
+        };
+        assert_eq!(full.operation.headers["x-pl-agent"], "fixture-agent");
+        assert_eq!(fixture.count("/attach"), 4);
+        let wake = fixture
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|request| request.path.ends_with("/attach"))
+            .unwrap()
+            .body["wake_enabled"]
+            .clone();
+        assert_eq!(wake, json!(fast));
+        resumed.close().await;
+        bridge.abort();
     }
 }
 
