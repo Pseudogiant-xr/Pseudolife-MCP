@@ -1003,7 +1003,6 @@ impl Budget {
         self.network("attach", async {
             if let Some(codex) = &self.codex {
                 codex
-                    .recovery
                     .send(client, config, snapshot, headers, identity, body)
                     .await
             } else {
@@ -1080,6 +1079,7 @@ struct RetryAttach {
     attachment: Value,
     reply: Option<tokio::task::JoinHandle<(tokio::time::Instant, Result<Value, Failure>)>>,
     credential_generation: crate::credentials::Generation,
+    busy_without_wait: bool,
     generation: Option<i64>,
     previous_grant: bool,
 }
@@ -1087,20 +1087,11 @@ struct RetryAttach {
 pub(super) struct SettledAttach {
     pub finished_at: tokio::time::Instant,
     pub credential_generation: crate::credentials::Generation,
+    pub busy_without_wait: bool,
     pub outcome: Result<Value, Failure>,
 }
 
-impl AttachmentRecovery {
-    #[cfg(test)]
-    pub(super) async fn reply_finished(&self) -> bool {
-        self.attempt
-            .lock()
-            .await
-            .as_ref()
-            .and_then(|attempt| attempt.reply.as_ref())
-            .is_some_and(|reply| reply.is_finished())
-    }
-
+impl CodexAttach {
     async fn send(
         &self,
         client: &Client,
@@ -1116,7 +1107,7 @@ impl AttachmentRecovery {
             snapshot.clone(),
             body.clone(),
         );
-        let mut slot = self.attempt.lock().await;
+        let mut slot = self.recovery.attempt.lock().await;
         let previous = slot.as_ref().filter(|attempt| {
             attempt.identity == *identity && attempt.attachment == body["attachment_id"]
         });
@@ -1133,11 +1124,28 @@ impl AttachmentRecovery {
                 (tokio::time::Instant::now(), outcome)
             })),
             credential_generation: snapshot.generation().clone(),
+            busy_without_wait: !self.retry_busy,
             generation,
             previous_grant,
         });
         drop(slot);
-        self.settle().await.expect("the retry just started").outcome
+        self.recovery
+            .settle()
+            .await
+            .expect("the attach just started")
+            .outcome
+    }
+}
+
+impl AttachmentRecovery {
+    #[cfg(test)]
+    pub(super) async fn reply_finished(&self) -> bool {
+        self.attempt
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|attempt| attempt.reply.as_ref())
+            .is_some_and(|reply| reply.is_finished())
     }
 
     pub(super) async fn in_flight(&self) -> bool {
@@ -1168,6 +1176,7 @@ impl AttachmentRecovery {
         });
         attempt.reply = None;
         let credential_generation = attempt.credential_generation.clone();
+        let busy_without_wait = attempt.busy_without_wait;
         match &outcome {
             Ok(value) => attempt.generation = value.get("generation").and_then(Value::as_i64),
             Err(failure) if matches!(failure.status, Some(400..=499)) => {
@@ -1181,6 +1190,7 @@ impl AttachmentRecovery {
         Some(SettledAttach {
             finished_at,
             credential_generation,
+            busy_without_wait,
             outcome,
         })
     }
@@ -2054,7 +2064,6 @@ impl Adapter {
                             .check_binding(&identity)
                             .map_err(|_| Failure::binding(&context, &identity).about(&source))?;
                         let result = codex
-                            .recovery
                             .send(
                                 &client,
                                 &config,

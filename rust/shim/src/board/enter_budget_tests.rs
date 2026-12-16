@@ -468,6 +468,53 @@ async fn a_late_busy_reply_uses_the_cooldown_until_the_next_attachment_attempt()
     resumed.close().await;
 }
 
+#[tokio::test]
+async fn a_cancelled_ordinary_attach_allows_the_next_board_call_after_detach() {
+    let fixture = Fixture::new(0);
+    let home = Home::new();
+    let previous = codex_board(&fixture, &home, |_| {}).await;
+    enter_thread(&previous).await.unwrap();
+
+    let (busy, mut reply) = Answer::json(400, json!({"error":"attachment_busy"})).gated();
+    fixture.answer("attach", busy);
+    let resumed = codex_board(&fixture, &home, |options| {
+        options.timing.registry_retry = LONG;
+    })
+    .await;
+    let ordinary = {
+        let resumed = resumed.clone();
+        tokio::spawn(async move {
+            resumed
+                .prepare_call("memory_search", None, &json!({"threadId":BANK}))
+                .await
+        })
+    };
+    reply.wait().await;
+    ordinary.abort();
+    assert!(matches!(ordinary.await, Err(error) if error.is_cancelled()));
+    let entry = resumed.threads.lock().await.get(BANK).unwrap().clone();
+    let recovery = entry.lock().await.recovery.clone();
+    reply.release();
+    wait_for_retry_reply(&recovery).await;
+    previous.close().await;
+    assert_eq!(fixture.count("/detach"), 1);
+
+    let meta = json!({"threadId":BANK});
+    let Ok(super::Preparation::Forward(list)) =
+        resumed.prepare_call("memory_agents", None, &meta).await
+    else {
+        panic!("the next board list was refused")
+    };
+    assert!(
+        list.operation.headers.contains_key("x-pl-agent"),
+        "the next board list was reduced after the cancelled search and predecessor detach"
+    );
+    assert_eq!(list.operation.headers["x-pl-agent"], "fixture-agent");
+    assert_eq!(fixture.count("/attach"), 3);
+    assert_eq!(fixture.count("/register"), 1);
+    resumed.close().await;
+}
+
 /// `Adapter::enter_within` with no start total, as a Codex thread enters.
 async fn enter_within(
     config: super::adapter::Config,

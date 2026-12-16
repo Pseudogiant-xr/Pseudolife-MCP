@@ -976,7 +976,7 @@ impl Board {
                     ThreadRetry {
                         generation: settled.credential_generation,
                         failed_at: settled.finished_at,
-                        busy_without_wait: false,
+                        busy_without_wait: settled.busy_without_wait,
                     },
                     &failure,
                 );
