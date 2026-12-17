@@ -24,7 +24,7 @@ import {
   type SigninDeps,
 } from "./signin";
 import { sign } from "./maintainerFlow.svelte";
-import { readKey, writeKey } from "./storage";
+import { readKey, SIGNOUT_KEY, writeKey } from "./storage";
 import { saveToken, ui } from "./state.svelte";
 
 export type Tone = "info" | "warn" | "danger";
@@ -64,9 +64,21 @@ export function cancelSignin() {
   answerReplace(false);
 }
 
-async function ready(signal: AbortSignal): Promise<boolean> {
+// Snapshot before the first await, including startup recovery. The submission
+// and paste paths recheck this decision inside the cross-tab write lock.
+function beginSignin() {
+  const signal = attempt.signal;
+  const revision = readKey(SIGNOUT_KEY);
+  const cancelled = () => signal.aborted || !ui.tokenOpen || accountChanged() || readKey(SIGNOUT_KEY) !== revision;
+  return { signal, cancelled };
+}
+
+async function ready(cancelled: () => boolean): Promise<boolean> {
   await settleOnStart();
-  if (signal.aborted || !ui.tokenOpen || accountChanged()) return false;
+  if (cancelled()) {
+    say(MESSAGES.cancelled, "info");
+    return false;
+  }
   if (readKey(PENDING_KEY)) {
     say(MESSAGES.unconfirmed, "warn");
     return false;
@@ -76,16 +88,16 @@ async function ready(signal: AbortSignal): Promise<boolean> {
 
 export async function pasteToken(raw: string) {
   if (signinFlow.busy) return;
-  const signal = attempt.signal;
+  const { cancelled } = beginSignin();
   const token = raw.trim();
   signinFlow.busy = true;
   say("Checking the token…");
   try {
-    if (!await ready(signal)) return;
+    if (!await ready(cancelled)) return;
     const health = await api.health().catch(() => null);
-    if (signal.aborted || accountChanged()) return;
+    if (cancelled()) return say(MESSAGES.cancelled, "info");
     const result = await verifyToken(token, health?.auth, deps().fetch);
-    if (signal.aborted) return;
+    if (cancelled()) return say(MESSAGES.cancelled, "info");
     if (result !== "accepted") {
       say({
         invalid: "Paste just the token without control characters or smart quotes.",
@@ -95,7 +107,7 @@ export async function pasteToken(raw: string) {
       }[result], "warn");
       return;
     }
-    if (!await saveToken(token, signal)) say("Could not change the saved sign-in. Reload and check site storage.", "warn");
+    if (!await saveToken(token, cancelled)) say("Could not change the saved sign-in. Reload and check site storage.", "warn");
   } finally {
     signinFlow.busy = false;
   }
@@ -141,9 +153,9 @@ export async function signInWithCode(raw: string): Promise<void> {
   signinFlow.busy = true;
   say("Signing in.");
   try {
-    const signal = attempt.signal;
-    if (!await ready(signal)) return;
-    finish(await redeem(raw, { ...deps(), cancelled: () => signal.aborted || accountChanged() }));
+    const { cancelled } = beginSignin();
+    if (!await ready(cancelled)) return;
+    finish(await redeem(raw, { ...deps(), cancelled }));
   } finally {
     signinFlow.busy = false;
   }
@@ -158,10 +170,9 @@ export async function signInWithPasskey(): Promise<void> {
   signinFlow.busy = true;
   say("Waiting for your passkey.");
   try {
-    const signal = attempt.signal;
-    if (!await ready(signal)) return;
-    const r = await redeemPasskey({ ...deps(), sign: (key) => sign(key, signal),
-      cancelled: () => signal.aborted || !ui.tokenOpen || accountChanged() });
+    const { signal, cancelled } = beginSignin();
+    if (!await ready(cancelled)) return;
+    const r = await redeemPasskey({ ...deps(), sign: (key) => sign(key, signal), cancelled });
     if (r.kind === "cancelled" && !ui.tokenOpen) return;
     finish(r);
   } finally {
@@ -191,14 +202,13 @@ async function signInWithLink(code: string): Promise<void> {
   say("Signing in.");
   // Closing the dialog cancels the link: checked after every wait, so a
   // closed dialog never gets a question or a redemption later.
-  const signal = attempt.signal;
-  const closed = () => signal.aborted || !ui.tokenOpen || accountChanged();
+  const { cancelled } = beginSignin();
   try {
-    if (!await ready(signal)) return;
+    if (!await ready(cancelled)) return;
     let health: unknown = null;
     try {
       health = await api.health();
-      if (closed()) return;
+      if (cancelled()) return say(MESSAGES.cancelled, "info");
     } catch {
       say("The daemon did not answer, so this link could not sign in. Check that it is running, then open the link again.", "danger");
       return;
@@ -218,7 +228,7 @@ async function signInWithLink(code: string): Promise<void> {
       return;
     }
     const current = await currentSignin(deps());
-    if (closed()) return;
+    if (cancelled()) return say(MESSAGES.cancelled, "info");
     // Always a click before a link signs in: a link someone else sent must
     // not sign this browser in as them (login CSRF), and must not replace a
     // working sign-in.
@@ -228,14 +238,14 @@ async function signInWithLink(code: string): Promise<void> {
       replacing ? replaceQuestion(current.state === "works" ? current.principal : null) : LINK_QUESTION,
       replacing,
     );
-    if (closed()) return;
+    if (cancelled()) return say(MESSAGES.cancelled, "info");
     if (!go) {
       ui.tokenOpen = false;
       if (replacing) toast("Kept this browser's sign-in. The link was not used.", "info");
       return;
     }
     say("Signing in.");
-    finish(await redeem(code, { ...deps(), cancelled: closed }));
+    finish(await redeem(code, { ...deps(), cancelled }));
   } finally {
     signinFlow.busy = false;
   }

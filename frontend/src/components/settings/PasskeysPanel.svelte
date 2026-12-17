@@ -165,8 +165,10 @@
       <details class="blocked">
         <summary>Set up the passkey address on the daemon host</summary>
         <p>For a browser on the computer running the daemon, the owner can run
-          <code>pseudolife-mcp maintainer setup --local</code> there and open the resulting
-          <code>http://localhost</code> address. This works only on that computer.</p>
+          <code>pseudolife-mcp maintainer setup --local --port 8765</code> there.
+          Replace 8765 with the daemon’s port on that host, not the public proxy port.
+          Keep <code>--port</code> and its value when resuming after a restart, even if the reminder omits them.
+          Open the resulting <code>http://localhost</code> address on that computer.</p>
         <p>For other devices, serve the Console over HTTPS. The owner sets
           <code>coordination.maintainer.rp_id</code> and <code>coordination.maintainer.origin</code>
           in <code>config.yaml</code> on the daemon host, restarts the daemon and opens that address.

@@ -179,9 +179,10 @@
           <p class="caption">A new browser can’t create its own access. Use your installation’s sign-in link
             or a code from a Console that has your client token. If neither is available and you have no
             sign-in passkey, run <code>pseudolife-mcp console</code> in the terminal of a registered client.
-            Without a configured HTTPS address, do this on the computer running the daemon using its local
-            address (for example <code>http://127.0.0.1:8765</code>) and open the link there.
-            Remote browsers need the configured HTTPS address. Keep the link and code private.</p>
+            Without a configured passkey address, run it on the daemon host. For that command, set
+            <code>PSEUDOLIFE_MCP_DAEMON_URL</code> to the daemon’s loopback address
+            (for example <code>http://127.0.0.1:8765</code>, using the actual host port).
+            Open the link there. Remote browsers need the configured HTTPS address. Keep the link and code private.</p>
         </details>
       {/if}
       <details bind:open={advanced}>

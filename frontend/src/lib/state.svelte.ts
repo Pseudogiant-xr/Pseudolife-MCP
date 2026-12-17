@@ -8,7 +8,7 @@ import { settleConfirm, toast } from "./overlay.svelte";
 import { settlePick } from "./reviewRunner.svelte";
 import type { BoardSnapshot, Health, Overview } from "./api/types";
 import { DEFAULT_ROUTE, resolveRoute } from "./nav";
-import { changeSignin, readKey, THEME_KEY, TOKEN_KEY, writeKey } from "./storage";
+import { changeSignin, readKey, SIGNOUT_KEY, THEME_KEY, TOKEN_KEY, writeKey } from "./storage";
 
 export type Theme = "dark" | "light";
 
@@ -137,13 +137,18 @@ function clearReplacement(pending: string): boolean {
 /** A confirmed self-revoke must abandon an earlier sign-in before sending:
  * even a lost answer or a closed tab must not restore that pending session. */
 export function prepareSignOut(pending: string): Promise<boolean> {
-  return changeSignin(async () => clearReplacement(pending), false);
+  return changeSignin(async () => {
+    if (!clearReplacement(pending)) return false;
+    const revision = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    writeKey(SIGNOUT_KEY, revision);
+    return readKey(SIGNOUT_KEY) === revision;
+  }, false);
 }
 
 /** Change accounts only after checking that this tab still owns the saved sign-in. */
-export function saveToken(token: string, signal?: AbortSignal, pending = ""): Promise<boolean> {
+export function saveToken(token: string, cancelled?: () => boolean, pending = ""): Promise<boolean> {
   return changeSignin(async () => {
-    if (signal?.aborted || (token && pending) || !clearReplacement(pending)) return false;
+    if (cancelled?.() || (token && pending) || !clearReplacement(pending)) return false;
     writeKey(TOKEN_KEY, token);
     if (readKey(TOKEN_KEY) !== token) return false;
     ui.accountStale = true;

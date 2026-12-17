@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { TOKEN_KEY } from "./storage";
+import { SIGNOUT_KEY, TOKEN_KEY } from "./storage";
 import { matchNav } from "./nav";
 import { PENDING_AT_KEY, PENDING_KEY, verifyToken, validSessions } from "./signin";
 import { bootstrapReadiness } from "./maintainer";
@@ -85,11 +85,51 @@ describe("Console access", () => {
     }
   });
 
+  it("invalidates earlier verification before revoke returns and allows a later sign-in", async () => {
+    const saved = new Map([[TOKEN_KEY, "original"]]);
+    vi.stubGlobal("location", { hash: "#/settings", origin: "https://example.test", reload: vi.fn() });
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key),
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let verifying!: () => void;
+    const started = new Promise<void>((resolve) => { verifying = resolve; });
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "/health") return Response.json({ auth: true });
+      verifying();
+      await held;
+      return Response.json({ sessions: [], available: true, operator: false });
+    });
+    vi.resetModules();
+    try {
+      const { prepareSignOut, saveToken, ui } = await import("./state.svelte");
+      const { pasteToken } = await import("./signinFlow.svelte");
+      ui.tokenOpen = true;
+      const early = pasteToken("earlier");
+      await started;
+      expect(await prepareSignOut("")).toBe(true);
+      release();
+      await early;
+      expect(saved.get(TOKEN_KEY)).toBe("original");
+      await pasteToken("later");
+      expect(saved.get(TOKEN_KEY)).toBe("later");
+      expect(await saveToken("")).toBe(false);
+      expect(saved.get(TOKEN_KEY)).toBe("later");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("abandons the confirmed pending attempt before revoke, even if its reply is lost", async () => {
     const saved = new Map([[TOKEN_KEY, "original"], [PENDING_KEY, "new"], [PENDING_AT_KEY, "time"]]);
     vi.stubGlobal("location", { hash: "#/settings" });
     vi.stubGlobal("localStorage", {
       getItem: (key: string) => saved.get(key),
+      setItem: (key: string, value: string) => saved.set(key, value),
       removeItem: (key: string) => saved.delete(key),
     });
     vi.resetModules();
@@ -98,7 +138,10 @@ describe("Console access", () => {
       expect(await prepareSignOut("older")).toBe(false);
       expect(saved.get(PENDING_KEY)).toBe("new");
       expect(await prepareSignOut("new")).toBe(true);
-      expect([...saved]).toEqual([[TOKEN_KEY, "original"]]);
+      expect(saved.get(SIGNOUT_KEY)).toBeTruthy();
+      expect(saved.get(TOKEN_KEY)).toBe("original");
+      expect(saved.has(PENDING_KEY)).toBe(false);
+      expect(saved.has(PENDING_AT_KEY)).toBe(false);
       saved.set(TOKEN_KEY, "replacement");
       expect(await prepareSignOut("")).toBe(false);
       expect(saved.get(TOKEN_KEY)).toBe("replacement");
