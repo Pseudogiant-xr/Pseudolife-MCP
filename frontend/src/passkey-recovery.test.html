@@ -95,6 +95,22 @@
     check(challenges === 2 && enrolments === 1, "Expected one bootstrap challenge and one enrolment");
     check(!button("Create the passkey") && target.textContent.includes("replacement-") && target.textContent.includes("cannot sign or approve itself"),
       "Expected the replacement key to need host confirmation");
+
+    maintainerApi.status = async () => ({ available: false, reason: "maintainer_https_required", passkeys: [] });
+    button("Refresh passkeys").click();
+    await rendered();
+    const setup = [...target.querySelectorAll("details")].find((el) => el.querySelector("summary")?.textContent.includes("daemon host"));
+    check(setup, "Missing host setup guidance");
+    setup.querySelector("summary").click();
+    const commands = [...setup.querySelectorAll("code")].map((el) => el.textContent);
+    const native = "pseudolife-mcp maintainer setup --local --port PORT";
+    check(commands.includes(native) && commands.includes(native + " --container NAME"),
+      "Distinguish native and Docker setup targets");
+    check(commands.includes("pseudolife-mcp-daemon"), "Warn about automatic Docker selection");
+    check(setup.textContent.includes("publishes") && setup.textContent.includes("proposed restart"),
+      "Check the container against the published host port before consent");
+    check(setup.textContent.includes("retry") && setup.textContent.includes("same command"),
+      "Preserve both selectors on retry");
     result.textContent = "Passed";
   } catch (error) {
     result.textContent = "Failed: " + error.message;

@@ -164,10 +164,19 @@
       </p>
       <details class="blocked">
         <summary>Set up the passkey address on the daemon host</summary>
-        <p>For a browser on the computer running the daemon, the owner can run
-          <code>pseudolife-mcp maintainer setup --local --port 8765</code> there.
-          Replace 8765 with the daemon’s port on that host, not the public proxy port.
-          Keep <code>--port</code> and its value when resuming after a restart, even if the reminder omits them.
+        <p>For local access, the owner runs setup on the daemon host with that daemon’s configuration.
+          Replace <code>PORT</code> with its HTTP port on the host, not a proxy’s public port.</p>
+        <p><strong>Native installation.</strong> If Docker has a container named
+          <code>pseudolife-mcp-daemon</code>, stop here. Setup may select it automatically. Otherwise run
+          <code>pseudolife-mcp maintainer setup --local --port PORT</code>.
+          Stop if setup selects a Docker container or a different configuration file.</p>
+        <p><strong>Docker.</strong> Find the container that publishes this host port.
+          Replace <code>NAME</code> with its container name and run
+          <code>pseudolife-mcp maintainer setup --local --port PORT --container NAME</code>.
+          Before approving, check that the proposed restart names that same container.
+          Stop if the target is unclear or doesn’t match.</p>
+        <p>After a restart or on retry, recheck the target and use the same command with
+          <code>--port</code> and, for Docker, <code>--container</code>, even if the reminder omits them.
           Open the resulting <code>http://localhost</code> address on that computer.</p>
         <p>For other devices, serve the Console over HTTPS. The owner sets
           <code>coordination.maintainer.rp_id</code> and <code>coordination.maintainer.origin</code>
