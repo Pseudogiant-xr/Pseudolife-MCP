@@ -89,7 +89,7 @@
     <p class="caption address">{location.origin}</p>
 
     {#if ui.settingsDirty}
-      <p role="status">Changing sign-in would discard your settings edits. Close this dialog and save or discard them first.</p>
+      <p role="status">Changing sign-in would discard your settings edits. Close this dialog and save or discard them first. If you opened a sign-in link, reopen it afterwards.</p>
       <button class="btn btn-secondary" onclick={close}>Return to settings</button>
     {:else if signinFlow.question}
       <p class="question" role="alert">{signinFlow.question}</p>
@@ -154,7 +154,7 @@
             Enter the 12 characters here. Never use someone else’s code.
           </p>
           {#if passkeyElsewhere}
-            <p class="caption">Passkey sign-in works at your Console's HTTPS address.</p>
+            <p class="caption">Use the configured HTTPS address, or localhost on the daemon host for local setup.</p>
           {/if}
         </form>
       {:else if choices.passkey}
@@ -178,9 +178,10 @@
           <summary>First visit or no way to sign in?</summary>
           <p class="caption">A new browser can’t create its own access. Use your installation’s sign-in link
             or a code from a Console that has your client token. If neither is available and you have no
-            sign-in passkey, use the terminal on a computer already registered with this bank.
-            Run <code>pseudolife-mcp console</code> there and confirm the link you requested.
-            Keep the link and code private.</p>
+            sign-in passkey, run <code>pseudolife-mcp console</code> in the terminal of a registered client.
+            Without a configured HTTPS address, do this on the computer running the daemon using its local
+            address (for example <code>http://127.0.0.1:8765</code>) and open the link there.
+            Remote browsers need the configured HTTPS address. Keep the link and code private.</p>
         </details>
       {/if}
       <details bind:open={advanced}>

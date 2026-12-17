@@ -66,6 +66,12 @@ export function setSubtitle(route: string, subtitle: string): void {
 export function startRouter(): () => void {
   const onHash = () => {
     const next = parseHash();
+    if (next.route === "signin" && ui.settingsDirty) {
+      // Scrub the link without unmounting Settings or retaining the code.
+      history.replaceState(history.state, "", hrefTo(ui.route, ui.query));
+      ui.tokenOpen = true;
+      return;
+    }
     if (next.route !== ui.route) {
       window.scrollTo(0, 0);
       requestAnimationFrame(() => {
@@ -122,15 +128,22 @@ export function toggleTheme(): void {
   applyTheme(ui.theme === "dark" ? "light" : "dark");
 }
 
+function clearReplacement(pending: string): boolean {
+  if (accountChanged() || ui.settingsDirty || readKey(PENDING_KEY) !== pending) return false;
+  if (pending) dropPending({ read: readKey, write: writeKey }, pending);
+  return !readKey(PENDING_KEY);
+}
+
+/** A confirmed self-revoke must abandon an earlier sign-in before sending:
+ * even a lost answer or a closed tab must not restore that pending session. */
+export function prepareSignOut(pending: string): Promise<boolean> {
+  return changeSignin(async () => clearReplacement(pending), false);
+}
+
 /** Change accounts only after checking that this tab still owns the saved sign-in. */
 export function saveToken(token: string, signal?: AbortSignal, pending = ""): Promise<boolean> {
   return changeSignin(async () => {
-    if (signal?.aborted || accountChanged() || ui.settingsDirty || readKey(PENDING_KEY) !== pending) return false;
-    // Only an explicit, confirmed local forget can abandon an interrupted attempt.
-    if (!token && pending) {
-      dropPending({ read: readKey, write: writeKey }, pending);
-      if (readKey(PENDING_KEY)) return false;
-    }
+    if (signal?.aborted || (token && pending) || !clearReplacement(pending)) return false;
     writeKey(TOKEN_KEY, token);
     if (readKey(TOKEN_KEY) !== token) return false;
     ui.accountStale = true;

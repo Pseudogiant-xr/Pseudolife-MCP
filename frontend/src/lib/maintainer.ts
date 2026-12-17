@@ -281,8 +281,8 @@ function statusBlocked(status: MaintainerStatus | null, statusError: ApiError | 
       case "maintainer_https_required":
         return {
           ok: false,
-          title: "Passkeys need HTTPS at a fixed name",
-          body: "The bank has no usable passkey address. Refresh after the owner finishes HTTPS setup.",
+          title: "Passkeys need HTTPS or localhost",
+          body: "The bank has no usable passkey address. See Your passkeys in Console Settings for local or remote setup.",
         };
       case "maintainer_not_enrolled":
         // Only a successful read can defer to the pending/quarantined key list.
@@ -390,7 +390,7 @@ export function bootstrapReadiness(input: {
 // ---- errors -------------------------------------------------------------------------
 
 const REASONS: Record<string, string> = {
-  maintainer_https_required: "passkeys need HTTPS at the configured address, and this daemon has none set up.",
+  maintainer_https_required: "passkeys need a configured HTTPS or localhost address. Check Your passkeys in Console Settings.",
   maintainer_not_enrolled: "no passkey can sign yet. Check the current key status in Settings → Your passkeys.",
   challenge_expired: "the signature came after the two-minute challenge ran out. Try again.",
   challenge_spent: "that signature was already used once. Try again for a fresh challenge.",

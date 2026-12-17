@@ -288,7 +288,7 @@ describe("readiness", () => {
 
   it("distinguishes setup, verified empty and pending keys on the Board", () => {
     const https = ready({ available: false, reason: "maintainer_https_required" });
-    expect(!https.ok && https.title).toContain("HTTPS");
+    expect(!https.ok && https.title).toContain("HTTPS or localhost");
     const empty = ready({ available: false, reason: "maintainer_not_enrolled", passkeys: [] });
     expect(!empty.ok && empty.body).toContain("Console Settings");
     const pending = ready({ available: false, reason: "maintainer_not_enrolled",

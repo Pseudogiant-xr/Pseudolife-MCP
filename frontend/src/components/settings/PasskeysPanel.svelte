@@ -159,15 +159,18 @@
     {/if}
     {#if status.reason === "maintainer_https_required"}
       <p class="blocked" role="status">
-        <span class="blocked-title">Passkeys need HTTPS at a fixed name.</span>
+        <span class="blocked-title">Passkeys need a fixed address.</span>
         The bank owner must finish setup before you can add a key. Refresh passkeys to check again.
       </p>
       <details class="blocked">
         <summary>Set up the passkey address on the daemon host</summary>
-        On the computer running the daemon, the owner must serve the Console over HTTPS,
-        set <code>coordination.maintainer.rp_id</code> and <code>coordination.maintainer.origin</code>
-        in <code>config.yaml</code>, then restart the daemon and open that address.
-        The configuration guide covers setup under “Maintainer messages and roles from the Console”.
+        <p>For a browser on the computer running the daemon, the owner can run
+          <code>pseudolife-mcp maintainer setup --local</code> there and open the resulting
+          <code>http://localhost</code> address. This works only on that computer.</p>
+        <p>For other devices, serve the Console over HTTPS. The owner sets
+          <code>coordination.maintainer.rp_id</code> and <code>coordination.maintainer.origin</code>
+          in <code>config.yaml</code> on the daemon host, restarts the daemon and opens that address.
+          See “Maintainer messages and roles from the Console” in the configuration guide.</p>
       </details>
     {/if}
 

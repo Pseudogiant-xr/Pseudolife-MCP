@@ -613,7 +613,7 @@ describe("redeemPasskey", () => {
   it.each([
     [409, { error: "passkey_signin_unavailable", hint: "No passkey can sign in yet: run `pseudolife-mcp console` on the daemon's host." }, "passkey_unavailable", /Use this passkey to sign in/],
     [409, { error: "passkey_signin_unavailable" }, "passkey_unavailable", /Use this passkey to sign in/],
-    [403, { error: "forbidden_origin" }, "forbidden_origin", /^Passkey sign-in works at your Console's HTTPS address; open the Console there, or sign in with a code\.$/],
+    [403, { error: "forbidden_origin" }, "forbidden_origin", /HTTPS address, localhost on the daemon host.*sign-in code/],
     [429, { error: "rate_limited" }, "rate_limited", /in a minute/],
     [400, { error: "invalid_request" }, "http", /HTTP 400, invalid_request/],
     [415, { error: "unsupported_media_type" }, "http", /HTTP 415/],
@@ -748,7 +748,7 @@ describe("Use this passkey to sign in", () => {
   });
 
   it.each([
-    [409, "maintainer_https_required", /passkeys need HTTPS/],
+    [409, "maintainer_https_required", /HTTPS or localhost/],
     [403, "assertion_invalid", /did not accept the passkey's signature/],
     [410, "challenge_expired", /two-minute challenge ran out/],
     [410, "challenge_spent", /already used once/],

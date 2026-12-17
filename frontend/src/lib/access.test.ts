@@ -85,6 +85,53 @@ describe("Console access", () => {
     }
   });
 
+  it("abandons the confirmed pending attempt before revoke, even if its reply is lost", async () => {
+    const saved = new Map([[TOKEN_KEY, "original"], [PENDING_KEY, "new"], [PENDING_AT_KEY, "time"]]);
+    vi.stubGlobal("location", { hash: "#/settings" });
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key),
+      removeItem: (key: string) => saved.delete(key),
+    });
+    vi.resetModules();
+    try {
+      const { prepareSignOut } = await import("./state.svelte");
+      expect(await prepareSignOut("older")).toBe(false);
+      expect(saved.get(PENDING_KEY)).toBe("new");
+      expect(await prepareSignOut("new")).toBe(true);
+      expect([...saved]).toEqual([[TOKEN_KEY, "original"]]);
+      saved.set(TOKEN_KEY, "replacement");
+      expect(await prepareSignOut("")).toBe(false);
+      expect(saved.get(TOKEN_KEY)).toBe("replacement");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("strips a sign-in link before it can unmount settings with unsaved edits", async () => {
+    const events = new EventTarget();
+    const replaceState = vi.fn();
+    vi.stubGlobal("window", events);
+    vi.stubGlobal("location", { hash: "#/settings?section=browsers" });
+    vi.stubGlobal("history", { state: null, replaceState });
+    vi.resetModules();
+    try {
+      const { ui, startRouter } = await import("./state.svelte");
+      const stop = startRouter();
+      ui.settingsDirty = true;
+      location.hash = "#/signin?code=example&to=board";
+      events.dispatchEvent(new Event("hashchange"));
+      expect(replaceState).toHaveBeenCalledWith(null, "", "#/settings?section=browsers");
+      expect(ui.route).toBe("settings");
+      expect(ui.tokenOpen).toBe(true);
+      expect(ui.query).toEqual({ section: "browsers" });
+      stop();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("distinguishes an empty list from an incomplete answer", () => {
     expect(validSessions({ sessions: [], operator: false, available: true })).toBe(true);
     expect(validSessions({ sessions: [null], operator: true })).toBe(false);

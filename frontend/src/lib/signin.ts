@@ -252,7 +252,7 @@ export const MESSAGES = {
     "Sign-in needs this Console at https or on this machine (localhost); open it there, or use Advanced.",
   cancelled: "Sign-in cancelled.",
   passkeyForbiddenOrigin:
-    "Passkey sign-in works at your Console's HTTPS address; open the Console there, or sign in with a code.",
+    "Use the configured HTTPS address, localhost on the daemon host for local setup, or a sign-in code.",
   passkeyRefused: "The passkey sign-in was not accepted. Try again; if it keeps failing, sign in with a code.",
   passkeyUnavailable:
     'No passkey is ready for sign-in here. Use a code or a client token, then check Console Settings → Your passkeys. An active key may need “Use this passkey to sign in”.',

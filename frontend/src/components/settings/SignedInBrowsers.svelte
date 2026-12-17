@@ -10,8 +10,9 @@
   import { actionError, explainError } from "../../lib/errors";
   import { fmtDateTime, fmtRelative } from "../../lib/format";
   import { confirm, toast } from "../../lib/overlay.svelte";
-  import { methodText, normalizeCode, validSessions, sortSessions, type ConsoleSession, type ConsoleSessions } from "../../lib/signin";
-  import { saveToken, ui } from "../../lib/state.svelte";
+  import { readKey } from "../../lib/storage";
+  import { PENDING_KEY, methodText, normalizeCode, validSessions, sortSessions, type ConsoleSession, type ConsoleSessions } from "../../lib/signin";
+  import { prepareSignOut, saveToken, ui } from "../../lib/state.svelte";
 
   const uid = $props.id();
 
@@ -92,10 +93,13 @@
   async function revoke(s: ConsoleSession) {
     if (busy || error || loading || ui.accountStale || (s.current && ui.settingsDirty)) return;
     const mine = seq;
+    const pending = s.current ? readKey(PENDING_KEY) : "";
     const ok = await confirm({
       title: s.current ? "Sign this browser out?" : `Revoke ${s.label || "this browser"}?`,
       message: s.current
-        ? "This browser's sign-in ends now, and the Console asks you to sign in again."
+        ? pending
+          ? "End this session and forget the pending sign-in on this browser? If the pending sign-in created another session, revoke it separately."
+          : "This browser's sign-in ends now, and the Console asks you to sign in again."
         : "That browser's sign-in ends now. It has to sign in again to use this Console.",
       confirmLabel: s.current ? "Sign out" : "Revoke",
       danger: true,
@@ -104,6 +108,10 @@
     message = "";
     busy = s.session_id;
     try {
+      if (s.current && !await prepareSignOut(pending)) {
+        message = "Sign-in changed or could not be cleared. Refresh browsers and try signing out again.";
+        return;
+      }
       const r = await consoleApi.revoke(s.session_id);
       const refused = softError(r);
       if (refused) {
