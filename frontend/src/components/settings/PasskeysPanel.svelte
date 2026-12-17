@@ -175,14 +175,24 @@
           <code>pseudolife-mcp maintainer setup --local --port PORT --container NAME</code>.
           Before approving, check that the proposed restart names that same container.
           Stop if the target is unclear or doesn’t match.</p>
-        <p>After a restart or on retry, recheck the target and use the same command with
-          <code>--port</code> and, for Docker, <code>--container</code>, even if the reminder omits them.
-          Open the resulting <code>http://localhost</code> address on that computer.</p>
+        <p><strong>Check the restart.</strong> After setup saves the address, the same daemon must restart.
+          If the restart failed or never happened, recheck the target. Restart the native service as you
+          normally would, or restart only the Docker container publishing that host port.
+          Setup can offer an enrolment code even while the old settings are still in use.</p>
+        <p>On that computer, open <code>http://localhost:PORT/ui/</code> with the chosen port.
+          Sign in if needed. In Console Settings → Your passkeys, choose <strong>Refresh passkeys</strong>.
+          Before you retry setup or enrol, check that the reported passkey address matches
+          <code>http://localhost:PORT</code>. If the check fails or the address is missing or different,
+          stop and check the deployment and restart.</p>
+        <p>To resume, recheck the target and use the same command with <code>--port</code> and, for Docker,
+          <code>--container</code>, even if the reminder omits them.</p>
         <p>For other devices, serve the Console over HTTPS. The owner sets
           <code>coordination.maintainer.rp_id</code> and <code>coordination.maintainer.origin</code>
           in <code>config.yaml</code> on the daemon host, restarts the daemon and opens that address.
           See “Maintainer messages and roles from the Console” in the configuration guide.</p>
       </details>
+    {:else if !maintainer.loading && !maintainer.error && status.origin}
+      <p class="blocked">The daemon reports <code>{status.origin}</code> as its passkey address.</p>
     {/if}
 
     {#each notices as c (`${c.at}:${c.change}:${c.credential_id}`)}
