@@ -102,17 +102,26 @@
     const setup = [...target.querySelectorAll("details")].find((el) => el.querySelector("summary")?.textContent.includes("daemon host"));
     check(setup, "Missing host setup guidance");
     setup.querySelector("summary").click();
-    const commands = [...setup.querySelectorAll("code")].map((el) => el.textContent);
+    const installation = setup.querySelector("select");
+    check(installation, "Choose a deployment before seeing commands");
+    const choose = async (value) => {
+      installation.value = value;
+      installation.dispatchEvent(new Event("change", { bubbles: true }));
+      await rendered();
+    };
+    const commands = () => [...setup.querySelectorAll("code")].map((el) => el.textContent);
     const native = "pseudolife-mcp maintainer setup --local --port PORT";
-    check(commands.includes(native) && commands.includes(native + " --container NAME"),
-      "Distinguish native and Docker setup targets");
-    check(commands.includes("pseudolife-mcp-daemon"), "Warn about automatic Docker selection");
+    const docker = native + " --container NAME";
+    const exec = "docker exec -it -e PSEUDOLIFE_DAEMON_EXEC=1 NAME pseudolife-mcp maintainer ";
+    await choose("native");
+    check(commands().includes(native) && !commands().includes(docker), "Separate native setup");
+    await choose("docker");
+    check(commands().includes(docker) && !commands().includes(native), "Scope Docker setup");
     check(setup.textContent.includes("publishes") && setup.textContent.includes("proposed restart"),
       "Check the container against the published host port before consent");
-    check(setup.textContent.includes("retry") && setup.textContent.includes("same command"),
-      "Preserve both selectors on retry");
-    check(setup.textContent.includes("restart failed") && setup.textContent.includes("Refresh passkeys"),
-      "Check the running daemon before resuming setup");
+    for (const step of ["nothing was saved", "unsure", "restart failed", "Refresh passkeys", "port 80"]) {
+      check(setup.textContent.includes(step), "Missing recovery step: " + step);
+    }
     check(!button("Create the passkey"), "An unloaded address must not offer enrolment");
 
     maintainerApi.status = async () => ({
@@ -120,8 +129,9 @@
     });
     button("Refresh passkeys").click();
     await rendered();
-    const reportedAddress = () => target.querySelector(".blocked > code")?.textContent;
-    check(reportedAddress() === "https://other.example.test", "Show the loaded address even when it differs");
+    const reportedAddress = () => target.querySelector(".reported code")?.textContent;
+    check(reportedAddress() === "https://other.example.test" && !commands().includes(exec + "enrol-code"),
+      "Show a different address without offering a code there");
 
     maintainerApi.status = async () => ({
       available: false, reason: "maintainer_not_enrolled", passkeys: [], origin: location.origin,
@@ -131,9 +141,24 @@
     check(reportedAddress() === location.origin && button("Create the passkey"),
       "Show the address loaded by the daemon before first enrolment");
 
+    check(setup.isConnected && setup.open && installation.value === "docker", "Preserve the deployment after refresh");
+    if (location.protocol === "http:" && location.hostname === "localhost") {
+      check(commands().includes(docker), "Keep both selectors on local resume");
+    }
+    check(commands().includes(exec + "enrol-code") && !target.textContent.includes("run pseudolife-mcp maintainer enrol-code"),
+      "Keep the next owner action in the named container");
+    maintainerApi.status = async () => ({ available: false, reason: "maintainer_not_enrolled",
+      passkeys: [replacement], origin: location.origin });
+    button("Refresh passkeys").click();
+    await rendered();
+    for (const action of ["list", "confirm -- PREFIX", "revoke -- PREFIX"]) {
+      check(commands().includes(exec + action), "Keep the same container for " + action);
+    }
+    check(!commands().includes(exec + "enrol-code"), "Do not issue a second code for a pending key");
     maintainerApi.status = async () => { throw new ApiError(503, "coordination_unavailable", null); };
     button("Refresh passkeys").click();
     await rendered();
+    check(setup.open && !commands().some((cmd) => cmd.startsWith(exec)), "Withhold actions on stale data");
     check(!reportedAddress() && target.textContent.includes("Could not refresh passkeys"),
       "A failed refresh cannot confirm the running address");
     result.textContent = "Passed";

@@ -8,6 +8,7 @@
   // with a shell on the daemon host or the database password can change keys.
   // When the daemon signs the Console in with passkeys, "Use this passkey to
   // sign in" binds the key the browser's prompt picks to this sign-in.
+  import PasskeyOwnerGuide from "./PasskeyOwnerGuide.svelte";
   import { untrack } from "svelte";
   import type { Passkey } from "../../lib/api/maintainer";
   import { inQuarantine, KEY_NOTICE_DAYS, keyChangeText, usableKey } from "../../lib/maintainer";
@@ -147,6 +148,8 @@
     {#if fixtureMode()}This is demo data: no real passkey ceremony runs here.{/if}
   </p>
 
+  <PasskeyOwnerGuide status={maintainer.loading || maintainer.error ? null : status} />
+
   {#if maintainer.error && !status}
     {#if !canSign.ok}
       <p class="blocked" role="status"><span class="blocked-title">{canSign.title}.</span> {canSign.body}</p>
@@ -162,37 +165,6 @@
         <span class="blocked-title">Passkeys need a fixed address.</span>
         The bank owner must finish setup before you can add a key. Refresh passkeys to check again.
       </p>
-      <details class="blocked">
-        <summary>Set up the passkey address on the daemon host</summary>
-        <p>For local access, the owner runs setup on the daemon host with that daemon’s configuration.
-          Replace <code>PORT</code> with its HTTP port on the host, not a proxy’s public port.</p>
-        <p><strong>Native installation.</strong> If Docker has a container named
-          <code>pseudolife-mcp-daemon</code>, stop here. Setup may select it automatically. Otherwise run
-          <code>pseudolife-mcp maintainer setup --local --port PORT</code>.
-          Stop if setup selects a Docker container or a different configuration file.</p>
-        <p><strong>Docker.</strong> Find the container that publishes this host port.
-          Replace <code>NAME</code> with its container name and run
-          <code>pseudolife-mcp maintainer setup --local --port PORT --container NAME</code>.
-          Before approving, check that the proposed restart names that same container.
-          Stop if the target is unclear or doesn’t match.</p>
-        <p><strong>Check the restart.</strong> After setup saves the address, the same daemon must restart.
-          If the restart failed or never happened, recheck the target. Restart the native service as you
-          normally would, or restart only the Docker container publishing that host port.
-          Setup can offer an enrolment code even while the old settings are still in use.</p>
-        <p>On that computer, open <code>http://localhost:PORT/ui/</code> with the chosen port.
-          Sign in if needed. In Console Settings → Your passkeys, choose <strong>Refresh passkeys</strong>.
-          Before you retry setup or enrol, check that the reported passkey address matches
-          <code>http://localhost:PORT</code>. If the check fails or the address is missing or different,
-          stop and check the deployment and restart.</p>
-        <p>To resume, recheck the target and use the same command with <code>--port</code> and, for Docker,
-          <code>--container</code>, even if the reminder omits them.</p>
-        <p>For other devices, serve the Console over HTTPS. The owner sets
-          <code>coordination.maintainer.rp_id</code> and <code>coordination.maintainer.origin</code>
-          in <code>config.yaml</code> on the daemon host, restarts the daemon and opens that address.
-          See “Maintainer messages and roles from the Console” in the configuration guide.</p>
-      </details>
-    {:else if !maintainer.loading && !maintainer.error && status.origin}
-      <p class="blocked">The daemon reports <code>{status.origin}</code> as its passkey address.</p>
     {/if}
 
     {#each notices as c (`${c.at}:${c.change}:${c.credential_id}`)}
@@ -248,17 +220,13 @@
                 when both match. If you lost the output, leave it pending. Then choose Refresh passkeys.</p>
               <details class="caption">
                 <summary>Owner confirmation outside the Console</summary>
-                If the installer is waiting, answer its question there. If you used enrol-code, run
-                <code>pseudolife-mcp maintainer confirm {keyPrefix(k.credential_id)}</code> in the same terminal
-                on the daemon host. A terminal on another computer cannot confirm this key.
+                Use the owner guide above to recheck the deployment and confirm the matching key.
               </details>
               <details class="caption">
                 <summary>Don’t recognise this key?</summary>
                 Leave it unconfirmed. Removing it requires independent owner access. Revocation is permanent,
                 even if confirmed elsewhere, and ends any sessions signed in with it. Removing the last key
-                stops signing. Only if you intend to remove it even when active, run
-                <code>pseudolife-mcp maintainer revoke {keyPrefix(k.credential_id)}</code> on the daemon host,
-                then choose Refresh passkeys.
+                stops signing. Only if you intend to remove it even when active, follow the owner guide above.
               </details>
             {/if}
             {#if cancellable(k)}
@@ -283,10 +251,8 @@
       </p>
       <details class="caption">
         <summary>Owner recovery outside the Console</summary>
-        On the computer running the daemon, use <code>pseudolife-mcp maintainer list</code> to verify the
-        key, then <code>pseudolife-mcp maintainer revoke &lt;prefix&gt;</code> for that key only.
-        Removing the last key stops signing until you enrol and confirm another. Revocation is permanent
-        and ends sessions signed in with the key. Choose Refresh passkeys after removal.
+        Use the owner guide above to verify the bank and remove the lost key.
+        Removing the last key stops signing until you enrol and confirm another.
       </details>
     {/if}
 
@@ -338,12 +304,8 @@
             Enter a device PIN only in the system prompt.</li>
           <li>The new key stays pending until the bank owner confirms it independently.</li>
         </ol>
-        <details class="caption">
-          <summary>Owner setup outside the Console</summary>
-          If the installer did not provide a code, run <code>pseudolife-mcp maintainer enrol-code</code>
-          in a terminal on the computer running the daemon. Keep it open to check the new key.
-          First enrolment reopens only after all existing keys are revoked.
-        </details>
+        <p class="caption">Need a code? See the owner guide above. First enrolment reopens only
+          after all existing keys are revoked.</p>
         <div class="field-row">
           <label class="field">
             <span class="field-label">One-time code</span>
@@ -422,7 +384,6 @@
     font-weight: 600;
     color: var(--warn);
   }
-  code { color: var(--ink); }
   summary { cursor: pointer; color: var(--ink-2); }
   .panel-head { flex-wrap: wrap; }
   .panel-head .meta { overflow-wrap: anywhere; white-space: normal; }
