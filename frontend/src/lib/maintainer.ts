@@ -42,9 +42,6 @@ export const DEFAULT_HOLD = 24 * 3600;
  *  renews it from there, so the Console asks no duration. */
 export const COORDINATOR_HOLD = 86400;
 
-export const HTTPS_COMMAND = "tailscale serve --https=8443 http://127.0.0.1:8765";
-export const ENROL_COMMAND = "pseudolife-mcp maintainer enrol-code";
-
 // ---- roles ------------------------------------------------------------------------
 
 export type RoleKind = "conductor" | "coordinator";
@@ -251,8 +248,6 @@ export interface Blocked {
   ok: false;
   title: string;
   body: string;
-  /** A command to run on the daemon host, shown as code. */
-  command?: string;
 }
 export type Readiness = { ok: true } | Blocked;
 
@@ -287,8 +282,7 @@ function statusBlocked(status: MaintainerStatus | null, statusError: ApiError | 
         return {
           ok: false,
           title: "Passkeys need HTTPS at a fixed name",
-          body: "Serve the Console over HTTPS on the daemon host, set coordination.maintainer.rp_id and .origin in config.yaml, restart the daemon, then open the Console at that address.",
-          command: HTTPS_COMMAND,
+          body: "The bank has no usable passkey address. Refresh after the owner finishes HTTPS setup.",
         };
       case "maintainer_not_enrolled":
         // Only a successful read can defer to the pending/quarantined key list.
@@ -297,7 +291,7 @@ function statusBlocked(status: MaintainerStatus | null, statusError: ApiError | 
         return {
           ok: false,
           title: "This daemon has no bearer token",
-          body: "A tokenless daemon refuses every maintainer route. Start it with PSEUDOLIFE_MCP_TOKEN, then store the same token here.",
+          body: "A tokenless daemon refuses every maintainer route. The bank owner must enable authentication first.",
         };
       default:
         return {
@@ -333,8 +327,7 @@ export function signReadiness(input: {
       return {
         ok: false,
         title: "Your passkey needs confirmation",
-        body: "Compare the label and prefix in Settings → Your passkeys with your enrol-code output on the computer running the daemon. Run this command there only if you created the key and both match.",
-        command: `pseudolife-mcp maintainer confirm ${keyPrefix(pending.credential_id)}`,
+        body: "Check the label and prefix (" + keyPrefix(pending.credential_id) + ") in Console Settings. The bank owner must independently confirm this key before it can sign.",
       };
     }
     const q = keys.find((k) => inQuarantine(k, input.nowMs));
@@ -348,8 +341,7 @@ export function signReadiness(input: {
     return {
       ok: false,
       title: "No passkey is enrolled",
-      body: "Print a one-time code on the daemon host, then enrol a passkey in Settings, Your passkeys.",
-      command: ENROL_COMMAND,
+      body: "Open Console Settings to check first passkey enrolment.",
     };
   }
   if (input.fixtures) return { ok: true };
@@ -378,6 +370,9 @@ export function bootstrapReadiness(input: {
   const s = input.status;
   const blocked = statusBlocked(s, input.statusError);
   if (blocked) return blocked;
+  if (!Array.isArray(s?.passkeys) || s.passkeys.some((k) => k.state !== "revoked")) {
+    return { ok: false, title: "Check your passkeys first", body: "Refresh passkeys to check whether enrolment is open." };
+  }
   if (input.fixtures) return { ok: true };
   if (!input.support.ok) {
     return { ok: false, title: "This browser cannot create a passkey here", body: input.support.message };
@@ -404,15 +399,15 @@ const REASONS: Record<string, string> = {
   recipient_unknown: "the daemon does not know that session any more. Refresh the board.",
   recipient_reserved: "that address is reserved; it cannot take maintainer mail or a role.",
   rate_capped: "the hourly limit of maintainer messages to this session is reached. Try again later.",
-  config_protected: "those settings can only be changed in config.yaml on the daemon host.",
+  config_protected: "the Console cannot change these protected settings.",
   enrolment_closed: "a passkey is already enrolled or waiting for the host confirm, so the one-time code no longer applies.",
   bootstrap_code_invalid:
-    "the one-time code was wrong, already used or older than 10 minutes. Print a fresh one on the daemon host.",
+    "the one-time code was wrong, already used or older than 10 minutes. Use a fresh enrolment code from the bank owner.",
   message_not_found: "the daemon has no such maintainer message any more.",
   credential_not_found: "the daemon has no such passkey any more. Refresh the list.",
   invalid_request: "the daemon refused the request as malformed (a label must be one printable line of up to 64 characters).",
   role_changed: "someone changed this role since you opened the dialog; look again and retry.",
-  coordination_unavailable: "the board's storage is unavailable. Check the daemon log and the database, then retry.",
+  coordination_unavailable: "the board's storage is unavailable. Refresh and try again.",
   principals_unavailable: "the daemon cannot check tokens right now, so nothing ran. Retry in a moment.",
   network: "the daemon did not answer. Refresh to see whether anything changed.",
   unauthorized: "the daemon did not accept this Console's token.",
@@ -432,6 +427,9 @@ export function maintainerReason(e: unknown): string {
 
 /** "Your message was not sent: the signature came after ..." */
 export function failureLine(failure: string, e: unknown): string {
+  if (e instanceof ApiError && (!e.status || e.status >= 500 || e.code === "invalid_response")) {
+    return "No confirmation received. Check the refreshed state before trying again.";
+  }
   return `${failure}: ${maintainerReason(e)}`;
 }
 
@@ -493,7 +491,25 @@ export async function signAndComplete<T>(
   const result = await complete({ payload: answer.payload, mac: answer.mac, assertion });
   const refused = softError(result);
   if (refused) throw new ApiError(200, refused, result as Record<string, string>);
+  const receipt = payloadFields(result);
+  const purpose = payloadFields(answer.payload)?.purpose;
+  if (!receipt || !confirmed(purpose, receipt)) throw new ApiError(200, "invalid_response", null);
   return result;
+}
+
+function confirmed(purpose: unknown, r: Record<string, unknown>): boolean {
+  switch (purpose) {
+    case "send":
+    case "repudiate": return typeof r.message_id === "string" && !!r.message_id;
+    case "grant-conductor":
+    case "assign-coordinator": return typeof r.agent_id === "string" && !!r.agent_id;
+    case "revoke-conductor":
+    case "revoke-coordinator": return typeof r.broken === "boolean";
+    case "revoke-self":
+    case "cancel": return r.state === "revoked";
+    case "enrol-approve": return r.state === "active" && !!r.credential_id;
+    default: return !!r.credential_id && !!r.signs_in_as;
+  }
 }
 
 // ---- key-change notices -------------------------------------------------------------

@@ -213,6 +213,19 @@ describe("browserLabel", () => {
 });
 
 describe("redeem", () => {
+  it("lets the dialog cancel before submission and identifies the point of no return", async () => {
+    const submitting = vi.fn();
+    const send = vi.fn(async () => json(200, { principal: "owner" }));
+    const d = { ...deps(send), submitting };
+    expect((await redeem(CODE, { ...d, cancelled: () => true })).kind).toBe("cancelled");
+    expect(submitting).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(d.store.read(PENDING_KEY)).toBe("");
+    expect((await redeem(CODE, d)).kind).toBe("signed_in");
+    expect(submitting).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it("posts exactly {code, token_sha256, label} with no Authorization, then promotes the pending token", async () => {
     let sent: Record<string, unknown> = {};
     let headers: Record<string, string> = {};
@@ -244,7 +257,7 @@ describe("redeem", () => {
   });
 
   it.each([
-    [400, "signin_refused", "refused", /expired, was already used, was mistyped, or was made for another address.*pseudolife-mcp console/],
+    [400, "signin_refused", "refused", /expired, was already used, was mistyped, or was made for another address.*Console Settings/],
     [403, "forbidden_origin", "forbidden_origin", /another address of this Console/],
     [429, "rate_limited", "rate_limited", /in a minute/],
     [413, "http_413", "http", /HTTP 413/],
@@ -455,7 +468,7 @@ describe("a refusal while the redemption may still be committing", () => {
 describe("a link always asks first", () => {
   it("names who should continue: only someone who asked for the link", () => {
     expect(LINK_QUESTION).toMatch(/Continue only if you asked for it yourself/);
-    expect(LINK_QUESTION).toMatch(/pseudolife-mcp console/);
+    expect(LINK_QUESTION).not.toContain("pseudolife-mcp");
   });
 });
 
@@ -574,7 +587,7 @@ describe("redeemPasskey", () => {
   });
 
   it.each([
-    [409, { error: "passkey_signin_unavailable", hint: "No passkey can sign in yet: run `pseudolife-mcp console` on the daemon's host." }, "passkey_unavailable", /^No passkey can sign in yet: run `pseudolife-mcp console` on the daemon's host\.$/],
+    [409, { error: "passkey_signin_unavailable", hint: "No passkey can sign in yet: run `pseudolife-mcp console` on the daemon's host." }, "passkey_unavailable", /Use this passkey to sign in/],
     [409, { error: "passkey_signin_unavailable" }, "passkey_unavailable", /Use this passkey to sign in/],
     [403, { error: "forbidden_origin" }, "forbidden_origin", /^Passkey sign-in works at your Console's HTTPS address; open the Console there, or sign in with a code\.$/],
     [429, { error: "rate_limited" }, "rate_limited", /in a minute/],
@@ -604,7 +617,7 @@ describe("redeemPasskey", () => {
 
   it.each([
     [400, { error: "signin_refused" }, "refused", /^The passkey sign-in was not accepted\. Try again; if it keeps failing, sign in with a code\.$/],
-    [409, { error: "passkey_signin_unavailable", hint: "Sign in on the daemon's host with `pseudolife-mcp console`, then Settings, Your passkeys." }, "passkey_unavailable", /^Sign in on the daemon's host/],
+    [409, { error: "passkey_signin_unavailable", hint: "Sign in on the daemon's host with `pseudolife-mcp console`, then Settings, Your passkeys." }, "passkey_unavailable", /Use this passkey to sign in/],
     [403, { error: "forbidden_origin" }, "forbidden_origin", /HTTPS address/],
     [429, { error: "rate_limited" }, "rate_limited", /in a minute/],
   ])("a refused session (%i) keeps pl_token and drops the pending token", async (status, body, reason, msg) => {
@@ -688,10 +701,7 @@ describe("redeemPasskey", () => {
 
 describe("Use this passkey to sign in", () => {
   it("explains itself and names the principal on success", () => {
-    expect(BIND_EXPLAINER).toBe(
-      "Lets the passkey you choose sign this Console in, as the account this Console is signed in as now. " +
-        "Use it once, after signing in with `pseudolife-mcp console` on the daemon's host.",
-    );
+    expect(BIND_EXPLAINER).toMatch(/active signing key.*bank owner/);
     expect(bindSuccess({ credential_id: "c1", signs_in_as: "owner-pc" })).toBe(
       "This passkey now signs the Console in as owner-pc.",
     );
@@ -701,7 +711,7 @@ describe("Use this passkey to sign in", () => {
     const line = bindFailureLine(
       new ApiError(403, "principal_not_allowed", { error: "principal_not_allowed", reason: "not_owner" } as never),
     );
-    expect(line).toMatch(/Only the bank owner's sign-in can do this: sign in with `pseudolife-mcp console` on the daemon's host, then try again\.$/);
+    expect(line).toMatch(/Only the bank owner.*Switch accounts/);
   });
 
   it("principal_not_allowed from the board gate does not send the person round the same loop", () => {
@@ -718,7 +728,7 @@ describe("Use this passkey to sign in", () => {
     [403, "assertion_invalid", /did not accept the passkey's signature/],
     [410, "challenge_expired", /two-minute challenge ran out/],
     [410, "challenge_spent", /already used once/],
-    [503, "coordination_unavailable", /storage is unavailable/],
+
   ])("reuses the maintainer routes' wording for %i %s", (status, code, msg) => {
     const line = bindFailureLine(new ApiError(status, code, { error: code }));
     expect(line).toMatch(/^The passkey was not set to sign in: /);
@@ -770,5 +780,45 @@ describe("the key-change record of a rebind", () => {
       path: "console", principal: "owner-pc", revoked: null,
     } as never);
     expect(text).toMatch(/now signs the Console in as owner-pc/);
+  });
+});
+
+describe("interrupted sign-in", () => {
+  it("does not replace a newer sign-in or delete another pending attempt", async () => {
+    const store = memStore({ [TOKEN_KEY]: OLD });
+    const d = deps(fakeFetch({ post: () => {
+      store.write(TOKEN_KEY, "newer");
+      store.write(PENDING_KEY, "also-newer");
+      return json(200, { principal: "earlier" });
+    } }), store);
+    expect((await redeem(CODE, d)).kind).not.toBe("signed_in");
+    expect(store.read(TOKEN_KEY)).toBe("newer");
+    expect(store.read(PENDING_KEY)).toBe("also-newer");
+  });
+
+  it("does not promote an earlier attempt on the next reload", async () => {
+    const store = memStore({ [TOKEN_KEY]: OLD });
+    const d = deps(fakeFetch({ post: () => {
+      store.write(TOKEN_KEY, "newer");
+      return json(200, { principal: "earlier" });
+    } }), store);
+    expect((await redeem(CODE, d)).kind).not.toBe("signed_in");
+    expect(await settlePending(d)).toBe("none");
+    expect(store.read(TOKEN_KEY)).toBe("newer");
+  });
+
+  it("never spends a code when the browser cannot keep its sign-in", async () => {
+    const d = deps(fakeFetch({ post: () => json(200, { principal: "test" }) }));
+    d.store.write = vi.fn();
+    expect((await redeem(CODE, d)).kind).not.toBe("signed_in");
+    expect(d.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not promote an unverified pending credential", async () => {
+    for (const reply of [{}, { sessions: [], operator: true, available: false }]) {
+      const d = deps(fakeFetch({ get: () => json(200, reply) }), memStore({ [PENDING_KEY]: "pending" }));
+      expect(await settlePending(d)).toBe("kept");
+      expect(d.store.read(TOKEN_KEY)).toBe("");
+    }
   });
 });

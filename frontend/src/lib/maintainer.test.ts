@@ -10,10 +10,8 @@ import {
   changeId,
   defaultProject,
   displacedLines,
-  ENROL_COMMAND,
   failureLine,
   HOLDS,
-  HTTPS_COMMAND,
   KEY_NOTICE_DAYS,
   keyChangeText,
   keyNotices,
@@ -288,34 +286,15 @@ describe("readiness", () => {
     expect(ready({ ...status, available: true }).ok).toBe(true);
   });
 
-  it("names the HTTPS fix with the tailscale command", () => {
-    const r = ready({ available: false, reason: "maintainer_https_required" });
-    expect(r.ok).toBe(false);
-    expect(r.ok === false && r.command).toBe(HTTPS_COMMAND);
-  });
-
-  it("names the enrol-code command when no key is enrolled", () => {
-    const r = ready({ available: false, reason: "maintainer_not_enrolled" });
-    expect(r.ok === false && r.command).toBe(ENROL_COMMAND);
-    const none = ready({ available: true, passkeys: [] });
-    expect(none.ok === false && none.command).toBe(ENROL_COMMAND);
-  });
-
-  it("asks for the host confirm while the only key is pending", () => {
-    // The host prints a key's first 12 characters (KEY_PREFIX_LEN); the
-    // command the Console names must be the same prefix, or the check that
-    // setup asks for reads as a mismatch.
-    const r = ready({ available: true, passkeys: [key({ state: "pending", credential_id: "abcdef123456789xyz" })] });
-    expect(r.ok === false && r.command).toBe("pseudolife-mcp maintainer confirm abcdef123456");
-    // The daemon says "not enrolled" until a key can sign; the key list says why.
-    const served = ready({
-      available: false,
-      reason: "maintainer_not_enrolled",
-      passkeys: [key({ state: "pending", credential_id: "abcdef123456789xyz" })],
-    });
-    expect(served.ok === false && served.command).toBe("pseudolife-mcp maintainer confirm abcdef123456");
-    expect(served.ok === false && served.body).toContain("computer running the daemon");
-    expect(served.ok === false && served.body).toContain("label and prefix");
+  it("distinguishes setup, verified empty and pending keys on the Board", () => {
+    const https = ready({ available: false, reason: "maintainer_https_required" });
+    expect(!https.ok && https.title).toContain("HTTPS");
+    const empty = ready({ available: false, reason: "maintainer_not_enrolled", passkeys: [] });
+    expect(!empty.ok && empty.body).toContain("Console Settings");
+    const pending = ready({ available: false, reason: "maintainer_not_enrolled",
+      passkeys: [key({ state: "pending", credential_id: "abcdef123456789xyz" })] });
+    expect(!pending.ok && pending.body).toContain("prefix (abcdef123456)");
+    expect(!pending.ok && pending.body).toContain("independently");
   });
 
   it("does not let a quarantined key sign", () => {
@@ -423,6 +402,11 @@ describe("the signed exchange", () => {
     const r = await signAndComplete(answer, async () => assertion, complete);
     expect(r).toEqual({ message_id: "m1", wake: "rang" });
     expect(complete).toHaveBeenCalledWith({ payload: answer.payload, mac: "m", assertion });
+  });
+
+  it("requires a receipt and explains an unknown write outcome", async () => {
+    await expect(signAndComplete(answer, async () => assertion, async () => ({}))).rejects.toMatchObject({ code: "invalid_response" });
+    expect(failureLine("Not sent", new ApiError(503, "network", null))).toContain("No confirmation");
   });
 
   it("never reports a 200 refusal as success", async () => {

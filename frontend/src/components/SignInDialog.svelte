@@ -4,13 +4,15 @@
   // one-time code from `pseudolife-mcp console` are the ways in; pasting a
   // token under Advanced stores it under localStorage "pl_token" as before.
   import { untrack } from "svelte";
-  import { readKey, TOKEN_KEY } from "../lib/storage";
+  import { readKey } from "../lib/storage";
   import { loadHealth, saveToken, store, ui } from "../lib/state.svelte";
-  import { toast } from "../lib/overlay.svelte";
-  import { SIGNIN_COMMAND, signinCapability, signinChoices } from "../lib/signin";
+
+  import { PENDING_KEY, signinCapability, signinChoices } from "../lib/signin";
   import { fixtureMode } from "../lib/maintainerFlow.svelte";
   import {
     answerReplace,
+    cancelSignin,
+    pasteToken,
     resetSigninMessage,
     signInWithCode,
     signInWithPasskey,
@@ -21,7 +23,7 @@
   let dialog: HTMLDialogElement | undefined = $state();
   let code = $state("");
   let value = $state("");
-  let reveal = $state(false);
+  let forgetting = $state(false);
   let advanced = $state(false);
 
   const healthKnown = $derived(store.health.data !== null);
@@ -36,8 +38,8 @@
     if (!dialog) return;
     if (ui.tokenOpen && !dialog.open) {
       code = "";
-      value = readKey(TOKEN_KEY);
-      reveal = false;
+      value = "";
+      forgetting = false;
       resetSigninMessage();
       void loadHealth();
       advanced = !!store.health.data && signinChoices(signinCapability(store.health.data), env, fixtureMode()).pasteOnly;
@@ -56,7 +58,8 @@
 
   function close() {
     ui.tokenOpen = false;
-    if (signinFlow.question) answerReplace(false);
+    cancelSignin();
+    value = code = "";
   }
 
   function onCode(e: SubmitEvent) {
@@ -66,36 +69,49 @@
 
   function onPaste(e: SubmitEvent) {
     e.preventDefault();
-    saveToken(value);
-    ui.tokenOpen = false;
-    toast(value.trim() ? "Token saved" : "Token removed");
+    if (value.trim()) void pasteToken(value);
   }
 
-  function clearToken() {
-    value = "";
-    saveToken("");
-    ui.tokenOpen = false;
-    toast("Token forgotten");
+  async function forget() {
+    if (!await saveToken("")) {
+      signinFlow.message = "Could not forget this sign-in. Reload to check for a pending sign-in and try again.";
+      signinFlow.tone = "warn";
+    }
   }
 </script>
 
 <!-- Escape fires "cancel"; some engines then skip "close", so both reset the state. -->
-<dialog bind:this={dialog} class="panel" aria-labelledby="signin-title" oncancel={close} onclose={close}>
+<dialog bind:this={dialog} class="panel" aria-labelledby="signin-title" oncancel={close} onclose={() => { if (!dialog?.open && ui.tokenOpen) close(); }}>
   <div class="body">
-    <h2 id="signin-title" class="panel-title">Sign in</h2>
+    <h2 id="signin-title" class="panel-title">{ui.hasToken ? "Manage sign-in" : "Sign in to Cortex Console"}</h2>
+    <p class="caption address">{location.origin}</p>
 
     {#if signinFlow.question}
       <p class="question" role="alert">{signinFlow.question}</p>
       <p class="caption">
-        A sign-in link signs this browser in as whoever made it. Replace only if you just ran
-        <code class="mono">{SIGNIN_COMMAND}</code> yourself.
+        This link gives you the account of whoever created it. Never use a link someone sent you.
       </p>
       <div class="actions">
         <span class="spacer"></span>
         <button type="button" class="btn btn-secondary btn-sm" onclick={() => answerReplace(false)}>{signinFlow.replacing ? "Keep this sign-in" : "Cancel"}</button>
         <button type="button" class="btn btn-primary btn-sm" onclick={() => answerReplace(true)}>{signinFlow.replacing ? "Replace" : "Sign in"}</button>
       </div>
+    {:else if forgetting}
+      <p>Remove the saved sign-in from all tabs at this address? The credential will still work elsewhere.
+        To end a browser session on the server, use Signed-in browsers in Console Settings.</p>
+      <div class="actions">
+        <button class="btn btn-secondary" onclick={() => (forgetting = false)}>Keep sign-in</button>
+        <button class="btn btn-danger" onclick={forget}>Forget on this browser</button>
+      </div>
     {:else}
+      {#if ui.hasToken}
+        <p class="caption">Signing in again replaces the saved sign-in across tabs at this address.
+          <a href="#/settings?section=browsers" onclick={close}>Manage browsers in Console Settings</a>
+        </p>
+      {/if}
+      {#if ui.settingsDirty}
+        <p class="caption">Changing sign-in reloads this page. Save or discard your settings draft first.</p>
+      {/if}
       {#if choices.passkey}
         <div class="stack">
           <button
@@ -104,7 +120,9 @@
             disabled={signinFlow.busy}
             onclick={() => void signInWithPasskey()}>Sign in with your passkey</button
           >
-          <p class="caption">Your browser asks for a passkey enrolled in this Console's Settings, Your passkeys.</p>
+          <p class="caption">Use a passkey set up for sign-in here. For Windows Hello, choose this device if offered.
+            Enter your PIN only in the Windows prompt. Only see a QR code or security key?
+            Cancel and try the device or provider where you saved your passkey.</p>
         </div>
       {/if}
       {#if choices.code}
@@ -129,8 +147,8 @@
             >
           </div>
           <p class="caption">
-            Run <code class="mono">{SIGNIN_COMMAND}</code> on a machine that already uses Pseudolife. It opens a signed-in
-            Console, or shows a code to type here.
+            On another Console using your client token, open Settings → Signed-in browsers → Create sign-in code.
+            Enter the 12 characters here. Never use someone else’s code.
           </p>
           {#if passkeyElsewhere}
             <p class="caption">Passkey sign-in works at your Console's HTTPS address.</p>
@@ -152,45 +170,58 @@
         </p>
       {/if}
 
-      {#if signinFlow.message}
-        <p class="msg {signinFlow.tone}" role="status">{signinFlow.message}</p>
+      {#if healthKnown && store.health.data?.auth}
+        <details>
+          <summary>First visit or no way to sign in?</summary>
+          <p class="caption">A new browser can’t create its own access. Use your installation’s sign-in link
+            or a code from a Console that has your client token. If neither is available and you have no
+            sign-in passkey, you need access to a registered client outside this dashboard.</p>
+        </details>
       {/if}
-
       <details bind:open={advanced}>
-        <summary>Advanced: paste a bearer token</summary>
+        <summary>Advanced · Use a client token</summary>
         <form class="stack" onsubmit={onPaste}>
           <p class="caption">
-            The daemon's token (PSEUDOLIFE_MCP_TOKEN, or one from PSEUDOLIFE_MCP_TOKENS). It stays in this browser's
-            local storage.
+            Use an existing bearer token only on a trusted device. After verification it stays in this browser’s
+            local storage until you forget it. A code or PIN won’t work here.
           </p>
           <label for="token-input" class="field-label">Token</label>
           <div class="field">
             <input
               id="token-input"
               class="token"
-              type={reveal ? "text" : "password"}
+              type="password"
+              disabled={signinFlow.busy}
               autocomplete="off"
               spellcheck="false"
               bind:value
             />
-            <button type="button" class="btn btn-secondary btn-sm" aria-pressed={reveal} onclick={() => (reveal = !reveal)}>
-              {reveal ? "Hide" : "Show"}
-            </button>
           </div>
           <div class="actions">
-            {#if ui.hasToken}
-              <button type="button" class="btn btn-secondary btn-sm danger" onclick={clearToken}>Forget the token</button>
-            {/if}
-            <span class="spacer"></span>
-            <button type="submit" class="btn btn-secondary btn-sm">Save the token</button>
+            <button type="submit" class="btn btn-secondary btn-sm" disabled={!value.trim() || signinFlow.busy}>
+              {ui.hasToken ? "Verify and replace" : "Verify and save"}
+            </button>
           </div>
         </form>
       </details>
 
       <div class="actions">
+        {#if ui.hasToken}
+          <button type="button" class="btn btn-secondary btn-sm danger" disabled={signinFlow.busy}
+            onclick={() => (forgetting = true)}>Forget sign-in…</button>
+        {/if}
+        {#if store.health.error}
+          <button type="button" class="btn btn-secondary btn-sm" onclick={() => loadHealth()}>Retry</button>
+        {/if}
         <span class="spacer"></span>
         <button type="button" class="btn btn-secondary btn-sm" onclick={close}>Close</button>
       </div>
+    {/if}
+    {#if signinFlow.message}
+      <p class="msg {signinFlow.tone}" role="status">{signinFlow.message}</p>
+      {#if !signinFlow.busy && readKey(PENDING_KEY)}
+        <button class="btn btn-secondary btn-sm" onclick={() => location.reload()}>Recheck sign-in</button>
+      {/if}
     {/if}
   </div>
 </dialog>
@@ -200,11 +231,11 @@
     width: min(480px, calc(100vw - 32px));
     padding: 22px;
     color: var(--ink);
-    background: var(--panel);
+    background: var(--ground);
     border-radius: 20px;
   }
   :global(:root[data-theme="dark"]) dialog {
-    background: rgba(18, 18, 22, 0.86);
+    background: rgb(18, 18, 22);
   }
   dialog::backdrop {
     background: var(--scrim);
@@ -221,7 +252,9 @@
     font-size: 12.5px;
     color: var(--ink-3);
   }
-  .field {
+  .address { overflow-wrap: anywhere; color: var(--ink-2); }
+  .body .field {
+    flex-direction: row;
     display: flex;
     gap: 8px;
   }
@@ -239,17 +272,10 @@
   }
   input.code {
     font-size: 14px;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.02em;
     text-transform: uppercase;
   }
-  code {
-    padding: 1px 7px;
-    border-radius: 7px;
-    background: var(--fill-strong);
-    font-size: 12px;
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
+  .body { overflow-wrap: anywhere; }
   .question {
     font-weight: 600;
   }

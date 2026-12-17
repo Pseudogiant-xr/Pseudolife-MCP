@@ -29,6 +29,12 @@ export class ApiError extends Error {
   }
 }
 
+// A tab must never submit an old form using a different tab’s new authority.
+const initialToken = readKey(TOKEN_KEY);
+export function accountChanged(): boolean {
+  return readKey(TOKEN_KEY) !== initialToken;
+}
+
 let onUnauthorized: (() => void) | null = null;
 
 /** Called on a 401 "unauthorized" (a missing or wrong token); the app opens the token dialog. */
@@ -67,7 +73,10 @@ async function request<T>(
   opts: { params?: Params; body?: unknown; acceptStatus?: number[]; signal?: AbortSignal } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  const token = readKey(TOKEN_KEY);
+  const access = path.startsWith("/api/console/") || path.startsWith("/api/maintainer") || path === "/health";
+  if (accountChanged()) throw new ApiError(0, "account_changed", null);
+  const token = path === "/health" ? "" : initialToken;
+  const timeout = access ? AbortSignal.timeout(15_000) : null;
   if (token) headers.Authorization = `Bearer ${token}`;
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
 
@@ -75,7 +84,8 @@ async function request<T>(
   try {
     res = await fetch(buildUrl(path, opts.params), {
       method,
-      signal: opts.signal,
+      signal: timeout && opts.signal ? AbortSignal.any([timeout, opts.signal]) : timeout ?? opts.signal,
+      redirect: "error",
       headers,
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
       cache: "no-store",
@@ -89,11 +99,11 @@ async function request<T>(
     }
     throw new ApiError(0, "network", null);
   }
-  const data = await parse(res);
+  const data = await parse(res).catch(() => { throw new ApiError(0, "network", null); });
   if (!res.ok && !(opts.acceptStatus ?? []).includes(res.status)) {
     const body = (data && typeof data === "object" ? data : null) as Partial<ApiErrorBody> | null;
     const code = typeof body?.error === "string" ? body.error : `http_${res.status}`;
-    if (res.status === 401 && code === "unauthorized") onUnauthorized?.();
+    if (!accountChanged() && res.status === 401 && code === "unauthorized") onUnauthorized?.();
     throw new ApiError(res.status, code, body);
   }
   return (data ?? {}) as T;

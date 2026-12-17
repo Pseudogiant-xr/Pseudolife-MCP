@@ -3,11 +3,13 @@
 // check of a pending token an interrupted sign-in left behind. The decisions live in signin.ts;
 // this module wires them to fetch, localStorage, the address bar and the UI.
 
-import { api } from "./api/client";
+import { accountChanged, api } from "./api/client";
 import { DEFAULT_ROUTE } from "./nav";
 import { toast } from "./overlay.svelte";
 import {
   canMint,
+  PENDING_KEY,
+  verifyToken,
   currentSignin,
   landingHash,
   LINK_QUESTION,
@@ -22,8 +24,8 @@ import {
   type SigninDeps,
 } from "./signin";
 import { sign } from "./maintainerFlow.svelte";
-import { readKey, TOKEN_KEY, writeKey } from "./storage";
-import { refresh, ui } from "./state.svelte";
+import { readKey, writeKey } from "./storage";
+import { saveToken, ui } from "./state.svelte";
 
 export type Tone = "info" | "warn" | "danger";
 
@@ -40,7 +42,8 @@ export const signinFlow = $state({
 
 function deps(): SigninDeps {
   return {
-    fetch: (url, init) => fetch(url, init),
+    fetch: (url, init) => fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(15_000) }),
+    submitting: () => say("Sign-in sent. Closing now won’t stop it. This page will reload if it succeeds."),
     store: { read: readKey, write: writeKey },
     crypto: globalThis.crypto,
     userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent,
@@ -50,6 +53,51 @@ function deps(): SigninDeps {
 function say(message: string, tone: Tone = "info"): void {
   signinFlow.message = message;
   signinFlow.tone = tone;
+}
+
+let attempt = new AbortController();
+
+export function cancelSignin() {
+  attempt.abort();
+  attempt = new AbortController();
+  answerReplace(false);
+}
+
+async function ready(signal: AbortSignal): Promise<boolean> {
+  await settleOnStart();
+  if (signal.aborted || !ui.tokenOpen || accountChanged()) return false;
+  if (readKey(PENDING_KEY)) {
+    say(MESSAGES.unconfirmed, "warn");
+    return false;
+  }
+  return true;
+}
+
+export async function pasteToken(raw: string) {
+  if (signinFlow.busy) return;
+  const signal = attempt.signal;
+  const token = raw.trim();
+  signinFlow.busy = true;
+  say("Checking the token…");
+  try {
+    if (!await ready(signal)) return;
+    const health = await api.health().catch(() => null);
+    if (signal.aborted || accountChanged()) return;
+    const result = await verifyToken(token, health?.auth, deps().fetch);
+    if (signal.aborted) return;
+    if (result !== "accepted") {
+      say({
+        invalid: "Paste just the token without control characters or smart quotes.",
+        open: "This Console does not require sign-in. No token was saved.",
+        refused: "This Console rejected that token. Check the address and try another sign-in method.",
+        unknown: "Could not verify this token. Nothing was saved. Check the connection and retry.",
+      }[result], "warn");
+      return;
+    }
+    if (!await saveToken(token, signal)) say("Could not change the saved sign-in. Reload and check site storage.", "warn");
+  } finally {
+    signinFlow.busy = false;
+  }
 }
 
 let answer: ((ok: boolean) => void) | null = null;
@@ -79,6 +127,7 @@ export function resetSigninMessage(): void {
 function finish(r: RedeemResult): void {
   if (r.kind === "signed_in") {
     say(r.principal ? `Signed in as ${r.principal}. Reloading.` : "Signed in. Reloading.");
+    ui.accountStale = true;
     location.reload();
     return;
   }
@@ -91,8 +140,9 @@ export async function signInWithCode(raw: string): Promise<void> {
   signinFlow.busy = true;
   say("Signing in.");
   try {
-    await settleOnStart();
-    finish(await redeem(raw, deps()));
+    const signal = attempt.signal;
+    if (!await ready(signal)) return;
+    finish(await redeem(raw, { ...deps(), cancelled: () => signal.aborted || accountChanged() }));
   } finally {
     signinFlow.busy = false;
   }
@@ -107,9 +157,10 @@ export async function signInWithPasskey(): Promise<void> {
   signinFlow.busy = true;
   say("Waiting for your passkey.");
   try {
-    await settleOnStart();
-    if (!ui.tokenOpen) return;
-    const r = await redeemPasskey({ ...deps(), sign, cancelled: () => !ui.tokenOpen });
+    const signal = attempt.signal;
+    if (!await ready(signal)) return;
+    const r = await redeemPasskey({ ...deps(), sign: (key) => sign(key, signal),
+      cancelled: () => signal.aborted || !ui.tokenOpen || accountChanged() });
     if (r.kind === "cancelled" && !ui.tokenOpen) return;
     finish(r);
   } finally {
@@ -139,10 +190,10 @@ async function signInWithLink(code: string): Promise<void> {
   say("Signing in.");
   // Closing the dialog cancels the link: checked after every wait, so a
   // closed dialog never gets a question or a redemption later.
-  const closed = () => !ui.tokenOpen;
+  const signal = attempt.signal;
+  const closed = () => signal.aborted || !ui.tokenOpen || accountChanged();
   try {
-    await settleOnStart();
-    if (closed()) return;
+    if (!await ready(signal)) return;
     let health: unknown = null;
     try {
       health = await api.health();
@@ -176,13 +227,14 @@ async function signInWithLink(code: string): Promise<void> {
       replacing ? replaceQuestion(current.state === "works" ? current.principal : null) : LINK_QUESTION,
       replacing,
     );
-    if (!go || closed()) {
+    if (closed()) return;
+    if (!go) {
       ui.tokenOpen = false;
       if (replacing) toast("Kept this browser's sign-in. The link was not used.", "info");
       return;
     }
     say("Signing in.");
-    finish(await redeem(code, deps()));
+    finish(await redeem(code, { ...deps(), cancelled: closed }));
   } finally {
     signinFlow.busy = false;
   }
@@ -199,9 +251,8 @@ export function settleOnStart(): Promise<void> {
   settling ??= (async () => {
     const r = await settlePending(deps());
     if (r === "promoted") {
-      ui.hasToken = readKey(TOKEN_KEY) !== "";
-      refresh();
-      toast("Signed in");
+      ui.accountStale = true;
+      location.reload();
     } else if (r === "dropped") {
       toast("An earlier sign-in did not complete. Sign in again if this Console asks.", "warn", 6000);
     }

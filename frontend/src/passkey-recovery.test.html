@@ -74,8 +74,8 @@
     state = "pending";
     button("Refresh passkeys").click();
     await rendered();
-    const removal = target.querySelector("details");
-    check(removal && !removal.open && removal.textContent.includes("maintainer revoke fixture-key-"),
+    const removal = [...target.querySelectorAll("details")].find((el) => el.textContent.includes("Leave it unconfirmed"));
+    check(removal && !removal.open && removal.textContent.includes("Leave it unconfirmed"),
       "Keep intentional removal separate from confirmation");
     check(removal.textContent.includes("confirmed elsewhere") && removal.textContent.includes("sessions"),
       "Missing warning about removing an active key");
@@ -93,7 +93,7 @@
     button("Create the passkey").click();
     await rendered();
     check(challenges === 2 && enrolments === 1, "Expected one bootstrap challenge and one enrolment");
-    check(!button("Create the passkey") && target.textContent.includes("maintainer confirm replacement-"),
+    check(!button("Create the passkey") && target.textContent.includes("replacement-") && target.textContent.includes("cannot sign or approve itself"),
       "Expected the replacement key to need host confirmation");
     result.textContent = "Passed";
   } catch (error) {

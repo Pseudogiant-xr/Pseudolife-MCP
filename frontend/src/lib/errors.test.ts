@@ -8,13 +8,13 @@ describe("explainError", () => {
     // token, so the tokenless-loopback explanation would be wrong.
     const e = new ApiError(403, "operator_principal_required", { error: "operator_principal_required" });
     const x = explainError(e, "Saving the config");
-    expect(x.title).toBe("Only a sign-in from the daemon's host can change this");
+    expect(x.title).toBe("Only an operator can change this");
     expect(x.body).toContain("invited machine");
-    expect(x.body).toContain("pseudolife-mcp console");
+    expect(x.body).toContain("Console");
     expect(x.body).not.toMatch(/bearer|PSEUDOLIFE_MCP_TOKEN/i);
     expect(x.body).not.toMatch(/tokenless|loopback/i);
     expect(x.token).toBe(true);
-    expect(actionError(e, "Save")).toBe("Save failed: only a sign-in from the daemon's host can change this");
+    expect(actionError(e, "Save")).toBe("Save failed: only an operator can change this");
   });
 
   it("explains principals_unavailable as a temporary daemon-side check failure", () => {
@@ -41,7 +41,7 @@ describe("explainError", () => {
     const x = explainError(new ApiError(401, "unauthorized", { error: "unauthorized" }));
     expect(x.title).toBe("This Console is not signed in");
     expect(x.body).toMatch(/each address/i);
-    expect(x.body).toContain("pseudolife-mcp console");
+    expect(x.body).toContain("Console");
     expect(x.body).not.toMatch(/bearer/i);
     expect(x.token).toBe(true);
   });

@@ -67,7 +67,7 @@ function asApiError(e: unknown): ApiError {
 }
 
 // A status code the routes may answer instead of {available: false, reason}.
-const UNAVAILABLE = new Set(["maintainer_https_required", "maintainer_not_enrolled"]);
+const UNAVAILABLE = new Set(["maintainer_https_required"]);
 let reloadStatus = false;
 let statusRead: AbortController | null = null;
 
@@ -91,13 +91,17 @@ export function loadMaintainer({ replace = false } = {}): Promise<void> {
     try {
       const status = await maintainerApi.status(read.signal);
       if (read.signal.aborted) return;
+      if (!status || typeof status.available !== "boolean" || !Array.isArray(status.passkeys) ||
+          status.passkeys.some((k) => !k?.credential_id || !["pending", "active", "revoked"].includes(k.state))) {
+        throw new ApiError(200, "invalid_response", null);
+      }
       maintainer.status = status;
       maintainer.error = null;
     } catch (e) {
       if (read.signal.aborted) return;
       const err = asApiError(e);
       if (UNAVAILABLE.has(err.code)) {
-        maintainer.status = { available: false, reason: err.code, passkeys: [] };
+        maintainer.status = { available: false, reason: err.code };
         maintainer.error = null;
       } else {
         maintainer.error = err;
@@ -210,7 +214,7 @@ export interface SignRequest<T = unknown> {
   /** The challenge for the chosen hold (ignored when askHold is false). */
   challenge: (hold: number) => ChallengeBody;
   /** The completing call (several, for adding a key). */
-  complete: (s: Signed, requireCurrent: () => void) => Promise<T>;
+  complete: (s: Signed, requireCurrent: () => void, signal: AbortSignal) => Promise<T>;
   /** The toast on the daemon's success answer. */
   success: (r: T, hold: number) => string;
   /** The start of the failure toast, e.g. "Your message was not sent". */
@@ -221,10 +225,14 @@ export interface PendingSign extends SignRequest {
   resolve: (r: unknown) => void;
 }
 
-export const signing = $state<{ current: PendingSign | null }>({ current: null });
+export const signing = $state<{ current: PendingSign | null; sending: boolean }>({ current: null, sending: false });
 
 /** Open the confirm dialog for a signed action. Resolves the daemon's answer, or null. */
 export function askSigned<T>(req: SignRequest<T>): Promise<T | null> {
+  if (signing.sending) {
+    toast("Waiting for the previous signed action. Check its result before trying again.", "warn");
+    return Promise.resolve(null);
+  }
   signing.current?.resolve(null);
   return new Promise((resolve) => {
     signing.current = { ...(req as SignRequest), resolve: resolve as (r: unknown) => void };
@@ -241,8 +249,8 @@ export function settleSigning(result: unknown = null): void {
 export const PASSKEY_NOTE = "You confirm with your passkey, so no session can change a role on its own.";
 const MESSAGE_NOTE = "Your passkey signs this exact text and recipient. Tap only prompts you started here.";
 
-export async function sign(publicKey: unknown) {
-  const assertion = await getAssertion(publicKey, { fixtures: fixtureMode() });
+export async function sign(publicKey: unknown, signal?: AbortSignal) {
+  const assertion = await getAssertion(publicKey, { fixtures: fixtureMode(), signal });
   rememberOwnKey(assertion.id);
   return assertion;
 }
@@ -429,7 +437,7 @@ export function cancelKey(k: { credential_id: string; label: string }) {
 export function revokeOwnKey(k: { credential_id: string; label: string }) {
   return askSigned<{ state: string }>({
     title: `Revoke ${q(k.label)}?`,
-    body: "This key signs its own revocation and can never sign again. No key can revoke an older one; only the daemon host can, with pseudolife-mcp maintainer revoke.",
+    body: "This permanently disables this key and ends its browser sessions. If it is your last usable key, you will lose signing access. Add a backup and wait until it is active first.",
     note: "Tap this key when the browser asks.",
     tone: "danger",
     confirmLabel: "Revoke with this key",
@@ -449,13 +457,13 @@ export function addKey(label: string) {
     tone: "canon",
     confirmLabel: "Approve with passkey",
     challenge: () => ({ purpose: "enrol-approve", label }),
-    complete: async (s, requireCurrent) => {
+    complete: async (s, requireCurrent, signal) => {
       const second = await maintainerApi.approveEnrol(s);
       requireCurrent();
       if (!second || !second.payload || !second.publicKey) {
         throw new ApiError(200, (second as { error?: string })?.error || "invalid_response", null);
       }
-      const attestation = await createCredential(second.publicKey, { fixtures: fixtureMode() });
+      const attestation = await createCredential(second.publicKey, { fixtures: fixtureMode(), signal });
       requireCurrent();
       return maintainerApi.enrol({ payload: second.payload, mac: second.mac, attestation });
     },
@@ -474,19 +482,32 @@ export function addKey(label: string) {
  * form's button is the intent.
  */
 export async function enrolBootstrap(code: string, label: string): Promise<EnrolResult | null> {
+  let created = "";
   try {
-    const answer = await maintainerApi.challenge({ purpose: "enrol-bootstrap", label });
+    const answer = await signingChallenge({ purpose: "enrol-bootstrap", label });
     const attestation = await createCredential(answer.publicKey, { fixtures: fixtureMode() });
+    created = attestation.id;
     const r = await maintainerApi.enrol({ payload: answer.payload, mac: answer.mac, attestation, code });
     const refused = (r as { error?: unknown }).error;
     if (typeof refused === "string" && refused) throw new ApiError(200, refused, null);
+    if (r.state !== "pending" || !r.credential_id) throw new ApiError(200, "invalid_response", null);
     rememberOwnKey(r.credential_id);
-    toast(`Passkey ${q(r.label || label)} created. Confirm it on the computer running the daemon.`, "ok", 6000);
+    toast(`Passkey ${q(r.label || label)} created. Waiting for independent owner confirmation.`, "ok", 6000);
     void loadMaintainer();
     return r;
   } catch (e) {
-    toast(failureLine("The passkey was not enrolled", e), "danger", 8000);
-    void loadMaintainer();
+    await loadMaintainer({ replace: true });
+    const found = !maintainer.error && !maintainer.loading && maintainer.status?.passkeys?.find(
+      (key) => key.credential_id === created && key.state === "pending",
+    );
+    if (found) {
+      rememberOwnKey(found.credential_id);
+      toast("The bank received this passkey. Waiting for independent owner confirmation.", "ok", 6000);
+      return found;
+    }
+    toast(created && (maintainer.error || maintainer.loading)
+      ? "Could not confirm enrolment. Refresh passkeys before trying again."
+      : failureLine("The passkey was not enrolled", e), "danger", 8000);
     return null;
   }
 }
@@ -504,11 +525,15 @@ export async function bindKeyForSignin(): Promise<BindResult | null> {
       throw new ApiError(200, (answer as { error?: string } | null)?.error || "invalid_response", null);
     }
     const r = await signAndComplete(answer, sign, (s) => consoleApi.bind(s));
+    if (!r?.signs_in_as || !r.credential_id) throw new ApiError(200, "invalid_response", null);
     toast(bindSuccess(r), "ok", 8000);
     void loadMaintainer();
     return r;
   } catch (e) {
-    toast(bindFailureLine(e), "danger", 10000);
+    void loadMaintainer();
+    toast(e instanceof ApiError && (!e.status || e.status >= 500 || e.code === "invalid_response")
+      ? "Sign-in setup could not be confirmed. Check recent key changes before retrying."
+      : bindFailureLine(e), "danger", 10000);
     return null;
   }
 }

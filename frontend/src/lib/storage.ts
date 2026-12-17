@@ -21,3 +21,12 @@ export function writeKey(key: string, value: string): void {
     // Not persisted; the in-memory value still applies for this tab.
   }
 }
+
+/** Coordinate the read/check/write sequence across tabs. Never queue an old
+ * decision behind another tab's sign-in. Storage is still checked at commit. */
+export async function changeSignin<T>(work: () => Promise<T>, conflict: T): Promise<T> {
+  if (typeof navigator === "undefined" || !navigator.locks) return work();
+  return navigator.locks.request("console-signin", { ifAvailable: true }, (lock) =>
+    lock ? work() : conflict,
+  ).catch(() => conflict);
+}

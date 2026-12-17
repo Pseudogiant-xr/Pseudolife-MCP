@@ -5,12 +5,12 @@
   // sign-in; an older daemon has no sessions to list.
   import { untrack } from "svelte";
   import ErrorState from "../ErrorState.svelte";
-  import { ApiError, softError } from "../../lib/api/client";
+  import { accountChanged, ApiError, softError } from "../../lib/api/client";
   import { consoleApi } from "../../lib/api/console";
   import { actionError, explainError } from "../../lib/errors";
   import { fmtDateTime, fmtRelative } from "../../lib/format";
   import { confirm, toast } from "../../lib/overlay.svelte";
-  import { methodText, SIGNIN_COMMAND, sortSessions, type ConsoleSession, type ConsoleSessions } from "../../lib/signin";
+  import { methodText, normalizeCode, validSessions, sortSessions, type ConsoleSession, type ConsoleSessions } from "../../lib/signin";
   import { saveToken, ui } from "../../lib/state.svelte";
 
   const uid = $props.id();
@@ -19,22 +19,30 @@
   let error = $state<ApiError | null>(null);
   let busy = $state<string | null>(null);
   let seq = 0;
+  let loading = $state(false);
+  let issued = $state<Awaited<ReturnType<typeof consoleApi.issue>> | null>(null);
+  let message = $state("");
+  const current = $derived(data?.sessions.find((s) => s.current));
+
+  function expired() { return error?.status === 401; }
 
   async function load() {
     const mine = ++seq;
+    loading = true;
+    issued = null;
+    if (!busy) message = "";
     try {
       const r = await consoleApi.sessions();
       if (mine !== seq) return;
-      data = {
-        sessions: Array.isArray(r.sessions) ? r.sessions : [],
-        operator: r.operator !== false,
-        available: r.available !== false,
-      };
+      if (!validSessions(r)) throw new ApiError(200, "invalid_response", null);
+      data = r;
       error = null;
     } catch (e) {
       if (mine !== seq) return;
       error = e instanceof ApiError ? e : new ApiError(0, "client_error", null);
       if (error.status === 401 || error.status === 403) data = null;
+    } finally {
+      if (mine === seq) loading = false;
     }
   }
 
@@ -45,14 +53,45 @@
 
   let now = $state(Date.now());
   $effect(() => {
-    const id = setInterval(() => (now = Date.now()), 30_000);
+    const id = setInterval(() => {
+      now = Date.now();
+      if (issued && now >= issued.expires_at * 1000) {
+        issued = null;
+        message = "That sign-in code expired. You can create a new one.";
+      }
+    }, 1000);
     return () => clearInterval(id);
   });
 
   const sessions = $derived(sortSessions(data?.sessions ?? []));
 
+  async function issue() {
+    if (busy || current || error || loading || issued || ui.accountStale) return;
+    const mine = seq;
+    busy = "issue";
+    message = "";
+    try {
+      const r = await consoleApi.issue();
+      if (seq !== mine || accountChanged()) return;
+      if (!normalizeCode(r.code) || !r.origin || !r.principal || !(r.expires_at * 1000 > Date.now()) || softError(r)) {
+        throw new ApiError(200, "invalid_response", null);
+      }
+      issued = r;
+      message = "Code created. Enter it only in your own browser.";
+    } catch (e) {
+      message = e instanceof ApiError && e.code === "session_cannot_issue"
+        ? "Browser sessions cannot create codes. Use a Console signed in with a client token."
+        : e instanceof ApiError && e.code === "signin_origin_unsupported"
+          ? "This address cannot issue codes. The daemon needs a local address or a configured HTTPS address."
+          : "No code could be confirmed. Check this browser’s access and try again.";
+    } finally {
+      busy = null;
+    }
+  }
+
   async function revoke(s: ConsoleSession) {
-    if (busy) return;
+    if (busy || error || loading || ui.accountStale) return;
+    const mine = seq;
     const ok = await confirm({
       title: s.current ? "Sign this browser out?" : `Revoke ${s.label || "this browser"}?`,
       message: s.current
@@ -61,7 +100,8 @@
       confirmLabel: s.current ? "Sign out" : "Revoke",
       danger: true,
     });
-    if (!ok) return;
+    if (!ok || mine !== seq || accountChanged()) return;
+    message = "";
     busy = s.session_id;
     try {
       const r = await consoleApi.revoke(s.session_id);
@@ -70,17 +110,19 @@
         toast(`Revoke failed: ${refused}`, "danger");
         return;
       }
-      if (s.current && r.revoked !== false) {
-        saveToken("");
-        data = null;
-        ui.tokenOpen = true;
-        toast("This browser is signed out");
+      if (typeof r.revoked !== "boolean") throw new ApiError(200, "invalid_response", null);
+      if (s.current) {
+        if (!await saveToken("")) message = "The session ended. Reload this tab to check the saved sign-in.";
         return;
       }
-      toast(r.revoked === false ? "That sign-in had already ended" : "Sign-in revoked");
+      toast(r.revoked ? "Sign-in revoked" : "That sign-in had already ended");
       await load();
     } catch (e) {
-      toast(actionError(e, "Revoke"), "danger");
+      message = e instanceof ApiError && e.status >= 400 && e.status < 500
+        ? actionError(e, "Revoke")
+        : "Revocation could not be confirmed. Check the refreshed list before trying again.";
+      await load();
+      if (s.current && expired() && !accountChanged()) await saveToken("");
     } finally {
       busy = null;
     }
@@ -90,19 +132,34 @@
 <section class="panel browsers" aria-labelledby="{uid}-title">
   <div class="panel-head">
     <h2 id="{uid}-title" class="panel-title">Signed-in browsers</h2>
+    <button class="btn btn-secondary btn-sm" disabled={busy !== null || loading} onclick={load}>Refresh browsers</button>
   </div>
-  <p class="caption intro">
-    Browsers signed in to this Console with <code class="mono">{SIGNIN_COMMAND}</code> or a passkey. A sign-in ends
-    after 30 days unused, or 90 days after it began. Revoke one you do not recognise.
-  </p>
-
-  {#if data && !data.operator}
-    <p class="note" role="status">
-      This Console was signed in from an invited machine. It can read and change memory and the board, but not the
-      daemon's settings below. To change those, run <code class="mono">{SIGNIN_COMMAND}</code> on the daemon's host and
-      sign in with the link it opens.
+  {#if error && data}
+    <p class="note" role="alert">Could not refresh browsers. These sessions may be out of date.</p>
+  {:else if data && !loading && data.available !== false}
+    <p class="intro">
+      {#if current}Signed in as <strong>{current.principal}</strong> with a {methodText(current.method)}.
+      {:else if ui.hasToken}No session is listed for this browser. Only a client token can create sign-in codes.{/if}
+      {data.operator ? "You can change daemon settings and manage all browsers." : "You can manage browsers for this account. Changing daemon settings requires an operator account."}
+      Signing Board actions requires an active passkey.
     </p>
+    <div class="row-actions">
+      <button class="btn btn-secondary btn-sm" onclick={() => (ui.tokenOpen = true)}>Switch or forget sign-in</button>
+      {#if !current && ui.hasToken && !issued && !ui.accountStale}
+        <button class="btn btn-primary btn-sm" disabled={busy !== null} onclick={issue}>Create sign-in code</button>
+      {/if}
+    </div>
+    {#if issued && !ui.accountStale}
+      <div class="note">
+        <strong class="mono">{issued.code}</strong> · expires in {Math.ceil(issued.expires_at - now / 1000)}s
+        <p>Enter this once at {issued.origin} in your other browser to sign in as {issued.principal}.
+          Anyone with the code can use this account. Hiding it does not revoke it.</p>
+        <button class="btn btn-secondary btn-sm" onclick={() => { issued = null; message = ""; }}>Hide code</button>
+      </div>
+    {/if}
   {/if}
+  {#if message}<p role="alert" class="note">{message}</p>{/if}
+  <p class="caption intro">Sessions expire after 30 days unused or 90 days total. Revoke any you don’t recognise.</p>
 
   {#if error && !data}
     <ErrorState explained={explainError(error, "The list of signed-in browsers")} compact />
@@ -133,16 +190,13 @@
             <button
               type="button"
               class="btn btn-ghost danger btn-sm"
-              disabled={busy !== null}
+              disabled={busy !== null || loading || !!error || ui.accountStale}
               onclick={() => revoke(s)}>{s.current ? "Sign out" : "Revoke"}</button
             >
           </div>
         </li>
       {/each}
     </ul>
-  {/if}
-  {#if data && ui.hasToken && !sessions.some((s) => s.current)}
-    <p class="caption">This browser uses a pasted token, so it is not listed here.</p>
   {/if}
 </section>
 
@@ -153,16 +207,12 @@
     gap: 12px;
     padding: 20px 22px;
   }
+  .panel-head, .row-actions { flex-wrap: wrap; }
+  .row-actions { display: flex; gap: 8px; }
+  .facts, .facts div { min-width: 0; max-width: 100%; }
+  .intro, .note { overflow-wrap: anywhere; }
   .intro {
     max-width: 72ch;
-  }
-  code {
-    padding: 1px 7px;
-    border-radius: 7px;
-    background: var(--fill-strong);
-    font-size: 12px;
-    color: var(--ink);
-    overflow-wrap: anywhere;
   }
   .note {
     padding: 10px 12px;

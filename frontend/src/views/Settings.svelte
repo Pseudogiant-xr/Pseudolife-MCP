@@ -102,6 +102,30 @@
     drafts = {};
   }
 
+  $effect(() => {
+    if (!unsaved) return;
+    ui.settingsDirty = true;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      ui.settingsDirty = false;
+      window.removeEventListener("beforeunload", warn);
+    };
+  });
+
+  function focusSection(section: string) {
+    const el = document.getElementById("settings-" + section);
+    el?.scrollIntoView({ block: "start" });
+    el?.focus({ preventScroll: true });
+  }
+
+  $effect(() => {
+    const section = ui.query.section;
+    if (!section || (section === "browsers" && !signinOffered)) return;
+    const frame = requestAnimationFrame(() => focusSection(section));
+    return () => cancelAnimationFrame(frame);
+  });
+
   // ---- group index --------------------------------------------------------------
   function jump(name: string) {
     const el = document.getElementById(groupAnchor(name));
@@ -149,14 +173,23 @@
 </script>
 
 <div class="view settings">
-  <PasskeysPanel />
+  <nav aria-label="Console Settings" class="sections">
+    {#each [["passkeys", "Your passkeys"], ["browsers", "Signed-in browsers"], ["daemon", "Daemon settings"]] as [id, label]}
+      {#if id !== "browsers" || signinOffered}
+        <a class="btn btn-secondary btn-sm" href={"#/settings?section=" + id}
+          onclick={() => { if (ui.query.section === id) focusSection(id); }}>{label}</a>
+      {/if}
+    {/each}
+  </nav>
+  <div id="settings-passkeys" tabindex="-1"><PasskeysPanel /></div>
 
   <!-- An older daemon's /health says nothing about sign-in, and a daemon
        that offers none (no token, or no Postgres bank) has no sessions. -->
   {#if signinOffered}
-    <SignedInBrowsers />
+    <div id="settings-browsers" tabindex="-1"><SignedInBrowsers /></div>
   {/if}
 
+  <h2 id="settings-daemon" class="panel-title" tabindex="-1">Daemon settings</h2>
   {#if error && !config}
     <section class="panel pad">
       <ErrorState explained={explainError(error, "Settings")} />
@@ -271,6 +304,8 @@
 </Modal>
 
 <style>
+  .sections { display: flex; flex-wrap: wrap; gap: 8px; }
+  [id^="settings-"] { scroll-margin-top: 68px; min-width: 0; }
   .pad {
     padding: 22px 24px;
   }

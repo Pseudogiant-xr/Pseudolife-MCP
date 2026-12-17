@@ -1293,14 +1293,27 @@ content.
 
 ### Signing in to the Console
 
-On a daemon with a token, the Console needs to know who you are. Run this on
-any machine that already uses Pseudolife:
+On a daemon with a token, open **Sign in** in the Console. If you already
+set up a sign-in passkey, choose it at the Console’s HTTPS address. For
+Windows Hello, choose this device if Windows offers it. Enter your PIN
+only in the Windows prompt. If you only see a phone or security key, cancel
+and try the device or provider where you saved the passkey.
+
+**From another browser.** In a Console using your client token, go to
+**Settings → Signed-in browsers → Create sign-in code**. Check the account
+and address shown. Enter the code in your other browser at that address
+within five minutes. Anyone with the code can use it once. Hiding it does
+not invalidate it. A browser session cannot create codes.
+
+**First access.** Without a sign-in passkey, an existing token or a code,
+a new browser cannot grant itself access. You need a registered client.
+On a machine that already uses Pseudolife, run
 
 ```bash
 pseudolife-mcp console
 ```
 
-It opens the Console in your browser, signed in. It finds the daemon and the
+It opens the Console in your browser and asks you to confirm sign-in. It finds the daemon and the
 token the way every client command does (`PSEUDOLIFE_MCP_DAEMON_URL`,
 `PSEUDOLIFE_MCP_TOKEN_FILE` / `PSEUDOLIFE_MCP_TOKEN`, else the Claude Code or
 Codex registration `doctor` reads), asks the daemon for a one-time sign-in
@@ -1347,8 +1360,8 @@ carries that token's SHA-256, so the assertion is good for that browser's
 token only. The browser is signed in as the passkey's sign-in principal:
 the principal of the Console that enrolled the key (an existing key gets the
 one its enrolment was recorded under). A key with none, or whose principal no
-longer exists, is refused with the way out: run `pseudolife-mcp console` on
-the daemon's host, open Settings, Your passkeys, and choose "Use this
+longer exists, cannot sign in. Sign in as the bank owner by another method,
+open **Settings → Your passkeys** and choose "Use this
 passkey to sign in", which binds the passkey you sign with to the principal
 this Console is signed in as (the bank owner's only). From then on that
 passkey signs the Console in with the same rights. A passkey can now get a
@@ -1413,8 +1426,16 @@ so a caller capturing its output does not wait for the browser to close.
 
 `pseudolife-mcp console --list` shows the signed-in browsers (an operator
 sees all of them, a paired machine its own) and `--revoke <id>` signs one
-out; the Console's Settings view does the same. A token pasted under
-"Advanced" in the sign-in dialog still works as before.
+out. In the Console, use **Settings → Signed-in browsers** to revoke a
+session or sign this browser out. If a refresh fails, retry before acting
+on the old list.
+
+**Advanced** accepts a client token on a trusted device. The Console checks
+it before replacing the sign-in shared by tabs at this address. It never
+fills the field with a saved token. **Forget sign-in** removes the local
+copy only. Switching or forgetting leaves the previous credential valid
+until it expires or is revoked. The Console cannot issue, rotate or revoke
+client tokens.
 
 ### Maintainer messages and roles from the Console
 
