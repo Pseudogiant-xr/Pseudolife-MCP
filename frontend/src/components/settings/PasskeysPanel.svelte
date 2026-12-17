@@ -160,8 +160,15 @@
     {#if status.reason === "maintainer_https_required"}
       <p class="blocked" role="status">
         <span class="blocked-title">Passkeys need HTTPS at a fixed name.</span>
-        The bank owner must finish HTTPS setup before you can add a key. Refresh passkeys to check again.
+        The bank owner must finish setup before you can add a key. Refresh passkeys to check again.
       </p>
+      <details class="blocked">
+        <summary>Set up the passkey address on the daemon host</summary>
+        On the computer running the daemon, the owner must serve the Console over HTTPS,
+        set <code>coordination.maintainer.rp_id</code> and <code>coordination.maintainer.origin</code>
+        in <code>config.yaml</code>, then restart the daemon and open that address.
+        The configuration guide covers setup under “Maintainer messages and roles from the Console”.
+      </details>
     {/if}
 
     {#each notices as c (`${c.at}:${c.change}:${c.credential_id}`)}

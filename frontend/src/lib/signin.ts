@@ -14,7 +14,7 @@ import { b64urlEncode, CeremonyError, webauthnSupport, type AssertionJSON, type 
 
 /** Where a minted token waits until the daemon confirms its session. */
 export const PENDING_KEY = "pl_token_pending";
-/** When the pending token was minted (ms since the epoch). */
+/** Mint time and a digest binding this attempt to the sign-in it would replace. */
 export const PENDING_AT_KEY = "pl_token_pending_at";
 /**
  * How long a pending token the daemon refuses is kept and asked about again:
@@ -197,6 +197,7 @@ export interface SigninDeps {
   userAgent: string;
   cancelled?: () => boolean;
   submitting?: () => void;
+  canReplace?: () => boolean;
   /** Milliseconds since the epoch (Date.now when absent). */
   now?: () => number;
   /** Wait before asking again (setTimeout when absent). */
@@ -207,7 +208,7 @@ const nowOf = (deps: Pick<SigninDeps, "now">): number => (deps.now ?? Date.now)(
 const sleepOf = (deps: Pick<SigninDeps, "sleep">, ms: number): Promise<void> =>
   (deps.sleep ?? ((t: number) => new Promise<void>((resolve) => setTimeout(resolve, t))))(ms);
 
-function dropPending(store: KeyStore, token: string): void {
+export function dropPending(store: KeyStore, token: string): void {
   if (store.read(PENDING_KEY) !== token) return;
   store.write(PENDING_KEY, "");
   store.write(PENDING_AT_KEY, "");
@@ -287,6 +288,16 @@ export async function verifyToken(token: string, auth: boolean | undefined, get:
   if (auth !== true) return auth === false ? "open" : "unknown";
   try {
     let res = await get(SESSIONS_PATH, bearer(token));
+    if (res.status === 503 && errorOf(await readJson(res)) === "signin_unavailable") {
+      // The session table can be offline while local configuration still works.
+      const control = await get("/api/config", { cache: "no-store", redirect: "error" });
+      if (control.status !== 401) return "unknown";
+      const settings = await get("/api/config", bearer(token));
+      if (settings.status === 401) return "refused";
+      const body = settings.ok ? await readJson(settings) : null;
+      return body && typeof body === "object" && "groups" in body && Array.isArray(body.groups) && !("error" in body)
+        ? "accepted" : "unknown";
+    }
     const legacy = res.status === 404;
     if (legacy) res = await get("/api/overview", bearer(token));
     if (res.status === 401) return "refused";
@@ -345,7 +356,9 @@ function uncertain(message: string): RedeemResult {
   return { kind: "unconfirmed", message };
 }
 
-function promote(store: KeyStore, token: string, previous: string, principal: string | null): RedeemResult {
+function promote(deps: SigninDeps, token: string, previous: string, principal: string | null): RedeemResult {
+  const { store } = deps;
+  if (deps.canReplace?.() === false) return uncertain(MESSAGES.unconfirmed);
   if (store.read(PENDING_KEY) !== token) return uncertain(changed);
   if (store.read(TOKEN_KEY) !== previous) {
     dropPending(store, token);
@@ -394,10 +407,7 @@ async function postSession(
   refuse: Refuse,
   notCompleted: string,
 ): Promise<RedeemResult> {
-  return changeSignin(async () => {
-    if (deps.cancelled?.()) return { kind: "cancelled", message: MESSAGES.cancelled };
-    return submitSession(token, previous, body, deps, refuse, notCompleted);
-  }, uncertain(changed));
+  return changeSignin(() => submitSession(token, previous, body, deps, refuse, notCompleted), uncertain(changed));
 }
 
 async function submitSession(
@@ -409,8 +419,12 @@ async function submitSession(
   notCompleted: string,
 ): Promise<RedeemResult> {
   const { store } = deps;
+  if (!canMint(deps.crypto)) return uncertain(storageFailed);
+  const metadata = String(nowOf(deps)) + ":" + await sha256Hex(deps.crypto, token + ":" + previous);
+  if (deps.cancelled?.() || deps.canReplace?.() === false) return { kind: "cancelled", message: MESSAGES.cancelled };
   if (store.read(TOKEN_KEY) !== previous || store.read(PENDING_KEY)) return uncertain(changed);
-  store.write(PENDING_AT_KEY, String(nowOf(deps)));
+  store.write(PENDING_AT_KEY, metadata);
+  if (store.read(PENDING_AT_KEY) !== metadata) return uncertain(storageFailed);
   store.write(PENDING_KEY, token);
   if (store.read(PENDING_KEY) !== token) return uncertain(storageFailed);
   let res: Response | null = null;
@@ -435,7 +449,7 @@ async function submitSession(
     if (res.ok) {
       const principal = (answer as { principal?: unknown } | null)?.principal;
       if (typeof principal === "string" && principal) {
-        return promote(store, token, previous, principal);
+        return promote(deps, token, previous, principal);
       }
       // A 200 without the session's body is an answer we cannot read: test it.
     } else if (res.status >= 400 && res.status < 500) {
@@ -574,7 +588,7 @@ async function settleToken(
   // A refusal soon after the token was minted may be a redemption still
   // committing on the daemon: ask again, backing off, until the grace has
   // passed, and only then drop the token (its code is spent or expired).
-  const minted = Number(deps.store.read(PENDING_AT_KEY));
+  const minted = Number(deps.store.read(PENDING_AT_KEY).split(":")[0]);
   let wait = 1_000;
   for (;;) {
     if (deps.store.read(TOKEN_KEY) !== previous) {
@@ -584,7 +598,7 @@ async function settleToken(
     const probe = await probeToken(token, deps);
     if (probe.state === "works") {
       if (!probe.principal) return uncertain(MESSAGES.unconfirmed);
-      return promote(deps.store, token, previous, probe.principal);
+      return promote(deps, token, previous, probe.principal);
     }
     if (probe.state === "unknown") return { kind: "unconfirmed", message: MESSAGES.unconfirmed };
     const left = Number.isFinite(minted) && minted > 0 && minted <= nowOf(deps) ? minted + SETTLE_GRACE_MS - nowOf(deps) : 0;
@@ -610,6 +624,14 @@ export async function settlePending(deps: SigninDeps): Promise<PendingSettle> {
   const previous = deps.store.read(TOKEN_KEY);
   return changeSignin<PendingSettle>(async () => {
     if (deps.store.read(PENDING_KEY) !== token) return "none";
+    // Older tabs may have changed or removed access while this page was gone.
+    // A legacy timestamp alone cannot establish consent to replace it.
+    const [, digest] = deps.store.read(PENDING_AT_KEY).split(":");
+    if (!canMint(deps.crypto)) return "kept";
+    if (!digest || digest !== await sha256Hex(deps.crypto, token + ":" + previous)) {
+      dropPending(deps.store, token);
+      return "dropped";
+    }
     const r = await settleToken(token, deps, previous);
     return r.kind === "signed_in" ? "promoted" : r.kind === "refused" ? "dropped" : "kept";
   }, "kept");

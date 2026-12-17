@@ -353,7 +353,29 @@ describe("redeem", () => {
   });
 });
 
+async function interrupted(previous = OLD) {
+  const d = deps(fakeFetch({ post: () => json(503, {}), get: () => json(503, {}) }), memStore({ [TOKEN_KEY]: previous }));
+  expect((await redeem(CODE, d)).kind).toBe("unconfirmed");
+  expect(d.store.read(PENDING_KEY)).not.toBe("");
+  return d.store;
+}
+
 describe("settlePending", () => {
+  it.each(["", "replacement"])("respects a later logout or replacement across restart (%s)", async (next) => {
+    const store = await interrupted();
+    store.write(TOKEN_KEY, next);
+    const result = await settlePending(deps(fakeFetch({ get: sessionsFor("owner-pc") }), store));
+    expect(result).not.toBe("promoted");
+    expect(store.read(TOKEN_KEY)).toBe(next);
+    expect(store.read(PENDING_KEY)).toBe("");
+  });
+
+  it("does not promote a legacy attempt without evidence of the original account", async () => {
+    const store = memStore({ [PENDING_KEY]: "legacy", [PENDING_AT_KEY]: String(clock.t) });
+    expect(await settlePending(deps(fakeFetch({ get: sessionsFor("owner-pc") }), store))).toBe("dropped");
+    expect(store.read(TOKEN_KEY)).toBe("");
+  });
+
   it("does nothing without a pending token", async () => {
     const f = fakeFetch({});
     expect(await settlePending(deps(f))).toBe("none");
@@ -361,16 +383,17 @@ describe("settlePending", () => {
   });
 
   it("promotes a pending token that works", async () => {
-    const d = deps(fakeFetch({ get: sessionsFor("owner-pc") }), memStore({ [TOKEN_KEY]: OLD, [PENDING_KEY]: "new-token" }));
+    const d = deps(fakeFetch({ get: sessionsFor("owner-pc") }), await interrupted());
+    const pending = d.store.read(PENDING_KEY);
     expect(await settlePending(d)).toBe("promoted");
-    expect(d.store.read(TOKEN_KEY)).toBe("new-token");
+    expect(d.store.read(TOKEN_KEY)).toBe(pending);
     expect(d.store.read(PENDING_KEY)).toBe("");
   });
 
   it("drops one the daemon refuses and keeps the old token", async () => {
     const d = deps(
       fakeFetch({ get: () => json(401, { error: "unauthorized" }) }),
-      memStore({ [TOKEN_KEY]: OLD, [PENDING_KEY]: "new-token" }),
+      await interrupted(),
     );
     expect(await settlePending(d)).toBe("dropped");
     expect(d.store.read(TOKEN_KEY)).toBe(OLD);
@@ -378,9 +401,9 @@ describe("settlePending", () => {
   });
 
   it("keeps it while the daemon cannot be asked", async () => {
-    const d = deps(fakeFetch({ get: () => json(503, { error: "x" }) }), memStore({ [PENDING_KEY]: "new-token" }));
+    const d = deps(fakeFetch({ get: () => json(503, { error: "x" }) }), await interrupted(""));
     expect(await settlePending(d)).toBe("kept");
-    expect(d.store.read(PENDING_KEY)).toBe("new-token");
+    expect(d.store.read(PENDING_KEY)).not.toBe("");
     expect(d.store.read(TOKEN_KEY)).toBe("");
   });
 });
@@ -458,10 +481,11 @@ describe("a refusal while the redemption may still be committing", () => {
     let calls = 0;
     const d = deps(
       fakeFetch({ get: () => (++calls < 2 ? json(401, {}) : sessionsFor("owner-pc")()) }),
-      memStore({ [TOKEN_KEY]: OLD, [PENDING_KEY]: "new-token", [PENDING_AT_KEY]: String(clock.t) }),
+      await interrupted(),
     );
+    const pending = d.store.read(PENDING_KEY);
     expect(await settlePending(d)).toBe("promoted");
-    expect(d.store.read(TOKEN_KEY)).toBe("new-token");
+    expect(d.store.read(TOKEN_KEY)).toBe(pending);
   });
 });
 
@@ -816,7 +840,7 @@ describe("interrupted sign-in", () => {
 
   it("does not promote an unverified pending credential", async () => {
     for (const reply of [{}, { sessions: [], operator: true, available: false }]) {
-      const d = deps(fakeFetch({ get: () => json(200, reply) }), memStore({ [PENDING_KEY]: "pending" }));
+      const d = deps(fakeFetch({ get: () => json(200, reply) }), await interrupted(""));
       expect(await settlePending(d)).toBe("kept");
       expect(d.store.read(TOKEN_KEY)).toBe("");
     }

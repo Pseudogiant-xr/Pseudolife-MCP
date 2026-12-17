@@ -247,7 +247,7 @@ export function settleSigning(result: unknown = null): void {
 }
 
 export const PASSKEY_NOTE = "You confirm with your passkey, so no session can change a role on its own.";
-const MESSAGE_NOTE = "Your passkey signs this exact text and recipient. Tap only prompts you started here.";
+const MESSAGE_NOTE = "Your passkey signs this exact text and recipient. Only approve prompts you started. If the last send is unconfirmed, check the thread first. Sending again may deliver the same instruction twice.";
 
 export async function sign(publicKey: unknown, signal?: AbortSignal) {
   const assertion = await getAssertion(publicKey, { fixtures: fixtureMode(), signal });

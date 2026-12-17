@@ -90,7 +90,7 @@
   }
 
   async function revoke(s: ConsoleSession) {
-    if (busy || error || loading || ui.accountStale) return;
+    if (busy || error || loading || ui.accountStale || (s.current && ui.settingsDirty)) return;
     const mine = seq;
     const ok = await confirm({
       title: s.current ? "Sign this browser out?" : `Revoke ${s.label || "this browser"}?`,
@@ -100,7 +100,7 @@
       confirmLabel: s.current ? "Sign out" : "Revoke",
       danger: true,
     });
-    if (!ok || mine !== seq || accountChanged()) return;
+    if (!ok || mine !== seq || accountChanged() || (s.current && ui.settingsDirty)) return;
     message = "";
     busy = s.session_id;
     try {
@@ -158,6 +158,7 @@
       </div>
     {/if}
   {/if}
+  {#if current && ui.settingsDirty}<p class="note">Save or discard your settings edits before signing out.</p>{/if}
   {#if message}<p role="alert" class="note">{message}</p>{/if}
   <p class="caption intro">Sessions expire after 30 days unused or 90 days total. Revoke any you don’t recognise.</p>
 
@@ -190,7 +191,7 @@
             <button
               type="button"
               class="btn btn-ghost danger btn-sm"
-              disabled={busy !== null || loading || !!error || ui.accountStale}
+              disabled={busy !== null || loading || !!error || ui.accountStale || (s.current && ui.settingsDirty)}
               onclick={() => revoke(s)}>{s.current ? "Sign out" : "Revoke"}</button
             >
           </div>

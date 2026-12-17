@@ -43,6 +43,7 @@ export const signinFlow = $state({
 function deps(): SigninDeps {
   return {
     fetch: (url, init) => fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(15_000) }),
+    canReplace: () => !ui.settingsDirty,
     submitting: () => say("Sign-in sent. Closing now won’t stop it. This page will reload if it succeeds."),
     store: { read: readKey, write: writeKey },
     crypto: globalThis.crypto,
@@ -254,7 +255,7 @@ export function settleOnStart(): Promise<void> {
       ui.accountStale = true;
       location.reload();
     } else if (r === "dropped") {
-      toast("An earlier sign-in did not complete. Sign in again if this Console asks.", "warn", 6000);
+      toast("An earlier sign-in was not restored. Check Signed-in browsers for any session it created.", "warn", 6000);
     }
   })().catch(() => undefined);
   return settling;

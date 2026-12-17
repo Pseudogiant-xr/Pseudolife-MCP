@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { TOKEN_KEY } from "./storage";
 import { matchNav } from "./nav";
-import { verifyToken, validSessions } from "./signin";
+import { PENDING_AT_KEY, PENDING_KEY, verifyToken, validSessions } from "./signin";
 import { bootstrapReadiness } from "./maintainer";
 
 describe("Console access", () => {
@@ -36,11 +37,52 @@ describe("Console access", () => {
     }
   });
 
+  it("can still verify through protected settings when the sessions table is down", async () => {
+    for (const status of [200, 401, 503]) {
+      const get = vi.fn(async (path: string, init: RequestInit) => {
+        if (path === "/api/console/sessions") return Response.json({ error: "signin_unavailable" }, { status: 503 });
+        if (path !== "/api/config") throw new Error("unexpected fallback");
+        return init.headers ? Response.json({ groups: [] }) : new Response(null, { status });
+      });
+      expect(await verifyToken("candidate", true, get)).toBe(status === 401 ? "accepted" : "unknown");
+    }
+  });
+
   it("checks a protected overview when an older daemon lacks sessions", async () => {
     const get = vi.fn(async (url: string) => url === "/api/overview"
       ? Response.json({ counts: {}, health: {} }) : new Response("", { status: 404 }));
     expect(await verifyToken("candidate", true, get)).toBe("accepted");
     expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("protects edits and forgets only the pending attempt the user confirmed, even offline", async () => {
+    const saved = new Map([[TOKEN_KEY, "original"]]);
+    const reload = vi.fn();
+    vi.stubGlobal("location", { hash: "#/settings", reload });
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved.get(key),
+      setItem: (key: string, value: string) => saved.set(key, value),
+      removeItem: (key: string) => saved.delete(key),
+    });
+    vi.resetModules();
+    try {
+      const { saveToken, ui } = await import("./state.svelte");
+      ui.settingsDirty = true;
+      expect(await saveToken("replacement")).toBe(false);
+      expect(saved.get(TOKEN_KEY)).toBe("original");
+      ui.settingsDirty = false;
+      saved.set(PENDING_KEY, "in-flight");
+      saved.set(PENDING_AT_KEY, "attempt");
+      expect(await saveToken("", undefined, "older")).toBe(false);
+      expect(saved.get(PENDING_KEY)).toBe("in-flight");
+      expect(reload).not.toHaveBeenCalled();
+      expect(await saveToken("", undefined, "in-flight")).toBe(true);
+      expect(saved.size).toBe(0);
+      expect(reload).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 
   it("distinguishes an empty list from an incomplete answer", () => {

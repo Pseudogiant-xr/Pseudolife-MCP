@@ -24,6 +24,7 @@
   let code = $state("");
   let value = $state("");
   let forgetting = $state(false);
+  let pending = $state("");
   let advanced = $state(false);
 
   const healthKnown = $derived(store.health.data !== null);
@@ -40,6 +41,7 @@
       code = "";
       value = "";
       forgetting = false;
+      pending = readKey(PENDING_KEY);
       resetSigninMessage();
       void loadHealth();
       advanced = !!store.health.data && signinChoices(signinCapability(store.health.data), env, fixtureMode()).pasteOnly;
@@ -73,8 +75,8 @@
   }
 
   async function forget() {
-    if (!await saveToken("")) {
-      signinFlow.message = "Could not forget this sign-in. Reload to check for a pending sign-in and try again.";
+    if (!await saveToken("", undefined, pending)) {
+      signinFlow.message = "The sign-in is changing or storage is unavailable. Close this dialog and retry.";
       signinFlow.tone = "warn";
     }
   }
@@ -86,7 +88,10 @@
     <h2 id="signin-title" class="panel-title">{ui.hasToken ? "Manage sign-in" : "Sign in to Cortex Console"}</h2>
     <p class="caption address">{location.origin}</p>
 
-    {#if signinFlow.question}
+    {#if ui.settingsDirty}
+      <p role="status">Changing sign-in would discard your settings edits. Close this dialog and save or discard them first.</p>
+      <button class="btn btn-secondary" onclick={close}>Return to settings</button>
+    {:else if signinFlow.question}
       <p class="question" role="alert">{signinFlow.question}</p>
       <p class="caption">
         This link gives you the account of whoever created it. Never use a link someone sent you.
@@ -97,7 +102,8 @@
         <button type="button" class="btn btn-primary btn-sm" onclick={() => answerReplace(true)}>{signinFlow.replacing ? "Replace" : "Sign in"}</button>
       </div>
     {:else if forgetting}
-      <p>Remove the saved sign-in from all tabs at this address? The credential will still work elsewhere.
+      <p>Remove the saved sign-in and any pending sign-in from all tabs at this address?
+        A session may already exist on the server. Forgetting leaves it and any client token valid.
         To end a browser session on the server, use Signed-in browsers in Console Settings.</p>
       <div class="actions">
         <button class="btn btn-secondary" onclick={() => (forgetting = false)}>Keep sign-in</button>
@@ -108,9 +114,6 @@
         <p class="caption">Signing in again replaces the saved sign-in across tabs at this address.
           <a href="#/settings?section=browsers" onclick={close}>Manage browsers in Console Settings</a>
         </p>
-      {/if}
-      {#if ui.settingsDirty}
-        <p class="caption">Changing sign-in reloads this page. Save or discard your settings draft first.</p>
       {/if}
       {#if choices.passkey}
         <div class="stack">
@@ -175,7 +178,9 @@
           <summary>First visit or no way to sign in?</summary>
           <p class="caption">A new browser can’t create its own access. Use your installation’s sign-in link
             or a code from a Console that has your client token. If neither is available and you have no
-            sign-in passkey, you need access to a registered client outside this dashboard.</p>
+            sign-in passkey, use the terminal on a computer already registered with this bank.
+            Run <code>pseudolife-mcp console</code> there and confirm the link you requested.
+            Keep the link and code private.</p>
         </details>
       {/if}
       <details bind:open={advanced}>
@@ -206,9 +211,9 @@
       </details>
 
       <div class="actions">
-        {#if ui.hasToken}
+        {#if ui.hasToken || pending || (!signinFlow.busy && readKey(PENDING_KEY))}
           <button type="button" class="btn btn-secondary btn-sm danger" disabled={signinFlow.busy}
-            onclick={() => (forgetting = true)}>Forget sign-in…</button>
+            onclick={() => { pending = readKey(PENDING_KEY); forgetting = true; }}>Forget sign-in…</button>
         {/if}
         {#if store.health.error}
           <button type="button" class="btn btn-secondary btn-sm" onclick={() => loadHealth()}>Retry</button>

@@ -3,7 +3,7 @@ import { render } from "svelte/server";
 import PasskeysPanel from "../components/settings/PasskeysPanel.svelte";
 import { ApiError } from "./api/client";
 import { maintainerApi } from "./api/maintainer";
-import { addKey, enrolBootstrap, loadMaintainer, maintainer, settleSigning, signing, signingChallenge } from "./maintainerFlow.svelte";
+import { addKey, enrolBootstrap, loadMaintainer, maintainer, sendMessage, settleSigning, signing, signingChallenge } from "./maintainerFlow.svelte";
 import * as webauthn from "./webauthn";
 
 vi.mock("./state.svelte", () => ({ store: { health: { data: { fixtures: true } } }, ui: {} }));
@@ -98,4 +98,11 @@ it.each(["approval", "creation", "neither"])("stops adding a key when cancelled 
     expect(enrol).toHaveBeenCalledOnce();
   }
   expect(create).toHaveBeenCalledTimes(step === "approval" ? 0 : 1);
+});
+
+it("warns before a possible duplicate signed instruction", async () => {
+  const done = sendMessage({ agent_id: "fixture", name: "Agent", roleName: "coordinator" }, "Test");
+  expect(signing.current?.note).toContain("deliver the same instruction twice");
+  settleSigning();
+  expect(await done).toBeNull();
 });

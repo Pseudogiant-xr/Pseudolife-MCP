@@ -1,7 +1,7 @@
 // App-wide reactive state: route, theme, sign-in dialog, refresh tick and the
 // shared daemon resources (health, overview, board) that several views read.
 
-import { PENDING_KEY } from "./signin";
+import { dropPending, PENDING_KEY } from "./signin";
 import { untrack } from "svelte";
 import { accountChanged, api, ApiError, setUnauthorizedHandler } from "./api/client";
 import { settleConfirm, toast } from "./overlay.svelte";
@@ -123,9 +123,14 @@ export function toggleTheme(): void {
 }
 
 /** Change accounts only after checking that this tab still owns the saved sign-in. */
-export function saveToken(token: string, signal?: AbortSignal): Promise<boolean> {
+export function saveToken(token: string, signal?: AbortSignal, pending = ""): Promise<boolean> {
   return changeSignin(async () => {
-    if (signal?.aborted || accountChanged() || readKey(PENDING_KEY)) return false;
+    if (signal?.aborted || accountChanged() || ui.settingsDirty || readKey(PENDING_KEY) !== pending) return false;
+    // Only an explicit, confirmed local forget can abandon an interrupted attempt.
+    if (!token && pending) {
+      dropPending({ read: readKey, write: writeKey }, pending);
+      if (readKey(PENDING_KEY)) return false;
+    }
     writeKey(TOKEN_KEY, token);
     if (readKey(TOKEN_KEY) !== token) return false;
     ui.accountStale = true;
