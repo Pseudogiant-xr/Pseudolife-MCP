@@ -32,7 +32,7 @@
   import { fmtNum, plural } from "../lib/format";
   import { toast } from "../lib/overlay.svelte";
   import { signinCapability } from "../lib/signin";
-  import { refresh, setSubtitle, store, ui } from "../lib/state.svelte";
+  import { hrefTo, refresh, setSubtitle, store, ui } from "../lib/state.svelte";
 
   // ---- loading ------------------------------------------------------------------
   let config = $state<ConfigResponse | null>(null);
@@ -176,7 +176,7 @@
   <nav aria-label="Console Settings" class="sections">
     {#each [["passkeys", "Your passkeys"], ["browsers", "Signed-in browsers"], ["daemon", "Daemon settings"]] as [id, label]}
       {#if id !== "browsers" || signinOffered}
-        <a class="btn btn-secondary btn-sm" href={"#/settings?section=" + id}
+        <a class="btn btn-secondary btn-sm" href={hrefTo("settings", { section: id })}
           onclick={() => { if (ui.query.section === id) focusSection(id); }}>{label}</a>
       {/if}
     {/each}
