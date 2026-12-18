@@ -138,18 +138,27 @@ async fn compaction_follows_a_live_patch(field: &str, boot: &str, applied: Value
     assert_eq!(resident_count(&f), 2, "{field} patched to {applied}");
 }
 
+/// Clock margin: the compaction sweep reads the real clock; rows are seeded
+/// 100 days old against thresholds of 30 days, so only a clock step of more than
+/// 70 days inside the test could change the result.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn compaction_enabled_by_a_live_patch_compacts_on_the_next_sweep() {
     compaction_follows_a_live_patch("enabled", "false", json!(true)).await;
 }
 
+/// Clock margin: the compaction sweep reads the real clock; rows are seeded
+/// 100 days old against thresholds of 30 days, so only a clock step of more than
+/// 70 days inside the test could change the result.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn keep_per_slot_lowered_by_a_live_patch_compacts_on_the_next_sweep() {
     compaction_follows_a_live_patch("keep_per_slot", "3", json!(1)).await;
 }
 
+/// Clock margin: the compaction sweep reads the real clock; rows are seeded
+/// 100 days old against thresholds of 30 and 365 days, so only a clock step of more than
+/// 70 days inside the test could change the result.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn min_age_days_lowered_by_a_live_patch_compacts_on_the_next_sweep() {
@@ -159,6 +168,11 @@ async fn min_age_days_lowered_by_a_live_patch_compacts_on_the_next_sweep() {
 /// `config-live-runs-keep` and `config-live-retrieval-retention`, which the
 /// same sweep acts on: each patch moves its own prune and leaves the other
 /// at its boot value.
+///
+/// Clock margin: the retrieval prune reads the real clock; the query row is
+/// seeded 100 days old against 365 and 30 days, so only a clock step of more
+/// than 70 days inside the test could change the result (`runs_keep` counts
+/// rows, not time).
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn runs_keep_and_retrieval_retention_follow_live_patches() {
@@ -242,6 +256,9 @@ async fn the_surprise_threshold_follows_a_live_patch() {
 
 /// `config-live-signal-retention`: the lessons pass of the next dream run
 /// prunes outcome signals by the patched retention.
+/// Clock margin: the lessons pass reads the real clock; the signal is seeded
+/// 100 days old against 365 and 30 days, so only a clock step of more than
+/// 70 days inside the test could change the result.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn signal_retention_follows_a_live_patch() {
