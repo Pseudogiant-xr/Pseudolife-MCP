@@ -65,6 +65,7 @@ def test_interrupted_compose_replacement_keeps_pre_import_recovery(tmp_path, cut
             report = json.loads(result.stdout)
             steps = "\n".join(report["steps"])
             assert "The original daemon is still running" in steps
+            assert "after 1 February 2027 may" in steps
             assert "pending-import" in steps and "then rerun the update" in steps
             assert "--pull never" in steps and "pseudolife-mcp restore" not in steps
             assert report["rollback"]["restore_required"] is False
@@ -93,6 +94,7 @@ def test_unattended_does_not_accept_a_matching_version_after_unverified_rust_rec
                     held = run_arm(repo, env, binary, [*args, "--unattended"])
                     assert held.returncode == 4, held.stdout + held.stderr
                     assert "held off: another pseudolife-mcp update is running" in held.stdout
+                    assert "after 1 February 2027 may" not in held.stdout
                     assert not state_path.with_name("notices.jsonl").exists()
                     assert stages(json.loads(state_path.read_text())) == before
                 finally:
@@ -261,6 +263,7 @@ def test_bridge_resume_refuses_a_changed_effective_database_host(tmp_path):
         state_path.write_text(json.dumps(state))
         result = run_arm(repo, env, binary, args)
         assert "cannot verify the legacy import recovery record" in result.stdout, result.stdout
+        assert "after 1 February 2027 may" not in result.stdout
         assert "backup" not in stages(json.loads(state_path.read_text()))
 
 
@@ -1762,6 +1765,7 @@ def test_an_unattended_update_with_a_tunnel_service_updates_the_daemon_alone(tmp
         assert "Start a new session to run on the new shim runtime" not in out, out
         log = (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "unattended-update.log").read_text()
         assert warning in log and f"systemd user unit {unit}" in log, log
+        assert out.count("after 1 February 2027 may") >= 2
 
 
 def test_unattended_python_host_at_the_newest_release_holds(tmp_path):
@@ -2375,6 +2379,7 @@ def test_an_unattended_run_with_the_daemon_knob_off_fetches_nothing(tmp_path):
         result = run_arm(repo, env, binary, ["--unattended", "--tag", NEWER, "--json"])
         assert result.returncode == 4, result.stdout + result.stderr
         assert "updates.unattended_daemon is off" in result.stdout, result.stdout
+        assert "after 1 February 2027 may" not in result.stdout
         assert _native_requests(env) == [] and _child_runs(env) == []
 
 
@@ -2514,6 +2519,7 @@ def test_unattended_reads_the_board_again_after_postgres_and_a_rerun_finishes(tm
         held = run_arm(repo, env, _native_binary(), ["--unattended", "--tag", "0.21.1", "--json", "--health-retries", "1"])
         assert held.returncode == 4, held.stdout + held.stderr
         state = json.loads(state_path.read_text())
+        assert "after 1 February 2027 may" not in held.stdout
         # The first re-read is before the PostgreSQL recreate, the second
         # before the daemon's: the peer that arrived in between holds it.
         assert pg_stages(state) == ["pull", "pg-pull", "backup", "tag", "pg-tag", "pg-up"], pg_stages(state)

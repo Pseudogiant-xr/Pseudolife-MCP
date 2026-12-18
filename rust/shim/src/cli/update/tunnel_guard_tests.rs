@@ -302,6 +302,7 @@ fn a_registered_user_unit_refuses_the_move_and_changes_nothing() {
         "{line}"
     );
     assert!(line.contains("Nothing was changed"), "{line}");
+    assert!(line.contains("after 1 February 2027 may"));
     assert!(
         line.starts_with(
             "this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved. Nothing was changed (on the daemon's host --daemon-only updates the daemon alone). To move this machine to the native client, first remove the autostart, then rerun it with PSEUDOLIFE_SHIM_ENGINE=native in front of it;"
@@ -311,7 +312,7 @@ fn a_registered_user_unit_refuses_the_move_and_changes_nothing() {
     assert!(
         line.contains(
             "the native client retired the tunnel command, so it cannot run or remove that registration."
-        ) && line.ends_with(
+        ) && line.contains(
             "Removing autostart ends the tunnel for good, since the native client does not run tunnels; on the native client, pseudolife-mcp tunnel prints the rest of the cleanup"
         ) && !line.contains("foreground")
             && !line.contains("tunnel run")
@@ -652,6 +653,7 @@ fn the_installer_refusal_names_the_installer_rerun() {
         Mover::Installer,
         || true,
     ));
+    assert!(!line.contains("after 1 February 2027 may"));
     assert!(
         line.starts_with(
             "this machine runs the Python client and a tunnel is registered to start by itself through it, so the client was not moved. Nothing was changed. To move this machine to the native client, first remove the autostart, then rerun the installer;"
@@ -932,12 +934,14 @@ fn each_mover_names_its_own_way_to_stay_and_to_move() {
         ) && !unattended.contains("next run"),
         "{unattended}"
     );
+    assert!(unattended.contains("after 1 February 2027 may"));
     let daemon = refusal(
         std::slice::from_ref(&service),
         false,
         Mover::UnattendedDaemon,
         Path::new("/home/alexandra"),
     );
+    assert!(daemon.contains("after 1 February 2027 may"));
     assert!(
         daemon.starts_with(
             "this machine runs the Python client and a tunnel is registered to start by itself through it, so this unattended run updates the daemon alone and leaves the client as it is."
