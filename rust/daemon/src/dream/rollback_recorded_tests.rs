@@ -317,9 +317,12 @@ fn before(ready: &Ready, entity: &str, attribute: &str, mut want: Vec<Live>) {
     );
 }
 
-/// The answer's `details` as `(attribute, action, outcome)` in answer
-/// order, and any re-parked contender by attribute.
-fn details(rolled: &Value) -> (Vec<(String, String, String)>, BTreeMap<String, String>) {
+/// One `details` row: `(attribute, action, outcome)`.
+type Row = (String, String, String);
+
+/// The answer's `details` in answer order, and any re-parked contender by
+/// attribute.
+fn details(rolled: &Value) -> (Vec<Row>, BTreeMap<String, String>) {
     let mut rows = Vec::new();
     let mut parked = BTreeMap::new();
     for d in rolled["details"].as_array().expect("details") {
@@ -336,7 +339,7 @@ fn details(rolled: &Value) -> (Vec<(String, String, String)>, BTreeMap<String, S
     (rows, parked)
 }
 
-fn rows(want: &[(&str, &str, &str)]) -> Vec<(String, String, String)> {
+fn rows(want: &[(&str, &str, &str)]) -> Vec<Row> {
     want.iter()
         .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
         .collect()
