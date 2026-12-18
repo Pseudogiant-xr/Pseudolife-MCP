@@ -418,8 +418,9 @@ async fn no_agent_a_malformed_agent_and_an_unknown_agent_are_not_told() {
 /// Kept from flaking on a slow runner: `granted` opens the board's
 /// connection first, so the first lookup is one indexed query on loopback
 /// inside its 500 ms budget, and the requests after it are answered from the
-/// lookup cache (60 s) without waiting on the board. Then every id the
-/// recording does not tell, through the same lookup, reads nothing.
+/// lookup cache (60 s) without waiting on the board. Then every kind of
+/// agent the recording tells reads the line, and every id it does not tell
+/// reads nothing, each through the same lookup on the open connection.
 #[test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-reminder"]
 fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
@@ -435,8 +436,10 @@ fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
             .strip_suffix(TOLD)
             .unwrap_or_else(|| panic!("the reminder is not last: {body:?}"));
         assert!(
-            noted.starts_with("Memory changed since your last turn:\n") && noted.contains(LESSON),
-            "the note precedes the reminder: {body:?}"
+            noted.starts_with("Memory changed since your last turn:\n")
+                && noted.contains(LESSON)
+                && noted.ends_with('\n'),
+            "the note precedes the reminder, which is a line of its own: {body:?}"
         );
         assert_eq!(body.matches(TOLD).count(), 1, "{body:?}");
         let cursor = body.split_once('\n').unwrap().0;
@@ -444,6 +447,16 @@ fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
             .changes(&format!("agent={conductor}&since={cursor}"), true)
             .await;
         assert_eq!(after_cursor(&body), TOLD, "nothing new since {cursor}");
+        // Every other kind of agent the recording tells reads the same line.
+        for c in MATRIX.iter().filter(|c| c.told) {
+            let body = f.changes(&format!("agent={}", c.agent), true).await;
+            assert_eq!(
+                after_cursor(&body),
+                TOLD,
+                "{}: what the hook tells it",
+                c.kind
+            );
+        }
         // The other direction through the same lookup: every well-formed id
         // the recording does not tell (the refused cells and an unknown id)
         // reads the cursor and nothing after it. A lookup that outran its
