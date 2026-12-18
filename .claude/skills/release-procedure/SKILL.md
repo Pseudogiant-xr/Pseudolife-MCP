@@ -129,6 +129,14 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    ever needed, is the maintainer's decision and needs its own workflow
    change: the `pypi` environment and PyPI's Trusted Publisher are kept for
    it, but no workflow names that environment.
+2a. **Attach benchmark evidence to this product release.** Before publishing,
+   check each new claim since the previous release in `tests/test_eval_evidence.py`
+   with a `raw_rows_sha256`. Run the publication check on the raw file and
+   verify its SHA-256 against the committed value. Attach each distinct file
+   to the draft as `eval-rows-<sha256>.jsonl`, download the attachment and
+   verify its SHA-256 again. If rows are missing, the scan fails or a hash
+   differs, pause publication and ask the maintainer for the matching,
+   cleared rows before retrying. Never cut a data-only release.
 3. **The release workflow and its one approval**: publishing the GitHub
    release triggers `.github/workflows/release.yml`. The `guards` job checks
    the tag against the release version and every version field
