@@ -912,3 +912,7 @@ fn node_truthy(node: &Node) -> bool {
 #[cfg(test)]
 #[path = "config_io_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "config_io_live_tests.rs"]
+mod live_tests;
