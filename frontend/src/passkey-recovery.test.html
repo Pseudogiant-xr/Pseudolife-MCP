@@ -138,8 +138,14 @@
       await refresh(async () => { throw new ApiError(409, "maintainer_https_required", null); });
       check(commands().includes(mode === "docker" ? docker : native), "Wrong setup target");
       await refresh(async () => { throw new TypeError("Offline"); });
-      check(!reportedAddress() && !button("Create the passkey") && !commands().some((cmd) => cmd.startsWith(host)),
+      check(!reportedAddress() && !button("Create the passkey") &&
+        !commands().some((cmd) => /maintainer (setup|confirm|enrol-code)/.test(cmd)),
         "An outage cannot verify the deployment or permit enrolment");
+      check(!target.textContent.includes("Passkeys need a fixed address."), "Stale setup notice");
+      if (mode === "docker") {
+        check(setup.textContent.includes("saved port mapping") && setup.textContent.includes("must be running"),
+          "Check a stopped container before restarting it or using its commands");
+      }
       const restart = mode === "docker" ? "only that container" : "the native daemon";
       const selectors = mode === "docker" ? "--port PORT --container NAME" : "--port PORT";
       if (!["config.yaml", "restart failed", restart, selectors].every((step) => setup.textContent.includes(step))) {
@@ -153,6 +159,15 @@
       }
       check(!commands().some((cmd) => /maintainer (confirm|enrol-code)/.test(cmd)),
         "A different address cannot authorise enrolment or confirmation");
+      await refresh(async () => { throw new TypeError("Offline"); });
+      check(!reportedAddress() && button("Revoke this key").disabled && !button("Create the passkey"),
+        "Stale keys cannot authorise browser actions");
+      const removal = setup.querySelector("details");
+      if (removal && !removal.open) removal.querySelector("summary").click();
+      const scoped = commands().filter((cmd) => cmd.includes("pseudolife-mcp maintainer "));
+      if (!removal?.open || scoped.length !== 2 || scoped[0] !== host + "list" || scoped[1] !== host + "revoke -- PREFIX") {
+        failures.push(mode + " lost host recovery after the alternate address went offline");
+      }
       await refresh(async () => ({ available: false, reason: "maintainer_not_enrolled",
         origin: location.origin, passkeys: [] }));
       check(commands().includes(host + "enrol-code") && button("Create the passkey"),
@@ -193,7 +208,8 @@
     maintainerApi.status = async () => { throw new ApiError(503, "coordination_unavailable", null); };
     button("Refresh passkeys").click();
     await rendered();
-    check(setup.open && !commands().some((cmd) => cmd.startsWith(exec)), "Withhold actions on stale data");
+    check(setup.open && commands().includes(exec + "list") && !commands().includes(exec + "confirm -- PREFIX") &&
+      !commands().includes(exec + "enrol-code"), "Recheck on the host without confirming a stale pending key");
     check(!reportedAddress() && target.textContent.includes("Could not refresh passkeys"),
       "A failed refresh cannot confirm the running address");
     result.textContent = "Passed";

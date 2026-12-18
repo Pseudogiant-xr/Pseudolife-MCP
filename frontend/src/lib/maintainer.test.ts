@@ -19,6 +19,7 @@ import {
   normalizeInbox,
   normalizeSent,
   OWN_KEYS_KEY,
+  ownerGuidePlan,
   payloadMismatch,
   projectsOf,
   reachText,
@@ -37,6 +38,57 @@ import { CeremonyError, type AssertionJSON } from "./webauthn";
 
 const NOW = 1_800_000_000; // epoch seconds
 const NOW_MS = NOW * 1000;
+
+describe("ownerGuidePlan", () => {
+  const page = "http://localhost:18892";
+  const alternate = "https://bank.example.test";
+  const read = (origin: string, ...passkeys: Passkey[]): MaintainerStatus => ({ available: true, origin, passkeys });
+  const plan = (status: MaintainerStatus | null, error: ApiError | null = null, loading = false) =>
+    ownerGuidePlan({ status, loading, error }, page);
+
+  it("keeps independent host recovery through a failed refresh at an alternate address", () => {
+    const lost = read(alternate, key());
+    expect(plan(lost)).toMatchObject({ reported: alternate, hostKeys: true, matches: false, code: false, confirm: false });
+    expect(plan(lost, new ApiError(0, "network", null))).toMatchObject({
+      reported: null, hostKeys: true, matches: false, code: false, confirm: false, setup: false, recover: true,
+    });
+  });
+
+  it("withholds an old address, code and confirmation during a read or after failure", () => {
+    for (const stale of [read(page), read(page, key({ state: "pending" }))]) {
+      for (const p of [plan(stale, null, true), plan(stale, new ApiError(503, "coordination_unavailable", null))]) {
+        expect(p).toMatchObject({ reported: null, code: false, confirm: false, hostKeys: true });
+      }
+    }
+  });
+
+  it("shows setup on a confirmed missing address and only the recovery checks after interruption", () => {
+    const unset = { available: false, reason: "maintainer_https_required" };
+    expect(plan(unset)).toMatchObject({ unset: true, setup: true, recover: true, code: false, hostKeys: false });
+    expect(plan(unset, new ApiError(0, "network", null))).toMatchObject({ unset: false, setup: false, recover: true });
+  });
+
+  it("requires a fresh matching address and a known empty live list for a code", () => {
+    expect(plan(read(page, key({ state: "revoked" })))).toMatchObject({ setup: true, code: true, hostKeys: false });
+    expect(plan(read(alternate)).code).toBe(false);
+    expect(plan({ available: false, origin: page }).code).toBe(false);
+    expect(plan(read("")).code).toBe(false);
+  });
+
+  it("reserves confirmation for a matching pending key", () => {
+    const pending = key({ state: "pending" });
+    expect(plan(read(page, pending))).toMatchObject({ confirm: true, code: false, hostKeys: true });
+    expect(plan(read(page, key())).confirm).toBe(false);
+    expect(plan(read(alternate, pending))).toMatchObject({ confirm: false, hostKeys: true });
+  });
+
+  it("never offers enrolment on initial load, sign-out or an account switch", () => {
+    for (const p of [plan(null), plan(read(page), new ApiError(401, "unauthorized", null)),
+      plan(read(page), new ApiError(0, "account_changed", null))]) {
+      expect(p).toMatchObject({ reported: null, code: false, confirm: false, setup: false });
+    }
+  });
+});
 
 function agent(a: Partial<BoardAgent> = {}): BoardAgent {
   return {

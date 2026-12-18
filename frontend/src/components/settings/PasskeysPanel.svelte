@@ -11,7 +11,7 @@
   import PasskeyOwnerGuide from "./PasskeyOwnerGuide.svelte";
   import { untrack } from "svelte";
   import type { Passkey } from "../../lib/api/maintainer";
-  import { inQuarantine, KEY_NOTICE_DAYS, keyChangeText, usableKey } from "../../lib/maintainer";
+  import { inQuarantine, KEY_NOTICE_DAYS, keyChangeText, ownerGuidePlan, usableKey } from "../../lib/maintainer";
   import { BIND_EXPLAINER, signinCapability } from "../../lib/signin";
   import {
     acknowledgeChange,
@@ -47,6 +47,7 @@
   });
 
   const status = $derived(maintainer.status);
+  const guide = $derived(ownerGuidePlan(maintainer, location.origin));
   const keys = $derived(
     [...(status?.passkeys ?? [])].sort(
       (a, b) => Number(a.state === "revoked") - Number(b.state === "revoked") || a.created_at - b.created_at,
@@ -148,7 +149,7 @@
     {#if fixtureMode()}This is demo data: no real passkey ceremony runs here.{/if}
   </p>
 
-  <PasskeyOwnerGuide status={maintainer.loading || maintainer.error ? null : status} />
+  <PasskeyOwnerGuide plan={guide} />
 
   {#if maintainer.error && !status}
     {#if !canSign.ok}
@@ -160,7 +161,7 @@
     {#if maintainer.error}
       <p class="blocked" role="alert">Could not refresh passkeys. These details may be out of date. Try Refresh passkeys again.</p>
     {/if}
-    {#if !maintainer.error && !maintainer.loading && status.reason === "maintainer_https_required"}
+    {#if guide.unset}
       <p class="blocked" role="status">
         <span class="blocked-title">Passkeys need a fixed address.</span>
         The bank owner must finish setup before you can add a key. Refresh passkeys to check again.

@@ -1,23 +1,18 @@
 <script lang="ts">
-  import type { MaintainerStatus } from "../../lib/api/maintainer";
+  import type { ownerGuidePlan } from "../../lib/maintainer";
 
-  let { status }: { status: MaintainerStatus | null } = $props();
+  let { plan }: { plan: ReturnType<typeof ownerGuidePlan> } = $props();
   let installation = $state("");
   const docker = $derived(installation === "docker");
   const setup = $derived("pseudolife-mcp maintainer setup --local --port PORT" + (docker ? " --container NAME" : ""));
   const command = $derived(
     (docker ? "docker exec -it -e PSEUDOLIFE_DAEMON_EXEC=1 NAME " : "") + "pseudolife-mcp maintainer ",
   );
-  const unset = $derived(status?.reason === "maintainer_https_required");
-  const origin = $derived(status?.origin);
-  const matches = $derived(!!origin && origin === window.location.origin);
-  const localSetup = $derived(unset || origin?.startsWith("http://localhost"));
-  const keys = $derived(status?.passkeys?.filter((key) => key.state !== "revoked"));
 </script>
 
-{#if origin}
-  <p class="caption reported">The daemon reports <code>{origin}</code> as its passkey address.
-    {#if !matches}For enrolment or signing, verify that address with the owner and open the Console there.{/if}
+{#if plan.reported}
+  <p class="caption reported">The daemon reports <code>{plan.reported}</code> as its passkey address.
+    {#if !plan.matches}For enrolment or signing, verify that address with the owner and open the Console there.{/if}
   </p>
 {/if}
 <details class="caption">
@@ -42,7 +37,7 @@
         Stop setup if Docker has a container named <code>pseudolife-mcp-daemon</code>. Setup may
         select it automatically. Stop if setup selects Docker or a different configuration.</p>
     {/if}
-    {#if localSetup}
+    {#if plan.setup}
       <p><strong>Local setup or resume.</strong> Use the daemon’s HTTP port on the host for
         <code>PORT</code>, even on retry. Do not use a proxy’s public port.
         Skip setup if the correct address is already loaded and you only need a code.</p>
@@ -52,7 +47,7 @@
           Decline any mismatch.</p>
       {/if}
     {/if}
-    {#if localSetup || !status}
+    {#if plan.recover}
       <p><strong>Recover a local setup.</strong> Verify the original deployment even if the Console
         cannot refresh. Keep <code>--port PORT{docker ? " --container NAME" : ""}</code> on retry.
         The expected address is
@@ -68,7 +63,7 @@
       <p>Once it is running, open <code>http://localhost:PORT/ui/</code> on the host.
         For port 80 keep <code>--port 80</code> in setup even though the browser omits it.</p>
     {/if}
-    {#if unset}
+    {#if plan.unset}
       <p>For other devices, serve the Console over HTTPS. Set <code>coordination.maintainer.rp_id</code>
         and <code>coordination.maintainer.origin</code> in the daemon’s <code>config.yaml</code>,
         restart that daemon and open the configured address. See “Maintainer messages and roles from
@@ -77,20 +72,21 @@
     <p><strong>Before enrolment or confirmation</strong>, sign in at the intended address. In Console
       Settings → Your passkeys, choose <strong>Refresh passkeys</strong>. Check the reported address
       against the browser’s origin (scheme, host and nondefault port). Recheck the deployment above.</p>
-    {#if !matches || !keys}
+    {#if !plan.matches}
       <p>Wait for a successful, matching check before using a code or confirming a key.</p>
-    {:else if !keys.length}
+    {:else if plan.code}
       <p>Use the code from the installer or setup if you have one. Otherwise run this on the verified
         target and keep the terminal open. A new code replaces any unused one.</p>
       <code>{command}enrol-code</code>
       <p>Enter the code below and create the key. Refresh passkeys before confirming it.</p>
     {/if}
-    {#if keys?.length}
-      <p><strong>Check keys on the host.</strong> The owner can check and revoke keys even if the
-        passkey address is unreachable. Read the current list directly from the verified bank.</p>
+    {#if plan.hostKeys}
+      <p><strong>Check keys on the host.</strong> The owner can check and revoke keys even if this
+        page cannot refresh. Read the current list directly from the verified bank.</p>
       <code>{command}list</code>
-      <p>Match the label and unique <code>PREFIX</code> in that list. Stop if unsure or if the list fails.</p>
-      {#if matches && keys.some((key) => key.state === "pending")}
+      <p>Use only that fresh list to match the label and unique <code>PREFIX</code>. Never rely on
+        stale rows here. Stop if the list fails or the match is unclear.</p>
+      {#if plan.confirm}
         <p>Confirm only a key you just created. Match its label and prefix to the original enrolment
           output. If the output is missing or different, do not confirm. If setup or the installer
           is waiting, read its prompt carefully. Declining can revoke a newly created key.
@@ -104,8 +100,8 @@
           even if it has since been confirmed.</p>
         <code>{command}revoke -- PREFIX</code>
       </details>
-      <p>Run the same list command after a change or an interrupted reply. Check the result before
-        retrying. Refresh passkeys when the Console is available.</p>
+      <p>After a change or an interrupted reply, verify the target and run the list command again
+        before retrying. Refresh passkeys when the Console is available.</p>
     {/if}
   {/if}
 </details>

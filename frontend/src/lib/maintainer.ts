@@ -387,6 +387,30 @@ export function bootstrapReadiness(input: {
   return { ok: true };
 }
 
+/** The host can read the bank independently. Enrolment and confirmation
+ * guidance need a fresh inventory at this browser's passkey address. */
+export function ownerGuidePlan(
+  read: { status: MaintainerStatus | null; loading: boolean; error: ApiError | null },
+  pageOrigin: string,
+) {
+  const fresh = read.loading || read.error ? null : read.status;
+  const reported = fresh?.origin || null;
+  const matches = !!reported && reported === pageOrigin;
+  const unset = fresh?.reason === "maintainer_https_required";
+  const setup = unset || !!reported?.startsWith("http://localhost");
+  const live = fresh?.passkeys?.filter((key) => key.state !== "revoked");
+  return {
+    reported,
+    matches,
+    unset,
+    setup,
+    recover: setup || !fresh,
+    hostKeys: live ? live.length > 0 : !unset,
+    code: matches && live?.length === 0,
+    confirm: matches && !!live?.some((key) => key.state === "pending"),
+  };
+}
+
 // ---- errors -------------------------------------------------------------------------
 
 const REASONS: Record<string, string> = {
