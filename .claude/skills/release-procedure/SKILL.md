@@ -130,10 +130,12 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    change: the `pypi` environment and PyPI's Trusted Publisher are kept for
    it, but no workflow names that environment.
 2a. **Attach benchmark evidence to this product release.** Before publishing,
-   check each new claim since the previous release in `tests/test_eval_evidence.py`
-   with a `raw_rows_sha256`. Run the publication check on the raw file and
-   verify its SHA-256 against the committed value. Attach each distinct file
-   to the draft as `eval-rows-<sha256>.jsonl`, download the attachment and
+   compare `tests/test_eval_evidence.py` at the release tag with the previous
+   product tag. Collect each distinct `raw_rows_sha256` from added or revised
+   claims, even when the claim ID stays the same. Run the publication check
+   on each raw file and verify its SHA-256 against the committed value.
+   Attach missing files to the draft as `eval-rows-<sha256>.jsonl`. Download
+   every required attachment, including any already present on retry, and
    verify its SHA-256 again. If rows are missing, the scan fails or a hash
    differs, pause publication and ask the maintainer for the matching,
    cleared rows before retrying. Never cut a data-only release.
