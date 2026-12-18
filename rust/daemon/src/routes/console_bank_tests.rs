@@ -303,9 +303,28 @@ async fn a_dream_request_while_one_runs_is_skipped_not_queued() {
 /// - The provenance `limit` bounds the entries returned, is refused beyond
 ///   i64 or at 4300 digits, falls back to 20 at 4301, and a negative one
 ///   reaches the database, which refuses it.
-#[tokio::test]
+#[test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn console_reads_take_their_parameters_through_the_route() {
+fn console_reads_take_their_parameters_through_the_route() {
+    // Measured 19 December 2026 on the Linux dev box: in the debug test
+    // build, recall's search path overflowed the test thread's default
+    // 2 MiB stack ("fatal runtime error: stack overflow") once a non-blank
+    // query reached it. The test runs on a thread of its own with 16 MiB.
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime")
+                .block_on(console_reads())
+        })
+        .expect("spawn the test thread")
+        .join()
+        .expect("console reads");
+}
+
+async fn console_reads() {
     let (svc, ready) = bank(|c| {
         c.memory.recall.default_hops = 2;
         c.memory.recall.default_top_k = 1;
