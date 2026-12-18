@@ -398,14 +398,17 @@ export function ownerGuidePlan(
   const matches = !!reported && reported === pageOrigin;
   const unset = fresh?.reason === "maintainer_https_required";
   const setup = unset || !!reported?.startsWith("http://localhost");
-  const live = fresh?.passkeys?.filter((key) => key.state !== "revoked");
+  // A successful list can have no signer yet. A refusal says nothing about
+  // which keys remain in the bank, even if the address needs setup.
+  const inventory = fresh?.available || fresh?.reason === "maintainer_not_enrolled" ? fresh.passkeys : undefined;
+  const live = inventory?.filter((key) => key.state !== "revoked");
   return {
     reported,
     matches,
     unset,
     setup,
     recover: setup || !fresh,
-    hostKeys: live ? live.length > 0 : !unset,
+    hostKeys: live?.length !== 0,
     code: matches && live?.length === 0,
     confirm: matches && !!live?.some((key) => key.state === "pending"),
   };

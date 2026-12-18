@@ -46,12 +46,27 @@ describe("ownerGuidePlan", () => {
   const plan = (status: MaintainerStatus | null, error: ApiError | null = null, loading = false) =>
     ownerGuidePlan({ status, loading, error }, page);
 
-  it("keeps independent host recovery through a failed refresh at an alternate address", () => {
+  it("keeps host recovery through an outage and address refusal until a read rules out live keys", () => {
     const lost = read(alternate, key());
-    expect(plan(lost)).toMatchObject({ reported: alternate, hostKeys: true, matches: false, code: false, confirm: false });
+    const recovery = { hostKeys: true, matches: false, code: false, confirm: false };
+    expect(plan(lost)).toMatchObject({ ...recovery, reported: alternate });
     expect(plan(lost, new ApiError(0, "network", null))).toMatchObject({
-      reported: null, hostKeys: true, matches: false, code: false, confirm: false, setup: false, recover: true,
+      ...recovery, reported: null, setup: false, recover: true,
     });
+    expect(plan({ available: false, reason: "maintainer_https_required" })).toMatchObject({
+      ...recovery, reported: null, setup: true, recover: true,
+    });
+    expect(plan(lost)).toMatchObject({ ...recovery, reported: alternate });
+    for (const passkeys of [[], [key({ state: "revoked" })]]) {
+      const empty = { available: false, reason: "maintainer_not_enrolled", passkeys };
+      expect(plan({ ...empty, origin: alternate })).toMatchObject({ hostKeys: false, code: false, confirm: false });
+      expect(plan({ ...empty, origin: page })).toMatchObject({ hostKeys: false, code: true, confirm: false });
+    }
+  });
+
+  it("does not trust an empty list accompanying a refusal", () => {
+    const refused = { available: false, reason: "authentication_required", passkeys: [], origin: page };
+    expect(plan(refused)).toMatchObject({ hostKeys: true, code: false, confirm: false });
   });
 
   it("withholds an old address, code and confirmation during a read or after failure", () => {
@@ -64,7 +79,7 @@ describe("ownerGuidePlan", () => {
 
   it("shows setup on a confirmed missing address and only the recovery checks after interruption", () => {
     const unset = { available: false, reason: "maintainer_https_required" };
-    expect(plan(unset)).toMatchObject({ unset: true, setup: true, recover: true, code: false, hostKeys: false });
+    expect(plan(unset)).toMatchObject({ unset: true, setup: true, recover: true, code: false, hostKeys: true });
     expect(plan(unset, new ApiError(0, "network", null))).toMatchObject({ unset: false, setup: false, recover: true });
   });
 

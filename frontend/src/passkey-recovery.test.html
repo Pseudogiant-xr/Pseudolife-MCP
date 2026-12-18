@@ -152,8 +152,9 @@
         failures.push(mode + " restart checklist missing offline");
       }
 
-      await refresh(async () => ({ available: true, origin: "https://other.example.test",
-        passkeys: [{ ...key, state: "active" }, replacement] }));
+      const alternate = async () => ({ available: true, origin: "https://other.example.test",
+        passkeys: [{ ...key, state: "active" }, replacement] });
+      await refresh(alternate);
       if (!["list", "revoke -- PREFIX"].every((action) => commands().includes(host + action))) {
         failures.push(mode + " host recovery missing at alternate address");
       }
@@ -168,10 +169,23 @@
       if (!removal?.open || scoped.length !== 2 || scoped[0] !== host + "list" || scoped[1] !== host + "revoke -- PREFIX") {
         failures.push(mode + " lost host recovery after the alternate address went offline");
       }
-      await refresh(async () => ({ available: false, reason: "maintainer_not_enrolled",
-        origin: location.origin, passkeys: [] }));
-      check(commands().includes(host + "enrol-code") && button("Create the passkey"),
-        "Fresh matching retry must restore first enrolment on the selected target");
+      await refresh(async () => { throw new ApiError(409, "maintainer_https_required", null); });
+      check(!reportedAddress() && !button("Create the passkey") &&
+        !commands().some((cmd) => /maintainer (confirm|enrol-code)/.test(cmd)),
+        "An address refusal cannot authorise enrolment or confirmation");
+      if (!commands().includes(host + "list") || !commands().includes(host + "revoke -- PREFIX")) {
+        failures.push(mode + " lost host recovery when the address check refused before listing keys");
+      }
+      await refresh(alternate);
+      check(target.querySelector("li.key .mono").title === key.credential_id && commands().includes(host + "list") &&
+        commands().includes(host + "revoke -- PREFIX") && !commands().includes(host + "confirm -- PREFIX"),
+        "The same lost key must still have host recovery at the alternate address");
+      for (const passkeys of [[{ ...key, state: "revoked" }], []]) {
+        await refresh(async () => ({ available: false, reason: "maintainer_not_enrolled", origin: location.origin, passkeys }));
+        check(!commands().some((cmd) => /maintainer (list|revoke|confirm)/.test(cmd)) &&
+          commands().includes(host + "enrol-code") && button("Create the passkey"),
+          "A fresh matching list with no live keys restores first enrolment on the selected target");
+      }
     }
     check(!failures.length, failures.join(", "));
 
