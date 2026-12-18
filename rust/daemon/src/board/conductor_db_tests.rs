@@ -31,6 +31,9 @@ const TOLD: &str = "Conductor: raw output goes to a subagent; a quiet wake gets 
 const TOKEN: &str = "fixture-token";
 /// A lease expiry far ahead (1 January 2100), as recorded.
 const FAR: f64 = 4_102_444_800.0;
+/// The note a `since` read reports: one lesson, under its own entity.
+const LESSON_ENTITY: &str = "conductor reminder fixture";
+const LESSON: &str = "Read the board before taking a machine.";
 
 /// One kind of agent: the grant the bank holds for it and whether the
 /// reminder reaches it. A new kind of agent is a new cell here and a new
@@ -259,6 +262,26 @@ impl Fixture {
         .unwrap();
     }
 
+    /// One current lesson asserted long before any cursor here, the note a
+    /// `since` read reports. A row the service reads only when it starts,
+    /// inserted directly because the board fixture's four-dimension embedder
+    /// cannot store a status note in this bank (its vectors are 1024 wide);
+    /// idempotent like the seed.
+    async fn seed_lesson(&self) {
+        let storage = self.app.service.snapshot().storage.unwrap();
+        storage
+            .client()
+            .execute(
+                "INSERT INTO lessons (entity,attribute,entity_norm,attribute_norm,value,\
+                 status,confidence,asserted_at,last_confirmed) \
+                 SELECT $1,'lesson',$1,'lesson',$2,'current',0.9,1700000000,1700000000 \
+                 WHERE NOT EXISTS (SELECT 1 FROM lessons WHERE entity=$1)",
+                &[&LESSON_ENTITY, &LESSON],
+            )
+            .await
+            .unwrap();
+    }
+
     /// The board's own decision for the caller `default`: whether
     /// `conductor_remaining` finds a qualifying grant. It also opens the
     /// board's connection, so a later lookup through the hook does not pay
@@ -384,28 +407,59 @@ async fn no_agent_a_malformed_agent_and_an_unknown_agent_are_not_told() {
 }
 
 /// The one test on the hook's timed lookup: what a told session reads, and
-/// where. With no `since` the reminder follows the cursor; with a `since`
-/// at the previous cursor and nothing new, it follows the cursor alone. (Its
-/// place after a note is `routes::hook::tests::
-/// empty_memory_note_never_looks_up_or_appends_a_reminder`; the board
-/// fixture's four-dimension embedder cannot store a note in this bank.)
+/// where, as recorded: with no `since`, the reminder follows the cursor;
+/// with `since=1`, it follows the note, last; with `since` at the cursor that
+/// answer returned, nothing is new and it follows the cursor alone. The note
+/// is a lesson the service reads when it starts, so a first service on its
+/// own runtime seeds it and a second, as after a restart, reads it.
 /// Kept from flaking on a slow runner: `granted` opens the board's
 /// connection first, so the first lookup is one indexed query on loopback
-/// inside its 500 ms budget, and the request after it is answered from the
-/// lookup cache (60 s) without waiting on the board.
-#[tokio::test]
+/// inside its 500 ms budget, and the requests after it are answered from the
+/// lookup cache (60 s) without waiting on the board. Then every id the
+/// recording does not tell, through the same lookup, reads nothing.
+#[test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-reminder"]
-async fn a_told_conductor_reads_the_reminder_after_the_cursor() {
-    let f = Fixture::new(|_| {}).await;
-    let conductor = cell("current operator grant").agent;
-    assert!(f.granted(conductor).await);
-    let body = f.changes(&format!("agent={conductor}"), true).await;
-    assert_eq!(after_cursor(&body), TOLD, "{body:?}");
-    let cursor = body.split_once('\n').unwrap().0;
-    let body = f
-        .changes(&format!("agent={conductor}&since={cursor}"), true)
-        .await;
-    assert_eq!(after_cursor(&body), TOLD, "nothing new since {cursor}");
+fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
+    runtime().block_on(async { Fixture::new(|_| {}).await.seed_lesson().await });
+    runtime().block_on(async {
+        let f = Fixture::new(|_| {}).await;
+        let conductor = cell("current operator grant").agent;
+        assert!(f.granted(conductor).await);
+        let body = f.changes(&format!("agent={conductor}"), true).await;
+        assert_eq!(after_cursor(&body), TOLD, "{body:?}");
+        let body = f.changes(&format!("agent={conductor}&since=1"), true).await;
+        let noted = after_cursor(&body)
+            .strip_suffix(TOLD)
+            .unwrap_or_else(|| panic!("the reminder is not last: {body:?}"));
+        assert!(
+            noted.starts_with("Memory changed since your last turn:\n") && noted.contains(LESSON),
+            "the note precedes the reminder: {body:?}"
+        );
+        assert_eq!(body.matches(TOLD).count(), 1, "{body:?}");
+        let cursor = body.split_once('\n').unwrap().0;
+        let body = f
+            .changes(&format!("agent={conductor}&since={cursor}"), true)
+            .await;
+        assert_eq!(after_cursor(&body), TOLD, "nothing new since {cursor}");
+        // The other direction through the same lookup: every well-formed id
+        // the recording does not tell (the refused cells and an unknown id)
+        // reads the cursor and nothing after it. A lookup that outran its
+        // budget would also answer nothing, which is the refusal a caller
+        // relies on; whether the board refuses them is the cells' own tests.
+        let refused = MATRIX.iter().filter(|c| !c.told).map(|c| (c.kind, c.agent));
+        for (kind, agent) in refused.chain([("unknown id", "ffffffffffffffffffffffffffffffff")]) {
+            let body = f.changes(&format!("agent={agent}"), true).await;
+            assert_eq!(after_cursor(&body), "", "{kind}: what the hook tells it");
+        }
+    });
+}
+
+/// A fresh runtime, so a service and its tasks end with it.
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
 }
 
 /// A caller without a bearer gets the empty body, no cursor and no reminder,
