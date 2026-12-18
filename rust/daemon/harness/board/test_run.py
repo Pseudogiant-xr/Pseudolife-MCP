@@ -214,6 +214,7 @@ def test_invalid_selection_fails_before_any_scenario(monkeypatch, selection):
 
 @pytest.mark.parametrize("argv,what", [
     (["live"], "live mode"),
+    (["oracle"], "oracle mode"),
     (["live", "--only", "identity"], "live mode"),
     (["mutants", "--only", "identity"], "mutants mode"),
     (["golden", "--record", "--only", "mail"], "--record"),
@@ -240,7 +241,8 @@ def test_an_abbreviated_record_flag_is_not_read_as_record(monkeypatch, capsys, f
     with pytest.raises(SystemExit) as raised:
         run.main()
     assert raised.value.code == 2
-    assert f"unrecognized arguments: {flag}" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert flag in error and "board.run golden" in error
 
 
 def test_golden_with_no_recording_refuses_instead_of_passing_empty(monkeypatch, tmp_path, capsys):

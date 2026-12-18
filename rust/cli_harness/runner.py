@@ -345,7 +345,8 @@ def main(argv: list[str] | None = None) -> int:
                       help="re-record this platform's goldens from the candidate (a dry run "
                            "that shows each case's difference unless --write is given)")
     # Refused with its replacement below: it recorded the retired oracle.
-    mode.add_argument("--record", action="store_true", help=argparse.SUPPRESS)
+    retired = ("--record-candidate"[:i] for i in range(3, len("--record-candidate")))
+    mode.add_argument(*retired, dest="record", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--write", action="store_true",
                         help="with --record-candidate: write the changed and new cases")
     parser.add_argument("--allow-deferral", action="store_true",

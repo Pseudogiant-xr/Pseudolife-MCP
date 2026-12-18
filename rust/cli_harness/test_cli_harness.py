@@ -2476,11 +2476,12 @@ def test_the_runner_takes_only_replay_or_candidate_recording(monkeypatch, capsys
         with pytest.raises(SystemExit) as refused:
             runner.main(argv)
         assert refused.value.code == 2, argv
-    # The old recorder's flag names what replaced it.
+    # Even a shortened recorder flag points to the replacement.
     capsys.readouterr()
-    with pytest.raises(SystemExit):
-        runner.main(["--row", "mail", "--record"])
-    assert "re-record from the candidate with --record-candidate" in capsys.readouterr().err
+    for flag in ("--record", "--rec", "--record-cand"):
+        with pytest.raises(SystemExit):
+            runner.main(["--row", "mail", flag])
+        assert "re-record from the candidate with --record-candidate" in capsys.readouterr().err
     for mode in ("--golden", "--record-candidate"):
         with pytest.raises(Parsed):
             runner.main(["--row", "mail", mode])

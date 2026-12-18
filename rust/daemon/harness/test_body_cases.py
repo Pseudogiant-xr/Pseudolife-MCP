@@ -128,6 +128,8 @@ def test_gate_css_case_targets_a_current_asset_and_rejects_spa_fallback():
 
 def test_daemon_mutant_observer_failure(tmp_path, monkeypatch):
     report = tmp_path / "report.json"
+    # Exercise the observer with a stand-in native contract.
+    monkeypatch.setattr(run.BodyLimits, "native_validation", True)
     monkeypatch.setattr("sys.argv", ["run.py", "mutants", "--rust-bin", "not-executed",
                                     "--only", "body-limits", "--mutants", "text-limit-control",
                                     "--out", str(report)])
@@ -510,6 +512,8 @@ def test_scenario_error_names_the_case_in_flight_and_the_harness_line():
 
 
 def test_scenario_crash_cannot_count_as_a_caught_mutant(tmp_path, monkeypatch):
+    # Exercise the observer with a stand-in native contract.
+    monkeypatch.setattr(run.BodyLimits, "native_validation", True)
     monkeypatch.setattr("sys.argv", ["run.py", "mutants", "--rust-bin", "not-executed",
                                     "--only", "body-limits", "--mutants", "text-limit-control"])
     clean = {"scenario": "body-limits", "cases": [{"case": "control", "diffs": []}], "db_diffs": []}

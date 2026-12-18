@@ -20,8 +20,7 @@ Normalizers (declared, added to ``w2e.py``'s list):
 These scenarios are live only (golden replay skips them): they compared
 the Rust daemon with the frozen Python daemon as its image ran it, without
 BeautifulSoup and with the image's pypdfium2, and recorded from it. With the
-Python oracle retired, ``refuse_live_documents`` refuses a live run, which
-could otherwise record a parser the image never shipped; the Rust document
+Python oracle retired, w2e refuses those modes at parse time. The Rust document
 tests (``rust/daemon/src/documents_tests.rs``) cover the daemon's side.
 """
 from __future__ import annotations
@@ -205,19 +204,11 @@ def metadata_clocks(t: dict, ranks: dict[float, str], ordered) -> None:
             row[mi] = {**m, "timestamp": ordered(m["timestamp"], ranks, False)}
 
 
-def refuse_live_documents() -> None:
-    """A live documents scenario compared with, and recorded from, the frozen
-    Python daemon's parser, which left with the Python oracle."""
-    raise SystemExit("documents scenarios: their live comparison ran the frozen Python daemon's "
-                     "document parser, retired with the Python oracle; the Rust document tests "
-                     "(rust/daemon/src/documents_tests.rs) cover the Rust daemon's side")
-
-
 # Golden replay skips these scenarios (``live_only``): a replay boots one
 # Rust bank and compares its whole state with the recorded oracle bank, and
 # every w2e recording on master already differs there in boot-time rows (the
 # schema version, Python's startup meta keys, the warmup's retrieval event),
-# so a recording would add no check. Live mode compares both daemons.
+# so a recording would add no check. The live comparison is retired.
 LIVE_ONLY = ("live mode only: golden replay compares boot-time bank rows that "
              "differ for every w2e recording on master")
 

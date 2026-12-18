@@ -92,6 +92,13 @@ def write_json(path: Path, data: dict, *, newline_at_end: bool) -> None:
 # the expected outcome) or produced no entry, or when its entry names a host
 # path; a whole run is refused with ``PSEUDOLIFE_DAEMON_MUTANT`` set.
 MUTANT_ENV = "PSEUDOLIFE_DAEMON_MUTANT"
+# Accept prefixes only to refuse them with the replacement. Never let
+# argparse expand an old command into a candidate recording.
+RETIRED_FLAGS = tuple("--record-candidate"[:i] for i in range(3, len("--record-candidate")))
+RETIRED = ("The Python oracle is retired. Use golden --rust-bin PATH for replay or "
+           "golden --rust-bin PATH --record-candidate for a dry run. Add --write to save.")
+
+
 # What the retired oracle recording flag of the startup harnesses answers.
 RECORD_GOLDENS_RETIRED = ("--record-goldens recorded the frozen Python service, which is retired; "
                           "re-record a golden from the Rust candidate with --record-candidate "

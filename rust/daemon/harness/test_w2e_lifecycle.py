@@ -55,6 +55,44 @@ def harness(monkeypatch, tmp_path):
     return h
 
 
+@pytest.mark.parametrize("driver", ["run", "w2e", "w2d_search", "w2d_console"])
+@pytest.mark.parametrize("args", [["live"], ["oracle"], ["mutants"], ["golden", "--record"],
+                                  ["golden", "--rec"], ["golden", "--record-cand"]])
+def test_oracle_modes_refuse_before_database_turn(harness, monkeypatch, capsys, driver, args):
+    module = importlib.import_module(driver)
+    engine = harness if driver == "w2d_console" else module
+    if driver == "w2d_console":
+        # Let the wrapper register its cases without changing later tests.
+        monkeypatch.setattr(harness, "SCENARIOS", harness.SCENARIOS.copy())
+        monkeypatch.setattr(harness, "MUTANTS", harness.MUTANTS.copy())
+        for key in ("run_op", "compare_response", "home_op", "normalize_state", "HOME_OPS"):
+            monkeypatch.setattr(harness, key, getattr(harness, key))
+    marker = SimpleNamespace(exists=lambda: pytest.fail("checked database turn"))
+    monkeypatch.setattr(engine, "_DATABASE_TURN_MARKER", marker)
+    monkeypatch.setattr(sys, "argv", [driver, *args, "--rust-bin", "unused"])
+    with pytest.raises(SystemExit) as refused:
+        module.main()
+    assert refused.value.code == 2
+    error = capsys.readouterr().err
+    hint = "no candidate recorder" if driver == "w2d_search" else "--record-candidate"
+    assert hint in error
+    assert "golden" in error and "retired" in error
+
+
+@pytest.mark.parametrize("driver,scenario", [("run", "sweep-pruning"), ("w2e", "counters-restore")])
+@pytest.mark.parametrize("args", [["live"], ["golden"], ["golden", "--record-candidate"]])
+def test_native_controls_reach_setup(harness, monkeypatch, driver, scenario, args):
+    module = importlib.import_module(driver)
+
+    def setup():
+        raise FixtureFailure("native setup")
+
+    monkeypatch.setattr(module.daemons, "scratch_root", setup)
+    monkeypatch.setattr(sys, "argv", [driver, *args, "--rust-bin", "unused", "--only", scenario])
+    with pytest.raises(FixtureFailure, match="native setup"):
+        module.main()
+
+
 class FixtureFailure(RuntimeError):
     pass
 
@@ -122,7 +160,7 @@ def test_tokenized_embeddings_still_report_dimension_mismatch(harness):
 @pytest.mark.parametrize("driver", ["w2e", "w2e_shutdown"])
 def test_overlapping_invocations_preserve_each_others_homes(harness, monkeypatch, tmp_path, driver):
     module = importlib.import_module(driver)
-    arguments = [driver, *(["live", "--only", "store-defaults"] if driver == "w2e" else []),
+    arguments = [driver, *(["golden", "--only", "store-defaults"] if driver == "w2e" else []),
                  "--rust-bin", "candidate", "--out", str(tmp_path / "result.json")]
     monkeypatch.setattr(sys, "argv", arguments)
     monkeypatch.setattr(harness.daemons, "scratch_root", lambda: tmp_path)
@@ -155,7 +193,7 @@ def test_overlapping_invocations_preserve_each_others_homes(harness, monkeypatch
 def test_relative_binary_is_resolved_before_provisioning(harness, monkeypatch, tmp_path, driver):
     module = importlib.import_module(driver)
     monkeypatch.chdir(tmp_path)
-    arguments = [driver, *(["live"] if driver == "w2e" else []),
+    arguments = [driver, *(["golden"] if driver == "w2e" else []),
                  "--rust-bin", "candidate", "--out", "result.json"]
     monkeypatch.setattr(sys, "argv", arguments)
     seen = []
@@ -581,7 +619,7 @@ def test_clean_exit_uses_native_lifecycle_runner(harness, monkeypatch, tmp_path,
 
     monkeypatch.setattr(harness, "prepare_template", reject_oracle)
     monkeypatch.setattr(harness, "run_clean_lifecycle", native, raising=False)
-    result = harness.run_scenario(scenario, tmp_path / "candidate", tmp_path, "live", False, {})
+    result = harness.run_scenario(scenario, tmp_path / "candidate", tmp_path, "live", {})
     assert result["scenario"] == scenario
 
 
@@ -703,54 +741,18 @@ def test_restart_served_witness_rejects_wrong_retrieval_log(harness, field):
     assert harness.restart_served_diffs(entries, logged, prior)
 
 
-def test_recording_keeps_other_scenarios_after_clean_exit_rows(harness, monkeypatch, tmp_path):
-    monkeypatch.setattr(harness, "SCENARIOS", {
-        "store-defaults": {}, "counters-restore": {"clean_stop": True}, "health-consistency": {},
-    })
-    monkeypatch.setattr(harness, "run_root", lambda: tmp_path)
-    monkeypatch.setattr(sys, "argv", ["w2e.py", "live", "--record", "--rust-bin", "candidate"])
-    seen = []
-
-    def scenario(name, binary, root, mode, record, tol, **kwargs):
-        assert record
-        seen.append(name)
-        return {"scenario": name, "steps": [], "stats": {}}
-
-    monkeypatch.setattr(harness, "run_scenario", scenario)
-    assert harness.main() == 0
-    assert seen == ["store-defaults", "health-consistency"]
-
-
-def test_explicit_clean_exit_recording_refuses_before_any_writes(harness, monkeypatch, capsys):
-    monkeypatch.setattr(harness, "run_root", lambda: pytest.fail("recording made a scratch root"))
-    monkeypatch.setattr(sys, "argv", [
-        "w2e.py", "live", "--record", "--rust-bin", "candidate", "--only", "store-defaults", "counters-restore",
-    ])
-    with pytest.raises(SystemExit, match="2"):
-        harness.main()
-    assert "omit --record for counters-restore" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("mode,stage", [
-    ("live", "template-create"), ("live", "seed-start"),
-    ("live", "clone-create"), ("live", "arm-start"),
-    ("golden", "snapshot"), ("golden", "arm-start"),
-])
-def test_failure_cleans_only_this_scenarios_databases(harness, monkeypatch, tmp_path, mode, stage):
+@pytest.mark.parametrize("stage", ["create", "snapshot", "arm-start"])
+def test_failure_cleans_only_this_scenarios_databases(harness, monkeypatch, tmp_path, stage):
     h = harness
     prior = h.pg.name("pl_cf_w2e_prior")
     present, dropped, daemons = {prior}, [], []
-    creates, starts = 0, 0
     monkeypatch.setitem(h.SCENARIOS, "cleanup", {"config": None, "seed": [], "ops": []})
     monkeypatch.setattr(h, "GOLDENS", tmp_path)
     (tmp_path / "cleanup.json").write_text(json.dumps({"steps": []}), encoding="utf-8")
 
     def create(name, **kwargs):
-        nonlocal creates
-        creates += 1
         present.add(name)
-        if (stage == "template-create" and creates == 1
-                or stage == "clone-create" and creates == 3):
+        if stage == "create":
             raise FixtureFailure(stage)
         return name
 
@@ -780,10 +782,7 @@ def test_failure_cleans_only_this_scenarios_databases(harness, monkeypatch, tmp_
             return self
 
         def wait(self, timeout, stages=None):
-            nonlocal starts
-            starts += 1
-            if (stage == "seed-start" or stage == "arm-start"
-                    and starts == (2 if mode == "live" else 1)):
+            if stage == "arm-start":
                 raise FixtureFailure(stage)
             return self
 
@@ -793,12 +792,11 @@ def test_failure_cleans_only_this_scenarios_databases(harness, monkeypatch, tmp_
     monkeypatch.setattr(h.pg, "create", create)
     monkeypatch.setattr(h.pg, "drop", drop)
     monkeypatch.setattr(h.dbstate, "dump", dump)
-    monkeypatch.setattr(h.daemons, "python_daemon", Daemon)
     monkeypatch.setattr(h.daemons, "rust_daemon", Daemon)
     monkeypatch.setattr(h.w1a, "wait_settled", lambda *args, **kwargs: None)
     monkeypatch.setattr(h, "Mcp", lambda port: SimpleNamespace(init=lambda: None))
     with pytest.raises(FixtureFailure, match=stage):
-        h.run_scenario("cleanup", tmp_path / "candidate", tmp_path, mode, False, {})
+        h.run_scenario("cleanup", tmp_path / "candidate", tmp_path, "golden", {})
     assert present == {prior}
     assert prior not in dropped
     assert all(d.stopped for d in daemons if d.started)
@@ -1155,33 +1153,6 @@ def test_curation_judge_scenarios_settle_before_their_first_comparison(harness):
     assert {"mcp-dream-curation-distinct-unmarked",
             "mcp-dream-curation-shadow-dismisses",
             "mcp-dream-curation-fold-unaudited"} <= set(qj.MUTANTS)
-
-
-def test_recording_without_only_keeps_nonqueue_rows(harness, monkeypatch, tmp_path):
-    selected = {"store-defaults": {}, "link-auto": {}, "counters-restore": {}}
-    monkeypatch.setattr(harness, "SCENARIOS", selected)
-    monkeypatch.setattr(harness, "run_root", lambda: tmp_path)
-    monkeypatch.setattr(sys, "argv", ["w2e.py", "live", "--record", "--rust-bin", "candidate"])
-    seen = []
-
-    def scenario(name, binary, root, mode, record, tol, **kwargs):
-        assert record
-        seen.append(name)
-        return {"scenario": name, "steps": [], "stats": {}}
-
-    monkeypatch.setattr(harness, "run_scenario", scenario)
-    assert harness.main() == 0
-    assert seen == ["store-defaults", "counters-restore"]
-
-
-def test_explicit_queue_recording_refuses_before_any_writes(harness, monkeypatch, capsys):
-    monkeypatch.setattr(harness, "run_root", lambda: pytest.fail("recording made a scratch root"))
-    monkeypatch.setattr(sys, "argv", [
-        "w2e.py", "live", "--record", "--rust-bin", "candidate", "--only", "store-defaults", "link-auto",
-    ])
-    with pytest.raises(SystemExit, match="2"):
-        harness.main()
-    assert "omit --record for link-auto" in capsys.readouterr().err
 
 
 def queue_fixture_observation(harness, monkeypatch, name):
@@ -1779,55 +1750,6 @@ def test_the_probe_is_expected_only_while_the_retrieval_log_is_on(harness, confi
     assert harness.warmup_expected({"config": config}) is expected
     # Every scenario that turns the log off says so in its config.
     assert any(not harness.warmup_expected(s) for s in harness.SCENARIOS.values())
-
-
-@pytest.mark.parametrize("log_on", [True, False])
-def test_the_init_snapshot_waits_for_both_warmups(harness, monkeypatch, tmp_path, log_on):
-    events = []
-
-    class Daemon:
-        def __init__(self, *args, **kwargs):
-            self.port = 1
-
-        def start(self, timeout):
-            pass
-
-        def launch(self):  # daemons.start_all launches every arm, then waits
-            self.started_at_unix = 0.0  # as Daemon.launch stamps it
-            return self
-
-        def wait(self, timeout, stages=None):
-            return self
-
-        def stop(self):
-            pass
-
-    def warmups(dsns, before):
-        events.append("warmup")
-        return ["warmup: rust's startup probe event did not land within 300s"]
-
-    config = None if log_on else "memory:\n  retrieval_log:\n    enabled: false\n"
-    monkeypatch.setitem(harness.SCENARIOS, "warmup-order",
-                        {"config": config, "seed": [], "ops": [harness.sql("SELECT 1")]})
-    monkeypatch.setattr(harness, "prepare_template", lambda *a: "template")
-    monkeypatch.setattr(harness.pg, "create", lambda name, **kw: name)
-    monkeypatch.setattr(harness.dbstate, "dump", lambda dsn: events.append("dump") or {"rows": {}})
-    monkeypatch.setattr(harness.daemons, "python_daemon", Daemon)
-    monkeypatch.setattr(harness.daemons, "rust_daemon", Daemon)
-    monkeypatch.setattr(harness.w1a, "wait_settled", lambda *a, **kw: events.append("settled"))
-    monkeypatch.setattr(harness, "wait_warmups", warmups)
-    monkeypatch.setattr(harness, "Mcp", lambda port: SimpleNamespace(init=lambda: None))
-    monkeypatch.setattr(harness, "run_op", lambda *a: {"isError": False, "value": None})
-    monkeypatch.setattr(harness, "normalize_state", lambda state, before, *ts: ({}, {}, {}))
-    monkeypatch.setattr(harness, "compare_response", lambda *a: [])
-    result = harness._run_scenario("warmup-order", tmp_path / "candidate", tmp_path, "live",
-                                   False, {}, None, [])
-    init = events.index("settled")
-    assert events[:init] == ["dump", "dump"]  # the pre-start states
-    assert events[init + 1:] == (["warmup"] if log_on else []) + ["dump"] * 4
-    first, second = result["steps"]
-    assert first["diffs"] == (warmups(None, None) if log_on else [])
-    assert second["diffs"] == []  # reported once, at the init step
 
 
 @pytest.mark.parametrize("before,prior,issued", [

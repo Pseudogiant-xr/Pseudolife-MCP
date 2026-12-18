@@ -1,23 +1,17 @@
-"""Live differential harness: the Python daemon (oracle) against the Rust
-daemon, scenario by scenario, each side on its own disposable bank.
+"""Rust daemon regression harness against committed snapshots.
 
-usage:
-  python run.py live   --rust-bin PATH [--only NAME ...] [--out FILE] [--record]
   python run.py golden --rust-bin PATH [--only NAME ...] [--out FILE]
-  python run.py mutants --rust-bin PATH_BUILT_WITH_FEATURE_MUTANTS [--only NAME ...]
+                       [--record-candidate [--write]]
 
-``live`` runs both daemons and compares, per case: the status, the headers
+Only native contract checks support live and mutants with --only.
+Golden replay compares the status, the headers
 clients read, and the body by value (JSON) or by bytes (text), after the
-declared normalizers below. After every scenario it dumps both banks
-(``dbstate``) and diffs them. Declared divergences are cases whose Rust side
+declared normalizers below. It compares bank state where recorded. Declared divergences are cases whose Rust side
 must answer exactly ``501 {"error": "not_implemented", "path": P}``; they are
 counted, never silently passed. Declarations are one file each under
 ``declared/`` and new scenario families one module each under
 ``run_scenarios/``, so pull requests adding or closing different ones never
-edit the same lines (``run_scenarios/README.md``). ``--record`` writes the oracle's normalized
-answers and bank states to ``goldens/`` so ``golden`` can check the Rust side
-without a Python daemon. ``mutants`` runs each deliberate break compiled into
-a ``--features mutants`` build and requires every one to produce a diff.
+edit the same lines (``run_scenarios/README.md``).
 
 Exit status: 0 only when no case and no bank state differs.
 
@@ -1268,36 +1262,6 @@ class JsonFloatTies(Scenario):
         return [c]
 
 
-STARTUP_REFUSALS = [
-    ("token map parses to nothing", {"PSEUDOLIFE_MCP_TOKENS": "junk,,x:default"}, None, 2),
-    ("non-loopback bind without token", {"PSEUDOLIFE_MCP_HOST": "0.0.0.0"}, None, 2),
-    ("moved bank", {}, "moved.json", 2),
-    ("invalid fusion", {}, "memory:\n  search:\n    fusion: nope\n", 1),
-    ("unknown preset", {}, "memory:\n  miras:\n    preset: nope\n", 1),
-    ("wake cap not int", {}, "coordination:\n  wake:\n    nightly_total: 1.5\n", 1),
-    ("port not an integer", {"PSEUDOLIFE_MCP_PORT": "abc"}, None, 1),
-    ("unfinished move", {}, "move.json", 2),
-    ("port out of range, non-loopback, no token", {"PSEUDOLIFE_MCP_PORT": "70000", "PSEUDOLIFE_MCP_HOST": "0.0.0.0"}, None, 2),
-    ("autosave seconds not a number", {"PSEUDOLIFE_MCP_AUTOSAVE_SECONDS": "x"}, None, 1),
-    ("reap seconds not a number", {"PSEUDOLIFE_SESSION_REAP_SECONDS": "x"}, None, 1),
-    ("dream sweep interval not a number", {}, "memory:\n  dream:\n    sweep_interval_seconds: abc\n", 1),
-]
-
-# Each setting uses float(raw) in the oracle; malformed separators must
-# refuse after earlier startup guards and before binding the HTTP listener.
-for seconds_name in ("PSEUDOLIFE_MCP_AUTOSAVE_SECONDS", "PSEUDOLIFE_SESSION_IDLE_SECONDS",
-                     "PSEUDOLIFE_SESSION_REAP_SECONDS"):
-    for malformed in ("1__0", "_10", "10_"):
-        STARTUP_REFUSALS.append((f"{seconds_name} malformed underscore {malformed}",
-                                 {seconds_name: malformed}, None, 1))
-STARTUP_REFUSALS.extend([
-    ("bind guard precedes malformed seconds",
-     {"PSEUDOLIFE_MCP_HOST": "0.0.0.0", "PSEUDOLIFE_MCP_AUTOSAVE_SECONDS": "1__0"}, None, 2),
-    ("token guard precedes malformed seconds",
-     {"PSEUDOLIFE_MCP_TOKENS": "junk,,x:default",
-      "PSEUDOLIFE_MCP_AUTOSAVE_SECONDS": "1__0"}, None, 2),
-])
-
 class NullEmbedding(Scenario):
     """A stored row with a NULL vector: hydration fails, not_ready, backoff."""
     name = "null-embedding"
@@ -1724,9 +1688,6 @@ class SecurityRemoteAuth(SecurityClosed):
         self.env["PSEUDOLIFE_MCP_HOST"] = "0.0.0.0"
 
 
-STARTUP_REFUSALS += security_cases.startup_cases()
-
-
 SCENARIOS = {s.name: s for s in (SecurityOpen, SecurityClosed, SecurityEncodings,
                                   SecurityEncodingPriority, SecurityTerminalByte, SecurityRemoteOpen, SecurityRemoteAuth,
                                   Tokens, Tokenless, PairBudget, Pairing, CustomConfig, ExtractorConfigured,
@@ -1969,7 +1930,7 @@ def compare_case(c: dict, py: dict | None, rs: dict, *, golden: bool = False) ->
     return row
 
 
-def run_scenario(scn: Scenario, binary: Path, root: Path, mode: str, record: bool,
+def run_scenario(scn: Scenario, binary: Path, root: Path, mode: str,
                  candidate: dict | None = None) -> dict:
     if scn.loopback_bind_fixture:
         import subprocess
@@ -1979,17 +1940,15 @@ def run_scenario(scn: Scenario, binary: Path, root: Path, mode: str, record: boo
             raise RuntimeError("trust-bind requires a debug --features mutants binary: refuse before any wildcard listener")
     tag = scn.name.replace("-", "_")
     try:
-        return _run_scenario(scn, binary, root, mode, record, candidate)
+        return _run_scenario(scn, binary, root, mode, candidate)
     finally:
         # Only this scenario's three exact names, including seed failure.
         for suffix in ("t", "py", "rs"):
             pg.drop(pg.name(f"{pg.PREFIX}{tag}_{suffix}"))
 
 
-def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str, record: bool,
+def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str,
                   candidate: dict | None = None) -> dict:
-    if scn.native_validation and record:
-        raise ValueError(f"{scn.name} uses native validation; use golden replay or live without --record")
     tag = scn.name.replace("-", "_")
     template = pg.name(f"{pg.PREFIX}{tag}_t")
     dsn_t = pg.create(template)
@@ -2006,7 +1965,7 @@ def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str, record: bo
     procs = {}
     holders = take_leases(list(dsns.values())) if scn.hold_lease else []
     try:
-        if mode in ("live", "record") and not scn.native_validation:
+        if mode == "live" and not scn.native_validation:
             home = daemons.make_home(root, f"{tag}-py", scn.config_yaml)
             for name, text in scn.files.items():
                 (home / "data" / name).write_text(text, encoding="utf-8")
@@ -2090,8 +2049,6 @@ def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str, record: bo
                 rows.append(compare_case(c, py_r, rs_r, golden=mode == "golden"))
             if candidate is not None:
                 rows[-1]["_candidate"] = (c, rs_raw)
-            if record:
-                rows[-1]["_python"] = normalize_response(py_r, c["path"], [])
             # A generator timeline runs its next steps before the next case.
             scn.case_in_flight = None
         if not scn.settle and scn.snapshot_settle and not scn.unreachable_database:
@@ -2155,8 +2112,6 @@ def _run_scenario(scn: Scenario, binary: Path, root: Path, mode: str, record: bo
         result.update(record_from_candidate(scn, golden_name, golden, rows, db_diffs, independent_db,
                                             states.get("rust") if checks_db else None,
                                             seeded_template, binary, candidate.get("write", False)))
-    if record:
-        save_golden(golden_name, rows, states.get("python"))
     return result
 
 
@@ -2204,73 +2159,6 @@ def scrub_declared_rows(state: dict, before: dict) -> dict:
             declared.append(f"{table}{'.' + key if key else ''}: {why}")
             t["rows"] = keep
     return {"state": state, "declared": declared}
-
-
-def run_refusals(binary: Path, root: Path, selected=None) -> list[dict]:
-    rows = []
-    for name, env, extra, code in STARTUP_REFUSALS if selected is None else selected:
-        exits = {}
-        for side in ("python", "rust"):
-            home = daemons.make_home(root, f"refusal-{side}", None)
-            if extra in ("moved.json", "move.json"):
-                (home / "data" / extra).write_text('{"moved_to": "elsewhere", "move_id": "m1"}', encoding="utf-8")
-            elif extra:
-                (home / "data" / "config.yaml").write_text(extra, encoding="utf-8")
-            e = daemons.base_env(home, common_env(Scenario(), f"postgresql://nobody@127.0.0.1:9/{pg.PREFIX}none"))
-            e.update(env)
-            port = daemons.free_port()
-            d = (daemons.python_daemon(home, port, e) if side == "python"
-                 else daemons.rust_daemon(binary, home, port, rust_env(e)))
-            try:
-                d.start(120, expect_exit=True)
-                exits[side] = d.wait_exit(60)
-            finally:
-                d.stop()
-        rows.append({"case": f"startup: {name}", "python_exit": exits["python"], "rust_exit": exits["rust"],
-                     "diffs": [] if exits["python"] == exits["rust"] == code
-                     else [f"exit: python {exits['python']} rust {exits['rust']} (want {code})"]})
-    return rows
-
-
-# Retired band layouts (R11, maintainer decision 2026-11-02): the Rust daemon
-# refuses them at startup, exit 1, naming the flat migration. Python still
-# serves them until R11's Python half lands, so only the Rust side runs here
-# (declared: divergences/write-path-w2-e/presets-with-more-than-one-band.md).
-# Each row: name, config.yaml, a phrase the refusal must carry.
-MIGRATE = "`pseudolife-mcp migrate-flat`"
-RETIRED_LAYOUT_REFUSALS = [
-    ("continuum preset", "memory:\n  miras:\n    preset: continuum\n",
-     ('memory.miras.preset "continuum" configures 8 bands', MIGRATE)),
-    ("memora alias", "memory:\n  miras:\n    preset: memora\n",
-     ('memory.miras.preset "memora" configures 8 bands', MIGRATE)),
-    ("custom two bands", "memory:\n  miras:\n    preset: custom\n    bands:\n      - name: hot\n      - {max_entries: 3}\n",
-     ('memory.miras.preset "custom" configures 2 bands', MIGRATE)),
-    ("custom recency_heavy band", "memory:\n  miras:\n    preset: custom\n    bands:\n"
-     "      - {name: flat, max_entries: 5, retention_policy: recency_heavy}\n",
-     ('retention_policy "recency_heavy" is retired', "Set it to balanced.")),
-    ("custom surprise_heavy band", "memory:\n  miras:\n    preset: custom\n    bands:\n"
-     "      - {name: flat, max_entries: 5, retention_policy: surprise_heavy}\n",
-     ('retention_policy "surprise_heavy" is retired', "Set it to balanced.")),
-]
-
-
-def run_retired_layout_refusals(binary: Path, root: Path) -> list[dict]:
-    rows = []
-    for name, config_yaml, wants in RETIRED_LAYOUT_REFUSALS:
-        home = daemons.make_home(root, "retired-layout-rust", config_yaml)
-        e = daemons.base_env(home, common_env(Scenario(), f"postgresql://nobody@127.0.0.1:9/{pg.PREFIX}none"))
-        d = daemons.rust_daemon(binary, home, daemons.free_port(), rust_env(e))
-        try:
-            d.start(120, expect_exit=True)
-            code = d.wait_exit(60)
-        finally:
-            d.stop()
-        log = d.log.read_text(encoding="utf-8", errors="replace") if d.log.exists() else ""
-        diffs = [] if code == 1 else [f"exit: rust {code} (want 1)"]
-        diffs += [f"refusal lacks {want!r}" for want in wants if want not in log]
-        rows.append({"case": f"startup (rust, retired by R11): {name}", "python_exit": None,
-                     "rust_exit": code, "diffs": diffs})
-    return rows
 
 
 def load_golden(name: str) -> dict:
@@ -2450,14 +2338,15 @@ def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "embedding":
         import embedding
         return embedding.main(sys.argv[2:])
-    ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["live", "golden", "mutants"])
+    ap = argparse.ArgumentParser(allow_abbrev=False)
+    ap.add_argument("mode", choices=["golden", "live", "oracle", "mutants"],
+                    metavar="{golden,live,mutants}")
     ap.add_argument("--rust-bin", required=True, type=Path)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--record", action="store_true")
+    ap.add_argument(*candidate_record.RETIRED_FLAGS, dest="record", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--golden-dir", type=Path, help="record/replay goldens in this directory")
-    ap.add_argument("--no-refusals", action="store_true")
+    ap.add_argument("--no-refusals", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--mutants", nargs="*", help="run only these mutants (default: all)")
     ap.add_argument("--fixture", action="store_true", help="use the offline embedding fixture in both arms")
     ap.add_argument("--settle-with-search", action="store_true",
@@ -2467,6 +2356,9 @@ def main() -> int:
                          "shows the difference unless --write is given)")
     ap.add_argument("--write", action="store_true", help="with --record-candidate: write")
     args = ap.parse_args()
+    native = args.only and all(n in SCENARIOS and SCENARIOS[n].native_validation for n in args.only)
+    if args.record or args.mode == "oracle" or (args.mode != "golden" and not native):
+        ap.error(candidate_record.RETIRED)
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")
         _turn_root = str(__import__("pathlib").Path(__file__).resolve().parents[3])
@@ -2481,8 +2373,6 @@ def main() -> int:
         ap.error("--record-candidate belongs to golden mode")
     if args.write and not args.record_candidate:
         ap.error("--write needs --record-candidate")
-    if args.record_candidate and args.record:
-        ap.error("--record records the oracle; --record-candidate the candidate: choose one")
     if args.record_candidate and os.environ.get("PSEUDOLIFE_DAEMON_MUTANT"):
         ap.error("never record a golden from a mutant: unset PSEUDOLIFE_DAEMON_MUTANT")
     if args.golden_dir:
@@ -2513,10 +2403,8 @@ def main() -> int:
                 continue
             started = time.monotonic()
             try:
-                # Only a candidate recording passes ``candidate``, so callers
-                # and stand-ins with the five-argument shape are unaffected.
-                extra = {"candidate": {"write": args.write}} if args.record_candidate else {}
-                r = run_scenario(scn, args.rust_bin, root, mode, args.record, **extra)
+                candidate = {"write": args.write} if args.record_candidate else None
+                r = run_scenario(scn, args.rust_bin, root, mode, candidate)
             except Exception as exc:  # a scenario that cannot complete is a failure, never a pass
                 answered = [compare_case(c, *c["_answers"]) for c in getattr(scn, "partial", [])]
                 r = {"scenario": n, "cases": answered + [{"case": "scenario error",
@@ -2540,11 +2428,7 @@ def main() -> int:
                       flush=True)
             if args.out:
                 args.out.write_text(json.dumps({"partial": results}, indent=1), encoding="utf-8")
-        refusals = (run_refusals(args.rust_bin, root) + run_retired_layout_refusals(args.rust_bin, root)
-                    if "refusals" in names and mode != "golden" and not args.no_refusals else [])
-        if "security-refusals" in names and mode != "golden" and not args.no_refusals:
-            refusals += run_refusals(args.rust_bin, root, security_cases.startup_cases())
-        return results, refusals
+        return results, []
 
     if args.mode == "mutants":
         os.environ.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
