@@ -80,6 +80,10 @@ def test_oracle_modes_refuse_before_database_turn(harness, monkeypatch, capsys, 
     hint = "no candidate recorder" if driver == "w2d_search" else "--record-candidate"
     assert hint in error
     assert "golden" in error and "retired" in error
+    if driver == "w2d_search":
+        assert "no committed goldens" in error and "test_w2d_controls.py" in error
+    if driver == "w2d_console":
+        assert "Python seed" in error and "test_w2e_lifecycle.py" in error
     if args[-1] in ("--rec", "--record-cand"):
         assert "unrecognized arguments" in error
 

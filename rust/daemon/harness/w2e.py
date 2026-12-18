@@ -7071,14 +7071,14 @@ import w2e_console_dream  # noqa: E402
 SCENARIOS.update(w2e_console_dream.register(sys.modules[__name__]))
 
 
-def main() -> int:
+def main(*, retired=candidate_record.RETIRED) -> int:
     ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("mode", choices=["golden", "live", "oracle", "mutants", "calibrate"],
                     metavar="{golden,live,mutants}")
     ap.add_argument("--rust-bin", type=Path, required=True)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--out", type=Path)
-    candidate_record.refuse_oracle_record(ap)
+    candidate_record.refuse_oracle_record(ap, retired)
     ap.add_argument("--mutants", nargs="*", choices=MUTANTS, metavar="NAME")
     ap.add_argument("--mutant", choices=MUTANTS, metavar="NAME",
                     help="golden: replay against this deliberate break (a --features mutants build)")
@@ -7089,7 +7089,7 @@ def main() -> int:
     args = ap.parse_args()
     if (args.mode in ("oracle", "calibrate")
             or args.mode != "golden" and not (args.only and all(map(native_check, args.only)))):
-        ap.error(candidate_record.RETIRED)
+        ap.error(retired)
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")
         _turn_root = str(__import__("pathlib").Path(__file__).resolve().parents[3])

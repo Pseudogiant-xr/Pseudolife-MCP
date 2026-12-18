@@ -1,6 +1,8 @@
 """W2-D golden replay for GET /api/search and MCP memory_search.
 
-  python w2d_search.py golden --rust-bin PATH [--only NAME ...] [--out FILE]
+Replay needs a seeded template and local snapshots. Neither ships here.
+For the offline comparator checks from the repository root:
+  python -m pytest -q rust/daemon/harness/test_w2d_controls.py
 
 Per case it compares the status, the content type and the body by value
 (exact, with the declared rules below). After every scenario it compares each
@@ -1469,7 +1471,9 @@ def main() -> int:
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--out", type=Path)
     retired = ("The Python oracle is retired. This harness has no candidate recorder. "
-               "Replay with w2d_search.py golden --rust-bin PATH.")
+               "There are no committed goldens for search and replay requires a seeded template. "
+               "Run the offline checks from the repository root with "
+               "python -m pytest -q rust/daemon/harness/test_w2d_controls.py")
     candidate_record.refuse_oracle_record(ap, retired)
     ap.add_argument("--paragraphs", type=int, help=argparse.SUPPRESS)
     ap.add_argument("--reuse-template", action="store_true", help=argparse.SUPPRESS)
