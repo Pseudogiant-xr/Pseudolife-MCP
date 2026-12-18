@@ -105,7 +105,7 @@ async fn compaction_follows_a_live_patch(field: &str, boot: &str, applied: Value
     // does not rest on the order the writes happened to get.
     execute_at(
         &f.ready,
-        "UPDATE facts SET superseded_at = $1 - 100 * 86400 - (12 - value::int) \
+        "UPDATE facts SET superseded_at = $1::float8 - 100 * 86400 - (12 - value::int) \
          WHERE entity_norm = 'live-config-host' AND attribute_norm = 'os' \
          AND status = 'superseded'",
         crate::episodes::now(),
@@ -178,7 +178,7 @@ async fn runs_keep_and_retrieval_retention_follow_live_patches() {
     execute_at(
         &f.ready,
         "INSERT INTO retrieval_events (query_text, origin, served, created_at) \
-         VALUES ('old fixture query', 'search', '[]', $1 - 100 * 86400)",
+         VALUES ('old fixture query', 'search', '[]', $1::float8 - 100 * 86400)",
         crate::episodes::now(),
     )
     .await;
@@ -256,7 +256,7 @@ async fn signal_retention_follows_a_live_patch() {
     execute_at(
         &f.ready,
         "INSERT INTO outcome_signals (task, outcome, created_at, consumed_at) \
-         VALUES ('old fixture task', 'success', $1 - 100 * 86400, 1)",
+         VALUES ('old fixture task', 'success', $1::float8 - 100 * 86400, 1)",
         crate::episodes::now(),
     )
     .await;
