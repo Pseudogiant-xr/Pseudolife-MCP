@@ -132,10 +132,13 @@ checkout and takes the checkout handover from a checkout at its own version
 tag
 ([Changing daemon bearer settings](configuration.md#changing-daemon-bearer-settings)).
 
-**Direct upgrades.** Hosts on 0.28.0 or later can upgrade directly.
-Releases published after 1 February 2027 may require older hosts to
-upgrade to 0.30.0 first. No upgrade path will be removed before that
-date. Until a release removes one, all paths work as they do today.
+**Direct upgrades.** The floor for direct upgrades is 0.28.0. Check the
+whole installation. Even with a newer daemon, a host can still have a
+Python client or a restored bank that needs a legacy import. Releases
+published after 1 February 2027 may require hosts below the floor or
+still in one of these older states to upgrade to 0.30.0 first. No path
+will be removed before that date. Until a release removes one, all
+upgrade paths work as they do today.
 
 **Older updaters.** From 0.26.0 the installed updater hands the update to
 the target release's updater; an older one deploys with its own rules. An

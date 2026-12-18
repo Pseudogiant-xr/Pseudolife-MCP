@@ -1701,7 +1701,8 @@ impl Update {
                 format!("verify that {target} publishes a Python daemon image and retry")
             };
             let mut message = format!("docker pull {image} failed; {fix}; nothing was changed");
-            if image == IMPORT_IMAGE {
+            // Only the import bridge and a Python host handing over its bearer pull Python.
+            if choice == "python" {
                 message.push_str(". ");
                 message.push_str(UPGRADE_NOTICE);
             }
@@ -3557,11 +3558,13 @@ mod retired_image_tests {
             .message;
         assert!(message.contains("--tag 0.25.1"), "{message}");
         assert!(!message.contains("verify that 0.27.0"), "{message}");
-        // The near miss: a release that published it keeps the old advice.
+        assert!(message.contains("after 1 February 2027 may"), "{message}");
+        // A published Python tag keeps its own retry advice.
         let message = update
             .pull_release_image(&format!("{PYTHON_IMAGE}:0.25.0"), "python", "0.25.0")
             .unwrap_err()
             .message;
+        assert!(message.contains("after 1 February 2027 may"), "{message}");
         assert!(
             message.contains("verify that 0.25.0 publishes a Python daemon image and retry"),
             "{message}"
