@@ -48,6 +48,9 @@ async fn bank(tweak: impl FnOnce(&mut Config)) -> (Arc<Service>, Arc<Ready>) {
         PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
     let mut config = Config::default();
     config.embedding.model_name = "pseudolife-test/console-route-fixture".into();
+    // The extractor from the config alone, which names none, so no
+    // runner's environment can point a pass at a real endpoint.
+    config.dream.extractor_source = "config".into();
     tweak(&mut config);
     let service = Arc::new(Service::new(
         config,
@@ -284,23 +287,47 @@ async fn a_dream_request_while_one_runs_is_skipped_not_queued() {
     ran(&post(&open, "").await, 1, "the flight released");
 }
 
-/// `console-graph-reads` and `recall-config-defaults`: the reads take their
-/// parameters through the route's parser. Recall's hops come from the
-/// config when omitted (1 here), from the Console's fallback 3 when blank
-/// or invalid, as given when valid, and clamped to 1 below it. The graph's
-/// depth is 1 unless given and `include_facts=false` drops the facts; a
-/// negative whole-graph cap is refused; `max_hops` bounds the path; the
-/// provenance `limit` is refused beyond i64 or at 4300 digits, falls back
-/// at 4301, and a negative one reaches the database, which refuses it.
+/// `console-graph-reads`, `console-graph-dossier` and
+/// `recall-config-defaults`: the reads take their parameters through the
+/// route's parser.
+/// - Recall's hops come from the config when omitted (2 here, so it differs
+///   from both rules below), from the Console's fallback 3 when blank, as
+///   given when valid, and are clamped to 1 below it. Its search width
+///   (`top_k`, seen as how many notes seed the recall) comes from the config
+///   when omitted (1, as recorded), as given when valid, and from the
+///   Console's fallback 5 when invalid.
+/// - The graph's depth is 1 unless given and `include_facts=false` drops the
+///   facts; the whole graph is capped by `limit` (2 keeps the two last
+///   peeled, a negative cap is refused) and filtered by `scope`; `max_hops`
+///   bounds the path.
+/// - The provenance `limit` bounds the entries returned, is refused beyond
+///   i64 or at 4300 digits, falls back to 20 at 4301, and a negative one
+///   reaches the database, which refuses it.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn console_reads_take_their_parameters_through_the_route() {
-    let (svc, _ready) = bank(|c| {
-        c.memory.recall.default_hops = 1;
+    let (svc, ready) = bank(|c| {
+        c.memory.recall.default_hops = 2;
         c.memory.recall.default_top_k = 1;
+        // `recall-config-defaults` ran with no time budget; nothing here
+        // depends on a clock.
+        c.memory.recall.time_budget_seconds = 0.0;
+        // Every note is a search hit, so the width alone sets the count.
+        c.memory.search.min_score = 0.0;
     })
     .await;
     let open = app(&svc, None);
+    let notes = [
+        "The web app runs on host-1 in the main rack.",
+        "The web app keeps its sessions in Postgres.",
+        "The web app caches pages in Redis on host-2.",
+        "The web app is written in Django.",
+        "The web app sends its logs to Loki.",
+        "The web app is deployed by the release train.",
+    ];
+    for note in notes {
+        store(&svc, &ready, note).await;
+    }
     let tools = crate::read::fact_get::alias_tests::call;
     let out = tools(
         &open,
@@ -324,16 +351,16 @@ async fn console_reads_take_their_parameters_through_the_route() {
         assert!(out.get("error").is_none(), "{src}->{dst}: {out}");
     }
 
-    for (query, hops) in [
-        ("", 1),
-        ("&hops=", 3),
-        ("&hops=invalid", 3),
-        ("&hops=2", 2),
-        ("&hops=-2", 1),
-    ] {
+    // A blank query answers its hops without a search.
+    for (query, hops) in [("", 2), ("&hops=", 3), ("&hops=4", 4), ("&hops=-2", 1)] {
         let (status, body) = get(&open, &format!("/api/recall?q=%20{query}")).await;
         assert_eq!(status, 200, "{query}: {body}");
         assert_eq!(body["hops"], hops, "{query}: {body}");
+    }
+    for (query, width) in [("", 1), ("&top_k=3", 3), ("&top_k=invalid", 5)] {
+        let (status, body) = get(&open, &format!("/api/recall?q=web+app&hops=1{query}")).await;
+        assert_eq!(status, 200, "{query}: {body}");
+        assert_eq!(body["seed_text_count"], width, "{query}: {body}");
     }
 
     let (status, body) = get(&open, "/api/graph?entity=Alpha").await;
@@ -360,10 +387,53 @@ async fn console_reads_take_their_parameters_through_the_route() {
             .all(|n| n.get("facts").is_none()),
         "{body}"
     );
+    let names = |body: &Value| -> Vec<String> {
+        let mut n: Vec<String> = body["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["entity"].as_str().unwrap_or("").to_string())
+            .collect();
+        n.sort();
+        n
+    };
+    let (status, body) = get(&open, "/api/graph?limit=2").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(names(&body), ["Delta", "Gamma"], "{body}");
+    assert_eq!(
+        (&body["truncated"], &body["total_nodes"]),
+        (&json!(true), &json!(4)),
+        "{body}"
+    );
+    let (status, body) = get(&open, "/api/graph").await;
+    assert_eq!((status, names(&body).len()), (200, 4), "{body}");
+    assert_eq!(body["truncated"], false, "{body}");
     assert_eq!(
         get(&open, "/api/graph?limit=-1").await,
         (500, json!({"error": "index out of range"}))
     );
+    crate::txn::run(ready.storage.client(), |c| async move {
+        c.batch_execute(
+            "INSERT INTO entity_sources (entity_id, source, count, origin, updated_at) \
+             SELECT id, 'read-demo', 2, 'manual', 1700000000 FROM entities \
+             WHERE canonical = 'alpha'; \
+             INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
+             SELECT 'alpha', 'color', id, 1700000000 FROM entries",
+        )
+        .await
+    })
+    .await
+    .unwrap();
+    let (status, body) = get(&open, "/api/graph?scope=read-demo").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(names(&body), ["Alpha"], "{body}");
+    assert_eq!(
+        (&body["total_nodes"], &body["edges"]),
+        (&json!(1), &json!([])),
+        "{body}"
+    );
+    let (status, body) = get(&open, "/api/graph?scope=missing").await;
+    assert_eq!((status, names(&body).len()), (200, 0), "{body}");
 
     let (status, body) = get(&open, "/api/graph/path?source=Alpha&target=Gamma").await;
     assert_eq!(
@@ -397,8 +467,14 @@ async fn console_reads_take_their_parameters_through_the_route() {
             limit.len()
         );
     }
+    let entries = |body: &Value| body["entries"].as_array().map_or(0, Vec::len);
+    let (status, body) = get(&open, &provenance("1".into())).await;
+    assert_eq!((status, entries(&body)), (200, 1), "{body}");
+    let (status, body) = get(&open, "/api/graph/entity-provenance?entity=Alpha").await;
+    assert_eq!((status, entries(&body)), (200, notes.len()), "{body}");
     let (status, body) = get(&open, &provenance("9".repeat(4301))).await;
     assert_eq!((status, &body["found"]), (200, &json!(true)), "{body}");
+    assert_eq!(entries(&body), notes.len(), "{body}");
     assert_eq!(
         get(&open, &provenance("-1".into())).await,
         (500, json!({"error": "LIMIT must not be negative"}))

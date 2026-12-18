@@ -306,6 +306,48 @@ async fn holds(ready: &Ready, entity: &str, attribute: &str, mut want: Vec<Live>
     );
 }
 
+/// Every saved row of the slot, live or history, as `(value, status)`,
+/// sorted: a reversal retires, supersedes or removes, and never deletes.
+async fn history(ready: &Ready, entity: &str, attribute: &str) -> Vec<(String, String)> {
+    let key = crate::stores::cortex::slot_key(entity, attribute);
+    let rows = crate::txn::with_client(ready.storage.client(), |c| {
+        let key = &key;
+        async move {
+            c.query(
+                "SELECT value, status FROM facts WHERE entity_norm = $1 AND attribute_norm = $2",
+                &[&key.0, &key.1],
+            )
+            .await
+        }
+    })
+    .await
+    .unwrap();
+    let mut out: Vec<(String, String)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+    out.sort();
+    out
+}
+
+/// The slot's saved rows are exactly `want` (`(value, status)`), as the
+/// recording's bank held them after the rollback.
+async fn kept(
+    ready: &Ready,
+    entity: &str,
+    attribute: &str,
+    want: &[(&str, &str)],
+    context: &Value,
+) {
+    let mut want: Vec<(String, String)> = want
+        .iter()
+        .map(|(v, s)| (v.to_string(), s.to_string()))
+        .collect();
+    want.sort();
+    assert_eq!(
+        history(ready, entity, attribute).await,
+        want,
+        "{entity}.{attribute} (every saved row): {context}"
+    );
+}
+
 /// The slot holds `want` in the resident cortex (before the rollback, when
 /// the pass's writes are not all saved yet).
 fn before(ready: &Ready, entity: &str, attribute: &str, mut want: Vec<Live>) {
@@ -588,6 +630,48 @@ async fn a_rollback_reverses_each_write_of_the_recorded_dream_pass() {
         &rolled,
     )
     .await;
+    // Nothing is deleted but the run's chronicle events: inserts are
+    // retired, replaced values superseded, members removed, as the
+    // recording's bank kept them.
+    for (entity, attribute, want) in [
+        (
+            "Deploy Target",
+            "region",
+            &[
+                ("prod-eu", "superseded"),
+                ("staging", "current"),
+                ("staging", "superseded"),
+            ][..],
+        ),
+        ("Bob", "drink", &[("green tea", "current")][..]),
+        (
+            "Alice",
+            "role",
+            &[("billing lead", "current"), ("billing manager", "retired")][..],
+        ),
+        (
+            "Staging DB",
+            "version",
+            &[
+                ("PostgreSQL 16", "current"),
+                ("PostgreSQL 16", "superseded"),
+                ("PostgreSQL 17", "superseded"),
+            ][..],
+        ),
+        (
+            "Release Runbook",
+            "requirements",
+            &[
+                ("changelog entry", "removed"),
+                ("signed tag", "current"),
+                ("signed tag", "removed"),
+            ][..],
+        ),
+        ("Dana", "team", &[("payments team", "retired")][..]),
+        ("Ledger DB", "engine", &[("PostgreSQL", "retired")][..]),
+    ] {
+        kept(&ready, entity, attribute, want, &rolled).await;
+    }
     assert_eq!(chronicle_rows(&ready).await, 0, "{rolled}");
     assert_eq!(
         run_status(&ready, run_id).await,
@@ -921,6 +1005,13 @@ async fn a_rollback_reverses_a_quarantine_promotion(previous: Option<&str>) {
         None => vec![],
     };
     holds(&ready, "Cache", "eviction", want, &rolled).await;
+    // The promoted value is retired, or superseded by the value written
+    // back; the parked sightings it absorbed leave no row of their own.
+    let history: Vec<(&str, &str)> = match previous {
+        Some(v) => vec![(v, "current"), (v, "superseded"), ("LRU", "superseded")],
+        None => vec![("LRU", "retired")],
+    };
+    kept(&ready, "Cache", "eviction", &history, &rolled).await;
 }
 
 #[tokio::test]
@@ -1034,33 +1125,75 @@ async fn a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest() {
 
     let rolled = rollback(&app, None).await;
     let (got, _) = details(&rolled);
-    let outcomes: Vec<&str> = got.iter().map(|(_, _, o)| o.as_str()).collect();
-    // The first chronicle delete fails with the database's own class; the
-    // second event is still reversed.
+    // The first chronicle delete fails with the database's own class and the
+    // member re-add's save with the save wrapper's; every other row reverts.
     assert_eq!(
-        &outcomes[..2],
-        ["partial:error:DivisionByZero", "reverted"],
+        got,
+        rows(&[
+            ("event", "event_inserted", "partial:error:DivisionByZero"),
+            ("event", "event_inserted", "reverted"),
+            (
+                "requirements",
+                "member_removed",
+                "partial:error:PersistenceError"
+            ),
+            ("requirements", "member_added", "reverted"),
+            ("region", "superseded", "reverted"),
+        ]),
         "{rolled}"
     );
-    // Exactly one reversal's save fails, by the save wrapper's class; every
-    // other row is reverted.
     assert_eq!(
-        outcomes
-            .iter()
-            .filter(|o| **o == "partial:error:PersistenceError")
-            .count(),
-        1,
+        (&rolled["reverted"], &rolled["skipped"], &rolled["partial"]),
+        (&json!(3), &json!(0), &json!(2)),
         "{rolled}"
     );
-    assert_eq!(
-        outcomes.iter().filter(|o| **o == "reverted").count(),
-        got.len() - 2,
-        "{rolled}"
-    );
-    assert_eq!(rolled["partial"], json!(2), "{rolled}");
     assert_eq!(chronicle_rows(&ready).await, 1, "{rolled}");
     assert_eq!(
         run_status(&ready, run_id).await,
         ("rolled_back".into(), true)
     );
+    // What the bank holds after the failed save, as the recording's did: the
+    // replaced value written back, and the removed member back at the tier
+    // its re-add wrote (the tier restore after it never ran), both saved by
+    // the final save.
+    holds(
+        &ready,
+        "Deploy Target",
+        "region",
+        vec![scalar("staging", &["agent"], &[])],
+        &rolled,
+    )
+    .await;
+    holds(
+        &ready,
+        "Release Runbook",
+        "requirements",
+        vec![set_member("signed tag", &["agent"], &[])],
+        &rolled,
+    )
+    .await;
+    kept(
+        &ready,
+        "Deploy Target",
+        "region",
+        &[
+            ("prod-eu", "superseded"),
+            ("staging", "current"),
+            ("staging", "superseded"),
+        ],
+        &rolled,
+    )
+    .await;
+    kept(
+        &ready,
+        "Release Runbook",
+        "requirements",
+        &[
+            ("changelog entry", "removed"),
+            ("signed tag", "current"),
+            ("signed tag", "removed"),
+        ],
+        &rolled,
+    )
+    .await;
 }

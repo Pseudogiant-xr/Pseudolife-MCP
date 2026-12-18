@@ -7,7 +7,7 @@
 //! one the route would accept: a near miss is shown passing its gate by
 //! reaching the next refusal (an unparseable `limit`). The accepted
 //! requests and the single flight are bank tests
-//! (`dream::run::preimage_tests::console_dream_route`).
+//! (`routes::console::bank_tests`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -126,34 +126,32 @@ async fn the_dream_route_refuses_a_request_without_the_bearer() {
     assert_eq!((status, body), (400, error(BAD_LIMIT_ERROR)));
 }
 
-/// `console-dream-http-gates`: a body sent as `text/plain` is 415, the
-/// same body as JSON is parsed. An Origin of another site is no refusal
-/// once a bearer is configured.
+/// `console-dream-http-gates`: a body sent as `text/plain` is 415; the same
+/// request with only its content type changed to JSON is parsed. An Origin
+/// of another site is no refusal once a bearer is configured.
 #[tokio::test]
 async fn the_dream_route_takes_only_a_json_body() {
     let app = app(Some(TOKEN));
     let auth = bearer();
-    let auth = ("authorization", auth.as_str());
-    let (status, body) = send(&app, "POST", &[auth, ("content-type", "text/plain")], "{}").await;
-    assert_eq!(
-        (status, body),
-        (415, error("content_type_must_be_application_json"))
-    );
-    for content_type in ["application/json", "application/json; charset=utf-8"] {
-        let (status, body) = send(
-            &app,
-            "POST",
-            &[
-                auth,
-                ("content-type", content_type),
-                ("origin", "https://evil.example"),
-            ],
-            BAD_LIMIT,
-        )
-        .await;
-        assert_eq!(
-            (status, body),
+    for (content_type, want) in [
+        (
+            "text/plain",
+            (415, error("content_type_must_be_application_json")),
+        ),
+        ("application/json", (400, error(BAD_LIMIT_ERROR))),
+        (
+            "application/json; charset=utf-8",
             (400, error(BAD_LIMIT_ERROR)),
+        ),
+    ] {
+        let headers = [
+            ("authorization", auth.as_str()),
+            ("content-type", content_type),
+            ("origin", "https://evil.example"),
+        ];
+        assert_eq!(
+            send(&app, "POST", &headers, BAD_LIMIT).await,
+            want,
             "{content_type}"
         );
     }
