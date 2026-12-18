@@ -17,7 +17,7 @@
 >   published from them is pinned by `tests/test_eval_evidence.py`.
 > - **Thread B** — the full 74-question slice:
 >   [`evals/results/lme-v2-smoke-slice2.jsonl`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/555d57079d8866a1d4378aa7c200ec49f2dc1fb7/evals/results/lme-v2-smoke-slice2.jsonl) (74 rows) and its
->   `.summary.json`, plus the `-compose` reanswer variant.
+>   `.summary.json`, plus the [`-compose` reanswer variant](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/555d57079d8866a1d4378aa7c200ec49f2dc1fb7/evals/results/lme-v2-smoke-slice2-compose.jsonl).
 > - **The published claims** — `docs/guide/benchmarks.md`.
 >
 > Everything below is retained as the **procedure record**: how the run was

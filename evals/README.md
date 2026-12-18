@@ -191,7 +191,8 @@ python evals/restore_transcripts.py
 ```
 
 The command reads Git blobs directly, verifies their SHA-256 hashes and
-leaves the restored files untracked. If the commit is missing in a shallow
+leaves the restored files untracked. Use a filesystem that supports hard
+links so an interrupted write cannot expose partial rows. If the commit is missing in a shallow
 clone, run `git fetch --unshallow origin` and retry. If a destination has
 different contents, move it aside first. Restore the complete archive before
 analysis so that replicate discovery and the audit see all historical runs.
