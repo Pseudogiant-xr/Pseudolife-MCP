@@ -2344,7 +2344,7 @@ def main() -> int:
     ap.add_argument("--rust-bin", required=True, type=Path)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--out", type=Path)
-    ap.add_argument(*candidate_record.RETIRED_FLAGS, dest="record", action="store_true", help=argparse.SUPPRESS)
+    candidate_record.refuse_oracle_record(ap)
     ap.add_argument("--golden-dir", type=Path, help="record/replay goldens in this directory")
     ap.add_argument("--no-refusals", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--mutants", nargs="*", help="run only these mutants (default: all)")
@@ -2357,7 +2357,7 @@ def main() -> int:
     ap.add_argument("--write", action="store_true", help="with --record-candidate: write")
     args = ap.parse_args()
     native = args.only and all(n in SCENARIOS and SCENARIOS[n].native_validation for n in args.only)
-    if args.record or args.mode == "oracle" or (args.mode != "golden" and not native):
+    if args.mode == "oracle" or (args.mode != "golden" and not native):
         ap.error(candidate_record.RETIRED)
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")

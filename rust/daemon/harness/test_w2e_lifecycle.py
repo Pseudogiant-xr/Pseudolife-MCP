@@ -57,7 +57,8 @@ def harness(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("driver", ["run", "w2e", "w2d_search", "w2d_console"])
 @pytest.mark.parametrize("args", [["live"], ["oracle"], ["mutants"], ["golden", "--record"],
-                                  ["golden", "--rec"], ["golden", "--record-cand"]])
+                                  ["golden", "--rec"], ["golden", "--record-cand"],
+                                  ["--record"], ["golden", "--record", "--write"]])
 def test_oracle_modes_refuse_before_database_turn(harness, monkeypatch, capsys, driver, args):
     module = importlib.import_module(driver)
     engine = harness if driver == "w2d_console" else module
@@ -69,7 +70,9 @@ def test_oracle_modes_refuse_before_database_turn(harness, monkeypatch, capsys, 
             monkeypatch.setattr(harness, key, getattr(harness, key))
     marker = SimpleNamespace(exists=lambda: pytest.fail("checked database turn"))
     monkeypatch.setattr(engine, "_DATABASE_TURN_MARKER", marker)
-    monkeypatch.setattr(sys, "argv", [driver, *args, "--rust-bin", "unused"])
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: pytest.fail("started a subprocess"))
+    binary = [] if args == ["--record"] else ["--rust-bin", "unused"]
+    monkeypatch.setattr(sys, "argv", [driver, *args, *binary])
     with pytest.raises(SystemExit) as refused:
         module.main()
     assert refused.value.code == 2
@@ -77,6 +80,8 @@ def test_oracle_modes_refuse_before_database_turn(harness, monkeypatch, capsys, 
     hint = "no candidate recorder" if driver == "w2d_search" else "--record-candidate"
     assert hint in error
     assert "golden" in error and "retired" in error
+    if args[-1] in ("--rec", "--record-cand"):
+        assert "unrecognized arguments" in error
 
 
 @pytest.mark.parametrize("driver,scenario", [("run", "sweep-pruning"), ("w2e", "counters-restore")])

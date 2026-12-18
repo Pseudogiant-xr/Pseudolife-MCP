@@ -344,9 +344,17 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--record-candidate", action="store_true",
                       help="re-record this platform's goldens from the candidate (a dry run "
                            "that shows each case's difference unless --write is given)")
-    # Refused with its replacement below: it recorded the retired oracle.
-    retired = ("--record-candidate"[:i] for i in range(3, len("--record-candidate")))
-    mode.add_argument(*retired, dest="record", action="store_true", help=argparse.SUPPRESS)
+    # Refuse before argparse checks required options or exclusive modes.
+    class RefuseOracle(argparse.Action):
+        def __call__(self, parser, namespace, values, option_string=None):
+            prefix = "" if option_string == "--record" else f"unrecognized arguments: {option_string}. "
+            parser.error(prefix + "--record recorded the frozen Python oracle, which was retired. "
+                         "Please re-record from the candidate with --record-candidate "
+                         "(a dry run). Add --write to save.")
+
+    flag = "--record-candidate"
+    parser.add_argument(*(flag[:i] for i in range(3, len(flag))), action=RefuseOracle,
+                        nargs=0, help=argparse.SUPPRESS)
     parser.add_argument("--write", action="store_true",
                         help="with --record-candidate: write the changed and new cases")
     parser.add_argument("--allow-deferral", action="store_true",
@@ -356,9 +364,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--golden-dir", type=Path, help="record/replay goldens in this directory")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
-    if args.record:
-        parser.error("--record recorded the frozen Python oracle, which was retired; re-record "
-                     "from the candidate with --record-candidate (a dry run; add --write to write)")
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")
         _turn_root = str(__import__("pathlib").Path(__file__).resolve().parents[2])

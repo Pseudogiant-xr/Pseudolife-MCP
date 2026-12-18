@@ -605,11 +605,11 @@ def main() -> int:
     ap.add_argument("--rust-bin", required=True, type=Path)
     ap.add_argument("--only", nargs="+", choices=[*S.SCENARIOS, "mixed"])
     ap.add_argument("--out", type=Path)
-    ap.add_argument(*candidate_record.RETIRED_FLAGS, dest="record", action="store_true", help=argparse.SUPPRESS)
-    args = ap.parse_args()
     recorded = recorded_scenarios()
-    retired = (f"{args.mode} mode" if args.mode != "golden" else "--record" if args.record
-               else "the mixed chain (--only mixed)" if "mixed" in (args.only or []) else None)
+    candidate_record.refuse_oracle_record(ap, RETIRED.format(what="--record", recorded=", ".join(recorded)))
+    args = ap.parse_args()
+    retired = (f"{args.mode} mode" if args.mode != "golden" else
+                "the mixed chain (--only mixed)" if "mixed" in (args.only or []) else None)
     if retired:
         ap.error(RETIRED.format(what=retired, recorded=", ".join(recorded)))
     if not recorded:

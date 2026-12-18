@@ -92,11 +92,22 @@ def write_json(path: Path, data: dict, *, newline_at_end: bool) -> None:
 # the expected outcome) or produced no entry, or when its entry names a host
 # path; a whole run is refused with ``PSEUDOLIFE_DAEMON_MUTANT`` set.
 MUTANT_ENV = "PSEUDOLIFE_DAEMON_MUTANT"
-# Accept prefixes only to refuse them with the replacement. Never let
-# argparse expand an old command into a candidate recording.
-RETIRED_FLAGS = tuple("--record-candidate"[:i] for i in range(3, len("--record-candidate")))
 RETIRED = ("The Python oracle is retired. Use golden --rust-bin PATH for replay or "
            "golden --rust-bin PATH --record-candidate for a dry run. Add --write to save.")
+
+
+def refuse_oracle_record(parser, message=RETIRED):
+    """Report the replacement even when required arguments are missing."""
+    import argparse
+
+    class Refuse(argparse.Action):
+        def __call__(self, parser, namespace, values, option_string=None):
+            prefix = "" if option_string == "--record" else f"unrecognized arguments: {option_string}. "
+            parser.error(prefix + message)
+
+    flag = "--record-candidate"
+    parser.add_argument(*(flag[:i] for i in range(3, len(flag))), action=Refuse,
+                        nargs=0, help=argparse.SUPPRESS)
 
 
 # What the retired oracle recording flag of the startup harnesses answers.

@@ -7078,7 +7078,7 @@ def main() -> int:
     ap.add_argument("--rust-bin", type=Path, required=True)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--out", type=Path)
-    ap.add_argument(*candidate_record.RETIRED_FLAGS, dest="record", action="store_true", help=argparse.SUPPRESS)
+    candidate_record.refuse_oracle_record(ap)
     ap.add_argument("--mutants", nargs="*", choices=MUTANTS, metavar="NAME")
     ap.add_argument("--mutant", choices=MUTANTS, metavar="NAME",
                     help="golden: replay against this deliberate break (a --features mutants build)")
@@ -7087,7 +7087,7 @@ def main() -> int:
                          "shows the difference unless --write is given)")
     ap.add_argument("--write", action="store_true", help="with --record-candidate: write")
     args = ap.parse_args()
-    if (args.record or args.mode in ("oracle", "calibrate")
+    if (args.mode in ("oracle", "calibrate")
             or args.mode != "golden" and not (args.only and all(map(native_check, args.only)))):
         ap.error(candidate_record.RETIRED)
     if _DATABASE_TURN_MARKER.exists():

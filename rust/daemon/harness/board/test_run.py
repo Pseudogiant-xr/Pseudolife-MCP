@@ -215,13 +215,16 @@ def test_invalid_selection_fails_before_any_scenario(monkeypatch, selection):
 @pytest.mark.parametrize("argv,what", [
     (["live"], "live mode"),
     (["oracle"], "oracle mode"),
+    (["--record"], "--record"),
     (["live", "--only", "identity"], "live mode"),
     (["mutants", "--only", "identity"], "mutants mode"),
     (["golden", "--record", "--only", "mail"], "--record"),
     (["golden", "--only", "mixed"], "the mixed chain (--only mixed)"),
 ])
 def test_retired_python_modes_refuse_naming_golden_mode(monkeypatch, capsys, argv, what):
-    monkeypatch.setattr(sys, "argv", ["board.run", argv[0], "--rust-bin", "unused", *argv[1:]])
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: pytest.fail("started a subprocess"))
+    binary = [] if argv == ["--record"] else ["--rust-bin", "unused"]
+    monkeypatch.setattr(sys, "argv", ["board.run", argv[0], *binary, *argv[1:]])
     monkeypatch.setattr(run, "_DATABASE_TURN_MARKER", SimpleNamespace(exists=lambda: pytest.fail(
         "refused after taking the database turn")))
     monkeypatch.setattr(run.daemons, "scratch_root", lambda: pytest.fail("refused after setup began"))
@@ -242,7 +245,7 @@ def test_an_abbreviated_record_flag_is_not_read_as_record(monkeypatch, capsys, f
         run.main()
     assert raised.value.code == 2
     error = capsys.readouterr().err
-    assert flag in error and "board.run golden" in error
+    assert f"unrecognized arguments: {flag}" in error and "board.run golden" in error
 
 
 def test_golden_with_no_recording_refuses_instead_of_passing_empty(monkeypatch, tmp_path, capsys):

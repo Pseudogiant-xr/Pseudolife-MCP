@@ -1468,13 +1468,14 @@ def main() -> int:
     ap.add_argument("--rust-bin", type=Path, required=True)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--out", type=Path)
-    ap.add_argument(*candidate_record.RETIRED_FLAGS, dest="record", action="store_true", help=argparse.SUPPRESS)
+    retired = ("The Python oracle is retired. This harness has no candidate recorder. "
+               "Replay with w2d_search.py golden --rust-bin PATH.")
+    candidate_record.refuse_oracle_record(ap, retired)
     ap.add_argument("--paragraphs", type=int, help=argparse.SUPPRESS)
     ap.add_argument("--reuse-template", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
-    if args.mode != "golden" or args.record:
-        ap.error("The Python oracle is retired. This harness has no candidate recorder. "
-                 "Replay with w2d_search.py golden --rust-bin PATH.")
+    if args.mode != "golden":
+        ap.error(retired)
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")
         _turn_root = str(__import__("pathlib").Path(__file__).resolve().parents[3])
