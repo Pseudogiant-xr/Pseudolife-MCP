@@ -61,14 +61,13 @@ def test_interrupted_restore_can_retry(tmp_path, monkeypatch):
     row = {"path": "rows.jsonl", "sha256": hashlib.sha256(data).hexdigest()}
     monkeypatch.setattr(restore, "ROOT", tmp_path)
     monkeypatch.setattr(restore.subprocess, "check_output", lambda *a, **kw: data)
-    write = Path.write_bytes
 
-    def interrupt(path, content):
-        write(path, content[:2])
+    def interrupt(fd):
+        assert not (tmp_path / "rows.jsonl").exists()
         raise InterruptedError
 
     with monkeypatch.context() as patch:
-        patch.setattr(Path, "write_bytes", interrupt)
+        patch.setattr(restore.os, "fsync", interrupt)
         with pytest.raises(InterruptedError):
             restore.restore("a" * 40, row)
     assert not list(tmp_path.iterdir())

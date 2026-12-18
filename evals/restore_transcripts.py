@@ -21,7 +21,10 @@ def restore(commit, row):
         # Publish only a closed, complete file. A concurrent restore may win.
         with tempfile.TemporaryDirectory(dir=path.parent) as folder:
             staged = Path(folder) / "rows.tmp"
-            staged.write_bytes(data)
+            with staged.open("xb") as output:
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
             try:
                 os.link(staged, path)
             except FileExistsError:
