@@ -16,7 +16,7 @@
 
 use serde_json::{Value, json};
 
-use crate::store::gate_tests::{Fixture, call, count, execute, open, place, query_row};
+use crate::store::gate_tests::{Fixture, call, count, execute, open, place, query_row, reread};
 
 const QUIET: &str = "memory:\n  dream:\n    enabled: false\n    sweep_interval_seconds: 1\n";
 
@@ -97,20 +97,19 @@ async fn compaction_follows_a_live_patch(field: &str, boot: &str, applied: Value
         .await;
         assert!(out.get("error").is_none(), "fixture: {out}");
     }
-    // As the recording seeds it: the superseded rows aged in PostgreSQL,
-    // then the cortex read back as a restart reads it.
+    // As the recording seeds it: the superseded rows aged 100 days in
+    // PostgreSQL, then read back as a restart reads them. Each gets its own
+    // time from one reference, in value order (9 oldest, 11 newest), so the
+    // order compaction keeps by does not rest on the host clock.
     execute(
         &f.ready,
-        "UPDATE facts SET superseded_at = superseded_at - 100 * 86400 \
+        "UPDATE facts SET superseded_at = EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) \
+         - 100 * 86400 - (12 - value::int) \
          WHERE entity_norm = 'live-config-host' AND attribute_norm = 'os' \
          AND status = 'superseded'",
     )
     .await;
-    let fresh =
-        crate::stores::cortex::hydrate(f.ready.storage.client(), f.ready.embedder.embedding_dim())
-            .await
-            .unwrap();
-    f.ready.cortex.write(|s| *s = fresh);
+    reread(&f).await;
     let all = [
         ("10".to_string(), "superseded".to_string()),
         ("11".to_string(), "superseded".to_string()),

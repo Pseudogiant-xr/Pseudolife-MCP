@@ -6,16 +6,17 @@
 //! `-disabled` and `-eligibility` (`rust/daemon/harness/w2e_auto_promote.py`)
 //! recorded from the Python daemon.
 //!
-//! A restart is taken as what it reads: the cortex hydrated again from
-//! PostgreSQL in place of the resident one (a second service cannot open
-//! the bank while this one holds the writer's advisory lock). The test never
+//! A restart is taken as what it reads: the service's own re-read of the
+//! bank replaces the resident state (`gate_tests::reread`). The test never
 //! saves the cortex itself, so only what the store path saved survives.
 //!
 //! Run by `startup_ci.py` (`BANK_IDENTITY_CHECKS`), one fresh bank each.
 
 use serde_json::{Value, json};
 
-use super::gate_tests::{Fixture, Who, call, call_from, count, open, place, query_row, try_call};
+use super::gate_tests::{
+    Fixture, Who, call, call_from, count, open, place, query_row, reread, try_call,
+};
 
 const ENABLED: &str = "memory:\n  cortex:\n    auto_promote: true\n  dream:\n    enabled: false\n";
 const SENTENCE: &str = "I have a Ragdoll cat named Jacque";
@@ -268,12 +269,18 @@ async fn a_store_promotes_its_slots_and_postgresql_keeps_them() {
         "{out}"
     );
 
-    // A restart reads the cortex back from PostgreSQL.
-    let fresh =
-        crate::stores::cortex::hydrate(f.ready.storage.client(), f.ready.embedder.embedding_dim())
-            .await
-            .unwrap();
-    f.ready.cortex.write(|s| *s = fresh);
+    // A restart reads the bank back: the confirmed facts, their writer (the
+    // header-less confirm's `unknown`) and session, and the contender.
+    reread(&f).await;
+    assert_eq!(
+        records(&f, "Jacque", "type"),
+        [(
+            "cat".to_string(),
+            "current".to_string(),
+            Some("unknown".to_string()),
+            Some("promotion".to_string())
+        )]
+    );
     assert_eq!(
         served(&get(&f, "Jacque", "type").await),
         (json!("cat"), json!(0.67), json!("user"))

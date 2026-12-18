@@ -159,6 +159,21 @@ pub(crate) async fn call_from(
         .unwrap_or_else(|e| panic!("{tool} {args} failed: {e}"))
 }
 
+/// What a restart reads, in this process: the service's own re-read of
+/// the bank (`reread_after_commit_unknown`: the startup candidate, the
+/// cortex hydrated and configured, world, lessons and episodes) replaces
+/// the resident state. A second service cannot open the bank while this one
+/// holds the writer's advisory lock. Nothing is saved first, so only what
+/// the code under test already wrote comes back.
+pub(crate) async fn reread(f: &Fixture) {
+    crate::txn::set_commit_outcome_unknown_for_test(true);
+    f.svc.ensure_init().await.unwrap();
+    assert!(
+        !crate::txn::commit_outcome_unknown(),
+        "the bank was not re-read"
+    );
+}
+
 pub(crate) async fn count(ready: &Ready, sql: &'static str) -> i64 {
     crate::txn::with_client(ready.storage.client(), |c| async move {
         c.query_one(sql, &[]).await.map(|r| r.get::<_, i64>(0))
@@ -936,4 +951,49 @@ async fn a_default_store_keeps_what_it_was_given_and_its_session() {
         2,
         "one root per session, no other episode"
     );
+
+    // A store whose caller hangs up mid-call still lands in its session, and
+    // the next store works. The writer lock is held, so the store cannot
+    // finish before its caller is dropped; the caller is polled until the
+    // store has embedded its text (the store task has started), then dropped.
+    let abandoned = "Stored although the caller disconnected. ".repeat(160);
+    let abandoned = abandoned.trim_end().to_string();
+    let before = f.ready.embedder.forwards().unwrap();
+    let held = f.ready.write.lock().await;
+    let mut caller = Box::pin(call_from(
+        &f.app,
+        "memory_store",
+        json!({"text": abandoned}),
+        a,
+    ));
+    while f.ready.embedder.forwards().unwrap() == before {
+        std::future::poll_fn(|cx| {
+            use std::future::Future;
+            assert!(
+                caller.as_mut().poll(cx).is_pending(),
+                "the store finished under the lock"
+            );
+            std::task::Poll::Ready(())
+        })
+        .await;
+        tokio::task::yield_now().await;
+    }
+    drop(caller);
+    drop(held);
+    f.ready.writes.drain().await;
+    let out = call_from(
+        &f.app,
+        "memory_store",
+        json!({"text": "The next store after a disconnect"}),
+        a,
+    )
+    .await;
+    assert_eq!(out["stored"], true, "{out}");
+    let rows = stored_rows(&f.ready).await;
+    for text in [abandoned.as_str(), "The next store after a disconnect"] {
+        let r = rows
+            .get(text)
+            .unwrap_or_else(|| panic!("{:.40}... not stored", text));
+        assert_eq!(r.5.as_ref(), Some(&root_a), "{:.40}", text);
+    }
 }
