@@ -126,13 +126,22 @@ async fn the_dream_route_refuses_a_request_without_the_bearer() {
     assert_eq!((status, body), (400, error(BAD_LIMIT_ERROR)));
 }
 
-/// `console-dream-http-gates`: a body sent as `text/plain` is 415; the same
-/// request with only its content type changed to JSON is parsed. An Origin
-/// of another site is no refusal once a bearer is configured.
+/// `console-dream-http-gates`: a body sent as `text/plain` is 415, the
+/// recorded `{}` included (the same `{}` as JSON is accepted: a bank test);
+/// the same request with only its content type changed to JSON is parsed.
+/// An Origin of another site is no refusal once a bearer is configured.
 #[tokio::test]
 async fn the_dream_route_takes_only_a_json_body() {
     let app = app(Some(TOKEN));
     let auth = bearer();
+    let plain = [
+        ("authorization", auth.as_str()),
+        ("content-type", "text/plain"),
+    ];
+    assert_eq!(
+        send(&app, "POST", &plain, "{}").await,
+        (415, error("content_type_must_be_application_json"))
+    );
     for (content_type, want) in [
         (
             "text/plain",

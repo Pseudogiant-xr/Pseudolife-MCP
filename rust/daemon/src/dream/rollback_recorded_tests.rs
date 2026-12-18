@@ -797,6 +797,46 @@ async fn a_rollback_unwinds_a_conversion_reparks_a_settled_contender_and_restore
         &rolled,
     )
     .await;
+    // The unwound conversion and the re-parked contender keep their audit
+    // rows, as the recording's bank did.
+    kept(
+        &ready,
+        "Build Host",
+        "OS",
+        &[
+            ("Debian 12", "current"),
+            ("Debian 12", "removed"),
+            ("Debian 12", "superseded"),
+            ("Ubuntu 24.04", "removed"),
+        ],
+        &rolled,
+    )
+    .await;
+    kept(
+        &ready,
+        "Cache Node",
+        "port",
+        &[
+            ("6379", "current"),
+            ("6379", "superseded"),
+            ("6380", "contested"),
+            ("6380", "superseded"),
+        ],
+        &rolled,
+    )
+    .await;
+    kept(
+        &ready,
+        "Team",
+        "members",
+        &[
+            ("Gina", "current"),
+            ("Hank", "current"),
+            ("Hank", "removed"),
+        ],
+        &rolled,
+    )
+    .await;
 }
 
 /// `dream-rollback-later`: direct writes between the pass and the
@@ -1147,7 +1187,31 @@ async fn a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest() {
         (&json!(3), &json!(0), &json!(2)),
         "{rolled}"
     );
-    assert_eq!(chronicle_rows(&ready).await, 1, "{rolled}");
+    // The failed delete is the `team` event's and the reverted one the
+    // `user` event's, so the row left is the team's.
+    let events: Vec<&str> = rolled["details"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["action"] == "event_inserted")
+        .map(|d| d["entity"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(events, ["team", "user"], "{rolled}");
+    let left = crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query("SELECT actor, description FROM chronicle_events", &[])
+            .await
+    })
+    .await
+    .unwrap();
+    let left: Vec<(String, String)> = left.iter().map(|r| (r.get(0), r.get(1))).collect();
+    assert_eq!(
+        left,
+        [(
+            "team".to_string(),
+            "Deploy target moved to prod-eu".to_string()
+        )],
+        "{rolled}"
+    );
     assert_eq!(
         run_status(&ready, run_id).await,
         ("rolled_back".into(), true)
