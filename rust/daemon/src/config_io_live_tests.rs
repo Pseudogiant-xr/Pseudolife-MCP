@@ -16,7 +16,8 @@
 
 use serde_json::{Value, json};
 
-use crate::store::gate_tests::{Fixture, call, count, execute, open, place, query_row, reread};
+use crate::store::gate_tests::execute_at;
+use crate::store::gate_tests::{Fixture, call, count, execute, open, place, query_row};
 
 const QUIET: &str = "memory:\n  dream:\n    enabled: false\n    sweep_interval_seconds: 1\n";
 
@@ -98,18 +99,19 @@ async fn compaction_follows_a_live_patch(field: &str, boot: &str, applied: Value
         assert!(out.get("error").is_none(), "fixture: {out}");
     }
     // As the recording seeds it: the superseded rows aged 100 days in
-    // PostgreSQL, then read back as a restart reads them. Each gets its own
-    // time from one reference, in value order (9 oldest, 11 newest), so the
-    // order compaction keeps by does not rest on the host clock.
-    execute(
+    // PostgreSQL, then the bank reopened by a fresh service, as its restart
+    // did. Each row is dated from one reading of the clock the sweep reads,
+    // in value order (9 oldest, 11 newest), so which one compaction keeps
+    // does not rest on the order the writes happened to get.
+    execute_at(
         &f.ready,
-        "UPDATE facts SET superseded_at = EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) \
-         - 100 * 86400 - (12 - value::int) \
+        "UPDATE facts SET superseded_at = $1 - 100 * 86400 - (12 - value::int) \
          WHERE entity_norm = 'live-config-host' AND attribute_norm = 'os' \
          AND status = 'superseded'",
+        crate::episodes::now(),
     )
     .await;
-    reread(&f).await;
+    let f = f.reopen().await;
     let all = [
         ("10".to_string(), "superseded".to_string()),
         ("11".to_string(), "superseded".to_string()),
@@ -170,10 +172,14 @@ async fn runs_keep_and_retrieval_retention_follow_live_patches() {
     execute(
         &f.ready,
         "INSERT INTO dream_runs (started_at, cursor_before, status) \
-         SELECT 100 + n, 0, 'committed' FROM generate_series(1, 5) n; \
-         INSERT INTO retrieval_events (query_text, origin, served, created_at) \
-         VALUES ('old fixture query', 'search', '[]', \
-         EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) - 100 * 86400)",
+         SELECT 100 + n, 0, 'committed' FROM generate_series(1, 5) n",
+    )
+    .await;
+    execute_at(
+        &f.ready,
+        "INSERT INTO retrieval_events (query_text, origin, served, created_at) \
+         VALUES ('old fixture query', 'search', '[]', $1 - 100 * 86400)",
+        crate::episodes::now(),
     )
     .await;
     const RUNS: &str = "SELECT count(*) FROM dream_runs";
@@ -247,11 +253,11 @@ async fn signal_retention_follows_a_live_patch() {
     let m = &f.svc.config.memory;
     assert!(m.lessons_enabled && m.lessons_synthesize_in_dream);
     assert_eq!(m.lessons_signal_retention_days, 365);
-    execute(
+    execute_at(
         &f.ready,
         "INSERT INTO outcome_signals (task, outcome, created_at, consumed_at) \
-         VALUES ('old fixture task', 'success', \
-         EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) - 100 * 86400, 1)",
+         VALUES ('old fixture task', 'success', $1 - 100 * 86400, 1)",
+        crate::episodes::now(),
     )
     .await;
     const OLD: &str = "SELECT count(*) FROM outcome_signals WHERE task = 'old fixture task'";

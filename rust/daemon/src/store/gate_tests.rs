@@ -43,19 +43,19 @@ pub(crate) struct Fixture {
     pub app: crate::http::App,
     pub svc: Arc<Service>,
     pub ready: Arc<Ready>,
+    label: String,
     dir: PathBuf,
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        if !self.dir.as_os_str().is_empty() {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
     }
 }
 
 pub(crate) async fn open(label: &str, yaml: &str) -> Fixture {
-    let dsn = fixture_dsn();
-    let model =
-        PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -65,8 +65,16 @@ pub(crate) async fn open(label: &str, yaml: &str) -> Fixture {
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.yaml"), yaml).unwrap();
+    boot(label, dir).await
+}
+
+/// A service booted from `dir/config.yaml` over the fixture bank.
+async fn boot(label: &str, dir: PathBuf) -> Fixture {
+    let dsn = fixture_dsn();
+    let model =
+        PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
     let path = dir.join("config.yaml");
-    std::fs::write(&path, yaml).unwrap();
     let mut config = crate::config::load(&path).unwrap_or_else(|e| panic!("{label}: {e:?}"));
     config.embedding.model_name = format!("pseudolife-test/{label}");
     let service = Arc::new(Service::new(
@@ -101,7 +109,27 @@ pub(crate) async fn open(label: &str, yaml: &str) -> Fixture {
         app,
         svc: service,
         ready,
+        label: label.to_string(),
         dir,
+    }
+}
+
+impl Fixture {
+    /// A restart in this process: the admitted writes drained (nothing is
+    /// saved or flushed), the service dropped, which closes its writer
+    /// session and releases the bank, and a fresh service booted cold from
+    /// the same `config.yaml` over the same bank. Panics if the old service
+    /// outlives its drop.
+    pub(crate) async fn reopen(mut self) -> Fixture {
+        self.ready.writes.drain().await;
+        let gone = Arc::downgrade(&self.svc);
+        let (label, dir) = (self.label.clone(), std::mem::take(&mut self.dir));
+        drop(self);
+        assert!(
+            gone.upgrade().is_none(),
+            "the old service outlived its drop"
+        );
+        boot(&label, dir).await
     }
 }
 
@@ -159,19 +187,15 @@ pub(crate) async fn call_from(
         .unwrap_or_else(|e| panic!("{tool} {args} failed: {e}"))
 }
 
-/// What a restart reads, in this process: the service's own re-read of
-/// the bank (`reread_after_commit_unknown`: the startup candidate, the
-/// cortex hydrated and configured, world, lessons and episodes) replaces
-/// the resident state. A second service cannot open the bank while this one
-/// holds the writer's advisory lock. Nothing is saved first, so only what
-/// the code under test already wrote comes back.
-pub(crate) async fn reread(f: &Fixture) {
-    crate::txn::set_commit_outcome_unknown_for_test(true);
-    f.svc.ensure_init().await.unwrap();
-    assert!(
-        !crate::txn::commit_outcome_unknown(),
-        "the bank was not re-read"
-    );
+/// `sql` with `$1` bound to `now` (seconds since the epoch): fixture rows
+/// dated from the clock the daemon's own prunes and sweeps read
+/// (`SystemTime::now`), not PostgreSQL's.
+pub(crate) async fn execute_at(ready: &Ready, sql: &'static str, now: f64) {
+    crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.execute(sql, &[&now]).await
+    })
+    .await
+    .unwrap();
 }
 
 pub(crate) async fn count(ready: &Ready, sql: &'static str) -> i64 {

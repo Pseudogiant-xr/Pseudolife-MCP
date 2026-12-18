@@ -6,17 +6,15 @@
 //! `-disabled` and `-eligibility` (`rust/daemon/harness/w2e_auto_promote.py`)
 //! recorded from the Python daemon.
 //!
-//! A restart is taken as what it reads: the service's own re-read of the
-//! bank replaces the resident state (`gate_tests::reread`). The test never
-//! saves the cortex itself, so only what the store path saved survives.
+//! A restart is a fresh service booted over the same bank in this process
+//! (`Fixture::reopen`), after the first is drained and dropped without a
+//! save, so only what the store path saved survives.
 //!
 //! Run by `startup_ci.py` (`BANK_IDENTITY_CHECKS`), one fresh bank each.
 
 use serde_json::{Value, json};
 
-use super::gate_tests::{
-    Fixture, Who, call, call_from, count, open, place, query_row, reread, try_call,
-};
+use super::gate_tests::{Fixture, Who, call, call_from, count, open, place, query_row, try_call};
 
 const ENABLED: &str = "memory:\n  cortex:\n    auto_promote: true\n  dream:\n    enabled: false\n";
 const SENTENCE: &str = "I have a Ragdoll cat named Jacque";
@@ -269,9 +267,9 @@ async fn a_store_promotes_its_slots_and_postgresql_keeps_them() {
         "{out}"
     );
 
-    // A restart reads the bank back: the confirmed facts, their writer (the
+    // A restart (a fresh service over the bank) reads back: the confirmed facts, their writer (the
     // header-less confirm's `unknown`) and session, and the contender.
-    reread(&f).await;
+    let f = f.reopen().await;
     assert_eq!(
         records(&f, "Jacque", "type"),
         [(
