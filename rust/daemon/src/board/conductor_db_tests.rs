@@ -29,7 +29,10 @@ const TOLD: &str = "Conductor: raw output goes to a subagent; a quiet wake gets 
 /// The bearer the fixture configures as the single environment token, so
 /// the caller is the principal `default`, as in the recording.
 const TOKEN: &str = "fixture-token";
-/// A lease expiry far ahead (1 January 2100), as recorded.
+/// A lease expiry far ahead (1 January 2100), as recorded. The board compares
+/// lease expiries with the real clock; this one and the expired cell's (1,
+/// in 1970) are decades from now, far beyond the day of margin a test that
+/// reads the real clock keeps, so no clock step changes a decision here.
 const FAR: f64 = 4_102_444_800.0;
 /// The note a `since` read reports: one lesson, under its own entity.
 const LESSON_ENTITY: &str = "conductor reminder fixture";
