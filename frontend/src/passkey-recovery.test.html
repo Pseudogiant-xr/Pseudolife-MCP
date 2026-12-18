@@ -124,12 +124,47 @@
     }
     check(!button("Create the passkey"), "An unloaded address must not offer enrolment");
 
+    const reportedAddress = () => target.querySelector(".reported code")?.textContent;
+    const failures = [];
+    for (const mode of ["native", "docker"]) {
+      const host = mode === "docker" ? exec : "pseudolife-mcp maintainer ";
+      const refresh = async (status) => {
+        maintainerApi.status = status;
+        button("Refresh passkeys").click();
+        await rendered();
+        check(setup.open && installation.value === mode, "Lost the selected installation");
+      };
+      await choose(mode);
+      await refresh(async () => { throw new ApiError(409, "maintainer_https_required", null); });
+      check(commands().includes(mode === "docker" ? docker : native), "Wrong setup target");
+      await refresh(async () => { throw new TypeError("Offline"); });
+      check(!reportedAddress() && !button("Create the passkey") && !commands().some((cmd) => cmd.startsWith(host)),
+        "An outage cannot verify the deployment or permit enrolment");
+      const restart = mode === "docker" ? "only that container" : "the native daemon";
+      const selectors = mode === "docker" ? "--port PORT --container NAME" : "--port PORT";
+      if (!["config.yaml", "restart failed", restart, selectors].every((step) => setup.textContent.includes(step))) {
+        failures.push(mode + " restart checklist missing offline");
+      }
+
+      await refresh(async () => ({ available: true, origin: "https://other.example.test",
+        passkeys: [{ ...key, state: "active" }, replacement] }));
+      if (!["list", "revoke -- PREFIX"].every((action) => commands().includes(host + action))) {
+        failures.push(mode + " host recovery missing at alternate address");
+      }
+      check(!commands().some((cmd) => /maintainer (confirm|enrol-code)/.test(cmd)),
+        "A different address cannot authorise enrolment or confirmation");
+      await refresh(async () => ({ available: false, reason: "maintainer_not_enrolled",
+        origin: location.origin, passkeys: [] }));
+      check(commands().includes(host + "enrol-code") && button("Create the passkey"),
+        "Fresh matching retry must restore first enrolment on the selected target");
+    }
+    check(!failures.length, failures.join(", "));
+
     maintainerApi.status = async () => ({
       available: false, reason: "maintainer_not_enrolled", passkeys: [], origin: "https://other.example.test",
     });
     button("Refresh passkeys").click();
     await rendered();
-    const reportedAddress = () => target.querySelector(".reported code")?.textContent;
     check(reportedAddress() === "https://other.example.test" && !commands().includes(exec + "enrol-code"),
       "Show a different address without offering a code there");
 

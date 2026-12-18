@@ -160,7 +160,7 @@
     {#if maintainer.error}
       <p class="blocked" role="alert">Could not refresh passkeys. These details may be out of date. Try Refresh passkeys again.</p>
     {/if}
-    {#if status.reason === "maintainer_https_required"}
+    {#if !maintainer.error && !maintainer.loading && status.reason === "maintainer_https_required"}
       <p class="blocked" role="status">
         <span class="blocked-title">Passkeys need a fixed address.</span>
         The bank owner must finish setup before you can add a key. Refresh passkeys to check again.
