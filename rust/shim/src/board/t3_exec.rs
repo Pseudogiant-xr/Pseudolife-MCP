@@ -375,15 +375,84 @@ pub async fn send(
     if !std::fs::symlink_metadata(cli).is_ok_and(|meta| meta.file_type().is_file()) {
         return Outcome::NotStarted(NotStarted::Fault("no_cli"));
     }
-    process::run(cli, notice(count), timeout, cancel, thread_id).await
+    match process::run(cli, Some(notice(count)), timeout, cancel, thread_id).await {
+        Ok((code, stdout, stderr)) => map_outcome(code, &stdout, &stderr, thread_id),
+        Err(outcome) => outcome,
+    }
+}
+
+type Output = (Option<i32>, Vec<u8>, Vec<u8>);
+
+// Request no messages. Ignore unrelated metadata and reject ambiguous replies.
+
+#[derive(serde::Deserialize)]
+struct Show {
+    thread: Thread,
+    messages: [(); 0],
+    error: (),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Thread {
+    thread_id: String,
+    status: String,
+    active_run_id: String,
+    latest_run_id: String,
+    pending_request_count: u64,
+    #[serde(default)]
+    blocked_on_thread_wait: bool,
+    archived: bool,
+    settled: bool,
+    snoozed: bool,
+}
+
+fn running(stdout: &[u8], id: &str) -> bool {
+    if stdout.len() >= OUTPUT_LIMIT {
+        return false;
+    }
+    let Ok(Show {
+        thread,
+        messages: [],
+        error: (),
+    }) = serde_json::from_slice(stdout)
+    else {
+        return false;
+    };
+    thread.thread_id == id
+        && thread.status == "running"
+        && !thread.active_run_id.trim().is_empty()
+        && thread.active_run_id == thread.latest_run_id
+        && thread.pending_request_count == 0
+        && !thread.blocked_on_thread_wait
+        && !thread.archived
+        && !thread.settled
+        && !thread.snoozed
+}
+
+pub(super) async fn busy(cli: &Path, thread_id: &str, cancel: &CancellationToken) -> bool {
+    if cancel.is_cancelled()
+        || !valid_thread_id(thread_id)
+        || !std::fs::symlink_metadata(cli).is_ok_and(|meta| meta.file_type().is_file())
+    {
+        return false;
+    }
+    match process::run(cli, None, Duration::from_secs(2), cancel, thread_id).await {
+        Ok((Some(0), stdout, stderr)) if stderr.is_empty() => running(&stdout, thread_id),
+        _ => false,
+    }
 }
 
 /// The send's command line and environment: fixed words and the checked
 /// thread id, every `PSEUDOLIFE_*` variable removed (the bearer among
 /// them), all three streams piped.
-fn configure(command: &mut tokio::process::Command, thread_id: &str) {
+fn configure(command: &mut tokio::process::Command, thread_id: &str, send: bool) {
+    if send {
+        command.args(["thread", "send", "--json", thread_id, "-"]);
+    } else {
+        command.args(["thread", "show", "--messages", "0", "--json", thread_id]);
+    }
     command
-        .args(["thread", "send", "--json", thread_id, "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -421,8 +490,8 @@ async fn read_bounded(stream: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
 
 /// Write the notice and close stdin. A CLI that exits without reading it
 /// closes the pipe; that is its answer to judge, not a failure here.
-async fn feed(stdin: Option<tokio::process::ChildStdin>, text: String) {
-    if let Some(mut stdin) = stdin {
+async fn feed(stdin: Option<tokio::process::ChildStdin>, text: Option<String>) {
+    if let (Some(mut stdin), Some(text)) = (stdin, text) {
         let _ = stdin.write_all(text.as_bytes()).await;
         let _ = stdin.write_all(b"\n").await;
         let _ = stdin.shutdown().await;
@@ -436,19 +505,19 @@ mod process {
 
     pub(super) async fn run(
         cli: &Path,
-        text: String,
+        text: Option<String>,
         timeout: Duration,
         cancel: &CancellationToken,
         thread_id: &str,
-    ) -> Outcome {
+    ) -> Result<Output, Outcome> {
         let mut command = tokio::process::Command::new(cli);
-        configure(&mut command, thread_id);
+        configure(&mut command, thread_id, text.is_some());
         let mut process = match QueueProcess::spawn(&mut command).await {
             Ok(process) => process,
             Err(failure) if failure.unstarted => {
-                return Outcome::NotStarted(NotStarted::Fault("spawn_failed"));
+                return Err(Outcome::NotStarted(NotStarted::Fault("spawn_failed")));
             }
-            Err(_) => return Outcome::Unknown("spawn_uncertain"),
+            Err(_) => return Err(Outcome::Unknown("spawn_uncertain")),
         };
         let child = process.child_mut();
         let stdin = child.stdin.take();
@@ -467,19 +536,19 @@ mod process {
             Some(Ok(Ok(status))) => status,
             Some(Ok(Err(_))) => {
                 process.kill().await;
-                return Outcome::Unknown("wait_failed");
+                return Err(Outcome::Unknown("wait_failed"));
             }
             Some(Err(_)) => {
                 process.kill().await;
-                return Outcome::Unknown("timeout");
+                return Err(Outcome::Unknown("timeout"));
             }
             None => {
                 process.kill().await;
-                return Outcome::Unknown("shutting_down");
+                return Err(Outcome::Unknown("shutting_down"));
             }
         };
         let (stdout, stderr) = drained(out, err).await;
-        map_outcome(status.code(), &stdout, &stderr, thread_id)
+        Ok((status.code(), stdout, stderr))
     }
 }
 
@@ -490,20 +559,21 @@ mod process {
 
     pub(super) async fn run(
         cli: &Path,
-        text: String,
+        text: Option<String>,
         timeout: Duration,
         cancel: &CancellationToken,
         thread_id: &str,
-    ) -> Outcome {
-        let mut command = CommandWrap::with_new(cli, |command| configure(command, thread_id));
+    ) -> Result<Output, Outcome> {
+        let mut command =
+            CommandWrap::with_new(cli, |command| configure(command, thread_id, text.is_some()));
         command.wrap(ProcessSession);
         command.wrap(crate::board::doorbell::posix_process::ExecveOnly);
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) if crate::board::doorbell::definitely_unstarted(&error) => {
-                return Outcome::NotStarted(NotStarted::Fault("spawn_failed"));
+                return Err(Outcome::NotStarted(NotStarted::Fault("spawn_failed")));
             }
-            Err(_) => return Outcome::Unknown("spawn_uncertain"),
+            Err(_) => return Err(Outcome::Unknown("spawn_uncertain")),
         };
         let stdin = child.stdin().take();
         let stdout = child.stdout().take();
@@ -531,15 +601,15 @@ mod process {
                 #[cfg(not(target_os = "linux"))]
                 let _ =
                     tokio::time::timeout(Duration::from_secs(5), Box::into_pin(child.kill())).await;
-                return Outcome::Unknown(match other {
+                return Err(Outcome::Unknown(match other {
                     Some(Ok(Err(_))) => "wait_failed",
                     Some(Err(_)) => "timeout",
                     _ => "shutting_down",
-                });
+                }));
             }
         };
         let (stdout, stderr) = drained(out, err).await;
-        map_outcome(status.code(), &stdout, &stderr, thread_id)
+        Ok((status.code(), stdout, stderr))
     }
 }
 

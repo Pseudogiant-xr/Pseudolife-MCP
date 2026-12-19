@@ -327,6 +327,7 @@ pub struct SendArgs<'a> {
     /// The sender's own response carries the T3 claims it can take now
     /// (`host_claims`, §4.4): an agent's `send` only.
     pub claim: bool,
+    pub probe_busy: bool,
     /// A lease grant's fence, so its ring finds what the settle reserved.
     pub grant_fence: Option<i64>,
 }
@@ -1027,7 +1028,9 @@ impl Store {
             let owners = self.owners.list();
             let mut ring_events = Vec::new();
             if args.claim {
-                claims = t3_ring::claim(tx, &sender, &owners, now, &mut ring_events).await?;
+                claims =
+                    t3_ring::claim(tx, &sender, &owners, now, &mut ring_events, args.probe_busy)
+                        .await?;
             }
             for row in rows.iter_mut().filter(|r| t3_wake(r)) {
                 self.t3_receipt(tx, row, &owners, now, &mut ring_events)

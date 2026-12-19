@@ -3197,9 +3197,18 @@ Pseudolife settings, and a T3 release can change them.
   - **Who sends the notice.** While the session is attached, its own shim
     does: at its next heartbeat between turns, or, during an open turn,
     once 60 seconds have passed since the ring was due and since the
-    session attached; meanwhile the Stop hook holds a turn's end while that
-    session has unread mail the board would ring it for, so the turn reads
-    it. After release, only the session whose request produced the ring can
+    session attached. For initial mail during an observed turn, an updated
+    shim and daemon check the exact thread with `t3 thread show --messages 0
+    --json` before queuing a notice. Each poll that confirms the thread is
+    running leaves the mail pending, up to ten minutes from the original
+    due time. Acknowledging the mail avoids the extra turn. A closed turn,
+    idle thread or uncertain status uses the normal delivery path. This
+    check does not delay lease grants or retries. A stale running status
+    can delay a wake by up to nine extra minutes. If the session is released
+    first and no eligible sender remains, the mail waits for the next turn.
+    Update both the daemon and client and start a new session to use the
+    check. The Stop hook still asks a turn to read its outstanding mail.
+    After release, only the session whose request produced the ring can
     (the mail's sender; for a lease grant, the session whose release, claim
     or `memory_agents` list handed the lease over), and only while it is
     attached, runs on the same machine (the same T3 environment, with the

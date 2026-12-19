@@ -2454,3 +2454,185 @@ async fn t3_one_receive_ends_a_parked_turn_and_a_status_keeps_the_park() {
         json!({"gate": "block", "reason": "not_updated_this_turn"})
     );
 }
+
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn protected_turn_acks_two_due_rings_without_send() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let (_, sh) = executor(&f, "busy-sender", '9').await;
+    for (index, case) in [
+        "both",
+        "partial",
+        "failure",
+        "detach",
+        "idle",
+        "gate",
+        "deadline",
+        "old-client",
+        "release",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let thread = format!("mcp:00000000-0000-4000-8000-00000000008{index}");
+        let (r, mut rh, attached) = on_t3_path(&f, &thread, 'a').await;
+        f.call(
+            "update",
+            json!({"park_reason":"waiting_peer","park_needs":"review","park_clear_by":"anyone"}),
+            &rh,
+            "alice",
+        )
+        .await;
+        let open = beat(&attached, 'a', json!({"turn":2}));
+        f.call("heartbeat", open.clone(), &rh, "alice").await;
+        for n in 0..2 {
+            let sent = f
+                .call("send", mail(&r, &format!("busy-{index}-{n}")), &sh, "alice")
+                .await;
+            assert_eq!(sent["wake"]["route"], "t3");
+            assert!(claim_to(&sent, &r).is_null());
+        }
+        let now = crate::board::store::now();
+        f.rows(
+            "UPDATE coordination_agents SET t3_opened_at=$1 WHERE agent_id=$2",
+            &[&(now - 120.), &r],
+        )
+        .await;
+        let due = f
+            .rows(
+                "UPDATE coordination_wakes SET ring_at=$1 WHERE recipient_agent_id=$2 \
+             AND host_state='pending' RETURNING wake_id",
+                &[&(now - 65.), &r],
+            )
+            .await;
+        assert_eq!(due.len(), 2);
+        strips(&mut rh);
+        rh.insert("x-pl-host-probe".into(), "show".into());
+        for _ in 0..2 {
+            let poll = f.call("heartbeat", open.clone(), &rh, "alice").await;
+            let offer = claim_to(&poll, &r);
+            assert!(
+                offer.get("token").is_none(),
+                "a busy poll issued a send claim"
+            );
+            assert_eq!(offer["probe"], true);
+            assert_eq!(offer["thread_id"], thread);
+        }
+        // Dropping either probe left both rings available, with no claim
+        // lease to time out. A follow-up also uses this path on older clients.
+        let mut plain = rh.clone();
+        plain.remove("x-pl-host-probe");
+        match case {
+            "old-client" => {
+                let poll = f.call("heartbeat", open, &plain, "alice").await;
+                assert!(claim_to(&poll, &r)["token"].is_string());
+                continue;
+            }
+            "release" => {
+                // If a stale busy response outlives both executors, there
+                // is no process left to deliver a notice. Mail must remain.
+                f.call("detach", beat(&attached, 'a', json!({})), &rh, "alice")
+                    .await;
+                f.call(
+                    "detach",
+                    json!({"attachment_id":tag('9'),"generation":1}),
+                    &sh,
+                    "alice",
+                )
+                .await;
+                let (_, other) = executor(&f, "other", '8').await;
+                let poll = f.call("agents", json!({}), &other, "alice").await;
+                assert!(claim_to(&poll, &r).is_null());
+                let unread = f.call("receive", json!({}), &rh, "alice").await;
+                assert_eq!(unread["messages"].as_array().unwrap().len(), 2);
+                continue;
+            }
+            "detach" => {
+                f.call("detach", beat(&attached, 'a', json!({})), &rh, "alice")
+                    .await;
+                let reply = f.call("agents", json!({}), &sh, "alice").await;
+                assert!(claim_to(&reply, &r)["token"].is_string());
+                continue;
+            }
+            "idle" => {
+                let ask = || f.call("agents", json!({"limit":1}), &plain, "alice");
+                let (first, second) = tokio::join!(ask(), ask());
+                assert_eq!(
+                    [first, second]
+                        .iter()
+                        .filter(|v| claim_to(v, &r)["token"].is_string())
+                        .count(),
+                    1
+                );
+                continue;
+            }
+            "deadline" => {
+                f.rows(
+                    "UPDATE coordination_wakes SET ring_at=$1 WHERE recipient_agent_id=$2",
+                    &[&(now - 600.), &r],
+                )
+                .await;
+                let reply = f.call("heartbeat", open, &rh, "alice").await;
+                assert!(claim_to(&reply, &r)["token"].is_string());
+                continue;
+            }
+            "gate" => {
+                assert_eq!(
+                    f.gate(&r, 'a', Some(2), Some(1), None).await["gate"],
+                    "block"
+                );
+                let reply = f.call("agents", json!({"limit":1}), &plain, "alice").await;
+                assert!(claim_to(&reply, &r).is_null());
+                f.rows(
+                    "UPDATE coordination_wakes SET retry_at=$1 WHERE recipient_agent_id=$2",
+                    &[&(now - 1.), &r],
+                )
+                .await;
+                let retry = f.call("heartbeat", open, &rh, "alice").await;
+                assert!(claim_to(&retry, &r)["token"].is_string());
+                continue;
+            }
+            "failure" => {
+                let end = beat(
+                    &attached,
+                    'a',
+                    json!({"turn_end":{"turn":2,"attachment":tag('a'),"failure":true}}),
+                );
+                let reply = f.call("heartbeat", end, &rh, "alice").await;
+                assert_eq!(claim_to(&reply, &r)["count"], 2);
+                continue;
+            }
+            _ => {}
+        }
+        let read = f.call("receive", json!({}), &rh, "alice").await;
+        let messages = read["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        let ack_count = if case == "partial" { 1 } else { 2 };
+        for m in &messages[..ack_count] {
+            f.call("ack", json!({"message_id":m["message_id"]}), &rh, "alice")
+                .await;
+        }
+        let close = beat(
+            &attached,
+            'a',
+            json!({"turn":2,"turn_end":{"turn":2,"attachment":tag('a')}}),
+        );
+        let poll = f.call("heartbeat", close, &rh, "alice").await;
+        if case == "partial" {
+            assert_eq!(claim_to(&poll, &r)["count"], 1);
+        } else {
+            assert!(claim_to(&poll, &r).is_null());
+            let late = f.call("agents", json!({"limit":1}), &plain, "alice").await;
+            assert!(claim_to(&late, &r).is_null());
+        }
+        let acked = f
+            .rows(
+                "SELECT message_id FROM coordination_messages WHERE recipient_agent_id=$1 \
+            AND acknowledged_at IS NOT NULL",
+                &[&r],
+            )
+            .await;
+        assert_eq!(acked.len(), ack_count);
+    }
+}
