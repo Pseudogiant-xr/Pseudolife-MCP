@@ -328,7 +328,7 @@ impl ImportRecovery {
                 .collect::<Vec<_>>()
                 .join("\n");
             return UpdateError::new(format!(
-                "The original daemon is still running. Its bank was not migrated. The pending import is recorded at {}. To roll back the daemon image, recreate it from the original tag with the command below, then rerun the update.\n{commands}",
+                "The original daemon is still running. Its bank was not migrated. The pending import is recorded at {}. To roll back the daemon image, recreate it from the original tag with the command below, then rerun the update. {UPGRADE_NOTICE}\n{commands}",
                 Self::pending_path().display()
             ));
         }
@@ -558,7 +558,7 @@ fn import_stage_error(
         "Use the rollback commands below to restore the image and bank from before the import."
     };
     let mut result = UpdateError::new(format!(
-        "{state} The pre-import backups and rollback point are available.\n{reason}\n{next}\n{recovery}"
+        "{state} The pre-import backups and rollback point are available.\n{reason}\n{next} {UPGRADE_NOTICE}\n{recovery}"
     ));
     if error.exit_code == 4 {
         result.exit_code = 4;
@@ -1006,7 +1006,7 @@ impl Update {
                 ImportRecovery::pending_path()
             };
             UpdateError::usage(format!(
-                "the archived Python bridge is running without a verified pre-import recovery record at {}; the cms_counters or Chroma import may still be pending. Use the original pre-import rollback and backups from the first run before retrying",
+                "the archived Python bridge is running without a verified pre-import recovery record at {}; the cms_counters or Chroma import may still be pending. Use the original pre-import rollback and backups from the first run before retrying. {UPGRADE_NOTICE}",
                 path.display()
             ))
         };
@@ -1261,8 +1261,13 @@ impl Update {
                     self.warn(format!(
                         "not moving to the {choice} daemon this time: {reason}"
                     ));
+                    let notice = if error.message == engine::NO_BEARER {
+                        String::new() // The handover instructions carry it.
+                    } else {
+                        format!(". {UPGRADE_NOTICE}")
+                    };
                     self.step(format!(
-                        "the {selected} daemon was left as it was and nothing was deployed; it is retired and gets no updates, so fix the cause above and run pseudolife-mcp update again"
+                        "the {selected} daemon was left as it was and nothing was deployed; it is retired and gets no updates, so fix the cause above and run pseudolife-mcp update again{notice}"
                     ));
                     if error.message == engine::NO_BEARER {
                         self.bearer_handover_hint(&target, running.as_deref());
@@ -1325,7 +1330,7 @@ impl Update {
         let url = &self.o.daemon_url;
         if let Some(version) = running.filter(|version| after_python_images(version)) {
             self.step(format!(
-                "this daemon runs without a bearer, and no release publishes a Python image at its version {version} (the last is {LAST_PYTHON_RELEASE}), so it was built from a checkout: in a checkout at v{version}, which still builds the Python daemon, set PSEUDOLIFE_MCP_TOKEN in its ops/.env and run pseudolife-mcp update --checkout <that checkout> --daemon-only --allow-auth-change --env-file <that checkout>/ops/.env (the bearer handover), then pseudolife-mcp update --daemon-url {url} to move to the Rust daemon, and give this machine's clients the bearer with pseudolife-mcp connect {url} --token-file <a file holding that token>"
+                "this daemon runs without a bearer, and no release publishes a Python image at its version {version} (the last is {LAST_PYTHON_RELEASE}), so it was built from a checkout: in a checkout at v{version}, which still builds the Python daemon, set PSEUDOLIFE_MCP_TOKEN in its ops/.env and run pseudolife-mcp update --checkout <that checkout> --daemon-only --allow-auth-change --env-file <that checkout>/ops/.env (the bearer handover), then pseudolife-mcp update --daemon-url {url} to move to the Rust daemon, and give this machine's clients the bearer with pseudolife-mcp connect {url} --token-file <a file holding that token>. {UPGRADE_NOTICE}"
             ));
             return;
         }
@@ -1340,7 +1345,7 @@ impl Update {
             (target, String::new())
         };
         self.step(format!(
-            "this daemon runs without a bearer: set PSEUDOLIFE_MCP_TOKEN in the host env file, run pseudolife-mcp update --reinstall --daemon-only --allow-auth-change --env-file <that file> --tag {tag} --daemon-url {url} (the bearer handover, on the Python daemon{why}), then pseudolife-mcp update --daemon-url {url} to move to the Rust daemon, and give this machine's clients the bearer with pseudolife-mcp connect {url} --token-file <a file holding that token>"
+            "this daemon runs without a bearer: set PSEUDOLIFE_MCP_TOKEN in the host env file, run pseudolife-mcp update --reinstall --daemon-only --allow-auth-change --env-file <that file> --tag {tag} --daemon-url {url} (the bearer handover, on the Python daemon{why}), then pseudolife-mcp update --daemon-url {url} to move to the Rust daemon, and give this machine's clients the bearer with pseudolife-mcp connect {url} --token-file <a file holding that token>. {UPGRADE_NOTICE}"
         ));
     }
     fn prepare_release(
@@ -1438,7 +1443,7 @@ impl Update {
                 ))?;
                 if schema > IMPORT_SCHEMA {
                     return Err(UpdateError::usage(format!(
-                        "the bank is at schema v{schema}, newer than the archived Python daemon's v{IMPORT_SCHEMA}; restore a verified pre-migration backup at v{IMPORT_SCHEMA} or earlier before retrying; nothing was deployed"
+                        "the bank is at schema v{schema}, newer than the archived Python daemon's v{IMPORT_SCHEMA}; restore a verified pre-migration backup at v{IMPORT_SCHEMA} or earlier before retrying; nothing was deployed. {UPGRADE_NOTICE}"
                     )));
                 }
                 if self.o.unattended {
@@ -1447,9 +1452,9 @@ impl Update {
                     ));
                 }
                 if self.o.no_backup {
-                    return Err(UpdateError::usage(
-                        "legacy import requires a bank and state backup; retry without --no-backup; nothing was deployed",
-                    ));
+                    return Err(UpdateError::usage(format!(
+                        "legacy import requires a bank and state backup; retry without --no-backup; nothing was deployed. {UPGRADE_NOTICE}"
+                    )));
                 }
                 return self.import_release(
                     prepared,
@@ -1695,9 +1700,13 @@ impl Update {
             } else {
                 format!("verify that {target} publishes a Python daemon image and retry")
             };
-            return Err(UpdateError::new(format!(
-                "docker pull {image} failed; {fix}; nothing was changed"
-            )));
+            let mut message = format!("docker pull {image} failed; {fix}; nothing was changed");
+            // Only the import bridge and a Python host handing over its bearer pull Python.
+            if choice == "python" {
+                message.push_str(". ");
+                message.push_str(UPGRADE_NOTICE);
+            }
+            return Err(UpdateError::new(message));
         }
         if fresh {
             self.default_pulled = Some(image.into());
@@ -1754,13 +1763,13 @@ impl Update {
         let rust_schema = self.release_image_schema(&rust_image, "rust")?;
         if rust_schema < IMPORT_SCHEMA {
             return Err(UpdateError::usage(format!(
-                "Rust release {target} opens schema v{rust_schema}, older than the import result at v{IMPORT_SCHEMA}; select a newer release with --tag <version>; nothing was deployed"
+                "Rust release {target} opens schema v{rust_schema}, older than the import result at v{IMPORT_SCHEMA}; select a newer release with --tag <version>; nothing was deployed. {UPGRADE_NOTICE}"
             )));
         }
         self.pull_release_image(IMPORT_IMAGE, "python", IMPORT_VERSION)?;
         if self.release_image_schema(IMPORT_IMAGE, "python")? != IMPORT_SCHEMA {
             return Err(UpdateError::usage(format!(
-                "the archived Python daemon did not report schema v{IMPORT_SCHEMA}; verify the pinned image and retry; nothing was deployed"
+                "the archived Python daemon did not report schema v{IMPORT_SCHEMA}; verify the pinned image and retry; nothing was deployed. {UPGRADE_NOTICE}"
             )));
         }
         self.provision_models(&rust_image, &rust.config)?;
@@ -2896,9 +2905,9 @@ impl Update {
             return Err(UpdateError::attended(PYTHON_RETIRED_HOLD));
         }
         if self.o.no_backup {
-            return Err(UpdateError::usage(
-                "this host runs the retired Python daemon, and the move to the Rust daemon needs the bank and state backup; retry without --no-backup. Nothing was changed",
-            ));
+            return Err(UpdateError::usage(format!(
+                "this host runs the retired Python daemon, and the move to the Rust daemon needs the bank and state backup; retry without --no-backup. Nothing was changed. {UPGRADE_NOTICE}"
+            )));
         }
         Ok(())
     }
@@ -2937,7 +2946,7 @@ impl Update {
         let (code, output) = self.docker_call(&["manifest", "inspect", &image]);
         if code != 0 && manifest_unknown(&output) {
             return Err(UpdateError::usage(format!(
-                "could not confirm a published {DEFAULT_ENGINE} daemon image for {target} (docker manifest inspect {image}). This host runs the retired {selected} daemon, and an update moves it to the {DEFAULT_ENGINE} daemon; check registry access (or name a release that publishes it with --tag <version>), then retry. Nothing was changed"
+                "could not confirm a published {DEFAULT_ENGINE} daemon image for {target} (docker manifest inspect {image}). This host runs the retired {selected} daemon, and an update moves it to the {DEFAULT_ENGINE} daemon; check registry access (or name a release that publishes it with --tag <version>), then retry. Nothing was changed. {UPGRADE_NOTICE}"
             )));
         }
         self.step(format!(
@@ -3323,6 +3332,28 @@ mod disk_review_tests {
     }
 
     #[test]
+    fn unfinished_imports_explain_the_upgrade_floor_before_rollback_commands() {
+        for progress in [
+            ImportProgress::ApplyingBridge,
+            ImportProgress::ReplacementUnverified,
+            ImportProgress::BridgeHealthy,
+            ImportProgress::Imported,
+            ImportProgress::ApplyingRust,
+            ImportProgress::RustHealthy,
+        ] {
+            let error = import_stage_error(
+                UpdateError::new("failed"),
+                progress,
+                &["restore".into()],
+                None,
+            );
+            let (message, commands) = error.message.split_once("to roll back:\n").unwrap();
+            assert!(message.contains("after 1 February 2027 may"), "{message}");
+            assert_eq!(commands, "restore");
+        }
+    }
+
+    #[test]
     fn post_import_errors_keep_both_recovery_points_without_false_noop_claims() {
         let original = ["original restore".to_owned()];
         let bridge = ["bridge restore".to_owned()];
@@ -3489,7 +3520,9 @@ mod retired_image_tests {
         let hint = |target: &str, running: Option<&str>| {
             let mut update = Update::new(Options::default());
             update.bearer_handover_hint(target, running);
-            update.report.steps.last().unwrap().clone()
+            let text = update.report.steps.last().unwrap().clone();
+            assert!(text.contains("after 1 February 2027 may"));
+            text
         };
         for running in [None, Some("0.25.0"), Some("0.25.1")] {
             let text = hint("0.27.0", running);
@@ -3525,11 +3558,13 @@ mod retired_image_tests {
             .message;
         assert!(message.contains("--tag 0.25.1"), "{message}");
         assert!(!message.contains("verify that 0.27.0"), "{message}");
-        // The near miss: a release that published it keeps the old advice.
+        assert!(message.contains("after 1 February 2027 may"), "{message}");
+        // A published Python tag keeps its own retry advice.
         let message = update
             .pull_release_image(&format!("{PYTHON_IMAGE}:0.25.0"), "python", "0.25.0")
             .unwrap_err()
             .message;
+        assert!(message.contains("after 1 February 2027 may"), "{message}");
         assert!(
             message.contains("verify that 0.25.0 publishes a Python daemon image and retry"),
             "{message}"

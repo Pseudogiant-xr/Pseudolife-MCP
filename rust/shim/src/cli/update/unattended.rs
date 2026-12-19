@@ -1,5 +1,5 @@
 //! Opt-in unattended update policy and per-user schedules. No interpreter is used.
-use super::{Result, Update, UpdateError, seams};
+use super::{Result, UPGRADE_NOTICE, Update, UpdateError, seams};
 use crate::credentials::CredentialProvider;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -274,6 +274,8 @@ fn reserve_attended_notice(update: &mut Update, path: &Path) -> bool {
 
 /// The notice an attended hold posts: the release, why it holds and the one
 /// command that makes the move. `cause` never names a command of its own.
+// Only the retired daemon, a pending import and an unfinished bridge request
+// attendance. Keep the notice out of the cause hashed by attended_hold.
 fn attended_notice(target: Option<&str>, cause: &str, recovery: bool) -> String {
     let target = target.filter(|tag| super::plain_release(tag));
     let release = target.map_or_else(|| "this update".to_owned(), |tag| format!("release {tag}"));
@@ -282,7 +284,7 @@ fn attended_notice(target: Option<&str>, cause: &str, recovery: bool) -> String 
         |tag| format!("pseudolife-mcp update --engine rust --tag {tag}"),
     );
     format!(
-        "Pseudolife-MCP: {release} needs an attended update. {cause} The installed daemon stays in place. Run `{command}`.{}",
+        "Pseudolife-MCP: {release} needs an attended update. {cause} The installed daemon stays in place. Run `{command}`.{} {UPGRADE_NOTICE}",
         if recovery {
             " The unattended update log carries the original pre-import recovery instructions."
         } else {
@@ -591,12 +593,12 @@ fn run_inner(
     let (clients, session) = if update.tunnel_refused.is_some() {
         (
             "clients not moved: a tunnel autostart service keeps this machine on the Python client (the log names it)".to_owned(),
-            "",
+            format!("{UPGRADE_NOTICE} "),
         )
     } else {
         (
             clients,
-            "Start a new session to run on the new shim runtime; ",
+            "Start a new session to run on the new shim runtime; ".to_owned(),
         )
     };
     let text = format!(

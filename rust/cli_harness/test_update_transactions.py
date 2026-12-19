@@ -1207,6 +1207,7 @@ def test_release_moves_every_python_host_to_rust(tmp_path, native, case):
         if case == "unpublished":
             assert result.returncode == 2, result.stdout + result.stderr
             assert "could not confirm a published rust daemon image" in result.stdout
+            assert "after 1 February 2027 may" in result.stdout
             assert pulled == [] and "backup" not in stages(state)
             assert (_labels(state_path) or {}).get("org.pseudolife.engine", "python") == "python"
             return
@@ -1214,6 +1215,7 @@ def test_release_moves_every_python_host_to_rust(tmp_path, native, case):
         assert pulled == ["ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:0.21.1"]
         assert _labels(state_path)["org.pseudolife.engine"] == "rust"
         moved = "moving this host from the retired python daemon to the rust daemon" in result.stdout
+        assert "after 1 February 2027 may" not in result.stdout
         assert moved == (case != "chose-python-then-rust")
         if case in ("corrupt-choice", "binary-choice"):
             assert "cannot read the engine choice" in result.stdout
@@ -1433,6 +1435,7 @@ def test_a_refused_move_stops_the_update_and_leaves_python(tmp_path, native, cas
             args.append("--no-backup")
         result = run_arm(repo, env, binary if native else None, args)
         expected = {"tokenless": 2, "no-backup": 2, "rust-pull-fails": 1, "state-backup-refused": 1}[case]
+        assert "after 1 February 2027 may" in result.stdout + result.stderr
         assert result.returncode == expected, result.stdout + result.stderr
         state = json.loads(state_path.read_text())
         pulled = [a[-1] for a in state["calls"] if a[:1] == ["pull"]]
@@ -1516,6 +1519,9 @@ def test_release_legacy_import_uses_archived_image_and_stops_at_its_gate(tmp_pat
         pulls = [a[-1] for a in state["calls"] if a[:1] == ["pull"]]
         rust_target = "ghcr.io/pseudogiant-xr/pseudolife-daemon-rust:0.25.0"
         completed_hops = stages(state).count("up")
+        needs_notice = case in ("schema_newer", "target_too_old", "pin_unavailable", "wrong_pin_schema",
+                                "no_backup", "no_counter_row", "chroma_stuck")
+        assert ("after 1 February 2027 may" in result.stdout) == needs_notice, report
         if case in ("schema_newer", "target_too_old", "missing_target", "pin_unavailable", "wrong_pin_schema",
                     "file_probe_failed", "no_backup", "bad_config", "config_probe_failed"):
             assert result.returncode in (1, 2), report
@@ -1633,6 +1639,7 @@ def test_release_refuses_an_archived_waypoint_with_no_original_recovery_record(t
         result = run_arm(repo, env, binary, ["--tag", "0.25.0", "--daemon-only", "--json",
                                              "--health-retries", "1"])
         assert result.returncode == 2 and "without a verified pre-import recovery record" in result.stdout, result.stdout
+        assert "after 1 February 2027 may" in result.stdout
         assert stages(json.loads(state_path.read_text())) == []
 
 
@@ -1673,6 +1680,7 @@ def test_unattended_posts_each_hold_reason_once_per_release(tmp_path):
         after_bridge = [json.loads(line) for line in state_path.with_name("notices.jsonl").read_text().splitlines()]
         assert after_bridge[:2] == notices and len(after_bridge) == 3
         assert "release 0.25.0" in after_bridge[2] and "unfinished" in after_bridge[2]
+        assert all("after 1 February 2027 may" in text for text in after_bridge)
         log = Path(env["PSEUDOLIFE_MCP_DATA_DIR"], "unattended-update.log").read_text(encoding="utf-8")
         assert log.count("Original pre-import recovery instructions (saved at ") == 1
         assert "attended-fixture-pre-import" in log
@@ -1762,6 +1770,7 @@ def test_unattended_rust_host_holds_when_the_bank_needs_the_python_bridge(tmp_pa
         assert _labels(state_path)["org.pseudolife.engine"] == "rust"
         notice, = [json.loads(line) for line in state_path.with_name("notices.jsonl").read_text().splitlines()]
         assert "legacy import" in notice
+        assert "after 1 February 2027 may" in notice
         assert "pseudolife-mcp update --engine rust --tag 0.25.0" in notice
 
 
