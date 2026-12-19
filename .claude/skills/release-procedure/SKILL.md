@@ -140,9 +140,9 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    `evals/README.md` and restart this step on the revised candidate.
 
    Publish only when the draft's complete `eval-rows-*` list exactly matches
-   the required set, even when empty, and every fresh download passes the
-   publication check and matches the SHA-256 in its name and claim. Retry
-   transient failures. Have the maintainer confirm the release is still a
+   the required set, even when empty, and a fresh download of each required
+   file passes the publication check and matches the SHA-256 in its name
+   and claim. Retry transient failures. Have the maintainer confirm the release is still a
    draft, remove surplus evidence without reusing it, and upload or replace
    missing, unreadable or invalid attachments with checked files. Leave all
    other assets alone. After any repair or interruption, list the draft's
