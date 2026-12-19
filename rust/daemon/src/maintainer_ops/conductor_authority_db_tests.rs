@@ -384,25 +384,38 @@ async fn an_operator_grant_for_the_current_fence_gives_the_conductors_authority(
 
 /// Condition 1, the recipient's own project (the riskiest pair's second
 /// half): the same grant gives nothing to mail for a session in another
-/// project. The conductor itself is registered in that other project, so
-/// what decides is the lease's project, never the sender's own.
+/// project. The conductor is registered once in the granted project and
+/// once in the other one, so what decides is the lease's project alone:
+/// neither the sender's own project nor the two together.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-authority"]
 async fn a_conductor_of_another_project_has_no_authority_over_the_recipient() {
     let f = Fixture::new().await;
-    let granted = "s10-project-granted";
-    let elsewhere = "s10-project-other";
-    let conductor = f.session("conductor", elsewhere).await;
-    let own = f.recipient(granted).await;
-    let other = f.recipient(elsewhere).await;
-    f.seed(&Seed::passing(
-        &format!("{CONDUCTOR_PREFIX}{granted}"),
-        &conductor,
-    ))
-    .await;
+    for (granted, elsewhere, registered_in_granted) in [
+        ("s10-project-granted-a", "s10-project-other-a", true),
+        ("s10-project-granted-b", "s10-project-other-b", false),
+    ] {
+        let home = if registered_in_granted {
+            granted
+        } else {
+            elsewhere
+        };
+        let conductor = f.session("conductor", home).await;
+        let own = f.recipient(granted).await;
+        let other = f.recipient(elsewhere).await;
+        f.seed(&Seed::passing(
+            &format!("{CONDUCTOR_PREFIX}{granted}"),
+            &conductor,
+        ))
+        .await;
 
-    assert_eq!(f.mail(&conductor, &own).await, pair(RUNG));
-    assert_eq!(f.mail(&conductor, &other).await, pair(WITHHELD));
+        assert_eq!(f.mail(&conductor, &own).await, pair(RUNG), "from {home}");
+        assert_eq!(
+            f.mail(&conductor, &other).await,
+            pair(WITHHELD),
+            "from {home}"
+        );
+    }
 }
 
 /// Condition 1, a non-empty project: a recipient with no project has no
@@ -529,7 +542,7 @@ async fn a_record_under_an_event_that_is_not_a_grant_gives_no_authority() {
 
 /// Condition 5, the record's actor is the operator or the maintainer: a
 /// record an agent wrote is not a grant, nor is one the daemon wrote (the
-/// actor of its own lease bookkeeping), so only those two actors count.
+/// actor of its own lease bookkeeping).
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-authority"]
 async fn a_grant_record_written_by_an_agent_gives_no_authority() {
@@ -676,7 +689,14 @@ async fn a_session_cannot_claim_the_conductors_lease() {
     let session = f.session("claimant", project).await;
     let conductor = f.session("conductor", project).await;
     let lease = format!("{CONDUCTOR_PREFIX}{project}");
-    let names = [CONDUCTOR_PREFIX, LEGACY_PREFIX, "designated:"].map(|p| format!("{p}{project}"));
+    // The claimant's own project and one no session is in: the refusal goes
+    // by the name alone.
+    let names: Vec<String> = [project, "s10-reserved-unrelated"]
+        .iter()
+        .flat_map(|p| {
+            [CONDUCTOR_PREFIX, LEGACY_PREFIX, "designated:"].map(|prefix| format!("{prefix}{p}"))
+        })
+        .collect();
 
     for name in &names {
         assert_eq!(
