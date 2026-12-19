@@ -51,6 +51,27 @@ BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::writes_embed_before_taking_the_write_lock",
+    # w2e store-capacity, -gate, -exact-duplicates, -defaults and -reaper: which
+    # entry a full band drops, the order of the admission gates, what a store
+    # keeps and which session's root it is attributed to.
+    "store::gate_tests::a_full_band_drops_the_cheapest_source_and_never_the_new_entry",
+    "store::gate_tests::the_gates_decide_in_the_recorded_order",
+    "store::gate_tests::an_exact_repeat_is_filtered_meta_with_the_word_for_word_note",
+    "store::gate_tests::a_default_store_keeps_what_it_was_given_and_its_session",
+    # w2e cortex-auto-promote*: what a store promotes to the cortex.
+    "store::promotion_tests::a_store_promotes_its_slots_and_postgresql_keeps_them",
+    "store::promotion_tests::a_promoted_scalar_never_overwrites_a_set",
+    "store::promotion_tests::promote_confidence_is_the_promoted_confidence",
+    "store::promotion_tests::nothing_is_promoted_with_auto_promote_off",
+    "store::promotion_tests::nothing_is_promoted_with_the_cortex_off",
+    "store::promotion_tests::a_gate_refusal_still_promotes_and_a_meta_refusal_never_does",
+    # w2e config-live-*: a live /api/config patch reaches the code acting on it.
+    "config_io::live_tests::compaction_enabled_by_a_live_patch_compacts_on_the_next_sweep",
+    "config_io::live_tests::keep_per_slot_lowered_by_a_live_patch_compacts_on_the_next_sweep",
+    "config_io::live_tests::min_age_days_lowered_by_a_live_patch_compacts_on_the_next_sweep",
+    "config_io::live_tests::runs_keep_and_retrieval_retention_follow_live_patches",
+    "config_io::live_tests::the_surprise_threshold_follows_a_live_patch",
+    "config_io::live_tests::signal_retention_follows_a_live_patch",
     # Issue #1515: the hook's project picks the briefing's lessons.
     "service::tests::the_hook_route_chooses_the_sent_projects_lessons",
     # Issue #2269: a lesson follows the project its session recorded.
