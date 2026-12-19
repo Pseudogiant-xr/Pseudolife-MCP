@@ -1,0 +1,351 @@
+"""Linux CPU workload for an isolated disposable daemon. See profile-bank.md."""
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from enum import IntEnum
+import http.client
+import json
+import math
+import os
+import subprocess
+import threading
+import time
+import uuid
+
+from mcp_wire import PROTOCOL, Session, sse_data
+
+PORT = 18736
+SLOT = {"entity": "Synthetic fixture", "attribute": "revision"}
+QUERIES = ("database migration", "release checks", "session recovery", "test suite",
+           "configuration", "memory retrieval", "client startup", "background work")
+
+
+OPERATIONS = ("store", "search", "recall", "fact_set", "hook", "dream", "fact_get",
+              "fresh", "shim", "--help", "--version", "briefing", "keys_1", "keys_2048",
+              "search_1", "search_2", "search_4", "search_8", "open", "ready", "session")
+SOURCE = "profile-fixture"
+
+
+class SchemaMismatch(Exception):
+    pass
+
+
+class DaemonExit(Exception):
+    pass
+
+
+class NoPending(Exception):
+    pass
+
+
+class ClaimMismatch(Exception):
+    pass
+
+
+class ExtractorFailure(Exception):
+    pass
+
+
+class Filtered(Exception):
+    pass
+
+
+class TickFault(IntEnum):
+    MISSING = 11
+    OVER_LIMIT = 12
+    INVALID = 13
+    BUSY = 14
+    WRITE = 15
+    ACK = 16
+    REFUSED = 17
+    EVENTS = 18
+    EMPTY_BEFORE = 19
+    WRONG_ENTRY = 20
+    ABSENT = 21
+    INELIGIBLE = 22
+    NO_LIST = 23
+
+
+class TickFailure(Exception):
+    def __init__(self, fault):
+        self.fault = TickFault(fault)
+
+
+def report(phase, operation, code, kind):
+    with open("failure", "w", encoding="ascii", newline="\n") as output:
+        print(phase, operation, code, kind, file=output)
+
+
+@contextmanager
+def step(phase, operation, emit=report):
+    """Only constants cross the diagnostic boundary, never exception contents."""
+    index = OPERATIONS.index(operation) + 1
+    if type(phase) is not int or phase not in range(1, 10):
+        raise ValueError("unknown phase")
+    try:
+        yield
+    except Exception as error:
+        classes = (TimeoutError, OSError, ValueError, SchemaMismatch, DaemonExit,
+                   NoPending, ClaimMismatch, ExtractorFailure, Filtered)
+        kind = next((i for i, cls in enumerate(classes, 2) if isinstance(error, cls)), 1)
+        if isinstance(error, TickFailure):
+            kind = int(error.fault)
+        emit(phase, index, 1, kind)
+        raise
+
+
+def store_fixture(store, query):
+    text = f"{query} fixture {uuid.uuid4().hex}"
+    return_value = store({"source": SOURCE, "text": text})
+    if return_value.get("stored") is not True:
+        raise Filtered()
+    return text
+
+
+def validate_tick(tick, claim):
+    if tick.get("skipped") == "dream_in_progress":
+        raise TickFailure(TickFault.BUSY)
+    if tick.get("acknowledgement_failed"):
+        raise TickFailure(TickFault.ACK)
+    if "error" in tick:
+        raise TickFailure(TickFault.REFUSED)
+    if tick.get("hold_phase") == "write":
+        raise TickFailure(TickFault.WRITE)
+    if tick.get("events_pass_failed"):
+        raise TickFailure(TickFault.EVENTS)
+    if tick.get("extractor_failed"):
+        raise ExtractorFailure()
+    count = tick.get("pulled")
+    if count is None:
+        raise TickFailure(TickFault.MISSING)
+    if type(count) is not int or count < 0:
+        raise TickFailure(TickFault.INVALID)
+    if count > 1:
+        raise TickFailure(TickFault.OVER_LIMIT)
+    if count == 0:
+        raise NoPending()
+    if tick.get("claims") != int(claim):
+        raise ClaimMismatch()
+
+
+def summary(values):
+    ordered = sorted(values)
+    return dict(n=len(values), mean=math.fsum(values) / len(values), low=ordered[0],
+                p50=ordered[(len(values) - 1) // 2],
+                p95=ordered[math.ceil(.95 * len(values)) - 1], high=ordered[-1])
+
+
+def checked(reply):
+    result = reply.get("result")
+    if not isinstance(result, dict) or result.get("isError") or "error" in reply:
+        raise ValueError("tool failed")
+    data = result.get("structuredContent", {})
+    if "error" in data:
+        raise ValueError("tool failed")
+    return data
+
+
+def indices(n, width, lane):
+    return range(lane, n, width)
+
+
+def elapsed(start):
+    return (time.perf_counter_ns() - start) / 1e6
+
+
+def session():
+    return closing(Session(PORT, os.environ["PSEUDOLIFE_MCP_TOKEN"]))
+
+
+def call(client, name, args):
+    response = client.tool("memory_" + name, args)
+    reply = json.loads(sse_data(response)[0])
+    if name == "dream" and args["action"] == "run":
+        data = reply.get("result", {}).get("structuredContent", {})
+        if "error" in data:
+            validate_tick(data, False)
+    return checked(reply)
+
+
+def hook(i):
+    with closing(http.client.HTTPConnection("127.0.0.1", PORT, timeout=120)) as conn:
+        conn.request("GET", f"/api/hook/session-start?session_id=profile-{i}&source=startup",
+                     headers={"Authorization": "Bearer " + os.environ["PSEUDOLIFE_MCP_TOKEN"]})
+        response = conn.getresponse()
+        response.read()
+        if response.status != 200:
+            raise ValueError("hook failed")
+
+
+def shim_first(binary):
+    start = time.perf_counter_ns()
+    with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        def send(method, params, number=None):
+            request = dict(jsonrpc="2.0", method=method, params=params)
+            if number is not None:
+                request["id"] = number
+            proc.stdin.write(json.dumps(request).encode() + b"\n")
+            proc.stdin.flush()
+            if number is not None:
+                while True:
+                    reply = json.loads(proc.stdout.readline())
+                    if reply.get("id") == number:
+                        return checked(reply)
+
+        send("initialize", dict(protocolVersion=PROTOCOL, capabilities={},
+                                clientInfo=dict(name="profile", version="1")), 1)
+        send("notifications/initialized", {})
+        send("tools/call", dict(name="memory_fact_get", arguments=SLOT), 2)
+        duration = elapsed(start)
+        proc.stdin.close()
+        if proc.wait(timeout=30):
+            raise ValueError("shim failed")
+        return duration
+
+
+def parallel(n, width):
+    barrier = threading.Barrier(width, timeout=120)
+
+    def worker(lane):
+        with session() as client:
+            barrier.wait()
+            start = time.perf_counter_ns()
+            durations = []
+            for i in indices(n, width, lane):
+                before = time.perf_counter_ns()
+                call(client, "search", {"query": QUERIES[i % len(QUERIES)]})
+                durations.append(elapsed(before))
+            return start, time.perf_counter_ns(), durations
+
+    with ThreadPoolExecutor(width) as pool:
+        rows = list(pool.map(worker, range(width)))
+    wall = max(end for _, end, _ in rows) - min(start for start, _, _ in rows)
+    return dict(**summary([v for _, _, values in rows for v in values]), qps=n*1e9/wall)
+
+
+def mark(name):
+    # Private instrumented builds emit only numeric counters between these markers.
+    with open("daemon.log", "ab") as log:
+        log.write(f"\nPROFILE {name}\n".encode())
+
+
+def check_pull(client, text, emit):
+    pending = call(client, "dream", {"action": "pull", "limit": 1})
+    entries = pending.get("entries")
+    if not isinstance(entries, list):
+        raise TickFailure(TickFault.NO_LIST)
+    if entries:
+        if entries[0].get("text") != text:
+            raise TickFailure(TickFault.WRONG_ENTRY)
+        return
+    # A zero-length pull alone cannot tell whether the resident still exists.
+    emit(7, OPERATIONS.index("dream") + 1, 1, int(TickFault.EMPTY_BEFORE))
+    recent = call(client, "recent", {"sources": [SOURCE], "n": 2**32, "verbose": True})
+    if any(row["text"] == text for row in recent["entries"]):
+        raise TickFailure(TickFault.INELIGIBLE)
+    raise TickFailure(TickFault.ABSENT)
+
+
+def workload(n, binary, claim, dreams=False):
+    samples = defaultdict(list)
+    failed = set()
+    failures = []
+    rejected = 0
+    result = {}
+
+    def record(*fields):
+        failures.append(fields)
+        failed.add(OPERATIONS[fields[1] - 1])
+
+    @contextmanager
+    def attempt(key, phase=7):
+        try:
+            with step(phase, key, record):
+                yield
+        except Exception:
+            # step recorded the failure. Discard this operation's partial sample.
+            if key not in failed:
+                raise
+        finally:
+            mark("end")
+
+    def measure(key, func, *args, **kwargs):
+        if key in failed:
+            return
+        with attempt(key):
+            mark(key)
+            start = time.perf_counter_ns()
+            value = func(*args, **kwargs)
+            duration = elapsed(start)
+            if key == "shim":
+                duration = value
+            elif key.startswith("keys_"):
+                checked(json.loads(sse_data(value)[0]))
+            elif key == "dream":
+                validate_tick(value, claim)
+            samples[key].append(duration)
+
+    def fresh():
+        with session() as client:
+            call(client, "fact_get", SLOT)
+
+    def fixture(client, query):
+        nonlocal rejected
+        for _ in range(4):
+            if not dreams:
+                mark("store")
+            start = time.perf_counter_ns()
+            try:
+                text = store_fixture(lambda args: call(client, "store", args), query)
+            except Filtered:
+                rejected += 1
+                mark("end")
+                continue
+            if not dreams:
+                samples["store"].append(elapsed(start))
+            return text
+        raise Filtered()
+
+    with step(7, "session"):
+        connection = session()
+    with connection as client:
+        for i in range(n):
+            query = QUERIES[i % len(QUERIES)]
+            if dreams:
+                if "dream" in failed:
+                    break
+                with attempt("dream"):
+                    check_pull(client, fixture(client, query), record)
+                measure("dream", call, client, "dream", {"action": "run", "limit": 1})
+                continue
+            if "store" not in failed:
+                with attempt("store"):
+                    fixture(client, query)
+            measure("search", call, client, "search", {"query": query})
+            measure("recall", call, client, "recall", {"query": query})
+            measure("fact_set", call, client, "fact_set", dict(SLOT, value=str(i)))
+            measure("hook", hook, i)
+            if i % 2:
+                measure("fresh", fresh)
+            measure("fact_get", call, client, "fact_get", SLOT)
+            if not i % 2:
+                measure("fresh", fresh)
+            measure("shim", shim_first, binary)
+            for arg in ("--help", "--version", "briefing"):
+                measure(arg, subprocess.run, [binary, arg], check=True,
+                        stdout=subprocess.DEVNULL, timeout=60)
+        # Numeric MCP metadata changes the request size without changing the read.
+        for size in (() if dreams else (1, 2048)):
+            params = {"name": "memory_fact_get", "arguments": SLOT,
+                      "_meta": {f"sample{k}": k + .25 for k in range(size)}}
+            for _ in range(n):
+                measure(f"keys_{size}", client.call, "tools/call", params)
+    for key, values in samples.items():
+        if key not in failed:
+            result[key] = summary(values)
+    for width in (() if dreams else (1, 2, 4, 8)):
+        key = f"search_{width}"
+        with attempt(key, 8):
+            mark(key)
+            result[key] = parallel(n, width)
+    return dict(result, filtered=rejected, failures=failures)
