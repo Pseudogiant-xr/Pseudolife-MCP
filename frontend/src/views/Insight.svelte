@@ -72,7 +72,7 @@
         {#if res.reason === "no_storage"}
           The daemon has no graph storage, so there is nothing to digest. The graph lives in Postgres.
         {:else}
-          The digest is built on the dream sweep. Run a dream from the Observatory, then check back.
+          The digest is built on the dream sweep. Run a dream from the <a href="#/observatory">Observatory</a>, then check back.
         {/if}
       </p>
       {#if res.reason !== "no_storage"}

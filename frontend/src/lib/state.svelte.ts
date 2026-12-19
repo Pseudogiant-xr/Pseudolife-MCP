@@ -1,13 +1,14 @@
 // App-wide reactive state: route, theme, sign-in dialog, refresh tick and the
 // shared daemon resources (health, overview, board) that several views read.
 
+import { dropPending, PENDING_KEY } from "./signin";
 import { untrack } from "svelte";
-import { api, ApiError, setUnauthorizedHandler } from "./api/client";
+import { accountChanged, api, ApiError, setUnauthorizedHandler } from "./api/client";
 import { settleConfirm, toast } from "./overlay.svelte";
 import { settlePick } from "./reviewRunner.svelte";
 import type { BoardSnapshot, Health, Overview } from "./api/types";
 import { DEFAULT_ROUTE, resolveRoute } from "./nav";
-import { readKey, THEME_KEY, TOKEN_KEY, writeKey } from "./storage";
+import { changeSignin, readKey, SIGNOUT_KEY, THEME_KEY, TOKEN_KEY, writeKey } from "./storage";
 
 export type Theme = "dark" | "light";
 
@@ -47,6 +48,8 @@ export const ui = $state({
   hasToken: readKey(TOKEN_KEY) !== "",
   tokenOpen: false,
   drawerOpen: false,
+  settingsDirty: false,
+  accountStale: false,
   /** Bumped by every manual refresh; views reload what they show. */
   tick: 0,
 });
@@ -63,8 +66,19 @@ export function setSubtitle(route: string, subtitle: string): void {
 export function startRouter(): () => void {
   const onHash = () => {
     const next = parseHash();
+    if (next.route === "signin" && ui.settingsDirty) {
+      // Scrub the link without unmounting Settings or retaining the code.
+      history.replaceState(history.state, "", hrefTo(ui.route, ui.query));
+      ui.tokenOpen = true;
+      return;
+    }
     if (next.route !== ui.route) {
       window.scrollTo(0, 0);
+      requestAnimationFrame(() => {
+        if (!document.querySelector("dialog[open]") && !ui.query.section) {
+          document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
+        }
+      });
       // A question asked by the view being left must not outlive it (Back
       // during a delete confirm would otherwise still run the delete).
       settleConfirm(false);
@@ -74,8 +88,19 @@ export function startRouter(): () => void {
     ui.query = next.query;
     ui.drawerOpen = false;
   };
+  const sync = () => {
+    if (!accountChanged()) return;
+    if (ui.settingsDirty) ui.accountStale = true;
+    else location.reload();
+  };
+  window.addEventListener("storage", sync);
+  window.addEventListener("pageshow", sync);
   window.addEventListener("hashchange", onHash);
-  return () => window.removeEventListener("hashchange", onHash);
+  return () => {
+    window.removeEventListener("storage", sync);
+    window.removeEventListener("pageshow", sync);
+    window.removeEventListener("hashchange", onHash);
+  };
 }
 
 export function navigate(id: string, query: Record<string, string | number | boolean | null | undefined> = {}): void {
@@ -103,10 +128,33 @@ export function toggleTheme(): void {
   applyTheme(ui.theme === "dark" ? "light" : "dark");
 }
 
-export function saveToken(token: string): void {
-  writeKey(TOKEN_KEY, token.trim());
-  ui.hasToken = token.trim() !== "";
-  refresh();
+function clearReplacement(pending: string): boolean {
+  if (accountChanged() || ui.settingsDirty || readKey(PENDING_KEY) !== pending) return false;
+  if (pending) dropPending({ read: readKey, write: writeKey }, pending);
+  return !readKey(PENDING_KEY);
+}
+
+/** A confirmed self-revoke must abandon an earlier sign-in before sending:
+ * even a lost answer or a closed tab must not restore that pending session. */
+export function prepareSignOut(pending: string): Promise<boolean> {
+  return changeSignin(async () => {
+    if (!clearReplacement(pending)) return false;
+    const revision = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    writeKey(SIGNOUT_KEY, revision);
+    return readKey(SIGNOUT_KEY) === revision;
+  }, false);
+}
+
+/** Change accounts only after checking that this tab still owns the saved sign-in. */
+export function saveToken(token: string, cancelled?: () => boolean, pending = ""): Promise<boolean> {
+  return changeSignin(async () => {
+    if (cancelled?.() || (token && pending) || !clearReplacement(pending)) return false;
+    writeKey(TOKEN_KEY, token);
+    if (readKey(TOKEN_KEY) !== token) return false;
+    ui.accountStale = true;
+    location.reload();
+    return true;
+  }, false);
 }
 
 export function refresh(): void {

@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import { matchNav } from "../lib/nav";
+  import { matchNav, navMatches } from "../lib/nav";
   import { navigate, refresh, store } from "../lib/state.svelte";
 
   let { title, subtitle, full = false }: { title: string; subtitle: string; full?: boolean } = $props();
@@ -34,7 +34,7 @@
 </script>
 
 <header class="topbar" class:full>
-  <h1 class="title">{title}</h1>
+  <h1 class="title" tabindex="-1">{title}</h1>
   {#if subtitle}<span class="subtitle">{subtitle}</span>{/if}
   {#if fixtures}
     <span class="chip warn demo" title="Served by the fixture devserver, not a real bank"
@@ -46,7 +46,8 @@
     <input
       id="jump"
       type="search"
-      placeholder="Jump to a view, then Enter"
+      list="destinations"
+      placeholder="Find a view or task"
       autocomplete="off"
       spellcheck="false"
       bind:value={query}
@@ -54,11 +55,17 @@
       oninput={() => (miss = "")}
       aria-describedby="jump-miss"
     />
+    <datalist id="destinations">
+      {#each navMatches(query) as item}
+        <option value={item.label}>{item.subtitle}</option>
+      {/each}
+    </datalist>
     <span id="jump-miss" class="miss" role="status" aria-live="polite">{miss}</span>
   </div>
   {#if writer}
     <span class="writer mono" title="Writer id of this daemon"><span class="dot assoc" aria-hidden="true"></span>{writer}</span>
   {/if}
+  <a class="mobile-settings" aria-label="Console Settings" href="#/settings"><Icon name="settings" size={16} /></a>
   <button type="button" class="icon-btn" aria-label="Refresh" title="Refresh (r)" onclick={refresh}>
     <Icon name="refresh" size={15} />
   </button>
@@ -165,6 +172,7 @@
       display: none;
     }
   }
+  .mobile-settings { display: none; }
   @media (max-width: 560px) {
     .search {
       width: auto;
@@ -180,7 +188,13 @@
     .search {
       display: none;
     }
-    .icon-btn {
+    .topbar { gap: 6px; }
+    .mobile-settings {
+      display: grid;
+      place-items: center;
+      min-width: 34px;
+      height: 34px;
+      color: var(--ink-2);
       margin-left: auto;
     }
   }
