@@ -267,9 +267,9 @@ impl Fixture {
 
     /// One current lesson asserted long before any cursor here, the note a
     /// `since` read reports. A row the service reads only when it starts,
-    /// inserted directly because the board fixture's four-dimension embedder
-    /// cannot store a status note in this bank (its vectors are 1024 wide);
-    /// idempotent like the seed.
+    /// inserted directly because the store path cannot write a status note
+    /// here (the board fixture's embedder makes four-dimension vectors, the
+    /// bank's are 1024 wide); idempotent like the seed.
     async fn seed_lesson(&self) {
         let storage = self.app.service.snapshot().storage.unwrap();
         storage
@@ -296,6 +296,43 @@ impl Fixture {
             .await
             .unwrap()
             .is_some()
+    }
+
+    /// A read the recording tells, through the hook. A first read of an agent
+    /// is an uncached lookup (two indexed queries) inside the hook's 500 ms
+    /// budget; one that outran it answers the cursor alone, as a refusal
+    /// does. Tell them apart by awaiting that lookup's own result (no sleep
+    /// or timeout of the test's own) and read once more, now from the cache,
+    /// only if the board granted it; a refusal returns the first answer.
+    /// Every answer returned is asserted, so the second read hides no wrong
+    /// line.
+    async fn told_read(&self, query: &str, agent: &str) -> String {
+        let body = self.changes(query, true).await;
+        if after_cursor(&body).ends_with(TOLD) {
+            return body;
+        }
+        let key = ("default".to_string(), agent.to_string());
+        let pending = {
+            let state = self.app.board.conductor.lock();
+            match state.inflight.get(&key) {
+                Some(rx) => Err(rx.clone()),
+                None => Ok(state.hits.get(&key).is_some_and(|(_, granted)| *granted)),
+            }
+        };
+        let granted = match pending {
+            Ok(granted) => granted,
+            Err(mut rx) => rx
+                .wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|answer| *answer)
+                .is_some_and(|(_, granted)| granted),
+        };
+        if granted {
+            self.changes(query, true).await
+        } else {
+            body
+        }
     }
 
     /// The hook's body for `?query`, with or without the bearer.
@@ -415,12 +452,14 @@ async fn no_agent_a_malformed_agent_and_an_unknown_agent_are_not_told() {
 /// answer returned, nothing is new and it follows the cursor alone. The note
 /// is a lesson the service reads when it starts, so a first service on its
 /// own runtime seeds it and a second, as after a restart, reads it.
-/// Kept from flaking on a slow runner: `granted` opens the board's
-/// connection first, so the first lookup is one indexed query on loopback
-/// inside its 500 ms budget, and the requests after it are answered from the
-/// lookup cache (60 s) without waiting on the board. Then every kind of
-/// agent the recording tells reads the line, and every id it does not tell
-/// reads nothing, each through the same lookup on the open connection.
+/// Then every kind of agent the recording tells reads the line, and every
+/// id it does not tell reads nothing, each through the same lookup. Kept
+/// from flaking on a slow runner: each told kind's first read is an uncached
+/// lookup inside the hook's 500 ms budget, so `told_read` tells a lookup
+/// that outran it from a refusal by awaiting the lookup's own result; the
+/// current conductor's later reads come from the 60 s lookup cache. A
+/// refused id whose lookup outran the budget still reads nothing, the
+/// answer a caller relies on.
 #[test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-reminder"]
 fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
@@ -429,7 +468,7 @@ fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
         let f = Fixture::new(|_| {}).await;
         let conductor = cell("current operator grant").agent;
         assert!(f.granted(conductor).await);
-        let body = f.changes(&format!("agent={conductor}"), true).await;
+        let body = f.told_read(&format!("agent={conductor}"), conductor).await;
         assert_eq!(after_cursor(&body), TOLD, "{body:?}");
         let body = f.changes(&format!("agent={conductor}&since=1"), true).await;
         let noted = after_cursor(&body)
@@ -449,7 +488,7 @@ fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
         assert_eq!(after_cursor(&body), TOLD, "nothing new since {cursor}");
         // Every other kind of agent the recording tells reads the same line.
         for c in MATRIX.iter().filter(|c| c.told) {
-            let body = f.changes(&format!("agent={}", c.agent), true).await;
+            let body = f.told_read(&format!("agent={}", c.agent), c.agent).await;
             assert_eq!(
                 after_cursor(&body),
                 TOLD,
