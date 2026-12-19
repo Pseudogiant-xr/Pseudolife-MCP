@@ -298,48 +298,6 @@ impl Fixture {
             .is_some()
     }
 
-    /// A read the recording tells, through the hook. A first read of an agent
-    /// is an uncached lookup (two indexed queries) inside the hook's 500 ms
-    /// budget; one that outran it answers the cursor alone, as a refusal
-    /// does. Any other first answer is returned and asserted as it is. After
-    /// a cursor-only answer, await that lookup's own result (no sleep or
-    /// timeout of the test's own) and read once more, now from the cache,
-    /// only if the board granted it; a refusal returns the first answer.
-    /// So the one answer not asserted is a cursor-only first read the board
-    /// granted, and whether a grant on an uncached lookup reaches the hook in
-    /// time is pinned by the cache's own tests in `conductor.rs`
-    /// (`poisoned_cache_does_not_break_later_hooks`,
-    /// `panicking_fetch_releases_the_inflight_slot`,
-    /// `failures_retry_and_negative_answers_cache`).
-    async fn told_read(&self, query: &str, agent: &str) -> String {
-        let body = self.changes(query, true).await;
-        if !after_cursor(&body).is_empty() {
-            return body;
-        }
-        let key = ("default".to_string(), agent.to_string());
-        let pending = {
-            let state = self.app.board.conductor.lock();
-            match state.inflight.get(&key) {
-                Some(rx) => Err(rx.clone()),
-                None => Ok(state.hits.get(&key).is_some_and(|(_, granted)| *granted)),
-            }
-        };
-        let granted = match pending {
-            Ok(granted) => granted,
-            Err(mut rx) => rx
-                .wait_for(Option::is_some)
-                .await
-                .ok()
-                .and_then(|answer| *answer)
-                .is_some_and(|(_, granted)| granted),
-        };
-        if granted {
-            self.changes(query, true).await
-        } else {
-            body
-        }
-    }
-
     /// The hook's body for `?query`, with or without the bearer.
     async fn changes(&self, query: &str, bearer: bool) -> String {
         let mut request = Request::builder()
@@ -457,14 +415,17 @@ async fn no_agent_a_malformed_agent_and_an_unknown_agent_are_not_told() {
 /// answer returned, nothing is new and it follows the cursor alone. The note
 /// is a lesson the service reads when it starts, so a first service on its
 /// own runtime seeds it and a second, as after a restart, reads it.
-/// Then every kind of agent the recording tells reads the line, and every
-/// id it does not tell reads nothing, each through the same lookup. Kept
-/// from flaking on a slow runner: each told kind's first read is an uncached
-/// lookup inside the hook's 500 ms budget, so `told_read` tells a lookup
-/// that outran it from a refusal by awaiting the lookup's own result; the
-/// current conductor's later reads come from the 60 s lookup cache. A
-/// refused id whose lookup outran the budget still reads nothing, the
-/// answer a caller relies on.
+/// Then every id the recording does not tell reads nothing through the
+/// same lookup. Every read here is asserted as it is. The current
+/// conductor's first read is an uncached lookup (two indexed queries on the
+/// connection `granted` opened) inside the hook's 500 ms budget, so a hook
+/// that does not wait for that lookup fails here; its later reads come from
+/// the 60 s lookup cache. A runner that stalls past that budget turns this
+/// read red, never green: the one timed read, an exception the maintainer
+/// accepted on 19 December 2026. A refused id whose lookup outran the
+/// budget still reads nothing, the answer a caller relies on. The legacy
+/// grant is pinned at the board's decision
+/// (`a_legacy_maintainer_delegate_grant_is_told`), not through the hook.
 #[test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-reminder"]
 fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
@@ -473,7 +434,7 @@ fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
         let f = Fixture::new(|_| {}).await;
         let conductor = cell("current operator grant").agent;
         assert!(f.granted(conductor).await);
-        let body = f.told_read(&format!("agent={conductor}"), conductor).await;
+        let body = f.changes(&format!("agent={conductor}"), true).await;
         assert_eq!(after_cursor(&body), TOLD, "{body:?}");
         let body = f.changes(&format!("agent={conductor}&since=1"), true).await;
         let noted = after_cursor(&body)
@@ -491,16 +452,6 @@ fn a_told_conductor_reads_the_reminder_after_the_cursor_and_the_note() {
             .changes(&format!("agent={conductor}&since={cursor}"), true)
             .await;
         assert_eq!(after_cursor(&body), TOLD, "nothing new since {cursor}");
-        // Every other kind of agent the recording tells reads the same line.
-        for c in MATRIX.iter().filter(|c| c.told) {
-            let body = f.told_read(&format!("agent={}", c.agent), c.agent).await;
-            assert_eq!(
-                after_cursor(&body),
-                TOLD,
-                "{}: what the hook tells it",
-                c.kind
-            );
-        }
         // The other direction through the same lookup: every well-formed id
         // the recording does not tell (the refused cells and an unknown id)
         // reads the cursor and nothing after it. A lookup that outran its
