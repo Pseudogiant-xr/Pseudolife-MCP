@@ -384,15 +384,17 @@ async fn an_operator_grant_for_the_current_fence_gives_the_conductors_authority(
 
 /// Condition 1, the recipient's own project (the riskiest pair's second
 /// half): the same grant gives nothing to mail for a session in another
-/// project.
+/// project. The conductor itself is registered in that other project, so
+/// what decides is the lease's project, never the sender's own.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-authority"]
 async fn a_conductor_of_another_project_has_no_authority_over_the_recipient() {
     let f = Fixture::new().await;
     let granted = "s10-project-granted";
-    let conductor = f.session("conductor", granted).await;
+    let elsewhere = "s10-project-other";
+    let conductor = f.session("conductor", elsewhere).await;
     let own = f.recipient(granted).await;
-    let other = f.recipient("s10-project-other").await;
+    let other = f.recipient(elsewhere).await;
     f.seed(&Seed::passing(
         &format!("{CONDUCTOR_PREFIX}{granted}"),
         &conductor,
@@ -428,7 +430,9 @@ async fn a_recipient_without_a_project_has_no_conductor() {
 
 /// Condition 2, the sender holds the lease: once the role is granted to
 /// another session, the previous holder's own record (for its old fence)
-/// gives it nothing, and the new holder rings.
+/// gives it nothing, and the new holder rings. A record naming the previous
+/// holder for the lease's current fence, which fails only this condition,
+/// gives it nothing either.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-authority"]
 async fn the_previous_holder_loses_the_authority_when_the_role_moves() {
@@ -442,7 +446,12 @@ async fn the_previous_holder_loses_the_authority_when_the_role_moves() {
     f.seed(&Seed::passing(&lease, &first)).await;
     assert_eq!(f.mail(&first, &recipient).await, pair(RUNG));
 
-    f.seed(&Seed::passing(&lease, &second)).await;
+    let fence = f.seed(&Seed::passing(&lease, &second)).await;
+    assert_eq!(f.mail(&first, &recipient).await, pair(WITHHELD));
+    assert_eq!(f.mail(&second, &recipient).await, pair(RUNG));
+
+    f.record(CONDUCTOR_EVENT, "operator", &first.id, &lease, fence)
+        .await;
     assert_eq!(f.mail(&first, &recipient).await, pair(WITHHELD));
     assert_eq!(f.mail(&second, &recipient).await, pair(RUNG));
 }
@@ -519,27 +528,33 @@ async fn a_record_under_an_event_that_is_not_a_grant_gives_no_authority() {
 }
 
 /// Condition 5, the record's actor is the operator or the maintainer: a
-/// record an agent wrote is not a grant.
+/// record an agent wrote is not a grant, nor is one the daemon wrote (the
+/// actor of its own lease bookkeeping), so only those two actors count.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-authority"]
 async fn a_grant_record_written_by_an_agent_gives_no_authority() {
     let f = Fixture::new().await;
-    let project = "s10-actor";
-    let lease = format!("{CONDUCTOR_PREFIX}{project}");
-    let conductor = f.session("conductor", project).await;
-    let recipient = f.recipient(project).await;
+    for (project, actor) in [("s10-actor-agent", "agent"), ("s10-actor-daemon", "daemon")] {
+        let lease = format!("{CONDUCTOR_PREFIX}{project}");
+        let conductor = f.session("conductor", project).await;
+        let recipient = f.recipient(project).await;
 
-    let fence = f
-        .seed(&Seed {
-            actor: "agent",
-            ..Seed::passing(&lease, &conductor)
-        })
-        .await;
-    assert_eq!(f.mail(&conductor, &recipient).await, pair(WITHHELD));
+        let fence = f
+            .seed(&Seed {
+                actor,
+                ..Seed::passing(&lease, &conductor)
+            })
+            .await;
+        assert_eq!(
+            f.mail(&conductor, &recipient).await,
+            pair(WITHHELD),
+            "{actor}"
+        );
 
-    f.record(CONDUCTOR_EVENT, "operator", &conductor.id, &lease, fence)
-        .await;
-    assert_eq!(f.mail(&conductor, &recipient).await, pair(RUNG));
+        f.record(CONDUCTOR_EVENT, "operator", &conductor.id, &lease, fence)
+            .await;
+        assert_eq!(f.mail(&conductor, &recipient).await, pair(RUNG), "{actor}");
+    }
 }
 
 /// Condition 6, the record names the sender: a grant of this lease and
@@ -649,8 +664,10 @@ async fn an_old_named_hold_with_its_old_named_record_keeps_the_authority() {
 // ── M2: the leases a session may not claim ─────────────────────────────────
 
 /// A session's own claim of the conductor's lease, under its current or an
-/// earlier name, is refused `reserved_lease`, the granted conductor's
-/// renewal of its own included; an ordinary name beside them is granted.
+/// earlier name, is refused `reserved_lease`: on the project's first claim,
+/// while no one holds it, and again once the operator has granted it to
+/// another session, the granted conductor's renewal of its own included;
+/// an ordinary name beside them is granted.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --conductor-authority"]
 async fn a_session_cannot_claim_the_conductors_lease() {
@@ -659,15 +676,24 @@ async fn a_session_cannot_claim_the_conductors_lease() {
     let session = f.session("claimant", project).await;
     let conductor = f.session("conductor", project).await;
     let lease = format!("{CONDUCTOR_PREFIX}{project}");
-    f.seed(&Seed::passing(&lease, &conductor)).await;
+    let names = [CONDUCTOR_PREFIX, LEGACY_PREFIX, "designated:"].map(|p| format!("{p}{project}"));
 
-    for prefix in [CONDUCTOR_PREFIX, LEGACY_PREFIX, "designated:"] {
-        let name = format!("{prefix}{project}");
+    for name in &names {
         assert_eq!(
             f.refused("lease", json!({"name": name, "ttl": 60}), &session.headers)
                 .await,
             "reserved_lease",
-            "{name}"
+            "first claim of {name}"
+        );
+    }
+
+    f.seed(&Seed::passing(&lease, &conductor)).await;
+    for name in &names {
+        assert_eq!(
+            f.refused("lease", json!({"name": name, "ttl": 60}), &session.headers)
+                .await,
+            "reserved_lease",
+            "{name} once granted"
         );
     }
     assert_eq!(
