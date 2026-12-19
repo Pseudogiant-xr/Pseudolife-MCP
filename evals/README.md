@@ -58,12 +58,20 @@ Whether a number is *right* needs a GPU and stays a human gate. Whether it
 is *backed* is pure parsing, and `tests/test_eval_evidence.py` enforces it:
 add a row there in the same change that adds the claim to the docs.
 
-- **Commit the artifact with the claim.** A number whose evidence lives only
-  in a terminal or an untracked working-copy file was never really measured:
-  nothing contradicts it, so no guard test and no currency pass will ever
-  surface it. Both audits (2026-07-17, 2026-07-21) found this failure; the
-  band-ablation significance table shipped with all five replicates
-  untracked and no comparison artifact at all.
+- Commit the summary under `evals/results/` and name it in `Claim.artifacts`.
+  Set `raw_rows_sha256` on each new `Claim` to the 64 lowercase hex digits of
+  the SHA-256 of the exact JSONL file you give the maintainer for the next
+  product release. Keep that file out of Git.
+- The maintainer keeps that file from the merge until the release that
+  attaches it, because two audits found evidence missing that had lived only
+  in an untracked file. A claim whose file cannot be produced at that release,
+  or fails the publication check or its hash, is withdrawn (its number and its
+  `Claim` row removed) or measured again as a new claim before the release is
+  published. A committed `raw_rows_sha256` is never edited to match a different
+  file.
+- Keep the tracked transcripts that tests and gates read alongside the
+  summaries of runs archived in `evals/archived-transcripts.json`.
+  For a new test, commit a small synthetic fixture instead of a run transcript.
 - **Name the measured engine at the claim and in the artifact.** Existing
   frozen-Python evidence keeps its original measurement and stays separate
   from Rust evidence. Publish Rust numbers only from runs against the Rust
