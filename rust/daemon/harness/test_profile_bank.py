@@ -1,4 +1,8 @@
 """Offline checks for the CPU profile driver."""
+import os
+from pathlib import Path
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -110,3 +114,20 @@ class ProfileTests(unittest.TestCase):
             profile.dream_sample(None, lambda: "fixture", False, lambda *args: reports.append(args))
         self.assertEqual(error.exception.fault, profile.TickFault.INELIGIBLE)
         self.assertEqual(reports, [(7, 6, 1, 19)])
+
+    @unittest.skipUnless(os.name == "posix", "Linux profile driver")
+    def test_stalled_shim_is_reaped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shim = Path(folder) / "shim"
+            for exchange in ("", """read -r init
+echo '{"id":1,"result":{}}'
+read -r notice
+read -r call
+echo '{"id":2,"result":{}}'
+"""):
+                shim.write_text("#!/bin/sh\n" + exchange + "exec sleep 5\n")
+                shim.chmod(0o700)
+                before = time.monotonic()
+                with self.assertRaises(TimeoutError):
+                    profile.shim_first(shim, timeout=.2)
+                self.assertLess(time.monotonic() - before, 3)

@@ -1,5 +1,6 @@
 """Start the CPU profile in the disposable PostgreSQL network namespace."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -64,6 +65,13 @@ def memory(pid, field):
     return int(status.split(field + ":")[1].split()[0])
 
 
+def sample_rss(pid, stop):
+    samples = []
+    while not stop.wait(.1):
+        samples.append(memory(pid, "VmRSS"))
+    return samples
+
+
 def run(args):
     import resource
 
@@ -107,8 +115,16 @@ def run(args):
                         call(client, "fact_get", SLOT)
                     with step(6, "fact_set"):
                         call(client, "fact_set", dict(SLOT, value="probe"))
-                result.update(workload(args.runs, args.bin / "pseudolife-stdio", stub.claim,
-                                       dreams=args.mode in ("empty", "claim")))
+                stop = threading.Event()
+                with ThreadPoolExecutor(1) as pool:
+                    rss = pool.submit(sample_rss, daemon.pid, stop)
+                    try:
+                        result.update(workload(args.runs, args.bin / "pseudolife-stdio",
+                                               stub.claim, dreams=args.mode in ("empty", "claim")))
+                    finally:
+                        stop.set()
+                samples = rss.result()
+                result.update(workload_samples=len(samples), workload_max_kib=max(samples, default=None))
             result["peak_kib"] = memory(daemon.pid, "VmHWM")
         finally:
             if daemon.poll() is None:

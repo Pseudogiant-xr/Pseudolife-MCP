@@ -7,6 +7,7 @@ import http.client
 import json
 import math
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -177,9 +178,17 @@ def hook(i):
             raise ValueError("hook failed")
 
 
-def shim_first(binary):
+def shim_first(binary, timeout=120):
+    # The Linux driver probes the shim on the main thread, before parallel work.
+    def expired(*_):
+        raise TimeoutError()
+
     start = time.perf_counter_ns()
-    with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+    proc = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, timeout)
+
         def send(method, params, number=None):
             request = dict(jsonrpc="2.0", method=method, params=params)
             if number is not None:
@@ -201,6 +210,14 @@ def shim_first(binary):
         if proc.wait(timeout=30):
             raise ValueError("shim failed")
         return duration
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        proc.stdin.close()
+        proc.stdout.close()
 
 
 def parallel(n, width):

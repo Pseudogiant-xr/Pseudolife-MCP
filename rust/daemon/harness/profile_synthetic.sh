@@ -38,6 +38,12 @@ cell prime
 sql 'ALTER DATABASE profile RENAME TO profile_template'
 for mode in main empty claim; do
     sql 'CREATE DATABASE profile TEMPLATE profile_template'
+    sudo -n docker exec -i "$cid" psql -X -qAt -v ON_ERROR_STOP=1 -p 15436 \
+        -U pseudolife -d profile > "$root/$mode.sizes" <<'SQL'
+SELECT pg_database_size(current_database());
+SELECT format('SELECT %L, count(*) FROM %I;', tablename, tablename)
+FROM pg_tables WHERE schemaname='public' ORDER BY tablename \gexec
+SQL
     cell "$mode"
     sql 'DROP DATABASE profile'
 done
