@@ -134,12 +134,15 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    of the last completed product release. For each distinct `raw_rows_sha256`
    on added or revised claims (including unchanged IDs), run the publication
    check on the raw file and verify its SHA-256 against the committed value.
-   Attach missing files to the draft as `eval-rows-<sha256>.jsonl`. Download
-   every required attachment, including any already present on retry, and
-   verify its SHA-256 again. If rows are missing, the scan fails or a hash
-   differs, pause publication and ask the maintainer for matching, cleared
-   rows. Have the maintainer repair any mismatched draft attachment with the
-   checked file, then repeat this step with fresh downloads before publishing.
+   If rows are missing, the scan fails or the file hash differs, pause
+   publication and ask the maintainer for matching, cleared rows.
+   Attach missing files to the draft as `eval-rows-<sha256>.jsonl`. Publish
+   only when a fresh download of every required attachment from the draft,
+   including any already present on retry, hashes to the SHA-256 in both
+   its name and the committed claim. Retry transient download failures.
+   If an attachment remains unreadable or its hash differs, have the
+   maintainer confirm the release is still a draft, replace that attachment
+   with the checked file and repeat verification with fresh downloads.
    Never cut a data-only release.
 3. **The release workflow and its one approval**: publishing the GitHub
    release triggers `.github/workflows/release.yml`. The `guards` job checks
