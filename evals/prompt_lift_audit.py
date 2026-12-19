@@ -184,7 +184,20 @@ def train_on_test_overlap() -> dict | None:
             "total": sum(v["answer_session_in_training"] for v in by.values())}
 
 
+def require_transcripts() -> None:
+    """The glob must see every historical run before we compute the census."""
+    archive = json.loads((REPO / "evals/archived-transcripts.json").read_text(encoding="utf-8"))
+    missing = sum(
+        not (RESULTS / path.name).is_file()
+        for row in archive["files"]
+        if (path := Path(row["path"])).match("longmemeval-*.jsonl")
+    )
+    if missing:
+        raise SystemExit(f"{missing} missing transcripts. Run python evals/restore_transcripts.py")
+
+
 def main() -> None:
+    require_transcripts()
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO,
                           capture_output=True, text=True, check=False).stdout.strip()
     artifact = {

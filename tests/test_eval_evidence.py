@@ -9489,7 +9489,7 @@ for _cid, _needle, _art, _val, _stated in [
 # ── the prompt-example lift audit (2026-09-05) ────────────────────────────
 # The CHANGELOG's blast-radius sentence for the Northern Flicker example is a
 # set of measured counts, not a narrative: they come from
-# `evals/prompt_lift_audit.py`, which recomputes them from committed rows.
+# `evals/prompt_lift_audit.py`, which recomputes them from restored and tracked rows.
 LIFT_AUDIT = RESULTS + "prompt-example-lift-audit-20260905.json"
 LIFT_CENSUS = RESULTS + "c2op-count-census.json"
 _LIFT_ERA = "affe2881_cortex_by_variant_and_era"

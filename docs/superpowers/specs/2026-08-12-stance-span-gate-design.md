@@ -40,7 +40,7 @@ stays v5 and the stance/span plumbing ships dormant:
   refusal despite the answer being in the served current fact
   (stance-in-context makes the answerer timid — a serving-side
   interaction). Artifacts:
-  `longmemeval-ku-oracle-qwen-27b-sgku-{v5,v8,v9}.{jsonl,summary.json}`,
+  `longmemeval-ku-oracle-qwen-27b-sgku-{v5,v8,v9}.summary.json` ([raw rows](../../../evals/archived-transcripts.json)),
   `stance-ku-paired-verdict.json`.
 - Gate 4: extraction-level evidence only (82/82 quotes verified,
   single-note easy mode); `contend` not proposed
@@ -105,7 +105,7 @@ correctness on live dreams, supersession churn, hybrid-arm health) and
 a v11 iteration targeting the residual drift (slot-naming stability;
 the hybrid −0.038 and jaccard 0.49 are its baseline to beat). Artifacts:
 `stance-probe-20260813-v10.json`, `qwen-27b-sg2-v10-r{1,2}.json`,
-`longmemeval-ku-oracle-qwen-27b-sg2-{v5,v10}.{jsonl,summary.json}`,
+`longmemeval-ku-oracle-qwen-27b-sg2-{v5,v10}.summary.json` ([raw rows](../../../evals/archived-transcripts.json)),
 `stance-v10-ku-paired-verdict.json`, `bank-drift-sg2-v5-vs-v10.json`,
 `bank-drift-crosswindow-v5-floor.json`.
 
