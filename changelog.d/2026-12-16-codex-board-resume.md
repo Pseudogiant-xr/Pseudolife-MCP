@@ -1,2 +1,0 @@
-### Fixed (2026-12-16 — Codex board access after resume)
-- Resumed Codex board calls briefly retry a busy saved address while the previous shim releases it. The call keeps the same address and can complete without asking again. A later board call can verify and use a grant that arrived after an earlier call fell back. Slow optional live delivery leaves time for pull, and short-deadline listings can return a reduced roster with a warning while the attachment is pending. Ordinary memory calls remain available.
