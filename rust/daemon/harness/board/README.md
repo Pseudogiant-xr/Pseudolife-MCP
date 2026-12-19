@@ -155,7 +155,11 @@ writes the offline four-dimension embedding fixture and its config,
 initializes the full service, and requires board sends to take the service
 clock's next tick: above a stamp only that clock holds, strictly between
 memory ticks on either side, and below what the reseed a restart runs reads
-back from the board's stored high-water mark. `--host-identity` is the only
+back from the board's stored high-water mark. `--conductor-authority` tests
+through dispatch and SQL when a session's mail carries the conductor's
+authority: each condition of the grant check beside a near miss that fails
+only it, the role leases a session may not claim, and the daemon's own grant
+read back by the check. `--host-identity` is the only
 test of the host-route guards through dispatch and SQL: the owner check on a
 `host_unattended` receipt, the foreign-principal guard in `host::taken` and
 the per-route advisory lock. `--t3-rings` runs the board wake phase 2a
