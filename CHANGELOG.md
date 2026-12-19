@@ -8,6 +8,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.31.0] - 2026-12-20 — Console recovery, fewer board notices and retrieval reports
 
+### Upgrading Codex hooks
+
+This release changes the plugin version file. Codex 0.164 and later tie
+hook approvals to the whole bundle. With your consent, the updater can
+reapprove eligible hooks with unchanged commands after verifying the
+release. Once the new bundle is installed, hooks without a current
+approval stop running. Review them in `/hooks` or **Settings > Hooks** in
+the Codex app, then start a new session. If the refresh was deferred or
+failed, follow the updater's recovery instructions before checking the
+installed bundle.
+
 ### Added (2026-12-19 — Advance notice for older installations)
 - When a Python daemon, a Python client's tunnel autostart or an unfinished
   bank import blocks an upgrade, `update` now warns that releases published
