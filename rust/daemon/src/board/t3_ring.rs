@@ -36,6 +36,8 @@ pub const BACKSTOP: f64 = 1800.0;
 /// The recipient's own shim may claim during an open turn this long after
 /// the ring was due, its attachment opened, and any `retry_at`.
 pub const OPEN_TURN_WAIT: f64 = 60.0;
+/// A busy host can defer initial mail only until this age from the original due time.
+const BUSY_LIMIT: f64 = 600.0;
 /// A Stop-gate block holds every ring it took this long.
 pub const GATE_HOLDOFF: f64 = 60.0;
 /// The recipient's own shim retries its own faults after these delays.
@@ -1071,6 +1073,7 @@ pub async fn claim(
     owners: &[String],
     now: f64,
     events: &mut Vec<Event>,
+    probe_busy: bool,
 ) -> Result<Vec<Value>> {
     let exec = Executor::of(caller, owners);
     if !exec.declared() {
@@ -1113,6 +1116,7 @@ pub async fn claim(
             )
             .await?
             .get(0);
+        let mut probe = None;
         for i in order {
             let ring = &rings[i];
             if !claimable(ring, now)
@@ -1120,6 +1124,25 @@ pub async fn claim(
                 || !can_carry(&exec, ring, &recipient, now, true)
                 || !cap_free(c, ring, &recipient, now).await?
             {
+                continue;
+            }
+            // A status request has no token and takes no hold. A retry or
+            // older eligible mail must still win, as must every grant.
+            if !ring.grant()
+                && caller.agent_id == recipient.agent_id
+                && ring.state == "pending"
+                && ring.retry_at.is_none()
+                && t3::turn_running(&recipient.t3)
+                && probe_busy
+                && now < ring.ring_at + BUSY_LIMIT
+            {
+                probe.get_or_insert_with(|| {
+                    json!({
+                        "probe": true, "agent_id": recipient.agent_id,
+                        "thread_id": recipient.host_thread_id, "env": recipient.host_env,
+                        "generation": recipient.host_generation,
+                    })
+                });
                 continue;
             }
             let token = random_hex(16);
@@ -1145,6 +1168,9 @@ pub async fn claim(
                 "generation": recipient.host_generation,
                 "count": count.max(1),
             }));
+        }
+        if !mail_held && let Some(probe) = probe {
+            claims.push(probe);
         }
     }
     Ok(claims)
@@ -1508,6 +1534,7 @@ impl super::store::Store {
         principal: &str,
         agent_id: &str,
         credential: &str,
+        probe_busy: bool,
     ) -> Result<Vec<Value>> {
         let tx = client.transaction().await?;
         let caller = self
@@ -1518,7 +1545,15 @@ impl super::store::Store {
         }
         let now = super::store::now();
         let mut events = Vec::new();
-        let claims = claim(&tx, &caller, &self.owners.list(), now, &mut events).await?;
+        let claims = claim(
+            &tx,
+            &caller,
+            &self.owners.list(),
+            now,
+            &mut events,
+            probe_busy,
+        )
+        .await?;
         super::store::append(&tx, events, now, None).await?;
         super::db::commit(tx).await?;
         Ok(claims)

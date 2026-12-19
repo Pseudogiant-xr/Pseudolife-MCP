@@ -1288,6 +1288,25 @@ nothing for a non-listening Claude row, sends a non-listening Codex row to
     turn, whose Stop the gate then allows. Counting from the attachment's
     opening means a ring that waited through a release is not claimed in
     the first minute of the resume, so the resumed turn reads it first.
+- **Initial mail during an observed turn (#2441, 19 December 2026).**
+  After those floors, an executor advertising `x-pl-host-probe: show`
+  alongside the claim stripping header gets one tokenless `probe: true`
+  offer under `host_claims` for its own pending mail while the reported
+  turn is above its owned end. Only mail with no retry deadline and less
+  than 600 seconds since `ring_at` qualifies. An eligible retry or older
+  mail can still claim instead. Grants are independent.
+  The offer carries the agent, thread, environment and route generation.
+  The shim checks its own binding and invokes the same trusted CLI with
+  `thread show --messages 0 --json <thread>`. Only a successful reply for
+  that thread with running status, matching active and latest run IDs,
+  no pending requests or thread wait, no archive, settlement or snooze,
+  empty messages and no error defers the send. The probe has a two-second
+  process timeout. Nothing is claimed, charged or marked read. The next
+  poll starts fresh. Idle or uncertain results trigger an immediate
+  ordinary selection via `agents` without the probe header, so a racing
+  acknowledgement, gate block or release is taken into account. The
+  usual fence and binding checks still apply. Old clients and daemons
+  retain the original rule. No update to the plugin is needed.
 - It offers at most one mail claim per recipient, and that recipient's
   other mail rings are then held by it. Lease-grant rings are never held
   and are claimed alongside.
@@ -1662,13 +1681,11 @@ update` (the conductor's ruling under the maintainer's delegation of
      `host_unconfirmed` text says the board will not send that notice
      again; here the second ring's notice carries both messages.
 6. **A notice queued behind a long turn.** An attached recipient is in a
-   long turn. No originator may claim while it is attached, and its own
-   shim claims only between turns, so usually nothing queues behind the
-   turn, and the Stop gate makes the turn acknowledge the mail before it
-   ends. After a ring has been due for 60 s its own shim claims anyway
-   (§4.5), so a notice queues behind the turn; the gate then allows that
-   turn's Stop, and the queued notice starts the turn that reads it. One
-   ring, one turn either way.
+   long turn. No originator may claim while it is attached. After the
+   first minute the recipient can still read and acknowledge both messages
+   without a queued notice while T3 confirms it is running (§4.5). The
+   Stop gate can block on unread mail. At ten minutes from due the shim
+   can claim even during a confirmed long turn.
 7. **A hard kill 110 s after the turn.** A sender on another machine gets
    `pending` / `recipient_executor`. If the recipient's heartbeat claims
    before the kill, the send starts a turn. If not, the recipient stops
@@ -1751,8 +1768,8 @@ is a guard that acts for the maintainer.
   nothing.
 - A notice can still queue behind a running turn in three cases: the
   recipient's own shim claims on a heartbeat just as a user's prompt
-  starts a turn the relay has not yet shown; a ring due for 60 s is
-  claimed during a long turn (§4.5); or a send races a resume within the
+  starts a turn the relay has not yet shown; a ring can still be
+  claimed during a long turn after the applicable deadline (§4.5); or a send races a resume within the
   heartbeat window. The queued notice is still the ring's one turn, or
   costs one short extra turn when the racing turn already read the mail;
   the cap bounds it.
@@ -1796,7 +1813,9 @@ is a guard that acts for the maintainer.
   remains.
 - If a stood-down row's hooks stop working later (a plugin copy that no
   longer parses), its turns read as open: its own shim claims only by the
-  60 s rule, and holds end by the session-gone rule or the backstop. The
+  open-turn rule. A stale running report can add up to 540 seconds and
+  the recipient can be released before then, leaving no executor if the
+  originator has also left. Holds end by the session-gone rule or the backstop. The
   next attach after the plugin is repaired restores the normal path.
 - `sent` proves T3 accepted the message, not that the model read the mail.
 - A process of the owner's principal can post or relay a turn end for its
@@ -2191,7 +2210,7 @@ Each test is watched RED before its fix. Near-miss cases are marked
       replaced process, whether that end was tagged with the old id,
       untagged (written with no marker, as under an older shim or a
       refused route), or never received by the daemon (near-miss pair).
-    - A ring due for 60 s is offered to the recipient's own shim during an
+    - Without the busy check, a ring due for 60 s is offered to the recipient's own shim during an
       open turn (near-miss: at 59 s it is not), once `now` reaches the
       latest of due plus 60 s, attachment opening plus 60 s and
       `retry_at`: a ring that waited through a release is not offered in

@@ -594,6 +594,9 @@ async fn request(
             HeaderValue::from_static(t3_claims::STRIP),
         );
     }
+    if action == "heartbeat" && config.executor.is_some() {
+        headers.insert("x-pl-host-probe", HeaderValue::from_static("show"));
+    }
     let response = client
         .post(format!("{}/api/coordination/{action}", config.url))
         .headers(headers)
@@ -2662,6 +2665,25 @@ impl Adapter {
         if self.closing.load(Ordering::Acquire) {
             return Vec::new();
         }
+        if let Some(offer) = claims
+            .iter()
+            .find(|v| v["probe"] == true && v.get("token").is_none())
+        {
+            let owned = me.clone();
+            let offer = offer.clone();
+            self.tasks
+                .spawn(async move { owned.check_busy(offer).await });
+        }
+        self.carry_tokens(claims, sent_at, me)
+    }
+
+    // A fresh selection after an idle answer must not start another probe.
+    fn carry_tokens(
+        &self,
+        claims: Vec<Value>,
+        sent_at: tokio::time::Instant,
+        me: Arc<Self>,
+    ) -> Vec<Carried> {
         claims
             .iter()
             .filter_map(Claim::parse)
@@ -2678,6 +2700,44 @@ impl Adapter {
                 }
             })
             .collect()
+    }
+
+    async fn check_busy(self: Arc<Self>, offer: Value) {
+        let Some(executor) = self.config.executor.as_ref() else {
+            return;
+        };
+        let host::Detected::Route { thread_id, env } = &self.config.host else {
+            return;
+        };
+        let (bank, agent) = {
+            let mailbox = self.mailbox.lock().await;
+            (
+                mailbox.context.bank_id.clone(),
+                mailbox.identity["agent_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            )
+        };
+        if offer["agent_id"] == agent
+            && offer["thread_id"] == *thread_id
+            && offer["env"] == *env
+            && executor.env == *env
+            && let Some(generation) = offer["generation"].as_i64().filter(|g| *g > 0)
+            && saved_binding(&self.config, &bank, &agent, &self.bound()).await == Some(generation)
+            && t3_exec::busy(&executor.cli, thread_id, &self.cancel).await
+        {
+            return;
+        }
+        if self.cancel.is_cancelled() || self.closing.load(Ordering::Acquire) {
+            return;
+        }
+        // No claim existed while the CLI ran. Ask for a new locked selection
+        // so an intervening ACK, gate block or detach takes precedence.
+        let sent_at = tokio::time::Instant::now();
+        if let Ok(mut reply) = self.post_retry("agents", &json!({"limit":1})).await {
+            self.carry_tokens(t3_claims::take(&mut reply), sent_at, self.clone());
+        }
     }
 
     /// One claim (§4.4): refuse it from `claimed` when this shim may not

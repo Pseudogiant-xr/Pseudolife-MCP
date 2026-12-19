@@ -249,6 +249,7 @@ impl Board {
                         lease_grant: false,
                         maintainer_proof: None,
                         claim: false,
+                        probe_busy: false,
                         grant_fence: None,
                     },
                 )
@@ -354,6 +355,7 @@ impl Store {
                 lease_grant: true,
                 maintainer_proof: None,
                 claim: false,
+                probe_busy: false,
                 grant_fence: Some(fence),
             },
         )
