@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "daemon-image",
+  "before": "a8cb2b02f923763f",
+  "fingerprint": "b68cb683f6b0bd26",
+  "reason": "the daemon image builds from bases named by tag and the digests those tags already named, the model proof starts the same pgvector image by digest, and the proof's compose lines are written out whole with its logs, teardown and model-cache hand-back moved from an exit trap into three always() steps of a few seconds each, so the job builds, pulls and runs what it did"
+}

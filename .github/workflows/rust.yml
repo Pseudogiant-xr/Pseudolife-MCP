@@ -1771,37 +1771,37 @@ jobs:
         env:
           W3J_RUST_TOKEN: w3j-disposable-ci-token
           W3J_MODELS_CACHE: ${{ runner.temp }}/daemon-models
+        # Each compose line is written out whole: the pin guard reads a docker
+        # command only as a plain line of a flat step, so the logs, the
+        # teardown and the cache's hand-back run as steps of their own below.
         run: |
-          project="w3j-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           mkdir -p "$W3J_MODELS_CACHE"
           # The image's daemon runs as 10001:10001 and the model tree is
-          # owner-only; cleanup hands the cache back for actions/cache.
+          # owner-only; a later step hands the cache back for actions/cache.
           sudo chown -R 10001:10001 "$W3J_MODELS_CACHE"
-          cat > "$RUNNER_TEMP/model-cache.yml" <<'YAML'
-          volumes:
-            models:
-              driver: local
-              driver_opts:
-                type: none
-                o: bind
-                device: ${W3J_MODELS_CACHE}
-          YAML
-          compose() {
-            docker compose -p "$project" -f ops/docker-compose.rust.yml -f "$RUNNER_TEMP/model-cache.yml" "$@"
-          }
-          cleanup() {
-            result=$?
-            if [ "$result" -ne 0 ]; then compose logs || true; fi
-            compose down --volumes || result=1
-            sudo chown -R "$(id -u):$(id -g)" "$W3J_MODELS_CACHE" || result=1
-            exit "$result"
-          }
-          trap cleanup EXIT
-          compose run --rm --no-deps rust-daemon pseudolife-daemon provision models
-          compose up --no-build --wait --wait-timeout 180
+          docker compose -p "w3j-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f ops/docker-compose.rust.yml -f rust/ci/compose-model-cache.yml run --rm --no-deps rust-daemon pseudolife-daemon provision models
+          docker compose -p "w3j-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f ops/docker-compose.rust.yml -f rust/ci/compose-model-cache.yml up --no-build --wait --wait-timeout 180
           python rust/daemon/container_probe.py --timeout 180
-          compose logs --no-color rust-daemon > "$RUNNER_TEMP/rust-daemon-startup.log"
+          docker compose -p "w3j-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f ops/docker-compose.rust.yml -f rust/ci/compose-model-cache.yml logs --no-color rust-daemon > "$RUNNER_TEMP/rust-daemon-startup.log"
           python rust/daemon/container_probe.py --startup-log "$RUNNER_TEMP/rust-daemon-startup.log"
+      # The three steps below run whether the proof passed or failed. Compose
+      # reads both files again for logs and down, so they repeat its env.
+      - name: Show the daemon's compose logs
+        if: always() && steps.image-inputs.outputs.needed == 'true'
+        continue-on-error: true
+        env:
+          W3J_RUST_TOKEN: w3j-disposable-ci-token
+          W3J_MODELS_CACHE: ${{ runner.temp }}/daemon-models
+        run: docker compose -p "w3j-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f ops/docker-compose.rust.yml -f rust/ci/compose-model-cache.yml logs
+      - name: Remove the daemon's compose project
+        if: always() && steps.image-inputs.outputs.needed == 'true'
+        env:
+          W3J_RUST_TOKEN: w3j-disposable-ci-token
+          W3J_MODELS_CACHE: ${{ runner.temp }}/daemon-models
+        run: docker compose -p "w3j-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -f ops/docker-compose.rust.yml -f rust/ci/compose-model-cache.yml down --volumes
+      - name: Hand the model cache back to the runner
+        if: always() && steps.image-inputs.outputs.needed == 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/daemon-models"
       - name: Prove network-disabled model reads after a cold restart
         if: steps.image-inputs.outputs.needed == 'true'
         run: |
@@ -1809,7 +1809,7 @@ jobs:
           # The daemon account reads the owner-only model tree; hand it back after.
           sudo chown -R 10001:10001 "$RUNNER_TEMP/daemon-models"
           trap 'sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/daemon-models"' EXIT
-          python rust/daemon/harness/image_model_proof.py --image w3j-daemon-rust:prep --postgres-image pgvector/pgvector:0.8.7-pg18-bookworm --models "$RUNNER_TEMP/daemon-models" --out "$RUNNER_TEMP/image-model-proof.json"
+          python rust/daemon/harness/image_model_proof.py --image w3j-daemon-rust:prep --postgres-image pgvector/pgvector:0.8.7-pg18-bookworm@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782 --models "$RUNNER_TEMP/daemon-models" --out "$RUNNER_TEMP/image-model-proof.json"
       - name: Retain network-disabled model proof
         if: always() && steps.image-inputs.outputs.needed == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
