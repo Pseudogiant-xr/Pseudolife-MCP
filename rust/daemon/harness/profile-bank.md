@@ -42,9 +42,12 @@ One untimed start initialized the template with the run's writer.
 Each row below starts a new process with a fresh home on a separate
 database clone. These are single starts with warm filesystem caches
 possible. They exclude the first identity setup and any migration.
-RSS is in millions of KiB. Load is the one-minute average at each end.
+The lifetime high-water mark includes startup and is only an upper
+bound on resident memory during the workload. The private run recorded
+idle VmRSS and lifetime VmHWM. It did not sample workload RSS separately,
+and no further private run was authorized. RSS is in millions of KiB. Load is the one-minute average at each end.
 
-| Run | Ready (s) | Idle RSS | Peak RSS | Load |
+| Run | Ready (s) | Idle RSS | Lifetime peak RSS | Load |
 | --- | ---: | ---: | ---: | --- |
 | Interleaved | 9.84 | 5.2 | 6.6 | 3.51 to 3.54 |
 | Interleaved, timed stages | 10.53 | 5.2 | 6.3 | 3.54 to 5.47 |
@@ -76,8 +79,11 @@ cause of its 100-second outlier. Neither dream run needed a retry.
 | briefing | 31.40 | 31.47 | 31.50 | 33.47 |
 
 The fresh HTTP session added **0.95 ms** between medians on the same
-fact read. This isolates the setup and teardown a forwarded operation
-pays. It excludes spawning the shim. The shim row includes launch and
+fact read in a Python wire benchmark. This is a proxy for the cost of
+session setup and teardown. Each exchange opens a TCP connection here.
+The [shim](../../shim/src/upstream.rs) builds one HTTP client per
+forwarded operation and can reuse connections within it. The exact
+saving from reusing a session in the shim remains unmeasured. The shim row includes launch and
 initialization but stops at the answer, before shutdown.
 
 ### Where the time went
@@ -145,15 +151,20 @@ Use a Linux development guest with a local Docker engine, passwordless
 `sudo` for Docker and `nsenter`, Python 3.11 or later, and the pinned
 CPU model bundle and compatible ONNX Runtime already installed. Run
 from the checkout root as an unprivileged user. Check space on the
-build and Docker volumes before starting.
+build and Docker volumes before starting. On a shared host, check the
+agent board for both guests before each heavy step, reserve a quiet
+window and recheck the board. Wait for existing holders and stop if a
+suite starts. Use the guest's registered lease name. If the lease CLI
+is on the coordinating machine, wrap the remote command there instead.
 
 ```sh
 python3 -m pytest rust/daemon/harness/test_profile_bank.py -q
-docker build -t pseudolife-pg:18 -f ops/Dockerfile.pg ops
-(cd rust && cargo build --release --locked --bin pseudolife-daemon --bin pseudolife-stdio)
+export LEASE="full-suite@$(hostname)"
+pseudolife-mcp lease check "$LEASE" -- docker build -t pseudolife-pg:18 -f ops/Dockerfile.pg ops
+(cd rust && pseudolife-mcp lease check "$LEASE" -- cargo build --release --locked --bin pseudolife-daemon --bin pseudolife-stdio)
 export MODELS=/absolute/path/to/provisioned/bundle
 export ORT_DYLIB_PATH=/absolute/path/to/libonnxruntime.so
-RUNS=8 bash rust/daemon/harness/profile_synthetic.sh
+pseudolife-mcp lease check "$LEASE" -- env RUNS=8 bash rust/daemon/harness/profile_synthetic.sh
 ```
 
 The bundle contains `embedding/` and `reranker/`. The launcher prints
@@ -172,6 +183,65 @@ The launcher removes its container and anonymous volume on exit. It
 leaves the per-run logs and numeric results in the scratch directory.
 After an interrupted host session, verify removal of the specific
 container and volume before repeating.
+
+### Synthetic memory check
+
+On the same class of Linux guest, driver `e9fbd4be8` with the original
+release binaries sampled VmRSS every 100 ms during the eight-iteration
+main workload. The synthetic clone started at 10,598,079 bytes with
+zero entries and facts, 11 relations, three metadata rows, one
+coordination event and one retrieval event. All other tables were empty.
+The maximum of 43 workload samples was **2,017,624 KiB**, compared with
+1,944,276 KiB idle. Short peaks can fall between samples. This verifies
+the sampler only. It cannot estimate the populated bank's workload RSS.
+
+## Repeating the populated run with an authorized seed
+
+Use only a separately authorized disposable seed on an isolated guest.
+The synthetic launcher always starts empty. For a populated rerun use
+its container setup, SQL helper and cell function in a private copy of
+the launcher, with the changes below. Never point it at an existing
+server. Use the same lease and board checks as above.
+
+1. Use a fresh directory outside Git with mode 700, umask 077 and core
+   dumps disabled. Verify that the guest has no scheduled backup or
+   external crash collector and at least 8 GiB free on both volumes.
+   Send all output, including errors and cell results, to files there.
+   Record the new container ID and anonymous volume name immediately.
+   Keep the container on `--network none`, with no published ports or
+   persistent mounts. Verify only loopback is present before startup.
+2. Before `cell prime`, validate the authorized plain SQL dump with
+   `mirror.seed.dump_complete`. Create the no-login role
+   `pseudolife_shadow` through the helper on `postgres`. Stream the
+   decompressed dump to `psql -X -v ON_ERROR_STOP=1 --single-transaction
+   -U pseudolife -p 15436 -d profile -f -` via `docker exec -i` on
+   that container. Enable pipeline failure propagation. Refuse a schema
+   version other than 62 or a table set different from the artifact.
+   Record database size and all counts locally before cleanup.
+3. In `profile`, execute the SQL returned by
+   `mirror.seed.credential_sql(secrets.token_hex(32))` using a fresh
+   in-process secret. Truncate `client_sessions` and all six
+   `coordination_*` tables together. Remove the `coordination_bank_id`
+   key from `meta`. Check that credential verification succeeded and
+   the seven tables are empty. Stop on any error. Delete the disposable
+   input files immediately after verification. Never load archived
+   configuration, tokens or keys.
+4. Set `RUNS=40`. Keep the generated config, stub, one writer and new
+   home per cell. Prime once, rename `profile` to `profile_template`,
+   then create `profile` from that template before each cell. Drop only
+   the disposable clone after its process exits. Run main, instrumented
+   main, empty, claim and instrumented claim in order. Give each a
+   distinct directory, passing the corresponding mode and binary
+   directory separately. Keep the client unchanged. Record load before
+   and after each cell. Use the current driver's `workload_max_kib`
+   and `workload_samples` for workload memory.
+5. On interruption, stop only the owned driver and children. Use the
+   recorded container ID to remove that container and its anonymous
+   volume, then verify both are absent by ID and volume name. Remove
+   the private working directory, including logs and any remaining
+   disposable inputs, and record deletion time and sizes privately.
+   Repeat from a fresh seed only with authorization. Export only
+   approved aggregate numbers, never rows, traces or error text.
 
 ## Measurement boundaries
 
