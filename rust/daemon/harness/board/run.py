@@ -41,6 +41,7 @@ HARNESS = HERE.parent
 REPO = HARNESS.parents[2]
 sys.path.insert(0, str(HARNESS))
 sys.path.insert(0, str(REPO))
+import candidate_record  # noqa: E402
 import daemons  # noqa: E402
 from rust.harness_support import readiness  # noqa: E402
 from rust.harness_support.audit_oracle import (  # noqa: E402
@@ -600,15 +601,15 @@ def recorded_scenarios() -> list[str]:
 def main() -> int:
     ap = argparse.ArgumentParser(allow_abbrev=False)
     # live, mutants, --record and the mixed chain are parsed only to refuse.
-    ap.add_argument("mode", choices=["golden", "live", "mutants"])
+    ap.add_argument("mode", choices=["golden", "live", "oracle", "mutants"], metavar="golden")
     ap.add_argument("--rust-bin", required=True, type=Path)
     ap.add_argument("--only", nargs="+", choices=[*S.SCENARIOS, "mixed"])
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--record", action="store_true", help=argparse.SUPPRESS)
-    args = ap.parse_args()
     recorded = recorded_scenarios()
-    retired = (f"{args.mode} mode" if args.mode != "golden" else "--record" if args.record
-               else "the mixed chain (--only mixed)" if "mixed" in (args.only or []) else None)
+    candidate_record.refuse_oracle_record(ap, RETIRED.format(what="--record", recorded=", ".join(recorded)))
+    args = ap.parse_args()
+    retired = (f"{args.mode} mode" if args.mode != "golden" else
+                "the mixed chain (--only mixed)" if "mixed" in (args.only or []) else None)
     if retired:
         ap.error(RETIRED.format(what=retired, recorded=", ".join(recorded)))
     if not recorded:

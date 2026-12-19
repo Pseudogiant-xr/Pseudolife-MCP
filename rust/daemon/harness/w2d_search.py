@@ -1,17 +1,12 @@
-"""W2-D live differential harness for GET /api/search and the MCP
-memory_search tool: the Python daemon (oracle) against the Rust daemon,
-scenario by scenario, each on its own copy of one seeded disposable bank.
-MCP cases compare each daemon's tools/call structured content (an error
-result as status 422) under the same rules as the REST bodies.
+"""W2-D golden replay for GET /api/search and MCP memory_search.
 
-usage:
-  python w2d_search.py live    --rust-bin PATH [--only NAME ...] [--out FILE] [--record]
-  python w2d_search.py golden  --rust-bin PATH [--only NAME ...] [--out FILE]
-  python w2d_search.py mutants --rust-bin PATH_BUILT_WITH_FEATURE_MUTANTS [--only NAME ...]
+Replay needs a seeded template and local snapshots. Neither ships here.
+For the offline comparator checks from the repository root:
+  python -m pytest -q rust/daemon/harness/test_w2d_controls.py
 
 Per case it compares the status, the content type and the body by value
-(exact, with the declared rules below). After every scenario it dumps both
-banks and diffs every table; ``retrieval_events`` rows are compared field by
+(exact, with the declared rules below). After every scenario it compares each
+table with the recorded state; ``retrieval_events`` rows are compared field by
 field with the float rule. Exit status 0 only when nothing differs.
 
 Declared rules, never applied by hand:
@@ -33,9 +28,7 @@ Declared rules, never applied by hand:
 Environment: ORT_DYLIB_PATH, PSEUDOLIFE_DAEMON_ONNX_DIR (Qwen3 export) and
 PSEUDOLIFE_DAEMON_RERANK_DIR (the pinned ``reranker`` directory installed by
 ``pseudolife-daemon provision models``) for the Rust side; arbitrary exports
-are refused. A requested rerank with either side's reranker disabled fails this
-harness; the Python oracle needs the cross-encoder in its HF cache, since both
-daemons run with HF_HUB_OFFLINE=1 (``ops/Dockerfile.mirror-runner`` bakes it).
+are refused. A requested rerank with the reranker disabled fails this harness.
 PSEUDOLIFE_TEST_PG_HOST_PORT / the test login for the bank.
 """
 from __future__ import annotations
@@ -55,6 +48,7 @@ _DATABASE_TURN_MARKER = Path.home() / ".pseudolife-mcp/locks/test-postgres.turn-
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import candidate_record  # noqa: E402
 import daemons  # noqa: E402
 import dbstate  # noqa: E402
 import pgdisposable  # noqa: E402
@@ -77,28 +71,6 @@ CLOCK_COLUMNS = {
     ("slot_reads", "first_read_at"): "clock: wall clock per read",
     ("retrieval_uses", "created_at"): "clock: wall clock per use label (storage/postgres.py:2199)",
 }
-# Each deliberate break (rust/daemon/src/mutants.rs, `--features mutants`)
-# and the scenario that must catch it. Multi-band presets are retired (R11,
-# maintainer 2026-11-02) and refuse Rust startup, so the continuum suites and
-# the two breaks only a multi-band bank reaches (depth recency, a filtered
-# tier) are gone; run.py's retired-layout refusals cover the refusal.
-MUTANTS = {"search-skip-event": "log-off-control", "search-no-access-bump": "default",
-           "search-timeline-unsorted": "timeline", "search-chronicle-limit": "default",
-           "search-no-contiguity": "contiguity", "search-rrf-off": "rrf-pool",
-           "search-no-cortex": "default", "search-rerank-unfused": "margin-gate",
-           "search-neighbours-reversed": "contiguity",
-           "search-cortex-stripped-q": "default", "w2d-cortex-skip-slot-reads": "default",
-           "mcp-search-no-dedup": "mcp-search", "mcp-search-no-correct-with": "mcp-search",
-           "search-no-subtree": "mcp-search",
-           "search-no-transport-session": "mcp-transport-session",
-           "mcp-recent-oldest-first": "mcp-recent",
-           "mcp-fact-get-no-alias-retry": "mcp-fact-get",
-           "mcp-fact-get-no-candidates": "mcp-fact-get",
-           "mcp-fact-get-no-lean": "mcp-fact-get",
-           "mcp-get-no-db-bump": "mcp-get", "mcp-get-no-use-credit": "mcp-get",
-           "mcp-stats-no-tier-hits": "mcp-stats", "mcp-stats-no-graduation": "mcp-stats",
-           "mcp-stats-no-capacity-warning": "mcp-stats-capacity",
-           "trace-no-trace": "trace", "trace-no-relevance-drop": "trace"}
 pg = pgdisposable.Slice("w2d")
 
 
@@ -1354,24 +1326,6 @@ def config_for(scn: Scenario) -> str:
     return head + dream + scn.config_yaml[len(head):]
 
 
-def derive_template(template: str, tag: str, binary: Path, flags=("--mcp-extra",)) -> str:
-    """The shared seed plus the MCP scenario's own facts, in a template of
-    its own so the other scenarios (and their goldens) are unchanged."""
-    name = pg.name(f"pl_cf_w2d_{tag}_t")
-    if name in pg.existing():
-        pg.drop(name)
-    dsn = pg.create(name, template=template)
-    home = daemons.make_home(daemons.scratch_root(), f"w2d-{tag}-seed", None)
-    env = daemons.base_env(home, rust_env({"PL_HARNESS_SEED_DSN": dsn,
-                                          "PL_HARNESS_SEED_RUST": str(binary.resolve())}))
-    env.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-    r = run_seed_child([sys.executable, str(HERE / "w2d_seed.py"), *flags],
-                       env=dict(env, PYTHONPATH=str(REPO)), timeout=900)
-    if r.returncode != 0:
-        raise RuntimeError(f"mcp seeding failed: {r.stderr[-3000:]}")
-    return name
-
-
 def entry_placeholders(template: str) -> dict:
     """Entry ids memory_get cases name, read from the template both arms
     copy: a traced entry, the superseded seed entry and its successor."""
@@ -1385,69 +1339,40 @@ def entry_placeholders(template: str) -> dict:
                 "<successor-entry>": one("SELECT id FROM entries WHERE text = %s", SUPERSEDED[1])}
 
 
-def seed_episode(template: str) -> str | None:
-    import psycopg
-    with psycopg.connect(pg.dsn(template)) as conn:
-        row = conn.execute("SELECT id FROM episodes WHERE title = %s", ("W2-D seed session",)).fetchone()
-    return row[0] if row else None
-
-
-def run_scenario(scn: Scenario, binary: Path, template: str, mode: str, record: bool) -> dict:
+def run_scenario(scn: Scenario, binary: Path, template: str) -> dict:
     tag = scn.name.replace("-", "_")
-    derived = None
-    if mode == "golden" and getattr(scn, "live_only", False):
+    if getattr(scn, "live_only", False):
         # A recording keeps neither the oracle's numerics (store scenarios
         # compare embeddings by value) nor its key order (sort_keys), and a
         # configure() hook needs the live template.
         raise SystemExit(f"{scn.name} runs live only")
     if getattr(scn, "mcp_extra_seed", False):
-        if mode == "golden":
-            # Its template has scenario-specific seed rows; a recording
-            # replayed against the base template would differ by design.
-            raise SystemExit(f"{scn.name} runs live only (derived template)")
-        derived = template = derive_template(template, tag, binary,
-                                             getattr(scn, "seed_flags", ("--mcp-extra",)))
+        raise SystemExit(f"{scn.name} runs live only (derived template)")
     if hasattr(scn, "configure"):
         scn.configure(template)
-    episode = seed_episode(template) if mode != "golden" else None
     ids = entry_placeholders(template) if getattr(scn, "entry_ids", False) else {}
     if ids and None in ids.values():
         raise RuntimeError(f"entry placeholders missing from the template: {ids}")
-    if any("mcp" in c and "<seed-episode>" in json.dumps(c["mcp"]) for c in scn.cases()) \
-            and episode is None:
+    if any("mcp" in c and "<seed-episode>" in json.dumps(c["mcp"]) for c in scn.cases()):
         raise RuntimeError("the seeded session episode is missing from the template")
-    dbs = {side: pg.name(f"pl_cf_w2d_{tag}_{suffix}")
-           for side, suffix in (("python", "py"), ("rust", "rs"))}
-    sides = ("python", "rust") if mode != "golden" else ("rust",)
+    dbs = {"rust": pg.name(f"pl_cf_w2d_{tag}_rs")}
+    sides = ("rust",)
     dsns = {k: pg.create(dbs[k], template=template) for k in sides}
     procs = {}
     root = daemons.scratch_root()
     try:
-        if "python" in sides:
-            home = daemons.make_home(root, f"w2d-{tag}-py", config_for(scn))
-            procs["python"] = daemons.python_daemon(home, daemons.free_port(),
-                                                    daemons.base_env(home, dict(common_env(dsns["python"]),
-                                                                                **scn.env)))
         home = daemons.make_home(root, f"w2d-{tag}-rs", config_for(scn))
         procs["rust"] = daemons.rust_daemon(binary, home, daemons.free_port(),
                                             daemons.base_env(home, rust_env(dict(common_env(dsns["rust"]),
                                                                                  **scn.env))))
         daemons.start_all(procs, 300)
         wait_settled([d.port for d in procs.values()], timeout=900, token=TOKEN)
-        golden = json.loads((GOLDENS / f"{scn.name}.json").read_text(encoding="utf-8")) if mode == "golden" else None
+        golden = json.loads((GOLDENS / f"{scn.name}.json").read_text(encoding="utf-8"))
         rows = []
         py_seen = []
         response_pairs = []
         transport = {side: [] for side in sides}
-        skips = real_bank_skips(scn.cases()) if mode != "golden" else set()
         for i, c in enumerate(scn.cases()):
-            if c["name"] in skips:
-                py_seen.append({"skipped": True})
-                response_pairs.append(None)
-                rows.append({"case": c["name"], "path": c["path"][:140], "python_status": None,
-                             "rust_status": None, "diffs": [], "notes": [], "_python": None,
-                             "skipped": REAL_BANK_SKIP_REASON})
-                continue
             if c.get("disconnect"):
                 for d in procs.values():
                     disconnect(d.port, c["path"], c["headers"])
@@ -1455,21 +1380,17 @@ def run_scenario(scn: Scenario, binary: Path, template: str, mode: str, record: 
                 py_seen.append({"disconnected": True})
                 response_pairs.append(None)
                 rows.append({"case": c["name"], "path": c["path"][:140], "python_status": None,
-                             "rust_status": None, "diffs": [], "notes": [], "_python": None})
+                             "rust_status": None, "diffs": [], "notes": []})
                 continue
+            py_r = golden["responses"][i]
             if "mcp" in c:
-                py_r = (mcp_call(procs["python"].port, c, episode, transport["python"], ids)
-                        if "python" in procs else golden["responses"][i])
-                rs_r = mcp_call(procs["rust"].port, c, episode, transport["rust"], ids)
+                rs_r = mcp_call(procs["rust"].port, c, None, transport["rust"], ids)
             else:
-                py_r = (call(procs["python"].port, "GET", c["path"], c["headers"]) if "python" in procs
-                        else golden["responses"][i])
                 rs_r = call(procs["rust"].port, "GET", c["path"], c["headers"])
             py_seen.append(py_r)
             response_pairs.append((py_r, rs_r))
             rows.append({"case": c["name"], "path": c["path"][:140], "python_status": py_r["status"],
-                         "rust_status": rs_r["status"], "diffs": [], "notes": [],
-                         "_python": py_r if record else None})
+                         "rust_status": rs_r["status"], "diffs": [], "notes": []})
     finally:
         for d in procs.values():
             d.stop()
@@ -1483,12 +1404,8 @@ def run_scenario(scn: Scenario, binary: Path, template: str, mode: str, record: 
         scrub_transport(st, transport[side])
         declared[side] = scrub(st)
         states[side] = st
-    if mode == "golden":
-        py_state = golden["db_state"]
-    else:
-        py_state = states["python"]
+    py_state = golden["db_state"]
     ordered_queries = fired_queries(py_state, states.get("rust"))
-    case_dsns = {k: pg.dsn(dbs[k]) for k in sides} if "python" in sides else None
     for row, pair, c in zip(rows, response_pairs, scn.cases()):
         if pair is not None:
             py_r, rs_r = pair
@@ -1508,7 +1425,7 @@ def run_scenario(scn: Scenario, binary: Path, template: str, mode: str, record: 
             proofs = tie_proofs.safely(lambda: (
                 tie_proofs.response_proofs(
                     row["diffs"], seen_py, seen_rs,
-                    text_md5=tie_proofs.bank_text_md5(case_dsns) if case_dsns else None,
+                    text_md5=None,
                     ordered=bodies.get("ordered", True) or c.get("tool") == "memory_recent",
                     tool=c.get("tool") if "mcp" in c else (c.get("path") or "").split("?")[0])
 ))
@@ -1529,45 +1446,13 @@ def run_scenario(scn: Scenario, binary: Path, template: str, mode: str, record: 
     cov["recent"]["nonempty"] = sum(
         1 for c, r in zip(scn.cases(), py_seen)
         if c.get("nonempty") and ((r.get("json") or {}).get("entries") or []))
-    # A skipped case's coverage is gone on that arm too; a scenario whose
-    # floor it fills names the real-bank floor (real_bank_require).
-    cov_fail = unmet(cov, {**scn.require, **(getattr(scn, "real_bank_require", {}) if skips else {})})
-    numeric_diffs = []
+    cov_fail = unmet(cov, scn.require)
     if getattr(scn, "stores", False):
-        w2e = import_w2e()
-        tol = json.loads(w2e.TOLERANCE_FILE.read_text(encoding="utf-8"))
-        nums = {side: normalize_stores(states[side]) for side in sides}
-        if "python" in nums:
-            numeric_diffs = w2e.compare_numeric(nums["python"], nums["rust"], tol, {})
-    # bank_diff pops the events it compares: the proofs read them first.
-    events = {side: {"rows": {"public.retrieval_events": json.loads(json.dumps(
-        st["rows"].get("public.retrieval_events")))}}
-        for side, st in (("python", py_state), ("rust", states["rust"]))}
-    db_diffs = bank_diff(json.loads(json.dumps(py_state)), states["rust"]) + numeric_diffs
-    bank_dsns = {k: pg.dsn(dbs[k]) for k in sides}
-    db_proofs = (tie_proofs.safely(lambda: (
-        tie_proofs.event_proofs(db_diffs, events["python"], events["rust"],
-                                tie_proofs.bank_text_md5(bank_dsns))
-))
-        if "python" in sides and db_diffs else [])
-    if record:
-        GOLDENS.mkdir(parents=True, exist_ok=True)
-        (GOLDENS / f"{scn.name}.json").write_text(json.dumps({
-            "rules": {"score_tol": SCORE_TOL, "clock_columns": sorted(f"{t}.{c}" for t, c in CLOCK_COLUMNS),
-                      "declared": [d[3] for d in DECLARED]},
-            "responses": [r.pop("_python") for r in rows],
-            "coverage": cov,
-            "db_state": states["python"]}, indent=1, sort_keys=True), encoding="utf-8")
-    for r in rows:
-        r.pop("_python", None)
-    for side in sides:
-        pg.drop(dbs[side])
-    if derived:
-        pg.drop(derived)
-    return {"scenario": scn.name, "cases": rows, "db_diffs": db_diffs + cov_fail, "declared": declared,
-            "coverage": cov, **({"db_tie_proofs": db_proofs} if db_proofs else {}),
-            **({"skipped_cases": [{"case": n, "reason": REAL_BANK_SKIP_REASON} for n in sorted(skips)]}
-               if skips else {})}
+        normalize_stores(states["rust"])
+    db_diffs = bank_diff(json.loads(json.dumps(py_state)), states["rust"])
+    pg.drop(dbs["rust"])
+    return {"scenario": scn.name, "cases": rows, "db_diffs": db_diffs + cov_fail,
+            "declared": declared, "coverage": cov}
 
 
 def default_scenarios(mode: str) -> list[str]:
@@ -1579,15 +1464,22 @@ def default_scenarios(mode: str) -> list[str]:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=("live", "golden", "mutants"))
+    ap = argparse.ArgumentParser(allow_abbrev=False)
+    ap.add_argument("mode", choices=["golden", "live", "oracle", "mutants"],
+                    metavar="golden")
     ap.add_argument("--rust-bin", type=Path, required=True)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--record", action="store_true")
-    ap.add_argument("--paragraphs", type=int, default=150)
-    ap.add_argument("--reuse-template", action="store_true")
+    retired = ("The Python oracle is retired. This harness has no candidate recorder. "
+               "There are no committed goldens for search and replay requires a seeded template. "
+               "Run the offline checks from the repository root with "
+               "python -m pytest -q rust/daemon/harness/test_w2d_controls.py")
+    candidate_record.refuse_oracle_record(ap, retired)
+    ap.add_argument("--paragraphs", type=int, help=argparse.SUPPRESS)
+    ap.add_argument("--reuse-template", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
+    if args.mode != "golden":
+        ap.error(retired)
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")
         _turn_root = str(__import__("pathlib").Path(__file__).resolve().parents[3])
@@ -1598,51 +1490,23 @@ def main() -> int:
             require_turn(holder="standalone database harness", contain=True)
         finally:
             _turn_sys.path.remove(_turn_root)
-    # Live-only scenarios (a derived template) stay out of default replay.
+    try:
+        return replay(args)
+    finally:
+        for database in pg.existing():
+            pg.drop(database)
+        print("cleanup: owned disposable databases dropped", flush=True)
+
+
+def replay(args) -> int:
     names = args.only or default_scenarios(args.mode)
-    if args.out and args.mode != "mutants":
+    if args.out:
         args.out.write_text(json.dumps({"complete": False, "planned_scenarios": names,
                                        "results": []}), encoding="utf-8")
     template = pg.name("pl_cf_w2d_template")
-    if args.mode != "golden" and (not args.reuse_template or template not in pg.existing()):
-        seed_template(template, args.paragraphs, args.rust_bin)
-    if args.mode == "mutants":
-        outcome = {}
-        baselines = set()
-        previous_mutant = os.environ.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-        try:
-            for m, scn in MUTANTS.items():
-                if args.only and scn not in args.only:
-                    continue
-                if scn not in baselines:
-                    os.environ.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-                    baseline = run_scenario(SCENARIOS[scn](), args.rust_bin, template, "live", False)
-                    if (unmet(baseline["coverage"], SCENARIOS[scn].require)
-                            or baseline["db_diffs"]
-                            or any(c["diffs"] for c in baseline["cases"])):
-                        print(f"invalid baseline for {scn}; mutant {m} is not qualified", flush=True)
-                        return 1
-                    baselines.add(scn)
-                    print(f"baseline {scn}: clean and covered", flush=True)
-                os.environ["PSEUDOLIFE_DAEMON_MUTANT"] = m
-                result = run_scenario(SCENARIOS[scn](), args.rust_bin, template, "live", False)
-                if unmet(result["coverage"], SCENARIOS[scn].require):
-                    print(f"invalid oracle coverage for mutant {m}; not a kill", flush=True)
-                    return 1
-                n_diff = sum(bool(c["diffs"]) for c in result["cases"]) + bool(result["db_diffs"])
-                outcome[m] = n_diff
-                print(f"mutant {m}: {n_diff} diffs", flush=True)
-        finally:
-            if previous_mutant is None:
-                os.environ.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-            else:
-                os.environ["PSEUDOLIFE_DAEMON_MUTANT"] = previous_mutant
-        survivors = [m for m, n in outcome.items() if n == 0]
-        print(json.dumps({"mutants": outcome, "survivors": survivors}, indent=1))
-        return 1 if survivors else 0
     results = []
     for n in names:
-        results.append(run_scenario(SCENARIOS[n](), args.rust_bin, template, args.mode, args.record))
+        results.append(run_scenario(SCENARIOS[n](), args.rust_bin, template))
         if args.out:
             args.out.write_text(json.dumps({"complete": False, "planned_scenarios": names,
                                            "results": results}), encoding="utf-8")
@@ -1669,9 +1533,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    finally:
-        for database in pg.existing():
-            pg.drop(database)
-        print("cleanup: owned disposable databases dropped", flush=True)
+    raise SystemExit(main())

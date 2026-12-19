@@ -66,7 +66,7 @@ def main():
         baseline, home, port, harness.rust_env(env))
     try:
         result = harness.run_scenario(PlainSearch(), args.rust_bin.resolve(),
-                                      harness.daemons.scratch_root(), "live", False)
+                                      harness.daemons.scratch_root(), "live")
     finally:
         harness.daemons.python_daemon = original
     result["reference"] = "baseline Rust binary"

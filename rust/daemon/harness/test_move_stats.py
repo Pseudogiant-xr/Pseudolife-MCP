@@ -1,12 +1,5 @@
-"""Positive GET /api/stats parity using the existing memory_stats scenarios.
+"""Offline checks for the GET /api/stats comparator.
 
-Parent-only heavy command (prebuilt daemon and offline models required):
-  python rust/daemon/harness/test_move_stats.py --rust-bin <binary> \
-      --host-port 127.0.0.1:<port> --login-file <test-login.env> --out <result.json>
-
-No shared registry edit is needed. This driver loads a private w2d_search module,
-reuses its config, seed, requests, complete stats comparator, coverage and bank
-diff, and confines every created/cloned/dropped database to pl_cf_w2d_r2_* fixtures.
 --self-check is pure: no database, daemon, network, model or subprocess access.
 """
 from __future__ import annotations
@@ -14,13 +7,10 @@ from __future__ import annotations
 import argparse
 import ast
 from contextlib import contextmanager
-import importlib.util
 import ipaddress
 import json
-import os
 from pathlib import Path
 import sys
-import tempfile
 
 HERE = Path(__file__).resolve().parent
 
@@ -132,17 +122,6 @@ def register(harness):
                     "PL_HARNESS_LOOPBACK_BIND": "1"},
         })
     return result
-
-
-def load_harness():
-    # The private module instance owns its pg handle and response observers;
-    # imported shared modules and their implementations remain unchanged.
-    sys.path.insert(0, str(HERE))
-    spec = importlib.util.spec_from_file_location("_r2_move_stats_service", HERE / "w2d_search.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def bank_space(harness, host_port: str, login_file: Path):
@@ -335,51 +314,12 @@ def self_check():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--self-check", action="store_true")
-    parser.add_argument("--rust-bin", type=Path)
-    parser.add_argument("--host-port")
-    parser.add_argument("--login-file", type=Path)
-    parser.add_argument("--out", type=Path)
-    parser.add_argument("--only", nargs="+", default=["api-stats", "api-stats-capacity"])
-    parser.add_argument("--paragraphs", type=int, default=150)
-    args = parser.parse_args()
-    if args.self_check:
+    args, retired = parser.parse_known_args()
+    if args.self_check and not retired:
         return self_check()
-    if not args.rust_bin or not args.rust_bin.is_file() or not args.host_port \
-            or not args.login_file or not args.login_file.is_file() or not args.out:
-        parser.error("supply --rust-bin, --host-port, --login-file and --out; no installed config is read")
-    with tempfile.TemporaryDirectory(prefix="r2_stats_") as directory:
-        os.environ["PL_HARNESS_SCRATCH"] = directory
-        os.environ["PSEUDOLIFE_TEST_PG_HOST_PORT"] = args.host_port
-        os.environ["PSEUDOLIFE_TEST_PG_LOGIN_FILE"] = str(args.login_file.resolve())
-        harness = load_harness()
-        harness.pg = banks = bank_space(harness, args.host_port, args.login_file)
-        scenarios = register(harness)
-        if set(args.only) - scenarios.keys():
-            parser.error("unknown stats scenario")
-        results = []
-        args.out.write_text(json.dumps({"complete": False, "results": []}), encoding="utf-8")
-        try:
-            template = banks.name("pl_cf_w2d_template")
-            harness.seed_template(template, args.paragraphs, args.rust_bin)
-            for name in args.only:
-                scenario = scenarios[name]()
-                groups = sum("mcp" in case and case.get("tool") == "memory_stats"
-                             for case in scenario.cases())
-                with observed_stats(harness, groups) as evidence:
-                    result = harness.run_scenario(scenario, args.rust_bin.resolve(), template, "live", False)
-                result["route_assertions"] = evidence
-                results.append(result)
-                args.out.write_text(json.dumps({"complete": False, "results": results}, indent=2), encoding="utf-8")
-        finally:
-            for name in reversed(list(banks.NAMES.labels)):
-                banks.drop(name)
-        failures = sum(bool(row["db_diffs"]) or any(case["diffs"] for case in row["cases"])
-                       for row in results)
-        args.out.write_text(json.dumps({"complete": True, "results": results,
-                                       "failed_scenarios": failures}, indent=2), encoding="utf-8")
-        return int(bool(failures))
+    parser.error("The Python oracle is retired. Use --self-check for the offline stats checks.")
 
 
 if __name__ == "__main__":

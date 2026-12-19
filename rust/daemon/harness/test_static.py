@@ -22,7 +22,7 @@ def test_the_retired_python_oracle_refuses_with_the_golden_mode_named(tmp_path):
 def test_trust_bind_refuses_unsupported_binary_before_bank_or_listener(tmp_path, reply):
     with patch("subprocess.run", return_value=reply), patch.object(run.pg, "create") as create:
         with pytest.raises(RuntimeError, match="refuse before any wildcard listener"):
-            run.run_scenario(run.TrustBind(), Path("not-executed"), tmp_path, "live", False)
+            run.run_scenario(run.TrustBind(), Path("not-executed"), tmp_path, "live")
     create.assert_not_called()
 
 
