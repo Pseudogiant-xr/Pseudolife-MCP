@@ -135,7 +135,8 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    on added or revised claims (including unchanged IDs), run the publication
    check on the raw file and verify its SHA-256 against the committed value.
    If rows are missing, the scan fails or the file hash differs, pause
-   publication and ask the maintainer for matching, cleared rows.
+   publication. Withdraw or remeasure the claim per `evals/README.md` and
+   repeat this check on the revised candidate before publishing.
    Attach missing files to the draft as `eval-rows-<sha256>.jsonl`. Publish
    only when a fresh download of every required attachment from the draft,
    including any already present on retry, hashes to the SHA-256 in both

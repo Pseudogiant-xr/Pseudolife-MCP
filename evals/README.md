@@ -62,6 +62,13 @@ add a row there in the same change that adds the claim to the docs.
   Set `raw_rows_sha256` on each new `Claim` to the 64 lowercase hex digits of
   the SHA-256 of the exact JSONL file you give the maintainer for the next
   product release. Keep that file out of Git.
+- The maintainer keeps that file from the merge until the release that
+  attaches it, because two audits found evidence missing that had lived only
+  in an untracked file. A claim whose file cannot be produced at that release,
+  or fails the publication check or its hash, is withdrawn (its number and its
+  `Claim` row removed) or measured again as a new claim before the release is
+  published. A committed `raw_rows_sha256` is never edited to match a different
+  file.
 - Keep the tracked transcripts that tests and gates read alongside the
   summaries of runs archived in `evals/archived-transcripts.json`.
   For a new test, commit a small synthetic fixture instead of a run transcript.
