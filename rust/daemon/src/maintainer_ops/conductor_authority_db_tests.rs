@@ -713,7 +713,7 @@ async fn a_session_cannot_claim_the_conductors_lease() {
             f.refused("lease", json!({"name": name, "ttl": 60}), &session.headers)
                 .await,
             "reserved_lease",
-            "{name} once granted"
+            "{name} after {lease} is granted"
         );
     }
     assert_eq!(
