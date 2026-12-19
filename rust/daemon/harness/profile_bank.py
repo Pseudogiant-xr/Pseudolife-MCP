@@ -246,11 +246,41 @@ def check_pull(client, text, emit):
     raise TickFailure(TickFault.ABSENT)
 
 
+def dream_sample(client, fixture, claim, emit):
+    """Retry a tick taken by the session reaper. Never time fixture preparation."""
+    text = None
+    for retry in range(4):
+        if text is None:
+            text = fixture()
+        diagnostics = []
+        try:
+            check_pull(client, text, lambda *args: diagnostics.append(args))
+            mark("dream")
+            start = time.perf_counter_ns()
+            tick = call(client, "dream", {"action": "run", "limit": 1})
+            duration = elapsed(start)
+            validate_tick(tick, claim)
+            return duration, retry
+        except (NoPending, TickFailure) as error:
+            fault = getattr(error, "fault", None)
+            if retry == 3 or fault not in (None, TickFault.INELIGIBLE, TickFault.BUSY):
+                for fields in diagnostics:
+                    emit(*fields)
+                raise
+            mark("discard")
+            if fault == TickFault.BUSY:
+                # The other dream may still hold the fixture. Check it again.
+                time.sleep(1)
+            else:
+                text = None
+
+
 def workload(n, binary, claim, dreams=False):
     samples = defaultdict(list)
     failed = set()
     failures = []
     rejected = 0
+    repeats = 0
     result = {}
 
     def record(*fields):
@@ -281,8 +311,6 @@ def workload(n, binary, claim, dreams=False):
                 duration = value
             elif key.startswith("keys_"):
                 checked(json.loads(sse_data(value)[0]))
-            elif key == "dream":
-                validate_tick(value, claim)
             samples[key].append(duration)
 
     def fresh():
@@ -315,8 +343,10 @@ def workload(n, binary, claim, dreams=False):
                 if "dream" in failed:
                     break
                 with attempt("dream"):
-                    check_pull(client, fixture(client, query), record)
-                measure("dream", call, client, "dream", {"action": "run", "limit": 1})
+                    duration, retries = dream_sample(
+                        client, lambda: fixture(client, query), claim, record)
+                    samples["dream"].append(duration)
+                    repeats += retries
                 continue
             if "store" not in failed:
                 with attempt("store"):
@@ -348,4 +378,4 @@ def workload(n, binary, claim, dreams=False):
         with attempt(key, 8):
             mark(key)
             result[key] = parallel(n, width)
-    return dict(result, filtered=rejected, failures=failures)
+    return dict(result, filtered=rejected, repeats=repeats, failures=failures)

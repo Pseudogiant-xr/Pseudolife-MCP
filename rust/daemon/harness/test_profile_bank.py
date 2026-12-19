@@ -92,3 +92,21 @@ class ProfileTests(unittest.TestCase):
         self.assertNotIn("dream", result)
         self.assertEqual(result["recall"]["n"], 8)
         self.assertIn("search_8", result)
+
+    def test_reaper_consumption_resamples_only_the_lost_tick(self):
+        replies = [{"entries": []}, {"entries": [{"text": "lost"}]},
+                   {"entries": [{"text": "replacement"}]}, {"pulled": 1, "claims": 1}]
+        with patch.object(profile, "call", side_effect=replies), patch.object(profile, "mark"):
+            duration, retries = profile.dream_sample(
+                None, iter(["lost", "replacement"]).__next__, True, self.fail)
+        self.assertGreaterEqual(duration, 0)
+        self.assertEqual(retries, 1)
+
+    def test_reaper_retry_bound(self):
+        replies = [{"entries": []}, {"entries": [{"text": "fixture"}]}] * 4
+        reports = []
+        with (patch.object(profile, "call", side_effect=replies), patch.object(profile, "mark"),
+              self.assertRaises(profile.TickFailure) as error):
+            profile.dream_sample(None, lambda: "fixture", False, lambda *args: reports.append(args))
+        self.assertEqual(error.exception.fault, profile.TickFault.INELIGIBLE)
+        self.assertEqual(reports, [(7, 6, 1, 19)])

@@ -53,6 +53,11 @@ claims or one fixed invented claim. The driver checks both the pull and
 claim counts. Session reaping stays enabled. Closing an idle session
 can trigger a background dream even when the periodic dream sweep is
 off, so an accepted store alone does not prove a tick had work.
+A tick gets at most four attempts. After a busy response the driver
+waits one second and checks the same fixture again. After an empty
+pull with the fixture still resident, or a run that pulled zero, it
+stores a fresh fixture. Only a successful attempt contributes timing.
+The driver reports retries separately from rejected stores.
 
 If an operation fails, the driver omits its distribution, records the
 phase, operation index, exit indicator and failure class, then continues
