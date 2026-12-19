@@ -1,5 +1,144 @@
 # CPU profile of the Rust daemon and client
 
+## Baseline on 19 December 2026
+
+Eight concurrent searches completed **0.729 searches/s**, almost the
+same as one (0.730). Their p95 rose from 1.68 to 11.09 seconds. The
+outer search mutex accounted for most of the additional time in the
+instrumented run. Reranking dominated the work inside it.
+
+The expectation was that inference, PostgreSQL and extraction would
+dominate, leaving room to improve concurrency, memory and tail latency.
+The first two depended on the operation. Reranking took 82% of mean
+search time and 69% of recall time. PostgreSQL first-response intervals
+accounted for 93% of the session-start hook. The extractor was a fixed
+local stub, so the cost of a real extractor remains unknown.
+
+### Conditions and scope
+
+The [aggregate measurements](profile-bank.json) cover a Linux dev
+guest with eight virtual CPUs and 20 GiB of RAM, under the suite lease
+with no competing suite or harness on either guest. The load averages
+below include host activity. The last two runs saw high load, so avoid
+attributing differences between them solely to the stub. Product and
+client were release builds of `555d57079`, driver `18950b66d`, with
+the managed `pseudolife-pg:18` image on isolated loopback and ONNX
+Runtime 1.32.0 on CPU. The provisioned Qwen3-Embedding-0.6B graph was
+1,241,005 bytes plus 2,383,106,304 bytes of external tensors. The
+MS MARCO MiniLM-L6-v2 reranker graph was 91,011,230 bytes.
+
+The restored private database held about 7,000 entries and 16,000 facts
+in 410 MB. The artifact gives every table's row count before cleanup.
+Sizes and counts describing the private bank are rounded to two
+significant figures, with positive counts below 100 shown as “under
+100” and empty tables as zero. Schema 62 was checked before startup.
+Credentials were replaced or cleared. Client sessions and all six
+coordination tables started empty, including the roster, messages,
+events, leases, waiters and wakes. Hook timing therefore excludes the
+cost of a populated board. The daemon used generated settings and
+fixture-only dream eligibility. No archived settings were loaded.
+
+One untimed start initialized the template with the run's writer.
+Each row below starts a new process with a fresh home on a separate
+database clone. These are single starts with warm filesystem caches
+possible. They exclude the first identity setup and any migration.
+RSS is in millions of KiB. Load is the one-minute average at each end.
+
+| Run | Ready (s) | Idle RSS | Peak RSS | Load |
+| --- | ---: | ---: | ---: | --- |
+| Interleaved | 9.84 | 5.2 | 6.6 | 3.51 to 3.54 |
+| Interleaved, timed stages | 10.53 | 5.2 | 6.3 | 3.54 to 5.47 |
+| No claims | 9.78 | 5.2 | 5.4 | 5.47 to 4.54 |
+| One claim | 9.95 | 5.2 | 5.6 | 4.54 to 10.92 |
+| One claim, timed stages | 16.10 | 5.3 | 5.6 | 10.92 to 10.17 |
+
+### Latency
+
+Each row has 40 calls in milliseconds on the clean build. With 40
+samples p95 is the 38th sorted observation. The maximum matters here,
+especially for the fixed claim. The aggregate cannot identify the
+cause of its 100-second outlier. Neither dream run needed a retry.
+
+| Operation | Minimum | p50 | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Store | 91.13 | 100.43 | 120.66 | 475.30 |
+| Search | 768.43 | 1497.74 | 1750.19 | 1882.80 |
+| Recall | 654.87 | 5694.55 | 20695.52 | 20906.47 |
+| Fact set | 65.63 | 78.99 | 97.03 | 1722.65 |
+| Fact get, reused session | 1.48 | 1.76 | 10.33 | 16.71 |
+| Session-start hook | 729.33 | 773.48 | 911.45 | 1625.70 |
+| Dream, no claims | 2312.67 | 2365.99 | 2410.99 | 2417.55 |
+| Dream, one claim | 2345.90 | 2858.93 | 3702.16 | 100540.26 |
+| Fact get, fresh session | 2.42 | 2.70 | 12.06 | 88.61 |
+| Shim to first answer | 42.02 | 43.90 | 49.26 | 125.97 |
+| --help | 3.25 | 3.30 | 3.34 | 3.35 |
+| --version | 3.23 | 3.28 | 3.32 | 3.32 |
+| briefing | 31.40 | 31.47 | 31.50 | 33.47 |
+
+The fresh HTTP session added **0.95 ms** between medians on the same
+fact read. This isolates the setup and teardown a forwarded operation
+pays. It excludes spawning the shim. The shim row includes launch and
+initialization but stops at the answer, before shutdown.
+
+### Where the time went
+
+Mean milliseconds per call in the separate instrumented run. JSON sums
+input prefixing, parsing, restoration and the two output timers. A dash
+means no interval was recorded. The [artifact](profile-bank.json) also
+reports transaction waits and hold times. The intervals overlap.
+
+| Operation | Total | Embed | Rerank | PostgreSQL | JSON | TX held |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| store | 114.390 | 92.845 | — | 2.238 | 0.020 | 2.343 |
+| search | 1402.743 | 14.615 | 1145.009 | 8.881 | 0.107 | 22.335 |
+| recall | 7162.578 | 140.952 | 4965.717 | 51.338 | 0.061 | 542.471 |
+| fact_set | 85.343 | 53.581 | — | 25.660 | 0.035 | 29.883 |
+| fact_get | 1.909 | — | — | 1.255 | 0.023 | 1.356 |
+| hook | 872.004 | — | — | 814.110 | — | 848.009 |
+| dream, one claim | 5802.677 | 2798.595 | — | 825.893 | 0.073 | 988.799 |
+
+### Search concurrency
+
+Each width ran 40 searches total over the same eight repeated queries.
+The embedding cache was warm. No embedding calls were recorded during
+these groups. Throughput and p95 are clean measurements. Lock columns
+are mean milliseconds per call from the instrumented build.
+
+| Clients | Searches/s | p95 (ms) | Search wait | Search held | Writer wait | Writer held |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.730 | 1683.14 | 0.000 | 1367.496 | 0.001 | 1349.343 |
+| 2 | 0.726 | 3368.91 | 1347.436 | 1368.146 | 0.001 | 1349.649 |
+| 4 | 0.721 | 6438.60 | 3960.275 | 1378.425 | 0.000 | 1360.030 |
+| 8 | 0.729 | 11085.55 | 8753.477 | 1393.829 | 0.230 | 1373.086 |
+
+In [search_route.rs](../src/read/search_route.rs), `search_with_facts`
+takes `search_guard` before the search and holds it through the cortex
+block to keep access accrual and telemetry ordered. Ranking inside
+that scope holds `ready.write` to serialize access and tier counters
+with saves, including through cancellation. At eight clients the outer
+wait averaged 8.75 seconds while the writer wait was 0.23 ms. Removing
+the outer guard alone could move the queue to the writer.
+
+### Preserving number text
+
+On a fact read with one numeric metadata key, prefixing and restoring
+keys took 0.0022 ms of 1.701 ms on average (0.13%). With 2,048 keys
+the pair took **0.145 ms** of 3.629 ms (4.0%). Parsing itself took
+0.0041 and 0.360 ms respectively. The clean p50s were 1.72 and
+3.29 ms. The difference includes transferring and parsing more data.
+
+### Next measurements
+
+1. Profile recall's repeated ranking and search's serialized ranking
+   together. Check whether scoring can run outside both locks while
+   keeping counter commits and telemetry ordered.
+2. Trace the session-start hook's database requests. Compare a populated
+   board with an empty one and count round trips before changing queries.
+3. Repeat the fixed-claim tail and sample memory over time. Peak RSS
+   alone cannot distinguish persistent allocations from startup peaks.
+   Session reuse may help frequent small reads. The observed JSON share
+   gives little reason to prioritize changing number handling.
+
 ## Reproduce the synthetic workload
 
 Use a Linux development guest with a local Docker engine, passwordless
