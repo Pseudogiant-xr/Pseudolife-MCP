@@ -687,4 +687,130 @@ mod tests {
         assert_eq!(rows(&graph["edges"]).len(), 3);
         assert_eq!(graph["truncated"], true);
     }
+
+    fn query(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    /// The whole graph `console-graph-reads` seeded: Alpha, Beta, Gamma and
+    /// Delta in a square (Alpha-Beta-Gamma, Alpha-Delta-Gamma).
+    fn square() -> Value {
+        let nodes: Vec<Value> = ["Alpha", "Beta", "Gamma", "Delta"]
+            .into_iter()
+            .map(|name| json!({"entity": name, "sources": []}))
+            .collect();
+        let edges: Vec<Value> = [
+            ("Alpha", "Beta"),
+            ("Beta", "Gamma"),
+            ("Alpha", "Delta"),
+            ("Delta", "Gamma"),
+        ]
+        .into_iter()
+        .map(|(a, b)| json!({"src": a, "dst": b}))
+        .collect();
+        json!({"nodes": nodes, "edges": edges, "truncated": false})
+    }
+
+    /// `/api/graph` with no entity, as the route caps it: the scope and the
+    /// `limit` parameter parsed by the route's own `i_param`.
+    fn whole_graph(pairs: &[(&str, &str)]) -> Result<Value, String> {
+        let q = query(pairs);
+        let mut graph = square();
+        filter_graph(
+            &mut graph,
+            s(&q, "scope").unwrap_or("all"),
+            i_param(&q, "limit", 2000),
+        )?;
+        Ok(graph)
+    }
+
+    fn kept(graph: &Value) -> BTreeSet<String> {
+        rows(&graph["nodes"])
+            .iter()
+            .map(|n| text(&n["entity"]).to_string())
+            .collect()
+    }
+
+    /// `console-graph-reads`: `limit=2` and its Arabic-Indic spelling keep
+    /// the two last peeled nodes and mark the graph truncated; `0`, `1_0`,
+    /// an unparseable value and no value at all keep the whole square; a
+    /// negative cap is refused with the error the Console showed.
+    #[test]
+    fn console_graph_limit_parses_like_python_int_and_refuses_a_negative_cap() {
+        for limit in ["2", "\u{0662}"] {
+            let graph = whole_graph(&[("limit", limit)]).unwrap();
+            assert_eq!(
+                kept(&graph),
+                BTreeSet::from(["Gamma".to_string(), "Delta".to_string()]),
+                "limit={limit}"
+            );
+            assert_eq!(graph["truncated"], true, "limit={limit}");
+            assert_eq!(graph["total_nodes"], 4, "limit={limit}");
+            assert_eq!(graph["total_edges"], 4, "limit={limit}");
+        }
+        for pairs in [
+            &[("limit", "0")][..],
+            &[("limit", "1_0")][..],
+            &[("limit", "bad")][..],
+            &[("limit", "")][..],
+            &[][..],
+        ] {
+            let graph = whole_graph(pairs).unwrap();
+            assert_eq!(kept(&graph).len(), 4, "{pairs:?}");
+            assert_eq!(graph["truncated"], false, "{pairs:?}");
+        }
+        assert_eq!(
+            whole_graph(&[("limit", "-1")]).unwrap_err(),
+            "index out of range"
+        );
+        // A scope no node belongs to keeps nothing, and is no error.
+        let graph = whole_graph(&[("scope", "missing")]).unwrap();
+        assert_eq!(kept(&graph).len(), 0);
+        assert_eq!(graph["scope"], "missing");
+    }
+
+    /// `console-graph-reads`, entity provenance: a `limit` beyond i64 either
+    /// way, or of exactly 4300 digits, is the integer the route refuses
+    /// ("bigint out of range"); 4301 digits is past Python's conversion
+    /// limit, so the default 20 applies and the read succeeds; `-1` is an
+    /// ordinary integer the route passes on.
+    #[test]
+    fn console_provenance_limit_keeps_out_of_range_integers_for_refusal() {
+        let refused = |limit: &str| {
+            integer(&query(&[("limit", limit)]), "limit", 20)
+                .as_i64()
+                .is_none()
+        };
+        for limit in [
+            "999999999999999999999999".to_string(),
+            "-999999999999999999999999".to_string(),
+            "9".repeat(4300),
+        ] {
+            assert!(refused(&limit), "{} digits", limit.len());
+        }
+        assert!(!refused(&"9".repeat(4301)));
+        assert_eq!(
+            i_param(&query(&[("limit", &"9".repeat(4301))]), "limit", 20),
+            20
+        );
+        assert_eq!(i_param(&query(&[("limit", "-1")]), "limit", 20), -1);
+    }
+
+    /// `console-graph-reads`, `/api/recall?q=Alpha&hops=1&top_k=<24 nines>`
+    /// was answered: the route passes a `top_k` beyond i64 on as the
+    /// widest i64 and keeps the original integer, and passes `hops=-2` on
+    /// for recall to clamp.
+    #[test]
+    fn console_recall_keeps_a_top_k_beyond_i64() {
+        let q = query(&[("q", "Alpha"), ("top_k", "999999999999999999999999")]);
+        assert_eq!(recall_limit(&q, "top_k", 5), Some(i64::MAX));
+        assert_eq!(
+            integer(&q, "top_k", 5).to_string(),
+            "999999999999999999999999"
+        );
+        assert_eq!(recall_limit(&query(&[("hops", "-2")]), "hops", 3), Some(-2));
+    }
 }

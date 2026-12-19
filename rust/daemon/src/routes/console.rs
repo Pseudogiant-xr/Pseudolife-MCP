@@ -69,6 +69,10 @@ pub(crate) async fn route(mut req: Request<'_>, maintainer_path: bool) -> Respon
 }
 
 #[cfg(test)]
+#[path = "console_bank_tests.rs"]
+mod bank_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::http::tests::{assert_declared_501, authed_request, mcp_refusal_app};
