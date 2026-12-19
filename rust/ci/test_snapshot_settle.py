@@ -52,7 +52,7 @@ def snapshot_harness(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("scenario", [run.PairBudget, run.Encodings, run.MapOrder, run.MapOrderReversed])
-@pytest.mark.parametrize("mode", ["live", "golden"])
+@pytest.mark.parametrize("mode", ["live", "golden", "candidate"])
 def test_early_requests_then_settle_then_snapshot_and_record(snapshot_harness, tmp_path, scenario, mode):
     events, complete = snapshot_harness
     scn = scenario()
@@ -61,7 +61,12 @@ def test_early_requests_then_settle_then_snapshot_and_record(snapshot_harness, t
         # Preserve the real recorder/comparator; only the daemons and PG are fake.
         rows = [{"_python": {"status": 200, "headers": {}, "json": {"ok": True}}} for c in cases]
         run.save_golden(scn.name, rows, complete)
-    result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, mode, mode == "live")
+    binary = tmp_path / "daemon"
+    binary.write_bytes(b"candidate")
+    if mode == "candidate":
+        result = run._run_scenario(scn, binary, tmp_path, "golden", candidate={"write": True})
+    else:
+        result = run._run_scenario(scn, binary, tmp_path, mode)
     assert not result["db_diffs"]
     wait_index = next(i for i, event in enumerate(events) if event[0] == "wait")
     assert all(i < wait_index for i, event in enumerate(events) if event[0] == "request")
@@ -74,7 +79,8 @@ def test_early_requests_then_settle_then_snapshot_and_record(snapshot_harness, t
     if isinstance(scn, run.MapOrder):
         expected_token = scn.tokens.split(",")[0].rpartition(":")[0]
     assert events[wait_index][2]["token"] == expected_token
-    if mode == "live":
+    if mode == "candidate":
+        assert result["written"], result.get("refused")
         assert run.load_golden(scn.name)["db_state"] == run.golden_scrub(complete)
 
 
@@ -88,7 +94,7 @@ def test_uninitializable_scenarios_keep_bank_comparisons_without_wait(snapshot_h
     scn.timeline = lambda procs, holders: []
     scn.cases = lambda: [run.case("refusal witness", "GET", "/nope")]
     scn.normalize_db = lambda state, before, side: state
-    result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "live", False)
+    result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "live")
     assert not any(event[0] == "wait" for event in events)
     assert not result["db_diffs"]
     snapshots = [event[1] for event in events if event[0] == "dump"]
@@ -102,7 +108,7 @@ def test_snapshot_timeout_is_a_failure_and_stops_both_arms(snapshot_harness, tmp
     events, _ = snapshot_harness
     monkeypatch.setattr(run, "wait_settled", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("not settled")))
     with pytest.raises(RuntimeError, match="not settled"):
-        run._run_scenario(run.PairBudget(), tmp_path / "daemon", tmp_path, "live", False)
+        run._run_scenario(run.PairBudget(), tmp_path / "daemon", tmp_path, "live")
     assert {event[1] for event in events if event[0] == "stop"} == {"python", "rust"}
     assert not any(event[0] == "dump" and event[1] in {"python", "rust"} for event in events)
 
@@ -124,7 +130,7 @@ def test_no_wait_policy_still_detects_bank_changes(snapshot_harness, tmp_path, m
         return state
 
     monkeypatch.setattr(run.dbstate, "dump", changed)
-    result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "live", False)
+    result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "live")
     assert result["db_diffs"]
 
 
@@ -173,9 +179,9 @@ def test_sweep_compares_the_rust_snapshot_without_waiting(
     monkeypatch.setattr(run.daemons, "python_daemon", refuse_python)
     if mutate_catalog:
         with pytest.raises(RuntimeError, match="unexpected_table"):
-            run._run_scenario(scn, tmp_path / "daemon", tmp_path, "live", False)
+            run._run_scenario(scn, tmp_path / "daemon", tmp_path, "live")
     else:
-        result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "live", False)
+        result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "live")
         assert not result["db_diffs"]
     assert [event[1] for event in events if event[0] == "dump"] == [
         f"pl_cf_{run.pg.SLICE}_{name.replace('-', '_')}_t", "rust",
@@ -208,6 +214,6 @@ def test_dim_mismatch_waits_for_rust_to_refuse_before_its_first_case(snapshot_ha
     scn.prepare_template = lambda dsn: None
     run.save_golden(scn.name, [{"_python": run.normalize_response(refusal, c["path"], [])}
                                for c in scn.cases()], None)
-    result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "golden", False)
+    result = run._run_scenario(scn, tmp_path / "daemon", tmp_path, "golden")
     assert [c["diffs"] for c in result["cases"]] == [[], []]
     assert len(rust_health) > 2

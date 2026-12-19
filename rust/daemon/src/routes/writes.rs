@@ -377,6 +377,10 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
 }
 
 #[cfg(test)]
+#[path = "dream_run_route_tests.rs"]
+mod dream_run_route_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

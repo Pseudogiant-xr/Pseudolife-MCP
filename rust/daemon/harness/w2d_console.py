@@ -1,5 +1,4 @@
-"""Console read projections differential (CUTOVER B2a): the Python daemon
-(oracle) against the Rust daemon over ``GET /api/facts``,
+"""Console read projection snapshots (CUTOVER B2a) over ``GET /api/facts``,
 ``/api/facts/history``, ``/api/world``, ``/api/lessons``, ``/api/sources``,
 ``/api/recent``, ``/api/chain``, ``/api/entry``, ``/api/episodes``,
 ``/api/episodes/summary``, ``/api/consolidation``, ``/api/overview``,
@@ -7,19 +6,9 @@
 ``/sent`` and ``/inbox`` (the maintainer's board state is seeded as rows)
 and ``GET /api/config``.
 
-usage:
-  python w2d_console.py live    --rust-bin PATH [--only NAME ...] [--out FILE]
-  python w2d_console.py mutants --rust-bin PATH_BUILT_WITH_FEATURE_MUTANTS [--mutants NAME ...]
-
-It runs on ``w2e.py``'s engine, unchanged: each scenario seeds one template
-bank through the Python daemon's own write path, clones it for each side,
-starts both daemons and sends every operation to both, comparing the
-answer by value (with ``w2e``'s declared response normalizers: record clocks
-null-or-not, ``age`` one step apart, episode ids renamed ``<ep#i>``) and the
-full database state of both banks after every operation, so a read's side
-effects (``/api/entry``'s access count, and its retrieval credit to the
-event a session's search logged; the query anchor's access accrual in
-``/api/consolidation``) are compared too.
+The w2e replay engine skips all of these scenarios because they need a
+Python seed. Check the response comparator from the repository root with:
+  python -m pytest -q rust/daemon/harness/test_w2e_lifecycle.py -k console_harness
 
 This module adds one operation, ``get``: a Console GET whose ``query``
 values may name a row on each side (``@id:<entry text>``, ``@ep:<title>``,
@@ -902,7 +891,11 @@ def main() -> int:
     if argv and argv[0] == "mutants" and "--mutants" not in argv:
         argv += ["--mutants", *MUTANTS]
     sys.argv = [sys.argv[0], *argv]
-    return w2e.main()
+    return w2e.main(retired=(
+        "The Python oracle is retired. These Console scenarios need a Python seed, "
+        "so golden replay and --record-candidate skip them. Check the comparator from "
+        "the repository root with python -m pytest -q rust/daemon/harness/test_w2e_lifecycle.py "
+        "-k console_harness"))
 
 
 if __name__ == "__main__":

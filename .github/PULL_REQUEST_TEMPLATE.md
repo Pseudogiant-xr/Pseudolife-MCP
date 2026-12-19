@@ -55,5 +55,5 @@ with a coding agent" in CONTRIBUTING.md.
 - [ ] No PII: no emails, OS usernames, hostnames, LAN IPs, tokens or keys —
       this repo is public and merged-PR commits stay reachable forever
 - [ ] Schema bump? Every pinned surface updated together (see `CLAUDE.md`)
-- [ ] Benchmark number added or changed? Its run artifact is committed in
-      the same change, with a row in `tests/test_eval_evidence.py`
+- [ ] Benchmark number added or changed? Commit its summary and raw rows’ SHA-256
+      with its row in `tests/test_eval_evidence.py` and keep the raw rows out of Git.

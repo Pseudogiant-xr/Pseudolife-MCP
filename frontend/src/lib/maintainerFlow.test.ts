@@ -3,7 +3,7 @@ import { render } from "svelte/server";
 import PasskeysPanel from "../components/settings/PasskeysPanel.svelte";
 import { ApiError } from "./api/client";
 import { maintainerApi } from "./api/maintainer";
-import { addKey, loadMaintainer, maintainer, settleSigning, signing, signingChallenge } from "./maintainerFlow.svelte";
+import { addKey, enrolBootstrap, loadMaintainer, maintainer, sendMessage, settleSigning, signing, signingChallenge } from "./maintainerFlow.svelte";
 import * as webauthn from "./webauthn";
 
 vi.mock("./state.svelte", () => ({ store: { health: { data: { fixtures: true } } }, ui: {} }));
@@ -57,6 +57,18 @@ it("refreshes the rendered Add form after a refused approval without replaying i
   expect(panel()).not.toContain("Add another passkey");
 });
 
+it.each([true, false])("reconciles a lost enrolment reply only with the created credential (match %s)", async (match) => {
+  const attestation = await webauthn.createCredential({}, { fixtures: true });
+  vi.spyOn(webauthn, "createCredential").mockResolvedValue(attestation);
+  vi.spyOn(maintainerApi, "challenge").mockResolvedValue({ payload: {}, publicKey: {}, mac: "fixture" });
+  const enrol = vi.spyOn(maintainerApi, "enrol").mockRejectedValue(new ApiError(0, "network", null));
+  const pending = { ...active.passkeys[0], state: "pending", credential_id: match ? attestation.id : "other" };
+  vi.spyOn(maintainerApi, "status").mockResolvedValue({ ...empty, passkeys: [pending] });
+  const result = await enrolBootstrap("example", "Laptop");
+  expect(result).toEqual(match ? pending : null);
+  expect(enrol).toHaveBeenCalledOnce();
+});
+
 it.each(["approval", "creation", "neither"])("stops adding a key when cancelled during %s", async (step) => {
   const answer = { payload: { purpose: "enrol" }, publicKey: {}, mac: "fixture" };
   vi.spyOn(maintainerApi, "approveEnrol").mockResolvedValue(answer);
@@ -73,7 +85,7 @@ it.each(["approval", "creation", "neither"])("stops adding a key when cancelled 
   const assertion = await webauthn.getAssertion({}, { fixtures: true });
   const completion = request.complete({ payload: {}, mac: "fixture", assertion }, () => {
     if (signing.current !== request) throw new Error("closed");
-  });
+  }, new AbortController().signal);
   if (step === "approval") settleSigning();
   if (step !== "neither") {
     await expect(completion).rejects.toThrow("closed");
@@ -86,4 +98,11 @@ it.each(["approval", "creation", "neither"])("stops adding a key when cancelled 
     expect(enrol).toHaveBeenCalledOnce();
   }
   expect(create).toHaveBeenCalledTimes(step === "approval" ? 0 : 1);
+});
+
+it("warns before a possible duplicate signed instruction", async () => {
+  const done = sendMessage({ agent_id: "fixture", name: "Agent", roleName: "coordinator" }, "Test");
+  expect(signing.current?.note).toContain("deliver the same instruction twice");
+  settleSigning();
+  expect(await done).toBeNull();
 });

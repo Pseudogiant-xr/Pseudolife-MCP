@@ -41,7 +41,7 @@ export const NAV: NavItem[] = [
   { id: "insight", label: "Insight", group: "Structure", icon: "insight", subtitle: "Hubs, communities and open questions" },
   { id: "board", label: "Board", group: "Operations", icon: "board", subtitle: "Who is working on what, and what they hold" },
   { id: "episodes", label: "Episodes", group: "Operations", icon: "episodes", countKey: "episodes", subtitle: "Working sessions, newest first" },
-  { id: "settings", label: "Settings", group: "Operations", icon: "settings", subtitle: "The daemon's live configuration" },
+  { id: "settings", label: "Settings", group: "Operations", icon: "settings", subtitle: "Sign-in, passkeys and daemon settings" },
 ];
 
 /** Classic console hash ids that map onto a route here. */
@@ -74,13 +74,28 @@ export function navForDigit(key: string): NavItem | undefined {
   return n <= NAV.length ? NAV[n - 1] : undefined;
 }
 
-/** Topbar jump: exact label or id, then prefix, then substring match. */
+const tasks: Record<string, string> = {
+  settings: "windows hello|passkeys|tokens|sign in|sign out|browsers|authentication|security|access|configuration",
+  episodes: "sessions", board: "roles|agents|messages", stream: "search|entries",
+  cortex: "facts", observatory: "home|overview|health|dream", review: "queue",
+};
+
+/** Keep label matches first, then offer the words people use for the task. */
+export function navMatches(query: string): NavItem[] {
+  const q = query.trim().toLowerCase();
+  const rank = (n: NavItem) => {
+    const label = n.label.toLowerCase();
+    if (label === q || n.id === q) return 0;
+    if (label.startsWith(q)) return 1;
+    if (label.includes(q)) return 2;
+    return tasks[n.id]?.split("|").some((word) => word.startsWith(q)) ? 3 : 4;
+  };
+  return NAV.filter((n) => rank(n) < 4).sort((a, b) => rank(a) - rank(b));
+}
+
+
 export function matchNav(query: string): NavItem | undefined {
   const q = query.trim().toLowerCase();
   if (!q) return undefined;
-  return (
-    NAV.find((n) => n.label.toLowerCase() === q || n.id === q) ??
-    NAV.find((n) => n.label.toLowerCase().startsWith(q)) ??
-    NAV.find((n) => n.label.toLowerCase().includes(q))
-  );
+  return navMatches(q)[0];
 }

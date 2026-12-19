@@ -97,6 +97,10 @@ SELECTIONS: dict[str, Selection] = {
     "handover": Selection(
         "board::clock_tests::a_send_during_a_bank_handover_stamps_past_the_other_writer", True, True,
         "a send while the bank changes hands waits for the reseed"),
+    "conductor-authority": Selection(
+        "maintainer_ops::conductor_authority_db_tests::", False, True,
+        "when mail carries the conductor's authority: each grant condition, the reserved role "
+        "leases and the daemon's own grant"),
     "host-identity": Selection(
         "board::host_db_tests::host_identity_through_dispatch", True, True,
         "attach's host, the redacted list, receipts by sender and the park result"),
@@ -113,6 +117,7 @@ SELECTIONS: dict[str, Selection] = {
 # run that shard, and on the self-hosted Linux runner in nightlies that reuse
 # the parity steps. A new selection joins CI by its name here.
 CI: tuple[str, ...] = (
+    "conductor-authority",
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
     "host-identity", "episode-rows", "t3-rings",
 )

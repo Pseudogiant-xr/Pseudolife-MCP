@@ -210,8 +210,8 @@ def test_full_w2e_selection_includes_conductor_reminders_and_goldens(tmp_path, m
 
     monkeypatch.setattr(harness, "run_scenario", scenario)
     monkeypatch.setattr(harness, "run_root", lambda: tmp_path)
-    # Full body evidence passes no --only filter; exercise that actual default.
-    monkeypatch.setattr(sys, "argv", ["w2e", "live", "--rust-bin", str(tmp_path / "daemon")])
+    # Exercise the default replay selection without an --only filter.
+    monkeypatch.setattr(sys, "argv", ["w2e", "golden", "--rust-bin", str(tmp_path / "daemon")])
     assert harness.main() == 0
     assert expected <= set(selected)
     for name in expected:
@@ -279,8 +279,7 @@ def test_harness_checkpoint_survives_a_later_scenario_error(tmp_path, monkeypatc
     if family == "w2e":
         monkeypatch.setattr(module, "run_root", lambda: tmp_path)
     if family == "w2d_search":
-        monkeypatch.setattr(module, "seed_template", lambda *args: None)
-        monkeypatch.setattr(module, "pg", SimpleNamespace(name=lambda name: name))
+        monkeypatch.setattr(module, "pg", SimpleNamespace(name=lambda name: name, existing=lambda: []))
     if family == "board.run":
         # The board runner replays recordings only; its live mode refuses.
         monkeypatch.setattr(module, "recorded_scenarios", lambda: ["first", "second"])
@@ -296,8 +295,7 @@ def test_harness_checkpoint_survives_a_later_scenario_error(tmp_path, monkeypatc
 
     monkeypatch.setattr(module, "run_scenario", scenario)
     output = tmp_path / "partial.json"
-    mode = "golden" if family == "board.run" else "live"
-    monkeypatch.setattr(sys, "argv", [family, mode, "--rust-bin", str(tmp_path / "daemon"),
+    monkeypatch.setattr(sys, "argv", [family, "golden", "--rust-bin", str(tmp_path / "daemon"),
                                       "--out", str(output), "--only", "first", "second"])
     with pytest.raises(RuntimeError, match="second scenario failed"):
         module.main()

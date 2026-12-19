@@ -120,8 +120,8 @@
     <section class="panel empty">
       <h2 class="empty-title">No episodes yet</h2>
       <p class="empty-body">
-        An episode brackets one working session. Start one from an agent with memory_episode_start, and every memory stored
-        during the session is filed under it.
+        Episodes group the memories an agent stores during one working session.
+        <a href="#/stream">Browse individual memories in Stream</a>.
       </p>
     </section>
   {:else}

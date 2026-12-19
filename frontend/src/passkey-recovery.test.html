@@ -74,8 +74,8 @@
     state = "pending";
     button("Refresh passkeys").click();
     await rendered();
-    const removal = target.querySelector("details");
-    check(removal && !removal.open && removal.textContent.includes("maintainer revoke fixture-key-"),
+    const removal = [...target.querySelectorAll("details")].find((el) => el.textContent.includes("Leave it unconfirmed"));
+    check(removal && !removal.open && removal.textContent.includes("Leave it unconfirmed"),
       "Keep intentional removal separate from confirmation");
     check(removal.textContent.includes("confirmed elsewhere") && removal.textContent.includes("sessions"),
       "Missing warning about removing an active key");
@@ -93,8 +93,139 @@
     button("Create the passkey").click();
     await rendered();
     check(challenges === 2 && enrolments === 1, "Expected one bootstrap challenge and one enrolment");
-    check(!button("Create the passkey") && target.textContent.includes("maintainer confirm replacement-"),
+    check(!button("Create the passkey") && target.textContent.includes("replacement-") && target.textContent.includes("cannot sign or approve itself"),
       "Expected the replacement key to need host confirmation");
+
+    maintainerApi.status = async () => { throw new ApiError(409, "maintainer_https_required", null); };
+    button("Refresh passkeys").click();
+    await rendered();
+    const setup = [...target.querySelectorAll("details")].find((el) => el.querySelector("summary")?.textContent.includes("daemon host"));
+    check(setup, "Missing host setup guidance");
+    setup.querySelector("summary").click();
+    const installation = setup.querySelector("select");
+    check(installation, "Choose a deployment before seeing commands");
+    const choose = async (value) => {
+      installation.value = value;
+      installation.dispatchEvent(new Event("change", { bubbles: true }));
+      await rendered();
+    };
+    const commands = () => [...setup.querySelectorAll("code")].map((el) => el.textContent);
+    const native = "pseudolife-mcp maintainer setup --local --port PORT";
+    const docker = native + " --container NAME";
+    const exec = "docker exec -it -e PSEUDOLIFE_DAEMON_EXEC=1 NAME pseudolife-mcp maintainer ";
+    await choose("native");
+    check(commands().includes(native) && !commands().includes(docker), "Separate native setup");
+    await choose("docker");
+    check(commands().includes(docker) && !commands().includes(native), "Scope Docker setup");
+    check(setup.textContent.includes("publishes") && setup.textContent.includes("proposed restart"),
+      "Check the container against the published host port before consent");
+    for (const step of ["nothing was saved", "unsure", "restart failed", "Refresh passkeys", "port 80"]) {
+      check(setup.textContent.includes(step), "Missing recovery step: " + step);
+    }
+    check(!button("Create the passkey"), "An unloaded address must not offer enrolment");
+
+    const reportedAddress = () => target.querySelector(".reported code")?.textContent;
+    const failures = [];
+    for (const mode of ["native", "docker"]) {
+      const host = mode === "docker" ? exec : "pseudolife-mcp maintainer ";
+      const refresh = async (status) => {
+        maintainerApi.status = status;
+        button("Refresh passkeys").click();
+        await rendered();
+        check(setup.open && installation.value === mode, "Lost the selected installation");
+      };
+      await choose(mode);
+      await refresh(async () => { throw new ApiError(409, "maintainer_https_required", null); });
+      check(commands().includes(mode === "docker" ? docker : native), "Wrong setup target");
+      await refresh(async () => { throw new TypeError("Offline"); });
+      check(!reportedAddress() && !button("Create the passkey") &&
+        !commands().some((cmd) => /maintainer (setup|confirm|enrol-code)/.test(cmd)),
+        "An outage cannot verify the deployment or permit enrolment");
+      check(!target.textContent.includes("Passkeys need a fixed address."), "Stale setup notice");
+      if (mode === "docker") {
+        check(setup.textContent.includes("saved port mapping") && setup.textContent.includes("must be running"),
+          "Check a stopped container before restarting it or using its commands");
+      }
+      const restart = mode === "docker" ? "only that container" : "the native daemon";
+      const selectors = mode === "docker" ? "--port PORT --container NAME" : "--port PORT";
+      if (!["config.yaml", "restart failed", restart, selectors].every((step) => setup.textContent.includes(step))) {
+        failures.push(mode + " restart checklist missing offline");
+      }
+
+      const alternate = async () => ({ available: true, origin: "https://other.example.test",
+        passkeys: [{ ...key, state: "active" }, replacement] });
+      await refresh(alternate);
+      if (!["list", "revoke -- PREFIX"].every((action) => commands().includes(host + action))) {
+        failures.push(mode + " host recovery missing at alternate address");
+      }
+      check(!commands().some((cmd) => /maintainer (confirm|enrol-code)/.test(cmd)),
+        "A different address cannot authorise enrolment or confirmation");
+      await refresh(async () => { throw new TypeError("Offline"); });
+      check(!reportedAddress() && button("Revoke this key").disabled && !button("Create the passkey"),
+        "Stale keys cannot authorise browser actions");
+      const removal = setup.querySelector("details");
+      if (removal && !removal.open) removal.querySelector("summary").click();
+      const scoped = commands().filter((cmd) => cmd.includes("pseudolife-mcp maintainer "));
+      if (!removal?.open || scoped.length !== 2 || scoped[0] !== host + "list" || scoped[1] !== host + "revoke -- PREFIX") {
+        failures.push(mode + " lost host recovery after the alternate address went offline");
+      }
+      await refresh(async () => { throw new ApiError(409, "maintainer_https_required", null); });
+      check(!reportedAddress() && !button("Create the passkey") &&
+        !commands().some((cmd) => /maintainer (confirm|enrol-code)/.test(cmd)),
+        "An address refusal cannot authorise enrolment or confirmation");
+      if (!commands().includes(host + "list") || !commands().includes(host + "revoke -- PREFIX")) {
+        failures.push(mode + " lost host recovery when the address check refused before listing keys");
+      }
+      await refresh(alternate);
+      check(target.querySelector("li.key .mono").title === key.credential_id && commands().includes(host + "list") &&
+        commands().includes(host + "revoke -- PREFIX") && !commands().includes(host + "confirm -- PREFIX"),
+        "The same lost key must still have host recovery at the alternate address");
+      for (const passkeys of [[{ ...key, state: "revoked" }], []]) {
+        await refresh(async () => ({ available: false, reason: "maintainer_not_enrolled", origin: location.origin, passkeys }));
+        check(!commands().some((cmd) => /maintainer (list|revoke|confirm)/.test(cmd)) &&
+          commands().includes(host + "enrol-code") && button("Create the passkey"),
+          "A fresh matching list with no live keys restores first enrolment on the selected target");
+      }
+    }
+    check(!failures.length, failures.join(", "));
+
+    maintainerApi.status = async () => ({
+      available: false, reason: "maintainer_not_enrolled", passkeys: [], origin: "https://other.example.test",
+    });
+    button("Refresh passkeys").click();
+    await rendered();
+    check(reportedAddress() === "https://other.example.test" && !commands().includes(exec + "enrol-code"),
+      "Show a different address without offering a code there");
+
+    maintainerApi.status = async () => ({
+      available: false, reason: "maintainer_not_enrolled", passkeys: [], origin: location.origin,
+    });
+    button("Refresh passkeys").click();
+    await rendered();
+    check(reportedAddress() === location.origin && button("Create the passkey"),
+      "Show the address loaded by the daemon before first enrolment");
+
+    check(setup.isConnected && setup.open && installation.value === "docker", "Preserve the deployment after refresh");
+    if (location.protocol === "http:" && location.hostname === "localhost") {
+      check(commands().includes(docker), "Keep both selectors on local resume");
+    }
+    check(commands().includes(exec + "enrol-code") && !target.textContent.includes("run pseudolife-mcp maintainer enrol-code"),
+      "Keep the next owner action in the named container");
+    maintainerApi.status = async () => ({ available: false, reason: "maintainer_not_enrolled",
+      passkeys: [replacement], origin: location.origin });
+    button("Refresh passkeys").click();
+    await rendered();
+    for (const action of ["list", "confirm -- PREFIX", "revoke -- PREFIX"]) {
+      check(commands().includes(exec + action), "Keep the same container for " + action);
+    }
+    check(!commands().includes(exec + "enrol-code"), "Do not issue a second code for a pending key");
+    maintainerApi.status = async () => { throw new ApiError(503, "coordination_unavailable", null); };
+    button("Refresh passkeys").click();
+    await rendered();
+    check(setup.open && commands().includes(exec + "list") && !commands().includes(exec + "confirm -- PREFIX") &&
+      !commands().includes(exec + "enrol-code"), "Recheck on the host without confirming a stale pending key");
+    check(!reportedAddress() && target.textContent.includes("Could not refresh passkeys"),
+      "A failed refresh cannot confirm the running address");
     result.textContent = "Passed";
   } catch (error) {
     result.textContent = "Failed: " + error.message;

@@ -51,6 +51,27 @@ BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::writes_embed_before_taking_the_write_lock",
+    # w2e store-capacity, -gate, -exact-duplicates, -defaults and -reaper: which
+    # entry a full band drops, the order of the admission gates, what a store
+    # keeps and which session's root it is attributed to.
+    "store::gate_tests::a_full_band_drops_the_cheapest_source_and_never_the_new_entry",
+    "store::gate_tests::the_gates_decide_in_the_recorded_order",
+    "store::gate_tests::an_exact_repeat_is_filtered_meta_with_the_word_for_word_note",
+    "store::gate_tests::a_default_store_keeps_what_it_was_given_and_its_session",
+    # w2e cortex-auto-promote*: what a store promotes to the cortex.
+    "store::promotion_tests::a_store_promotes_its_slots_and_postgresql_keeps_them",
+    "store::promotion_tests::a_promoted_scalar_never_overwrites_a_set",
+    "store::promotion_tests::promote_confidence_is_the_promoted_confidence",
+    "store::promotion_tests::nothing_is_promoted_with_auto_promote_off",
+    "store::promotion_tests::nothing_is_promoted_with_the_cortex_off",
+    "store::promotion_tests::a_gate_refusal_still_promotes_and_a_meta_refusal_never_does",
+    # w2e config-live-*: a live /api/config patch reaches the code acting on it.
+    "config_io::live_tests::compaction_enabled_by_a_live_patch_compacts_on_the_next_sweep",
+    "config_io::live_tests::keep_per_slot_lowered_by_a_live_patch_compacts_on_the_next_sweep",
+    "config_io::live_tests::min_age_days_lowered_by_a_live_patch_compacts_on_the_next_sweep",
+    "config_io::live_tests::runs_keep_and_retrieval_retention_follow_live_patches",
+    "config_io::live_tests::the_surprise_threshold_follows_a_live_patch",
+    "config_io::live_tests::signal_retention_follows_a_live_patch",
     # Issue #1515: the hook's project picks the briefing's lessons.
     "service::tests::the_hook_route_chooses_the_sent_projects_lessons",
     # Issue #2269: a lesson follows the project its session recorded.
@@ -83,6 +104,19 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::a_rollback_after_a_forget_does_not_re_park_a_contender_only_that_note_supplied",
     "dream::run::preimage_tests::forget_sources::a_rollback_after_a_forget_does_not_unwind_a_conversion_into_that_notes_value",
     "dream::run::preimage_tests::forget_sources::a_rollback_after_a_forget_unwinds_a_conversion_a_hand_confirm_backs",
+    # What a dream rollback reverses, and the Console dream and read routes
+    # on a bank, as the w2e recordings they replace showed them.
+    "dream::run::preimage_tests::rollback_recorded::a_rollback_reverses_each_write_of_the_recorded_dream_pass",
+    "dream::run::preimage_tests::rollback_recorded::a_rollback_unwinds_a_conversion_reparks_a_settled_contender_and_restores_a_member",
+    "dream::run::preimage_tests::rollback_recorded::a_rollback_respects_writes_made_after_the_pass",
+    "dream::run::preimage_tests::rollback_recorded::a_rollback_retires_a_quarantine_promotion_onto_an_empty_slot",
+    "dream::run::preimage_tests::rollback_recorded::a_rollback_restores_the_value_a_quarantine_promotion_replaced",
+    "dream::run::preimage_tests::rollback_recorded::a_rollback_is_refused_behind_a_newer_failed_or_running_run",
+    "dream::run::preimage_tests::rollback_recorded::a_rollback_reports_a_failed_save_or_delete_and_finishes_the_rest",
+    "routes::console::bank_tests::the_dream_route_accepts_each_recorded_body_shape",
+    "routes::console::bank_tests::the_dream_route_limit_bounds_the_pull_as_python_int_reads_it",
+    "routes::console::bank_tests::a_dream_request_while_one_runs_is_skipped_not_queued",
+    "routes::console::bank_tests::console_reads_take_their_parameters_through_the_route",
     "dream::run::preimage_tests::forget_sources::a_console_confirm_keeps_a_dreamed_value_through_a_forget",
     "dream::run::preimage_tests::forget_sources::a_console_accept_keeps_a_dreamed_contender_through_a_forget",
     "dream::run::preimage_tests::forget_sources::a_hand_set_add_keeps_a_dreamed_member_or_value_through_a_forget",

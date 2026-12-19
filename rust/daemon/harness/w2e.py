@@ -1,12 +1,10 @@
-"""Write-path differential harness (slice W2-E): the Python daemon (oracle)
-against the Rust daemon, write by write.
+"""Write-path regression harness (slice W2-E).
 
-usage:
-  python w2e.py live    --rust-bin PATH [--only NAME ...] [--out FILE] [--record]
-  python w2e.py golden  --rust-bin PATH [--only NAME ...] [--out FILE]
-  python w2e.py calibrate --rust-bin PATH [--out FILE]   (no tolerances: records them)
-  python w2e.py mutants --rust-bin PATH_BUILT_WITH_FEATURES_HARNESS_MUTANTS [--only NAME ...]
-                        [--mutants NAME ...]   (default: every entry of MUTANTS)
+  python w2e.py golden --rust-bin PATH [--only NAME ...] [--out FILE]
+                       [--record-candidate [--write]] [--mutant NAME]
+
+Only native queue and clean-exit checks also support live and mutants
+with an explicit --only selection.
 
 Any Rust build serves ``memory_store``, ``memory_fact_set``,
 ``memory_set_add``, ``memory_set_remove``, ``memory_fact_resolve``,
@@ -16,11 +14,7 @@ Any Rust build serves ``memory_store``, ``memory_fact_set``,
 ``memory_lesson_search``, ``memory_supersede``, ``memory_reinstate``,
 ``memory_forget``, ``memory_consolidation_candidates`` and ``memory_consolidate`` on ``/mcp``
 (``--features mutants`` adds the
-deliberate breaks). Each scenario prepares
-one template bank through the Python daemon's own write path (seed calls
-only, never hand-written rows, except the declared ``sql`` seed op below),
-clones it for each side, starts both daemons, then sends every operation to
-both. After every operation it compares:
+deliberate breaks). The frozen differential compared:
 
 * the response by value: each daemon's MCP ``tools/call`` result
   (``structuredContent``, ``isError``), so argument binding and the
@@ -164,7 +158,7 @@ answer true on both banks once it (and its settle) is done, so a scenario
 whose two sides both miss the path it is written for still fails
 (``expect_diffs``). ``{"op": "restart", "config": ...}`` stops both daemons,
 writes the new config on each side and starts them again on fresh ports
-(``restart_sides``), for a knob read only at start.
+during the historical comparison, for a knob read only at start.
 
 A scenario with ``"shared_stub": true`` points both daemons at one stub:
 the merge judge signs each verdict with a fingerprint over its endpoint's
@@ -6574,52 +6568,6 @@ def run_clean_lifecycle(name, scn, tag, binary, root, owned, mutant):
         daemon.stop()
 
 
-def restart_sides(op: dict, scn: dict, procs: dict, homes: dict, envs: dict,
-                  stubs: dict, binary: Path) -> dict:
-    """``restart``: stop both daemons once their background work has
-    settled, write ``op["config"]`` (``@STUB@`` replaced) as each side's
-    config, and start them again on fresh ports, for a knob read only at
-    start (``judge_tiebreak_mode`` promoted after votes were recorded).
-    Answers the new MCP clients."""
-    import psycopg
-    dsns = {side: procs[side].env["PSEUDOLIFE_MCP_DATABASE_URL"] for side in procs}
-    probes = "SELECT count(*) FROM retrieval_events WHERE query_text = 'warmup probe'"
-
-    def count(side):
-        with psycopg.connect(dsns[side], autocommit=True) as conn:
-            return conn.execute(probes).fetchone()[0]
-    booted = {side: count(side) + 1 for side in procs}
-    for d in procs.values():
-        d.stop()
-    for side in ("python", "rust"):
-        config = op["config"]
-        if stubs.get(side) is not None:
-            config = config.replace("@STUB@", stubs[side].origin)
-        (homes[side] / "data" / "config.yaml").write_text(config, encoding="utf-8")
-    procs["python"] = daemons.python_daemon(
-        homes["python"], daemons.free_port(), daemons.base_env(homes["python"], envs["python"]))
-    procs["rust"] = daemons.rust_daemon(
-        binary, homes["rust"], daemons.free_port(), daemons.base_env(homes["rust"], envs["rust"]))
-    for d in procs.values():
-        d.start(300)
-    w1a.wait_settled([d.port for d in procs.values()], token=TOKEN)
-    # Each boot's warmup search logs one event, which the state comparison
-    # scrubs once per run (``scrub_declared_rows``): once the restart's
-    # probe has landed, both boots' probes leave both banks alike.
-    deadline = time.monotonic() + 120
-    for side in procs:
-        while count(side) < booted[side] and time.monotonic() < deadline:
-            time.sleep(0.2)
-        with psycopg.connect(dsns[side], autocommit=True) as conn:
-            conn.execute("DELETE FROM retrieval_events WHERE query_text = 'warmup probe' "
-                         "AND id > (SELECT COALESCE(min(id), 0) FROM retrieval_events "
-                         "WHERE query_text = 'warmup probe')")
-    clients = {side: Mcp(d.port) for side, d in procs.items()}
-    for client in clients.values():
-        client.init()
-    return clients
-
-
 def expect_diffs(op: dict, dsns: dict) -> list[str]:
     """``op["expect"]``: queries whose first column must answer true on
     each bank once the operation (and its settle) is done, so a scenario
@@ -6762,210 +6710,26 @@ def prepare_template(scn: dict, tag: str, root: Path, owned: list[str],
     return template
 
 
-def run_scenario(name: str, binary: Path, root: Path, mode: str, record: bool,
+def native_check(name: str) -> bool:
+    return name in _QUEUE_JUDGES or bool(SCENARIOS.get(name, {}).get("clean_stop"))
+
+
+def run_scenario(name: str, binary: Path, root: Path, mode: str,
                  tol: dict, mutant: str | None = None, candidate: dict | None = None) -> dict:
     owned = []
     try:
-        return _run_scenario(name, binary, root, mode, record, tol, mutant, owned, candidate)
+        if mode == "golden":
+            return run_golden(name, binary, root, tol, owned, candidate, mutant)
+        scn = SCENARIOS[name]
+        if name in _QUEUE_JUDGES:
+            return w2e_queue_judges.run_native(
+                sys.modules[__name__], name, scn, binary, root, owned, mutant)
+        if scn.get("clean_stop"):
+            return run_clean_lifecycle(name, scn, name.replace("-", "_"), binary, root, owned, mutant)
+        raise ValueError(candidate_record.RETIRED)
     finally:
         for database in reversed(owned):
             pg.drop(database)
-
-
-def _run_scenario(name: str, binary: Path, root: Path, mode: str, record: bool,
-                  tol: dict, mutant: str | None, owned: list[str],
-                  candidate: dict | None = None) -> dict:
-    scn = SCENARIOS[name]
-    tag = name.replace("-", "_")
-    if mode == "golden":
-        return run_golden(name, binary, root, tol, owned, candidate, mutant)
-    if name in _QUEUE_JUDGES:
-        if record:
-            raise ValueError("queue judge scenarios use native contract checks; omit --record")
-        return w2e_queue_judges.run_native(
-            sys.modules[__name__], name, scn, binary, root, owned, mutant)
-    stubs = start_stubs(scn, ("seed", "python", "rust"))
-    try:
-        return _run_live(name, scn, tag, binary, root, record, tol, mutant, owned, stubs)
-    finally:
-        close_stubs(stubs)
-
-
-def _run_live(name: str, scn: dict, tag: str, binary: Path, root: Path, record: bool,
-              tol: dict, mutant: str | None, owned: list[str],
-              stubs: dict[str, StubExtractor]) -> dict:
-    if scn.get("clean_stop"):
-        if record:
-            raise ValueError("clean-exit scenarios use native contract checks; omit --record")
-        return run_clean_lifecycle(name, scn, tag, binary, root, owned, mutant)
-    if name in w2e_documents.SCENARIOS:
-        w2e_documents.refuse_live_documents()
-    template = prepare_template(scn, tag, root, owned, stubs.get("seed"))
-    dbs = {side: pg.name(f"pl_cf_w2e_{tag}_{suffix}")
-           for side, suffix in (("python", "py"), ("rust", "rs"))}
-    owned.extend(dbs.values())
-    dsns = {k: pg.create(v, template=template) for k, v in dbs.items()}
-    before = {k: dbstate.dump(dsn) for k, dsn in dsns.items()}
-    procs = {}
-    steps, stats = [], {}
-    try:
-        home = daemons.make_home(root, f"{tag}-py", scenario_config(scn, stubs.get("python")))
-        homes = {"python": home}
-        penv = side_env(scn, dsns["python"],
-                        extractor_env(scn, stubs.get("python"), "python"))
-        procs["python"] = daemons.python_daemon(home, daemons.free_port(),
-                                                daemons.base_env(home, penv))
-        renv = w1a.rust_env(side_env(scn, dsns["rust"],
-                                     extractor_env(scn, stubs.get("rust"), "rust")))
-        if mutant:
-            renv["PSEUDOLIFE_DAEMON_MUTANT"] = mutant
-        home = daemons.make_home(root, f"{tag}-rs", scenario_config(scn, stubs.get("rust")))
-        homes["rust"] = home
-        procs["rust"] = daemons.rust_daemon(binary, home, daemons.free_port(), daemons.base_env(home, renv))
-        envs = {"python": penv, "rust": renv}
-        daemons.start_all(procs, 300)
-        # Each arm's clock window opens at its daemon's first start (a
-        # restart step moves started_at_unix) and closes after each dump.
-        # A daemon with no start stamp (a test fake) gets no window: exact clocks.
-        first_start = {side: getattr(d, "started_at_unix", None) for side, d in procs.items()}
-        w1a.wait_settled([d.port for d in procs.values()], token=TOKEN)
-        warmup_diffs = wait_warmups(dsns, before) if warmup_expected(scn) else []
-        clients = {side: Mcp(d.port) for side, d in procs.items()}
-        for client in clients.values():
-            client.init()
-        tokens: dict[str, str | None] = {"python": None, "rust": None}
-        max_wall = 0.0
-        run_start = time.time()  # a record written during this run is anchored after it
-        seen_events: dict = {"python": set(), "rust": set()}  # retrieval events earlier steps logged
-        for i, op in enumerate([{"op": "init"}] + scn["ops"]):
-            row = {"step": i, "op": op, "diffs": [] if i else list(warmup_diffs)}
-            if op["op"] == "init" and scn.get("init_settle"):
-                # Background work that starts with the daemons settles
-                # before the first comparison.
-                settle_sides(scn["init_settle"], dsns, stubs, scn)
-                row["diffs"] += expect_diffs(scn["init_settle"], dsns)
-            windows = None
-            if op["op"] != "init":
-                started = time.monotonic()
-                if op["op"] in HOME_OPS:
-                    py, rs = home_op(op, homes["python"]), home_op(op, homes["rust"])
-                elif op["op"] == "restart":
-                    clients = restart_sides(op, scn, procs, homes, envs, stubs, binary)
-                    py = rs = {"isError": False, "value": None}
-                elif op["op"] == "console_dream_concurrent":
-                    py, rs = [w2e_console_dream.concurrent(procs[side].port, dsns[side],
-                              clients[side], stubs[side], sys.modules[__name__])
-                              for side in ("python", "rust")]
-                elif op["op"] == "counters":
-                    if op["stop"]:
-                        for d in procs.values():
-                            d.stop()
-                    py, rs = counters_rows(dsns)
-                else:
-                    t0 = time.time()
-                    py = run_op(with_pull_token(op, tokens["python"]), procs["python"].port,
-                                clients["python"], dsns["python"])
-                    t1 = time.time()
-                    rs = run_op(with_pull_token(op, tokens["rust"]), procs["rust"].port,
-                                clients["rust"], dsns["rust"])
-                    windows = {"python": (t0, t1), "rust": (t1, time.time())}
-                if op.get("settle"):
-                    settle_sides(op["settle"], dsns, stubs, scn)
-                row["diffs"] += expect_diffs(op, dsns)
-                row["wall_s"] = time.monotonic() - started
-                max_wall = max(max_wall, row["wall_s"])
-                for side, r in (("python", py), ("rust", rs)):
-                    v = r.get("value") if isinstance(r, dict) else None
-                    if isinstance(v, dict) and isinstance(v.get("commit_token"), str):
-                        tokens[side] = v["commit_token"]
-                if stubs:
-                    py = replace_origin(py, stubs["python"].origin)
-                    rs = replace_origin(rs, stubs["rust"].origin)
-                py, rs = w2e_documents.scrub(py), w2e_documents.scrub(rs)
-                row["python"], row["rust"] = py, rs
-            if stubs:
-                sent = {side: drain_side(stubs, scn, side) for side in ("python", "rust")}
-                row["extractor"] = {side: extractor_summary(r) for side, r in sent.items()}
-                if scn.get("shared_stub"):
-                    # Each side sends its own key by design; drain_side
-                    # already read each side's requests by it.
-                    sent = {side: [{**r, "authorization": None} for r in recs]
-                            for side, recs in sent.items()}
-                row["diffs"] += extractor_diffs(sent["python"], sent["rust"])
-                for side in ("python", "rust"):
-                    row["diffs"] += extractor_key_diffs(side, scn, sent[side])
-            raw_py, raw_rs = dbstate.dump(dsns["python"]), dbstate.dump(dsns["rust"])
-            dumped = time.time()
-            # Not ``windows``: that is this step's call windows (record ages).
-            dump_windows = {side: ([(start, dumped)] if start is not None else None)
-                            for side, start in first_start.items()}
-            for side, raw in (("python", raw_py), ("rust", raw_rs)):
-                answer = row.get(side) if op.get("name") == "memory_dream" else None
-                row["diffs"] += run_clock_diffs(side, raw, answer)
-            tsm_py, tsm_rs = ts_tokens(raw_py), ts_tokens(raw_rs)
-            sp, np_, ep = normalize_state(raw_py, before["python"], tsm_py, dump_windows["python"])
-            sr, nr, er = normalize_state(raw_rs, before["rust"], tsm_rs, dump_windows["rust"])
-            if op["op"] != "init":
-                if op.get("name") == "memory_dream" or w2e_console_dream.is_dream(op):
-                    row["diffs"] += idle_diffs(row["python"], row["rust"],
-                                               max_wall + IDLE_SLACK_S)
-                    row["diffs"] += orphan_age_diffs(row["python"], row["rust"])
-                    row["python"] = dream_tokens(row["python"], tsm_py)
-                    row["rust"] = dream_tokens(row["rust"], tsm_rs)
-                elif w2e_console_dream.is_dream_status(op):
-                    # The same idle_seconds memory_dream's status answers
-                    # (partial forced run 870fb28fc: 0.03 s apart).
-                    row["diffs"] += idle_diffs(row["python"], row["rust"],
-                                               max_wall + IDLE_SLACK_S)
-                    row["python"], row["rust"] = idle_tokens(row["python"]), idle_tokens(row["rust"])
-                if w2e_documents.is_search(op):
-                    row["python"] = w2e_documents.answer_tokens(row["python"], clock_ranks(raw_py))
-                    row["rust"] = w2e_documents.answer_tokens(row["rust"], clock_ranks(raw_rs))
-                row["python"] = rename_prefixes(row["python"], ep)
-                row["rust"] = rename_prefixes(row["rust"], er)
-                ages = windows and {side: {"window": windows[side], "anchors": age_anchors(raw),
-                                           "since": run_start}
-                                    for side, raw in (("python", raw_py), ("rust", raw_rs))}
-                row["diffs"] += compare_response(row["python"], row["rust"], tol, stats, ages)
-            row["diffs"] += compare_numeric(np_, nr, tol, stats)
-            row["diffs"] += [f"db {d}" for d in state_and_events_diff(sp, sr)]
-            # Ids, text hashes and via for the lines that served different
-            # entries (forced.py's tie-order rules); none when nothing differs.
-            # The events this step logged, on either side: a fired timeline
-            # orders the step's search answer by stream position even when
-            # no entry carries via timeline (Opus's review, 2026-11-11).
-            fired_py, seen_events["python"] = tie_proofs.new_events_fired(raw_py, seen_events["python"])
-            fired_rs, seen_events["rust"] = tie_proofs.new_events_fired(raw_rs, seen_events["rust"])
-            proofs = tie_proofs.safely(lambda: (
-                tie_proofs.response_proofs(row["diffs"], row.get("python"), row.get("rust"),
-                                           text_md5=tie_proofs.bank_text_md5(dsns),
-                                           ordered=op.get("name") == "memory_recent" or fired_py or fired_rs,
-                                           tool=tie_proofs.step_tool(op))
-                + tie_proofs.event_proofs(row["diffs"], raw_py, raw_rs, tie_proofs.bank_text_md5(dsns))))
-            if proofs:
-                row["tie_proofs"] = proofs
-            steps.append(row)
-            if record:
-                row["_python_state"], row["_python_numeric"] = sp, np_
-        if stubs and steps:
-            steps[-1]["diffs"] += unused_reply_diffs(scn, stubs)
-    finally:
-        for d in procs.values():
-            d.stop()
-    result = {"scenario": name, "mutant": mutant, "steps": steps, "stats": stats}
-    if record:
-        GOLDENS.mkdir(parents=True, exist_ok=True)
-        seen: set = set()
-        (GOLDENS / f"{name}.json").write_text(json.dumps(
-            {"scenario": name, "normalizers": "harness/w2e.py normalize_state, pack",
-             "steps": [{"op": s["op"], "python": s.get("python"),
-                        "state": pack(s["_python_state"], full=s["step"] == 0),
-                        "numeric_new": pack_numeric(s["_python_numeric"], seen)} for s in steps]},
-            indent=1, sort_keys=True), encoding="utf-8")
-        for s in steps:
-            s.pop("_python_state", None)
-            s.pop("_python_numeric", None)
-    return result
 
 
 SCENARIOS.update(w2e_documents.SCENARIOS)
@@ -7019,7 +6783,7 @@ BOOT_PROBES = ("SELECT count(*) FROM retrieval_events WHERE query_text = 'warmup
 
 def settle_boot_probes(dsn: str, boots: int, deadline_s: float = 120.0) -> list[str]:
     """Wait until ``boots`` startup warmup probes have logged their event,
-    then keep only the first, as ``restart_sides`` does.
+    then keep only the first, as the original differential did.
 
     The golden replay boots its bank twice, and each boot's probe runs on its
     own task after init (``wait_warmups``), so without this step 0 held one
@@ -7307,20 +7071,25 @@ import w2e_console_dream  # noqa: E402
 SCENARIOS.update(w2e_console_dream.register(sys.modules[__name__]))
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["live", "golden", "mutants", "calibrate"])
+def main(*, retired=candidate_record.RETIRED) -> int:
+    ap = argparse.ArgumentParser(allow_abbrev=False)
+    ap.add_argument("mode", choices=["golden", "live", "oracle", "mutants", "calibrate"],
+                    metavar="{golden,live,mutants}")
     ap.add_argument("--rust-bin", type=Path, required=True)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--out", type=Path)
-    ap.add_argument("--record", action="store_true")
-    ap.add_argument("--mutants", nargs="*", choices=MUTANTS)
-    ap.add_argument("--mutant", choices=MUTANTS,
+    candidate_record.refuse_oracle_record(ap, retired)
+    ap.add_argument("--mutants", nargs="*", choices=MUTANTS, metavar="NAME")
+    ap.add_argument("--mutant", choices=MUTANTS, metavar="NAME",
                     help="golden: replay against this deliberate break (a --features mutants build)")
     ap.add_argument("--record-candidate", action="store_true",
                     help="golden: re-record each scenario from the candidate (a dry run that "
                          "shows the difference unless --write is given)")
     ap.add_argument("--write", action="store_true", help="with --record-candidate: write")
+    args = ap.parse_args()
+    if (args.mode in ("oracle", "calibrate")
+            or args.mode != "golden" and not (args.only and all(map(native_check, args.only)))):
+        ap.error(retired)
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")
         _turn_root = str(__import__("pathlib").Path(__file__).resolve().parents[3])
@@ -7331,8 +7100,6 @@ def main() -> int:
             require_turn(holder="standalone database harness", contain=True)
         finally:
             _turn_sys.path.remove(_turn_root)
-    args = ap.parse_args()
-    recording = args.record and args.mode in {"live", "calibrate"}
     if (args.record_candidate or args.write or args.mutant) and args.mode != "golden":
         ap.error("--record-candidate, --write and --mutant belong to golden mode")
     if args.write and not args.record_candidate:
@@ -7340,33 +7107,16 @@ def main() -> int:
     if args.record_candidate and args.mutant:
         ap.error("never record a golden from a mutant")
     names = args.only or list(SCENARIOS)
-    if args.mode != "golden":
-        # Live documents scenarios compared with the frozen Python daemon's
-        # parser, retired with the Python oracle: an explicit --only refuses
-        # them before any scenario runs, a full run plans without them.
-        if args.only and any(name in w2e_documents.SCENARIOS for name in names):
-            w2e_documents.refuse_live_documents()
-        names = [name for name in names if name not in w2e_documents.SCENARIOS]
-    if recording:
-        # Queue judges and clean-exit scenarios have no Python oracle to
-        # record from: an explicit --only refuses them, a full run skips them.
-        clean_only = [name for name in names if SCENARIOS.get(name, {}).get("clean_stop")]
-        native_only = sorted(set(names) & _QUEUE_JUDGES.keys())
-        if args.only and clean_only:
-            ap.error(f"clean-exit scenarios use native contract checks: omit --record for {', '.join(clean_only)}")
-        if args.only and native_only:
-            ap.error(f"queue judges use native contract checks: omit --record for {', '.join(native_only)}")
-        names = [name for name in names if name not in _QUEUE_JUDGES and name not in clean_only]
     args.rust_bin = args.rust_bin.resolve()
     root = run_root()
-    tol = {} if args.mode == "calibrate" else json.loads(TOLERANCE_FILE.read_text(encoding="utf-8"))
+    tol = json.loads(TOLERANCE_FILE.read_text(encoding="utf-8"))
     results = []
     if args.mode == "mutants":
         caught = {}
         for m in args.mutants or MUTANTS:
             diffs = 0
             for n in names:
-                r = run_scenario(n, args.rust_bin, root, "live", False, tol, mutant=m)
+                r = run_scenario(n, args.rust_bin, root, "live", tol, mutant=m)
                 diffs += sum(len(s["diffs"]) for s in r["steps"])
             caught[m] = diffs
             print(f"mutant {m}: {diffs} diffs")
@@ -7379,8 +7129,7 @@ def main() -> int:
         if args.out:
             args.out.write_text(json.dumps({"complete": False, "planned_scenarios": names,
                                            "scenarios": results}, default=str), encoding="utf-8")
-        r = run_scenario(n, args.rust_bin, root, "golden" if args.mode == "golden" else "live",
-                         args.record, tol, mutant=args.mutant,
+        r = run_scenario(n, args.rust_bin, root, args.mode, tol, mutant=args.mutant,
                          candidate={"write": args.write} if args.record_candidate else None)
         results.append(r)
         for s in r["steps"]:
@@ -7410,8 +7159,6 @@ def main() -> int:
         args.out.write_text(json.dumps({"complete": True, "planned_scenarios": names,
                                        "summary": summary, "scenarios": results}, indent=1,
                                        default=str), encoding="utf-8")
-    if args.mode == "calibrate":
-        return 0
     if args.record_candidate:
         # The golden is shared by both OSes: replay it on the other one too.
         print("w2e goldens are shared by Windows and Linux: replay each written scenario on the "

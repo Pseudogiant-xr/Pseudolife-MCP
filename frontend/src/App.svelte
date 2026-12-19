@@ -116,6 +116,12 @@
 
   <main class="main">
     <Topbar {title} {subtitle} full={FULL_BLEED.has(ui.route)} />
+    {#if ui.accountStale}
+      <div class="account-change" role="alert">
+        Your sign-in changed. Reloading discards any unsaved settings.
+        <button class="btn btn-secondary btn-sm" onclick={() => location.reload()}>Reload account</button>
+      </div>
+    {/if}
     <div class="content" class:full={FULL_BLEED.has(ui.route)}>
       {#if View}
         {#key ui.route}
@@ -171,6 +177,7 @@
 <Toasts />
 
 <style>
+  .account-change { padding: 12px 24px; background: var(--fill-strong); }
   .glow {
     position: fixed;
     inset: 0;

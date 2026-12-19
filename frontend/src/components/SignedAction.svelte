@@ -2,7 +2,7 @@
   // One signed action inside <MaintainerDialog/>: fetch the challenge (again
   // whenever the duration changes), show what the passkey will sign, then
   // tap, complete and report. Keyed per request, so its state starts fresh.
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import Segmented from "./Segmented.svelte";
   import type { ChallengeAnswer } from "../lib/api/maintainer";
   import {
@@ -17,7 +17,7 @@
     SEND_WAKE,
     signAndComplete,
   } from "../lib/maintainer";
-  import { loadMaintainer, settleSigning, sign, signing, signingChallenge, type PendingSign } from "../lib/maintainerFlow.svelte";
+  import { loadThreads, loadMaintainer, settleSigning, sign, signing, signingChallenge, type PendingSign } from "../lib/maintainerFlow.svelte";
   import { nameResolver } from "../lib/board";
   import { fmtClock, fmtDuration, keyPrefix, shortId } from "../lib/format";
   import { loadBoard, store } from "../lib/state.svelte";
@@ -34,6 +34,8 @@
   let problem = $state("");
   let note = $state("");
   let seq = 0;
+  const prompt = new AbortController();
+  onDestroy(() => prompt.abort());
 
   const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -99,9 +101,10 @@
     }
     const h = Number(hold);
     try {
-      const result = await signAndComplete(a, sign, (s) => {
+      const result = await signAndComplete(a, (key) => sign(key, prompt.signal), (s) => {
         requireCurrent();
-        return request.complete(s, requireCurrent);
+        signing.sending = true;
+        return request.complete(s, requireCurrent, prompt.signal);
       });
       toast(request.success(result, h), "ok", 6000);
       if (signing.current === request) settleSigning(result);
@@ -109,9 +112,10 @@
         // Closing cannot recall a write already sent to the daemon.
         void loadMaintainer();
         void loadBoard();
+        void loadThreads();
       }
     } catch (e) {
-      if (e === closed) return;
+      if (e === closed || (prompt.signal.aborted && e instanceof CeremonyError)) return;
       if (e instanceof CeremonyError && e.code === "cancelled" && signing.current === request) {
         // A new attempt still requires a click, even after a cancelled second prompt.
         problem = e.message;
@@ -126,7 +130,9 @@
       // A refusal such as role_changed means the board moved: show it as it is now.
       void loadMaintainer();
       void loadBoard();
+      void loadThreads();
     } finally {
+      signing.sending = false;
       busy = false;
     }
   }
@@ -256,13 +262,16 @@
       <rect x="3" y="7" width="10" height="7" rx="2" stroke="currentColor" stroke-width="1.4" />
       <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.4" />
     </svg>
-    {req.note}
+    {req.note} Choose the provider holding your key. Enter a PIN only in the system prompt.
   </p>
 {/if}
 
+{#if signing.sending}
+  <p role="status">Waiting for confirmation. Closing cannot undo a request already sent.</p>
+{/if}
 <div class="actions">
   <button type="button" class="btn btn-secondary btn-sm" onclick={() => settleSigning(null)}>
-    {loading || answer ? "Cancel" : "Close"}
+    {signing.sending ? "Close" : loading || answer ? "Cancel" : "Close"}
   </button>
   {#if loading || answer}
     <button

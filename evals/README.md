@@ -58,12 +58,20 @@ Whether a number is *right* needs a GPU and stays a human gate. Whether it
 is *backed* is pure parsing, and `tests/test_eval_evidence.py` enforces it:
 add a row there in the same change that adds the claim to the docs.
 
-- **Commit the artifact with the claim.** A number whose evidence lives only
-  in a terminal or an untracked working-copy file was never really measured:
-  nothing contradicts it, so no guard test and no currency pass will ever
-  surface it. Both audits (2026-07-17, 2026-07-21) found this failure; the
-  band-ablation significance table shipped with all five replicates
-  untracked and no comparison artifact at all.
+- Commit the summary under `evals/results/` and name it in `Claim.artifacts`.
+  Set `raw_rows_sha256` on each new `Claim` to the 64 lowercase hex digits of
+  the SHA-256 of the exact JSONL file you give the maintainer for the next
+  product release. Keep that file out of Git.
+- The maintainer keeps that file from the merge until the release that
+  attaches it, because two audits found evidence missing that had lived only
+  in an untracked file. A claim whose file cannot be produced at that release,
+  or fails the publication check or its hash, is withdrawn (its number and its
+  `Claim` row removed) or measured again as a new claim before the release is
+  published. A committed `raw_rows_sha256` is never edited to match a different
+  file.
+- Keep the tracked transcripts that tests and gates read alongside the
+  summaries of runs archived in `evals/archived-transcripts.json`.
+  For a new test, commit a small synthetic fixture instead of a run transcript.
 - **Name the measured engine at the claim and in the artifact.** Existing
   frozen-Python evidence keeps its original measurement and stays separate
   from Rust evidence. Publish Rust numbers only from runs against the Rust
@@ -176,6 +184,27 @@ With the harness and ONNX fixture dependencies installed, run
 `python -m pytest tests/test_regression_gate_mcp.py -q`. The native test
 uses a tiny synthetic embedding graph and skips when that variable is unset.
 
+## Restoring archived transcripts
+
+The [manifest](archived-transcripts.json) lists raw Python-engine measurements
+stored in this repository's history. Each entry gives the path, byte count,
+SHA-256 and Git blob ID at the commit named at the top. The score summaries
+and rows needed by tests and the Rust gates remain in the checkout.
+
+From the root of a full clone, run this in PowerShell or Git Bash before
+using `replicate.py` on historical runs or rerunning `prompt_lift_audit.py`:
+
+```sh
+python evals/restore_transcripts.py
+```
+
+The command reads Git blobs directly, verifies their SHA-256 hashes and
+leaves the restored files untracked. Use a filesystem that supports hard
+links so an interrupted write cannot expose partial rows. If the commit is missing in a shallow
+clone, run `git fetch --unshallow origin` and retry. If a destination has
+different contents, move it aside first. Restore the complete archive before
+analysis so that replicate discovery and the audit see all historical runs.
+
 ## Deleted frozen-Python benches
 
 The maintainer decided on 21 November 2026 which evals survive the Python
@@ -188,7 +217,7 @@ Python engine were deleted with the tests that existed only for them:
 Their write-ups below stay as historical evidence. A heading marked
 **Historical** describes one of them: its commands no longer run, and its
 numbers are frozen Python-engine measurements that no Rust run reproduces.
-The committed artifacts under `results/` are unchanged, and
+The score summaries remain under `results/`, and
 `tests/test_eval_evidence.py` still checks every published claim against
 them.
 
@@ -2238,7 +2267,7 @@ Qwen3.6-27B:
   lifted the whole board vs current-value-only contexts (hybrid 0.590 →
   0.705 on oracle) — knowledge-update questions ask about the original
   value as often as the current one. The pre-history baseline is kept at
-  `results/longmemeval-ku-oracle.v1-nohistory.jsonl`.
+  [`results/longmemeval-ku-oracle.v1-nohistory.jsonl`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/555d57079d8866a1d4378aa7c200ec49f2dc1fb7/evals/results/longmemeval-ku-oracle.v1-nohistory.jsonl).
 - **Abstention holds**: 6/6 abstention variants correct in the hybrid arm
   on both datasets.
 - **Known `_s` gap — the starvation half is FIXED (2026-07-06), the churn half
@@ -2260,6 +2289,9 @@ questions; these runs are all-local (27B answerer, 4-bit quant) on the
 this table, not against leaderboards.
 
 ## Variance and replication
+
+[Restore the archived transcripts](#restoring-archived-transcripts) before
+using these `replicate.py` commands on historical Python-engine results.
 
 > **Root-caused 2026-07-27: most of the "judge noise" below was a server
 > bug, and it is fixed.** The spread came from the TurboQuant fork's fused

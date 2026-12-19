@@ -504,3 +504,6 @@ async fn forgetting_a_traced_note_keeps_a_scalar_rewritten_by_hand() {
 
 #[path = "forget_source_tests.rs"]
 mod forget_sources;
+
+#[path = "rollback_recorded_tests.rs"]
+mod rollback_recorded;

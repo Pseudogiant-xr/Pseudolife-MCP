@@ -1,4 +1,4 @@
-//! Native operator resolution and container transport; embedded lifecycle is separate.
+//! Native operator resolution and container transport.
 use super::{Dsn, Error};
 use std::{
     ffi::OsString,

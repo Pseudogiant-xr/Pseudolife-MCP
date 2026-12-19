@@ -5,8 +5,8 @@
 CLI-BACKUP-DSN is ported: explicit-DSN dumps and file-mode state archives,
 with rotation, match the Python oracle in the `backup` harness row on
 Windows (16 cases) and Linux (17, under WSL); CI runs the Rust contract
-tests on both. The lite tier
-(CLI-BACKUP-LITE) defers by name until embedded_pg is native. Scope,
+tests on both. The client refuses lite banks
+(CLI-BACKUP-LITE) and points to the Docker migration guide. Scope,
 contract, free items and deferrals: PARITY.md "Backup explicit-DSN and file
 mode".
 

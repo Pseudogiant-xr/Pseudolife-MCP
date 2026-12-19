@@ -514,8 +514,8 @@ prove are yours.
   instead**, on Rust, when the maintainer authorises the run; PRs record
   the judged result or pending status per "Eval discipline"
   (`evals/README.md`), read before any eval run.
-- **A published benchmark number** commits its artifact with the claim and
-  adds its row to `tests/test_eval_evidence.py` in the same change.
+- **A published benchmark number** commits its summary and the sha256 of its raw rows with the claim, and adds its row to `tests/test_eval_evidence.py` in the same change.
+- **Raw rows stay out of the tree** and are attached to the next product release after the publication check has scanned them, never to a release of their own, because `update` installs whatever GitHub calls the latest release.
 
 ## Extractor model and mode lists
 

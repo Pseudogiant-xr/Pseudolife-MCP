@@ -8,9 +8,10 @@
   // with a shell on the daemon host or the database password can change keys.
   // When the daemon signs the Console in with passkeys, "Use this passkey to
   // sign in" binds the key the browser's prompt picks to this sign-in.
+  import PasskeyOwnerGuide from "./PasskeyOwnerGuide.svelte";
   import { untrack } from "svelte";
   import type { Passkey } from "../../lib/api/maintainer";
-  import { ENROL_COMMAND, inQuarantine, KEY_NOTICE_DAYS, keyChangeText, usableKey } from "../../lib/maintainer";
+  import { inQuarantine, KEY_NOTICE_DAYS, keyChangeText, ownerGuidePlan, usableKey } from "../../lib/maintainer";
   import { BIND_EXPLAINER, signinCapability } from "../../lib/signin";
   import {
     acknowledgeChange,
@@ -38,11 +39,15 @@
 
   let now = $state(Date.now());
   $effect(() => {
-    const id = setInterval(() => (now = Date.now()), 15_000);
+    // Re-evaluate activation on a fresh read and across a nearby clock boundary.
+    void maintainer.status;
+    now = Date.now();
+    const id = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(id);
   });
 
   const status = $derived(maintainer.status);
+  const guide = $derived(ownerGuidePlan(maintainer, location.origin));
   const keys = $derived(
     [...(status?.passkeys ?? [])].sort(
       (a, b) => Number(a.state === "revoked") - Number(b.state === "revoked") || a.created_at - b.created_at,
@@ -53,7 +58,7 @@
   const quarantined = $derived(keys.filter((k) => inQuarantine(k, now)));
   const canSign = $derived(readiness(now));
   const canEnrol = $derived(enrolReadiness());
-  const bootstrapOpen = $derived(status !== null && live.length === 0);
+  const bootstrapOpen = $derived(Array.isArray(status?.passkeys) && live.length === 0);
   const addOpen = $derived(pending.length === 0 && keys.some((k) => usableKey(k, now)));
   const notices = $derived(keyChangeNotices(now));
   const history = $derived((status?.key_changes ?? []).slice(0, 10));
@@ -139,10 +144,12 @@
     </button>
   </div>
   <p class="caption intro">
-    Your passkey signs every message you send to a session with your authority and every role change on the Board.
-    This list, as the daemon records it, is the authority on which keys can sign.
+    Signing in lets you use the Console. An active passkey also lets you sign Board messages and change roles.
+    These are the bank’s records. Your device may have different keys.
     {#if fixtureMode()}This is demo data: no real passkey ceremony runs here.{/if}
   </p>
+
+  <PasskeyOwnerGuide plan={guide} />
 
   {#if maintainer.error && !status}
     {#if !canSign.ok}
@@ -154,12 +161,10 @@
     {#if maintainer.error}
       <p class="blocked" role="alert">Could not refresh passkeys. These details may be out of date. Try Refresh passkeys again.</p>
     {/if}
-    {#if status.reason === "maintainer_https_required"}
+    {#if guide.unset}
       <p class="blocked" role="status">
-        <span class="blocked-title">Passkeys need HTTPS at a fixed name.</span>
-        Serve the Console over HTTPS on the daemon host, set coordination.maintainer.rp_id and .origin in config.yaml,
-        restart the daemon, then open the Console at that address.
-        <code class="mono">tailscale serve --https=8443 http://127.0.0.1:8765</code>
+        <span class="blocked-title">Passkeys need a fixed address.</span>
+        The bank owner must finish setup before you can add a key. Refresh passkeys to check again.
       </p>
     {/if}
 
@@ -168,9 +173,8 @@
         <p>
           <span class="alert-title">A passkey change this browser did not make:</span>
           {keyChangeText(c)}, {fmtRelative(c.at, now)}.
-          If you did not make it, run <code class="mono">pseudolife-mcp maintainer list</code> on the daemon host and
-          revoke any key you do not know there. Whoever made it had the Console with a key, a shell on the daemon host,
-          or the database password.
+          If you don’t recognise it, check the key list below. Cancel an unfamiliar key still in quarantine
+          with an older active key. Removing a lost key requires independent owner verification.
         </p>
         <button type="button" class="btn btn-ghost btn-sm" onclick={() => acknowledgeChange(c)}>I made this change</button>
       </div>
@@ -212,42 +216,29 @@
               {/if}
             </dl>
             {#if k.state === "pending"}
-              <p class="caption">This key cannot sign yet. Only confirm a key you just created.</p>
-              <ol class="steps">
-                <li>Connect to the computer running the daemon. If it’s on a server, use a terminal on that server.</li>
-                <li>Compare the label and prefix above with the output of the
-                  <code class="mono">{ENROL_COMMAND}</code> command you ran for this key.
-                  If you cannot verify that you created it, leave it unconfirmed.</li>
-                <li>If you created the key and both match, run <code class="mono">pseudolife-mcp maintainer confirm {keyPrefix(k.credential_id)}</code>
-                  on that computer. Then choose Refresh passkeys here.</li>
-              </ol>
-              <p class="caption">
-                Lost the output or used <code class="mono">--no-wait</code>? Choose Refresh passkeys to check
-                the current state. If you’re unsure, leave the key alone.
-              </p>
+              <p class="caption">This key cannot sign or approve itself. On the computer running the daemon,
+                compare this label and prefix with the enrolment output. Confirm only a key you just created
+                when both match. If you lost the output, leave it pending. Then choose Refresh passkeys.</p>
               <details class="caption">
-                <summary>Intentionally remove this passkey</summary>
-                <p>
-                  Revocation is permanent. It removes this key even if confirmed elsewhere and ends sessions
-                  signed in with it. If it’s the only active key, you’ll lose the ability to sign.
-                </p>
-                <p>
-                  Only if you want to remove this key even when active, run
-                  <code class="mono">pseudolife-mcp maintainer revoke {keyPrefix(k.credential_id)}</code>
-                  on the computer running the daemon. Choose Refresh passkeys. If first enrolment opens,
-                  run <code class="mono">{ENROL_COMMAND}</code> there and keep the terminal open through enrolment.
-                </p>
+                <summary>Owner confirmation outside the Console</summary>
+                Use the owner guide above to recheck the deployment and confirm the matching key.
+              </details>
+              <details class="caption">
+                <summary>Don’t recognise this key?</summary>
+                Leave it unconfirmed. Removing it requires independent owner access. Revocation is permanent,
+                even if confirmed elsewhere, and ends any sessions signed in with it. Removing the last key
+                stops signing. Only if you intend to remove it even when active, follow the owner guide above.
               </details>
             {/if}
             {#if cancellable(k)}
               <div class="key-actions">
-                <button type="button" class="btn btn-danger btn-sm" disabled={!canSign.ok} onclick={() => cancelKey(k)}
+                <button type="button" class="btn btn-danger btn-sm" disabled={maintainer.loading || !canSign.ok} onclick={() => cancelKey(k)}
                   >Cancel this key</button
                 >
               </div>
             {:else if usableKey(k, now)}
               <div class="key-actions">
-                <button type="button" class="btn btn-ghost danger btn-sm" disabled={!canSign.ok} onclick={() => revokeOwnKey(k)}
+                <button type="button" class="btn btn-ghost danger btn-sm" disabled={maintainer.loading || !canSign.ok} onclick={() => revokeOwnKey(k)}
                   >Revoke this key</button
                 >
               </div>
@@ -256,10 +247,14 @@
         {/each}
       </ul>
       <p class="caption">
-        A key can revoke itself or cancel a newer key still in quarantine; no key can revoke an older one. The daemon
-        host can: <code class="mono">pseudolife-mcp maintainer revoke &lt;prefix&gt;</code>, or
-        <code class="mono">pseudolife-mcp maintainer reset</code> to revoke them all and reopen enrolment.
+        Lost access? Try another active passkey. A key can revoke itself or cancel a newer key in quarantine.
+        Removing a lost key or recovering after losing every key requires independent owner access.
       </p>
+      <details class="caption">
+        <summary>Owner recovery outside the Console</summary>
+        Use the owner guide above to verify the bank and remove the lost key.
+        Removing the last key stops signing until you enrol and confirm another.
+      </details>
     {/if}
 
     {#if signinByPasskey && keys.some((k) => usableKey(k, now))}
@@ -270,7 +265,7 @@
           <p class="blocked" role="status"><span class="blocked-title">{canSign.title}.</span> {canSign.body}</p>
         {/if}
         <div class="form-actions">
-          <button type="button" class="btn btn-secondary btn-sm" disabled={!canSign.ok || binding} onclick={bind}>
+          <button type="button" class="btn btn-secondary btn-sm" disabled={maintainer.loading || !canSign.ok || binding} onclick={bind}>
             {binding ? "Waiting for your authenticator" : "Use this passkey to sign in"}
           </button>
         </div>
@@ -305,12 +300,13 @@
       >
         <h3 class="sub-title">Enrol your first passkey</h3>
         <ol class="steps">
-          <li>Run <code class="mono">{ENROL_COMMAND}</code> on the computer running the daemon.
-            If the daemon is remote, connect to that server first.</li>
-          <li>Enter the code within 10 minutes. Give the key a name you’ll recognise, such as “Work laptop”.</li>
-          <li>Choose where to save the key. For Windows Hello, choose this Windows device if offered.
-            Then return here for the confirmation step.</li>
+          <li>Use a 10-character enrolment code from the bank owner within 10 minutes. This is separate from a sign-in code.</li>
+          <li>Name this key. Choose this device for Windows Hello if offered, or another provider.
+            Enter a device PIN only in the system prompt.</li>
+          <li>The new key stays pending until the bank owner confirms it independently.</li>
         </ol>
+        <p class="caption">Need a code? See the owner guide above. First enrolment reopens only
+          after all existing keys are revoked.</p>
         <div class="field-row">
           <label class="field">
             <span class="field-label">One-time code</span>
@@ -346,17 +342,14 @@
         }}
       >
         <h3 class="sub-title">Add another passkey</h3>
-        <p class="caption">Replacing a lost key with a one-time code? Choose Refresh passkeys after the last
-          key is revoked on the daemon host. Enter the code only in the One-time code field.</p>
-        <p class="caption">
-          An active key approves the new one, which then stays in quarantine for 24 hours: it cannot sign until then,
-          and any older key can cancel it. So a key added by a tap you did not mean is visible for a day before it can
-          act.
-        </p>
+        <p class="caption">Keep a backup with another provider. Approve with an existing key first, then choose
+          where to save the new one. It can sign after 24 hours. An older key can cancel it during that wait.</p>
+        <p class="caption">Only seeing a QR code or security key? Cancel if the prompt doesn’t match the key you
+          saved. Try the original device or provider. For Windows Hello, enter your PIN only in the Windows prompt.</p>
         <div class="field-row">
           <label class="field">
             <span class="field-label">Label for the new key</span>
-            <input class="input" bind:value={newLabel} maxlength="64" placeholder="Phone passkey" />
+            <input class="input" bind:value={newLabel} maxlength="64" placeholder="Backup key" />
           </label>
         </div>
         {#if !canSign.ok}
@@ -378,6 +371,7 @@
     flex-direction: column;
     gap: 12px;
     padding: 20px 22px;
+    overflow-wrap: anywhere;
   }
   .intro {
     max-width: 72ch;
@@ -391,14 +385,9 @@
     font-weight: 600;
     color: var(--warn);
   }
-  code {
-    padding: 1px 7px;
-    border-radius: 7px;
-    background: var(--fill-strong);
-    font-size: 12px;
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
+  summary { cursor: pointer; color: var(--ink-2); }
+  .panel-head { flex-wrap: wrap; }
+  .panel-head .meta { overflow-wrap: anywhere; white-space: normal; }
   .banner {
     padding: 10px 12px;
     border-radius: 12px;

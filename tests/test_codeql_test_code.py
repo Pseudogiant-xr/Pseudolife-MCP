@@ -232,7 +232,7 @@ def test_the_reach_finds_the_crates_and_their_tests():
     assert reach.get("rust/shim/src/main.rs") == {False}
     assert reach.get("rust/shim/src/cli/update/documents.rs") == {False}
     assert reach.get("rust/shim/src/cli/update/postgres_tests.rs") == {True}
-    assert reach.get("rust/shared/embedded_pg_tests.rs") == {True}
+    assert reach.get("rust/shared/native_provision_tests.rs") == {True}
     assert len([p for p, ctx in reach.items() if ctx == {False}]) > 300
     assert len(_rust_files()) > 100
 
@@ -340,7 +340,7 @@ def test_the_dismissed_test_alerts_of_2026_are_test_code_and_the_others_are_not(
         ("rust/daemon/harness/test_mcp_validation.py", 195): True,
         # Production code dismissed as a false positive stays production.
         ("rust/shim/src/cli/test_login/scram.rs", 33): False,
-        ("rust/shared/embedded_pg.rs", 42): False,
+        ("rust/shared/native_provision.rs", 42): False,
         ("rust/cli_harness/runner.py", 419): False,
     }
     for (path, line), expected in sample.items():

@@ -62,6 +62,8 @@ def test_public_error_is_checked_even_when_both_arms_agree():
 
 @pytest.mark.parametrize("witness_caught", [False, True])
 def test_security_mutant_requires_its_named_http_witness(tmp_path, monkeypatch, witness_caught):
+    # Exercise the observer with a stand-in native contract.
+    monkeypatch.setattr(run.SecurityOpen, "native_validation", True)
     monkeypatch.setattr("sys.argv", ["run.py", "mutants", "--rust-bin", "not-executed",
                                     "--only", "security-open", "--mutants", "security-origin-open"])
     clean = {"scenario": "security-open", "cases": [{"case": "control", "diffs": []}],
@@ -84,7 +86,7 @@ def test_remote_refuses_unsupported_artifact_before_bank_or_listener(tmp_path, n
             patch.object(run.daemons, "python_daemon") as python_launch, \
             patch.object(run.daemons, "rust_daemon") as rust_launch:
         with pytest.raises(RuntimeError, match="refuse before any wildcard listener"):
-            run.run_scenario(run.SCENARIOS[name](), Path("not-executed"), tmp_path, "live", False)
+            run.run_scenario(run.SCENARIOS[name](), Path("not-executed"), tmp_path, "live")
     create.assert_not_called()
     python_launch.assert_not_called()
     rust_launch.assert_not_called()
