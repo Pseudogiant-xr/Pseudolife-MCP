@@ -301,14 +301,19 @@ impl Fixture {
     /// A read the recording tells, through the hook. A first read of an agent
     /// is an uncached lookup (two indexed queries) inside the hook's 500 ms
     /// budget; one that outran it answers the cursor alone, as a refusal
-    /// does. Tell them apart by awaiting that lookup's own result (no sleep
-    /// or timeout of the test's own) and read once more, now from the cache,
+    /// does. Any other first answer is returned and asserted as it is. After
+    /// a cursor-only answer, await that lookup's own result (no sleep or
+    /// timeout of the test's own) and read once more, now from the cache,
     /// only if the board granted it; a refusal returns the first answer.
-    /// Every answer returned is asserted, so the second read hides no wrong
-    /// line.
+    /// So the one answer not asserted is a cursor-only first read the board
+    /// granted, and whether a grant on an uncached lookup reaches the hook in
+    /// time is pinned by the cache's own tests in `conductor.rs`
+    /// (`poisoned_cache_does_not_break_later_hooks`,
+    /// `panicking_fetch_releases_the_inflight_slot`,
+    /// `failures_retry_and_negative_answers_cache`).
     async fn told_read(&self, query: &str, agent: &str) -> String {
         let body = self.changes(query, true).await;
-        if after_cursor(&body).ends_with(TOLD) {
+        if !after_cursor(&body).is_empty() {
             return body;
         }
         let key = ("default".to_string(), agent.to_string());
