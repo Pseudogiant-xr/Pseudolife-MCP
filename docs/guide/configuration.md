@@ -2609,6 +2609,12 @@ memory access is available. Existing custom cloud deployments need the marker
 and a restart separately from installing this code. No launch registration or
 live cloud configuration is changed by this guard.
 
+When Codex resumes, the previous shim may still hold the saved board
+address. Board calls briefly retry that address. If a short deadline leaves
+too little time to verify the attachment, `memory_agents(action="list")`
+can return a reduced roster with a warning. Retry the call for the full
+list. Ordinary memory calls remain available while the board reconnects.
+
 An adapter with saved state registers a fresh address on its next start only when the authenticated
 daemon explicitly confirms that the saved address no longer exists (pruned
 after seven idle days with no retained mail, or absent from a restored
