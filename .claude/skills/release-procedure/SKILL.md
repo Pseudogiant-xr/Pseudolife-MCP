@@ -131,19 +131,22 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    it, but no workflow names that environment.
 2a. **Attach benchmark evidence to this product release.** Before publishing,
    compare `tests/test_eval_evidence.py` at the candidate tag with the tag
-   of the last completed product release. For each distinct `raw_rows_sha256`
-   on added or revised claims (including unchanged IDs), run the publication
-   check on the raw file and verify its SHA-256 against the committed value.
-   If rows are missing, the scan fails or the file hash differs, pause
-   publication. Withdraw or remeasure the claim per `evals/README.md` and
-   repeat this check on the revised candidate before publishing.
-   Attach missing files to the draft as `eval-rows-<sha256>.jsonl`. Publish
-   only when a fresh download of every required attachment from the draft,
-   including any already present on retry, hashes to the SHA-256 in both
-   its name and the committed claim. Retry transient download failures.
-   If an attachment remains unreadable or its hash differs, have the
-   maintainer confirm the release is still a draft, replace that attachment
-   with the checked file and repeat verification with fresh downloads.
+   of the last completed product release. Require one `eval-rows-<sha256>.jsonl`
+   per distinct `raw_rows_sha256` on added or revised claims (including
+   unchanged IDs). For a missing source, try a fresh download of that
+   required file from the draft first. Accept a source or recovered copy
+   only if it passes the publication check and hashes to the committed value.
+   Otherwise pause publication, withdraw or remeasure the claim per
+   `evals/README.md` and restart this step on the revised candidate.
+
+   Publish only when the draft's complete `eval-rows-*` list exactly matches
+   the required set, even when empty, and every fresh download passes the
+   publication check and matches the SHA-256 in its name and claim. Retry
+   transient failures. Have the maintainer confirm the release is still a
+   draft, remove surplus evidence without reusing it, and upload or replace
+   missing, unreadable or invalid attachments with checked files. Leave all
+   other assets alone. After any repair or interruption, list the draft's
+   assets again and verify fresh downloads of every required file again.
    Never cut a data-only release.
 3. **The release workflow and its one approval**: publishing the GitHub
    release triggers `.github/workflows/release.yml`. The `guards` job checks
