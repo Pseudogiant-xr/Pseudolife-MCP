@@ -130,24 +130,23 @@ registry stay frozen at 0.27.0, the last wheel (maintainer ruling,
    change: the `pypi` environment and PyPI's Trusted Publisher are kept for
    it, but no workflow names that environment.
 2a. **Attach benchmark evidence to this product release.** Before publishing,
-   compare `tests/test_eval_evidence.py` at the candidate tag with the tag
-   of the last completed product release. Require one `eval-rows-<sha256>.jsonl`
-   per distinct `raw_rows_sha256` on added or revised claims (including
-   unchanged IDs). For a missing source, try a fresh download of that
-   required file from the draft first. Accept a source or recovered copy
-   only if it passes the publication check and hashes to the committed value.
-   Otherwise pause publication, withdraw or remeasure the claim per
-   `evals/README.md` and restart this step on the revised candidate.
+   compare `tests/test_eval_evidence.py` at the candidate tag with the tag of
+   the last completed product release. The release needs one
+   `eval-rows-<sha256>.jsonl` for each distinct `raw_rows_sha256` on an added
+   or revised claim.
 
-   Publish only when the draft's complete `eval-rows-*` list exactly matches
-   the required set, even when empty, and a fresh download of each required
-   file passes the publication check and matches the SHA-256 in its name
-   and claim. Retry transient failures. Have the maintainer confirm the release is still a
-   draft, remove surplus evidence without reusing it, and upload or replace
-   missing, unreadable or invalid attachments with checked files. Leave all
-   other assets alone. After any repair or interruption, list the draft's
-   assets again and verify fresh downloads of every required file again.
-   Never cut a data-only release.
+   Attach a required file only from a copy that passes the publication check
+   and hashes to the committed value. Then list the draft's assets and
+   download each required file fresh, retrying a failed download once. Publish
+   only when the draft's `eval-rows-*` assets are exactly the required set,
+   even when that set is empty, and every fresh download passes the
+   publication check and matches the SHA-256 in its name and in its claim.
+
+   In any other state, stop and give the maintainer the list: required,
+   present, missing, surplus, failed. Do not delete, replace or reuse a draft
+   asset, and do not withdraw a claim, yourself. The maintainer repairs the
+   draft, or withdraws or remeasures the claim as `evals/README.md` says, and
+   this step then starts again from the top. Never cut a data-only release.
 3. **The release workflow and its one approval**: publishing the GitHub
    release triggers `.github/workflows/release.yml`. The `guards` job checks
    the tag against the release version and every version field
