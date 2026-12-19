@@ -595,6 +595,7 @@ impl Board {
                 .map(|g| super::canon::py_int_i64(g).unwrap_or(i64::MAX))
                 .unwrap_or(0)
         };
+        let probe_busy = headers.get("x-pl-host-probe").is_some_and(|v| v == "show");
         let result = match action {
             "update" => {
                 let given: Vec<(String, Value)> = params
@@ -705,6 +706,7 @@ impl Board {
                             lease_grant: false,
                             maintainer_proof: None,
                             claim: claims,
+                            probe_busy,
                             grant_fence: None,
                         },
                     )
@@ -804,7 +806,7 @@ impl Board {
         {
             let claims = self
                 .store
-                .host_claims(client, principal, &agent_id, &credential)
+                .host_claims(client, principal, &agent_id, &credential, probe_busy)
                 .await?;
             if !claims.is_empty() {
                 result["host_claims"] = json!(claims);

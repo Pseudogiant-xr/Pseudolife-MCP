@@ -1391,6 +1391,10 @@ impl Board {
         // strips them from the result in `carry_claims` (§4.4).
         if adapter.as_ref().is_some_and(|bound| bound.executes()) {
             headers.insert(
+                "x-pl-host-probe",
+                reqwest::header::HeaderValue::from_static("show"),
+            );
+            headers.insert(
                 t3_claims::HEADER,
                 reqwest::header::HeaderValue::from_static(t3_claims::STRIP),
             );
