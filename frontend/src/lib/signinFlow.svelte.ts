@@ -3,11 +3,13 @@
 // check of a pending token an interrupted sign-in left behind. The decisions live in signin.ts;
 // this module wires them to fetch, localStorage, the address bar and the UI.
 
-import { api } from "./api/client";
+import { accountChanged, api } from "./api/client";
 import { DEFAULT_ROUTE } from "./nav";
 import { toast } from "./overlay.svelte";
 import {
   canMint,
+  PENDING_KEY,
+  verifyToken,
   currentSignin,
   landingHash,
   LINK_QUESTION,
@@ -22,8 +24,8 @@ import {
   type SigninDeps,
 } from "./signin";
 import { sign } from "./maintainerFlow.svelte";
-import { readKey, TOKEN_KEY, writeKey } from "./storage";
-import { refresh, ui } from "./state.svelte";
+import { readKey, SIGNOUT_KEY, writeKey } from "./storage";
+import { saveToken, ui } from "./state.svelte";
 
 export type Tone = "info" | "warn" | "danger";
 
@@ -40,7 +42,9 @@ export const signinFlow = $state({
 
 function deps(): SigninDeps {
   return {
-    fetch: (url, init) => fetch(url, init),
+    fetch: (url, init) => fetch(url, { ...init, redirect: "error", signal: AbortSignal.timeout(15_000) }),
+    canReplace: () => !ui.settingsDirty,
+    submitting: () => say("Sign-in sent. Closing now won’t stop it. This page will reload if it succeeds."),
     store: { read: readKey, write: writeKey },
     crypto: globalThis.crypto,
     userAgent: typeof navigator === "undefined" ? "" : navigator.userAgent,
@@ -50,6 +54,63 @@ function deps(): SigninDeps {
 function say(message: string, tone: Tone = "info"): void {
   signinFlow.message = message;
   signinFlow.tone = tone;
+}
+
+let attempt = new AbortController();
+
+export function cancelSignin() {
+  attempt.abort();
+  attempt = new AbortController();
+  answerReplace(false);
+}
+
+// Snapshot before the first await, including startup recovery. The submission
+// and paste paths recheck this decision inside the cross-tab write lock.
+function beginSignin() {
+  const signal = attempt.signal;
+  const revision = readKey(SIGNOUT_KEY);
+  const cancelled = () => signal.aborted || !ui.tokenOpen || accountChanged() || readKey(SIGNOUT_KEY) !== revision;
+  return { signal, cancelled };
+}
+
+async function ready(cancelled: () => boolean): Promise<boolean> {
+  await settleOnStart();
+  if (cancelled()) {
+    say(MESSAGES.cancelled, "info");
+    return false;
+  }
+  if (readKey(PENDING_KEY)) {
+    say(MESSAGES.unconfirmed, "warn");
+    return false;
+  }
+  return true;
+}
+
+export async function pasteToken(raw: string) {
+  if (signinFlow.busy) return;
+  const { cancelled } = beginSignin();
+  const token = raw.trim();
+  signinFlow.busy = true;
+  say("Checking the token…");
+  try {
+    if (!await ready(cancelled)) return;
+    const health = await api.health().catch(() => null);
+    if (cancelled()) return say(MESSAGES.cancelled, "info");
+    const result = await verifyToken(token, health?.auth, deps().fetch);
+    if (cancelled()) return say(MESSAGES.cancelled, "info");
+    if (result !== "accepted") {
+      say({
+        invalid: "Paste just the token without control characters or smart quotes.",
+        open: "This Console does not require sign-in. No token was saved.",
+        refused: "This Console rejected that token. Check the address and try another sign-in method.",
+        unknown: "Could not verify this token. Nothing was saved. Check the connection and retry.",
+      }[result], "warn");
+      return;
+    }
+    if (!await saveToken(token, cancelled)) say("Could not change the saved sign-in. Reload and check site storage.", "warn");
+  } finally {
+    signinFlow.busy = false;
+  }
 }
 
 let answer: ((ok: boolean) => void) | null = null;
@@ -79,6 +140,7 @@ export function resetSigninMessage(): void {
 function finish(r: RedeemResult): void {
   if (r.kind === "signed_in") {
     say(r.principal ? `Signed in as ${r.principal}. Reloading.` : "Signed in. Reloading.");
+    ui.accountStale = true;
     location.reload();
     return;
   }
@@ -91,8 +153,9 @@ export async function signInWithCode(raw: string): Promise<void> {
   signinFlow.busy = true;
   say("Signing in.");
   try {
-    await settleOnStart();
-    finish(await redeem(raw, deps()));
+    const { cancelled } = beginSignin();
+    if (!await ready(cancelled)) return;
+    finish(await redeem(raw, { ...deps(), cancelled }));
   } finally {
     signinFlow.busy = false;
   }
@@ -107,9 +170,9 @@ export async function signInWithPasskey(): Promise<void> {
   signinFlow.busy = true;
   say("Waiting for your passkey.");
   try {
-    await settleOnStart();
-    if (!ui.tokenOpen) return;
-    const r = await redeemPasskey({ ...deps(), sign, cancelled: () => !ui.tokenOpen });
+    const { signal, cancelled } = beginSignin();
+    if (!await ready(cancelled)) return;
+    const r = await redeemPasskey({ ...deps(), sign: (key) => sign(key, signal), cancelled });
     if (r.kind === "cancelled" && !ui.tokenOpen) return;
     finish(r);
   } finally {
@@ -139,14 +202,13 @@ async function signInWithLink(code: string): Promise<void> {
   say("Signing in.");
   // Closing the dialog cancels the link: checked after every wait, so a
   // closed dialog never gets a question or a redemption later.
-  const closed = () => !ui.tokenOpen;
+  const { cancelled } = beginSignin();
   try {
-    await settleOnStart();
-    if (closed()) return;
+    if (!await ready(cancelled)) return;
     let health: unknown = null;
     try {
       health = await api.health();
-      if (closed()) return;
+      if (cancelled()) return say(MESSAGES.cancelled, "info");
     } catch {
       say("The daemon did not answer, so this link could not sign in. Check that it is running, then open the link again.", "danger");
       return;
@@ -166,7 +228,7 @@ async function signInWithLink(code: string): Promise<void> {
       return;
     }
     const current = await currentSignin(deps());
-    if (closed()) return;
+    if (cancelled()) return say(MESSAGES.cancelled, "info");
     // Always a click before a link signs in: a link someone else sent must
     // not sign this browser in as them (login CSRF), and must not replace a
     // working sign-in.
@@ -176,13 +238,14 @@ async function signInWithLink(code: string): Promise<void> {
       replacing ? replaceQuestion(current.state === "works" ? current.principal : null) : LINK_QUESTION,
       replacing,
     );
-    if (!go || closed()) {
+    if (cancelled()) return say(MESSAGES.cancelled, "info");
+    if (!go) {
       ui.tokenOpen = false;
       if (replacing) toast("Kept this browser's sign-in. The link was not used.", "info");
       return;
     }
     say("Signing in.");
-    finish(await redeem(code, deps()));
+    finish(await redeem(code, { ...deps(), cancelled }));
   } finally {
     signinFlow.busy = false;
   }
@@ -199,11 +262,10 @@ export function settleOnStart(): Promise<void> {
   settling ??= (async () => {
     const r = await settlePending(deps());
     if (r === "promoted") {
-      ui.hasToken = readKey(TOKEN_KEY) !== "";
-      refresh();
-      toast("Signed in");
+      ui.accountStale = true;
+      location.reload();
     } else if (r === "dropped") {
-      toast("An earlier sign-in did not complete. Sign in again if this Console asks.", "warn", 6000);
+      toast("An earlier sign-in was not restored. Check Signed-in browsers for any session it created.", "warn", 6000);
     }
   })().catch(() => undefined);
   return settling;

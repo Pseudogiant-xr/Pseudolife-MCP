@@ -92,7 +92,7 @@ def test_stats_scenarios_refuse_golden_replay():
     import pytest
     for name in ("mcp-stats", "mcp-stats-capacity"):
         with pytest.raises(SystemExit, match="live only"):
-            w2d_search.run_scenario(w2d_search.SCENARIOS[name](), None, "unused", "golden", False)
+            w2d_search.run_scenario(w2d_search.SCENARIOS[name](), None, "unused")
 
 
 def test_unfiltered_golden_runs_select_no_live_only_scenario():

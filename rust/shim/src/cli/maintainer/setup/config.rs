@@ -17,8 +17,8 @@ pub(super) fn data_dir() -> Result<(PathBuf, bool)> {
     if let Some(value) = std::env::var_os("PSEUDOLIFE_MCP_DATA_DIR").filter(|v| !v.is_empty()) {
         return Ok((PathBuf::from(value), true));
     }
-    let default = pg::embedded::default_data_dir(
-        pg::embedded::Platform::current(),
+    let default = pg::native_provision::default_data_dir(
+        pg::native_provision::Platform::current(),
         &|key| std::env::var_os(key),
         dirs::home_dir().as_deref(),
     );

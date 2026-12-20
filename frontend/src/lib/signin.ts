@@ -9,12 +9,12 @@
 import { ApiError } from "./api/client";
 import { failureLine } from "./maintainer";
 import { findNav, resolveRoute } from "./nav";
-import { TOKEN_KEY } from "./storage";
+import { changeSignin, TOKEN_KEY } from "./storage";
 import { b64urlEncode, CeremonyError, webauthnSupport, type AssertionJSON, type WebAuthnEnv } from "./webauthn";
 
 /** Where a minted token waits until the daemon confirms its session. */
 export const PENDING_KEY = "pl_token_pending";
-/** When the pending token was minted (ms since the epoch). */
+/** Mint time and a digest binding this attempt to the sign-in it would replace. */
 export const PENDING_AT_KEY = "pl_token_pending_at";
 /**
  * How long a pending token the daemon refuses is kept and asked about again:
@@ -29,9 +29,6 @@ export const PASSKEY_CHALLENGE_PATH = "/api/console/passkey-challenge";
 export const PASSKEY_BIND_PATH = "/api/console/passkey-bind";
 export const SESSIONS_PATH = "/api/console/sessions";
 export const REVOKE_PATH = "/api/console/sessions/revoke";
-
-/** The command that opens a signed-in Console or prints a code. */
-export const SIGNIN_COMMAND = "pseudolife-mcp console";
 
 // Sign-in codes come from the pairing-code generator (principals.py):
 // 12 Crockford base32 characters, shown as XXXX-XXXX-XXXX.
@@ -198,6 +195,9 @@ export interface SigninDeps {
   store: KeyStore;
   crypto: Crypto | undefined;
   userAgent: string;
+  cancelled?: () => boolean;
+  submitting?: () => void;
+  canReplace?: () => boolean;
   /** Milliseconds since the epoch (Date.now when absent). */
   now?: () => number;
   /** Wait before asking again (setTimeout when absent). */
@@ -208,7 +208,8 @@ const nowOf = (deps: Pick<SigninDeps, "now">): number => (deps.now ?? Date.now)(
 const sleepOf = (deps: Pick<SigninDeps, "sleep">, ms: number): Promise<void> =>
   (deps.sleep ?? ((t: number) => new Promise<void>((resolve) => setTimeout(resolve, t))))(ms);
 
-function dropPending(store: KeyStore): void {
+export function dropPending(store: KeyStore, token: string): void {
+  if (store.read(PENDING_KEY) !== token) return;
   store.write(PENDING_KEY, "");
   store.write(PENDING_AT_KEY, "");
 }
@@ -239,26 +240,22 @@ export type RedeemResult =
 
 export const MESSAGES = {
   badCode: "A sign-in code has 12 letters and digits, like ABCD-EFGH-JKMN. Check it and try again.",
-  refused: `That code has expired, was already used, was mistyped, or was made for another address of this Console. Run \`${SIGNIN_COMMAND}\` again for a new one, from where you use this Console.`,
-  forbiddenOrigin:
-    "This code was made for another address of this Console. Open the link at the address it names, or run " +
-    `\`${SIGNIN_COMMAND}\` again from where you want to use the Console.`,
+  refused: "That code has expired, was already used, was mistyped, or was made for another address. Check the address or create a new code in Console Settings.",
+  forbiddenOrigin: "This code was made for another address of this Console. Use the address shown with the code.",
   rateLimited: "Too many sign-in attempts in a short time. Try again in a minute.",
   unavailable:
-    "This daemon cannot sign browsers in right now. Try again in a moment; if it keeps failing, check the daemon log.",
-  notCompleted: `The sign-in did not complete. Run \`${SIGNIN_COMMAND}\` again for a new code.`,
+    "This daemon cannot sign browsers in right now. Refresh to check again.",
+  notCompleted: "Sign-in did not complete. Create a fresh code in Console Settings and try again.",
   unconfirmed:
     "The daemon did not answer, so this sign-in is not confirmed yet. The Console checks again when you reload it.",
   unsupported:
     "Sign-in needs this Console at https or on this machine (localhost); open it there, or use Advanced.",
   cancelled: "Sign-in cancelled.",
   passkeyForbiddenOrigin:
-    "Passkey sign-in works at your Console's HTTPS address; open the Console there, or sign in with a code.",
+    "Use the configured HTTPS address, localhost on the daemon host for local setup, or a sign-in code.",
   passkeyRefused: "The passkey sign-in was not accepted. Try again; if it keeps failing, sign in with a code.",
-  /** Only when the daemon's 409 carries no hint of its own. */
   passkeyUnavailable:
-    `No passkey can sign this Console in yet. Sign in on the daemon's host with \`${SIGNIN_COMMAND}\`, then in ` +
-    'Settings, Your passkeys, choose "Use this passkey to sign in".',
+    'No passkey is ready for sign-in here. Use a code or a client token, then check Console Settings → Your passkeys. An active key may need “Use this passkey to sign in”.',
   passkeyNoAnswer: "The daemon did not answer, so nothing changed. Check that it is running, then try again.",
   passkeyNotCompleted: "The passkey sign-in did not complete. Try again; if it keeps failing, sign in with a code.",
 } as const;
@@ -268,27 +265,69 @@ export type Probe =
   | { state: "refused" }
   | { state: "unknown" };
 
-/**
- * Ask a bearer-gated read whether a token signs in: 200 works (with the
- * principal of the token's own session, when it is one), 401 and 404 do not
- * (no session exists for it), anything else is unknown. Never sends
- * "pl_token" unless it is the token being asked about.
- */
+export function validSessions(value: unknown): value is ConsoleSessions {
+  if (!value || typeof value !== "object" || "error" in value) return false;
+  const r = value as Partial<ConsoleSessions>;
+  return typeof r.operator === "boolean" && (r.available === undefined || typeof r.available === "boolean") &&
+    Array.isArray(r.sessions) && r.sessions.every((s) =>
+      s && typeof s.session_id === "string" && s.session_id && typeof s.principal === "string" &&
+      typeof s.current === "boolean" && typeof s.label === "string" && typeof s.method === "string" &&
+      typeof s.created_at === "number" && typeof s.expires_at === "number");
+}
+
+function bearer(token: string): RequestInit {
+  return {
+    method: "GET", headers: { Accept: "application/json", Authorization: "Bearer " + token },
+    cache: "no-store", credentials: "same-origin", redirect: "error",
+  };
+}
+
+/** A tokenless daemon answers even for garbage. Require fresh health and a protected read. */
+export async function verifyToken(token: string, auth: boolean | undefined, get: SigninDeps["fetch"]) {
+  if (!token || /[\x00-\x1f\x7f\u0100-\uffff]/.test(token)) return "invalid";
+  if (auth !== true) return auth === false ? "open" : "unknown";
+  try {
+    let res = await get(SESSIONS_PATH, bearer(token));
+    if (res.status === 503 && errorOf(await readJson(res)) === "signin_unavailable") {
+      // The session table can be offline while local configuration still works.
+      const control = await get("/api/config", { cache: "no-store", redirect: "error" });
+      if (control.status !== 401) return "unknown";
+      const settings = await get("/api/config", bearer(token));
+      if (settings.status === 401) return "refused";
+      const body = settings.ok ? await readJson(settings) : null;
+      return body && typeof body === "object" && "groups" in body && Array.isArray(body.groups) && !("error" in body)
+        ? "accepted" : "unknown";
+    }
+    const legacy = res.status === 404;
+    if (legacy) res = await get("/api/overview", bearer(token));
+    if (res.status === 401) return "refused";
+    if (!res.ok) return "unknown";
+    const body = await readJson(res);
+    if (legacy) return body && typeof body === "object" && "counts" in body && "health" in body && !("error" in body)
+      ? "accepted" : "unknown";
+    if (!validSessions(body)) return "unknown";
+    if (body.available === false) {
+      const control = await get(SESSIONS_PATH, { cache: "no-store", redirect: "error" });
+      return control.status === 401 ? "accepted" : "unknown";
+    }
+    return "accepted";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Probe only the supplied credential. An unavailable session store cannot confirm a mint. */
 export async function probeToken(token: string, deps: Pick<SigninDeps, "fetch">): Promise<Probe> {
   let res: Response;
   try {
-    res = await deps.fetch(SESSIONS_PATH, {
-      method: "GET",
-      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
-      cache: "no-store",
-      credentials: "same-origin",
-    });
+    res = await deps.fetch(SESSIONS_PATH, bearer(token));
   } catch {
     return { state: "unknown" };
   }
-  if (res.status === 401 || res.status === 404) return { state: "refused" };
+  if (res.status === 401) return { state: "refused" };
   if (!res.ok) return { state: "unknown" };
   const body = await readJson(res);
+  if (!validSessions(body) || body.available === false) return { state: "unknown" };
   return { state: "works", principal: currentPrincipal(body) };
 }
 
@@ -310,9 +349,25 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
-function promote(store: KeyStore, token: string): void {
+const changed = "The saved sign-in changed. Reload this tab to check the current account.";
+const storageFailed = "This browser could not save your sign-in. Allow site storage and retry.";
+
+function uncertain(message: string): RedeemResult {
+  return { kind: "unconfirmed", message };
+}
+
+function promote(deps: SigninDeps, token: string, previous: string, principal: string | null): RedeemResult {
+  const { store } = deps;
+  if (deps.canReplace?.() === false) return uncertain(MESSAGES.unconfirmed);
+  if (store.read(PENDING_KEY) !== token) return uncertain(changed);
+  if (store.read(TOKEN_KEY) !== previous) {
+    dropPending(store, token);
+    return uncertain(changed);
+  }
   store.write(TOKEN_KEY, token);
-  dropPending(store);
+  if (store.read(TOKEN_KEY) !== token) return uncertain(storageFailed);
+  dropPending(store, token);
+  return { kind: "signed_in", principal };
 }
 
 function refusal(status: number, code: string): { reason: RefusalReason; message: string } {
@@ -332,17 +387,6 @@ function errorOf(body: unknown): string {
   return typeof e === "string" ? e : "";
 }
 
-function hintOf(body: unknown): string {
-  const h = (body as { hint?: unknown } | null)?.hint;
-  return typeof h === "string" ? h.trim() : "";
-}
-
-/** Keep a minted token as the pending one, stamped now. */
-function keepPending(store: KeyStore, token: string, deps: Pick<SigninDeps, "now">): void {
-  store.write(PENDING_KEY, token);
-  store.write(PENDING_AT_KEY, String(nowOf(deps)));
-}
-
 /**
  * POST /api/console/session for the pending token (already stored) and read
  * the answer, for the code and the passkey alike:
@@ -357,13 +401,35 @@ function keepPending(store: KeyStore, token: string, deps: Pick<SigninDeps, "now
  */
 async function postSession(
   token: string,
+  previous: string,
   body: Record<string, unknown>,
   deps: SigninDeps,
   refuse: Refuse,
   notCompleted: string,
 ): Promise<RedeemResult> {
+  return changeSignin(() => submitSession(token, previous, body, deps, refuse, notCompleted), uncertain(changed));
+}
+
+async function submitSession(
+  token: string,
+  previous: string,
+  body: Record<string, unknown>,
+  deps: SigninDeps,
+  refuse: Refuse,
+  notCompleted: string,
+): Promise<RedeemResult> {
+  const { store } = deps;
+  if (!canMint(deps.crypto)) return uncertain(storageFailed);
+  const metadata = String(nowOf(deps)) + ":" + await sha256Hex(deps.crypto, token + ":" + previous);
+  if (deps.cancelled?.() || deps.canReplace?.() === false) return { kind: "cancelled", message: MESSAGES.cancelled };
+  if (store.read(TOKEN_KEY) !== previous || store.read(PENDING_KEY)) return uncertain(changed);
+  store.write(PENDING_AT_KEY, metadata);
+  if (store.read(PENDING_AT_KEY) !== metadata) return uncertain(storageFailed);
+  store.write(PENDING_KEY, token);
+  if (store.read(PENDING_KEY) !== token) return uncertain(storageFailed);
   let res: Response | null = null;
   try {
+    deps.submitting?.();
     // Pre-auth: no Authorization header, even when this browser holds a token.
     res = await deps.fetch(SESSION_PATH, {
       method: "POST",
@@ -383,18 +449,17 @@ async function postSession(
     if (res.ok) {
       const principal = (answer as { principal?: unknown } | null)?.principal;
       if (typeof principal === "string" && principal) {
-        promote(deps.store, token);
-        return { kind: "signed_in", principal };
+        return promote(deps, token, previous, principal);
       }
       // A 200 without the session's body is an answer we cannot read: test it.
     } else if (res.status >= 400 && res.status < 500) {
-      dropPending(deps.store);
+      dropPending(deps.store, token);
       return { kind: "refused", ...refuse(res.status, errCode, answer) };
     } else if (errCode === "signin_unavailable") {
-      return settleToken(token, deps, { reason: "unavailable", message: MESSAGES.unavailable });
+      return settleToken(token, deps, previous, { reason: "unavailable", message: MESSAGES.unavailable });
     }
   }
-  return settleToken(token, deps, ifRefused);
+  return settleToken(token, deps, previous, ifRefused);
 }
 
 /** Redeem a typed or linked code (see postSession for the outcomes). */
@@ -403,11 +468,12 @@ export async function redeem(rawCode: string, deps: SigninDeps): Promise<RedeemR
   if (!code) return { kind: "refused", reason: "bad_code", message: MESSAGES.badCode };
   if (!canMint(deps.crypto)) return { kind: "unsupported", message: MESSAGES.unsupported };
 
+  const previous = deps.store.read(TOKEN_KEY);
   const token = mintToken(deps.crypto);
   const tokenSha = await sha256Hex(deps.crypto, token);
-  keepPending(deps.store, token, deps);
   return postSession(
     token,
+    previous,
     { code, token_sha256: tokenSha, label: browserLabel(deps.userAgent) },
     deps,
     (status, errCode) => refusal(status, errCode),
@@ -426,9 +492,9 @@ interface PasskeyChallenge {
   publicKey: Record<string, unknown>;
 }
 
-function passkeyRefusal(status: number, code: string, body: unknown, step: "challenge" | "session") {
+function passkeyRefusal(status: number, code: string, _body: unknown, step: "challenge" | "session") {
   if (code === "passkey_signin_unavailable" || (status === 409 && step === "session")) {
-    return { reason: "passkey_unavailable" as const, message: hintOf(body) || MESSAGES.passkeyUnavailable };
+    return { reason: "passkey_unavailable" as const, message: MESSAGES.passkeyUnavailable };
   }
   if (status === 403 && code === "forbidden_origin") {
     return { reason: "forbidden_origin" as const, message: MESSAGES.passkeyForbiddenOrigin };
@@ -455,12 +521,13 @@ function passkeyRefusal(status: number, code: string, body: unknown, step: "chal
  * the answer is read exactly as a code's (postSession).
  */
 export async function redeemPasskey(
-  deps: SigninDeps & { sign: SignAssertion; cancelled?: () => boolean },
+  deps: SigninDeps & { sign: SignAssertion },
 ): Promise<RedeemResult> {
   // The dialog closed meanwhile: stop before the passkey prompt opens and
   // before anything is posted, with nothing changed.
   const stopped = (): boolean => !!deps.cancelled?.();
   if (!canMint(deps.crypto)) return { kind: "unsupported", message: MESSAGES.unsupported };
+  const previous = deps.store.read(TOKEN_KEY);
   const token = mintToken(deps.crypto);
   const tokenSha = await sha256Hex(deps.crypto, token);
 
@@ -502,9 +569,9 @@ export async function redeemPasskey(
   if (stopped()) return { kind: "cancelled", message: MESSAGES.cancelled };
 
   // Step 3: the signed session request, for the token now kept as pending.
-  keepPending(deps.store, token, deps);
   return postSession(
     token,
+    previous,
     { payload: ch.payload, mac: ch.mac, assertion },
     deps,
     (status, errCode, body) => passkeyRefusal(status, errCode, body, "session"),
@@ -515,23 +582,28 @@ export async function redeemPasskey(
 async function settleToken(
   token: string,
   deps: SigninDeps,
+  previous: string,
   ifRefused: { reason: RefusalReason; message: string } = { reason: "not_completed", message: MESSAGES.notCompleted },
 ): Promise<RedeemResult> {
   // A refusal soon after the token was minted may be a redemption still
   // committing on the daemon: ask again, backing off, until the grace has
   // passed, and only then drop the token (its code is spent or expired).
-  const minted = Number(deps.store.read(PENDING_AT_KEY));
+  const minted = Number(deps.store.read(PENDING_AT_KEY).split(":")[0]);
   let wait = 1_000;
   for (;;) {
+    if (deps.store.read(TOKEN_KEY) !== previous) {
+      dropPending(deps.store, token);
+      return uncertain(changed);
+    }
     const probe = await probeToken(token, deps);
     if (probe.state === "works") {
-      promote(deps.store, token);
-      return { kind: "signed_in", principal: probe.principal };
+      if (!probe.principal) return uncertain(MESSAGES.unconfirmed);
+      return promote(deps, token, previous, probe.principal);
     }
     if (probe.state === "unknown") return { kind: "unconfirmed", message: MESSAGES.unconfirmed };
-    const left = Number.isFinite(minted) && minted > 0 ? minted + SETTLE_GRACE_MS - nowOf(deps) : 0;
+    const left = Number.isFinite(minted) && minted > 0 && minted <= nowOf(deps) ? minted + SETTLE_GRACE_MS - nowOf(deps) : 0;
     if (left <= 0) {
-      dropPending(deps.store);
+      dropPending(deps.store, token);
       return { kind: "refused", ...ifRefused };
     }
     await sleepOf(deps, Math.min(wait, left));
@@ -549,8 +621,20 @@ export type PendingSettle = "none" | "promoted" | "dropped" | "kept";
 export async function settlePending(deps: SigninDeps): Promise<PendingSettle> {
   const token = deps.store.read(PENDING_KEY);
   if (!token) return "none";
-  const r = await settleToken(token, deps);
-  return r.kind === "signed_in" ? "promoted" : r.kind === "refused" ? "dropped" : "kept";
+  const previous = deps.store.read(TOKEN_KEY);
+  return changeSignin<PendingSettle>(async () => {
+    if (deps.store.read(PENDING_KEY) !== token) return "none";
+    // Older tabs may have changed or removed access while this page was gone.
+    // A legacy timestamp alone cannot establish consent to replace it.
+    const [, digest] = deps.store.read(PENDING_AT_KEY).split(":");
+    if (!canMint(deps.crypto)) return "kept";
+    if (!digest || digest !== await sha256Hex(deps.crypto, token + ":" + previous)) {
+      dropPending(deps.store, token);
+      return "dropped";
+    }
+    const r = await settleToken(token, deps, previous);
+    return r.kind === "signed_in" ? "promoted" : r.kind === "refused" ? "dropped" : "kept";
+  }, "kept");
 }
 
 /** Whether this browser's current token works, and as whom, before a link replaces it. */
@@ -566,8 +650,7 @@ export async function currentSignin(deps: Pick<SigninDeps, "fetch" | "store">): 
  * them without a click.
  */
 export const LINK_QUESTION =
-  "Sign in to this Console with the link you opened? Continue only if you asked for it yourself, " +
-  `by running \`${SIGNIN_COMMAND}\` or from the installer.`;
+  "Sign in to this Console with the link you opened? Continue only if you asked for it yourself.";
 
 /** The question asked before a link replaces a working sign-in. */
 export function replaceQuestion(principal: string | null): string {
@@ -578,8 +661,7 @@ export function replaceQuestion(principal: string | null): string {
 
 /** What the bind action is for, under its button. */
 export const BIND_EXPLAINER =
-  "Lets the passkey you choose sign this Console in, as the account this Console is signed in as now. " +
-  `Use it once, after signing in with \`${SIGNIN_COMMAND}\` on the daemon's host.`;
+  "Choose an active signing key to use for future sign-ins to this account. Only the bank owner can do this.";
 
 export interface BindResult {
   credential_id: string;
@@ -600,10 +682,7 @@ export function bindFailureLine(e: unknown): string {
   if (e instanceof ApiError) {
     const reason = (e.body as { reason?: unknown } | null)?.reason;
     if (e.code === "principal_not_allowed" && reason === "not_owner") {
-      return (
-        `${BIND_FAILURE}. Only the bank owner's sign-in can do this: sign in with \`${SIGNIN_COMMAND}\` ` +
-        "on the daemon's host, then try again."
-      );
+      return BIND_FAILURE + ". Only the bank owner's sign-in can do this. Switch accounts and try again.";
     }
     if (e.code === "unauthorized" || e.status === 401) {
       return `${BIND_FAILURE}: this Console's sign-in was not accepted. Sign in again, then try again.`;

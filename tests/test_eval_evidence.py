@@ -16,6 +16,7 @@ rather than quietly stopping guarding.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -157,6 +158,7 @@ class Claim:
     value: Callable[..., float]   # receives the loaded artifacts, in order
     stated: float        # the number exactly as published
     places: int          # decimals the doc rounds to
+    raw_rows_sha256: str | None = None
 
     def actual(self) -> float:
         return self.value(*(_load_artifact(a) for a in self.artifacts))
@@ -3122,19 +3124,36 @@ def test_beam_range_quotes_match_the_committed_verdict():
             f"{EVALS} no longer quotes the {key} range {quoted!r}")
 
 
+def _check_raw_rows(claims: list[Claim]) -> None:
+    # Freeze the pre-policy exceptions without requiring Git history in CI.
+    legacy = []
+    for claim in claims:
+        digest = claim.raw_rows_sha256
+        if digest is None:
+            legacy.append((claim.id, claim.artifacts, claim.stated))
+        else:
+            assert re.fullmatch(r"[0-9a-f]{64}", digest), (
+                f"{claim.id}: raw_rows_sha256 must be 64 lowercase hex digits")
+    fingerprint = hashlib.sha256(json.dumps(sorted(legacy)).encode()).hexdigest()
+    assert fingerprint == "5b066db96a6f4cefe0b0e06a79498100311c6a19a46ac3c752b3d415266c36ff", (
+        "The historical claims changed. Supply raw_rows_sha256 on each new Claim "
+        "as described in evals/README.md.")
+
+
 def test_every_published_number_names_a_committed_artifact():
     """A claim whose evidence is untracked cannot be checked by a reader.
 
     Working-copy-only files count as missing on purpose: `git ls-files`
     ignores them, which is exactly the state a fresh clone sees.
     """
+    _check_raw_rows(CLAIMS)
     tracked = _tracked()
     missing = sorted({a for c in CLAIMS for a in c.artifacts
                       if a not in tracked})
     assert not missing, (
         "published benchmark numbers cite evidence that is not committed:\n  "
         + "\n  ".join(missing)
-        + "\n\nCommit the artifact in the same change as the claim, or drop "
+        + "\n\nCommit the summary in the same change as the claim, or drop "
           "the claim from the docs.")
 
 
@@ -3201,6 +3220,16 @@ def _text_failures(claims: list[Claim]) -> list[str]:
 
 def test_every_claim_document_has_a_group():
     assert {_claim_group(c.doc) for c in CLAIMS} <= set(CLAIM_GROUPS)
+
+
+def test_new_claim_needs_raw_rows_hash():
+    from dataclasses import replace
+
+    new = replace(CLAIMS[0], id="new-measurement")
+    for digest in (None, "", "g" * 64, "0" * 63):
+        with pytest.raises(AssertionError, match="raw_rows_sha256"):
+            _check_raw_rows([*CLAIMS, replace(new, raw_rows_sha256=digest)])
+    _check_raw_rows([*CLAIMS, replace(new, raw_rows_sha256="ab" * 32)])
 
 
 def test_claim_ids_are_unique():
@@ -9489,7 +9518,7 @@ for _cid, _needle, _art, _val, _stated in [
 # ── the prompt-example lift audit (2026-09-05) ────────────────────────────
 # The CHANGELOG's blast-radius sentence for the Northern Flicker example is a
 # set of measured counts, not a narrative: they come from
-# `evals/prompt_lift_audit.py`, which recomputes them from committed rows.
+# `evals/prompt_lift_audit.py`, which recomputes them from restored and tracked rows.
 LIFT_AUDIT = RESULTS + "prompt-example-lift-audit-20260905.json"
 LIFT_CENSUS = RESULTS + "c2op-count-census.json"
 _LIFT_ERA = "affe2881_cortex_by_variant_and_era"
@@ -10739,7 +10768,6 @@ _CHECKIN_ARM_FILES = {
 
 
 def test_every_committed_checkin_arm_file_is_the_text_its_artifact_scored():
-    import hashlib
 
     results = REPO / "evals" / "results"
     arms_dir = results / "coordination-checkin-arms"

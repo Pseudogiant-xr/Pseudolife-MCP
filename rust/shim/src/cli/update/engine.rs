@@ -1061,9 +1061,9 @@ fn stopped_preflight(
         "test -d /data && test -r /data && test -x /bin/sh"
     };
     if choice == "rust" && schema < 57 {
-        return Err(UpdateError::usage(
-            "Rust activation requires schema v57 or later and imported counters; import the bank on the deployment it came from first (pseudolife-mcp update there, while its daemon runs, imports it through the archived Python 0.23.1 image), then restore that newer backup here and retry; nothing was changed",
-        ));
+        return Err(UpdateError::usage(format!(
+            "Rust activation requires schema v57 or later and imported counters; import the bank on the deployment it came from first (pseudolife-mcp update there, while its daemon runs, imports it through the archived Python 0.23.1 image), then restore that newer backup here and retry; nothing was changed. {UPGRADE_NOTICE}",
+        )));
     }
     let old_rust = running["Config"]["Labels"][ENGINE_LABEL] == "rust";
     let metadata = if old_rust {
@@ -1585,6 +1585,42 @@ mod stopped_handover_tests {
             .map(|(key, value)| format!("{key}={}", value.as_str().unwrap()))
             .collect();
         json!({"Config":{"Env":entries},"NetworkSettings":{"Networks":{"fixture":{}}}})
+    }
+
+    #[test]
+    fn stopped_bank_below_schema_57_needs_an_intermediate_release_if_support_ends() {
+        let config = json!({"services":{DAEMON_SERVICE:{"environment":{
+            "PSEUDOLIFE_MCP_DATABASE_URL":"postgresql://fixture:fixture@legacy-pg"
+        }}}});
+        let mut daemon = running(&config);
+        daemon["Image"] = json!("fixture-image");
+        let mut update = Update::new(Options::default());
+        update.command_probe = Some(|args| match args[0].as_str() {
+            "inspect" => (
+                0,
+                json!([{"State":{"Running":true},"Name":"/custom-project-pg",
+                "NetworkSettings":{"Networks":{"fixture":{"Aliases":["legacy-pg"]}}}}])
+                .to_string(),
+            ),
+            "image" => (0, "fixture-image".into()),
+            "exec" => (0, "56".into()),
+            _ => panic!("{args:?}"),
+        });
+        let error = stopped_preflight(
+            &update,
+            &daemon,
+            "daemon",
+            ("pg", "fixture", "fixture", 5432),
+            "rust",
+            &config,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("import the bank on the deployment it came from first")
+        );
+        assert!(error.message.contains("after 1 February 2027 may"));
     }
 
     #[test]

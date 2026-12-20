@@ -914,6 +914,14 @@ ellipsis), `truncated`, `superseded` and `age_seconds` at projection.
 This records what the daemon prepared. It cannot establish delivery,
 attention or which repeated search led to an outcome.
 
+To review the last seven days on the bank host, run
+`pseudolife-mcp telemetry report --out retrieval.jsonl`. The command reads
+one snapshot using `PSEUDOLIFE_MCP_DATABASE_URL` or the local daemon
+container. It writes aggregate counts and rates to a new file without
+query text or entry IDs. Omit `--out` to print the report instead. Use
+`--since` (inclusive) and `--until` (exclusive) for a window of up to 366
+days. Recent searches may still receive labels.
+
 `pseudolife-mcp telemetry report` counts those observations under
 `events.mcp_serve`. Only an explicit empty list counts as an empty
 projection. Older events, REST calls, warmup probes and interrupted writes

@@ -65,7 +65,7 @@ regressing precision (stale leak / supersession discipline).
    the reproducible Qwen server (Start-Qwen, never -Fast).
 3. **Ship rules** (all must hold to adopt v3 as the production shim prompt):
    - Paired cortex vs the v2 baseline
-     (`longmemeval-ku-oracle-sonnet-5-smoke0726-qwenjudge.jsonl`) net
+     ([`longmemeval-ku-oracle-sonnet-5-smoke0726-qwenjudge.jsonl`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/555d57079d8866a1d4378aa7c200ec49f2dc1fb7/evals/results/longmemeval-ku-oracle-sonnet-5-smoke0726-qwenjudge.jsonl)) net
      positive, with the discordant-pair count exceeding the rag-control
      disagreement on the same pair of runs (noise floor).
    - At least 4 of the 13 autopsied abstention losses flip to correct

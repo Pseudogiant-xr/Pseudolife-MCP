@@ -6,6 +6,65 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-20 — Console recovery, fewer board notices and retrieval reports
+
+### Upgrading Codex hooks
+
+This release changes the plugin version file. Codex 0.164 and later tie
+hook approvals to the whole bundle. With your consent, the updater can
+reapprove eligible hooks with unchanged commands after verifying the
+release. Once the new bundle is installed, hooks without a current
+approval stop running. Review them in `/hooks` or **Settings > Hooks** in
+the Codex app, then start a new session. If the refresh was deferred or
+failed, follow the updater's recovery instructions before checking the
+installed bundle.
+
+### Added (2026-12-19 — Advance notice for older installations)
+- When a Python daemon, a Python client's tunnel autostart or an unfinished
+  bank import blocks an upgrade, `update` now warns that releases published
+  after 1 February 2027 may require upgrading to 0.30.0 first. The steps
+  to finish the current upgrade are unchanged.
+
+### Fixed (2026-12-19 — Fewer redundant T3 board notices) [#2441]
+
+- When T3 confirms a thread is running, the board gives that turn up to ten minutes from the original due time to acknowledge mail before queuing another turn. A stale running status can delay a notice by up to nine extra minutes. Update both the daemon and client and start a new session.
+
+### Changed (2026-12-17 — Console sign-in and passkey recovery)
+- Find sign-in, browser sessions and Windows Hello through Jump or Console Settings. On narrow screens, the toolbar takes you straight to Settings.
+- Verify a client token before replacing the saved sign-in. Create a one-time code for another browser from a Console using a client token, or sign a browser out in Settings.
+- See when passkey or session information is stale, refresh it and retry. The Console explains when an existing key can help and when independent owner confirmation is still required.
+- Keep the local restart checklist and lost-key recovery guide available when a refresh fails. The owner can check the current keys directly on the host and revoke a lost key even when the passkey address is down or needs setup.
+
+### Fixed (2026-12-16 — Passkey recovery in the Console)
+- When the last usable passkey is revoked while the Console is open, a refused signing request refreshes the key list and lets you close the dialog. Settings now explains where to run the confirmation command and lets you refresh passkeys without reloading other settings.
+
+### Fixed (2026-12-16 — Codex board access after resume)
+- Resumed Codex board calls briefly retry a busy saved address while the previous shim releases it. The call keeps the same address and can complete without asking again. A later board call can verify and use a grant that arrived after an earlier call fell back. Slow optional live delivery leaves time for pull, and short-deadline listings can return a reduced roster with a warning while the attachment is pending. Ordinary memory calls remain available.
+
+### Added (2026-12-15 — `pseudolife-mcp telemetry report` reads the retrieval log back)
+- A new operator command, `pseudolife-mcp telemetry report [--since T] [--until T] [--out FILE]`, reads the retrieval log once, read-only, and writes a JSON-lines report: how many logged searches carry a use label (by source), recorded use by served rank, what `memory_outcome`'s `used_ids` matched, lesson-search volume and an approximate stale-served rate. It prints counts and rates only, never a query, entry text, id, session, project or principal, and it never changes the bank. Like `board-audit` it reads `PSEUDOLIFE_MCP_DATABASE_URL`, or runs inside the daemon container when the command runs on the daemon's host; it needs no install or update step.
+- Every logged event in the window is counted: no agent-origin or other filter is applied, so a figure from a filtered replay of an earlier window is not comparable with it. A section a bank cannot answer (a table or column from an older schema) says so instead of reporting zero, a rate with nothing to divide by is `null`, and an event with no label is reported as unlabelled, never as unused. The window is at most 366 days, the read runs in one read-only snapshot with statement and lock timeouts, and `--out` writes a new file only when the report is complete and never replaces an existing one.
+
+### Fixed (2026-12-15 — Remote client updates and Codex hook verification)
+- On a client without a local daemon container, `update --clients-only` can find the daemon from the private Codex connection. An explicit daemon URL still wins.
+- When a credential override conflicts with the saved Codex connection, `doctor` names the active setting and shows how to test the saved connection without changing your settings.
+- Running an update inside T3 Code no longer lets the parent app replace the setup client's name during Codex version verification. Hook reapproval still requires consent and verified prior approval.
+
+### Added (2026-12-15 — See which entries MCP search returned)
+- The retrieval log now records displayed ranks, text lengths, truncation,
+  supersession and age after MCP filters entries, plus the search limit and
+  elapsed time. `telemetry report` separates observed projections from events
+  without that information. Existing ranking and credit counts are unchanged.
+
+### Added (2026-12-15 — Check the search context an agent receives)
+- Maintainers can capture compact MCP `memory_search` replies for the regression
+  gate questions and verify each context byte for byte offline. The judged
+  REST gate and its baseline are unchanged.
+
+### Fixed (2026-12-15 — Keep distinct advice in dreams)
+- Dreams keep lessons that change a number or reverse advice, even when
+  they score highly for similarity to another lesson.
+
 ## [0.30.0] - 2026-12-14 — Safer PostgreSQL upgrades, Codex hook approvals and project-specific lessons
 
 ### Fixed (2026-12-14 — Keep Codex hook approvals until the first upgrade decision)

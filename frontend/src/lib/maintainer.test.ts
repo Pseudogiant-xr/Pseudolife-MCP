@@ -10,10 +10,8 @@ import {
   changeId,
   defaultProject,
   displacedLines,
-  ENROL_COMMAND,
   failureLine,
   HOLDS,
-  HTTPS_COMMAND,
   KEY_NOTICE_DAYS,
   keyChangeText,
   keyNotices,
@@ -21,6 +19,7 @@ import {
   normalizeInbox,
   normalizeSent,
   OWN_KEYS_KEY,
+  ownerGuidePlan,
   payloadMismatch,
   projectsOf,
   reachText,
@@ -39,6 +38,72 @@ import { CeremonyError, type AssertionJSON } from "./webauthn";
 
 const NOW = 1_800_000_000; // epoch seconds
 const NOW_MS = NOW * 1000;
+
+describe("ownerGuidePlan", () => {
+  const page = "http://localhost:18892";
+  const alternate = "https://bank.example.test";
+  const read = (origin: string, ...passkeys: Passkey[]): MaintainerStatus => ({ available: true, origin, passkeys });
+  const plan = (status: MaintainerStatus | null, error: ApiError | null = null, loading = false) =>
+    ownerGuidePlan({ status, loading, error }, page);
+
+  it("keeps host recovery through an outage and address refusal until a read rules out live keys", () => {
+    const lost = read(alternate, key());
+    const recovery = { hostKeys: true, matches: false, code: false, confirm: false };
+    expect(plan(lost)).toMatchObject({ ...recovery, reported: alternate });
+    expect(plan(lost, new ApiError(0, "network", null))).toMatchObject({
+      ...recovery, reported: null, setup: false, recover: true,
+    });
+    expect(plan({ available: false, reason: "maintainer_https_required" })).toMatchObject({
+      ...recovery, reported: null, setup: true, recover: true,
+    });
+    expect(plan(lost)).toMatchObject({ ...recovery, reported: alternate });
+    for (const passkeys of [[], [key({ state: "revoked" })]]) {
+      const empty = { available: false, reason: "maintainer_not_enrolled", passkeys };
+      expect(plan({ ...empty, origin: alternate })).toMatchObject({ hostKeys: false, code: false, confirm: false });
+      expect(plan({ ...empty, origin: page })).toMatchObject({ hostKeys: false, code: true, confirm: false });
+    }
+  });
+
+  it("does not trust an empty list accompanying a refusal", () => {
+    const refused = { available: false, reason: "authentication_required", passkeys: [], origin: page };
+    expect(plan(refused)).toMatchObject({ hostKeys: true, code: false, confirm: false });
+  });
+
+  it("withholds an old address, code and confirmation during a read or after failure", () => {
+    for (const stale of [read(page), read(page, key({ state: "pending" }))]) {
+      for (const p of [plan(stale, null, true), plan(stale, new ApiError(503, "coordination_unavailable", null))]) {
+        expect(p).toMatchObject({ reported: null, code: false, confirm: false, hostKeys: true });
+      }
+    }
+  });
+
+  it("shows setup on a confirmed missing address and only the recovery checks after interruption", () => {
+    const unset = { available: false, reason: "maintainer_https_required" };
+    expect(plan(unset)).toMatchObject({ unset: true, setup: true, recover: true, code: false, hostKeys: true });
+    expect(plan(unset, new ApiError(0, "network", null))).toMatchObject({ unset: false, setup: false, recover: true });
+  });
+
+  it("requires a fresh matching address and a known empty live list for a code", () => {
+    expect(plan(read(page, key({ state: "revoked" })))).toMatchObject({ setup: true, code: true, hostKeys: false });
+    expect(plan(read(alternate)).code).toBe(false);
+    expect(plan({ available: false, origin: page }).code).toBe(false);
+    expect(plan(read("")).code).toBe(false);
+  });
+
+  it("reserves confirmation for a matching pending key", () => {
+    const pending = key({ state: "pending" });
+    expect(plan(read(page, pending))).toMatchObject({ confirm: true, code: false, hostKeys: true });
+    expect(plan(read(page, key())).confirm).toBe(false);
+    expect(plan(read(alternate, pending))).toMatchObject({ confirm: false, hostKeys: true });
+  });
+
+  it("never offers enrolment on initial load, sign-out or an account switch", () => {
+    for (const p of [plan(null), plan(read(page), new ApiError(401, "unauthorized", null)),
+      plan(read(page), new ApiError(0, "account_changed", null))]) {
+      expect(p).toMatchObject({ reported: null, code: false, confirm: false, setup: false });
+    }
+  });
+});
 
 function agent(a: Partial<BoardAgent> = {}): BoardAgent {
   return {
@@ -288,34 +353,15 @@ describe("readiness", () => {
     expect(ready({ ...status, available: true }).ok).toBe(true);
   });
 
-  it("names the HTTPS fix with the tailscale command", () => {
-    const r = ready({ available: false, reason: "maintainer_https_required" });
-    expect(r.ok).toBe(false);
-    expect(r.ok === false && r.command).toBe(HTTPS_COMMAND);
-  });
-
-  it("names the enrol-code command when no key is enrolled", () => {
-    const r = ready({ available: false, reason: "maintainer_not_enrolled" });
-    expect(r.ok === false && r.command).toBe(ENROL_COMMAND);
-    const none = ready({ available: true, passkeys: [] });
-    expect(none.ok === false && none.command).toBe(ENROL_COMMAND);
-  });
-
-  it("asks for the host confirm while the only key is pending", () => {
-    // The host prints a key's first 12 characters (KEY_PREFIX_LEN); the
-    // command the Console names must be the same prefix, or the check that
-    // setup asks for reads as a mismatch.
-    const r = ready({ available: true, passkeys: [key({ state: "pending", credential_id: "abcdef123456789xyz" })] });
-    expect(r.ok === false && r.command).toBe("pseudolife-mcp maintainer confirm abcdef123456");
-    // The daemon says "not enrolled" until a key can sign; the key list says why.
-    const served = ready({
-      available: false,
-      reason: "maintainer_not_enrolled",
-      passkeys: [key({ state: "pending", credential_id: "abcdef123456789xyz" })],
-    });
-    expect(served.ok === false && served.command).toBe("pseudolife-mcp maintainer confirm abcdef123456");
-    expect(served.ok === false && served.body).toContain("computer running the daemon");
-    expect(served.ok === false && served.body).toContain("label and prefix");
+  it("distinguishes setup, verified empty and pending keys on the Board", () => {
+    const https = ready({ available: false, reason: "maintainer_https_required" });
+    expect(!https.ok && https.title).toContain("HTTPS or localhost");
+    const empty = ready({ available: false, reason: "maintainer_not_enrolled", passkeys: [] });
+    expect(!empty.ok && empty.body).toContain("Console Settings");
+    const pending = ready({ available: false, reason: "maintainer_not_enrolled",
+      passkeys: [key({ state: "pending", credential_id: "abcdef123456789xyz" })] });
+    expect(!pending.ok && pending.body).toContain("prefix (abcdef123456)");
+    expect(!pending.ok && pending.body).toContain("independently");
   });
 
   it("does not let a quarantined key sign", () => {
@@ -423,6 +469,11 @@ describe("the signed exchange", () => {
     const r = await signAndComplete(answer, async () => assertion, complete);
     expect(r).toEqual({ message_id: "m1", wake: "rang" });
     expect(complete).toHaveBeenCalledWith({ payload: answer.payload, mac: "m", assertion });
+  });
+
+  it("requires a receipt and explains an unknown write outcome", async () => {
+    await expect(signAndComplete(answer, async () => assertion, async () => ({}))).rejects.toMatchObject({ code: "invalid_response" });
+    expect(failureLine("Not sent", new ApiError(503, "network", null))).toContain("No confirmation");
   });
 
   it("never reports a 200 refusal as success", async () => {

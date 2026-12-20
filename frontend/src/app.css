@@ -36,8 +36,8 @@
 
   --ink: #f5f5f7;
   --ink-2: rgba(255, 255, 255, 0.72);
-  --ink-3: rgba(255, 255, 255, 0.55);
-  --ink-4: rgba(255, 255, 255, 0.45);
+  --ink-3: rgba(255, 255, 255, 0.68);
+  --ink-4: rgba(255, 255, 255, 0.61);
 
   /* Two accents taken from the brand logo: the lavender of the brain's
      outline for associative memory, the gold of the traces for canonical. */
@@ -80,8 +80,8 @@
 
   --ink: #0b0b0f;
   --ink-2: rgba(0, 0, 0, 0.72);
-  --ink-3: rgba(0, 0, 0, 0.6);
-  --ink-4: rgba(0, 0, 0, 0.52);
+  --ink-3: rgba(0, 0, 0, 0.69);
+  --ink-4: rgba(0, 0, 0, 0.61);
 
   --assoc: #7e22ce;
   --canon: #a16207;

@@ -23,6 +23,8 @@ pub(crate) use options::Options;
 use seams::{Environment, compose_args, compose_environment, display, stamp, tree_state};
 pub(crate) use seams::{data_dir, home, run_cli};
 
+const UPGRADE_NOTICE: &str = "Releases published after 1 February 2027 may stop upgrading hosts in this state directly, in which case you would need to upgrade to release 0.30.0 first.";
+
 /// The unattended-update schedules as `connect` reads and re-creates them.
 pub(crate) mod schedules {
     pub(crate) use super::unattended::{

@@ -124,7 +124,7 @@ class ContainerTests(unittest.TestCase):
                      "evals/prompts/assistant_facts_provenance.txt",
                      "evals/prompts/sonnet_extractor_v5.md",
                      "rust/shim/src/main.rs", "rust/shim/Cargo.toml",
-                     "rust/shared/pg_runtime.rs",
+                     "rust/shared/native_provision.rs",
                      "ops/Dockerfile.daemon-rust", "ops/docker-compose.rust.yml",
                      "ops/provision-daemon-models.sh",
                      ".github/workflows/rust.yml", "plugin/hooks/session-start.sh",

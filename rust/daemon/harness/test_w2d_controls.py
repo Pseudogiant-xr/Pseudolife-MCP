@@ -1,4 +1,4 @@
-"""A mutant is evidence only after a clean, covered baseline."""
+"""Offline search comparator and seed controls."""
 import contextlib
 import copy
 import io
@@ -115,11 +115,7 @@ class RerankerAvailabilityTests(unittest.TestCase):
                                           {"python": self.PYTHON_OFFLINE, "rust": ""})
 
 
-class Scenario:
-    require = {"with_entries": 1}
-
-
-class MutantQualification(unittest.TestCase):
+class SearchControls(unittest.TestCase):
     def test_cortex_capture_pins_modes_and_query_order(self):
         from w2d_seed_rows import load_capture
 
@@ -190,11 +186,11 @@ class MutantQualification(unittest.TestCase):
               patch.object(run.pg, "name", return_value="pl_cf_w1a_fixture"),
               patch.object(run.pg, "create", side_effect=RuntimeError("clone attempted")) as create):
             with self.assertRaisesRegex(ValueError, "unset PL_HARNESS_BASE_DATABASE"):
-                run._run_scenario(run.SeededBank(), Path("candidate"), Path("unused"), "golden", False)
+                run._run_scenario(run.SeededBank(), Path("candidate"), Path("unused"), "golden")
             create.assert_not_called()
             with self.assertRaisesRegex(RuntimeError, "clone attempted"):
                 run._run_scenario(run.SCENARIOS["mcp-search-explain"](), Path("candidate"),
-                                  Path("unused"), "golden", False)
+                                  Path("unused"), "golden")
             create.assert_called_once_with("pl_cf_w1a_fixture")
 
     def test_cortex_requires_one_result_per_oracle_case(self):
@@ -247,9 +243,6 @@ class MutantQualification(unittest.TestCase):
             dict(served[1], rank=0), dict(served[0], rank=1)]
         self.assertTrue(search.bank_diff(state, reversed_state))
 
-    def test_slot_read_control_is_exercised(self):
-        self.assertEqual(search.MUTANTS.get("w2d-cortex-skip-slot-reads"), "default")
-
     def test_new_seed_ages_past_the_initial_relative_time_bucket(self):
         with (patch.object(search.pg, "create", return_value="fixture"),
               patch.object(search.daemons, "make_home"),
@@ -291,43 +284,6 @@ class MutantQualification(unittest.TestCase):
             self.assertTrue(popen.call_args.kwargs["start_new_session"])
             killpg.assert_called_once_with(proc.pid, search.signal.SIGKILL)
         proc.kill.assert_not_called()
-
-    def run_control(self, results):
-        with (patch.object(sys, "argv", ["w2d_search.py", "mutants", "--rust-bin", "unused"]),
-              patch.object(search, "SCENARIOS", {"control": Scenario}),
-              patch.object(search, "MUTANTS", {"mutation": "control"}),
-              patch.object(search, "seed_template"),
-              patch.object(search, "run_scenario", side_effect=results),
-              patch.dict(search.os.environ, {}, clear=False),
-              contextlib.redirect_stdout(io.StringIO())):
-            return search.main()
-
-    def test_unmet_oracle_coverage_is_not_a_mutant_kill(self):
-        invalid = {"cases": [], "db_diffs": ["coverage with_entries: 0 < 1"],
-                   "coverage": {"with_entries": 0}}
-        self.assertNotEqual(self.run_control([invalid]), 0)
-
-    def test_preexisting_difference_is_not_a_mutant_kill(self):
-        baseline = {"cases": [{"diffs": ["preexisting difference"]}],
-                    "db_diffs": [], "coverage": {"with_entries": 1}}
-        self.assertNotEqual(self.run_control([baseline]), 0)
-
-    def test_covered_difference_after_clean_baseline_is_a_kill(self):
-        baseline = {"cases": [{"diffs": []}], "db_diffs": [],
-                    "coverage": {"with_entries": 1}}
-        changed = {"cases": [{"diffs": ["mutation difference"]}], "db_diffs": [],
-                   "coverage": {"with_entries": 1}}
-        self.assertEqual(self.run_control([baseline, changed]), 0)
-
-    def test_mutant_oracle_coverage_failure_is_not_a_kill(self):
-        baseline = {"cases": [], "db_diffs": [], "coverage": {"with_entries": 1}}
-        invalid = {"cases": [], "db_diffs": ["coverage with_entries: 0 < 1"],
-                   "coverage": {"with_entries": 0}}
-        self.assertNotEqual(self.run_control([baseline, invalid]), 0)
-
-    def test_clean_mutant_survives(self):
-        clean = {"cases": [], "db_diffs": [], "coverage": {"with_entries": 1}}
-        self.assertNotEqual(self.run_control([clean, clean]), 0)
 
 
 if __name__ == "__main__":

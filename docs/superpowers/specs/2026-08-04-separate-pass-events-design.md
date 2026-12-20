@@ -7,7 +7,7 @@ baselines are the committed 2026-08-03/04 artifacts.
 
 Two measured facts from the chronicle line
 (`evals/results/agg-recall-phase2-weak-verdict.json` + correction,
-`evals/results/longmemeval-all-oracle-qwen-27b-ev-smoke-clean-0804.jsonl`):
+[`evals/results/longmemeval-all-oracle-qwen-27b-ev-smoke-clean-0804.jsonl`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/555d57079d8866a1d4378aa7c200ec49f2dc1fb7/evals/results/longmemeval-all-oracle-qwen-27b-ev-smoke-clean-0804.jsonl)):
 
 1. **The v7 prompt's events section, riding the claims call, costs claim
    quality**: −0.053 (p 0.011, 7W/21L) on the weak-set vanilla hybrid vs
@@ -115,7 +115,7 @@ The Phase 2 design deferred its BEAM gate; with the four LME gates passed
 debt. Motivation baseline: the committed `beam100k-qwen-0802` run, where
 hybrid collapses on exactly the abilities events target — event_ordering
 0.13, summarization 0.24, contradiction_resolution 0.28 (float means;
-`evals/results/beam-100K-qwen-27b-beam100k-qwen-0802.jsonl`).
+[`evals/results/beam-100K-qwen-27b-beam100k-qwen-0802.jsonl`](https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/555d57079d8866a1d4378aa7c200ec49f2dc1fb7/evals/results/beam-100K-qwen-27b-beam100k-qwen-0802.jsonl)).
 
 Run: BEAM 100K tier, all 20 chats / 400 questions, `--extractor qwen-27b`,
 `--chronicle`, tag `beam100k-ev-0806`, reproducible q8_0 judge

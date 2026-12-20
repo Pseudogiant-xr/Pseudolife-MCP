@@ -1,6 +1,6 @@
 //! The launch contract's pure half (§4.7, test 16): the notice, the id
 //! check at the spawn boundary, and the exit-code and whole-line stderr
-//! mapping with every near-miss. No process is started here.
+//! mapping with every near-miss. The status check also runs a disposable CLI.
 use super::*;
 
 const ID: &str = "thread:delegated-task:abc%3Adef";
@@ -341,4 +341,74 @@ fn inside_compares_whole_components() {
     assert!(!inside(home, home));
     #[cfg(windows)]
     assert!(inside(home, Path::new(r"c:\U\.T3\bin\t3.cmd")));
+}
+
+#[tokio::test]
+async fn probe_is_read_only_and_rechecks_the_exact_thread() {
+    let root = std::env::temp_dir().join(format!("t3-status-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let cli = root.join(if cfg!(windows) { "t3.cmd" } else { "t3" });
+    let reply = root.join("status");
+    let sink = root.join("sent");
+    let script = if cfg!(windows) {
+        r#"@echo off
+if "%*"=="thread show --messages 0 --json fixture" (
+  type "%~dp0status"
+  exit /b 0
+)
+if not "%*"=="thread send --json fixture -" exit /b 1
+more > "%~dp0sent"
+echo {"threadId":"fixture","delivery":"queued","runId":"one"}
+"#
+    } else {
+        r#"#!/bin/sh
+dir=$(dirname "$0")
+if [ "$*" = "thread show --messages 0 --json fixture" ]; then
+  cat "$dir/status"
+  exit 0
+fi
+[ "$*" = "thread send --json fixture -" ] || exit 1
+cat > "$dir/sent"
+echo '{"threadId":"fixture","delivery":"queued","runId":"one"}'
+"#
+    };
+    std::fs::write(&cli, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let data = serde_json::json!({"thread":{"threadId":"fixture","status":"running","activeRunId":"r","latestRunId":"r","pendingRequestCount":0,"archived":false,"settled":false,"snoozed":false},"messages":[],"error":null});
+    let cancel = CancellationToken::new();
+    std::fs::write(&reply, data.to_string()).unwrap();
+    assert!(busy(&cli, "fixture", &cancel).await);
+    assert!(!sink.exists());
+    for (key, value) in [
+        ("threadId", serde_json::json!("other")),
+        ("status", serde_json::json!("waiting")),
+        ("pendingRequestCount", serde_json::json!(1)),
+        ("latestRunId", serde_json::json!("next")),
+        ("blockedOnThreadWait", serde_json::json!(true)),
+    ] {
+        let mut other = data.clone();
+        other["thread"][key] = value;
+        assert!(!running(other.to_string().as_bytes(), "fixture"));
+    }
+    std::fs::write(&reply, "{").unwrap();
+    assert!(!busy(&cli, "fixture", &cancel).await);
+    std::fs::write(&reply, data.to_string().replace("running", "idle")).unwrap();
+    assert!(!busy(&cli, "fixture", &cancel).await);
+    assert!(!sink.exists());
+    let outcome = send(
+        &cli,
+        "fixture",
+        2,
+        tokio::time::Instant::now() + LAUNCH_WINDOW,
+        SEND_TIMEOUT,
+        &cancel,
+    )
+    .await;
+    assert_eq!(outcome.state(), "sent");
+    assert_eq!(std::fs::read_to_string(&sink).unwrap().trim(), notice(2));
+    std::fs::remove_dir_all(root).unwrap();
 }

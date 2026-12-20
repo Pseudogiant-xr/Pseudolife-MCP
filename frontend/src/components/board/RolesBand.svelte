@@ -101,7 +101,7 @@
     <p class="blocked" role="status">
       <span class="blocked-title">{ready.title}.</span>
       {ready.body}
-      {#if ready.command}<code class="mono">{ready.command}</code>{/if}
+      <a href="#/settings?section=passkeys">Check passkeys in Console Settings</a>
     </p>
   {/if}
   {#if keyNotice}
@@ -322,7 +322,7 @@
     font-weight: 600;
     color: var(--warn);
   }
-  .blocked code {
+  .blocked a {
     display: inline-block;
     margin-left: 4px;
     padding: 1px 8px;

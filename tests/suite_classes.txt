@@ -7,6 +7,7 @@
 
 live test_analyze_stale_policy.py
 live test_answerability_probe.py
+live test_archived_transcripts.py
 live test_assistant_provenance.py
 live test_atlas_currency.py
 live test_batch_timeline.py

@@ -15,7 +15,11 @@ use crate::service::{Ready, Service};
 use crate::slots::{self, Slot};
 use crate::txn;
 
+#[cfg(test)]
+pub(crate) mod gate_tests;
 mod promotion;
+#[cfg(test)]
+mod promotion_tests;
 
 /// Admitted writes outlive their callers, but must finish before exit.
 #[derive(Clone, Default)]

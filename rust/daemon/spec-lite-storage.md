@@ -1,5 +1,9 @@
 # Design: the lite storage tier in the Rust daemon (B9)
 
+> Historical design. The 14 November 2026 decision in [CUTOVER.md](../CUTOVER.md)
+> retired the lite tier. The PostgreSQL implementation described below was
+> removed. PDFium still uses the shared native provisioner.
+
 The Rust daemon refuses to start without `PSEUDOLIFE_MCP_DATABASE_URL`, but
 the README Quickstart installs the lite tier, where Python starts an embedded
 PostgreSQL itself. Maintainer decision D1 (2026-10-23) ports the lite tier and

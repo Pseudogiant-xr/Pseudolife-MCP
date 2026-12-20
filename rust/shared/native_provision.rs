@@ -1,9 +1,9 @@
-//! Pinned native runtimes (the lite tier's PostgreSQL, and later others)
+//! Pinned native runtimes such as PDFium
 //! downloaded into a Pseudolife-owned directory: fetch over HTTPS, check
 //! each artifact's sha256 against its pin, unpack into a staging tree,
 //! validate it, and publish it with one rename. The consumer supplies the
 //! pins, how each artifact is laid into the tree, and what a complete tree
-//! is (`pg_runtime` for PostgreSQL).
+//! is.
 //!
 //! An install is all or nothing. It runs under an OS lock on the root (two
 //! daemons may provision at once), clears staging trees left by runs that
@@ -777,3 +777,7 @@ pub fn unpack_zip_tree(path: &Path, tree: &Path, mut layout: Layout) -> Result<(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "native_provision_tests.rs"]
+mod tests;

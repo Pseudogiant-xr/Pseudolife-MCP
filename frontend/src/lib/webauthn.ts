@@ -315,6 +315,7 @@ function fixtureAttestation(): AttestationJSON {
 }
 
 export interface CeremonyOpts {
+  signal?: AbortSignal;
   /** The daemon declared fixture data: skip the browser and send a dummy. */
   fixtures?: boolean;
   env?: WebAuthnEnv;
@@ -328,7 +329,7 @@ export async function getAssertion(publicKey: unknown, opts: CeremonyOpts = {}):
   if (!support.ok) throw new CeremonyError("unsupported", support.message);
   let cred: Credential | null;
   try {
-    cred = await env.credentials!.get({ publicKey: requestOptionsFromJSON(publicKey) });
+    cred = await env.credentials!.get({ publicKey: requestOptionsFromJSON(publicKey), signal: opts.signal });
   } catch (e) {
     throw explainCeremonyFailure(e, "get");
   }
@@ -344,7 +345,7 @@ export async function createCredential(publicKey: unknown, opts: CeremonyOpts = 
   if (!support.ok) throw new CeremonyError("unsupported", support.message);
   let cred: Credential | null;
   try {
-    cred = await env.credentials!.create({ publicKey: creationOptionsFromJSON(publicKey) });
+    cred = await env.credentials!.create({ publicKey: creationOptionsFromJSON(publicKey), signal: opts.signal });
   } catch (e) {
     throw explainCeremonyFailure(e, "create");
   }

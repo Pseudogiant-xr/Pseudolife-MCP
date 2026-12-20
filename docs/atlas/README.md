@@ -6,9 +6,9 @@ component, the typed edges between them, and the six end-to-end flows
 and is distinct from — the Cortex Console's Graph view, which visualizes the
 *memory bank's* knowledge graph; this atlas describes the *codebase*.
 
-> **Cards describe the Rust sources.** The 0.30.0 review covered changes
-> since 0.29.0, including project-specific lessons, session wake, installer
-> recovery and Codex hook approvals. See `meta.verified` in `atlas.json`
+> **Cards describe the Rust sources.** The 0.31.0 review covered changes
+> since 0.30.0, including Console sign-in, board delivery, remote client
+> updates and retrieval reports. See `meta.verified` in `atlas.json`
 > for the date.
 
 - **`atlas.json`** — the canonical data: `meta`, `groups`, `nodes`, `edges`,

@@ -1121,9 +1121,14 @@ fn refusal(found: &[Registered], windows: bool, mover: Mover, home: &Path) -> St
             "rerun the installer".to_owned(),
         ),
     };
-    format!(
+    let mut message = format!(
         "this machine runs the Python client and a tunnel is registered to start by itself through it, {head}. To move this machine to the native client, first remove the autostart, then {again}; the native client retired the tunnel command, so it cannot run or remove that registration. Remove it with the service manager: {native_removes} (or, while this machine runs the Python client, with {removes}). Registered: {places}. Removing autostart ends the tunnel for good, since the native client does not run tunnels; on the native client, pseudolife-mcp tunnel prints the rest of the cleanup"
-    )
+    );
+    if mover != Mover::Installer {
+        message.push_str(". ");
+        message.push_str(super::UPGRADE_NOTICE);
+    }
+    message
 }
 
 #[cfg(test)]
