@@ -16,6 +16,7 @@ pub(crate) enum Origin {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
+    pub return_to_release: bool,
     pub engine: Option<String>,
     pub checkout: Option<PathBuf>,
     pub tag: Option<String>,
@@ -63,6 +64,7 @@ impl Default for Options {
     fn default() -> Self {
         let daemon_url = std::env::var_os("PSEUDOLIFE_MCP_DAEMON_URL");
         Self {
+            return_to_release: false,
             engine: None,
             checkout: None,
             tag: None,
@@ -178,6 +180,7 @@ impl Options {
                 _ if inline.is_some() => {
                     return Err(UpdateError::usage(format!("unrecognized argument: {arg}")));
                 }
+                "--return-to-release" => o.return_to_release = true,
                 "--no-backup" => o.no_backup = true,
                 "--no-cache-prune" => o.no_cache_prune = true,
                 "--force-rollback-tag" => o.force_rollback_tag = true,
@@ -202,6 +205,26 @@ impl Options {
     }
 
     pub fn validate(&self) -> Result<()> {
+        if self.return_to_release
+            && (self.tag.as_deref().is_none_or(|v| !super::plain_release(v))
+                || self.checkout.is_some()
+                || self.engine.is_some()
+                || self.clients_only
+                || self.all_clients
+                || self.unattended
+                || self.schedule.is_some()
+                || self.unschedule
+                || self.no_backup
+                || self.check
+                || self.allow_auth_change
+                || self.allow_no_bearer
+                || self.force_rollback_tag
+                || self.codex_hook_trust.is_some())
+        {
+            return Err(UpdateError::usage(
+                "use pseudolife-mcp update --return-to-release --tag <version> for an attended daemon-only switch with a backup and unchanged authentication",
+            ));
+        }
         let checkout_handover = self.checkout.as_ref().is_some_and(|repo| {
             self.env_file.as_ref().is_some_and(|file| {
                 std::fs::canonicalize(file)

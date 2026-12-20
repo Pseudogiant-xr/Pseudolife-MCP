@@ -1,4 +1,6 @@
 use super::*;
+mod return_to_release;
+pub(crate) use return_to_release::return_pending;
 use sha2::{Digest, Sha256};
 use std::{
     cell::{Cell, RefCell},
@@ -777,7 +779,7 @@ impl Update {
             "this release does not publish the native Compose bundle and checksums; --tag a release that ships pseudolife-compose-<version>.tar.gz; nothing was deployed",
         ))
     }
-    fn release_compose(&self, target: &str) -> Result<PathBuf> {
+    fn release_base(target: &str) -> Result<String> {
         let base = std::env::var("PSEUDOLIFE_RELEASE_BASE_URL").unwrap_or_else(|_| {
             "https://github.com/Pseudogiant-xr/Pseudolife-MCP/releases/download".into()
         });
@@ -791,7 +793,10 @@ impl Update {
                 "release assets require HTTPS (or a loopback fixture endpoint)",
             ));
         }
-        let base = format!("{}/v{target}", base.trim_end_matches('/'));
+        Ok(format!("{}/v{target}", base.trim_end_matches('/')))
+    }
+    fn release_compose(&self, target: &str) -> Result<PathBuf> {
+        let base = Self::release_base(target)?;
         let sums = seams::download(&format!("{base}/SHA256SUMS"))?
             .ok_or_else(|| self.missing_release_asset(target))?;
         let archive = seams::download(&format!("{base}/pseudolife-compose-{target}.tar.gz"))?
@@ -1155,7 +1160,7 @@ impl Update {
         }
         if !self.o.clients_only && engine::selected_checkout(self)?.is_some() {
             return Err(UpdateError::usage(
-                "this host selected a checkout engine; run update --checkout <repo>; release updates leave it unchanged",
+                "this host selected a checkout engine; run update --checkout <repo>; to switch, run pseudolife-mcp update --return-to-release --tag <version>",
             ));
         }
         let Some(target) = self.target_version()? else {

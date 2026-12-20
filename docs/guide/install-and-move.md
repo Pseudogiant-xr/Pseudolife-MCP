@@ -90,6 +90,33 @@ A bank volume the installer itself created for an install that never
 finished (`ops/.env` records no finished install) is not refused: a rerun
 finishes that install.
 
+#### Returning to release updates
+
+On a Docker host running a Rust daemon selected by checkout update,
+plain `pseudolife-mcp update` continues to build from that checkout.
+To switch the daemon to a published image of the same bank schema, run
+`pseudolife-mcp update --return-to-release --tag 0.31.0` (replace
+`0.31.0` with the intended release). Keep the original checkout, including
+`ops/.env` and its Compose overrides. For a custom loopback port include
+`--daemon-url http://127.0.0.1:<port>`.
+
+Check `pseudolife-mcp update --help` for the flag first. The 0.31.0
+client predates it. Before a client with this option is published, use a
+reviewed checkout containing the change. From its root run
+`cargo run --locked --manifest-path rust/Cargo.toml --bin pseudolife-stdio -- update --return-to-release --tag 0.31.0`.
+Use the same executable for recovery. Once a client with the flag ships,
+the native installer in client-only mode can refresh the launcher. Check
+the flag again on PATH, since a clients-only update can skip an unregistered
+launcher.
+
+The switch backs up the bank and state, tags the original image for
+rollback and recreates only the daemon. It verifies the published image,
+activation and authenticated bank access before accepting the change.
+Save the printed rollback commands. If interrupted, run the same updater
+with `update` to recover the instructions. Restore the original checkout
+daemon before retrying an unfinished switch. After success, ordinary
+updates use releases and can apply PostgreSQL maintenance separately.
+
 **Updating a host still on the Python daemon.** A release-mode
 `pseudolife-mcp update` moves a Docker host still on the Python daemon to
 the Rust daemon: the Python daemon is retired and gets no more fixes, so no

@@ -169,6 +169,7 @@ elif a[:1]==["run"]:
   schema=s.get("target_schema",58) if "--schema-version" in a else s.get("archive_schema",59) if any("@sha256:" in v for v in a) else 58
   out=str(schema) if "--schema-version" in a else f"SCHEMA_META_VERSION = {schema}\n"
 elif a[:1]==["tag"]:
+ if s.get("change_on_tag"):s["running"]["Id"]="concurrent-recreation"
  # The containerd image store: an ID no name refers to any more no longer resolves.
  if a[-2] in s.setdefault("orphaned",[]):code=1;out="Error response from daemon: No such image: "+a[-2]
  else:s["images"][a[-1]]=s["images"].get(a[-2],a[-2])
@@ -213,6 +214,9 @@ elif a[:1]==["compose"]:
    for path in overlays:
     try:
      service=json.loads(pathlib.Path(path).read_text())["services"]["pseudolife-daemon"]
+     if s.get("return_marker") and "labels" in service:
+      s["running"]["Config"]["Labels"]={k:v for k,v in s["running"]["Config"]["Labels"].items() if not k.startswith("org.pseudolife.")}
+      s["running"]["Config"]["Image"]=service["image"]
      if "labels" in service:s["running"]["Config"]["Labels"]={**(s["running"]["Config"]["Labels"] or {}),**service["labels"]}
      if service.get("labels",{}).get("org.pseudolife.release")=="0.23.1":
       s["archived_python"]=True
@@ -221,7 +225,7 @@ elif a[:1]==["compose"]:
      built=s["images"].get(service.get("image"),"")
      if service.get("labels",{}).get("org.pseudolife.engine")=="python" and not s.get("import_stuck"):s["imported"]=True
     except (OSError,ValueError,KeyError):pass
-   s["running"]["Image"]=built if built.startswith("sha256:built-") else "sha256:replacement"
+   s["running"]["Image"]=built if built.startswith("sha256:built-") or s.get("return_marker") and built else "sha256:replacement"
    # A Rust overlay's model directory and volume, as the recreated container
    # has them: the checkout overlay always, the release one under models_overlay.
    env=[e for e in s["running"]["Config"]["Env"] if not e.startswith("PSEUDOLIFE_DAEMON_MODELS_DIR=")]
@@ -403,7 +407,9 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                 self.send_response(404)
                 self.end_headers()
                 return
-            if self.path.endswith("SHA256SUMS"):
+            if self.path.endswith("RELEASE-READY.json") and "return_marker" in current:
+                body = json.dumps(current["return_marker"]).encode()
+            elif self.path.endswith("SHA256SUMS"):
                 body = b"" if current.get("missing_checksum") else f"{hashlib.sha256(asset).hexdigest()}  pseudolife-compose-{self.path.split(chr(47))[-2][1:]}.tar.gz\n".encode()
             elif self.path.endswith(".tar.gz"):
                 body = asset
@@ -429,6 +435,9 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                                    "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
                                    "schema": (59 if failure == "schema" or current.get("archived_python") else current.get("target_schema", 58)) if deployed else current.get("running_schema", 58),
                                    "auth": True, "persist_errors": 0,
+                                   **({"build": {"source": "release" if deployed else "checkout",
+                                                "git_sha": current["return_marker"]["commit"]}}
+                                      if current.get("return_marker") else {}),
                                    "updates": {"unattended_daemon": not current.get("unattended_daemon_off")}}).encode()
             else:
                 valid = self.headers.get("Authorization") == "Bearer fixture-bearer"

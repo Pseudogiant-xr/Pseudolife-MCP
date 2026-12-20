@@ -2785,3 +2785,180 @@ def test_a_terminal_run_keeps_compose_output_off_the_screen(tmp_path):
         state = json.loads(state_path.read_text())
         assert state["pg_ups"] == ["release"], state["pg_ups"]
         assert "fixture-compose-up" not in result.stdout + result.stderr, result.stdout + result.stderr
+
+
+@contextmanager
+def _return_host(tmp_path, failure=""):
+    with host(tmp_path, failure, python_build=False) as (repo, env, path):
+        state = json.loads(path.read_text())
+        labels = {"org.pseudolife.engine": "rust", "org.pseudolife.checkout": str(repo),
+                  "org.pseudolife.activation": "a" * 32}
+        running = state["running"]
+        running["Config"]["Labels"].update(labels)
+        running["Config"]["Labels"]["com.docker.compose.project.config_files"] += (
+            "," + str(repo / "ops/docker-compose.rust-daemon.yml"))
+        running["Config"]["Image"] = "pseudolife-daemon-rust:checkout"
+        running["Config"]["Env"].append("PSEUDOLIFE_DAEMON_MODELS_DIR=/models")
+        running["Mounts"].append({"Type": "volume", "Name": "fixture-project_pseudolife_rust_models",
+                                  "Destination": "/models", "RW": True})
+        selection = repo / "data/update-engine/docker-compose.engine.json"
+        selection.parent.mkdir(parents=True)
+        selection.write_text(json.dumps({"services": {SERVICE: {
+            "image": running["Config"]["Image"], "labels": labels}}}))
+        manifest = repo / "rust/shim/Cargo.toml"
+        manifest.write_text(manifest.read_text().replace("0.21.1", "0.31.0"))
+        env["HTTPS_PROXY"] = env["https_proxy"] = env["PSEUDOLIFE_MCP_DAEMON_URL"]
+        (repo / CHECKOUT_SCHEMA_PLAN).write_text(json.dumps({"schema_version": 62}))
+        state.update(running_version="0.31.0", target_version="0.31.0", models_overlay=True,
+                     running_schema=62, target_schema=62,
+                     replacement_id="release-container", return_marker={
+                         "version": "0.31.0", "commit": "a" * 40,
+                         "images": {"pseudolife-daemon-rust": "sha256:" + "b" * 64}})
+        path.write_text(json.dumps(state))
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        yield repo, env, path, selection
+
+
+@pytest.mark.parametrize("args", [["--tag", "0.31.0"], ["--reinstall"], ["--allow-downgrade"],
+                                  ["--env-file", "ops/.env"], ["--engine", "python", "--checkout", "."]])
+def test_return_to_release_guidance(tmp_path, args):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        result = run_arm(repo, env, binary, [*args, "--json"])
+        assert result.returncode == 2
+        assert "pseudolife-mcp update --return-to-release --tag" in result.stdout
+        assert not stages(json.loads(path.read_text()))
+
+
+def test_return_to_release_installer_refusal(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        result = subprocess.run([binary, "installer", "engine", "prepare", "--repo", str(repo),
+                                 "--engine", "rust-checkout"], cwd=repo, env=env, capture_output=True,
+                                text=True, timeout=30)
+        assert result.returncode != 0
+        assert "pseudolife-mcp update --return-to-release --tag" in result.stderr
+        assert not stages(json.loads(path.read_text()))
+
+
+def test_return_to_release_even_at_same_version(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        original = selection.read_bytes()
+        assert not _accepted(env).exists()
+        result = run_arm(repo, env, binary, ["--return-to-release", "--tag", "0.31.0", "--json"])
+        assert result.returncode == 0, result.stdout + result.stderr
+        state = json.loads(path.read_text())
+        assert stages(state) == ["pull", "backup", "tag", "up"]
+        assert not state.get("pg_ups")
+        assert state["running"]["Image"] == "sha256:replacement"
+        accepted = json.loads(_accepted(env).read_text())["services"][SERVICE]
+        assert accepted["image"].endswith("@sha256:" + "b" * 64)
+        labels = _labels(path)
+        assert labels["org.pseudolife.release"] == "0.31.0"
+        assert "org.pseudolife.checkout" not in labels
+        assert labels["org.pseudolife.activation"] == accepted["labels"]["org.pseudolife.activation"]
+        assert selection.read_bytes() == original
+        assert not (_accepted(env).parent / "pending-return").exists()
+        detected = subprocess.run([binary, "installer", "engine", "detect", "--repo", str(repo)],
+                                  env=env, cwd=repo, capture_output=True, text=True, timeout=30)
+        assert detected.returncode == 0 and detected.stdout.strip() == "rust"
+        plain = run_arm(repo, env, binary, ["--json"])
+        assert json.loads(plain.stdout)["mode"] == "release"
+
+
+@pytest.mark.parametrize("case", ["conflicting", "missing", "ambiguous", "schema", "digest", "backup", "unrequested",
+                                  "changed", "foreign", "malformed", "unauthorized"])
+def test_return_to_release_refuses_before_cutover(tmp_path, case):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        state = json.loads(path.read_text())
+        labels = state["running"]["Config"]["Labels"]
+        if case == "conflicting":
+            labels["org.pseudolife.release"] = "0.31.0"
+        elif case == "missing":
+            selection.unlink()
+        elif case == "ambiguous":
+            state["failure"] = "ambiguous_project_daemon"
+        elif case == "changed":
+            state["change_on_tag"] = True
+        elif case == "foreign":
+            labels["com.docker.compose.project"] = "other"
+        elif case == "malformed":
+            selection.write_text("{")
+        elif case == "unauthorized":
+            state["config"]["services"][SERVICE]["environment"]["PSEUDOLIFE_MCP_TOKEN"] = "other"
+        elif case == "schema":
+            state["target_schema"] = 63
+        elif case == "digest":
+            state["return_marker"]["images"].clear()
+        elif case == "backup":
+            state["failure"] = "backup"
+        path.write_text(json.dumps(state))
+        args = [] if case == "unrequested" else ["--return-to-release", "--tag", "0.31.0"]
+        result = run_arm(repo, env, binary, [*args, "--json"])
+        if case == "unrequested":
+            assert json.loads(result.stdout)["mode"] == "checkout"
+            assert stages(json.loads(path.read_text())) == ["tag", "build", "backup", "up"]
+        else:
+            assert result.returncode != 0
+            assert "up" not in stages(json.loads(path.read_text()))
+        assert not _accepted(env).exists()
+
+
+@pytest.mark.parametrize("cut", ["health", "interrupt"])
+def test_return_to_release_recovers_checkout(tmp_path, cut):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with _return_host(tmp_path, "health") as (repo, env, path, selection):
+        original = selection.read_bytes()
+        state = json.loads(path.read_text())
+        state.update(wait_for_rust=cut == "interrupt")
+        path.write_text(json.dumps(state))
+        args = ["--return-to-release", "--tag", "0.31.0", "--json"]
+        pending = _accepted(env).parent / "pending-return"
+        if cut == "interrupt":
+            with subprocess.Popen([binary, "update", *args, "--health-retries", "100"],
+                                  env=env, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                try:
+                    _await_file(path.with_name("rust-health-requested"), child)
+                    assert pending.exists()
+                    busy = run_arm(repo, env, binary, args)
+                    assert "another pseudolife-mcp update" in busy.stdout
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                    child.communicate(timeout=15)
+        else:
+            failed = run_arm(repo, env, binary, [*args, "--health-retries", "1"])
+            assert failed.returncode != 0
+        assert pending.exists() and not _accepted(env).exists()
+        installer = subprocess.run([binary, "installer", "engine", "prepare", "--repo", str(repo),
+                                    "--engine", "rust"], env=env, cwd=repo, capture_output=True,
+                                   text=True, timeout=30)
+        assert installer.returncode != 0 and "unfinished" in installer.stderr
+        for retry in ([], ["--unattended"], args[:-1]):
+            refused = run_arm(repo, env, binary, [*retry, "--json"])
+            assert refused.returncode != 0 and "to roll back" in refused.stdout
+        commands = json.loads(pending.read_text())["commands"]
+        assert all(line in "\n".join(json.loads(refused.stdout)["steps"]) for line in commands)
+        assert "docker-compose.rust-daemon.yml" in commands[-1]
+        shell = ([shutil.which("pwsh") or "pwsh", "-NoProfile", "-NonInteractive", "-Command"]
+                 if os.name == "nt" else ["/bin/sh", "-ec"])
+        subprocess.run([*shell, "\n".join(commands)], cwd=repo, env=env, check=True, timeout=30)
+        assert selection.read_bytes() == original
+        assert _labels(path)["org.pseudolife.checkout"] == str(repo)
+        assert json.loads(path.read_text())["running"]["Image"] == "sha256:validated"
+        _edit(path, lambda s: s.update(failure="build", wait_for_rust=False))
+        plain = run_arm(repo, env, binary, ["--json"])
+        assert json.loads(plain.stdout)["mode"] == "checkout"
+        assert not pending.exists()
