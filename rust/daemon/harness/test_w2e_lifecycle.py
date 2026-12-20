@@ -118,12 +118,16 @@ def test_w2e_golden_replay_refuses_before_database_turn(harness, monkeypatch, ca
 
 def test_w2e_retirement_message_names_existing_rust_test_files(harness):
     import re
+    from board import boundary
 
     src_root = Path(__file__).resolve().parents[1] / "src"
     named = re.findall(r"[A-Za-z0-9_./-]+\.rs\b", harness.GOLDEN_RETIRED)
-    assert len(named) >= 9, named
+    assert len(named) >= 8, named
     missing = [rel for rel in named if not (src_root / rel).is_file()]
     assert missing == [], f"GOLDEN_RETIRED names missing Rust files under rust/daemon/src/: {missing}"
+    if "pending #2451" not in harness.GOLDEN_RETIRED:
+        assert "conductor-reminder" in boundary.CI
+        assert (src_root / "board/conductor_db_tests.rs").is_file()
 
 
 @pytest.mark.parametrize("driver,scenario,args", [

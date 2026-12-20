@@ -6718,11 +6718,11 @@ GOLDEN_RETIRED = (
     "Covered behaviours are tested by Rust tests in rust/daemon/src/ "
     "(store/gate_tests.rs, store/promotion_tests.rs, config_io_live_tests.rs, "
     "dream/preimage_tests.rs, dream/rollback_recorded_tests.rs, routes/writes.rs, "
-    "routes/console_bank_tests.rs, read/graph.rs, and board/conductor.rs with #2451), "
-    "run by Nextest, startup_ci.py and board.boundary; remaining uncovered cases are "
-    "tracked in open issues #2444 and #2455-#2460. For the remaining native Rust-only "
-    "checks (clean-exit and queue-judge scenarios), run w2e.py live --rust-bin PATH "
-    "--only <scenario>."
+    "routes/console_bank_tests.rs, and read/graph.rs), run by Nextest and startup_ci.py; "
+    "conductor reminder admission tests are pending #2451 (board.boundary); remaining "
+    "uncovered cases are tracked in open issues #2444 and #2455-#2460. For the remaining "
+    "native Rust-only checks (clean-exit and queue-judge scenarios), run "
+    "w2e.py live --rust-bin PATH --only <scenario>."
 )
 
 
