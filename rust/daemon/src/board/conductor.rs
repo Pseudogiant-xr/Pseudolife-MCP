@@ -462,3 +462,7 @@ mod tests {
         drop(tx);
     }
 }
+
+#[cfg(test)]
+#[path = "conductor_budget_tests.rs"]
+mod budget_tests;
