@@ -1329,3 +1329,277 @@ def test_a_v0270_late_refusal_is_relayed_without_its_python_route(tmp_path):
     assert "PSEUDOLIFE_SHIM_ENGINE=python" not in result.stderr and "to stay on it" not in result.stderr
     assert "pseudolife-tunnel-dot.service-owner" in result.stderr, result.stderr
     assert "cannot be installed" in result.stderr
+
+
+def test_antigravity_installer_repair(tmp_path, monkeypatch):
+    # The Windows stress workflow supplies its candidate under the harness name.
+    if REAL is None:
+        candidate = os.environ.get("PSEUDOLIFE_RUST_BINARY")
+        if not candidate:
+            pytest.skip("requires the built native shim")
+        monkeypatch.setattr("tests.test_installer_native_client.REAL", Path(candidate).resolve())
+    from rust.ci import release_version
+    from tests.client_credentials_fixture import write_token_file
+    from tests.test_installer_existing_upgrade_native import _fixture_env
+    from tests.user_path_guard import user_path_unchanged
+    import json
+    import secrets
+
+    if os.name == "nt":
+        from tests.test_installer_client_only_ps_native import _copy_repo
+    else:
+        from tests.test_installer_client_only_native import _copy_repo
+    repo = _copy_repo(tmp_path)
+    home = tmp_path / "home"
+    env = installer_sandbox.layout(_fixture_env(tmp_path), tmp_path)
+    launcher = Path(env["PSEUDOLIFE_SHIM_LAUNCHER"])
+    version = release_version.read(ROOT)
+    monkeypatch.setattr("tests.test_installer_native_client.VERSION", version)
+    release = tmp_path / "release"
+    _release(release, real=True)
+    if os.name == "nt":
+        env["PROCESSOR_ARCHITECTURE"] = os.environ["PROCESSOR_ARCHITECTURE"]
+    system = [str(Path(env["SystemRoot"]) / "System32")] if os.name == "nt" else ["/usr/bin", "/bin"]
+    env.update(PATH=os.pathsep.join([str(launcher.parent), *system]),
+               PSEUDOLIFE_NATIVE_ARCHIVE_URL=str(release))
+    config = home / ".gemini/config/mcp_config.json"
+    config.parent.mkdir(parents=True)
+    name = "pseudolife-memory"
+    old = {"PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1"}
+    entry = {"command": "pseudolife-mcp", "args": [], "env": old.copy()}
+    original = {"mcpServers": {name: entry, "other": {"command": "other"}}, "keep": True}
+    config.write_text(json.dumps(original), encoding="utf-8")
+    token = tmp_path / "bank.token"
+    secret = secrets.token_hex(24)
+    write_token_file(token, secret)
+
+    class Bank(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, payload, status=200):
+            self.server.requests_received += 1
+            data = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path == "/health":
+                return self.reply({"status": "ok", "version": version, "auth": True})
+            for asset in release.iterdir():
+                if self.path == "/" + asset.name:
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(asset.stat().st_size))
+                    self.end_headers()
+                    with asset.open("rb") as source:
+                        shutil.copyfileobj(source, self.wfile)
+                    return
+            if self.headers.get("Authorization") != "Bearer " + secret:
+                return self.reply({}, 401)
+            if self.path.startswith("/api/episodes?"):
+                return self.reply([])
+            if self.path.endswith("/coordination-start"):
+                return self.reply("ready")
+            if self.path.endswith("/context"):
+                return self.reply({"bank_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "principal": "fixture"})
+            return self.reply({}, 405)
+
+        def do_POST(self):
+            if self.headers.get("Authorization") != "Bearer " + secret:
+                return self.reply({}, 401)
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if self.path.endswith("/register"):
+                return self.reply({"agent_id": "fixture-agent", "credential": agent_key})
+            if self.path.endswith("/context"):
+                return self.reply({"bank_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "principal": "fixture"})
+            if self.path != "/mcp":
+                return self.reply({"generation": 1, "pending_count": 0})
+            method = body["method"]
+            params = body.get("params", {})
+            if method == "initialize":
+                answer = {"protocolVersion": params["protocolVersion"], "capabilities": {"tools": {}},
+                          "serverInfo": {"name": "fixture", "version": version}}
+            elif method == "tools/list":
+                answer = {"tools": [{"name": "memory_agents", "inputSchema": {"type": "object"}}]}
+            elif method == "tools/call":
+                if not (params["name"] == "memory_agents" and params["arguments"]["action"] == "update"
+                        and self.headers.get("X-PL-Writer") == "antigravity"
+                        and self.headers.get("X-PL-Agent") == "fixture-agent"
+                        and self.headers.get("X-PL-Agent-Key") == agent_key):
+                    return self.reply({}, 403)
+                answer = {"content": [{"type": "text", "text": "board updated"}]}
+            else:
+                return self.reply({}, 202)
+            self.reply({"jsonrpc": "2.0", "id": body["id"], "result": answer})
+
+    agent_key = secrets.token_hex(24)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Bank) as bank:
+        bank.requests_received = 0
+        threading.Thread(target=bank.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{bank.server_port}"
+        try:
+            if os.name == "nt":
+                args = [shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File",
+                        str(repo / "ops/install-native.ps1"), "-ClientOnly", "-DaemonUrl", url,
+                        "-TokenFile", str(token), "-ClientUpdateSchedule", "no", "-Yes", "-NoArt"]
+            else:
+                args = [BASH, str(repo / "ops/install-native.sh"), "--client-only", "--daemon-url",
+                        url, "--token-file", str(token), "--client-update-schedule", "no", "--yes", "--no-art"]
+            def install(client=None, expected=0):
+                selection = ["-Client" if os.name == "nt" else "--client", client] if client else []
+                with user_path_unchanged(home):
+                    result = installer_sandbox.run(args + selection, env=env, root=tmp_path,
+                                                   capture_output=True, text=True,
+                                                   stdin=subprocess.DEVNULL, timeout=300)
+                leaked = secret in result.stdout + result.stderr
+                assert not leaked
+                assert result.returncode == expected, result.stdout + result.stderr
+
+            install()
+            assert not (home / ".claude/CLAUDE.md").exists()
+            entry["env"].update(PSEUDOLIFE_MCP_DAEMON_URL=url, PSEUDOLIFE_MCP_TOKEN_FILE=str(token))
+            written = json.loads(config.read_bytes())
+            assert written == original
+            registered = written["mcpServers"][name]
+            _update_board(registered, env, tmp_path)
+
+            def update():
+                return subprocess.run([str(REAL), "update", "--clients-only", "--tag", version,
+                                       "--daemon-url", url, "--reinstall", "--json"],
+                                      env={**env, "PSEUDOLIFE_NATIVE_ARCHIVE_URL": url,
+                                           "PSEUDOLIFE_DOCKER": str(home / "missing-docker")},
+                                      cwd=home, capture_output=True, text=True, timeout=300)
+
+            # Only Antigravity can cause a runtime install. The guide's bare
+            # command is managed here because PATH resolves it to the launcher.
+            saved = config.read_bytes()
+            registered["command"] = str(home / "independent-client")
+            config.write_text(json.dumps(written), encoding="utf-8")
+            foreign = config.read_bytes()
+            result = update()
+            assert json.loads(result.stdout)["clients"]["shim"]["state"] == "unmanaged"
+            assert config.read_bytes() == foreign
+            config.write_bytes(saved)
+            registered["command"] = "pseudolife-mcp"
+            result = update()
+            assert result.returncode == 0, result.stdout + result.stderr
+            updated = json.loads(result.stdout)["clients"]["shim"]
+            assert updated["state"] == "installed:" + version
+            assert updated["registrations"][0]["client"] == "antigravity"
+            assert Path(updated["runtime"]).is_dir()
+            assert config.read_bytes() == saved
+
+            # Complete registrations, including host options, stay byte-identical.
+            registered["disabled"] = False
+            config.write_text(json.dumps(written), encoding="utf-8")
+            complete = config.read_bytes()
+            install("antigravity")
+            assert config.read_bytes() == complete
+
+            # Explicit selection of a different client excludes Antigravity.
+            entry["env"] = old
+            config.write_text(json.dumps(original), encoding="utf-8")
+            declined = config.read_bytes()
+            install("generic")
+            assert config.read_bytes() == declined
+
+            # The helper must not visit an unselected endpoint or supply it a credential.
+            helper = [str(launcher), "installer", "credentials", "antigravity",
+                      "--command", str(launcher), "--config", str(config), "--daemon-url", url]
+            baseline = bank.requests_received
+            for partial in ({"PSEUDOLIFE_MCP_DAEMON_URL": url.replace("127.0.0.1", "localhost")},
+                            {"PSEUDOLIFE_MCP_TOKEN_FILE": str(token)},
+                            {"PSEUDOLIFE_MCP_DAEMON_URL": ""},
+                            {"pseudolife_mcp_daemon_url": url}):
+                entry["env"] = {**old, **partial}
+                config.write_text(json.dumps(original), encoding="utf-8")
+                before = config.read_bytes()
+                refused = subprocess.run([*helper, "--token-file", str(token)], env=env,
+                                         capture_output=True, timeout=30)
+                assert refused.returncode == 1
+                assert config.read_bytes() == before
+            assert bank.requests_received == baseline
+
+            config.write_bytes(b"{")
+            install("antigravity", expected=5)
+            assert config.read_bytes() == b"{"
+            config.write_bytes(declined)
+            install("antigravity")
+            _update_board(json.loads(config.read_bytes())["mcpServers"][name], env, tmp_path)
+
+            config.rename(tmp_path / "saved.json")
+            install()
+            fresh = json.loads(config.read_bytes())["mcpServers"][name]
+            assert Path(fresh["command"]) == launcher
+            assert fresh["env"] == registered["env"]
+            _update_board(fresh, env, tmp_path)
+            # Local installs create their own file. Simulate interruption
+            # after publication of that file, before the config is written.
+            config.rename(tmp_path / "fresh.json")
+            local = home / ".pseudolife-mcp/antigravity-local.token"
+            local.parent.mkdir(exist_ok=True)
+            local_args = [*helper, "--path", str(local)]
+            local_env = {**env, "PSEUDOLIFE_INSTALLER_TOKEN": secret}
+            for attempt in range(2):
+                if attempt:
+                    config.rename(tmp_path / "before-retry.json")
+                local_run = subprocess.run(local_args, env=local_env, capture_output=True, timeout=30)
+                assert local_run.returncode == 0
+                leaked = secret.encode() in config.read_bytes() + local_run.stdout + local_run.stderr
+                assert not leaked
+            local_entry = json.loads(config.read_bytes())["mcpServers"][name]
+            assert local_entry["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"] == str(local)
+            _update_board(local_entry, env, tmp_path)
+            config.parent.rename(tmp_path / "saved-dir")
+            install()
+            assert not config.parent.exists()
+        finally:
+            bank.shutdown()
+
+
+def _update_board(registered, env, root):
+    import json
+    import queue
+
+    replies = queue.Queue()
+    assert registered["env"]["PSEUDOLIFE_MCP_DAEMON_URL"].startswith("http://127.0.0.1:")
+    assert "PSEUDOLIFE_MCP_TOKEN_FILE" in registered["env"]
+    command = shutil.which(registered["command"], path=env["PATH"])
+    assert command and Path(command).samefile(env["PSEUDOLIFE_SHIM_LAUNCHER"])
+    with subprocess.Popen([command, *registered["args"]], cwd=root,
+                          env={**env, **registered["env"]}, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as shim:
+        def read():
+            for line in shim.stdout:
+                replies.put(json.loads(line))
+
+        def request(method, params, number=None):
+            message = {"jsonrpc": "2.0", "method": method, "params": params}
+            if number:
+                message["id"] = number
+            print(json.dumps(message), file=shim.stdin, flush=True)
+            if number:
+                while True:
+                    response = replies.get(timeout=30)
+                    if response.get("id") == number:
+                        assert "result" in response, response["error"]["message"]
+                    return response["result"]
+
+        threading.Thread(target=read, daemon=True).start()
+        try:
+            request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                   "clientInfo": {"name": "fixture", "version": "1"}}, 1)
+            request("notifications/initialized", {})
+            result = request("tools/call", {"name": "memory_agents",
+                                           "arguments": {"action": "update", "status": "fixture"}}, 2)
+            assert result["content"][0]["text"] == "board updated"
+        finally:
+            shim.stdin.close()
+            try:
+                shim.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                shim.kill()
+                raise

@@ -417,8 +417,8 @@ pub fn update_shim(
         });
         if target == ShimTarget::NotRegistered {
             let detail = match unknown {
-                None => "no stdio registration of pseudolife-memory in Claude Code, Codex, Claude Desktop or Gemini CLI and no native extractor autostart that runs the stable launcher; rerun the installer with the intended client".to_owned(),
-                Some(cause) => format!("no stdio registration of pseudolife-memory in Claude Code, Codex, Claude Desktop or Gemini CLI, and whether a native extractor autostart runs the stable launcher is unknown ({cause}), so no runtime was installed; the autostart step reports it"),
+                None => "no stdio registration of pseudolife-memory in Claude Code, Codex, Claude Desktop, Gemini CLI or Antigravity and no native extractor autostart that runs the stable launcher; rerun the installer with the intended client".to_owned(),
+                Some(cause) => format!("no stdio registration of pseudolife-memory in Claude Code, Codex, Claude Desktop, Gemini CLI or Antigravity, and whether a native extractor autostart runs the stable launcher is unknown ({cause}), so no runtime was installed; the autostart step reports it"),
             };
             return Ok(json!({"state":"not-registered", "detail":detail}));
         }

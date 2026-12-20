@@ -22,6 +22,20 @@ impl Registration {
     /// Classify installed legacy registrations by their on-disk distribution
     /// records. Never execute an interpreter, pip or pipx to perform a probe.
     pub fn install_kind(&self, layout: &Layout, repo: Option<&Path>) -> &'static str {
+        // Antigravity is registered directly, never migrated from Python.
+        // A bare guide command counts only when PATH reaches this launcher.
+        if self.client == "antigravity" {
+            return if self.args.is_empty()
+                && self.cwd.is_none()
+                && self.env["PSEUDOLIFE_WRITER_ID"] == "antigravity"
+                && self.env["PSEUDOLIFE_MCP_NO_SPAWN"] == "1"
+                && antigravity_launcher(&self.command, &layout.launcher)
+            {
+                "managed"
+            } else {
+                "unmanaged"
+            };
+        }
         if self.managed(layout) {
             return "managed";
         }
@@ -425,8 +439,24 @@ fn add_registration(
     });
     Ok(())
 }
+pub(crate) fn antigravity_launcher(command: &str, launcher: &Path) -> bool {
+    let path = Path::new(command);
+    (path.is_absolute() && same_path(path, launcher))
+        || (command == "pseudolife-mcp"
+            && absolute_command(command).is_some_and(|p| same_path(&p, launcher)))
+}
+
 pub fn find_registrations() -> Result<Vec<Registration>> {
-    find_selected_registrations(|_| true)
+    let mut found = find_selected_registrations(|_| true)?;
+    // Update, tunnel checks and pruning need this evidence. The installer’s
+    // selected migration and connect must never rewrite an Antigravity entry.
+    json_registrations(
+        "antigravity",
+        home().join(".gemini/config/mcp_config.json"),
+        &[SERVER],
+        &mut found,
+    )?;
+    Ok(found)
 }
 /// As `find_registrations`, reading only the files of the clients `selected`
 /// admits, so an unreadable configuration of another client cannot block them.
@@ -497,7 +527,8 @@ pub use super::config_file::write_config;
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
     let result = (|| -> Result<Value> {
         let args = migrated_args(&registration.args);
-        if same_path(Path::new(&registration.command), &layout.launcher)
+        if (same_path(Path::new(&registration.command), &layout.launcher)
+            || registration.client == "antigravity")
             && args == registration.args
             && registration.cwd.is_none()
         {

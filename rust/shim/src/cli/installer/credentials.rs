@@ -34,7 +34,7 @@ const DAEMON_URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
 const SOURCE_ENV: &str = "PSEUDOLIFE_INSTALLER_TOKEN";
 const MAP_SOURCE_ENV: &str = "PSEUDOLIFE_INSTALLER_TOKENS";
 const MINTED_COMMENT: &str = "# Bearer token minted by the installer: the agent board needs one. See 'Turning the board on' in docs/guide/configuration.md.";
-pub(super) const USAGE: &str = "usage: pseudolife-mcp installer credentials mint --env-file F | token-file --principal P --path F | registration-env --config C [--set K=V]... | claude-settings-env --settings S --token-file T --daemon-url U [--replace] | check-token-file --path F | write-token-file --path F | gemini-guard --config C | verify-token-file --daemon-url U --token-file T | board --daemon-url U [--token-file T]";
+pub(super) const USAGE: &str = "usage: pseudolife-mcp installer credentials mint --env-file F | token-file --principal P --path F | registration-env --config C [--set K=V]... | claude-settings-env --settings S --token-file T --daemon-url U [--replace] | check-token-file --path F | write-token-file --path F | antigravity --config C --command P --daemon-url U (--path P | --token-file T) | gemini-guard --config C | verify-token-file --daemon-url U --token-file T | board --daemon-url U [--token-file T]";
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -130,6 +130,7 @@ pub(super) fn run(args: &[String]) -> u8 {
         "registration-env" => &["config", "set"],
         "claude-settings-env" => &["settings", "token-file", "daemon-url", "replace"],
         "check-token-file" | "write-token-file" => &["path"],
+        "antigravity" => &["config", "command", "daemon-url", "token-file", "path"],
         "gemini-guard" => &["config"],
         "board" | "verify-token-file" => &["daemon-url", "token-file"],
         "--help" | "-h" => {
@@ -159,6 +160,7 @@ pub(super) fn run(args: &[String]) -> u8 {
             ),
             "check-token-file" => check_token_file(Path::new(options.need("path")?)),
             "write-token-file" => write_token_file(Path::new(options.need("path")?)),
+            "antigravity" => antigravity(&options).unwrap_or_else(failed),
             "gemini-guard" => gemini_guard(Path::new(options.need("config")?)),
             "verify-token-file" => {
                 let url = options.need("daemon-url")?;
@@ -562,6 +564,135 @@ fn write_token_file(path: &Path) -> Value {
             "{name} while writing; check the target's permissions, then re-run"
         )),
     }
+}
+
+fn antigravity(options: &Options) -> Result<Value, String> {
+    let config = Path::new(options.need("config")?);
+    let launcher = options.need("command")?;
+    let url = crate::daemon_url::validate(options.need("daemon-url")?)?;
+    if !Path::new(launcher).is_absolute() || !config.parent().is_some_and(Path::is_dir) {
+        return Err("Open Antigravity and install the native launcher first.".into());
+    }
+    crate::credentials::reject_ancestor_redirects(config)
+        .map_err(|_| "Use an unredirected Antigravity config directory.")?;
+    let _lock = crate::setup::files::TransactionLock::acquire(config).map_err(|e| e.to_string())?;
+    let before = crate::setup::files::read_config(config).map_err(|e| e.to_string())?;
+    let mut data = match &before {
+        Some(bytes) => registrations::json_bytes(bytes)?,
+        None => json!({}),
+    };
+    let servers = data
+        .as_object_mut()
+        .ok_or("Expected a JSON object.")?
+        .entry("mcpServers")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("Expected an mcpServers object.")?;
+    let fresh = !servers.contains_key(SERVER);
+    let guide = json!({
+        "PSEUDOLIFE_WRITER_ID": "antigravity",
+        "PSEUDOLIFE_MCP_NO_SPAWN": "1"
+    });
+    let entry = servers
+        .entry(SERVER)
+        .or_insert_with(|| json!({"command": launcher, "args": [], "env": guide}));
+    let custom = "Custom entry preserved. Check its command and set PSEUDOLIFE_MCP_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE together for the intended bank.";
+    let command = entry["command"].as_str().ok_or(custom)?;
+    let settings = entry["env"].as_object().ok_or(custom)?;
+    let supplied = options.get("token-file");
+    let local = if supplied.is_none() {
+        principal_token("antigravity")?
+    } else {
+        None
+    };
+    let expected_file = match supplied {
+        Some("") => None,
+        Some(file) => Some(file),
+        None if local.is_some() => Some(options.need("path")?),
+        None if env(MAP_SOURCE_ENV).is_some_and(|s| !s.trim().is_empty()) => {
+            return Err("Configure a token for the antigravity principal.".into());
+        }
+        None => None,
+    };
+    // Only read the installer's selected file. Never follow a path taken
+    // from a custom registration or send its credential to a new origin.
+    if settings.contains_key(DAEMON_URL_KEY)
+        || settings.contains_key(TOKEN_FILE_KEY)
+        || settings.contains_key(TOKEN_KEY)
+    {
+        let target = match settings.get(DAEMON_URL_KEY) {
+            None => crate::daemon_url::DEFAULT_URL,
+            Some(value) => value.as_str().ok_or(custom)?,
+        };
+        let matches = match (settings.get(TOKEN_FILE_KEY), expected_file) {
+            (Some(path), Some(file)) if path.as_str() == Some(file) => {
+                let path = Path::new(file);
+                path.is_absolute()
+                    && read_token(path)
+                        .is_ok_and(|v| v.is_some() && (local.is_none() || v == local))
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if target == url && matches && !settings.contains_key(TOKEN_KEY) {
+            return Ok(json!({"status":"unchanged"}));
+        }
+        return Err(custom.into());
+    }
+    // Never attach the installer's credential to a different program or
+    // combine it with even a partial connection supplied by the host.
+    if entry["args"] != json!([])
+        || entry.as_object().is_none_or(|o| o.len() != 3)
+        || entry["env"] != guide
+    {
+        return Err(custom.into());
+    }
+    if !registrations::antigravity_launcher(command, Path::new(launcher)) {
+        return Err("The configured command does not resolve to the installed launcher. Set command to the launcher's full path.".into());
+    }
+    entry["env"][DAEMON_URL_KEY] = json!(url);
+    let mut edit = None;
+    if let Some(file) = expected_file {
+        let path = Path::new(file);
+        if !path.is_absolute() {
+            return Err("Supply the absolute path to the private token file.".into());
+        }
+        if let Some(source) = local {
+            crate::credentials::CredentialProvider::new(Some(source.clone()), None)
+                .map_err(|e| e.to_string())?;
+            let pending = crate::setup::files::PrivateEdit::prepare(path, source.into_bytes())
+                .map_err(|e| e.to_string())?;
+            if pending.changed()
+                && path
+                    .try_exists()
+                    .map_err(|_| "Cannot inspect Antigravity token file.")?
+            {
+                return Err("Existing Antigravity token differs. Verify the bank and its private file before retrying.".into());
+            }
+            edit = Some(pending);
+        } else if check_token_file(path)["status"] != "ready" {
+            return Err("Supply a usable private token file.".into());
+        }
+        entry["env"][TOKEN_FILE_KEY] = json!(file);
+    }
+    let after = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
+    if let Some(edit) = edit.as_mut() {
+        edit.commit().map_err(|e| e.to_string())?;
+    }
+    if let Err(error) =
+        super::codex_config::write_retrying(config, before.as_deref().unwrap_or_default(), &after)
+    {
+        // A late failure may have published the registration. Only undo a
+        // new credential if the original config is still in place.
+        if let Some(edit) = edit.as_mut()
+            && edit.created()
+            && crate::setup::files::read_config(config).is_ok_and(|current| current == before)
+        {
+            edit.rollback().map_err(|e| format!("{error}. {e}"))?;
+        }
+        return Err(error);
+    }
+    Ok(json!({"status":if fresh {"registered"} else {"repaired"}}))
 }
 
 fn gemini_guard(path: &Path) -> Value {
