@@ -157,23 +157,24 @@ window and recheck the board. Wait for existing holders and stop if a
 suite starts. Confirm the registered `full-suite@<name>` in the guest's
 suite environment (`PSEUDOLIFE_SUITE_LEASE` takes precedence over
 `full-suite.lease`, as described in [dev machines](../../../docs/dev/dev-machines.md)).
-Set `GUEST_LEASE` to that exact value. Never infer it from a hostname.
+Export `GUEST_LEASE` with that exact value. Never infer it from a hostname.
 Stop if the mapping is unknown. If the lease CLI is on the coordinating
 machine, use the confirmed guest value there and wrap each remote
 command instead. On the guest use Bash with the suite environment.
+The wrapper resolves the suite directory and lease again at each step
+and stops if the name no longer matches the confirmed registration.
 
 ```bash
 set -euo pipefail
 : "${GUEST_LEASE:?confirm the registered guest suite lease first}"
-locks=${PSEUDOLIFE_SUITE_LOCK_DIR:-${PSEUDOLIFE_LEASE_LOCK_DIR:-$HOME/.pseudolife-mcp/locks}}
-LEASE=${PSEUDOLIFE_SUITE_LEASE-$(cat "$locks/full-suite.lease")}
-[[ $LEASE =~ ^full-suite@[a-zA-Z0-9._-]{1,40}$ && $LEASE == "$GUEST_LEASE" ]] || exit 1
+export GUEST_LEASE
+check_step() { python3 rust/daemon/harness/profile_lease.py "$@"; }
 python3 -m pytest rust/daemon/harness/test_profile_bank.py -q
-pseudolife-mcp lease check "$LEASE" -- docker build -t pseudolife-pg:18 -f ops/Dockerfile.pg ops
-(cd rust && pseudolife-mcp lease check "$LEASE" -- cargo build --release --locked --bin pseudolife-daemon --bin pseudolife-stdio)
+check_step docker build -t pseudolife-pg:18 -f ops/Dockerfile.pg ops
+check_step bash -c 'cd rust && exec cargo build --release --locked --bin pseudolife-daemon --bin pseudolife-stdio'
 export MODELS=/absolute/path/to/provisioned/bundle
 export ORT_DYLIB_PATH=/absolute/path/to/libonnxruntime.so
-pseudolife-mcp lease check "$LEASE" -- env RUNS=8 bash rust/daemon/harness/profile_synthetic.sh
+check_step env RUNS=8 bash rust/daemon/harness/profile_synthetic.sh
 ```
 
 The bundle contains `embedding/` and `reranker/`. The launcher prints

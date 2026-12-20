@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import profile_bank as profile
+from profile_lease import checked_step
 
 
 class ProfileTests(unittest.TestCase):
@@ -131,3 +132,50 @@ echo '{"id":2,"result":{}}'
                 with self.assertRaises(TimeoutError):
                     profile.shim_first(shim, timeout=.2)
                 self.assertLess(time.monotonic() - before, 3)
+
+
+class LeaseTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        mocked = patch.object(Path, "home", return_value=home)
+        mocked.start()
+        self.addCleanup(mocked.stop)
+        self.locks = home / ".pseudolife-mcp" / "locks"
+        self.locks.mkdir(parents=True)
+        self.registration = self.locks / "full-suite.lease"
+        self.name = "full-suite@fixture"
+        self.env = {"GUEST_LEASE": self.name}
+
+    def assert_checked(self):
+        args, env = checked_step(["echo", "two words"], self.env)
+        self.assertEqual(args, ["pseudolife-mcp", "lease", "check", self.name,
+                                "--", "echo", "two words"])
+        self.assertEqual(env["PSEUDOLIFE_SUITE_LOCK_DIR"], str(self.locks.resolve()))
+        self.assertEqual(env["PSEUDOLIFE_SUITE_LEASE"], self.name)
+
+    def test_default_guest_registration(self):
+        self.registration.write_text(self.name)
+        self.assert_checked()
+
+    def test_padded_file_and_environment_override(self):
+        self.registration.write_text("  " + self.name + "\n", encoding="utf-8-sig")
+        self.assert_checked()
+        self.registration.write_text("full-suite@other")
+        self.env["PSEUDOLIFE_SUITE_LEASE"] = " " + self.name + " "
+        self.assert_checked()
+
+    def test_distinct_general_lease_directory(self):
+        self.env["PSEUDOLIFE_LEASE_LOCK_DIR"] = str(self.locks.parent)
+        self.registration.write_text(self.name)
+        self.assert_checked()
+
+    def test_missing_or_changed_registration_stops_before_command(self):
+        with self.assertRaises(SystemExit):
+            checked_step(["echo"], self.env)
+        self.registration.write_text(self.name)
+        self.assert_checked()
+        self.registration.write_text("full-suite@other")
+        with self.assertRaises(SystemExit):
+            checked_step(["echo"], self.env)
