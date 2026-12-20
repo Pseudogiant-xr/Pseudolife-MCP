@@ -113,7 +113,17 @@ def test_w2e_golden_replay_refuses_before_database_turn(harness, monkeypatch, ca
     assert refused.value.code == 2
     error = capsys.readouterr().err
     assert "retired" in error and "December 2026" in error and "#1378" in error
-    assert "rust/daemon/src/" in error
+    assert "rust/daemon/src/" in error and "#2444" in error
+
+
+def test_w2e_retirement_message_names_existing_rust_test_files(harness):
+    import re
+
+    src_root = Path(__file__).resolve().parents[1] / "src"
+    named = re.findall(r"[A-Za-z0-9_./-]+\.rs\b", harness.GOLDEN_RETIRED)
+    assert len(named) >= 9, named
+    missing = [rel for rel in named if not (src_root / rel).is_file()]
+    assert missing == [], f"GOLDEN_RETIRED names missing Rust files under rust/daemon/src/: {missing}"
 
 
 @pytest.mark.parametrize("driver,scenario,args", [

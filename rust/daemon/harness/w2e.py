@@ -6715,12 +6715,14 @@ def prepare_template(scn: dict, tag: str, root: Path, owned: list[str],
 GOLDEN_RETIRED = (
     "w2e.py golden replay and the 42 recordings under rust/daemon/harness/goldens/w2e/ "
     "were retired in December 2026 (#1378), along with the Python oracle live/record modes. "
-    "Those behaviours are now tested by Rust tests in rust/daemon/src/ "
+    "Covered behaviours are tested by Rust tests in rust/daemon/src/ "
     "(store/gate_tests.rs, store/promotion_tests.rs, config_io_live_tests.rs, "
-    "dream/run/preimage_tests.rs, routes/writes.rs, routes/console_bank_tests.rs, "
-    "read/graph.rs, and board/conductor_db_tests.rs), run by Nextest, startup_ci.py "
-    "and board.boundary. For the remaining native Rust-only checks (clean-exit and "
-    "queue-judge scenarios), run w2e.py live --rust-bin PATH --only <scenario>."
+    "dream/preimage_tests.rs, dream/rollback_recorded_tests.rs, routes/writes.rs, "
+    "routes/console_bank_tests.rs, read/graph.rs, and board/conductor.rs with #2451), "
+    "run by Nextest, startup_ci.py and board.boundary; remaining uncovered cases are "
+    "tracked in open issues #2444 and #2455-#2460. For the remaining native Rust-only "
+    "checks (clean-exit and queue-judge scenarios), run w2e.py live --rust-bin PATH "
+    "--only <scenario>."
 )
 
 
