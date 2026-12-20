@@ -299,7 +299,8 @@ Evidence tags:
   the principal store is fresh), and `maintainer`, never `daemon`. An
   invited friend's stored principal is not owned, and is not in
   `not_owner_principals` either.
-- Urgent mail to an unparked row with a `codex` key takes the `attention`
+- Outside signed maintainer and verified conductor mail, urgent mail to an
+  unparked row with a `codex` key takes the `attention`
   branch (`wake_decision`, `rust/daemon/src/board/wake.rs`): it answers
   `no_path` / `no_steer_path` instead of ringing, because `codex queue`
   cannot steer a busy thread.
@@ -411,8 +412,8 @@ hook, T3 idle release and listener.
   session is open, the doorbell while a Codex thread is loaded, or
   `wait-mail`.
 - **The daemon still decides whether to ring.** Park rules, clears,
-  urgency, caps and the 2 October 2026 ruling that plain mail never wakes
-  are unchanged, and so is every `decision` the daemon makes. This design
+  urgency, caps and the 2 October 2026 ruling that ordinary non-urgent peer
+  mail never rings an unparked session are unchanged, and so is every `decision` the daemon makes. This design
   changes who carries out a ring the daemon has decided, and what the
   receipt says.
 
@@ -2432,7 +2433,8 @@ Each test is watched RED before its fix. Near-miss cases are marked
       hour). Past `AGENT_RETENTION` with no mail naming it, the parked row
       is pruned like any resumable row, and a claimant of another
       principal is then admitted to its thread.
-22. **Decisions unchanged.** Urgent mail to an unparked, recently active T3
+22. **Decisions unchanged.** Urgent mail from an ordinary peer to an
+    unparked, recently active T3
     Claude row is `hinted`, as for a Claude CLI row; `attention` is still
     Codex-only.
 23. **Receipts.**
@@ -2450,8 +2452,10 @@ Each test is watched RED before its fix. Near-miss cases are marked
       tool result, and a replay returns the final one.
     - The stored `wake.decision` stays `rung` with `queued` unset.
     - `unattended_at` is set without changing `host_state`.
-24. Plain mail to an unparked T3 row creates no host ring (the 2 October
-    ruling).
+24. Non-urgent mail from an ordinary peer to an unparked T3 row creates
+    no host ring (the 2 October ruling). Signed maintainer mail and verified
+    project conductor mail can request a host ring without urgency. A pending
+    ring does not prove a turn started.
 24a. **The park result after agreement.** A park on a row with
     `ring_mode = t3` returns §4.8a's phase 2a line. A T3 Codex row, a
     refused route, a withdrawn mode, a phase 1 shim's row, and a new row

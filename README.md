@@ -1144,7 +1144,8 @@ retired, so move its bank to the Docker tier with
 the plugin cache and the shim move (`-All`, then a client restart), a
 Claude Code session and a Codex task with a `codex` CLI are woken when mail
 arrives that clears the need they parked on; before this both wake paths
-were opt-in. Nothing rings for chatter, and rings are capped. To keep the
+were opt-in. Rings are capped. On a park with a need,
+`park_clear_by: anyone` lets even unrelated peer mail ring. To keep the
 old behaviour:
 
 - set `PSEUDOLIFE_AGENT_WAKE_HOOK=0` in the `env` block of
