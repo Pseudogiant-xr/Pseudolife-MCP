@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "a30da3e21e210d73",
+  "fingerprint": "05d84028f4c113ff",
+  "reason": "The existing build and test commands are unchanged. The two new parent-death cases reuse that build and have a separate 0.1 minute allowance in the revised 22.2 minute estimate."
+}

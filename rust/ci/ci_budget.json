@@ -183,8 +183,8 @@
         "estimate": "2026-11-18: rounded median of the two latest successful batch jobs (44235130748 at 29m35s and 44249447299 at 29m31s). Both attempts of 44273357010 hit the 30-minute limit before the 1,784-test selection finished, with 1,732 and 1,664 passes and 23 skips each. Native build steps took 2m53s and 3m07s, up to about two minutes over a warm build, because the restored cache lacked aws-lc-sys compiled with the new AWS_LC_SYS_NO_JITTER_ENTROPY setting. The full duration on that head is over 30 minutes and remains unmeasured. Re-measure from successful batches with the 40-minute timeout."
       },
       "test-lite-macos": {
-        "minutes": 22.1,
-        "estimate": "14 December 2026. Retain 21.3 minutes for existing steps and add 0.8 minute for the updater terminal and publication tests. On the Linux dev box at 300d53c4a the test build with cached dependencies took 34.43 seconds and the four tests took 0.03 seconds. Allow 40% more for runner variation and remeasure on hosted macOS."
+        "minutes": 22.2,
+        "estimate": "21 December 2026. Retain the previous 22.1 minutes and add 0.1 minute for both updater child-lock tests. The exact selection took 4.13 seconds with the existing debug client on the Linux dev box at fa6b33f91. Applying the previous estimate's 40% runner allowance gives 5.78 seconds, rounded to six. Remeasure on hosted macOS."
       },
       "frontend": {
         "minutes": 0.5
