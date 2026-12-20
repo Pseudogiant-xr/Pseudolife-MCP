@@ -1332,6 +1332,7 @@ def test_a_v0270_late_refusal_is_relayed_without_its_python_route(tmp_path):
 
 
 def test_antigravity_installer_repair(tmp_path, monkeypatch):
+    tmp_path = tmp_path.resolve()
     # The Windows stress workflow supplies its candidate under the harness name.
     if REAL is None:
         candidate = os.environ.get("PSEUDOLIFE_RUST_BINARY")
@@ -1513,7 +1514,11 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             for partial in ({"PSEUDOLIFE_MCP_DAEMON_URL": url.replace("127.0.0.1", "localhost")},
                             {"PSEUDOLIFE_MCP_TOKEN_FILE": str(token)},
                             {"PSEUDOLIFE_MCP_DAEMON_URL": ""},
-                            {"pseudolife_mcp_daemon_url": url}):
+                            {"pseudolife_mcp_daemon_url": url},
+                            {"PSEUDOLIFE_MCP_DAEMON_URL": url,
+                             "PSEUDOLIFE_MCP_TOKEN_FILE": str(tmp_path / "missing.token")},
+                            {"PSEUDOLIFE_MCP_DAEMON_URL": url.replace("127.0.0.1", "localhost"),
+                             "PSEUDOLIFE_MCP_TOKEN_FILE": str(token)}):
                 entry["env"] = {**old, **partial}
                 config.write_text(json.dumps(original), encoding="utf-8")
                 before = config.read_bytes()
@@ -1565,6 +1570,7 @@ def _update_board(registered, env, root):
     import queue
 
     replies = queue.Queue()
+    assert not {"PSEUDOLIFE_MCP_DAEMON_URL", "PSEUDOLIFE_MCP_TOKEN_FILE", "PSEUDOLIFE_MCP_TOKEN"} & env.keys()
     assert registered["env"]["PSEUDOLIFE_MCP_DAEMON_URL"].startswith("http://127.0.0.1:")
     assert "PSEUDOLIFE_MCP_TOKEN_FILE" in registered["env"]
     command = shutil.which(registered["command"], path=env["PATH"])
@@ -1586,7 +1592,7 @@ def _update_board(registered, env, root):
                     response = replies.get(timeout=30)
                     if response.get("id") == number:
                         assert "result" in response, response["error"]["message"]
-                    return response["result"]
+                        return response["result"]
 
         threading.Thread(target=read, daemon=True).start()
         try:
