@@ -3,8 +3,10 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
@@ -120,20 +122,51 @@ class ProfileTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "Linux profile driver")
     def test_stalled_shim_is_reaped(self):
-        with tempfile.TemporaryDirectory() as folder:
-            shim = Path(folder) / "shim"
-            for exchange in ("", """read -r init
-echo '{"id":1,"result":{}}'
-read -r notice
-read -r call
-echo '{"id":2,"result":{}}'
-"""):
-                shim.write_text("#!/bin/sh\n" + exchange + "exec sleep 5\n")
-                shim.chmod(0o700)
-                before = time.monotonic()
-                with self.assertRaises(TimeoutError):
-                    profile.shim_first(shim, timeout=.2)
-                self.assertLess(time.monotonic() - before, 3)
+        previous = signal.getsignal(signal.SIGALRM)
+        for phase in ("read", "shutdown"):
+            with self.subTest(phase=phase):
+                # Keep a real child alive, but deliver the alarm at the selected
+                # blocking call. The driver's normal deadline is only a backstop.
+                child = subprocess.Popen(
+                    [sys.executable, "-c", "import signal; signal.pause()"],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                wait = child.wait
+                fired = []
+
+                def interrupt():
+                    self.assertIsNone(child.poll())
+                    self.assertIsNot(signal.getsignal(signal.SIGALRM), previous)
+                    self.assertGreater(signal.getitimer(signal.ITIMER_REAL)[0], 0)
+                    fired.append(phase)
+                    signal.raise_signal(signal.SIGALRM)
+
+                def shutdown(timeout):
+                    if not fired:
+                        self.assertTrue(child.stdin.closed)
+                        self.assertEqual(child.stdout.readline.call_count, 2)
+                        interrupt()
+                    return wait(timeout=timeout)
+
+                replies = [b'{"id":1,"result":{}}', b'{"id":2,"result":{}}']
+                try:
+                    with (patch.object(subprocess, "Popen", return_value=child),
+                          patch.object(child.stdout, "readline",
+                                       side_effect=interrupt if phase == "read" else replies),
+                          patch.object(child, "wait", side_effect=shutdown),
+                          self.assertRaises(TimeoutError)):
+                        profile.shim_first("shim")
+                    self.assertEqual(fired, [phase])
+                    self.assertEqual(child.returncode, -signal.SIGKILL)
+                    self.assertIs(signal.getsignal(signal.SIGALRM), previous)
+                    self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0, 0))
+                finally:
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+                    signal.signal(signal.SIGALRM, previous)
+                    if child.poll() is None:
+                        child.kill()
+                    wait(timeout=5)
+                    child.stdin.close()
+                    child.stdout.close()
 
 
 class LeaseTests(unittest.TestCase):
