@@ -14,7 +14,7 @@ import time
 import uuid
 
 from mirror.seed import mirror_config
-from profile_bank import PORT, SLOT, SOURCE, DaemonExit, call, elapsed, session, step, workload
+from profile_bank import PORT, SLOT, SOURCE, DaemonExit, call, elapsed, session, step, workload, write_samples
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from rust.harness_support.readiness import is_ready, read_health, stages_done  # noqa: E402
@@ -83,7 +83,8 @@ def run(args):
     env = environment(root, args.models, args.runtime)
     os.environ.clear()
     os.environ.update(env)
-    with HTTPServer(("127.0.0.1", 18737), Extractor) as stub, open("daemon.log", "ab") as log:
+    with (HTTPServer(("127.0.0.1", 18737), Extractor) as stub,
+          open("daemon.log", "ab") as log, open("samples.jsonl", "x", encoding="ascii") as output):
         stub.claim = args.mode == "claim"
         threading.Thread(target=stub.serve_forever, daemon=True).start()
         start = time.perf_counter_ns()
@@ -105,6 +106,7 @@ def run(args):
                         raise DaemonExit()
                     raise TimeoutError()
             result = dict(ready_ms=elapsed(start))
+            write_samples(output, "ready", [result["ready_ms"]])
             time.sleep(1)
             result["idle_kib"] = memory(daemon.pid, "VmRSS")
             if args.mode != "prime":
@@ -120,7 +122,7 @@ def run(args):
                     rss = pool.submit(sample_rss, daemon.pid, stop)
                     try:
                         result.update(workload(args.runs, args.bin / "pseudolife-stdio",
-                                               stub.claim, dreams=args.mode in ("empty", "claim")))
+                                               stub.claim, output, dreams=args.mode in ("empty", "claim")))
                     finally:
                         stop.set()
                 samples = rss.result()

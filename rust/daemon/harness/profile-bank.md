@@ -2,6 +2,14 @@
 
 ## Baseline on 19 December 2026
 
+The maintainer accepted this engineering profile as an exception on
+20 December 2026. It is not a registered benchmark claim. The eight
+private-run figures checked by CI come from one run whose driver kept
+only summaries. No raw samples exist to recompute those figures. CI
+checks the document against the committed summary at
+`rust/daemon/harness/profile-bank.json`, including two synthetic RSS
+figures. That check verifies transcription, not the measurements.
+
 Eight concurrent searches completed **0.729 searches/s**, almost the
 same as one (0.730). Their p95 rose from 1.68 to 11.09 seconds. The
 outer search mutex accounted for most of the additional time in the
@@ -252,6 +260,19 @@ server. Use the same lease and board checks as above.
    disposable inputs, and record deletion time and sizes privately.
    Repeat from a fresh seed only with authorization. Export only
    approved aggregate numbers, never rows, traces or error text.
+
+## Samples for future runs
+
+The driver now writes `samples.jsonl` beside each `result.json` in the
+private scratch directory outside Git. Each line contains only numeric
+fields. `operation` is the one-based position in `profile_bank.OPERATIONS`,
+`width` is the client count, `iteration` is the zero-based query index,
+and `milliseconds` is elapsed time. Parallel rows are grouped by worker.
+The `search_wall` sample records the whole group's duration for throughput.
+Use completed operations only. Discard interrupted files and exclude
+operations with failures in the summary. Internal stage timers and RSS
+are separate from these request timings. A private run's samples stay
+private until the maintainer decides otherwise.
 
 ## Measurement boundaries
 

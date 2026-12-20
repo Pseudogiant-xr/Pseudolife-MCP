@@ -10814,20 +10814,3 @@ def test_the_prompt_cache_record_shows_what_each_setting_did():
     assert all(u["cache_creation_input_tokens"] == u["cache_read_input_tokens"] == 0 for u in off)
     default = [c["usage"]["cache_creation"] for c in settings["default"]["calls"]]
     assert all(c["ephemeral_1h_input_tokens"] > 0 for c in default)
-
-
-_RUST_PROFILE = "rust/daemon/harness/profile-bank"
-for _cid, _needle, _value, _stated, _places in (
-    ("single-tail", "1.68 to 11.09 seconds", lambda d: d["main"]["search_1"]["p95"] / 1000, 1.68, 2),
-    ("eight-tail", "1.68 to 11.09 seconds", lambda d: d["main"]["search_8"]["p95"] / 1000, 11.09, 2),
-    ("outer", "8.75 seconds", lambda d: d["stages"]["search_8"]["searchwait"] / 1000, 8.75, 2),
-    ("writer", "0.23 ms", lambda d: d["stages"]["search_8"]["writewait"], 0.23, 2),
-    ("synthetic-idle", "1,944,276 KiB", lambda d: d["synthetic"]["idle_kib"], 1944276, 0),
-    ("synthetic-rss", "2,017,624 KiB", lambda d: d["synthetic"]["workload_max_kib"], 2017624, 0),
-    ("rerank", "82% of mean", lambda d: 100 * d["stages"]["search"]["rerank"] / d["probe"]["search"]["mean"], 82, 0),
-    ("eight", "0.729 searches/s", lambda d: d["main"]["search_8"]["qps"], 0.729, 3),
-    ("session", "0.95 ms", lambda d: d["main"]["fresh"]["p50"] - d["main"]["fact_get"]["p50"], 0.95, 2),
-    ("keys", "0.145 ms", lambda d: sum(d["stages"]["keys_2048"][k] for k in ("prefix", "restore")), 0.145, 3),
-):
-    CLAIMS.append(Claim(id=f"rust-profile-{_cid}", doc=_RUST_PROFILE + ".md", needle=_needle,
-                        artifacts=(_RUST_PROFILE + ".json",), value=_value, stated=_stated, places=_places))

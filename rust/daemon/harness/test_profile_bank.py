@@ -1,4 +1,6 @@
 """Offline checks for the CPU profile driver."""
+import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -91,7 +93,7 @@ class ProfileTests(unittest.TestCase):
               patch.object(profile, "shim_first", return_value=1),
               patch.object(profile.subprocess, "run"), patch.object(profile, "parallel", return_value={}),
               patch.object(profile, "sse_data", return_value=['{"result": {}}'])):
-            result = profile.workload(8, "shim", False)
+            result = profile.workload(8, "shim", False, io.StringIO())
         self.assertEqual(result["failures"], [(7, 2, 1, 2)])
         self.assertNotIn("search", result)
         self.assertNotIn("dream", result)
@@ -179,3 +181,36 @@ class LeaseTests(unittest.TestCase):
         self.registration.write_text("full-suite@other")
         with self.assertRaises(SystemExit):
             checked_step(["echo"], self.env)
+
+class ProfileEvidenceTests(unittest.TestCase):
+    def test_engineering_profile_matches_summary(self):
+        here = Path(__file__).parent
+        doc = (here / "profile-bank.md").read_text(encoding="utf-8")
+        data = json.loads((here / "profile-bank.json").read_text())
+        main, stages = data["main"], data["stages"]
+        eight = stages["search_8"]
+        keys = stages["keys_2048"]
+        synthetic = data["synthetic"]
+        for phrase in (
+            f"{main['search_8']['qps']:.3f} searches/s",
+            f"{main['search_1']['p95']/1000:.2f} to {main['search_8']['p95']/1000:.2f} seconds",
+            f"wait averaged {eight['searchwait']/1000:.2f} seconds",
+            f"writer wait was {eight['writewait']:.2f} ms",
+            f"{synthetic['idle_kib']:,} KiB idle",
+            f"**{synthetic['workload_max_kib']:,} KiB**",
+            f"Reranking took {stages['search']['rerank']/data['probe']['search']['mean']:.0%} of mean",
+            f"**{main['fresh']['p50'] - main['fact_get']['p50']:.2f} ms** between medians",
+            f"**{keys['prefix'] + keys['restore']:.3f} ms** of",
+        ):
+            self.assertIn(phrase, doc)
+
+    def test_raw_samples_are_numeric_and_retain_parallel_iterations(self):
+        output = io.StringIO()
+        profile.write_samples(output, "search_2", [1.25, 3.5], width=2, lane=1)
+        rows = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(rows, [
+            dict(operation=16, width=2, iteration=1, milliseconds=1.25),
+            dict(operation=16, width=2, iteration=3, milliseconds=3.5),
+        ])
+        with self.assertRaises(ValueError):
+            profile.write_samples(output, "unregistered", [1.0])

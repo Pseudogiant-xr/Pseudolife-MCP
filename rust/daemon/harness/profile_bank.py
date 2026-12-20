@@ -23,7 +23,7 @@ QUERIES = ("database migration", "release checks", "session recovery", "test sui
 
 OPERATIONS = ("store", "search", "recall", "fact_set", "hook", "dream", "fact_get",
               "fresh", "shim", "--help", "--version", "briefing", "keys_1", "keys_2048",
-              "search_1", "search_2", "search_4", "search_8", "open", "ready", "session")
+              "search_1", "search_2", "search_4", "search_8", "open", "ready", "session", "search_wall")
 SOURCE = "profile-fixture"
 
 
@@ -220,7 +220,15 @@ def shim_first(binary, timeout=120):
         proc.stdout.close()
 
 
-def parallel(n, width):
+def write_samples(output, key, values, width=1, lane=0):
+    operation = OPERATIONS.index(key) + 1
+    for index, duration in enumerate(values):
+        row = dict(operation=operation, width=width, iteration=index * width + lane,
+                   milliseconds=float(duration))
+        print(json.dumps(row, allow_nan=False), file=output)
+
+
+def parallel(n, width, output):
     barrier = threading.Barrier(width, timeout=120)
 
     def worker(lane):
@@ -237,6 +245,9 @@ def parallel(n, width):
     with ThreadPoolExecutor(width) as pool:
         rows = list(pool.map(worker, range(width)))
     wall = max(end for _, end, _ in rows) - min(start for start, _, _ in rows)
+    for lane, (_, _, values) in enumerate(rows):
+        write_samples(output, f"search_{width}", values, width, lane)
+    write_samples(output, "search_wall", [wall / 1e6], width)
     return dict(**summary([v for _, _, values in rows for v in values]), qps=n*1e9/wall)
 
 
@@ -292,7 +303,7 @@ def dream_sample(client, fixture, claim, emit):
                 text = None
 
 
-def workload(n, binary, claim, dreams=False):
+def workload(n, binary, claim, output, dreams=False):
     samples = defaultdict(list)
     failed = set()
     failures = []
@@ -389,10 +400,11 @@ def workload(n, binary, claim, dreams=False):
                 measure(f"keys_{size}", client.call, "tools/call", params)
     for key, values in samples.items():
         if key not in failed:
+            write_samples(output, key, values)
             result[key] = summary(values)
     for width in (() if dreams else (1, 2, 4, 8)):
         key = f"search_{width}"
         with attempt(key, 8):
             mark(key)
-            result[key] = parallel(n, width)
+            result[key] = parallel(n, width, output)
     return dict(result, filtered=rejected, repeats=repeats, failures=failures)
