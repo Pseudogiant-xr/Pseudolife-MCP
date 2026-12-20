@@ -85,7 +85,7 @@ What they are today (`docs/guide/configuration.md`, "lease conductor"):
 |---|---|---|
 | Who gives it | The maintainer: CLI `lease conductor` or the Console with a passkey | Any session claims it for itself |
 | How long it lasts | Up to 7 days; the session cannot renew or self-claim it | 1 hour per claim (`SESSION_LEASE_TTL`) |
-| Authority | Its urgent mail reopens a `done` park | None ("grants nothing") |
+| Authority | Its mail can reopen a `done` park in the project without `urgent` | None ("grants nothing") |
 | Help staying awake | Brief, per-prompt reminder, `conductor-watch`, reachability warning at grant | None |
 
 The maintainer's intent (2026-11-02, 2026-11-03): both roles order the

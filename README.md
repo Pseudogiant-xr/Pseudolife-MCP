@@ -626,12 +626,13 @@ Five rows above are summaries. The rest of what those tools do:
   sender does nothing, `withheld` with the parked need, `no_path`,
   `capped`); only a T3 Code recipient's receipt also names its
   `wake.route` (`t3`, or `listener` once its T3 ring mode was withdrawn):
-  - a parked peer rings only for mail that clears what it declared it
-    needs (or `urgent` mail);
-  - a peer parked `done` rings only for `urgent` mail from the maintainer,
-    the maintainer's conductor for the project
-    (`pseudolife-mcp lease conductor`) or the park's named clearer;
-  - an idle peer that has not parked rings only for `urgent` mail; plain
+  - signed maintainer mail and mail from the recipient's verified project
+    conductor (`pseudolife-mcp lease conductor`) can ring even a peer parked
+    `done` without `urgent`.
+  - Otherwise, only `urgent` mail from a listed maintainer principal or the
+    park's named clearer can [reopen a done park](docs/guide/configuration.md#reopening-a-done-park).
+    For other parks, peer mail must clear the declared need or be `urgent`.
+  - An idle, unparked peer needs `urgent` for other peer mail to ring. Plain
     mail to it waits for its next turn
     ([park records and wake](docs/guide/configuration.md#park-records-and-the-wake-decision)).
 

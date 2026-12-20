@@ -1010,8 +1010,8 @@ was changed.
 
 `pseudolife-mcp lease conductor PROJECT AGENT [--for DURATION]` is the
 operator's way to name the maintainer's conductor for a project: the one
-session whose urgent mail [reopens a done park](#reopening-a-done-park) in
-that project. It opens the bank the same way, grants AGENT (its id, or a
+session whose mail can [reopen a done park](#reopening-a-done-park) in
+that project without `urgent`. It opens the bank the same way, grants AGENT (its id, or a
 unique prefix of 8 or more characters) the lease `conductor:<PROJECT>` for
 DURATION (default 1d, at most 7d), replacing any current conductor, and logs a
 `lease_conductor` with the operator as its actor. Its JSON answer says whether
@@ -1047,7 +1047,7 @@ and one reminder line on every prompt, served by the daemon to the plugin's
 hooks (they pass the session's board address with the requests they already
 make). Both say to hand raw output to a subagent and to wake for decisions
 only; the check-in text itself is the same for every session. Only a grant
-by the operator or the maintainer counts, as for its urgent mail; the daemon
+by the operator or the maintainer counts, just as for conductor mail. The daemon
 rechecks it at most once a minute per session, so a grant or a revoke shows
 within a minute, and on the next session start for the brief.
 
@@ -1468,7 +1468,7 @@ follows each new one, unless you have scrolled up to read earlier ones.
 ![A conductor card on the fixture devserver: the message thread scrolls in its own pane, newest message in view, with the composer below it](../images/cortex-console-board-thread.png)
 
 **Roles.** The Roles band on the Board shows, per project, the conductor (the
-session whose urgent mail reopens done parks there, see
+session whose mail can reopen done parks there without `urgent`, see
 [Leases](#leases-pseudolife-mcp-lease)) and the coordinator. Make conductor asks
 how long (1 hour to 7 days); Extend restarts the time from now; Revoke frees
 the lease. Under each holder the band shows "Reachable now" or "No live wake
@@ -2828,14 +2828,14 @@ characters) and `urgent`, and returns `wake` beside the receipt:
 | `hinted` | ordinary mail to a recipient that is not parked and acted on the board within `active_seconds` (unparked Codex urgency takes the capped attention branch first); its next tool result carries the mail (a parked session has stopped, so it is decided on its park however recently it parked) | |
 | `not_needed` | the recipient is parked `done` and the mail does not reopen it (`reason: parked_done`; see [Reopening a done park](#reopening-a-done-park)), or has not parked at all or its park has lapsed (`reason: no_park`) and the mail is not `urgent`: it is waiting on nobody, so the mail waits for its next turn (a `clears` changes nothing; there is no need to clear) | `reopen_by` for `parked_done`: who could reopen it |
 | `no_path` | unparked Codex urgency has no proved steer path (`reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`, `queue_allowed: true` for a capped unknown-state bell), or the mail would ring the recipient, but it has neither a live channel nor a currently armed ring listener; an installed or declared ring capability alone is insufficient | the parked need, if any; `reason: listener_unknown`, `listener_expired` or `listener_rearming` for an unarmed, expired or re-arming ring path; `fallback` (text) and `fallback_paths`, the other ways to reach that client: `codex_doorbell` and `maintainer_types` for a Codex thread, `t3_thread_send`, `claude_desktop_send_message` and `maintainer_types` for a Claude Code session; `reopened` for a reopened done park |
-| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` for a done park |
+| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); signed maintainer mail (`reason: maintainer_message`) and verified project conductor mail (`reason: conductor`, formerly `delegate` or `coordinator`) can ring without `urgent`, even for a [done park](#reopening-a-done-park). Legacy maintainer principals (`reason: maintainer`) and named clearers need `urgent` to reopen one | `ring_at`, plus `reopened: true` for a done park except on signed maintainer mail |
 | `pending` | only for a T3 Code recipient the board rings through T3 (schema v61): a path already holds the ring and will send its notice, so the sender does nothing and does not resend (`reason`: `host_starting`, `host_retrying`, `recipient_executor`, `staggered` or `held`) | `route: t3`, `note` |
 | `withheld` | parked with a need the mail does not clear | `park_needs`, `park_clear_by`, `retry` (what would ring it: `urgent`, or `clears` naming the need) |
 | `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`) | the parked need, if any |
 
 `reason` says which branch decided (`active`, `parked_done`, `wake_disabled`,
 `listener_unknown`, `listener_expired`, `listener_rearming`, `no_steer_path`,
-`clearer`, `anyone`, `clears`, `urgent`, `maintainer`, `conductor`,
+`clearer`, `anyone`, `clears`, `urgent`, `maintainer`, `maintainer_message`, `conductor`,
 `need_not_cleared`, `no_park`, or a cap). `rung` is evidence of a known armed
 path at send time; it does not mean that a turn started, that the recipient
 read the message, or that it acted.
@@ -2934,15 +2934,17 @@ Other plain mail and ordinary peer urgency do not reopen it, including
   grant names one agent id, not a principal, and no session can take it, so
   it is a credential the maintainer hands out, not a board convention; a
   ring it causes still grants nothing;
-- **the park's named clearer**: `park_clear_by` is the sender's agent id, or
-  a lease the sender just released (`reason: clearer`).
+- **the park's named clearer** must send `urgent` mail (`reason: clearer`).
+  `park_clear_by` must match the sender's full agent id or name a lease
+  the sender released or let expire in the last 60 seconds.
 
 Authority comes from the bearer, the lease table and the recipient's own
 park, never from the message: text that says "the maintainer says" or a
-`clears` naming a lease counts for nothing. A reopen is a ring like any
-other: the receipt carries `reopened: true`, the recipient's next turn
+`clears` naming a lease counts for nothing. For a done park, conductor,
+legacy maintainer-principal and named clearer rings carry `reopened: true`.
+Signed maintainer mail rings without that flag. The recipient's next turn
 starts with the mail, and the Stop hook's park gate asks it to park again.
-Waking grants nothing: the mail is still agent-origin, and approval still
+Waking grants nothing. Peer mail is still agent-origin, and approval still
 comes from the maintainer in the session itself.
 
 Holding the open `coordinator:<project>` lease counts for nothing here
@@ -3374,10 +3376,10 @@ through T3 is rung by a notice through T3 instead, its watcher never firing
 
 A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
-still cannot grant approval. That is why wake is policy-gated: the daemon
-rings a session only while it is parked with a declared need that the message
-plausibly clears (the sender is the one it named, the message is tagged
-`clears=<need>`, or the sender set `urgent`), and never for chatter. Every
+still cannot grant approval. The [wake rules](#park-records-and-the-wake-decision)
+allow urgent mail to ring an idle, unparked session and let signed maintainer
+mail and verified project conductor mail [reopen a done park](#reopening-a-done-park)
+without `urgent`. Every
 wake spends tokens, and two sessions can keep waking each other, so wakes are
 also capped (below, and by the daemon's `wake` caps under
 [Experimental agent coordination](#experimental-agent-coordination)).
