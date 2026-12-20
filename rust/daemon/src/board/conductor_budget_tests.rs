@@ -3,11 +3,12 @@ use std::pin::Pin;
 use std::task::Poll;
 use tokio::sync::oneshot;
 
-// 500 ms wait limit set during the 2026-10-14 review of #757 (commit b13642b8f,
-// Python `DELEGATE_LOOKUP_BUDGET` / `CONDUCTOR_LOOKUP_BUDGET = 0.5`, against the
-// hooks' 2 s curl budget), ported to Rust in #1159 (`38653d881`) and recorded in
-// `docs/atlas/atlas.json` ("a cache miss waits at most 0.5 s"). Kept as a literal
-// rather than `super::BUDGET` so any change to `BUDGET` turns these tests red.
+// 500 ms wait limit set during the 2026-10-14 review of #757 (commit de96b9f04,
+// merged in batch #770 commit b13642b8f, Python `DELEGATE_LOOKUP_BUDGET` /
+// `CONDUCTOR_LOOKUP_BUDGET = 0.5`, against the hooks' 2 s curl budget), ported to
+// Rust in #1159 (`38653d881`) and recorded in `docs/atlas/atlas.json` ("a cache
+// miss waits at most 0.5 s"). Kept as a literal rather than `super::BUDGET` so
+// any change to `BUDGET` turns these tests red.
 const EXPECTED_BUDGET: Duration = Duration::from_millis(500);
 const MARGIN: Duration = Duration::from_millis(1);
 
@@ -116,4 +117,10 @@ async fn wait_ends_at_budget_and_late_answer_reaches_cache() {
     ));
     assert_eq!(poll_once(&mut next).await, Poll::Ready(true));
     assert_eq!(start.elapsed(), EXPECTED_BUDGET + MARGIN);
+
+    // Pin exact sub-millisecond duration as well: tokio's paused timer wheel
+    // rounds deadlines up to 1 ms ticks, so a sub-ms shift (e.g. 499.5 ms)
+    // still lands on the 500 ms tick above while shifting live expiry a tick
+    // earlier whenever a request starts mid-millisecond.
+    assert_eq!(BUDGET, EXPECTED_BUDGET);
 }
