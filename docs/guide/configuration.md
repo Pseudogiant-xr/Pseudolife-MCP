@@ -242,8 +242,8 @@ passes a fixed cap of 12 notices an hour per session and per T3 thread
 (`capped`, reason `host_cap`; see [Sessions run in T3 Code](#sessions-run-in-t3-code)).
 
 `nudge_interval_seconds` is retired (2026-10-02): it bounded an hourly ring
-to an idle session that had not parked, and plain mail no longer rings such a
-session at all. A config.yaml that still sets it loads as before and the key
+to an idle session that had not parked, and ordinary peer mail no longer rings
+such a session. A config.yaml that still sets it loads as before and the key
 does nothing; it is no longer reported on `/health` or by `pseudolife-mcp
 doctor`.
 
@@ -470,7 +470,7 @@ the subagent's: while the plugin's SubagentStart/SubagentStop hook keeps a
 so a subagent's call never spends the parent's mail; the prompt hook still
 delivers it (the Stop hook only mail that rang), and so does the parent's
 first tool result after the subagents finish. A parent that gets no prompts
-therefore sees plain mail only once its subagents stop.
+therefore sees mail that did not ring only once its subagents stop.
 
 The file is removed when the shim exits; a session id without an adapter (or a
 host that exports none, such as the app-level MCP servers Claude Desktop
@@ -618,10 +618,10 @@ Mail reaches a recipient on its next Pseudolife tool call or prompt; nothing in
 MCP can start a turn in a session that has gone idle, so the host has to.
 `pseudolife-mcp wait-mail` gives the host something to wake on: it blocks until
 the daemon rings this session for mail nothing has shown yet, prints the mail
-and exits. Plain mail never ends the wait (maintainer decision 2026-10-02):
-the daemon rings a parked session for mail that clears its need, or any
-idle session for `urgent` mail ([the wake decision](#park-records-and-the-wake-decision)),
-so park before you wait.
+and exits. Ordinary peer chatter never ends the wait (maintainer decision
+2026-10-02). Park before you wait so peers can clear your need. Signed
+maintainer mail and verified project conductor mail can ring without a park
+or `urgent` (see [the wake decision](#park-records-and-the-wake-decision)).
 
 ```sh
 pseudolife-mcp wait-mail [--session-id ID | --digest PATH] [--timeout SECONDS] [--interval SECONDS]
@@ -649,7 +649,7 @@ It fires when that marker's watermark is past the shared `.seen` marker, the
 digest's watermark is past it too and the digest lists pending mail. So a
 ring that arrived while the agent was busy fires at once, while a ring whose
 mail a prompt hook, tool-result hint or earlier wake already showed does not,
-and plain mail keeps it waiting (the mail is still pending at the next turn).
+and mail that did not ring keeps it waiting (the mail is still pending at the next turn).
 On firing it prints the digest body verbatim on stdout, agent-origin framing
 included. It then advances `.seen` to the digest's watermark so neither the
 hook, the hint nor a re-arm repeats it, and appends a `wait` line to
@@ -1898,9 +1898,10 @@ Hook setup sets that approval when you approve the hooks
   eligible daemon `rung` decision, or explicit permission for one capped urgent
   unknown-state bell, with new unshown addressed mail and 30 seconds quiet on
   Pseudolife. The quiet interval is a rate guard, not proof of native idle state.
-  A parked need supplies intended-idle eligibility. Plain mail to an unparked
-  task never rings it. Urgent unparked Codex mail spends the existing urgent,
-  recipient, nightly and stagger caps before any recent-activity hint branch.
+  A parked need supplies intended-idle eligibility. Ordinary peer mail to an
+  unparked task never rings it. Outside the signed maintainer and verified
+  conductor paths, unparked Codex urgency spends the sender allowance
+  and is subject to recipient, nightly and stagger caps before any recent-activity hint branch.
   With an armed queue listener, the sender receives `no_path`,
   `reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`
   and `queue_allowed: true`. This authorizes one queued bell labelled
@@ -2825,10 +2826,10 @@ characters) and `urgent`, and returns `wake` beside the receipt:
 
 | `wake.decision` | When | Extra fields |
 | --- | --- | --- |
-| `hinted` | ordinary mail to a recipient that is not parked and acted on the board within `active_seconds` (unparked Codex urgency takes the capped attention branch first); its next tool result carries the mail (a parked session has stopped, so it is decided on its park however recently it parked) | |
-| `not_needed` | the recipient is parked `done` and the mail does not reopen it (`reason: parked_done`; see [Reopening a done park](#reopening-a-done-park)), or has not parked at all or its park has lapsed (`reason: no_park`) and the mail is not `urgent`: it is waiting on nobody, so the mail waits for its next turn (a `clears` changes nothing; there is no need to clear) | `reopen_by` for `parked_done`: who could reopen it |
+| `hinted` | ordinary peer mail to a recipient that is not parked and acted on the board within `active_seconds` (unparked Codex urgency takes the capped attention branch first); its next tool result carries the mail (a parked session has stopped, so it is decided on its park however recently it parked) | |
+| `not_needed` | the recipient is parked `done` and the mail does not reopen it (`reason: parked_done`; see [Reopening a done park](#reopening-a-done-park)), or has not parked at all or its park has lapsed (`reason: no_park`) and the mail is ordinary peer mail: it is waiting on nobody, so the mail waits for its next turn (a `clears` changes nothing; there is no need to clear) | `reopen_by` for `parked_done`: who could reopen it |
 | `no_path` | unparked Codex urgency has no proved steer path (`reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`, `queue_allowed: true` for a capped unknown-state bell), or the mail would ring the recipient, but it has neither a live channel nor a currently armed ring listener; an installed or declared ring capability alone is insufficient | the parked need, if any; `reason: listener_unknown`, `listener_expired` or `listener_rearming` for an unarmed, expired or re-arming ring path; `fallback` (text) and `fallback_paths`, the other ways to reach that client: `codex_doorbell` and `maintainer_types` for a Codex thread, `t3_thread_send`, `claude_desktop_send_message` and `maintainer_types` for a Claude Code session; `reopened` for a reopened done park |
-| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); signed maintainer mail (`reason: maintainer_message`) and verified project conductor mail (`reason: conductor`, formerly `delegate` or `coordinator`) can ring without `urgent`, even for a [done park](#reopening-a-done-park). Legacy maintainer principals (`reason: maintainer`) and named clearers need `urgent` to reopen one | `ring_at`, plus `reopened: true` for a done park except on signed maintainer mail |
+| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, has a release or expiry event for it in the last 60 seconds of the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); signed maintainer mail (`reason: maintainer_message`) and verified project conductor mail (`reason: conductor`, formerly `delegate` or `coordinator`) can ring without `urgent`, even for a [done park](#reopening-a-done-park). Legacy maintainer principals (`reason: maintainer`) and named clearers need `urgent` to reopen one | `ring_at`, plus `reopened: true` for a done park except on signed maintainer mail |
 | `pending` | only for a T3 Code recipient the board rings through T3 (schema v61): a path already holds the ring and will send its notice, so the sender does nothing and does not resend (`reason`: `host_starting`, `host_retrying`, `recipient_executor`, `staggered` or `held`) | `route: t3`, `note` |
 | `withheld` | parked with a need the mail does not clear | `park_needs`, `park_clear_by`, `retry` (what would ring it: `urgent`, or `clears` naming the need) |
 | `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`) | the parked need, if any |
@@ -2854,16 +2855,16 @@ with `host_satisfied` (the mail was read, the grant is gone or the park no
 longer takes it, and no notice was sent). See
 [Sessions run in T3 Code](#sessions-run-in-t3-code), "Rings through T3".
 
-Chatter never rings, and regular mail never wakes (maintainer decision
-2026-10-02): a parked recipient rings for mail that clears its need, and
-a non-Codex recipient retains its established urgent ring contract. Unparked
-Codex urgency spends the sender's urgent allowance (the authority budget when
-the sender is the maintainer or the project's conductor) and passes the same
+Ordinary peer chatter never rings (maintainer decision 2026-10-02).
+Signed maintainer mail and verified conductor mail bypass the peer rules
+even without `urgent`. For other senders, unparked Codex urgency spends the
+sender's urgent allowance (the authority budget for a listed maintainer
+principal) and passes the same
 per-recipient, nightly and stagger caps, and records attention with
 `no_steer_path`. An armed queue listener may queue one fixed bell labelled
 `turn state unknown`; neither its acceptance nor board recency proves native
 idle state or steering. Without that listener, mail remains for pull/hints.
-Ordinary recently active recipients remain `hinted`. From v49 until then an
+Ordinary peer mail to recently active unparked recipients remains `hinted`. From v49 until then an
 idle session that had not parked was rung at most hourly (`nudged`) with a
 request to park; that ring is gone. A `nudged` row decided before a daemon
 update is kept for the Console's coordination timeline and `board-audit
@@ -2936,7 +2937,8 @@ Other plain mail and ordinary peer urgency do not reopen it, including
   ring it causes still grants nothing;
 - **the park's named clearer** must send `urgent` mail (`reason: clearer`).
   `park_clear_by` must match the sender's full agent id or name a lease
-  the sender released or let expire in the last 60 seconds.
+  for which the daemon's audit log shows a release or expiry event for
+  that sender recorded in the last 60 seconds.
 
 Authority comes from the bearer, the lease table and the recipient's own
 park, never from the message: text that says "the maintainer says" or a
@@ -3027,7 +3029,7 @@ cannot tell a T3 Code Codex thread from any other; see
 
 A coordinator waiting on verdicts from several peers parks
 `park_clear_by: anyone`, or names the need so a verdict's `clears` matches
-it: a park naming one peer withholds the others' plain mail, and the
+it: a park naming one peer withholds unrelated chatter from other ordinary peers, and the
 `withheld` receipt's `retry` tells each sender what would ring it.
 
 **When the board itself is down.** Board mail, rings and leases live on the
@@ -3397,7 +3399,7 @@ also capped (below, and by the daemon's `wake` caps under
   and the digest lists mail. The shim writes the marker for `rung` mail
   only ([the wake decision](#park-records-and-the-wake-decision)), and the
   hook fires only on a `rung` marker, so chatter to a parked session, mail
-  the daemon withheld, plain mail to a session that has not parked (a
+  the daemon withheld, ordinary peer mail to an unparked session (a
   `nudged` marker left from before 2026-10-02 included; `urgent` mail to
   it is rung and does fire), and a digest that merely
   changed (an acknowledgement, an expiry) do not wake the session. A ring
