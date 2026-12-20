@@ -1492,6 +1492,18 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             assert updated["registrations"][0]["client"] == "antigravity"
             assert Path(updated["runtime"]).is_dir()
             assert config.read_bytes() == saved
+            # Unknown pins prohibit pruning, but another managed client's
+            # update must still be possible during an Antigravity save.
+            gemini = home / ".gemini/settings.json"
+            gemini.write_text(json.dumps({"mcpServers": {name: {"command": str(launcher)}}}), encoding="utf-8")
+            config.write_bytes(b"{")
+            result = update()
+            isolated = json.loads(result.stdout)["clients"]["shim"]
+            assert isolated["state"] == "installed:" + version
+            assert isolated["registrations"][0]["client"] == "gemini"
+            assert config.read_bytes() == b"{"
+            gemini.rename(tmp_path / "gemini.json")
+            config.write_bytes(saved)
 
             # Complete registrations, including host options, stay byte-identical.
             registered["disabled"] = False
@@ -1527,6 +1539,13 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
                 assert refused.returncode == 1
                 assert config.read_bytes() == before
             assert bank.requests_received == baseline
+            entry["env"] = {**old, "PSEUDOLIFE_MCP_TOKEN_FILE": str(token)}
+            config.write_text(json.dumps(original), encoding="utf-8")
+            before = config.read_bytes()
+            refused = subprocess.run([*helper[:-1], "http://127.0.0.1:8765", "--token-file", str(token)],
+                                     env=env, capture_output=True, timeout=30)
+            assert refused.returncode == 1
+            assert config.read_bytes() == before
 
             config.write_bytes(b"{")
             install("antigravity", expected=5)
@@ -1557,6 +1576,12 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
                 assert not leaked
             local_entry = json.loads(config.read_bytes())["mcpServers"][name]
             assert local_entry["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"] == str(local)
+            _update_board(local_entry, env, tmp_path)
+            local.rename(tmp_path / "lost.token")
+            managed = config.read_bytes()
+            recovered = subprocess.run(local_args, env=local_env, capture_output=True, timeout=30)
+            assert recovered.returncode == 0
+            assert config.read_bytes() == managed
             _update_board(local_entry, env, tmp_path)
             config.parent.rename(tmp_path / "saved-dir")
             install()

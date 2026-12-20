@@ -13,6 +13,20 @@ pub(super) fn write_config_with(
     after: &[u8],
     before_replace: impl FnOnce(),
 ) -> Result<PathBuf> {
+    write_checked(path, before, after, before_replace, false)
+}
+
+pub(crate) fn write_antigravity(path: &Path, before: &[u8], after: &[u8]) -> Result<PathBuf> {
+    write_checked(path, before, after, || {}, true)
+}
+
+fn write_checked(
+    path: &Path,
+    before: &[u8],
+    after: &[u8],
+    before_replace: impl FnOnce(),
+    restore_conflicts: bool,
+) -> Result<PathBuf> {
     // The folders on the way as the path names them, before resolving it: a
     // link there is followed only when no other account can change it
     // (`private_path`). Resolving first would hide such a link. The file
@@ -149,6 +163,10 @@ pub(super) fn write_config_with(
         let backup = if meta.is_some() {
             replace_preserving(&target, &pending, &previous).map_err(io_error)?;
             if read_optional(&previous)?.as_deref() != Some(before) {
+                if restore_conflicts {
+                    restore_displaced(&target, &previous, after)?;
+                    return Err("Antigravity saved changes during replacement. Review the current configuration and retry.".into());
+                }
                 return Err("client configuration changed during replacement; the actual displaced file was preserved; review the recovery copy before retrying".into());
             }
             // The displaced file kept the original's mode or ACL, which may
@@ -156,6 +174,9 @@ pub(super) fn write_config_with(
             // Best effort: a backup left as it was is kept, never pruned.
             make_backup_private(&previous);
             previous
+        } else if restore_conflicts {
+            crate::setup::files::move_exclusive(&pending, &target).map_err(io_error)?;
+            observed.clone()
         } else {
             // Atomic create-if-absent: a concurrent new file is never replaced.
             fs::hard_link(&pending, &target).map_err(io_error)?;
@@ -179,6 +200,23 @@ pub(super) fn write_config_with(
         complete_backup(&target, backup);
     }
     result.map_err(|error: String| format!("{error}; recovery files: {}", recovery.display()))
+}
+
+/// A save raced the final comparison. Inspect the file we actually moved,
+/// never replace a later save, and retain both versions on any failure.
+fn restore_displaced(target: &Path, previous: &Path, after: &[u8]) -> Result<()> {
+    use crate::setup::files::{move_exclusive, read_config, sync_parent};
+    let held = previous.with_file_name("contested");
+    move_exclusive(target, &held).map_err(io_error)?;
+    let source = if read_config(&held).is_ok_and(|bytes| bytes.as_deref() == Some(after)) {
+        previous
+    } else {
+        &held
+    };
+    move_exclusive(source, target).map_err(|_| {
+        "Concurrent save during recovery. Review the active file and retained versions before retrying.".to_owned()
+    })?;
+    sync_parent(target).map_err(|e| e.to_string())
 }
 
 /// Why this user cannot simply replace a client config another account owns.

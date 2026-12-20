@@ -616,41 +616,47 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     };
     // Only read the installer's selected file. Never follow a path taken
     // from a custom registration or send its credential to a new origin.
-    if settings.contains_key(DAEMON_URL_KEY)
+    let configured = settings.contains_key(DAEMON_URL_KEY)
         || settings.contains_key(TOKEN_FILE_KEY)
-        || settings.contains_key(TOKEN_KEY)
-    {
-        let target = match settings.get(DAEMON_URL_KEY) {
-            None => crate::daemon_url::DEFAULT_URL,
-            Some(value) => value.as_str().ok_or(custom)?,
-        };
-        let matches = match (settings.get(TOKEN_FILE_KEY), expected_file) {
-            (Some(path), Some(file)) if path.as_str() == Some(file) => {
-                let path = Path::new(file);
-                path.is_absolute()
-                    && read_token(path)
-                        .is_ok_and(|v| v.is_some() && (local.is_none() || v == local))
-            }
-            (None, None) => true,
-            _ => false,
-        };
-        if target == url && matches && !settings.contains_key(TOKEN_KEY) {
+        || settings.contains_key(TOKEN_KEY);
+    let mut expected = guide.clone();
+    expected[DAEMON_URL_KEY] = json!(url);
+    if let Some(file) = expected_file {
+        expected[TOKEN_FILE_KEY] = json!(file);
+    }
+    if configured {
+        // A missing URL inherits the host environment, even on loopback.
+        if settings.get(DAEMON_URL_KEY) != expected.get(DAEMON_URL_KEY)
+            || settings.get(TOKEN_FILE_KEY) != expected.get(TOKEN_FILE_KEY)
+            || settings.contains_key(TOKEN_KEY)
+        {
+            return Err(custom.into());
+        }
+        if expected_file.is_none_or(|file| {
+            let path = Path::new(file);
+            path.is_absolute()
+                && read_token(path).is_ok_and(|v| v.is_some() && (local.is_none() || v == local))
+        }) {
             return Ok(json!({"status":"unchanged"}));
         }
-        return Err(custom.into());
+        // Only the exact managed entry can authorise re-creating a lost
+        // local file. Client-only paths belong to the operator.
+        if local.is_none() || entry["env"] != expected {
+            return Err(custom.into());
+        }
     }
     // Never attach the installer's credential to a different program or
     // combine it with even a partial connection supplied by the host.
     if entry["args"] != json!([])
         || entry.as_object().is_none_or(|o| o.len() != 3)
-        || entry["env"] != guide
+        || (!configured && entry["env"] != guide)
     {
         return Err(custom.into());
     }
     if !registrations::antigravity_launcher(command, Path::new(launcher)) {
         return Err("The configured command does not resolve to the installed launcher. Set command to the launcher's full path.".into());
     }
-    entry["env"][DAEMON_URL_KEY] = json!(url);
+    entry["env"] = expected;
     let mut edit = None;
     if let Some(file) = expected_file {
         let path = Path::new(file);
@@ -673,15 +679,24 @@ fn antigravity(options: &Options) -> Result<Value, String> {
         } else if check_token_file(path)["status"] != "ready" {
             return Err("Supply a usable private token file.".into());
         }
-        entry["env"][TOKEN_FILE_KEY] = json!(file);
     }
     let after = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
     if let Some(edit) = edit.as_mut() {
-        edit.commit().map_err(|e| e.to_string())?;
+        if crate::setup::files::read_config(config).map_err(|e| e.to_string())? != before {
+            return Err(custom.into());
+        }
+        edit.commit_missing().map_err(|e| e.to_string())?;
+        if configured {
+            if !crate::setup::files::read_config(config).is_ok_and(|current| current == before) {
+                edit.rollback().map_err(|e| e.to_string())?;
+                return Err(custom.into());
+            }
+            return Ok(json!({"status":"repaired"}));
+        }
     }
-    if let Err(error) =
-        super::codex_config::write_retrying(config, before.as_deref().unwrap_or_default(), &after)
-    {
+    if let Err(error) = super::codex_config::retry_sharing(|| {
+        registrations::write_antigravity(config, before.as_deref().unwrap_or_default(), &after)
+    }) {
         // A late failure may have published the registration. Only undo a
         // new credential if the original config is still in place.
         if let Some(edit) = edit.as_mut()

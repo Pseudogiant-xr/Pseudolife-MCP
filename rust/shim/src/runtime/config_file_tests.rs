@@ -145,6 +145,32 @@ fn collision_preserves_the_concurrent_file_and_all_recovery_evidence() {
 }
 
 #[test]
+fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one() {
+    let f = Fixture::new();
+    let path = f.0.join("mcp_config.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    let error = write_checked(
+        &path,
+        b"before",
+        b"after",
+        || {
+            fs::write(&path, b"concurrent edit").unwrap();
+        },
+        true,
+    )
+    .unwrap_err();
+    assert!(error.contains("Antigravity saved changes"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"concurrent edit");
+    assert_eq!(fs::read(f.recovery().join("observed")).unwrap(), b"before");
+    let previous = f.0.join("previous");
+    fs::write(&previous, b"earlier save").unwrap();
+    fs::write(&path, b"later save").unwrap();
+    restore_displaced(&path, &previous, b"after").unwrap();
+    assert_eq!(fs::read(path).unwrap(), b"later save");
+    assert_eq!(fs::read(previous).unwrap(), b"earlier save");
+}
+
+#[test]
 fn replacement_conflict_keeps_observed_and_actual_displaced_contents() {
     let f = Fixture::new();
     let path = f.0.join("client.json");

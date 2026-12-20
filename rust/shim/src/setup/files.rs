@@ -235,7 +235,11 @@ pub(crate) fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<(), SetupErr
         .map_err(|error| file_error(path, publish_error(error)))
 }
 
-pub(super) fn sync_parent(path: &Path) -> Result<(), SetupError> {
+pub(crate) fn move_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+    removal::restore_exclusive(from, to)
+}
+
+pub(crate) fn sync_parent(path: &Path) -> Result<(), SetupError> {
     #[cfg(unix)]
     fs::File::open(path.parent().ok_or_else(|| file_error(path, "parent"))?)
         .and_then(|file| file.sync_all())
@@ -357,6 +361,31 @@ impl PrivateEdit {
                         .is_ok_and(|opened| Some(&opened.identity) == self.identity.as_ref())
             }
         }
+    }
+
+    /// Publish only a missing credential. A crash must never leave a second
+    /// hard link that prevents the credential reader from opening it.
+    pub(crate) fn commit_missing(&mut self) -> Result<(), SetupError> {
+        if !self.changed() {
+            return Ok(());
+        }
+        if self.before.is_some() {
+            return Err(file_error(&self.path, "changed"));
+        }
+        crate::credentials::reject_ancestor_redirects(&self.path)
+            .map_err(|_| file_error(&self.path, "path"))?;
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| file_error(&self.path, "parent"))?;
+        fs::create_dir_all(parent).map_err(|_| file_error(&self.path, "parent"))?;
+        let mut staged = StagedPrivate::new(&self.path, &self.after)?;
+        removal::restore_exclusive(&staged.path, &self.path)
+            .map_err(|error| file_error(&self.path, publish_error(error)))?;
+        staged.published = true;
+        self.published_identity = Some(staged.identity.clone());
+        self.committed = true;
+        sync_parent(&self.path)
     }
 
     pub fn commit(&mut self) -> Result<(), SetupError> {

@@ -447,15 +447,31 @@ pub(crate) fn antigravity_launcher(command: &str, launcher: &Path) -> bool {
 }
 
 pub fn find_registrations() -> Result<Vec<Registration>> {
+    discover(None)
+}
+
+/// Update and its tunnel guard must agree about whether the launcher moves.
+/// Unknown pins still block pruning and the installer's exposure checks.
+pub(crate) fn for_update(layout: &Layout, repo: Option<&Path>) -> Result<Vec<Registration>> {
+    discover(Some((layout, repo)))
+}
+
+fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration>> {
     let mut found = find_selected_registrations(|_| true)?;
     // Update, tunnel checks and pruning need this evidence. The installer’s
     // selected migration and connect must never rewrite an Antigravity entry.
-    json_registrations(
+    if let Err(error) = json_registrations(
         "antigravity",
         home().join(".gemini/config/mcp_config.json"),
         &[SERVER],
         &mut found,
-    )?;
+    ) && !update.is_some_and(|(layout, repo)| {
+        found
+            .iter()
+            .any(|r| matches!(r.install_kind(layout, repo), "managed" | "legacy"))
+    }) {
+        return Err(error);
+    }
     Ok(found)
 }
 /// As `find_registrations`, reading only the files of the clients `selected`
@@ -522,6 +538,7 @@ pub fn migrated_args(args: &[String]) -> &[String] {
     }
 }
 
+pub(crate) use super::config_file::write_antigravity;
 pub use super::config_file::write_config;
 
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {

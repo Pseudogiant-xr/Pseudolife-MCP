@@ -405,7 +405,7 @@ pub fn update_shim(
 ) -> Value {
     let result = (|| -> Result<Value> {
         let layout = default_layout()?;
-        let registrations = registrations::find_registrations()?;
+        let registrations = registrations::for_update(&layout, repo)?;
         let managed: Vec<_> = registrations
             .iter()
             .filter(|r| matches!(r.install_kind(&layout, repo), "managed" | "legacy"))
