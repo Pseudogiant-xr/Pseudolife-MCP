@@ -130,31 +130,21 @@ def test_foreign_decisions_change_no_scenario_check(bank):
     assert moved == [], f"checks that read decisions they did not make: {sorted(set(moved))}"
 
 
-class _FirstScenario(Exception):
-    """Raised by a stand-in run_scenario: main() reached its first scenario."""
-
-
-def test_golden_replay_plans_document_scenarios(monkeypatch, tmp_path):
+def test_document_scenarios_stay_registered_and_retired_modes_refuse(monkeypatch, tmp_path):
     import w2e_documents
 
     documents = sorted(w2e_documents.SCENARIOS)
+    assert set(documents) <= set(w2e.SCENARIOS)
     started = []
 
     def run_scenario(name, *args, **kwargs):
         started.append(name)
-        raise _FirstScenario
+        raise AssertionError("retired mode started a scenario")
+
     monkeypatch.setattr(w2e, "run_scenario", run_scenario)
     monkeypatch.setattr(w2e, "run_root", lambda *a, **k: tmp_path)
     monkeypatch.setattr(w2e, "_DATABASE_TURN_MARKER", tmp_path / "no-turn")
-    out = tmp_path / "receipt.json"
-    argv = ["w2e.py", "golden", "--rust-bin", "rust-bin", "--out", str(out)]
-    monkeypatch.setattr(sys, "argv", argv)
-    with pytest.raises(_FirstScenario):
-        w2e.main()
-    planned = json.loads(out.read_text(encoding="utf-8"))["planned_scenarios"]
-    assert set(documents) <= set(planned)
-
-    for mode in ("live", "calibrate", "mutants"):
+    for mode in ("golden", "live", "calibrate", "mutants"):
         started.clear()
         monkeypatch.setattr(sys, "argv", ["w2e.py", mode, "--rust-bin", "rust-bin", "--only", documents[0]])
         with pytest.raises(SystemExit, match="2"):

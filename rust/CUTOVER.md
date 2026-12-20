@@ -120,8 +120,10 @@ shards (run 43449162029), and a master push about 230 (runs 43456549508 and
    update wrappers, the `ops/` tooling, the plugin hooks, the docs and release
    guards, and the CI tooling. Tests of the frozen package are not collected
    by default.
-4. Issue #1378 (the daemon's `w2e.py golden` replay cannot catch a
-   regression) is fixed or that replay is replaced by Rust tests.
+4. Issue #1378 (the daemon's `w2e.py golden` replay could not catch a
+   regression): retired in December 2026; the 42 recordings under
+   `rust/daemon/harness/goldens/w2e/` and `w2e.py golden` were removed after
+   replacing their coverage with Rust tests (#2445, #2446, #2451).
 5. CodeQL: default setup retired; an advanced-setup workflow
    (`.github/workflows/codeql.yml`) analyses the surviving code on
    integration batches, master pushes and weekly, with `pseudolife_memory/`

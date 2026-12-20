@@ -62,19 +62,17 @@ intended change; a red replay you cannot explain is a finding, not a golden
 to rewrite ([Goldens after the freeze](cli_harness/README.md#goldens-after-the-freeze)).
 
 The daemon harness records whole scenarios the same way, through the golden
-replay's own Rust-only path: `run.py golden --record-candidate` and
-`w2e.py golden --record-candidate`, each a dry run unless `--write`, select
-scenarios with `--only`. They report each scenario as unchanged, changed or
-new, and refuse a deferral (the declared 501 body, no override), a run that
-fails a check the replay makes whatever the golden says (a boot's warmup
-probe, the extractor stub table, a read-only bank), and a golden that would
-not replay against its own run. w2e goldens and all `run.py` goldens except
-the `static-*-windows`/`-linux` pairs are shared by both OSes, so replay a
-written one on the other OS before landing it. `w2e.py golden --mutant
-<name>` replays against a deliberate break in a `--features mutants` build,
-to show a golden catches it. Seeded and live-only scenarios are skipped, and
-the `console-dream-*` scenarios are refused, because their replay seeds the
-bank from the recording itself.
+replay's own Rust-only path: `run.py golden --record-candidate` is a dry run
+unless `--write` is given and selects scenarios with `--only`. It reports
+each scenario as unchanged, changed or new, and refuses a deferral (the
+declared 501 body, no override), a run that fails a check the replay makes
+whatever the golden says (a boot's warmup probe, the extractor stub table, a
+read-only bank), and a golden that would not replay against its own run. All
+`run.py` goldens except the `static-*-windows`/`-linux` pairs are shared by
+both OSes, so replay a written one on the other OS before landing it. The 42
+w2e scenario recordings under `rust/daemon/harness/goldens/w2e/` and `w2e.py
+golden` (including `--record-candidate` and `--mutant`) were retired in
+December 2026 (#1378) and replaced by Rust tests under `rust/daemon/src/`.
 
 CLI source mutants were retired on 17 November 2026. Run the Rust unit and
 contract tests and committed golden replay; CLI changes no longer maintain

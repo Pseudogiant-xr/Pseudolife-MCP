@@ -1,10 +1,13 @@
 """Write-path regression harness (slice W2-E).
 
-  python w2e.py golden --rust-bin PATH [--only NAME ...] [--out FILE]
-                       [--record-candidate [--write]] [--mutant NAME]
+  python w2e.py live --rust-bin PATH --only NAME [NAME ...] [--out FILE]
+  python w2e.py mutants --rust-bin PATH --only NAME [NAME ...] [--mutants NAME ...] [--out FILE]
 
-Only native queue and clean-exit checks also support live and mutants
-with an explicit --only selection.
+Only native Rust-only queue-judge and clean-exit checks run here, with an
+explicit --only selection. The 42 w2e golden recordings under
+rust/daemon/harness/goldens/w2e/ and the golden replay mode (including
+--record-candidate and --mutant) were retired in December 2026 (#1378) and
+replaced by Rust tests in rust/daemon/src/.
 
 Any Rust build serves ``memory_store``, ``memory_fact_set``,
 ``memory_set_add``, ``memory_set_remove``, ``memory_fact_resolve``,
@@ -232,7 +235,6 @@ from stub_extractor import StubExtractor  # noqa: E402
 import w2e_recall_llm  # noqa: E402
 
 pg = pgdisposable.Slice("w2e")
-GOLDENS = HERE / "goldens" / "w2e"
 TOLERANCE_FILE = HERE / "goldens" / "w2e-tolerance.json"
 TOKEN = "tok-default-w2e-0001"
 AUTH = ("Authorization", f"Bearer {TOKEN}")
@@ -6710,23 +6712,35 @@ def prepare_template(scn: dict, tag: str, root: Path, owned: list[str],
     return template
 
 
+GOLDEN_RETIRED = (
+    "w2e.py golden replay and the 42 recordings under rust/daemon/harness/goldens/w2e/ "
+    "were retired in December 2026 (#1378), along with the Python oracle live/record modes. "
+    "Those behaviours are now tested by Rust tests in rust/daemon/src/ "
+    "(store/gate_tests.rs, store/promotion_tests.rs, config_io_live_tests.rs, "
+    "dream/run/preimage_tests.rs, routes/writes.rs, routes/console_bank_tests.rs, "
+    "read/graph.rs, and board/conductor_db_tests.rs), run by Nextest, startup_ci.py "
+    "and board.boundary. For the remaining native Rust-only checks (clean-exit and "
+    "queue-judge scenarios), run w2e.py live --rust-bin PATH --only <scenario>."
+)
+
+
 def native_check(name: str) -> bool:
     return name in _QUEUE_JUDGES or bool(SCENARIOS.get(name, {}).get("clean_stop"))
 
 
 def run_scenario(name: str, binary: Path, root: Path, mode: str,
-                 tol: dict, mutant: str | None = None, candidate: dict | None = None) -> dict:
+                 tol: dict, mutant: str | None = None) -> dict:
     owned = []
     try:
         if mode == "golden":
-            return run_golden(name, binary, root, tol, owned, candidate, mutant)
+            raise ValueError(GOLDEN_RETIRED)
         scn = SCENARIOS[name]
         if name in _QUEUE_JUDGES:
             return w2e_queue_judges.run_native(
                 sys.modules[__name__], name, scn, binary, root, owned, mutant)
         if scn.get("clean_stop"):
             return run_clean_lifecycle(name, scn, name.replace("-", "_"), binary, root, owned, mutant)
-        raise ValueError(candidate_record.RETIRED)
+        raise ValueError(GOLDEN_RETIRED)
     finally:
         for database in reversed(owned):
             pg.drop(database)
@@ -6736,61 +6750,14 @@ SCENARIOS.update(w2e_documents.SCENARIOS)
 MUTANTS += w2e_documents.MUTANTS
 
 
-# Tables the write path touches: recorded every step (the rest only at init).
-WRITE_TABLES = ("entries", "episodes", "meta", "client_sessions", "facts", "entities",
-                "outcome_signals", "world_facts", "memory_trace_invalidations",
-                "entry_reinstatement_decisions", "lessons", "edges", "store_decisions",
-                "slot_reads", "entity_aliases", "relations", "reference_chunks")
-
-
-def pack(state: dict, full: bool) -> dict:
-    if full:
-        return state
-    return {"rows": {f"public.{t}": state["rows"][f"public.{t}"] for t in WRITE_TABLES
-                     if f"public.{t}" in state["rows"]},
-            "catalog": {"sequences": state["catalog"]["sequences"]}}
-
-
-def pack_numeric(numeric: dict, seen: set) -> dict:
-    """New entries only, embeddings as base64 little-endian float32."""
-    import base64
-    import struct
-    out = {}
-    for eid, v in numeric.items():
-        if eid in ("facts", "world_facts", "lessons", "lesson_scores",
-                   "reference_chunks") or eid in seen:
-            continue  # fact embeddings are compared live only (declared)
-        seen.add(eid)
-        emb = v["embedding"]
-        out[str(eid)] = {"surprise": v["surprise"], "embedding_f32": base64.b64encode(
-            struct.pack(f"<{len(emb)}f", *emb)).decode() if emb else None}
-    return out
-
-
-def unpack_numeric(packed: dict, into: dict) -> dict:
-    import base64
-    import struct
-    for eid, v in packed.items():
-        raw = base64.b64decode(v["embedding_f32"]) if v["embedding_f32"] else None
-        into[int(eid)] = {"surprise": v["surprise"],
-                          "embedding": list(struct.unpack(f"<{len(raw) // 4}f", raw)) if raw else None}
-    return into
-
-
 BOOT_PROBES = ("SELECT count(*) FROM retrieval_events WHERE query_text = 'warmup probe' "
                "AND origin = 'search'")
 
 
 def settle_boot_probes(dsn: str, boots: int, deadline_s: float = 120.0) -> list[str]:
     """Wait until ``boots`` startup warmup probes have logged their event,
-    then keep only the first, as the original differential did.
-
-    The golden replay boots its bank twice, and each boot's probe runs on its
-    own task after init (``wait_warmups``), so without this step 0 held one
-    or two probe rows and a sequence one or two ahead depending on timing
-    (#1378). Once every probe has landed, the bank holds one probe row and a
-    sequence ``boots`` ahead on every run, which a golden recorded through
-    this same path can assert exactly."""
+    then keep only the first. Used by the native queue-judge runner
+    (``w2e_queue_judges.run_native``)."""
     import psycopg
     end = time.monotonic() + deadline_s
     with psycopg.connect(dsn, autocommit=True) as conn:
@@ -6805,226 +6772,6 @@ def settle_boot_probes(dsn: str, boots: int, deadline_s: float = 120.0) -> list[
         return [f"warmup: {landed} of {boots} boots' startup probe events landed "
                 f"within {deadline_s:g}s"]
     return []
-
-
-def fixture_extension_versions(state: dict) -> dict:
-    """``state`` with each installed extension's version as fixture metadata.
-
-    The version is the bench server's (``vector`` 0.8.6 on one host, 0.8.7
-    on another, found 2026-11-14 replaying review-propose-list-rationale), not
-    the daemon's behaviour; extension names and schemas stay exact. Only the
-    golden replay path applies this: a live run compares two banks on one
-    server."""
-    catalog = state.get("catalog") or {}
-    if isinstance(catalog.get("extensions"), list):
-        state = {**state, "catalog": {**catalog, "extensions": [
-            [row[0], "<fixture version>", *row[2:]] for row in catalog["extensions"]]}}
-    return state
-
-
-def _ops_key(ops) -> str:
-    return json.dumps(list(ops), sort_keys=True)
-
-
-def run_golden(name: str, binary: Path, root: Path, tol: dict, owned: list[str],
-               candidate: dict | None = None, mutant: str | None = None) -> dict:
-    """Replay a recorded scenario against the Rust daemon alone, from a bank
-    its own constructor builds. Seeded scenarios need the Python daemon to
-    seed and are skipped (declared).
-
-    ``candidate`` (``{"write": bool}``) re-records the golden from this run:
-    the steps come from the scenario's own ops, each step's answer, packed
-    state and new numerics become what the snapshot asserts, and the result
-    says whether it is unchanged, changed (the replay's own differences) or
-    new (``record_from_candidate``). ``mutant`` replays against a deliberate
-    break compiled into a ``--features mutants`` build."""
-    scn = SCENARIOS[name]
-    if scn["seed"]:
-        return {"scenario": name, "skipped": "seeded through the Python daemon", "steps": [],
-                "stats": {}}
-    if scn.get("live_only"):
-        return {"scenario": name, "skipped": scn["live_only"], "steps": [], "stats": {}}
-    console_dream = name.startswith("console-dream-")
-    path = GOLDENS / f"{name}.json"
-    if candidate is not None and console_dream:
-        return {"scenario": name, "steps": [], "stats": {},
-                "refused": "its replay seeds the bank from the recording itself "
-                           "(w2e_console_dream.seed_replay), so the candidate cannot record it"}
-    golden = (json.loads(path.read_text(encoding="utf-8"))
-              if candidate is None or path.is_file() else None)
-    recs = golden["steps"] if golden else None
-    ops = [r["op"] for r in recs] if recs else []
-    ops_changed = None
-    if candidate is not None:
-        ops = [{"op": "init"}] + scn["ops"]
-        if recs is not None and _ops_key(r["op"] for r in recs) != _ops_key(ops):
-            # The steps line up only to the first changed operation: compare
-            # those, and report every later step as new.
-            same = 0
-            while (same < min(len(recs), len(ops))
-                   and _ops_key([recs[same]["op"]]) == _ops_key([ops[same]])):
-                same += 1
-            ops_changed, recs = same, recs[:same]
-    tag = name.replace("-", "_")
-    db = pg.name(f"pl_cf_w2e_{tag}_rs")
-    owned.append(db)
-    # These recordings start from the Python constructor's empty template,
-    # including its declared migration metadata, just as the live run does.
-    stubs = start_stubs(scn, ("seed", "rust") if console_dream else ("rust",))
-    template = prepare_template(scn, tag, root, owned, stubs.get("seed")) if console_dream else None
-    dsn = pg.create(db, template=template)
-    if console_dream:
-        w2e_console_dream.seed_replay(dsn, golden)
-    before = dbstate.dump(dsn)
-    config = scenario_config(scn, stubs.get("rust")) if console_dream else scn.get("config")
-    home = daemons.make_home(root, f"{tag}-rs", config)
-    renv = w1a.rust_env(side_env(scn, dsn, extractor_env(scn, stubs.get("rust"))))
-    if mutant:
-        renv["PSEUDOLIFE_DAEMON_MUTANT"] = mutant
-    d = daemons.rust_daemon(binary, home, daemons.free_port(), daemons.base_env(home, renv))
-    steps, stats, numeric = [], {}, {}
-    boot_diffs: list[str] = []
-    try:
-        # The oracle's template was booted once to seed it and once to run,
-        # so its writer-lease epoch is 2: boot the Rust bank twice as well.
-        d.start(300)
-        w1a.wait_settled([d.port], token=TOKEN)
-        if not console_dream:
-            probes = warmup_expected(scn)
-            if probes:
-                boot_diffs += settle_boot_probes(dsn, 1)
-            d.stop()
-            d.start(300)
-            w1a.wait_settled([d.port], token=TOKEN)
-            if probes:
-                boot_diffs += settle_boot_probes(dsn, 2)
-        elif warmup_expected(scn):
-            diffs = wait_warmups({"rust": dsn}, {"rust": before})
-            if diffs:
-                raise AssertionError(diffs)
-        client = Mcp(d.port)
-        client.init()
-        for i, op in enumerate(ops):
-            rec = recs[i] if recs and i < len(recs) else None
-            row = {"step": i, "op": op, "diffs": [] if i else list(boot_diffs)}
-            # Checks replay makes whatever the golden says (the boots' probes,
-            # the stub table): a candidate recording refuses a run failing them.
-            row["_independent"] = list(row["diffs"])
-            if op["op"] == "console_dream_concurrent":
-                rs = w2e_console_dream.concurrent(d.port, dsn, client, stubs["rust"],
-                                                  sys.modules[__name__])
-            else:
-                rs = run_op(op, d.port, client, dsn) if op["op"] != "init" else None
-            rs = w2e_documents.scrub(rs)
-            if stubs:
-                if rs is not None:
-                    rs = replace_origin(rs, stubs["rust"].origin)
-                # No oracle requests to compare against: record the sequence
-                # and report what the table left unanswered.
-                sent = stubs["rust"].drain()
-                row["extractor"] = {"rust": extractor_summary(sent)}
-                unanswered = extractor_unanswered("rust", sent)
-                row["diffs"] += unanswered
-                row["_independent"] += unanswered
-            raw = dbstate.dump(dsn)
-            sr, nr, er = normalize_state(raw, before, ts_tokens(raw) if console_dream else None)
-            if rs is not None and w2e_documents.is_search(op):
-                rs = w2e_documents.answer_tokens(rs, clock_ranks(raw))
-            if rs is not None:
-                if console_dream and (w2e_console_dream.is_dream(op)
-                                      or op.get("name") == "memory_dream"):
-                    rs = dream_tokens(rs, ts_tokens(raw))
-                row["rust"] = rename_prefixes(rs, er)
-                if rec is not None:
-                    # A candidate recording names its answer ``response``; an
-                    # oracle recording, ``python``.
-                    want = rec["response"] if "response" in rec else rec["python"]
-                    row["diffs"] += compare_response(want, row["rust"], tol, stats)
-            got = fixture_extension_versions(pack(sr, full=i == 0))
-            if candidate is not None:
-                row["_state"], row["_numeric"] = copy.deepcopy(got), nr
-            if rec is not None:
-                unpack_numeric(rec["numeric_new"], numeric)
-                row["diffs"] += compare_numeric(numeric, nr, tol, stats)
-                if i:
-                    # Recordings that predate a write table are compared on theirs.
-                    got["rows"] = {k: v for k, v in got["rows"].items() if k in rec["state"]["rows"]}
-                row["diffs"] += [f"db {x}" for x in state_and_events_diff(
-                    fixture_extension_versions(rec["state"]), got)]
-            steps.append(row)
-    finally:
-        d.stop()
-        close_stubs(stubs)
-    result = {"scenario": name, "steps": steps, "stats": stats}
-    if candidate is None:
-        for s in steps:
-            s.pop("_independent", None)
-    else:
-        result.update(record_from_candidate(name, path, golden, steps, tol, binary,
-                                            candidate.get("write", False), ops_changed))
-    return result
-
-
-def record_from_candidate(name: str, path: Path, golden: dict | None, steps: list[dict],
-                          tol: dict, binary: Path, write: bool, ops_changed: int | None) -> dict:
-    """The candidate golden ``run_golden`` just observed, classed against the
-    committed one and written only when asked. ``ops_changed`` is the first
-    step whose operation differs from the recording's, if any. Refused
-    (nothing written) when an answer is a deferral, a step never answered, or
-    the new entry would not replay against the very run it came from."""
-    diffs = [f"step {s['step']}: {d}" for s in steps for d in s["diffs"]]
-    if ops_changed is not None:
-        diffs.insert(0, f"the scenario's operations differ from the recording's from step "
-                        f"{ops_changed} on ({len(golden['steps'])} recorded, {len(steps)} now)")
-    kind = candidate_record.classify(golden is not None, diffs)
-    seen: set = set()
-    new = {"scenario": name, "normalizers": "harness/w2e.py normalize_state, pack",
-           candidate_record.PROVENANCE_KEY: candidate_record.provenance(binary),
-           "steps": [{"op": s["op"], "response": s.get("rust"), "state": s["_state"],
-                      "numeric_new": pack_numeric(s["_numeric"], seen)} for s in steps]}
-    refused = None
-    independent = [f"step {s['step']}: {d}" for s in steps for d in s.get("_independent", [])]
-    if independent:
-        refused = f"the run fails a check replay makes regardless: {'; '.join(independent[:3])}"
-    for s in steps if refused is None else []:
-        mark = candidate_record.deferral(s.get("rust"))
-        if mark:
-            refused = f"step {s['step']} answered a deferral ({mark})"
-            break
-        if s["op"]["op"] != "init" and s.get("rust") is None:
-            refused = f"step {s['step']} has no answer to record"
-            break
-    if refused is None:
-        numeric: dict = {}
-        for s, rec in zip(steps, new["steps"]):
-            again = []
-            if s.get("rust") is not None:
-                again += compare_response(rec["response"], s["rust"], tol, {})
-            unpack_numeric(rec["numeric_new"], numeric)
-            again += compare_numeric(numeric, s["_numeric"], tol, {})
-            again += state_and_events_diff(rec["state"], s["_state"])
-            if again:
-                refused = (f"step {s['step']}'s entry would not replay against the run it came "
-                           f"from: {'; '.join(again[:3])}")
-                break
-    for s in steps:
-        s.pop("_state", None)
-        s.pop("_numeric", None)
-        s.pop("_independent", None)
-    out = {"recorded": kind, "written": False, "differences": len(diffs)}
-    if ops_changed is not None:
-        out["ops_changed"] = diffs[0]
-    if refused:
-        out["refused"] = refused
-    elif write and kind != "unchanged":
-        text = json.dumps(new, sort_keys=True)
-        for leaked in w1a._machine_paths():
-            if leaked in text:
-                out["refused"] = f"the recording would carry a machine path ({leaked[:40]}...)"
-                return out
-        candidate_record.write_json(path, new, newline_at_end=True)
-        out["written"] = True
-    return out
 
 
 # A search over entries each side stored itself, before and after a
@@ -7071,25 +6818,25 @@ import w2e_console_dream  # noqa: E402
 SCENARIOS.update(w2e_console_dream.register(sys.modules[__name__]))
 
 
-def main(*, retired=candidate_record.RETIRED) -> int:
+def main(*, retired=GOLDEN_RETIRED) -> int:
     ap = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument("mode", choices=["golden", "live", "oracle", "mutants", "calibrate"],
-                    metavar="{golden,live,mutants}")
-    ap.add_argument("--rust-bin", type=Path, required=True)
+                    metavar="{live,mutants}")
+    ap.add_argument("--rust-bin", type=Path)
     ap.add_argument("--only", nargs="*")
     ap.add_argument("--out", type=Path)
     candidate_record.refuse_oracle_record(ap, retired)
     ap.add_argument("--mutants", nargs="*", choices=MUTANTS, metavar="NAME")
-    ap.add_argument("--mutant", choices=MUTANTS, metavar="NAME",
-                    help="golden: replay against this deliberate break (a --features mutants build)")
-    ap.add_argument("--record-candidate", action="store_true",
-                    help="golden: re-record each scenario from the candidate (a dry run that "
-                         "shows the difference unless --write is given)")
-    ap.add_argument("--write", action="store_true", help="with --record-candidate: write")
+    ap.add_argument("--mutant", help=argparse.SUPPRESS)
+    ap.add_argument("--record-candidate", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--write", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
-    if (args.mode in ("oracle", "calibrate")
-            or args.mode != "golden" and not (args.only and all(map(native_check, args.only)))):
+    if (args.mode in ("golden", "oracle", "calibrate")
+            or args.record_candidate or args.write or args.mutant is not None
+            or not (args.only and all(map(native_check, args.only)))):
         ap.error(retired)
+    if args.rust_bin is None:
+        ap.error("the following arguments are required: --rust-bin")
     if _DATABASE_TURN_MARKER.exists():
         _turn_sys = __import__("sys")
         _turn_root = str(__import__("pathlib").Path(__file__).resolve().parents[3])
@@ -7100,13 +6847,7 @@ def main(*, retired=candidate_record.RETIRED) -> int:
             require_turn(holder="standalone database harness", contain=True)
         finally:
             _turn_sys.path.remove(_turn_root)
-    if (args.record_candidate or args.write or args.mutant) and args.mode != "golden":
-        ap.error("--record-candidate, --write and --mutant belong to golden mode")
-    if args.write and not args.record_candidate:
-        ap.error("--write needs --record-candidate")
-    if args.record_candidate and args.mutant:
-        ap.error("never record a golden from a mutant")
-    names = args.only or list(SCENARIOS)
+    names = args.only
     args.rust_bin = args.rust_bin.resolve()
     root = run_root()
     tol = json.loads(TOLERANCE_FILE.read_text(encoding="utf-8"))
@@ -7129,20 +6870,11 @@ def main(*, retired=candidate_record.RETIRED) -> int:
         if args.out:
             args.out.write_text(json.dumps({"complete": False, "planned_scenarios": names,
                                            "scenarios": results}, default=str), encoding="utf-8")
-        r = run_scenario(n, args.rust_bin, root, args.mode, tol, mutant=args.mutant,
-                         candidate={"write": args.write} if args.record_candidate else None)
+        r = run_scenario(n, args.rust_bin, root, args.mode, tol)
         results.append(r)
         for s in r["steps"]:
             for d in s["diffs"][:6]:
                 print(f"DIFF [{n}] step {s['step']} {json.dumps(s['op'])[:90]}: {d}")
-        if args.record_candidate:
-            if r.get("ops_changed"):
-                print(f"DIFF [{n}] {r['ops_changed']}")
-            if r.get("skipped"):
-                print(f"  skipped {n}: {r['skipped']}", flush=True)
-            else:
-                print(candidate_record.summary_line(n, r.get("recorded", "error"), args.write,
-                                                    r.get("refused")), flush=True)
     steps = sum(len(r["steps"]) for r in results)
     diff_steps = sum(1 for r in results for s in r["steps"] if s["diffs"])
     stats = {}
@@ -7159,15 +6891,6 @@ def main(*, retired=candidate_record.RETIRED) -> int:
         args.out.write_text(json.dumps({"complete": True, "planned_scenarios": names,
                                        "summary": summary, "scenarios": results}, indent=1,
                                        default=str), encoding="utf-8")
-    if args.record_candidate:
-        # The golden is shared by both OSes: replay it on the other one too.
-        print("w2e goldens are shared by Windows and Linux: replay each written scenario on the "
-              "other OS before landing it (python rust/daemon/harness/w2e.py golden --rust-bin "
-              "<pseudolife-daemon> --only <scenario>)")
-        refused = [r for r in results if r.get("refused")]
-        pending = [r for r in results if r.get("recorded") in ("changed", "new")
-                   and not r.get("written")]
-        return 1 if refused or pending else 0
     return 1 if diff_steps else 0
 
 

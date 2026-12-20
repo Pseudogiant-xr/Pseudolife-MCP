@@ -77,19 +77,52 @@ def test_oracle_modes_refuse_before_database_turn(harness, monkeypatch, capsys, 
         module.main()
     assert refused.value.code == 2
     error = capsys.readouterr().err
-    hint = "no candidate recorder" if driver == "w2d_search" else "--record-candidate"
-    assert hint in error
-    assert "golden" in error and "retired" in error
-    if driver == "w2d_search":
+    assert "retired" in error
+    if driver == "run":
+        assert "--record-candidate" in error and "golden" in error
+    elif driver == "w2d_search":
+        assert "no candidate recorder" in error and "golden" in error
         assert "no committed goldens" in error and "test_w2d_controls.py" in error
-    if driver == "w2d_console":
+    elif driver == "w2e":
+        assert "December 2026" in error and "#1378" in error and "rust/daemon/src/" in error
+    elif driver == "w2d_console":
+        assert "December 2026" in error and "#1378" in error
         assert "Python seed" in error and "test_w2e_lifecycle.py" in error
     if args[-1] in ("--rec", "--record-cand"):
         assert "unrecognized arguments" in error
 
 
-@pytest.mark.parametrize("driver,scenario", [("run", "sweep-pruning"), ("w2e", "counters-restore")])
-@pytest.mark.parametrize("args", [["live"], ["golden"], ["golden", "--record-candidate"]])
+@pytest.mark.parametrize("argv", [
+    ["golden"],
+    ["golden", "--rust-bin", "unused"],
+    ["golden", "--rust-bin", "unused", "--only", "store-defaults"],
+    ["golden", "--rust-bin", "unused", "--record-candidate"],
+    ["golden", "--rust-bin", "unused", "--record-candidate", "--write"],
+    ["golden", "--rust-bin", "unused", "--mutant", "store-tags-raw"],
+    ["live", "--rust-bin", "unused", "--only", "counters-restore", "--record-candidate"],
+    ["live", "--rust-bin", "unused", "--only", "counters-restore", "--write"],
+    ["live", "--rust-bin", "unused", "--only", "counters-restore", "--mutant", "store-tags-raw"],
+])
+def test_w2e_golden_replay_refuses_before_database_turn(harness, monkeypatch, capsys, argv):
+    marker = SimpleNamespace(exists=lambda: pytest.fail("checked database turn"))
+    monkeypatch.setattr(harness, "_DATABASE_TURN_MARKER", marker)
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: pytest.fail("started a subprocess"))
+    monkeypatch.setattr(sys, "argv", ["w2e", *argv])
+    with pytest.raises(SystemExit) as refused:
+        harness.main()
+    assert refused.value.code == 2
+    error = capsys.readouterr().err
+    assert "retired" in error and "December 2026" in error and "#1378" in error
+    assert "rust/daemon/src/" in error
+
+
+@pytest.mark.parametrize("driver,scenario,args", [
+    ("run", "sweep-pruning", ["live"]),
+    ("run", "sweep-pruning", ["golden"]),
+    ("run", "sweep-pruning", ["golden", "--record-candidate"]),
+    ("w2e", "counters-restore", ["live"]),
+    ("w2e", "counters-restore", ["mutants"]),
+])
 def test_native_controls_reach_setup(harness, monkeypatch, driver, scenario, args):
     module = importlib.import_module(driver)
 
@@ -104,36 +137,6 @@ def test_native_controls_reach_setup(harness, monkeypatch, driver, scenario, arg
 
 class FixtureFailure(RuntimeError):
     pass
-
-
-@pytest.mark.parametrize("name", ["cortex-auto-promote", "cortex-auto-promote-set",
-                                  "cortex-auto-promote-confidence", "cortex-auto-promote-disabled",
-                                  "cortex-auto-promote-eligibility"])
-def test_auto_promotion_recordings_declare_their_live_replay_requirements(harness, monkeypatch,
-                                                                        tmp_path, name):
-    # Full body evidence selects these registered scenarios. Their oracle
-    # recordings are retained, but seeded/restarting cases require both daemons.
-    golden = json.loads((harness.GOLDENS / f"{name}.json").read_text(encoding="utf-8"))
-    assert golden["scenario"] == name
-    monkeypatch.setattr(harness.pg, "create", lambda *a, **kw: pytest.fail("unsafe replay"))
-    result = harness.run_golden(name, tmp_path / "daemon", tmp_path, {}, [])
-    assert result["skipped"]
-    assert result["steps"] == []
-
-
-def test_auto_promotion_recordings_exercise_rejected_slot_bearing_stores(harness):
-    rejected = {}
-    for path in harness.GOLDENS.glob("cortex-auto-promote*.json"):
-        for step in json.loads(path.read_text(encoding="utf-8"))["steps"]:
-            op = step["op"]
-            if op.get("name") == "memory_store":
-                answer = step.get("python", {}).get("value", {})
-                if answer.get("stored") is False:
-                    rejected.setdefault(answer.get("reason"), []).append((op, answer))
-    assert any(answer["cortex_promoted"] > 0
-               for _, answer in rejected.get("below_surprise_threshold", []))
-    assert any("my editor is" in op["args"]["text"] and answer["cortex_promoted"] == 0
-               for op, answer in rejected.get("filtered_meta", []))
 
 
 @pytest.mark.parametrize("python_embedding,rust_embedding", [
@@ -169,7 +172,7 @@ def test_tokenized_embeddings_still_report_dimension_mismatch(harness):
 @pytest.mark.parametrize("driver", ["w2e", "w2e_shutdown"])
 def test_overlapping_invocations_preserve_each_others_homes(harness, monkeypatch, tmp_path, driver):
     module = importlib.import_module(driver)
-    arguments = [driver, *(["golden", "--only", "store-defaults"] if driver == "w2e" else []),
+    arguments = [driver, *(["live", "--only", "counters-restore"] if driver == "w2e" else []),
                  "--rust-bin", "candidate", "--out", str(tmp_path / "result.json")]
     monkeypatch.setattr(sys, "argv", arguments)
     monkeypatch.setattr(harness.daemons, "scratch_root", lambda: tmp_path)
@@ -202,7 +205,7 @@ def test_overlapping_invocations_preserve_each_others_homes(harness, monkeypatch
 def test_relative_binary_is_resolved_before_provisioning(harness, monkeypatch, tmp_path, driver):
     module = importlib.import_module(driver)
     monkeypatch.chdir(tmp_path)
-    arguments = [driver, *(["golden"] if driver == "w2e" else []),
+    arguments = [driver, *(["live", "--only", "counters-restore"] if driver == "w2e" else []),
                  "--rust-bin", "candidate", "--out", "result.json"]
     monkeypatch.setattr(sys, "argv", arguments)
     seen = []
@@ -752,12 +755,14 @@ def test_restart_served_witness_rejects_wrong_retrieval_log(harness, field):
 
 @pytest.mark.parametrize("stage", ["create", "snapshot", "arm-start"])
 def test_failure_cleans_only_this_scenarios_databases(harness, monkeypatch, tmp_path, stage):
+    import w2e_shutdown_seed
     h = harness
     prior = h.pg.name("pl_cf_w2e_prior")
     present, dropped, daemons = {prior}, [], []
-    monkeypatch.setitem(h.SCENARIOS, "cleanup", {"config": None, "seed": [], "ops": []})
-    monkeypatch.setattr(h, "GOLDENS", tmp_path)
-    (tmp_path / "cleanup.json").write_text(json.dumps({"steps": []}), encoding="utf-8")
+    monkeypatch.setitem(h.SCENARIOS, "cleanup",
+                        {"clean_stop": True, "config": None, "seed": [], "ops": []})
+    monkeypatch.setattr(h.pg, "base_database", lambda: None)
+    monkeypatch.setattr(w2e_shutdown_seed, "prepare_empty", lambda dsn, name, copied: None)
 
     def create(name, **kwargs):
         present.add(name)
@@ -805,7 +810,7 @@ def test_failure_cleans_only_this_scenarios_databases(harness, monkeypatch, tmp_
     monkeypatch.setattr(h.w1a, "wait_settled", lambda *args, **kwargs: None)
     monkeypatch.setattr(h, "Mcp", lambda port: SimpleNamespace(init=lambda: None))
     with pytest.raises(FixtureFailure, match=stage):
-        h.run_scenario("cleanup", tmp_path / "candidate", tmp_path, "golden", {})
+        h.run_scenario("cleanup", tmp_path / "candidate", tmp_path, "live", {})
     assert present == {prior}
     assert prior not in dropped
     assert all(d.stopped for d in daemons if d.started)
@@ -1854,145 +1859,6 @@ def test_continued_session_paragraphs_normalize_only_on_an_exact_match(monkeypat
 # ---- golden --record-candidate: re-recording a daemon golden from the candidate ----
 
 
-class _GoldenDaemon:
-    def __init__(self, *args, **kwargs):
-        self.port = 1
-
-    def start(self, timeout):
-        pass
-
-    def stop(self):
-        pass
-
-
-def _w2e_rig(harness, monkeypatch, tmp_path, answers, name="rec-probe", config=None):
-    """A fake unseeded scenario ``name`` whose ops answer ``answers`` in turn on
-    a fake Rust daemon; its golden lives under ``tmp_path / goldens``."""
-    events = []
-    goldens = tmp_path / "goldens"
-    goldens.mkdir(exist_ok=True)
-    monkeypatch.setattr(harness, "GOLDENS", goldens)
-    ops = [harness.sql(f"SELECT {i}") for i in range(len(answers))]
-    monkeypatch.setitem(harness.SCENARIOS, name, {"config": config, "seed": [], "ops": ops})
-    monkeypatch.setattr(harness.pg, "create", lambda name, **kw: name)
-    state = {"rows": {}, "catalog": {"sequences": []}}
-    monkeypatch.setattr(harness.dbstate, "dump", lambda dsn: state)
-    monkeypatch.setattr(harness.daemons, "rust_daemon", _GoldenDaemon)
-    monkeypatch.setattr(harness.daemons, "make_home", lambda root, tag, config: root)
-    monkeypatch.setattr(harness.w1a, "wait_settled", lambda *a, **kw: None)
-    monkeypatch.setattr(harness, "settle_boot_probes",
-                        lambda dsn, boots: events.append(("probes", boots)) or [])
-    monkeypatch.setattr(harness, "Mcp", lambda port: SimpleNamespace(init=lambda: None))
-    queue = list(answers)
-    monkeypatch.setattr(harness, "run_op", lambda *a: queue.pop(0))
-    monkeypatch.setattr(harness, "normalize_state",
-                        lambda raw, before, *ts: (json.loads(json.dumps(raw)), {}, {}))
-    binary = tmp_path / "pseudolife-daemon"
-    binary.write_bytes(b"candidate")
-    return goldens / f"{name}.json", binary, events
-
-
-def _answer(value):
-    return {"isError": False, "value": value}
-
-
-def _golden_run(harness, tmp_path, name="rec-probe", candidate=None):
-    return harness.run_golden(name, tmp_path / "pseudolife-daemon", tmp_path, {}, [], candidate)
-
-
-def test_w2e_candidate_recording_of_a_new_scenario_writes_only_when_asked(harness, monkeypatch,
-                                                                          tmp_path):
-    answers = [_answer({"id": 1}), _answer({"id": 2})]
-    path, binary, events = _w2e_rig(harness, monkeypatch, tmp_path, list(answers))
-    dry = _golden_run(harness, tmp_path, candidate={"write": False})
-    assert dry["recorded"] == "new" and not dry["written"] and not path.exists()
-    # Both boots' startup probes are settled before step 0 (#1378).
-    assert events == [("probes", 1), ("probes", 2)]
-    _w2e_rig(harness, monkeypatch, tmp_path, list(answers))
-    wrote = _golden_run(harness, tmp_path, candidate={"write": True})
-    assert wrote["recorded"] == "new" and wrote["written"]
-    golden = json.loads(path.read_text(encoding="utf-8"))
-    assert [s.get("response") for s in golden["steps"]] == [None, *answers]
-    stamp = golden["recorded_from_candidate"]
-    assert stamp["candidate_sha256"] == __import__("hashlib").sha256(b"candidate").hexdigest()
-    assert stamp["platform"] in ("windows", "linux") and "commit" in stamp
-    # The recording replays green against the same candidate behaviour.
-    _w2e_rig(harness, monkeypatch, tmp_path, list(answers))
-    replay = _golden_run(harness, tmp_path)
-    assert [s["diffs"] for s in replay["steps"]] == [[], [], []]
-
-
-def test_w2e_candidate_recording_reports_a_change_and_a_dry_run_keeps_the_file(
-        harness, monkeypatch, tmp_path):
-    path, _, _ = _w2e_rig(harness, monkeypatch, tmp_path, [_answer("before")])
-    assert _golden_run(harness, tmp_path, candidate={"write": True})["written"]
-    committed = path.read_bytes()
-    _w2e_rig(harness, monkeypatch, tmp_path, [_answer("after")])
-    dry = _golden_run(harness, tmp_path, candidate={"write": False})
-    assert dry["recorded"] == "changed" and any(dry["steps"][1]["diffs"])
-    assert path.read_bytes() == committed
-    _w2e_rig(harness, monkeypatch, tmp_path, [_answer("before")])
-    same = _golden_run(harness, tmp_path, candidate={"write": True})
-    assert same["recorded"] == "unchanged" and not same["written"]
-    assert path.read_bytes() == committed
-
-
-def test_w2e_candidate_recording_compares_the_steps_that_still_line_up(harness, monkeypatch,
-                                                                       tmp_path):
-    path, _, _ = _w2e_rig(harness, monkeypatch, tmp_path, [_answer("kept")])
-    assert _golden_run(harness, tmp_path, candidate={"write": True})["written"]
-    # The scenario gains an operation: step 1 still compares, step 2 is new.
-    _w2e_rig(harness, monkeypatch, tmp_path, [_answer("kept"), _answer("added")])
-    dry = _golden_run(harness, tmp_path, candidate={"write": False})
-    assert dry["recorded"] == "changed"
-    assert "from step 2 on (2 recorded, 3 now)" in dry["ops_changed"]
-    assert [s["diffs"] for s in dry["steps"]] == [[], [], []]
-
-
-@pytest.mark.parametrize("answer", [
-    {"isError": True, "value": {"error": "not_implemented", "path": "/api/x"}},
-    None,
-])
-def test_w2e_candidate_recording_refuses_a_deferral_or_a_missing_answer(harness, monkeypatch,
-                                                                        tmp_path, answer):
-    path, _, _ = _w2e_rig(harness, monkeypatch, tmp_path, [answer])
-    r = _golden_run(harness, tmp_path, candidate={"write": True})
-    assert r["refused"] and not r["written"] and not path.exists()
-
-
-def test_w2e_candidate_recording_refuses_a_scenario_that_seeds_from_its_recording(
-        harness, monkeypatch, tmp_path):
-    _w2e_rig(harness, monkeypatch, tmp_path, [_answer(1)], name="console-dream-probe")
-    r = _golden_run(harness, tmp_path, name="console-dream-probe", candidate={"write": True})
-    assert "seeds the bank from the recording" in r["refused"]
-
-
-def test_w2e_oracle_goldens_replay_and_provenance_is_never_compared(harness, monkeypatch,
-                                                                    tmp_path):
-    path, _, _ = _w2e_rig(harness, monkeypatch, tmp_path, [_answer({"n": 1})])
-    oracle = {"scenario": "rec-probe", "normalizers": "harness/w2e.py normalize_state, pack",
-              "steps": [{"op": {"op": "init"}, "python": None, "numeric_new": {},
-                         "state": {"rows": {}, "catalog": {"sequences": []}}},
-                        {"op": harness.sql("SELECT 0"), "python": _answer({"n": 1}),
-                         "numeric_new": {}, "state": {"rows": {}, "catalog": {"sequences": []}}}]}
-    path.write_text(json.dumps(oracle), encoding="utf-8")
-    assert [s["diffs"] for s in _golden_run(harness, tmp_path)["steps"]] == [[], []]
-    oracle["recorded_from_candidate"] = {"commit": "f" * 40, "platform": "elsewhere"}
-    path.write_text(json.dumps(oracle), encoding="utf-8")
-    _w2e_rig(harness, monkeypatch, tmp_path, [_answer({"n": 1})])
-    assert [s["diffs"] for s in _golden_run(harness, tmp_path)["steps"]] == [[], []]
-    _w2e_rig(harness, monkeypatch, tmp_path, [_answer({"n": 2})])
-    assert _golden_run(harness, tmp_path)["steps"][1]["diffs"]  # and a change still shows
-
-
-def test_boot_probes_are_settled_only_while_the_retrieval_log_is_on(harness, monkeypatch,
-                                                                     tmp_path):
-    _, _, events = _w2e_rig(harness, monkeypatch, tmp_path, [_answer(1)],
-                            config="memory:\n  retrieval_log:\n    enabled: false\n")
-    _golden_run(harness, tmp_path, candidate={"write": False})
-    assert events == []
-
-
 def _w1a_case(path="/api/thing", declared=None):
     return {"name": "thing", "method": "GET", "path": path, "headers": {}, "body": None,
             "declared": declared}
@@ -2063,26 +1929,6 @@ def test_record_candidate_flags_belong_to_golden_mode(monkeypatch, tmp_path):
         with pytest.raises(SystemExit) as refused:
             w1a.main()
         assert refused.value.code == 2
-
-
-def test_golden_replay_treats_extension_versions_as_fixture_metadata(harness):
-    recorded = {"rows": {}, "catalog": {"extensions": [["vector", "0.8.7", "public"]]}}
-    here = {"rows": {}, "catalog": {"extensions": [["vector", "0.8.6", "public"]]}}
-    assert harness.state_and_events_diff(recorded, here)  # raw, the server shows
-    assert harness.state_and_events_diff(harness.fixture_extension_versions(recorded),
-                                         harness.fixture_extension_versions(here)) == []
-    moved = {"rows": {}, "catalog": {"extensions": [["vector", "0.8.6", "elsewhere"]]}}
-    assert harness.state_and_events_diff(harness.fixture_extension_versions(recorded),
-                                         harness.fixture_extension_versions(moved))
-
-
-def test_w2e_candidate_recording_refuses_a_run_whose_boot_probes_did_not_land(
-        harness, monkeypatch, tmp_path):
-    path, _, _ = _w2e_rig(harness, monkeypatch, tmp_path, [_answer(1)])
-    monkeypatch.setattr(harness, "settle_boot_probes",
-                        lambda dsn, boots: ["warmup: 1 of 2 boots' startup probe events landed"])
-    r = _golden_run(harness, tmp_path, candidate={"write": True})
-    assert "fails a check replay makes regardless" in r["refused"] and not path.exists()
 
 
 def test_w1a_candidate_recording_classes_an_added_case_and_refuses_independent_failures(

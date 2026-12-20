@@ -60,9 +60,10 @@ except the five timing scenarios (`lease-held`, `reaper`, `null-embedding`,
 `unconstrained-dims`, `db-lost`), which ask both daemons the same question at
 the same moment and are live-only. It checks bank state only where the bank
 starts empty, since a seeded template carries run-specific values.
-`run.py golden --record-candidate` and `w2e.py golden --record-candidate`
-re-record goldens from the Rust candidate through that same replay path
-(a dry run unless `--write`; see [`rust/DEV.md`](../DEV.md)).
+`run.py golden --record-candidate` re-records `run.py` goldens from the Rust
+candidate through that same replay path (a dry run unless `--write`; see
+[`rust/DEV.md`](../DEV.md)). The 42 w2e scenario recordings and `w2e.py
+golden` were retired in December 2026 (#1378).
 `gen_schema_sql.py --check` validates the native schema inputs. The route
 table and the embedded check-in texts were recorded from the Python source by
 `record_routes.py`, which left with the Python oracle.

@@ -86,11 +86,12 @@ Since the Python freeze the parity goldens are Rust regression snapshots.
 Where a candidate recorder exists, a deliberate change re-records them from
 the Rust candidate: the CLI harness rows with `rust/cli_harness
 --record-candidate` (`rust/cli_harness/README.md`, "Goldens after the
-freeze") and the daemon harness goldens with `run.py golden`, `w2e.py
-golden`, `schema_ci.py` and `startup_ci.py --record-candidate`
-(`rust/daemon/harness/candidate_record.py`). The graph store, the principals
-and the dream cursors have none yet; their `--record` records the frozen
-Python.
+freeze") and the daemon harness goldens with `run.py golden`, `schema_ci.py`
+and `startup_ci.py --record-candidate`
+(`rust/daemon/harness/candidate_record.py`; the 42 w2e scenario recordings
+and `w2e.py golden` retired in December 2026 under #1378). The graph store,
+the principals and the dream cursors have none yet; their `--record` records
+the frozen Python.
 """
 
 
