@@ -2914,7 +2914,7 @@ def test_return_to_release_refuses_before_cutover(tmp_path, case):
         assert not _accepted(env).exists()
 
 
-@pytest.mark.parametrize("cut", ["health", "interrupt"])
+@pytest.mark.parametrize("cut", ["health", "interrupt", "accepted", "changed-rollback"])
 def test_return_to_release_recovers_checkout(tmp_path, cut):
     binary = _native_binary()
     if not binary:
@@ -2949,7 +2949,23 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
         for retry in ([], ["--unattended"], args[:-1]):
             refused = run_arm(repo, env, binary, [*retry, "--json"])
             assert refused.returncode != 0 and "to roll back" in refused.stdout
-        commands = json.loads(pending.read_text())["commands"]
+        record = json.loads(pending.read_text())
+        if cut == "accepted":
+            # The activation was published but the process did not remove the marker.
+            _accepted(env).write_text(json.dumps({"services": {SERVICE: record["candidate"]}}))
+            _edit(path, lambda s: s.update(failure=""))
+            plain = run_arm(repo, env, binary, ["--json"])
+            assert json.loads(plain.stdout)["mode"] == "release"
+            assert not pending.exists()
+            return
+        if cut == "changed-rollback":
+            overlay = Path(record["rollback"]["overlay"])
+            overlay.write_text(overlay.read_text().replace(record["rollback"]["tag"], "foreign"))
+            refused = run_arm(repo, env, binary, ["--json"])
+            assert refused.returncode != 0 and "to roll back" not in refused.stdout
+            assert pending.exists()
+            return
+        commands = record["commands"]
         assert all(line in "\n".join(json.loads(refused.stdout)["steps"]) for line in commands)
         assert "docker-compose.rust-daemon.yml" in commands[-1]
         shell = ([shutil.which("pwsh") or "pwsh", "-NoProfile", "-NonInteractive", "-Command"]

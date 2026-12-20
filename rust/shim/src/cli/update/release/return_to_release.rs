@@ -21,6 +21,7 @@ struct Return {
     candidate: Value,
     image_id: String,
     rollback: Value,
+    restore_service: Value,
     commands: Vec<String>,
 }
 
@@ -107,9 +108,14 @@ impl Update {
                 fs::remove_file(pending())?;
                 return Ok(());
             }
-            if !record.matches(&running, true) {
+            if !record.matches(&running, true) && !record.matches(&running, false) {
                 return Err(conflict());
             }
+        }
+        let overlay = record.rollback["overlay"].as_str().ok_or_else(invalid)?;
+        let restore = engine::selection(Path::new(overlay))?.ok_or_else(invalid)?;
+        if restore != record.restore_service || engine::validated(&restore["labels"]).is_err() {
+            return Err(conflict());
         }
         let tag = record.rollback["tag"].as_str().ok_or_else(invalid)?;
         if self.return_image_id(tag)? != record.original {
@@ -186,6 +192,7 @@ impl Update {
         {
             return Err(conflict());
         }
+        self.refuse_unsupported_daemon_host()?;
         let previous_release = engine::selection(&engine::release_accepted())?;
         let before = self.daemon_health().ok_or_else(conflict)?;
         let current = before["version"]
@@ -278,10 +285,8 @@ impl Update {
         let new_id = uuid::Uuid::new_v4().simple().to_string();
         let directory = data_dir().join("update-engine");
         let overlay = directory.join(format!("docker-compose.rollback-{new_id}.json"));
-        engine::write_overlay(
-            &overlay,
-            &engine::rollback_service(&running, &rollback, Some(&repo)),
-        )?;
+        let restore_service = engine::rollback_service(&running, &rollback, Some(&repo));
+        engine::write_overlay(&overlay, &restore_service)?;
         // The original acceptance still belongs to this checkout. Restoring
         // its labels is sufficient and must not overwrite a later selection.
         let mut restore = base.clone();
@@ -306,6 +311,7 @@ impl Update {
             candidate,
             image_id,
             rollback: self.report.rollback.clone(),
+            restore_service,
             commands: self.rollback_lines.clone(),
         };
         let mut args = vec!["compose".into()];
@@ -326,6 +332,7 @@ impl Update {
             if prepared.postgres(u)? != pg
                 || u.return_image_id(&rollback)? != original
                 || engine::selection(&engine::release_accepted())? != previous_release
+                || engine::selection(&overlay)?.as_ref() != Some(&record.restore_service)
                 || engine::selection(&path)?.as_ref() != Some(&record.candidate)
                 || engine::validated(labels)? != selected
                 || engine::compose_config(u, &base, &source_env, "cannot recheck the checkout")?

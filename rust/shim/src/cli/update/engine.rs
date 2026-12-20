@@ -1862,6 +1862,13 @@ mod retired_route_tests {
             "{message}"
         );
         assert!(message.ends_with("nothing was changed"), "{message}");
+        let direct = kept.deploy_release(None, None, None).unwrap_err();
+        assert_eq!(direct.exit_code, 2);
+        assert!(
+            direct
+                .message
+                .contains("pseudolife-mcp update --return-to-release --tag")
+        );
         // A release-style bearer handover is named in its checkout form,
         // which keeps the env file (the checkout's own).
         let mut handover = probed(Options {
