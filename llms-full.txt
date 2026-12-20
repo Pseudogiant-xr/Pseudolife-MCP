@@ -96,6 +96,33 @@ A bank volume the installer itself created for an install that never
 finished (`ops/.env` records no finished install) is not refused: a rerun
 finishes that install.
 
+#### Returning to release updates
+
+On a Docker host running a Rust daemon selected by checkout update,
+plain `pseudolife-mcp update` continues to build from that checkout.
+To switch the daemon to a published image of the same bank schema, run
+`pseudolife-mcp update --return-to-release --tag 0.31.0` (replace
+`0.31.0` with the intended release). Keep the original checkout, including
+`ops/.env` and its Compose overrides. For a custom loopback port include
+`--daemon-url http://127.0.0.1:<port>`.
+
+Check `pseudolife-mcp update --help` for the flag first. The 0.31.0
+client predates it. Before a client with this option is published, use a
+reviewed checkout containing the change. From its root run
+`cargo run --locked --manifest-path rust/Cargo.toml --bin pseudolife-stdio -- update --return-to-release --tag 0.31.0`.
+Use the same executable for recovery. Once a client with the flag ships,
+the native installer in client-only mode can refresh the launcher. Check
+the flag again on PATH, since a clients-only update can skip an unregistered
+launcher.
+
+The switch backs up the bank and state, tags the original image for
+rollback and recreates only the daemon. It verifies the published image,
+activation and authenticated bank access before accepting the change.
+Save the printed rollback commands. If interrupted, run the same updater
+with `update` to recover the instructions. Restore the original checkout
+daemon before retrying an unfinished switch. After success, ordinary
+updates use releases and can apply PostgreSQL maintenance separately.
+
 **Updating a host still on the Python daemon.** A release-mode
 `pseudolife-mcp update` moves a Docker host still on the Python daemon to
 the Rust daemon: the Python daemon is retired and gets no more fixes, so no
@@ -12520,6 +12547,7 @@ command in a terminal to answer the hook approval question.
 | `pseudolife-mcp update --tag <version>` | Use the specified published release and bypass latest-release discovery. |
 | `pseudolife-mcp update --check` | Report only. Exit 0 when a newer release exists, 3 when there is no newer eligible release, or 2 when the check fails. |
 | `--clients-only` / `--daemon-only` | one half: the shim runtime + plugin cache + Codex step, or the daemon; the steps after a newly installed shim runtime run in that runtime ([below](#the-client-steps-after-a-new-shim-runtime)). On a client-only machine (run from a shim runtime, no daemon container here) plain `update` and `--clients-only` both move the clients to the daemon's release; a silent or unversioned endpoint is refused, and `--daemon-only` is refused naming the daemon's host |
+| `--return-to-release --tag <version>` | Switch an accepted Rust checkout to the published Docker image, even at the same version. Requires a backup and matching bank schema. See [Returning to release updates](install-and-move.md#returning-to-release-updates). |
 | `--engine rust` / `--engine python` | Docker tier: select the daemon engine on the same bank, `/data` volume, port and bearer settings. In release mode only `--engine rust` is taken: the Python daemon is retired, so a release update keeps or moves a host to Rust and refuses `--engine python`. `--engine rust` needs a release that publishes the Rust image and refuses, before the backup, a configuration the Rust daemon does not support. A checkout deploy (`--checkout <repo>`) records the choice, but `--engine python` needs a checkout that can still build the Python daemon (one from before 30 November 2026, when `ops/Dockerfile.daemon` was deleted); a current checkout refuses it before the backup, naming `--engine rust --checkout <repo>` ([below](#checkout-deploys-on-a-python-daemon-host)). An explicit engine change moves only the daemon, never the clients: run `pseudolife-mcp update --clients-only` afterwards if the clients are behind. Details: [Daemon engine](install-and-move.md) |
 | `--reinstall` | recreate the daemon at the version it already runs, and install the shim runtime again when the current one is already that release (without it the shim step reports `current`); with `--clients-only`, install the release even over a checkout-built shim runtime of the same version |
 | `--allow-downgrade` | with `--tag`, allow a release older than the one the daemon runs (refused otherwise: the bank's schema may be newer than that release knows) |
