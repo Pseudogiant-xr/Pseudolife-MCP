@@ -566,6 +566,33 @@ fn write_token_file(path: &Path) -> Value {
     }
 }
 
+// The config can name a generation, but cannot choose where we read or
+// write. Only a private receipt for this config and bank proves ownership.
+fn local_generation(base: &Path, id: uuid::Uuid) -> PathBuf {
+    base.with_extension(format!("{id}.token"))
+}
+
+fn local_receipt(config: &Path, url: &str, path: &Path) -> Result<Vec<u8>, String> {
+    serde_json::to_vec(&json!({"config":config, "url":url, "file":path})).map_err(|e| e.to_string())
+}
+
+fn managed_local(base: &Path, value: &Value, config: &Path, url: &str) -> Option<PathBuf> {
+    let named = Path::new(value.as_str()?);
+    let id = named
+        .file_stem()?
+        .to_str()?
+        .rsplit_once('.')?
+        .1
+        .parse()
+        .ok()?;
+    let path = local_generation(base, id);
+    if path != named || !path.is_absolute() {
+        return None;
+    }
+    let receipt = crate::board::state::read(&path.with_extension("owner"), 64 * 1024).ok()?;
+    (receipt == local_receipt(config, url, &path).ok()?).then_some(path)
+}
+
 fn antigravity(options: &Options) -> Result<Value, String> {
     let config = Path::new(options.need("config")?);
     let launcher = options.need("command")?;
@@ -576,6 +603,7 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     crate::credentials::reject_ancestor_redirects(config)
         .map_err(|_| "Use an unredirected Antigravity config directory.")?;
     let _lock = crate::setup::files::TransactionLock::acquire(config).map_err(|e| e.to_string())?;
+    registrations::check_antigravity_recovery(config)?;
     let before = crate::setup::files::read_config(config).map_err(|e| e.to_string())?;
     let mut data = match &before {
         Some(bytes) => registrations::json_bytes(bytes)?,
@@ -605,7 +633,7 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     } else {
         None
     };
-    let expected_file = match supplied {
+    let mut expected_file = match supplied {
         Some("") => None,
         Some(file) => Some(file),
         None if local.is_some() => Some(options.need("path")?),
@@ -619,6 +647,17 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     let configured = settings.contains_key(DAEMON_URL_KEY)
         || settings.contains_key(TOKEN_FILE_KEY)
         || settings.contains_key(TOKEN_KEY);
+    let owned;
+    if configured && local.is_some() {
+        owned = managed_local(
+            Path::new(options.need("path")?),
+            settings.get(TOKEN_FILE_KEY).ok_or(custom)?,
+            config,
+            &url,
+        )
+        .ok_or(custom)?;
+        expected_file = Some(owned.to_str().ok_or(custom)?);
+    }
     let mut expected = guide.clone();
     expected[DAEMON_URL_KEY] = json!(url);
     if let Some(file) = expected_file {
@@ -641,7 +680,11 @@ fn antigravity(options: &Options) -> Result<Value, String> {
         }
         // Only the exact managed entry can authorise re-creating a lost
         // local file. Client-only paths belong to the operator.
-        if local.is_none() || entry["env"] != expected {
+        if local.is_none()
+            || entry["env"] != expected
+            || !std::fs::symlink_metadata(expected_file.ok_or(custom)?)
+                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
             return Err(custom.into());
         }
     }
@@ -666,16 +709,14 @@ fn antigravity(options: &Options) -> Result<Value, String> {
         if let Some(source) = local {
             crate::credentials::CredentialProvider::new(Some(source.clone()), None)
                 .map_err(|e| e.to_string())?;
-            let pending = crate::setup::files::PrivateEdit::prepare(path, source.into_bytes())
-                .map_err(|e| e.to_string())?;
-            if pending.changed()
-                && path
-                    .try_exists()
-                    .map_err(|_| "Cannot inspect Antigravity token file.")?
-            {
-                return Err("Existing Antigravity token differs. Verify the bank and its private file before retrying.".into());
-            }
-            edit = Some(pending);
+            // A stale save may still name the missing file at another URL.
+            // Never refill it, even temporarily. Publish the new pair together.
+            let new_path = local_generation(Path::new(options.need("path")?), uuid::Uuid::new_v4());
+            entry["env"][TOKEN_FILE_KEY] = json!(new_path);
+            edit = Some(
+                crate::setup::files::PrivateEdit::prepare(&new_path, source.into_bytes())
+                    .map_err(|e| e.to_string())?,
+            );
         } else if check_token_file(path)["status"] != "ready" {
             return Err("Supply a usable private token file.".into());
         }
@@ -686,13 +727,10 @@ fn antigravity(options: &Options) -> Result<Value, String> {
             return Err(custom.into());
         }
         edit.commit_missing().map_err(|e| e.to_string())?;
-        if configured {
-            if !crate::setup::files::read_config(config).is_ok_and(|current| current == before) {
-                edit.rollback().map_err(|e| e.to_string())?;
-                return Err(custom.into());
-            }
-            return Ok(json!({"status":"repaired"}));
-        }
+        let receipt = edit.path().with_extension("owner");
+        crate::setup::files::create_exclusive(&receipt, &local_receipt(config, &url, edit.path())?)
+            .and_then(|()| crate::setup::files::sync_parent(&receipt))
+            .map_err(|e| e.to_string())?;
     }
     if let Err(error) = super::codex_config::retry_sharing(|| {
         registrations::write_antigravity(config, before.as_deref().unwrap_or_default(), &after)

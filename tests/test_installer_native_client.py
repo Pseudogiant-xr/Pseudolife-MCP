@@ -1375,6 +1375,12 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
     write_token_file(token, secret)
 
     class Bank(BaseHTTPRequestHandler):
+        def parse_request(self):
+            parsed = super().parse_request()
+            if parsed and self.headers.get("Authorization"):
+                self.server.saw_credential = True
+            return parsed
+
         def log_message(self, *args):
             pass
 
@@ -1575,14 +1581,61 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
                 leaked = secret.encode() in config.read_bytes() + local_run.stdout + local_run.stderr
                 assert not leaked
             local_entry = json.loads(config.read_bytes())["mcpServers"][name]
-            assert local_entry["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"] == str(local)
             _update_board(local_entry, env, tmp_path)
-            local.rename(tmp_path / "lost.token")
-            managed = config.read_bytes()
-            recovered = subprocess.run(local_args, env=local_env, capture_output=True, timeout=30)
-            assert recovered.returncode == 0
-            assert config.read_bytes() == managed
-            _update_board(local_entry, env, tmp_path)
+            def local_install():
+                return subprocess.run(local_args, env=local_env, capture_output=True, timeout=30)
+
+            for loss in range(2):
+                old_path = Path(local_entry["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"])
+                old_path.rename(tmp_path / f"lost-{loss}.token")
+                # The path alone conveys no authority to supply a new token.
+                marker = old_path.with_suffix(".owner")
+                retained = tmp_path / f"owner-{loss}"
+                marker.rename(retained)
+                untouched = config.read_bytes()
+                assert local_install().returncode == 1
+                assert config.read_bytes() == untouched and not old_path.exists()
+                retained.rename(marker)
+                assert local_install().returncode == 0
+                repaired = config.read_bytes()
+                # Replay the durable state if the competing save wins after
+                # token publication. It still refers to the absent old file.
+                with ThreadingHTTPServer(("127.0.0.1", 0), Bank) as wrong:
+                    wrong.requests_received = 0
+                    wrong.saw_credential = False
+                    threading.Thread(target=wrong.serve_forever, daemon=True).start()
+                    try:
+                        local_entry["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] = f"http://127.0.0.1:{wrong.server_port}"
+                        config.write_text(json.dumps({"mcpServers": {name: local_entry}}), encoding="utf-8")
+                        assert local_install().returncode == 1
+                        stale = json.loads(config.read_bytes())["mcpServers"][name]
+                        _update_board(stale, env, tmp_path, missing=not old_path.exists())
+                        assert not wrong.saw_credential
+                    finally:
+                        wrong.shutdown()
+                assert not old_path.exists()
+                config.write_bytes(repaired)
+                assert local_install().returncode == 0
+                assert config.read_bytes() == repaired
+                local_entry = json.loads(repaired)["mcpServers"][name]
+                _update_board(local_entry, env, tmp_path)
+
+            # Replay an interrupted restore after moving aside the live file.
+            recovery = config.parent / ".client-native-backup-11111111-1111-4111-8111-111111111111"
+            recovery.mkdir()
+            (recovery / "previous").write_bytes(declined)
+            config.rename(recovery / "contested")
+            interrupted = local_install()
+            assert interrupted.returncode == 1 and b"contested" in interrupted.stdout
+            assert not config.exists()
+            config.write_bytes(declined)
+            assert local_install().returncode == 1
+            assert config.read_bytes() == declined
+            assert (recovery / "previous").read_bytes() == declined
+            assert (recovery / "contested").read_bytes() == repaired
+            recovery.rename(tmp_path / "retained-copies")
+            assert local_install().returncode == 0
+            _update_board(json.loads(config.read_bytes())["mcpServers"][name], env, tmp_path)
             config.parent.rename(tmp_path / "saved-dir")
             install()
             assert not config.parent.exists()
@@ -1590,7 +1643,7 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             bank.shutdown()
 
 
-def _update_board(registered, env, root):
+def _update_board(registered, env, root, missing=False):
     import json
     import queue
 
@@ -1602,7 +1655,17 @@ def _update_board(registered, env, root):
     assert command and Path(command).samefile(env["PSEUDOLIFE_SHIM_LAUNCHER"])
     with subprocess.Popen([command, *registered["args"]], cwd=root,
                           env={**env, **registered["env"]}, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as shim:
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE if missing else subprocess.DEVNULL,
+                          text=True) as shim:
+        if missing:
+            try:
+                _, errors = shim.communicate(json.dumps({"jsonrpc": "2.0", "method": "initialize",
+                                                        "id": 1, "params": {}}) + "\n", timeout=30)
+            except subprocess.TimeoutExpired:
+                shim.kill()
+                raise
+            assert shim.returncode != 0 and "credential file is missing" in errors
+            return
         def read():
             for line in shim.stdout:
                 replies.put(json.loads(line))

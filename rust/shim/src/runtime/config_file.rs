@@ -20,6 +20,33 @@ pub(crate) fn write_antigravity(path: &Path, before: &[u8], after: &[u8]) -> Res
     write_checked(path, before, after, || {}, true)
 }
 
+/// Interrupted conflict recovery has both names. A completed exclusive
+/// restore consumes exactly one. Never guess which of two saves should win.
+pub(crate) fn check_antigravity_recovery(path: &Path) -> Result<()> {
+    let parent = path.parent().ok_or("client config has no parent")?;
+    for item in fs::read_dir(parent).map_err(io_error)? {
+        let item = item.map_err(io_error)?;
+        if !item
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".client-native-backup-")
+            || !item.file_type().map_err(io_error)?.is_dir()
+        {
+            continue;
+        }
+        let dir = item.path();
+        if dir.join("contested").try_exists().map_err(io_error)?
+            && dir.join("previous").try_exists().map_err(io_error)?
+        {
+            return Err(format!(
+                "Interrupted Antigravity recovery. Preserve any current mcp_config.json, compare it with previous and contested in {}, restore the intended settings, then move that backup directory aside and retry.",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn write_checked(
     path: &Path,
     before: &[u8],

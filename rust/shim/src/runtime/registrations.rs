@@ -538,8 +538,8 @@ pub fn migrated_args(args: &[String]) -> &[String] {
     }
 }
 
-pub(crate) use super::config_file::write_antigravity;
 pub use super::config_file::write_config;
+pub(crate) use super::config_file::{check_antigravity_recovery, write_antigravity};
 
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
     let result = (|| -> Result<Value> {

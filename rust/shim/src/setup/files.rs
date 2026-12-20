@@ -366,9 +366,6 @@ impl PrivateEdit {
     /// Publish only a missing credential. A crash must never leave a second
     /// hard link that prevents the credential reader from opening it.
     pub(crate) fn commit_missing(&mut self) -> Result<(), SetupError> {
-        if !self.changed() {
-            return Ok(());
-        }
         if self.before.is_some() {
             return Err(file_error(&self.path, "changed"));
         }
