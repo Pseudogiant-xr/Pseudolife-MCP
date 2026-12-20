@@ -626,13 +626,13 @@ Five rows above are summaries. The rest of what those tools do:
   sender does nothing, `withheld` with the parked need, `no_path`,
   `capped`); only a T3 Code recipient's receipt also names its
   `wake.route` (`t3`, or `listener` once its T3 ring mode was withdrawn):
-  - signed maintainer mail and mail from the recipient's verified project
-    conductor (`pseudolife-mcp lease conductor`) can ring even a peer parked
-    `done` without `urgent`.
-  - Otherwise, only `urgent` mail from a listed maintainer principal or the
-    park's named clearer can [reopen a done park](docs/guide/configuration.md#reopening-a-done-park).
-    For other parks, peer mail must clear the declared need or be `urgent`.
-  - An idle, unparked peer needs `urgent` for other peer mail to ring. Plain
+  - a parked peer rings only for mail that clears what it declared it
+    needs (or `urgent` mail);
+  - a peer parked `done` can ring without `urgent` for signed maintainer
+    mail or mail from the project's verified conductor
+    (`pseudolife-mcp lease conductor`). Otherwise it rings only for `urgent`
+    mail from a listed maintainer principal or the park's named clearer;
+  - an idle peer that has not parked rings only for `urgent` mail; plain
     mail to it waits for its next turn
     ([park records and wake](docs/guide/configuration.md#park-records-and-the-wake-decision)).
 
@@ -1144,8 +1144,7 @@ retired, so move its bank to the Docker tier with
 the plugin cache and the shim move (`-All`, then a client restart), a
 Claude Code session and a Codex task with a `codex` CLI are woken when mail
 arrives that clears the need they parked on; before this both wake paths
-were opt-in. Rings are capped. On a park with a need,
-`park_clear_by: anyone` lets even unrelated peer mail ring. To keep the
+were opt-in. Nothing rings for chatter, and rings are capped. To keep the
 old behaviour:
 
 - set `PSEUDOLIFE_AGENT_WAKE_HOOK=0` in the `env` block of
