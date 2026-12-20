@@ -3045,12 +3045,23 @@ def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path)
         _edit(path, lambda s: s.update(rollback_duplicate=True))
         args = ["--rollback-return", activation, "--json"]
         assert run_arm(repo, env, binary, args).returncode != 0
-        for attempt in (["--json"], args):
+        for attempt in (args, ["--json"]):
             refused = run_arm(repo, env, binary, attempt)
             assert refused.returncode != 0
             assert "release-container" in refused.stdout and original in refused.stdout
             assert "sha256:validated" in refused.stdout
             assert (_accepted(env).parent / "pending-return").exists()
-        _edit(path, lambda s: s.update(rollback_duplicate=False, failure=""))
-        assert run_arm(repo, env, binary, args).returncode == 0
+            steps = "\n".join(json.loads(refused.stdout)["steps"])
+            command, = [line for line in steps.splitlines() if "--rollback-return" in line]
+        # Remove only the simulated stopped duplicate. The live release is
+        # healthy and accepted, so a plain update would resume release mode.
+        state = _edit(path, lambda s: s.update(rollback_duplicate=False, failure=""))
+        assert state["running"]["Id"] == "release-container"
+        assert json.loads(_accepted(env).read_text())["services"][SERVICE]["labels"][
+            "org.pseudolife.activation"] == activation
+        shell = ([shutil.which("pwsh") or "pwsh", "-NoProfile", "-NonInteractive", "-Command"]
+                 if os.name == "nt" else ["/bin/sh", "-ec"])
+        subprocess.run([*shell, command], cwd=repo, env=env, check=True, timeout=30)
         assert _labels(path)["org.pseudolife.activation"] == original
+        assert not (_accepted(env).parent / "pending-return").exists()
+        assert not json.loads(path.read_text()).get("pg_ups")

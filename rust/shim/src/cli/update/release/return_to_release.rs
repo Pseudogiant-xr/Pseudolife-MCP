@@ -182,12 +182,22 @@ impl Return {
 
     fn settled(&self, u: &Update, env: &Environment, running: &Value) -> Result<()> {
         let id = engine::container(u, &self.base, Some(env), DAEMON_SERVICE).map_err(|_| {
-            let (source,image,activation) = match &self.rollback_from {
-                Some(id) => (id, &self.original, self.activation.as_str()),
-                None => (&self.source, &self.image_id, self.candidate["labels"][ACTIVATION_LABEL].as_str().unwrap_or_default()),
+            let (source, image, activation, retry) = match &self.rollback_from {
+                Some(id) => (
+                    id,
+                    &self.original,
+                    self.activation.as_str(),
+                    format!("Then retry the rollback with this command.\n{}", self.commands.join("\n")),
+                ),
+                None => (
+                    &self.source,
+                    &self.image_id,
+                    self.candidate["labels"][ACTIVATION_LABEL].as_str().unwrap_or_default(),
+                    "Then retry update.".to_owned(),
+                ),
             };
             UpdateError::usage(format!(
-                "Recovery is pending. Inspect docker compose {} ps -a. Keep the source daemon {source}. If Compose left a second, stopped replacement, verify its image {image} and activation {activation} before removing only that replacement without volumes. Then retry update.",
+                "Recovery is pending. Inspect docker compose {} ps -a. Keep the source daemon {source}. If Compose left a second, stopped replacement, verify its image {image} and activation {activation} before removing only that replacement without volumes. {retry}",
                 display(&self.base)
             ))
         })?;
