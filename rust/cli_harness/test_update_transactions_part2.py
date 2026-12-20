@@ -2914,7 +2914,7 @@ def test_return_to_release_refuses_before_cutover(tmp_path, case):
         assert not _accepted(env).exists()
 
 
-@pytest.mark.parametrize("cut", ["health", "interrupt", "accepted", "changed-rollback"])
+@pytest.mark.parametrize("cut", ["health", "interrupt", "accepted", "changed-rollback", "ambiguous", "settings", "cutover"])
 def test_return_to_release_recovers_checkout(tmp_path, cut):
     binary = _native_binary()
     if not binary:
@@ -2922,7 +2922,7 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
     with _return_host(tmp_path, "health") as (repo, env, path, selection):
         original = selection.read_bytes()
         state = json.loads(path.read_text())
-        state.update(wait_for_rust=cut == "interrupt")
+        state.update(wait_for_rust=cut == "interrupt", edit_at_up=cut == "cutover")
         path.write_text(json.dumps(state))
         args = ["--return-to-release", "--tag", "0.31.0", "--json"]
         pending = _accepted(env).parent / "pending-return"
@@ -2946,6 +2946,17 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
                                     "--engine", "rust"], env=env, cwd=repo, capture_output=True,
                                    text=True, timeout=30)
         assert installer.returncode != 0 and "unfinished" in installer.stderr
+        if cut in ("settings", "ambiguous", "cutover"):
+            if cut == "cutover":
+                assert json.loads(path.read_text())["frozen_port"] == state["config"]["services"][SERVICE]["ports"]
+            elif cut == "settings":
+                _edit(path, lambda s: s["config"]["services"][SERVICE]["environment"].update(EXTRA="changed"))
+            else:
+                _edit(path, lambda s: s.update(failure="ambiguous_project_daemon"))
+            refused = run_arm(repo, env, binary, ["--json"])
+            assert refused.returncode != 0 and "to roll back" not in refused.stdout
+            assert pending.exists()
+            return
         for retry in ([], ["--unattended"], args[:-1]):
             refused = run_arm(repo, env, binary, [*retry, "--json"])
             assert refused.returncode != 0 and "to roll back" in refused.stdout
@@ -2955,7 +2966,7 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
             _accepted(env).write_text(json.dumps({"services": {SERVICE: record["candidate"]}}))
             _edit(path, lambda s: s.update(failure=""))
             plain = run_arm(repo, env, binary, ["--json"])
-            assert json.loads(plain.stdout)["mode"] == "release"
+            assert json.loads(plain.stdout)["mode"] == "release", json.loads(plain.stdout)["steps"]
             assert not pending.exists()
             return
         if cut == "changed-rollback":
@@ -2967,7 +2978,7 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
             return
         commands = record["commands"]
         assert all(line in "\n".join(json.loads(refused.stdout)["steps"]) for line in commands)
-        assert "docker-compose.rust-daemon.yml" in commands[-1]
+        assert "--rollback-return" in commands[-1]
         shell = ([shutil.which("pwsh") or "pwsh", "-NoProfile", "-NonInteractive", "-Command"]
                  if os.name == "nt" else ["/bin/sh", "-ec"])
         subprocess.run([*shell, "\n".join(commands)], cwd=repo, env=env, check=True, timeout=30)

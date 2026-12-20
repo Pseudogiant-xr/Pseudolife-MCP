@@ -112,8 +112,11 @@ launcher.
 The switch backs up the bank and state, tags the original image for
 rollback and recreates only the daemon. It verifies the published image,
 activation and authenticated bank access before accepting the change.
-Save the printed rollback commands. If interrupted, run the same updater
-with `update` to recover the instructions. Restore the original checkout
+Use Docker Compose with support for `!override`. Save the printed
+`update --rollback-return <id>` command and keep that updater. Rollback
+checks the original configuration under the update lock and verifies
+bank access after recreation. If interrupted, run the same updater with
+`update` to recover the instructions. Restore the original checkout
 daemon before retrying an unfinished switch. After success, ordinary
 updates use releases and can apply PostgreSQL maintenance separately.
 

@@ -187,6 +187,10 @@ elif a[:1]==["compose"]:
    daemon["environment"]["PSEUDOLIFE_DAEMON_MODELS_DIR"]="/models"
    daemon["volumes"].append({"type":"volume","source":"pseudolife_rust_models","target":"/models"})
    config["volumes"]["pseudolife_rust_models"]={"name":"fixture-project_pseudolife_rust_models"}
+  if s.get("return_marker"):
+   for v in a:
+    if v.endswith(".yml") and "engine-frozen-" in v:
+     config["services"]=json.loads(pathlib.Path(v).read_text().splitlines()[0].split("!override ",1)[1])
   out=json.dumps(config)
  elif "ps" in a:
   out="fixture-pg" if a[-1]=="pseudolife-pg" else s["running"]["Id"]
@@ -213,10 +217,18 @@ elif a[:1]==["compose"]:
    overlays=[a[i+1] for i,v in enumerate(a[:-1]) if v=="-f"]
    for path in overlays:
     try:
-     service=json.loads(pathlib.Path(path).read_text())["services"]["pseudolife-daemon"]
+     text=pathlib.Path(path).read_text()
+     if s.get("return_marker") and text.startswith("services: !override "):
+      service=json.loads(text.splitlines()[0].split("!override ",1)[1])["pseudolife-daemon"]
+      s["frozen_port"]=service.get("ports")
+      if s.get("edit_at_up"):s["config"]["services"]["pseudolife-daemon"]["ports"]=[]
+     else:service=json.loads(text)["services"]["pseudolife-daemon"]
      if s.get("return_marker") and "labels" in service:
       s["running"]["Config"]["Labels"]={k:v for k,v in s["running"]["Config"]["Labels"].items() if not k.startswith("org.pseudolife.")}
       s["running"]["Config"]["Image"]=service["image"]
+      if service["labels"].get("org.pseudolife.checkout"):
+       s["deployed"]=False
+       s["wait_for_rust"]=False
      if "labels" in service:s["running"]["Config"]["Labels"]={**(s["running"]["Config"]["Labels"] or {}),**service["labels"]}
      if service.get("labels",{}).get("org.pseudolife.release")=="0.23.1":
       s["archived_python"]=True
@@ -425,13 +437,14 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                     self.end_headers()
                     return
                 deployed = current["deployed"]
+                health_failure = current["failure"] if current.get("return_marker") else failure
                 bridge_wait = current.get("archived_python") and current.get("wait_for_bridge")
                 waiting = bridge_wait or deployed and not current.get("archived_python") and current.get("wait_for_rust")
                 if bridge_wait:
                     (home / "bridge-health-requested").touch()
                 if deployed and not current.get("archived_python") and current.get("wait_for_rust"):
                     (home / "rust-health-requested").touch()
-                body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down") or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") in ("pg-new", *(("pg-restored",) if current.get("daemon_down_after_put_back") else ())) else "ok",
+                body = json.dumps({"status": "starting" if waiting else "error" if deployed and health_failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down") or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") in ("pg-new", *(("pg-restored",) if current.get("daemon_down_after_put_back") else ())) else "ok",
                                    "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
                                    "schema": (59 if failure == "schema" or current.get("archived_python") else current.get("target_schema", 58)) if deployed else current.get("running_schema", 58),
                                    "auth": True, "persist_errors": 0,

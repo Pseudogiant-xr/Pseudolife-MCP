@@ -997,6 +997,10 @@ impl Update {
     }
     pub fn execute(&mut self) -> Result<()> {
         self.o.validate()?;
+        if let Some(id) = self.o.rollback_return.clone() {
+            let _lock = UpdateLock::acquire()?;
+            return self.rollback_return(&id);
+        }
         if self.o.return_to_release || release::return_pending() {
             let _lock = UpdateLock::acquire()?;
             self.check_return_recovery()?;
@@ -1696,7 +1700,7 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
         return 2;
     }
     if arguments.iter().any(|s| s == "--help" || s == "-h") {
-        return if output("usage: pseudolife-mcp update [--checkout REPO | --return-to-release] [--tag VERSION] [--engine python|rust]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n       [--codex-hook-trust yes|no]\n",false).is_ok(){0}else{120};
+        return if output("usage: pseudolife-mcp update [--checkout REPO | --return-to-release | --rollback-return ID] [--tag VERSION] [--engine python|rust]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n       [--codex-hook-trust yes|no]\n",false).is_ok(){0}else{120};
     }
     let argv = arguments
         .iter()

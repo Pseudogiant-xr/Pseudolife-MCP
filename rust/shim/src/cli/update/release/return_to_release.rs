@@ -23,6 +23,11 @@ struct Return {
     rollback: Value,
     restore_service: Value,
     commands: Vec<String>,
+    base: Vec<String>,
+    fingerprint: String,
+    version: String,
+    schema: i64,
+    endpoint: String,
 }
 
 fn conflict() -> UpdateError {
@@ -50,7 +55,145 @@ fn daemon_settings(config: &Value) -> Result<Value> {
     Ok(service)
 }
 
+fn fingerprint(config: &Value) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(config).expect("compose config"))
+    )
+}
+
+fn receipt(id: &str) -> PathBuf {
+    data_dir()
+        .join("update-engine")
+        .join(format!("return-{id}.json"))
+}
+
+// The original files stay in Compose's labels for the next update. Override
+// the whole services map and its storage with the resolved, checked values.
+// Never print rendered config: it contains the daemon and database credentials.
+fn recreate(
+    u: &Update,
+    base: &[String],
+    env: &Environment,
+    config: &Value,
+    service: &Value,
+) -> Result<()> {
+    let mut frozen = config.clone();
+    let daemon = &mut frozen["services"][DAEMON_SERVICE];
+    daemon["image"] = service["image"].clone();
+    if !daemon["labels"].is_object() {
+        daemon["labels"] = json!({});
+    }
+    for (k, v) in service["labels"].as_object().ok_or_else(conflict)? {
+        daemon["labels"][k] = v.clone();
+    }
+    let mut body = String::new();
+    for field in ["services", "volumes", "networks", "configs", "secrets"] {
+        if let Some(value) = frozen.get(field) {
+            body.push_str(&format!(
+                "{field}: !override {}\n",
+                value.to_string().replace('$', "$$")
+            ));
+        }
+    }
+    let path = data_dir().join("update-engine").join(format!(
+        "docker-compose.engine-frozen-{}.yml",
+        uuid::Uuid::new_v4().simple()
+    ));
+    seams::write_atomic(&path, body.as_bytes())?;
+    let result = (|| {
+        let mut args = base.to_vec();
+        args.extend(["-f".into(), path.to_string_lossy().into_owned()]);
+        let actual = engine::compose_config(
+            u,
+            &args,
+            env,
+            "Compose must support !override to preserve the verified daemon configuration",
+        )?;
+        if ["volumes", "networks", "configs", "secrets"]
+            .iter()
+            .any(|k| actual[*k] != frozen[*k])
+            || actual["services"][DAEMON_SERVICE] != frozen["services"][DAEMON_SERVICE]
+        {
+            return Err(conflict());
+        }
+        args.insert(0, "compose".into());
+        args.extend(
+            [
+                "up",
+                "-d",
+                "--no-deps",
+                "--no-build",
+                "--pull",
+                "never",
+                DAEMON_SERVICE,
+            ]
+            .map(String::from),
+        );
+        if u.command(&args, Some(env), 3600, false).0 != 0 {
+            return Err(UpdateError::new("daemon recreation failed"));
+        }
+        Ok(())
+    })();
+    fs::remove_file(path)?;
+    result
+}
+
 impl Return {
+    fn read(path: &Path) -> Result<Self> {
+        let invalid = || {
+            UpdateError::usage(format!(
+                "cannot read the return record at {}. Restore its recovery record before updating",
+                path.display()
+            ))
+        };
+        let bytes =
+            crate::board::state::read(path, IMPORT_RECOVERY_LIMIT).map_err(|_| invalid())?;
+        serde_json::from_slice(&bytes).map_err(|_| invalid())
+    }
+
+    fn checked(&self, u: &Update) -> Result<(Environment, Value)> {
+        let env = compose_environment(&[self.checkout.join("ops/.env")], &Environment::new());
+        let config = engine::compose_config(
+            u,
+            &self.base,
+            &env,
+            "restore the original checkout configuration before rollback",
+        )?;
+        if fingerprint(&config) != self.fingerprint || self.endpoint != u.o.daemon_url {
+            return Err(UpdateError::usage(format!(
+                "Restore the original checkout env file and overrides, then retry with --daemon-url {}",
+                self.endpoint
+            )));
+        }
+        Ok((env, config))
+    }
+
+    fn verify_rollback(&self, u: &Update) -> Result<()> {
+        let overlay = self.rollback["overlay"].as_str().ok_or_else(conflict)?;
+        if engine::selection(Path::new(overlay))?.as_ref() != Some(&self.restore_service)
+            || engine::validated(&self.restore_service["labels"]).is_err()
+            || u.return_image_id(self.rollback["tag"].as_str().ok_or_else(conflict)?)?
+                != self.original
+        {
+            return Err(conflict());
+        }
+        Ok(())
+    }
+
+    fn settled(&self, u: &Update, env: &Environment, running: &Value) -> Result<()> {
+        let id = engine::container(u, &self.base, Some(env), DAEMON_SERVICE).map_err(|_| {
+            UpdateError::usage(format!(
+                "Recovery is pending. Inspect docker compose {} ps -a. Keep the original daemon {}. If Compose left a second, stopped replacement, verify its image {} and activation {} before removing only that replacement without volumes. Then retry update.",
+                display(&self.base), self.source, self.image_id, self.candidate["labels"][ACTIVATION_LABEL]
+            ))
+        })?;
+        if id != running["Id"] {
+            return Err(conflict());
+        }
+        Ok(())
+    }
+
     fn matches(&self, running: &Value, released: bool) -> bool {
         let labels = &running["Config"]["Labels"];
         if labels[ENGINE_LABEL] != "rust"
@@ -89,22 +232,27 @@ impl Update {
         if !return_pending() {
             return Ok(());
         }
-        let invalid = || {
-            UpdateError::usage(format!(
-                "cannot read the interrupted return at {}. Restore its recovery record before updating",
-                pending().display()
-            ))
-        };
-        let bytes =
-            crate::board::state::read(&pending(), IMPORT_RECOVERY_LIMIT).map_err(|_| invalid())?;
-        let record: Return = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        let record = Return::read(&pending())?;
+        let (env, config) = record.checked(self)?;
         if let Ok(running) = engine::inspect(self, DAEMON_CONTAINER) {
+            record.settled(self, &env, &running)?;
             let labels = &running["Config"]["Labels"];
             if running["State"]["Running"] == true
                 && ((record.matches(&running, false) && engine::validated(labels).is_ok())
                     || (record.matches(&running, true)
                         && engine::validated(labels).is_ok_and(|s| s == record.candidate)))
             {
+                engine::verify_identity(self, &config, &running, &self.o.daemon_url)?;
+                if self
+                    .daemon_health()
+                    .is_none_or(|v| v["status"] != "ok" || v["schema"] != record.schema)
+                    || !seams::authenticated_read(
+                        &self.o.daemon_url,
+                        &engine::daemon_token(&config)?,
+                    )
+                {
+                    return Err(conflict());
+                }
                 fs::remove_file(pending())?;
                 return Ok(());
             }
@@ -112,21 +260,53 @@ impl Update {
                 return Err(conflict());
             }
         }
-        let overlay = record.rollback["overlay"].as_str().ok_or_else(invalid)?;
-        let restore = engine::selection(Path::new(overlay))?.ok_or_else(invalid)?;
-        if restore != record.restore_service || engine::validated(&restore["labels"]).is_err() {
-            return Err(conflict());
-        }
-        let tag = record.rollback["tag"].as_str().ok_or_else(invalid)?;
-        if self.return_image_id(tag)? != record.original {
-            return Err(UpdateError::usage(format!(
-                "the checkout rollback tag changed. Restore the original image recorded at {} before retrying",
-                pending().display()
-            )));
-        }
+        record.verify_rollback(self)?;
         self.report.rollback = record.rollback;
         self.rollback_lines = record.commands;
         Err(self.rollback_error("The return to release management was interrupted. Verify the original checkout and rollback tag, restore the checkout daemon below, then retry the switch."))
+    }
+
+    pub(crate) fn rollback_return(&mut self, id: &str) -> Result<()> {
+        let record = Return::read(&receipt(id))?;
+        if record.candidate["labels"][ACTIVATION_LABEL] != id {
+            return Err(conflict());
+        }
+        let (env, config) = record.checked(self)?;
+        record.verify_rollback(self)?;
+        let interrupted = return_pending();
+        if interrupted && Return::read(&pending())?.candidate != record.candidate {
+            return Err(conflict());
+        }
+        if let Ok(running) = engine::inspect(self, DAEMON_CONTAINER) {
+            record.settled(self, &env, &running)?;
+            if !(record.matches(&running, true) || interrupted && record.matches(&running, false)) {
+                return Err(conflict());
+            }
+            if !interrupted && engine::validated(&running["Config"]["Labels"])? != record.candidate
+            {
+                return Err(conflict());
+            }
+        } else if !interrupted || self.daemon_present()? {
+            return Err(conflict());
+        }
+        if !interrupted {
+            record.save()?;
+        }
+        recreate(self, &record.base, &env, &config, &record.restore_service)?;
+        let restored = engine::inspect(self, DAEMON_CONTAINER)?;
+        record.settled(self, &env, &restored)?;
+        if !record.matches(&restored, false) || restored["State"]["Running"] != true {
+            return Err(conflict());
+        }
+        engine::verify_identity(self, &config, &restored, &self.o.daemon_url)?;
+        self.wait_health(
+            Some(&record.version),
+            Some(record.schema),
+            &engine::daemon_token(&config)?,
+        )?;
+        self.check_return_recovery()?;
+        self.step("Restored the original checkout daemon and verified bank access.");
+        Ok(())
     }
 
     fn return_image(&self, target: &str) -> Result<(String, String)> {
@@ -289,19 +469,15 @@ impl Update {
         engine::write_overlay(&overlay, &restore_service)?;
         // The original acceptance still belongs to this checkout. Restoring
         // its labels is sufficient and must not overwrite a later selection.
-        let mut restore = base.clone();
-        restore.extend(["-f".into(), overlay.to_string_lossy().into_owned()]);
-        self.rollback_lines = engine::restore_environment(
-            &context.env_files,
-            format!(
-                "docker compose {} up -d --no-deps --no-build --pull never {DAEMON_SERVICE}",
-                display(&restore)
-            ),
-        );
+        let invoke = if cfg!(windows) { "& " } else { "" };
+        let updater = std::env::current_exe()?;
+        self.rollback_lines = vec![format!(
+            "{invoke}{} update --rollback-return {new_id} --daemon-url {}",
+            seams::quote(&updater.to_string_lossy()),
+            seams::quote(&self.o.daemon_url)
+        )];
         self.report.rollback = json!({"tag":rollback,"image_id":original,"state":"tagged","overlay":overlay,"backup":backups});
         let candidate = json!({"image":image,"labels":{ENGINE_LABEL:"rust",RELEASE_LABEL:target,ACTIVATION_LABEL:new_id}});
-        let path = directory.join(format!("docker-compose.engine-candidate-{new_id}.json"));
-        engine::write_overlay(&path, &candidate)?;
         let record = Return {
             bank: ImportRecovery::bank(&running).ok_or_else(conflict)?,
             source: source_id,
@@ -313,27 +489,18 @@ impl Update {
             rollback: self.report.rollback.clone(),
             restore_service,
             commands: self.rollback_lines.clone(),
+            base: base.clone(),
+            fingerprint: fingerprint(&original_config),
+            version: current.into(),
+            schema,
+            endpoint: self.o.daemon_url.clone(),
         };
-        let mut args = vec!["compose".into()];
-        args.extend(context.args.clone());
-        args.extend([
-            "-f".into(),
-            path.to_string_lossy().into_owned(),
-            "up".into(),
-            "-d".into(),
-            "--no-deps".into(),
-            "--no-build".into(),
-            "--pull".into(),
-            "never".into(),
-            DAEMON_SERVICE.into(),
-        ]);
         self.report.rollback["commands"] = json!(self.rollback_lines);
         let check = |u: &Update| -> Result<()> {
             if prepared.postgres(u)? != pg
                 || u.return_image_id(&rollback)? != original
                 || engine::selection(&engine::release_accepted())? != previous_release
                 || engine::selection(&overlay)?.as_ref() != Some(&record.restore_service)
-                || engine::selection(&path)?.as_ref() != Some(&record.candidate)
                 || engine::validated(labels)? != selected
                 || engine::compose_config(u, &base, &source_env, "cannot recheck the checkout")?
                     != original_config
@@ -359,11 +526,13 @@ impl Update {
                 previous,
             )?;
         }
+        seams::write_atomic(
+            &receipt(&new_id),
+            &serde_json::to_vec(&record).expect("return record"),
+        )?;
         record.save()?;
         let result = (|| {
-            if self.command(&args, Some(env), 3600, true).0 != 0 {
-                return Err(UpdateError::new("daemon recreation failed"));
-            }
+            recreate(self, &context.args, env, config, &record.candidate)?;
             let health = self.wait_health(
                 Some(&target),
                 Some(schema),
@@ -387,9 +556,6 @@ impl Update {
         })();
         result.map_err(|e| self.rollback_error(e.message))?;
         fs::remove_file(pending())?;
-        if fs::remove_file(path).is_err() {
-            self.warn("could not remove the temporary release overlay");
-        }
         self.step("Release management is active. Keep the checkout's Compose overrides and ops/.env for updates and rollback.");
         Ok(())
     }

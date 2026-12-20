@@ -16,6 +16,7 @@ pub(crate) enum Origin {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Options {
+    pub rollback_return: Option<String>,
     pub return_to_release: bool,
     pub engine: Option<String>,
     pub checkout: Option<PathBuf>,
@@ -64,6 +65,7 @@ impl Default for Options {
     fn default() -> Self {
         let daemon_url = std::env::var_os("PSEUDOLIFE_MCP_DAEMON_URL");
         Self {
+            rollback_return: None,
             return_to_release: false,
             engine: None,
             checkout: None,
@@ -115,6 +117,7 @@ pub(super) const VALUE_OPTIONS: &[&str] = &[
     "--engine",
     "--checkout",
     "--tag",
+    "--rollback-return",
     "--rollback-tag",
     "--env-file",
     "--result-file",
@@ -150,6 +153,7 @@ impl Options {
                 "--engine" => o.engine = Some(value()?),
                 "--checkout" => o.checkout = Some(value()?.into()),
                 "--tag" => o.tag = Some(value()?),
+                "--rollback-return" => o.rollback_return = Some(value()?),
                 "--rollback-tag" => o.rollback_suffix = value()?,
                 "--env-file" => o.env_file = Some(value()?.into()),
                 "--result-file" => o.result_file = Some(value()?.into()),
@@ -205,9 +209,16 @@ impl Options {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.return_to_release
-            && (self.tag.as_deref().is_none_or(|v| !super::plain_release(v))
-                || self.checkout.is_some()
+        if (self.return_to_release || self.rollback_return.is_some())
+            && (match self.rollback_return.as_deref() {
+                Some(id) => {
+                    self.return_to_release
+                        || self.tag.is_some()
+                        || id.len() != 32
+                        || !id.bytes().all(|b| b.is_ascii_hexdigit())
+                }
+                None => self.tag.as_deref().is_none_or(|v| !super::plain_release(v)),
+            } || self.checkout.is_some()
                 || self.engine.is_some()
                 || self.clients_only
                 || self.all_clients
