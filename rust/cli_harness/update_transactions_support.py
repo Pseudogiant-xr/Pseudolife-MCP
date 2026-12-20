@@ -207,7 +207,14 @@ elif a[:1]==["compose"]:
    previous=s["images"].get(name);s["images"][name]="sha256:built-"+str(len(s["calls"]))
    if previous and previous not in s["images"].values():s.setdefault("orphaned",[]).append(previous)
  elif "up" in a:
-  code=int(s["failure"]=="up" or bool(s.get("archived_python") and s.get("fail_rust_recreate")))
+  if s.get("hold_recreate"):
+   p.with_name("compose-running").touch()
+   deadline=time.monotonic()+30
+   while not p.with_name("release-compose").exists() and time.monotonic()<deadline:time.sleep(.02)
+   mark="compose-settled"
+  if s.get("rollback_duplicate"):
+   s["failure"]="ambiguous_project_daemon"
+  code=int(s.get("rollback_duplicate") or s["failure"]=="up" or bool(s.get("archived_python") and s.get("fail_rust_recreate")))
   if s.get("interrupted_recreate"):
    code=1
    s["canonical_missing"]=s["interrupted_recreate"]=="removed"

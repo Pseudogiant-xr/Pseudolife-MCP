@@ -15,6 +15,7 @@ pub(crate) fn return_pending() -> bool {
 struct Return {
     bank: (String, String, String),
     source: String,
+    rollback_from: Option<String>,
     original: String,
     checkout: PathBuf,
     activation: String,
@@ -90,10 +91,8 @@ fn recreate(
     let mut body = String::new();
     for field in ["services", "volumes", "networks", "configs", "secrets"] {
         if let Some(value) = frozen.get(field) {
-            body.push_str(&format!(
-                "{field}: !override {}\n",
-                value.to_string().replace('$', "$$")
-            ));
+            // Compose config already escaped literal dollars for a second parse.
+            body.push_str(&format!("{field}: !override {value}\n"));
         }
     }
     let path = data_dir().join("update-engine").join(format!(
@@ -183,9 +182,13 @@ impl Return {
 
     fn settled(&self, u: &Update, env: &Environment, running: &Value) -> Result<()> {
         let id = engine::container(u, &self.base, Some(env), DAEMON_SERVICE).map_err(|_| {
+            let (source,image,activation) = match &self.rollback_from {
+                Some(id) => (id, &self.original, self.activation.as_str()),
+                None => (&self.source, &self.image_id, self.candidate["labels"][ACTIVATION_LABEL].as_str().unwrap_or_default()),
+            };
             UpdateError::usage(format!(
-                "Recovery is pending. Inspect docker compose {} ps -a. Keep the original daemon {}. If Compose left a second, stopped replacement, verify its image {} and activation {} before removing only that replacement without volumes. Then retry update.",
-                display(&self.base), self.source, self.image_id, self.candidate["labels"][ACTIVATION_LABEL]
+                "Recovery is pending. Inspect docker compose {} ps -a. Keep the source daemon {source}. If Compose left a second, stopped replacement, verify its image {image} and activation {activation} before removing only that replacement without volumes. Then retry update.",
+                display(&self.base)
             ))
         })?;
         if id != running["Id"] {
@@ -218,9 +221,9 @@ impl Return {
         }
     }
 
-    fn save(&self) -> Result<()> {
+    fn save(&self, replacing: bool) -> Result<()> {
         let bytes = serde_json::to_vec(self).expect("return record serializes");
-        if bytes.len() > IMPORT_RECOVERY_LIMIT || return_pending() {
+        if bytes.len() > IMPORT_RECOVERY_LIMIT || return_pending() != replacing {
             return Err(conflict());
         }
         seams::write_atomic(&pending(), &bytes)
@@ -267,18 +270,23 @@ impl Update {
     }
 
     pub(crate) fn rollback_return(&mut self, id: &str) -> Result<()> {
-        let record = Return::read(&receipt(id))?;
+        let mut record = Return::read(&receipt(id))?;
         if record.candidate["labels"][ACTIVATION_LABEL] != id {
             return Err(conflict());
         }
         let (env, config) = record.checked(self)?;
         record.verify_rollback(self)?;
         let interrupted = return_pending();
-        if interrupted && Return::read(&pending())?.candidate != record.candidate {
-            return Err(conflict());
+        if interrupted {
+            let prior = Return::read(&pending())?;
+            if prior.candidate != record.candidate {
+                return Err(conflict());
+            }
+            record.rollback_from = prior.rollback_from;
         }
         if let Ok(running) = engine::inspect(self, DAEMON_CONTAINER) {
             record.settled(self, &env, &running)?;
+            record.rollback_from = Some(running["Id"].as_str().ok_or_else(conflict)?.into());
             if !(record.matches(&running, true) || interrupted && record.matches(&running, false)) {
                 return Err(conflict());
             }
@@ -289,9 +297,9 @@ impl Update {
         } else if !interrupted || self.daemon_present()? {
             return Err(conflict());
         }
-        if !interrupted {
-            record.save()?;
-        }
+        // Record which side is being replaced before Compose can create a
+        // second container, even when rolling back a failed forward switch.
+        record.save(interrupted)?;
         recreate(self, &record.base, &env, &config, &record.restore_service)?;
         let restored = engine::inspect(self, DAEMON_CONTAINER)?;
         record.settled(self, &env, &restored)?;
@@ -481,6 +489,7 @@ impl Update {
         let record = Return {
             bank: ImportRecovery::bank(&running).ok_or_else(conflict)?,
             source: source_id,
+            rollback_from: None,
             original: original.into(),
             checkout: repo.clone(),
             activation: activation.into(),
@@ -530,7 +539,7 @@ impl Update {
             &receipt(&new_id),
             &serde_json::to_vec(&record).expect("return record"),
         )?;
-        record.save()?;
+        record.save(false)?;
         let result = (|| {
             recreate(self, &context.args, env, config, &record.candidate)?;
             let health = self.wait_health(

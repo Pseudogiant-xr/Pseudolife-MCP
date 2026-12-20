@@ -556,12 +556,20 @@ impl UpdateLock {
     }
     /// Lets children started from now on keep the lock's open file (Unix), so
     /// the lock outlives this process while a full hand-off child runs. Best
-    /// effort: this process still holds the lock if it fails.
-    pub(crate) fn inherit_by_children(&self) {
+    /// effort for handoff. A return transaction requires inheritance.
+    pub(crate) fn inherit_by_children(&self) -> Result<()> {
         #[cfg(unix)]
-        if let Some(file) = self.held.as_ref().and_then(|(lock, _)| lock.file()) {
-            let _ = rustix::io::fcntl_setfd(file, rustix::io::FdFlags::empty());
+        {
+            let file = self
+                .held
+                .as_ref()
+                .and_then(|(lock, _)| lock.file())
+                .ok_or_else(|| UpdateError::usage("cannot inherit an unowned update lock"))?;
+            rustix::io::fcntl_setfd(file, rustix::io::FdFlags::empty()).map_err(|_| {
+                UpdateError::usage("cannot keep the update lock through daemon recreation")
+            })?;
         }
+        Ok(())
     }
 }
 impl Drop for UpdateLock {
@@ -998,13 +1006,15 @@ impl Update {
     pub fn execute(&mut self) -> Result<()> {
         self.o.validate()?;
         if let Some(id) = self.o.rollback_return.clone() {
-            let _lock = UpdateLock::acquire()?;
+            let lock = UpdateLock::acquire()?;
+            lock.inherit_by_children()?;
             return self.rollback_return(&id);
         }
         if self.o.return_to_release || release::return_pending() {
-            let _lock = UpdateLock::acquire()?;
+            let lock = UpdateLock::acquire()?;
             self.check_return_recovery()?;
             if self.o.return_to_release {
+                lock.inherit_by_children()?;
                 self.o.daemon_only = true;
                 self.report.tier = "docker".into();
                 self.report.mode = "release".into();

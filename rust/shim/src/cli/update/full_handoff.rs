@@ -340,7 +340,7 @@ impl Update {
         // The child keeps the lock's open file even if this process is
         // killed, so no second update can start while it runs (Windows kills
         // the child with this process instead, through its job).
-        lock.inherit_by_children();
+        let _ = lock.inherit_by_children();
         let report_file = staging.path().join(REPORT);
         let runtime_dir = layout
             .ok()

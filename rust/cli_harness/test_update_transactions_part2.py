@@ -2809,6 +2809,8 @@ def _return_host(tmp_path, failure=""):
         manifest.write_text(manifest.read_text().replace("0.21.1", "0.31.0"))
         env["HTTPS_PROXY"] = env["https_proxy"] = env["PSEUDOLIFE_MCP_DAEMON_URL"]
         (repo / CHECKOUT_SCHEMA_PLAN).write_text(json.dumps({"schema_version": 62}))
+        # Compose config already quotes literal dollar signs for re-parsing.
+        state["config"]["services"][SERVICE]["healthcheck"] = {"test": ["CMD-SHELL", 'test -n "$$PATH"']}
         state.update(running_version="0.31.0", target_version="0.31.0", models_overlay=True,
                      running_schema=62, target_schema=62,
                      replacement_id="release-container", return_marker={
@@ -2989,3 +2991,66 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
         plain = run_arm(repo, env, binary, ["--json"])
         assert json.loads(plain.stdout)["mode"] == "checkout"
         assert not pending.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows contains Compose in the updater job")
+@pytest.mark.parametrize("rollback", [False, True])
+def test_return_to_release_child_keeps_lock(tmp_path, rollback):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        args = ["--return-to-release", "--tag", "0.31.0", "--json"]
+        if rollback:
+            assert run_arm(repo, env, binary, args).returncode == 0
+            args = ["--rollback-return", _labels(path)["org.pseudolife.activation"], "--json"]
+        _edit(path, lambda s: s.update(hold_recreate=True))
+        pending = _accepted(env).parent / "pending-return"
+        with subprocess.Popen([binary, "update", *args], cwd=repo, env=env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+            try:
+                _await_file(path.with_name("compose-running"), child)
+                child.kill()
+                child.wait(timeout=15)
+                busy = run_arm(repo, env, binary, ["--check", "--tag", "0.31.0", "--json"])
+                assert "another pseudolife-mcp update" in busy.stdout
+                assert pending.exists()
+            finally:
+                path.with_name("release-compose").touch()
+                deadline = time.monotonic() + 15
+                while not path.with_name("compose-settled").exists() and time.monotonic() < deadline:
+                    time.sleep(.02)
+        assert path.with_name("compose-settled").exists()
+        deadline = time.monotonic() + 15
+        while True:
+            next_run = run_arm(repo, env, binary, ["--check", "--tag", "0.31.0", "--json"])
+            if "another pseudolife-mcp update" not in next_run.stdout:
+                break
+            assert time.monotonic() < deadline
+        if rollback:
+            assert not pending.exists()
+        else:
+            assert pending.exists() and "--rollback-return" in next_run.stdout
+
+
+def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_RUST_BINARY")
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        original = _labels(path)["org.pseudolife.activation"]
+        result = run_arm(repo, env, binary, ["--return-to-release", "--tag", "0.31.0", "--json"])
+        assert result.returncode == 0
+        activation = _labels(path)["org.pseudolife.activation"]
+        _edit(path, lambda s: s.update(rollback_duplicate=True))
+        args = ["--rollback-return", activation, "--json"]
+        assert run_arm(repo, env, binary, args).returncode != 0
+        for attempt in (["--json"], args):
+            refused = run_arm(repo, env, binary, attempt)
+            assert refused.returncode != 0
+            assert "release-container" in refused.stdout and original in refused.stdout
+            assert "sha256:validated" in refused.stdout
+            assert (_accepted(env).parent / "pending-return").exists()
+        _edit(path, lambda s: s.update(rollback_duplicate=False, failure=""))
+        assert run_arm(repo, env, binary, args).returncode == 0
+        assert _labels(path)["org.pseudolife.activation"] == original
