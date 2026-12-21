@@ -1,0 +1,36 @@
+import { test, expect } from "vitest";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+
+test("rendered passkey recovery", async () => {
+  // Never load the development config's daemon proxies.
+  const server = await createServer({
+    configFile: false,
+    plugins: [svelte()],
+    base: "/ui/",
+    server: { host: "localhost", port: 0, hmr: false },
+  });
+  try {
+    await server.listen();
+    const origin = new URL(server.resolvedUrls.local[0]).origin;
+    const browser = await chromium.launch({ channel: "chrome", timeout: 15000 });
+    try {
+      const page = await browser.newPage({ serviceWorkers: "block" });
+      page.setDefaultTimeout(15000);
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.route("**/*", (route) =>
+        new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+      );
+      await page.goto(origin + "/ui/src/passkey-recovery.test.html");
+      await page.waitForFunction(() => /^(Passed|Failed:)/.test(document.querySelector("output")?.textContent));
+      expect(await page.locator("output").textContent()).toBe("Passed");
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    await server.close();
+  }
+}, 60000);

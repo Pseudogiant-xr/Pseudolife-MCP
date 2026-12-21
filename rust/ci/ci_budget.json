@@ -187,7 +187,8 @@
         "estimate": "14 December 2026. Retain 21.3 minutes for existing steps and add 0.8 minute for the updater terminal and publication tests. On the Linux dev box at 300d53c4a the test build with cached dependencies took 34.43 seconds and the four tests took 0.03 seconds. Allow 40% more for runner variation and remeasure on hosted macOS."
       },
       "frontend": {
-        "minutes": 0.5
+        "minutes": 0.6,
+        "estimate": "22 December 2026. Allow six seconds above the measured 0.5 minute for playwright-core and the rendered passkey test. Local installation added one package in 0.85 seconds and the focused Vitest run took 1.85 seconds. Reuse Chrome on the Ubuntu runner without a browser download."
       }
     }
   },
