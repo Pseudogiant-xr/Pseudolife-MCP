@@ -632,8 +632,8 @@ def test_installers_wire_claude_desktop_through_the_shared_register_script() -> 
         assert "PSEUDOLIFE_MCP_TOKEN=" not in text.split("claude-desktop", 1)[1].split(
             "generic", 1)[0].replace("PSEUDOLIFE_MCP_TOKEN=<token>", ""), rel
     # Provider validation admits it, in both spellings of the list.
-    assert 'claude|claude-desktop|codex|gemini|generic) expanded="$expanded $tok"' in sh
-    assert '{ $_ -in "claude", "claude-desktop", "codex", "gemini", "generic" }' in ps
+    assert 'claude|claude-desktop|codex|gemini|antigravity|generic) expanded="$expanded $tok"' in sh
+    assert '{ $_ -in "claude", "claude-desktop", "codex", "gemini", "antigravity", "generic" }' in ps
     # Preflight accepts it (install.* passes the list straight through).
     for rel in ("ops/preflight-native.sh", "ops/preflight-native.ps1"):
         assert "claude-desktop" in _read(rel), rel

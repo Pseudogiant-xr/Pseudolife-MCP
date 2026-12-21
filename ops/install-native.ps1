@@ -31,6 +31,7 @@
 #   claude    Claude Code    - MCP + SessionStart briefing + per-turn discipline
 #   claude-desktop  Claude Desktop - MCP via claude_desktop_config.json (no hooks)
 #   codex     OpenAI Codex   - MCP + hooks selected with -CodexHooks
+#   antigravity Google Antigravity - stdio MCP in ~/.gemini/config/mcp_config.json
 #   gemini    Gemini CLI     - MCP + standing instructions (no hook system)
 #   generic   any MCP agent  - prints paste-ready config + standing block
 #   both = claude,codex      all = claude,codex,gemini
@@ -339,7 +340,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     return [pscustomobject]@{ TimedOut = $false; Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 # The installer-protocol level the staged release must answer (Initialize-NativeClient).
-$NativeInstallerProtocol = 6
+$NativeInstallerProtocol = 7
 # The client side (the stdio MCP shim every agent registers, and the
 # pseudolife-mcp CLI) is the native binary published with this checkout's
 # release, so no Python is looked for or installed (docs/dev/native-runtimes.md,
@@ -892,6 +893,7 @@ function Show-Matrix {
   Claude Code     shim / HTTP  hook or plugin  yes       ~/.claude/CLAUDE.md
   Claude Desktop  shim         none            no        none
   OpenAI Codex    shim / HTTP  hook (see *)    yes       ~/.codex/AGENTS.md
+  Antigravity     shim         none            no        none
   Gemini CLI      shim / HTTP  none            no        ~/.gemini/GEMINI.md
   Other agent     stdio/HTTP   none            no        AGENTS.md (your path)
 
@@ -1102,14 +1104,14 @@ function Get-ProviderList([string]$Spec) {
         switch ($tok) {
             "both" { $expanded += @("claude", "codex") }
             "all" { $expanded += @("claude", "codex", "gemini") }
-            { $_ -in "claude", "claude-desktop", "codex", "gemini", "generic" } { $expanded += $_ }
+            { $_ -in "claude", "claude-desktop", "codex", "gemini", "antigravity", "generic" } { $expanded += $_ }
             default {
-                Write-Host "invalid -Client '$tok' (claude|claude-desktop|codex|gemini|generic|both|all)"
+                Write-Host "invalid -Client '$tok' (claude|claude-desktop|codex|gemini|antigravity|generic|both|all)"
                 exit 2
             }
         }
     }
-    return @(@("claude", "claude-desktop", "codex", "gemini", "generic") |
+    return @(@("claude", "claude-desktop", "codex", "gemini", "antigravity", "generic") |
         Where-Object { $expanded -contains $_ })
 }
 
@@ -1426,6 +1428,8 @@ if (-not (Get-Command codex -ErrorAction SilentlyContinue)) {
         function script:codex { & $script:installerCodexExecutable @args }
     }
 }
+$antigravityHome = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+$antigravityDir = Join-Path $antigravityHome ".gemini/config"
 if (-not $Client) {
     if (-not $interactive -or $script:installerRerun) {
         $found = @()
@@ -1435,6 +1439,7 @@ if (-not $Client) {
                 $found += $candidate
             }
         }
+        if ($Transport -eq "shim" -and (Test-Path -LiteralPath $antigravityDir -PathType Container)) { $found += "antigravity" }
         $Client = if ($found) { $found -join "," } else { "generic" }
         Write-Host "Unattended default: clients=$Client (installed CLIs; generic when none are found)."
     } else {
@@ -1448,6 +1453,7 @@ if (-not $Client) {
         Write-Host "  4) Other MCP agent  Cursor / Windsurf / Zed / Copilot CLI / anything else:"
         Write-Host "                      prints ready-to-paste config, offers the standing block"
         Write-Host "  5) Claude Desktop   MCP entry written to claude_desktop_config.json (no hook system)"
+        if (Test-Path -LiteralPath $antigravityDir -PathType Container) { Write-Host "  6) Google Antigravity (stdio shim)" }
         Write-Host ""
         while (-not $Client) {
             $selection = Read-Host 'Select one or more - e.g. "1 2" or "1,3" (Enter = 1)'
@@ -1460,18 +1466,22 @@ if (-not $Client) {
                     "2" { $picked += "codex" }
                     "3" { $picked += "gemini" }
                     "4" { $picked += "generic" }
+                    "6" { $picked += "antigravity" }
                     "5" { $picked += "claude-desktop" }
                     default { $bad = $true }
                 }
             }
             if ($bad -or -not $picked) {
-                Write-Host '  please answer with numbers 1-5 (e.g. "1 3")'
+                Write-Host '  please answer with numbers 1-6 (e.g. "1 3")'
             } else {
                 $Client = $picked -join ","
                 $clientExplicit = $true
             }
         }
     }
+}
+if ($restoredClient -and -not $clientExplicit -and $Transport -eq "shim" -and (Test-Path -LiteralPath $antigravityDir -PathType Container)) {
+    $Client += ",antigravity"
 }
 $clients = @(Get-ProviderList $Client)
 $clientList = $clients -join ","
@@ -2139,6 +2149,7 @@ $writerId = if ($clients.Count -eq 1) {
         "claude-desktop" { "claude-desktop" }
         "codex" { "codex" }
         "gemini" { "gemini" }
+        "antigravity" { "antigravity" }
         default { "mcp-client" }
     }
 } else { "mcp-client" }
@@ -3117,8 +3128,8 @@ foreach ($selectedClient in $clients) {
         $instrState["codex"] = $codexSetup.instructions
         continue
     }
-    if ($selectedClient -eq "claude-desktop") {
-        # Desktop reads no standing file; the MCP instructions field is its
+    if ($selectedClient -in "claude-desktop", "antigravity") {
+        # Neither client needs a standing file; the MCP instructions field is its
         # only briefing channel.
         continue
     }
@@ -3383,6 +3394,37 @@ if ((($hookState["claude"] -eq "plugin") -or $ClientOnly) -and $claudeTokenFile 
 # >>> client registrations >>>
 function Install-SelectedClient([string]$selectedClient) {
     $PSNativeCommandUseErrorActionPreference = $false
+    if ($selectedClient -eq "antigravity") {
+        if ($Transport -ne "shim" -or -not (Test-Path -LiteralPath $antigravityDir -PathType Container)) {
+            Write-ClientSetupFailure antigravity "Open Antigravity to create ~/.gemini/config, then rerun with -Transport shim."
+            return
+        }
+        if (-not (Install-ShimOnce) -or -not $script:shimInstallPath) {
+            Write-ClientSetupFailure antigravity "Fix the shim installation above and rerun."
+            return
+        }
+        $agArgs = @("credentials", "antigravity", "--config", (Join-Path $antigravityDir "mcp_config.json"),
+                    "--daemon-url", $clientDaemonUrl, "--command", $script:shimInstallPath)
+        if ($ClientOnly) {
+            $agArgs += @("--token-file", $TokenFile)
+        } else {
+            $agArgs += @("--path", (Join-Path $antigravityHome ".pseudolife-mcp/antigravity-local.token"))
+            $env:PSEUDOLIFE_INSTALLER_TOKEN = Get-DesktopTokenSource
+            $env:PSEUDOLIFE_INSTALLER_TOKENS = Get-DesktopTokensSource
+        }
+        try {
+            $agReport = Invoke-NativeHelper @agArgs | ConvertFrom-Json
+        } finally {
+            $env:PSEUDOLIFE_INSTALLER_TOKEN = $null
+            $env:PSEUDOLIFE_INSTALLER_TOKENS = $null
+        }
+        if ($agReport.status -in "registered", "repaired", "unchanged") {
+            Step "Google Antigravity: $($agReport.status)"
+        } else {
+            Write-ClientSetupFailure antigravity "$($agReport.recovery) Check ~/.gemini/config/mcp_config.json, then rerun."
+        }
+        return
+    }
     if ($selectedClient -eq "claude-desktop") {
         # No `mcp add` CLI: the entry is merged into claude_desktop_config.json
         # by the native client's installer step (absolute shim path - Desktop's
@@ -4573,6 +4615,7 @@ foreach ($provider in $clients) {
         "claude" { "Claude Code" }
         "claude-desktop" { "Claude Desktop" }
         "codex" { "Codex" }
+        "antigravity" { "Google Antigravity" }
         "gemini" { "Gemini CLI" }
     }
     foreach ($reason in Get-ClientCompletionReasons $provider $script:clientSetupFailures[$provider]) {

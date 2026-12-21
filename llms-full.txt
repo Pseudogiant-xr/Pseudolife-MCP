@@ -1374,9 +1374,10 @@ Five rows above are summaries. The rest of what those tools do:
   `wake.route` (`t3`, or `listener` once its T3 ring mode was withdrawn):
   - a parked peer rings only for mail that clears what it declared it
     needs (or `urgent` mail);
-  - a peer parked `done` rings only for `urgent` mail from the maintainer,
-    the maintainer's conductor for the project
-    (`pseudolife-mcp lease conductor`) or the park's named clearer;
+  - a peer parked `done` can ring without `urgent` for signed maintainer
+    mail or mail from the project's verified conductor
+    (`pseudolife-mcp lease conductor`). Otherwise it rings only for `urgent`
+    mail from a listed maintainer principal or the park's named clearer;
   - an idle peer that has not parked rings only for `urgent` mail; plain
     mail to it waits for its next turn
     ([park records and wake](docs/guide/configuration.md#park-records-and-the-wake-decision)).
@@ -7837,8 +7838,8 @@ was changed.
 
 `pseudolife-mcp lease conductor PROJECT AGENT [--for DURATION]` is the
 operator's way to name the maintainer's conductor for a project: the one
-session whose urgent mail [reopens a done park](#reopening-a-done-park) in
-that project. It opens the bank the same way, grants AGENT (its id, or a
+session whose mail [reopens a done park](#reopening-a-done-park) in that
+project even without `urgent`. It opens the bank the same way, grants AGENT (its id, or a
 unique prefix of 8 or more characters) the lease `conductor:<PROJECT>` for
 DURATION (default 1d, at most 7d), replacing any current conductor, and logs a
 `lease_conductor` with the operator as its actor. Its JSON answer says whether
@@ -7874,7 +7875,7 @@ and one reminder line on every prompt, served by the daemon to the plugin's
 hooks (they pass the session's board address with the requests they already
 make). Both say to hand raw output to a subagent and to wake for decisions
 only; the check-in text itself is the same for every session. Only a grant
-by the operator or the maintainer counts, as for its urgent mail; the daemon
+by the operator or the maintainer counts, as for conductor mail; the daemon
 rechecks it at most once a minute per session, so a grant or a revoke shows
 within a minute, and on the next session start for the brief.
 
@@ -8295,7 +8296,7 @@ follows each new one, unless you have scrolled up to read earlier ones.
 ![A conductor card on the fixture devserver: the message thread scrolls in its own pane, newest message in view, with the composer below it](../images/cortex-console-board-thread.png)
 
 **Roles.** The Roles band on the Board shows, per project, the conductor (the
-session whose urgent mail reopens done parks there, see
+session whose mail reopens done parks there even without `urgent`, see
 [Leases](#leases-pseudolife-mcp-lease)) and the coordinator. Make conductor asks
 how long (1 hour to 7 days); Extend restarts the time from now; Revoke frees
 the lease. Under each holder the band shows "Reachable now" or "No live wake
@@ -14521,28 +14522,25 @@ created); the token itself never goes on the command line.
 > (set `GEMINI_API_KEY`); enterprise Gemini Code Assist licenses keep
 > working unchanged.
 
-If you migrated to **Google Antigravity** (where that error points), it can
-use the same bank. Its global MCP config is
-`~/.gemini/config/mcp_config.json`:
+If you migrated to **Google Antigravity**, open it once to create
+`~/.gemini/config`. Run the installer with `--client antigravity`
+(`-Client antigravity` in PowerShell). For a remote bank, use the
+[client-only install](remote-bank.md) with that bank's daemon URL and
+private token file. Gemini CLI is optional. With no saved or explicit client
+selection, unattended shim installs detect the Antigravity config directory.
+An explicit list must include `antigravity` to select it. The `all` alias
+still selects Claude Code, Codex and Gemini CLI.
 
-```json
-{
-  "mcpServers": {
-    "pseudolife-memory": {
-      "command": "pseudolife-mcp",
-      "args": [],
-      "env": {
-        "PSEUDOLIFE_WRITER_ID": "antigravity",
-        "PSEUDOLIFE_MCP_NO_SPAWN": "1"
-      }
-    }
-  }
-}
-```
-
-For a daemon with a bearer, add `PSEUDOLIFE_MCP_TOKEN_FILE` to `env` with
-the full path of the owner-only token file, as in the Gemini CLI command
-above.
+The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
+It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
+`PSEUDOLIFE_MCP_DAEMON_URL` and, for a protected bank,
+`PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry.
+Rerunning repairs the older two-variable example when its command resolves
+to the installed launcher. If you customised the entry, check the daemon
+URL and token file together before restarting. Never point a token file at
+a different bank. A client update recognises the installed launcher and
+keeps the connection settings. The standalone `connect` command does not
+change this file.
 
 A running Antigravity picks the file up from the refresh button in
 Settings → Customizations → Installed MCP Servers, and asks per-tool

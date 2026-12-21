@@ -37,7 +37,8 @@ const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--cl
 /// connect's plan as before; so did `engine foreign`, whose usage error (exit 2)
 /// the native installers read as no answer, leaving the refusal to `prepare`.
 /// Level 6 added `postgres`, stage 7's whole stack start (issue #2363).
-pub const INSTALLER_PROTOCOL: u32 = 6;
+/// Level 7 adds Antigravity registration and repair.
+pub const INSTALLER_PROTOCOL: u32 = 7;
 const CLIENTS: [&str; 4] = ["claude-code", "claude-desktop", "codex", "gemini"];
 
 /// Arguments follow `installer`. Exit 0 when every selected registration

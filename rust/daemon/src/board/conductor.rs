@@ -231,6 +231,11 @@ impl Board {
     }
 }
 
+// The admission matrix on a real bank (board.boundary --conductor-reminder).
+#[cfg(test)]
+#[path = "conductor_db_tests.rs"]
+mod db_tests;
+
 #[cfg(test)]
 mod tests {
     use super::super::error::BoardError;
@@ -462,3 +467,7 @@ mod tests {
         drop(tx);
     }
 }
+
+#[cfg(test)]
+#[path = "conductor_budget_tests.rs"]
+mod budget_tests;
