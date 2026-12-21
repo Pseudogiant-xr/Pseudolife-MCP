@@ -30,6 +30,7 @@
 #   claude    Claude Code    - MCP + SessionStart briefing + per-turn discipline
 #   claude-desktop  Claude Desktop - MCP via claude_desktop_config.json (no hooks)
 #   codex     OpenAI Codex   - MCP + hooks selected with --codex-hooks
+#   antigravity Google Antigravity - stdio MCP in ~/.gemini/config/mcp_config.json
 #   gemini    Gemini CLI     - MCP + standing instructions (no hook system)
 #   generic   any MCP agent  - prints paste-ready config + standing block
 #   both = claude,codex      all = claude,codex,gemini
@@ -431,7 +432,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=6
+NATIVE_INSTALLER_PROTOCOL=7
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -1109,6 +1110,7 @@ show_matrix() {
   Claude Code     shim / HTTP  hook or plugin  yes       ~/.claude/CLAUDE.md
   Claude Desktop  shim         none            no        none
   OpenAI Codex    shim / HTTP  hook (see *)    yes       ~/.codex/AGENTS.md
+  Antigravity     shim         none            no        none
   Gemini CLI      shim / HTTP  none            no        ~/.gemini/GEMINI.md
   Other agent     stdio/HTTP   none            no        AGENTS.md (your path)
 
@@ -1304,13 +1306,13 @@ normalize_clients() {
         case "$tok" in
             both) expanded="$expanded claude codex" ;;
             all) expanded="$expanded claude codex gemini" ;;
-            claude|claude-desktop|codex|gemini|generic) expanded="$expanded $tok" ;;
-            *) echo "invalid --client '$tok' (claude|claude-desktop|codex|gemini|generic|both|all)" >&2
+            claude|claude-desktop|codex|gemini|antigravity|generic) expanded="$expanded $tok" ;;
+            *) echo "invalid --client '$tok' (claude|claude-desktop|codex|gemini|antigravity|generic|both|all)" >&2
                exit 2 ;;
         esac
     done
     canon=""
-    for tok in claude claude-desktop codex gemini generic; do
+    for tok in claude claude-desktop codex gemini antigravity generic; do
         case " $expanded " in *" $tok "*) canon="$canon $tok" ;; esac
     done
     printf '%s' "${canon# }"
@@ -1407,7 +1409,7 @@ bank_token_name() {  # the new token file's name: one per principal
     # recommends, else shared.
     case "$CLIENTS" in
         claude) printf '%s' claude-code ;;
-        claude-desktop|codex|gemini) printf '%s' "$CLIENTS" ;;
+        claude-desktop|codex|gemini|antigravity) printf '%s' "$CLIENTS" ;;
         generic) printf '%s' mcp-client ;;
         *) printf '%s' shared ;;
     esac
@@ -1629,6 +1631,9 @@ if [ -z "$CLIENT" ]; then
                 CLIENT="${CLIENT:+$CLIENT,}$detected_client"
             fi
         done
+        if [ -d "$HOME/.gemini/config" ] && [ "$TRANSPORT" = shim ]; then
+            CLIENT="${CLIENT:+$CLIENT,}antigravity"
+        fi
         CLIENT="${CLIENT:-generic}"
         echo "Unattended default: clients=$CLIENT (installed CLIs; generic when none are found)."
     else
@@ -1642,6 +1647,7 @@ if [ -z "$CLIENT" ]; then
         echo "  4) Other MCP agent  Cursor / Windsurf / Zed / Copilot CLI / anything else:"
         echo "                      prints ready-to-paste config, offers the standing block"
         echo "  5) Claude Desktop   MCP entry written to claude_desktop_config.json (no hook system)"
+        [ ! -d "$HOME/.gemini/config" ] || echo "  6) Google Antigravity (stdio shim)"
         echo ""
         while [ -z "$CLIENT" ]; do
             printf 'Select one or more - e.g. "1 2" or "1,3" (Enter = 1): '
@@ -1655,18 +1661,23 @@ if [ -z "$CLIENT" ]; then
                     2) picked="$picked codex" ;;
                     3) picked="$picked gemini" ;;
                     4) picked="$picked generic" ;;
+                    6) picked="$picked antigravity" ;;
                     5) picked="$picked claude-desktop" ;;
                     *) bad=1 ;;
                 esac
             done
             if [ -n "$bad" ] || [ -z "$picked" ]; then
-                echo "  please answer with numbers 1-5 (e.g. \"1 3\")"
+                echo "  please answer with numbers 1-6 (e.g. \"1 3\")"
             else
                 CLIENT="$(printf '%s' "$picked" | tr ' ' ',')"
                 CLIENT_EXPLICIT=1
             fi
         done
     fi
+fi
+# Revisit automatic detection on an upgrade, never an explicit client list.
+if [ -n "${restored_client:-}" ] && [ -z "$CLIENT_EXPLICIT" ] && [ -d "$HOME/.gemini/config" ] && [ "$TRANSPORT" = shim ]; then
+    CLIENT="$CLIENT,antigravity"
 fi
 CLIENTS="$(normalize_clients "$CLIENT")"
 CLIENT_LIST="$(printf '%s' "$CLIENTS" | tr ' ' ',')"
@@ -2323,6 +2334,7 @@ case "$CLIENTS" in
     claude-desktop) WRITER_ID=claude-desktop ;;
     codex)  WRITER_ID=codex ;;
     gemini) WRITER_ID=gemini ;;
+    antigravity) WRITER_ID=antigravity ;;
     *)      WRITER_ID=mcp-client ;;
 esac
 # >>> managed configuration >>>
@@ -2803,6 +2815,7 @@ record_client_failure() {
         claude) CLAUDE_CLIENT_FAILURE="$2" ;;
         claude-desktop) DESKTOP_CLIENT_FAILURE="$2" ;;
         codex) CODEX_CLIENT_FAILURE="$2" ;;
+        antigravity) ANTIGRAVITY_CLIENT_FAILURE="$2" ;;
         gemini) GEMINI_CLIENT_FAILURE="$2" ;;
     esac
 }
@@ -2811,6 +2824,7 @@ client_setup_failure() {
         claude) printf '%s' "${CLAUDE_CLIENT_FAILURE:-}" ;;
         claude-desktop) printf '%s' "${DESKTOP_CLIENT_FAILURE:-}" ;;
         codex) printf '%s' "${CODEX_CLIENT_FAILURE:-}" ;;
+        antigravity) printf '%s' "${ANTIGRAVITY_CLIENT_FAILURE:-}" ;;
         gemini) printf '%s' "${GEMINI_CLIENT_FAILURE:-}" ;;
     esac
 }
@@ -3239,8 +3253,8 @@ for selected_client in $CLIENTS; do
         fi
         continue
     fi
-    if [ "$selected_client" = claude-desktop ]; then
-        # Desktop reads no standing file; the MCP instructions field is its
+    if [ "$selected_client" = claude-desktop ] || [ "$selected_client" = antigravity ]; then
+        # Neither client needs a standing file; the MCP instructions field is its
         # only briefing channel.
         continue
     fi
@@ -3505,6 +3519,36 @@ for selected_client in $CLIENTS; do
             continue
         fi ;;
     esac
+    if [ "$selected_client" = antigravity ]; then
+        if [ "$TRANSPORT" != shim ] || [ ! -d "$HOME/.gemini/config" ]; then
+            warn_client_failure antigravity "Open Antigravity to create ~/.gemini/config, then rerun with --transport shim."
+            continue
+        fi
+        ensure_shim
+        if [ -z "$SHIM_OK" ] || [ -z "$SHIM_PATH" ]; then
+            warn_client_failure antigravity "Fix the shim installation above and rerun."
+            continue
+        fi
+        ag_args=(credentials antigravity --config "$HOME/.gemini/config/mcp_config.json" --daemon-url "$CLIENT_DAEMON_URL" --command "$SHIM_PATH")
+        if [ -n "${CLIENT_ONLY:-}" ]; then
+            ag_args+=(--token-file "$TOKEN_FILE")
+        else
+            ag_args+=(--path "$HOME/.pseudolife-mcp/antigravity-local.token")
+        fi
+        ag_token=""
+        ag_tokens=""
+        if [ -z "$CLIENT_ONLY" ]; then
+            ag_token="$(desktop_token_source)"
+            ag_tokens="$(desktop_tokens_source)"
+        fi
+        if ag_report=$(PSEUDOLIFE_INSTALLER_TOKEN="$ag_token" PSEUDOLIFE_INSTALLER_TOKENS="$ag_tokens" native_helper "${ag_args[@]}"); then
+            step "Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)"
+        else
+            warn_client_failure antigravity "$(printf '%s' "$ag_report" | native_helper json-field recovery) Check ~/.gemini/config/mcp_config.json, then rerun."
+        fi
+        unset ag_token ag_tokens
+        continue
+    fi
     if [ "$selected_client" = claude-desktop ]; then
         # No `mcp add` CLI: the entry is merged into claude_desktop_config.json
         # by the native client's installer step (absolute shim path — Desktop's
@@ -4809,6 +4853,7 @@ finish_client_setup() {
             claude) label="Claude Code" ;;
             claude-desktop) label="Claude Desktop" ;;
             codex) label="Codex" ;;
+            antigravity) label="Google Antigravity" ;;
             gemini) label="Gemini CLI" ;;
         esac
         while IFS= read -r reason; do

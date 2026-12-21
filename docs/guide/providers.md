@@ -840,28 +840,25 @@ created); the token itself never goes on the command line.
 > (set `GEMINI_API_KEY`); enterprise Gemini Code Assist licenses keep
 > working unchanged.
 
-If you migrated to **Google Antigravity** (where that error points), it can
-use the same bank. Its global MCP config is
-`~/.gemini/config/mcp_config.json`:
+If you migrated to **Google Antigravity**, open it once to create
+`~/.gemini/config`. Run the installer with `--client antigravity`
+(`-Client antigravity` in PowerShell). For a remote bank, use the
+[client-only install](remote-bank.md) with that bank's daemon URL and
+private token file. Gemini CLI is optional. With no saved or explicit client
+selection, unattended shim installs detect the Antigravity config directory.
+An explicit list must include `antigravity` to select it. The `all` alias
+still selects Claude Code, Codex and Gemini CLI.
 
-```json
-{
-  "mcpServers": {
-    "pseudolife-memory": {
-      "command": "pseudolife-mcp",
-      "args": [],
-      "env": {
-        "PSEUDOLIFE_WRITER_ID": "antigravity",
-        "PSEUDOLIFE_MCP_NO_SPAWN": "1"
-      }
-    }
-  }
-}
-```
-
-For a daemon with a bearer, add `PSEUDOLIFE_MCP_TOKEN_FILE` to `env` with
-the full path of the owner-only token file, as in the Gemini CLI command
-above.
+The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
+It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
+`PSEUDOLIFE_MCP_DAEMON_URL` and, for a protected bank,
+`PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry.
+Rerunning repairs the older two-variable example when its command resolves
+to the installed launcher. If you customised the entry, check the daemon
+URL and token file together before restarting. Never point a token file at
+a different bank. A client update recognises the installed launcher and
+keeps the connection settings. The standalone `connect` command does not
+change this file.
 
 A running Antigravity picks the file up from the refresh button in
 Settings → Customizations → Installed MCP Servers, and asks per-tool

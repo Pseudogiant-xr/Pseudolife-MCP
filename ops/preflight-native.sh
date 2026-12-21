@@ -4,7 +4,7 @@
 # each prerequisite and prints the exact remediation for anything missing;
 # never installs or changes anything. Exit 0 = ready to install.
 #
-#   ops/preflight-native.sh --client claude|claude-desktop|codex|gemini|generic
+#   ops/preflight-native.sh --client claude|claude-desktop|codex|gemini|antigravity|generic
 #   (comma/space list; aliases: both = claude,codex — all = claude,codex,gemini)
 set -u
 
@@ -20,8 +20,8 @@ for tok in $(printf '%s' "$CLIENT" | tr ',' ' '); do
         all) CHECKS="$CHECKS claude codex gemini" ;;
         claude|codex|gemini) CHECKS="$CHECKS $tok" ;;
         generic) ;;  # no CLI to probe — its MCP config is pasted by hand
-        claude-desktop) ;;  # no CLI to probe: the native client writes its config
-        *) echo "invalid --client '$tok' (claude|claude-desktop|codex|gemini|generic|both|all)" >&2
+        claude-desktop|antigravity) ;;  # no CLI to probe: the native client writes its config
+        *) echo "invalid --client '$tok' (claude|claude-desktop|codex|gemini|antigravity|generic|both|all)" >&2
            exit 2 ;;
     esac
 done

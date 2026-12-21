@@ -569,7 +569,14 @@ fn choices(path: &Path) -> Result<Vec<(String, String)>, Refusal> {
     }
     if !selected.contains_key("CLIENT")
         && let Some(writer) = saved.get("PSEUDOLIFE_WRITER_ID")
-        && ["claude-code", "claude-desktop", "codex", "gemini"].contains(&writer.as_str())
+        && [
+            "claude-code",
+            "claude-desktop",
+            "codex",
+            "gemini",
+            "antigravity",
+        ]
+        .contains(&writer.as_str())
     {
         selected.insert(
             "CLIENT".into(),
@@ -639,9 +646,17 @@ fn choices(path: &Path) -> Result<Vec<(String, String)>, Refusal> {
         );
     }
     if let Some(clients) = selected.get("CLIENT")
-        && !clients
-            .split(',')
-            .all(|c| ["claude", "claude-desktop", "codex", "gemini", "generic"].contains(&c))
+        && !clients.split(',').all(|c| {
+            [
+                "claude",
+                "claude-desktop",
+                "codex",
+                "gemini",
+                "antigravity",
+                "generic",
+            ]
+            .contains(&c)
+        })
     {
         return refuse(
             "The recorded client list is invalid. Repeat the original --client/-Client flag; nothing changed.",

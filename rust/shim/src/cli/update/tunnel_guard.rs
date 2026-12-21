@@ -465,7 +465,7 @@ fn native_magic(path: &Path) -> bool {
 }
 
 fn managed_registrations(layout: &Layout, repo: Option<&Path>) -> bool {
-    runtime::registrations::find_registrations().is_ok_and(|registrations| {
+    runtime::registrations::for_update(layout, repo).is_ok_and(|registrations| {
         registrations
             .iter()
             .any(|r| matches!(r.install_kind(layout, repo), "managed" | "legacy"))

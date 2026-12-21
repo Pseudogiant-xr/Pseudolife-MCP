@@ -15,6 +15,10 @@ mod removal;
 pub(crate) struct TransactionLock(std::fs::File);
 impl TransactionLock {
     pub fn acquire(config: &Path) -> Result<Self, SetupError> {
+        Self::acquire_for(config, "Codex")
+    }
+
+    pub(crate) fn acquire_for(config: &Path, client: &str) -> Result<Self, SetupError> {
         let parent = config
             .parent()
             .ok_or_else(|| file_error(config, "parent"))?;
@@ -32,15 +36,31 @@ impl TransactionLock {
         let opened = created
             .or_else(|_| open_published_lock(&path))
             .map_err(|cause| file_error(&path, cause))?;
-        opened.file.try_lock().map_err(|_| {
-            SetupError("Another Codex setup is in progress; retry after it finishes.")
+        Self::lock(&path, opened, client)
+    }
+
+    /// Discovery must not create a lock or a client directory. Reopen the
+    /// publisher's lock and verify that it is still the same file.
+    pub(crate) fn existing_antigravity(config: &Path) -> Result<Self, SetupError> {
+        let path = config.with_file_name(".pseudolife-setup.lock");
+        let opened = open_published_lock(&path).map_err(|_| {
+            SetupError("Cannot verify Antigravity setup ownership. Let setup finish, then rerun the installer.")
         })?;
-        if state::open(&path)
-            .map_err(|cause| file_error(&path, cause))?
+        Self::lock(&path, opened, "Antigravity")
+    }
+
+    fn lock(path: &Path, opened: state::PrivateFile, client: &str) -> Result<Self, SetupError> {
+        opened.file.try_lock().map_err(|_| {
+            SetupError::detail(format!(
+                "Another {client} setup is in progress; retry after it finishes."
+            ))
+        })?;
+        if state::open(path)
+            .map_err(|cause| file_error(path, cause))?
             .identity
             != opened.identity
         {
-            return Err(file_error(&path, "changed"));
+            return Err(file_error(path, "changed"));
         }
         Ok(Self(opened.file))
     }
@@ -235,7 +255,11 @@ pub(crate) fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<(), SetupErr
         .map_err(|error| file_error(path, publish_error(error)))
 }
 
-pub(super) fn sync_parent(path: &Path) -> Result<(), SetupError> {
+pub(crate) fn move_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+    removal::restore_exclusive(from, to)
+}
+
+pub(crate) fn sync_parent(path: &Path) -> Result<(), SetupError> {
     #[cfg(unix)]
     fs::File::open(path.parent().ok_or_else(|| file_error(path, "parent"))?)
         .and_then(|file| file.sync_all())
@@ -357,6 +381,28 @@ impl PrivateEdit {
                         .is_ok_and(|opened| Some(&opened.identity) == self.identity.as_ref())
             }
         }
+    }
+
+    /// Publish only a missing credential. A crash must never leave a second
+    /// hard link that prevents the credential reader from opening it.
+    pub(crate) fn commit_missing(&mut self) -> Result<(), SetupError> {
+        if self.before.is_some() {
+            return Err(file_error(&self.path, "changed"));
+        }
+        crate::credentials::reject_ancestor_redirects(&self.path)
+            .map_err(|_| file_error(&self.path, "path"))?;
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| file_error(&self.path, "parent"))?;
+        fs::create_dir_all(parent).map_err(|_| file_error(&self.path, "parent"))?;
+        let mut staged = StagedPrivate::new(&self.path, &self.after)?;
+        removal::restore_exclusive(&staged.path, &self.path)
+            .map_err(|error| file_error(&self.path, publish_error(error)))?;
+        staged.published = true;
+        self.published_identity = Some(staged.identity.clone());
+        self.committed = true;
+        sync_parent(&self.path)
     }
 
     pub fn commit(&mut self) -> Result<(), SetupError> {

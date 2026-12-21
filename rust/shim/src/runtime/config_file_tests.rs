@@ -144,6 +144,92 @@ fn collision_preserves_the_concurrent_file_and_all_recovery_evidence() {
     assert_eq!(fs::read(recovery.join("pending")).unwrap(), b"after");
 }
 
+#[cfg(windows)]
+thread_local! {
+    static MARKER_READER: std::cell::Cell<Option<fs::File>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(windows)]
+pub(super) fn release_marker_reader(error: &std::io::Error) {
+    if let Some(reader) = MARKER_READER.take() {
+        assert_eq!(error.raw_os_error(), Some(32), "{error}");
+        drop(reader);
+    }
+}
+
+#[test]
+#[cfg(windows)]
+fn antigravity_retries_marker_cleanup_before_restarting_publication() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let f = Fixture::new();
+    let path = f.0.join("mcp_config.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    let reader = |file: &Path| {
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(file)
+            .unwrap()
+    };
+    let config_reader = reader(&path);
+    let mut opened = false;
+    let error = write_checked(
+        &path,
+        b"before",
+        b"after",
+        || {
+            MARKER_READER.set(Some(reader(&f.recovery().join(INTENT))));
+            opened = true;
+        },
+        true,
+    )
+    .unwrap_err();
+    assert!(opened);
+    assert!(
+        MARKER_READER.take().is_none(),
+        "no marker delete denial observed"
+    );
+    assert!(error.contains("os error 32"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"before");
+    assert_eq!(fs::read(f.recovery().join("pending")).unwrap(), b"after");
+    assert!(!f.recovery().join("previous").exists());
+    check_antigravity_recovery(&path).unwrap();
+    drop(config_reader);
+    write_antigravity(&path, b"before", b"after").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"after");
+    check_antigravity_recovery(&path).unwrap();
+}
+
+#[test]
+fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one() {
+    let f = Fixture::new();
+    let path = f.0.join("mcp_config.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    let error = write_checked(
+        &path,
+        b"before",
+        b"after",
+        || {
+            assert!(check_antigravity_recovery(&path).is_err());
+            fs::write(&path, b"concurrent edit").unwrap();
+        },
+        true,
+    )
+    .unwrap_err();
+    assert!(error.contains("Antigravity saved changes"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"concurrent edit");
+    check_antigravity_recovery(&path).unwrap();
+    assert_eq!(fs::read(f.recovery().join("observed")).unwrap(), b"before");
+    let previous = f.0.join("previous");
+    fs::write(&previous, b"earlier save").unwrap();
+    fs::write(&path, b"later save").unwrap();
+    restore_displaced(&path, &previous, b"after").unwrap();
+    assert_eq!(fs::read(path).unwrap(), b"later save");
+    assert_eq!(fs::read(previous).unwrap(), b"earlier save");
+}
+
 #[test]
 fn replacement_conflict_keeps_observed_and_actual_displaced_contents() {
     let f = Fixture::new();

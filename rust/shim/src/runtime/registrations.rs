@@ -22,6 +22,20 @@ impl Registration {
     /// Classify installed legacy registrations by their on-disk distribution
     /// records. Never execute an interpreter, pip or pipx to perform a probe.
     pub fn install_kind(&self, layout: &Layout, repo: Option<&Path>) -> &'static str {
+        // Antigravity is registered directly, never migrated from Python.
+        // A bare guide command counts only when PATH reaches this launcher.
+        if self.client == "antigravity" {
+            return if self.args.is_empty()
+                && self.cwd.is_none()
+                && self.env["PSEUDOLIFE_WRITER_ID"] == "antigravity"
+                && self.env["PSEUDOLIFE_MCP_NO_SPAWN"] == "1"
+                && antigravity_launcher(&self.command, &layout.launcher)
+            {
+                "managed"
+            } else {
+                "unmanaged"
+            };
+        }
         if self.managed(layout) {
             return "managed";
         }
@@ -425,8 +439,47 @@ fn add_registration(
     });
     Ok(())
 }
+pub(crate) fn antigravity_launcher(command: &str, launcher: &Path) -> bool {
+    let path = Path::new(command);
+    (path.is_absolute() && same_path(path, launcher))
+        || (command == "pseudolife-mcp"
+            && absolute_command(command).is_some_and(|p| same_path(&p, launcher)))
+}
+
 pub fn find_registrations() -> Result<Vec<Registration>> {
-    find_selected_registrations(|_| true)
+    discover(None)
+}
+
+/// Update and its tunnel guard must agree about whether the launcher moves.
+/// Unknown pins still block pruning and the installer's exposure checks.
+pub(crate) fn for_update(layout: &Layout, repo: Option<&Path>) -> Result<Vec<Registration>> {
+    discover(Some((layout, repo)))
+}
+
+fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration>> {
+    let mut found = find_selected_registrations(|_| true)?;
+    // Update, tunnel checks and pruning need this evidence. The installer’s
+    // selected migration and connect must never rewrite an Antigravity entry.
+    let path = home().join(".gemini/config/mcp_config.json");
+    let registration = check_antigravity_recovery(&path)
+        .or_else(|_| {
+            // Initial discovery runs before the update lock. A live
+            // publisher can still own the marker or have just cleared it.
+            let _owner = crate::setup::files::TransactionLock::existing_antigravity(&path)
+                .map_err(|error| error.to_string())?;
+            check_antigravity_recovery(&path)
+        })
+        .and_then(|()| json_registrations("antigravity", path, &[SERVER], &mut found));
+    if let Err(error) = registration
+        && !update.is_some_and(|(layout, repo)| {
+            found
+                .iter()
+                .any(|r| matches!(r.install_kind(layout, repo), "managed" | "legacy"))
+        })
+    {
+        return Err(error);
+    }
+    Ok(found)
 }
 /// As `find_registrations`, reading only the files of the clients `selected`
 /// admits, so an unreadable configuration of another client cannot block them.
@@ -493,11 +546,13 @@ pub fn migrated_args(args: &[String]) -> &[String] {
 }
 
 pub use super::config_file::write_config;
+pub(crate) use super::config_file::{check_antigravity_recovery, write_antigravity};
 
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
     let result = (|| -> Result<Value> {
         let args = migrated_args(&registration.args);
-        if same_path(Path::new(&registration.command), &layout.launcher)
+        if (same_path(Path::new(&registration.command), &layout.launcher)
+            || registration.client == "antigravity")
             && args == registration.args
             && registration.cwd.is_none()
         {
