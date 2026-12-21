@@ -3101,6 +3101,12 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                            archive="missing" if route == "fallback" else "ok")
         retry = ["--rollback-return", activation]
         cmd = [binary, "update", "--json"]
+        log = Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "unattended-update.log"
+
+        def logged():
+            return log.read_text(encoding="utf-8") if log.exists() else ""
+
+        assert not logged()
         with subprocess.Popen([*cmd, "--unattended", "--tag", target], cwd=repo,
                               env=dict(env, FIXTURE_PAUSE_SCHEDULE="1"), text=True,
                               stdout=subprocess.PIPE) as scheduled:
@@ -3162,12 +3168,26 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             if ambiguous:
                 assert scheduled.returncode == 2 and "Recovery is pending" in output
                 assert f"--rollback-return {activation}" in output
+                cause, = [step.removeprefix("WARNING: ") for step in json.loads(output)["steps"]
+                          if "Recovery is pending" in step]
+                command, = [line for line in cause.splitlines() if "--rollback-return" in line]
+                first = logged()
+                # A fresh scheduler encounters the same journal at entry.
+                again = run("--unattended", "--tag", target)
+                assert again.returncode == 2 and "WARNING: " + cause in json.loads(again.stdout)["steps"]
+                both = logged()
+                assert both.startswith(first)
+                for entry in (first, both[len(first):]):
+                    assert entry.count(cause) == entry.count(command) == 1
+                    assert env["PSEUDOLIFE_MCP_TOKEN"] not in entry
+                assert not _native_requests(env) and not stages(json.loads(path.read_text()))
             assert not stages(state) and pending.exists()
             assert _labels(path)["org.pseudolife.activation"] == activation
             if ambiguous:
                 for args in ([], retry):
                     assert "Recovery is pending" in run(*args).stdout
                     assert pending.exists()
+                    assert logged() == both
                 _edit(path, lambda s: s.update(failure=""))
             assert "could not reach GitHub" in run().stdout  # Discovery is deliberately offline.
             assert run("--check", "--tag", "0.30.0").returncode == 3

@@ -1003,6 +1003,15 @@ impl Update {
             self.deploy_release(None, None, None)
         }
     }
+    // Entry and full handoff run before run_unattended opens its step log.
+    fn check_early_return_recovery(&mut self) -> Result<()> {
+        self.check_return_recovery().inspect_err(|error| {
+            if self.o.unattended {
+                unattended::log_line(&format!("stopped: {error}"));
+            }
+        })
+    }
+
     pub fn execute(&mut self) -> Result<()> {
         self.o.validate()?;
         if let Some(id) = self.o.rollback_return.clone() {
@@ -1012,7 +1021,7 @@ impl Update {
         }
         if self.o.return_to_release || release::return_pending() {
             let lock = UpdateLock::acquire()?;
-            self.check_return_recovery()?;
+            self.check_early_return_recovery()?;
             if self.o.return_to_release {
                 lock.inherit_by_children()?;
                 self.o.daemon_only = true;

@@ -326,7 +326,7 @@ impl Update {
         // A rollback can interrupt preflight. Reconcile it here, before a
         // staged client can mistake its parent's lock for another updater.
         if super::release::return_pending() {
-            self.check_return_recovery()?;
+            self.check_early_return_recovery()?;
             if self.full_handoff_target().as_ref() != Some(&target) {
                 return Ok(false);
             }
