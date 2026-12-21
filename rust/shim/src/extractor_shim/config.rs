@@ -23,9 +23,13 @@ impl Kind {
     pub fn prefix(self) -> String {
         format!("PSEUDOLIFE_{}_SHIM_", self.name().to_uppercase())
     }
+    /// The models this kind lists, in the order /models names them after
+    /// the launch model: written from ops/extractor_catalogue.toml by
+    /// ops/gen_extractor_catalogue.py, so edit the catalogue, not them.
     pub fn models(self) -> &'static [&'static str] {
         match self {
             Self::Claude => &[
+                // >>> extractor catalogue: claude shim models >>>
                 "claude-opus-5",
                 "claude-opus-5-5",
                 "claude-sonnet-5-5",
@@ -34,14 +38,17 @@ impl Kind {
                 "claude-haiku-4-5",
                 "claude-fable-5-1",
                 "claude-fable-5",
+                // <<< extractor catalogue: claude shim models <<<
             ],
             Self::Codex => &[
+                // >>> extractor catalogue: openai shim models >>>
                 "gpt-5.6-sol",
                 "gpt-5.6-terra",
                 "gpt-5.6-luna",
                 "gpt-6-sol",
                 "gpt-6-luna",
                 "gpt-6.1-sol",
+                // <<< extractor catalogue: openai shim models <<<
             ],
         }
     }
