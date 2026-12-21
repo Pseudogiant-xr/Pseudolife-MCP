@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "79bea9165374a775",
+  "fingerprint": "49fa5de32eedde8c",
+  "reason": "Add offline test_profile_bank.py to the existing inventory pytest invocation. Windows measured 0.17 seconds for 16 passing tests and one POSIX skip. The POSIX case adds two 0.2-second deadlines. No new setup, job or benchmark run."
+}

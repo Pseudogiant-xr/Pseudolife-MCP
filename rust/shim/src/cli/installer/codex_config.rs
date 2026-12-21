@@ -59,9 +59,15 @@ pub(super) fn codex_home() -> Result<PathBuf, SetupError> {
 /// as the Python setup retried `os.replace`. Every other refusal returns
 /// at once; the writer itself refuses content that changed since `before`.
 pub(super) fn write_retrying(path: &Path, before: &[u8], after: &[u8]) -> Result<PathBuf, String> {
+    retry_sharing(|| crate::runtime::registrations::write_config(path, before, after))
+}
+
+pub(super) fn retry_sharing(
+    write: impl Fn() -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
     let mut attempts = 0;
     loop {
-        match crate::runtime::registrations::write_config(path, before, after) {
+        match write() {
             Err(error) if attempts < 40 && held_open(&error) => {
                 attempts += 1;
                 std::thread::sleep(std::time::Duration::from_millis(50));

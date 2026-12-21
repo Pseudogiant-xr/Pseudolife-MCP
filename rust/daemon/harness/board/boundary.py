@@ -110,6 +110,9 @@ SELECTIONS: dict[str, Selection] = {
     "t3-rings": Selection(
         "board::t3_db_tests::", False, True,
         "the T3 ring agreement, turn counters and T3 rings (board wake phase 2a)"),
+    "conductor-reminder": Selection(
+        "board::conductor::db_tests::", False, True,
+        "who the per-prompt conductor reminder reaches: the grant matrix and its off-states"),
 }
 
 # What the Linux cli-store parity shard runs (rust.yml "Board database
@@ -119,7 +122,7 @@ SELECTIONS: dict[str, Selection] = {
 CI: tuple[str, ...] = (
     "conductor-authority",
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
-    "host-identity", "episode-rows", "t3-rings",
+    "host-identity", "episode-rows", "t3-rings", "conductor-reminder",
 )
 # Registered selections CI leaves out, each with the reason.
 NOT_IN_CI: dict[str, str] = {}

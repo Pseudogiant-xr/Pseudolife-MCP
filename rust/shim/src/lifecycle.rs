@@ -449,6 +449,17 @@ pub fn spawn_settings(
         Err(_) => (None, Some(INVALID_SERVE_COMMAND_NOTE)),
     }
 }
+fn startup_remedy(
+    reason: Option<&'static str>,
+    url_set: bool,
+    credential_set: bool,
+) -> Option<String> {
+    if reason == Some(NO_SPAWN_SET) && !url_set && !credential_set {
+        return Some("This shim started with PSEUDOLIFE_MCP_NO_SPAWN set, without PSEUDOLIFE_MCP_DAEMON_URL or a credential. It tried the default local daemon. For a remote or protected bank, rerun the installer for this client with the intended daemon URL and its private token file, then restart the session (PSEUDOLIFE_MCP_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE).".into());
+    }
+    unreachable_remedy(reason)
+}
+
 /// What the instructions tell the client's agent when no local daemon
 /// answered and nothing started one: the cause and the one fix. `None` for a
 /// configured launch, which either started a daemon or failed fatally.
@@ -1074,7 +1085,12 @@ impl Runtime {
         let health = ensure_daemon(&url, &mut control, &options).await?;
         let mut instructions_note = String::new();
         if health.is_none()
-            && let Some(remedy) = unreachable_remedy(remedy_reason)
+            && let Some(remedy) = startup_remedy(
+                remedy_reason,
+                std::env::var_os("PSEUDOLIFE_MCP_DAEMON_URL").is_some(),
+                std::env::var_os("PSEUDOLIFE_MCP_TOKEN_FILE").is_some()
+                    || std::env::var_os("PSEUDOLIFE_MCP_TOKEN").is_some(),
+            )
         {
             instructions_note = remedy;
         }
@@ -1696,6 +1712,19 @@ pub fn launcher_command_for(launcher: &Path, found: Option<&Path>) -> String {
 
 #[cfg(test)]
 mod local_remedy_tests {
+    #[test]
+    fn no_spawn_without_connection_settings_names_both() {
+        let note = super::startup_remedy(Some(super::NO_SPAWN_SET), false, false).unwrap();
+        for (url, credential) in [(true, false), (false, true), (true, true)] {
+            assert_eq!(
+                super::startup_remedy(Some(super::NO_SPAWN_SET), url, credential),
+                super::unreachable_remedy(Some(super::NO_SPAWN_SET))
+            );
+        }
+        assert!(note.contains("PSEUDOLIFE_MCP_DAEMON_URL"));
+        assert!(note.contains("PSEUDOLIFE_MCP_TOKEN_FILE"));
+    }
+
     #[test]
     fn the_local_remedy_starts_the_existing_containers_and_recreates_nothing() {
         // A Compose `up` from the base file recreated the daemon on that

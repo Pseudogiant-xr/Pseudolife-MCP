@@ -4,7 +4,7 @@
 # each prerequisite and prints the exact remediation for anything missing;
 # never installs or changes anything. Exit 0 = ready to install.
 #
-#   ops\preflight-native.ps1 -Client claude|claude-desktop|codex|gemini|generic
+#   ops\preflight-native.ps1 -Client claude|claude-desktop|codex|gemini|antigravity|generic
 #   (comma/space list; aliases: both = claude,codex — all = claude,codex,gemini)
 
 param(
@@ -21,9 +21,9 @@ foreach ($tok in ($Client -split '[,\s]+' | Where-Object { $_ })) {
         "all" { $checks += @("claude", "codex", "gemini") }
         { $_ -in "claude", "codex", "gemini" } { $checks += $_ }
         "generic" { }  # no CLI to probe — its MCP config is pasted by hand
-        "claude-desktop" { }  # no CLI to probe: the native client writes its config
+        { $_ -in "claude-desktop", "antigravity" } { }  # no CLI to probe: the native client writes its config
         default {
-            Write-Host "invalid -Client '$tok' (claude|claude-desktop|codex|gemini|generic|both|all)"
+            Write-Host "invalid -Client '$tok' (claude|claude-desktop|codex|gemini|antigravity|generic|both|all)"
             exit 2
         }
     }

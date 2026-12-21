@@ -13,6 +13,89 @@ pub(super) fn write_config_with(
     after: &[u8],
     before_replace: impl FnOnce(),
 ) -> Result<PathBuf> {
+    write_checked(path, before, after, before_replace, false)
+}
+
+pub(crate) fn write_antigravity(path: &Path, before: &[u8], after: &[u8]) -> Result<PathBuf> {
+    write_checked(path, before, after, || {}, true)
+}
+
+const INTENT: &str = "antigravity.intent";
+
+/// Never infer completion from the live JSON. The displaced save may be
+/// under pending (exchange), previous (backup), or contested (restore).
+pub(crate) fn check_antigravity_recovery(path: &Path) -> Result<()> {
+    let parent = path.parent().ok_or("client config has no parent")?;
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_error(e)),
+    };
+    for item in entries {
+        let item = item.map_err(io_error)?;
+        if !item
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".client-native-backup-")
+            || !item.file_type().map_err(io_error)?.is_dir()
+        {
+            continue;
+        }
+        let dir = item.path();
+        if dir.join(INTENT).try_exists().map_err(io_error)?
+            || (dir.join("contested").try_exists().map_err(io_error)?
+                && dir.join("previous").try_exists().map_err(io_error)?)
+        {
+            return Err(format!(
+                "Interrupted Antigravity recovery. Preserve any current mcp_config.json, compare it with observed, pending, previous and contested where present in {}, restore the intended settings, then move that backup directory outside the config folder and retry.",
+                dir.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn start_replacement(recovery: &Path) -> Result<()> {
+    use crate::setup::files::{create_exclusive, sync_parent};
+    let intent = recovery.join(INTENT);
+    create_exclusive(&intent, b"1")
+        .and_then(|()| sync_parent(&intent))
+        .and_then(|()| sync_parent(recovery))
+        .map_err(|e| e.to_string())
+}
+
+fn finish_replacement(recovery: &Path, retry_cleanup: bool) -> Result<()> {
+    use crate::setup::files::sync_parent;
+    let intent = recovery.join(INTENT);
+    // Persist both sides of the rename before clearing the refusal.
+    sync_parent(recovery)
+        .and_then(|()| sync_parent(&intent))
+        .map_err(|e| e.to_string())?;
+    // A reader can deny deletion even after a verified no-move refusal.
+    // Keep both locks and retry only cleanup. Re-entering publication with
+    // the marker still present would look like an interrupted replacement.
+    let mut retries = if retry_cleanup { 40 } else { 0 };
+    loop {
+        match fs::remove_file(&intent) {
+            Err(e) if retries > 0 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                #[cfg(all(test, windows))]
+                tests::release_marker_reader(&e);
+                retries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            result => break result.map_err(io_error)?,
+        }
+    }
+    sync_parent(&intent).map_err(|e| e.to_string())
+}
+
+fn write_checked(
+    path: &Path,
+    before: &[u8],
+    after: &[u8],
+    before_replace: impl FnOnce(),
+    restore_conflicts: bool,
+) -> Result<PathBuf> {
     // The folders on the way as the path names them, before resolving it: a
     // link there is followed only when no other account can change it
     // (`private_path`). Resolving first would hide such a link. The file
@@ -110,18 +193,22 @@ pub(super) fn write_config_with(
         }
     }
     #[cfg(windows)]
-    if meta.is_some() {
+    let original_id = if meta.is_some() {
         use std::os::windows::fs::OpenOptionsExt;
         let opened = fs::OpenOptions::new()
             .read(true)
             .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&target)
             .map_err(io_error)?;
-        windows_config_security::validate(&opened, true).map_err(|error| {
-            let shown = display_path(&target);
-            format!("{shown}: {}", error.replace("<path>", &shown))
-        })?;
-    }
+        Some(
+            windows_config_security::validate(&opened, true).map_err(|error| {
+                let shown = display_path(&target);
+                format!("{shown}: {}", error.replace("<path>", &shown))
+            })?,
+        )
+    } else {
+        None
+    };
     let recovery = parent.join(format!(".client-native-backup-{}", uuid::Uuid::new_v4()));
     crate::board::state::private_dir(&recovery).map_err(str::to_owned)?;
     let observed = recovery.join("observed");
@@ -138,17 +225,50 @@ pub(super) fn write_config_with(
     if let Some(meta) = &meta {
         keep_group_and_mode(&opened.file, &target, meta).map_err(io_error)?;
     }
-    drop(opened);
+    #[cfg(windows)]
+    let pending_id = opened.identity;
+    drop(opened.file);
     let result = (|| {
         if read_optional(&target)?.as_deref().unwrap_or_default() != before {
             return Err(
                 "client configuration changed during the edit; newer content was preserved".into(),
             );
         }
+        let replacing = restore_conflicts && meta.is_some();
+        if replacing {
+            start_replacement(&recovery)?;
+        }
         before_replace();
         let backup = if meta.is_some() {
-            replace_preserving(&target, &pending, &previous).map_err(io_error)?;
+            if let Err(error) = replace_preserving(&target, &pending, &previous) {
+                // Retry only a clean refusal: the original and staged file
+                // must both be back at their original names, unchanged.
+                #[cfg(windows)]
+                if replacing
+                    && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+                    && fs::symlink_metadata(&previous)
+                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                    && fs::File::open(&target).is_ok_and(|file| {
+                        windows_config_security::validate(&file, true)
+                            .is_ok_and(|id| Some(id) == original_id)
+                    })
+                    && crate::board::state::open(&pending)
+                        .is_ok_and(|file| file.identity == pending_id)
+                    && read_optional(&target)?.as_deref() == Some(before)
+                    && read_optional(&pending)?.as_deref() == Some(after)
+                {
+                    finish_replacement(&recovery, true)?;
+                }
+                return Err(io_error(error));
+            }
             if read_optional(&previous)?.as_deref() != Some(before) {
+                if restore_conflicts {
+                    restore_displaced(&target, &previous, after)?;
+                    if !previous.try_exists().map_err(io_error)? {
+                        finish_replacement(&recovery, false)?;
+                    }
+                    return Err("Antigravity saved changes during replacement. Review the current configuration and retry.".into());
+                }
                 return Err("client configuration changed during replacement; the actual displaced file was preserved; review the recovery copy before retrying".into());
             }
             // The displaced file kept the original's mode or ACL, which may
@@ -156,6 +276,9 @@ pub(super) fn write_config_with(
             // Best effort: a backup left as it was is kept, never pruned.
             make_backup_private(&previous);
             previous
+        } else if restore_conflicts {
+            crate::setup::files::move_exclusive(&pending, &target).map_err(io_error)?;
+            observed.clone()
         } else {
             // Atomic create-if-absent: a concurrent new file is never replaced.
             fs::hard_link(&pending, &target).map_err(io_error)?;
@@ -165,6 +288,9 @@ pub(super) fn write_config_with(
             return Err(
                 "client configuration changed after the edit; newer content was preserved".into(),
             );
+        }
+        if replacing {
+            finish_replacement(&recovery, false)?;
         }
         Ok(backup)
     })();
@@ -179,6 +305,23 @@ pub(super) fn write_config_with(
         complete_backup(&target, backup);
     }
     result.map_err(|error: String| format!("{error}; recovery files: {}", recovery.display()))
+}
+
+/// A save raced the final comparison. Inspect the file we actually moved,
+/// never replace a later save, and retain both versions on any failure.
+fn restore_displaced(target: &Path, previous: &Path, after: &[u8]) -> Result<()> {
+    use crate::setup::files::{move_exclusive, read_config, sync_parent};
+    let held = previous.with_file_name("contested");
+    move_exclusive(target, &held).map_err(io_error)?;
+    let source = if read_config(&held).is_ok_and(|bytes| bytes.as_deref() == Some(after)) {
+        previous
+    } else {
+        &held
+    };
+    move_exclusive(source, target).map_err(|_| {
+        "Concurrent save during recovery. Review the active file and retained versions before retrying.".to_owned()
+    })?;
+    sync_parent(target).map_err(|e| e.to_string())
 }
 
 /// Why this user cannot simply replace a client config another account owns.
@@ -660,7 +803,7 @@ mod windows_config_security {
     /// lets other accounts write it: true for a client's own configuration,
     /// which the client already trusts as it is; false for this tool's own
     /// backups, which must be private.
-    pub(super) fn validate(file: &fs::File, others_may_write: bool) -> Result<()> {
+    pub(super) fn validate(file: &fs::File, others_may_write: bool) -> Result<(u32, u32, u32)> {
         let invalid = if others_may_write {
             "its owner and permissions could not be read, so it was not replaced; check that this account can read its security settings (icacls \"<path>\"), then retry"
         } else {
@@ -740,10 +883,15 @@ mod windows_config_security {
             {
                 return Err(if others_may_write { not_owner } else { invalid }.into());
             }
+            let identity = (
+                info.dwVolumeSerialNumber,
+                info.nFileIndexHigh,
+                info.nFileIndexLow,
+            );
             if others_may_write {
                 // Who else may write it is not a reason to refuse (see
                 // write_config_with); nothing below applies.
-                return Ok(());
+                return Ok(identity);
             }
             let acl_start = dacl as usize;
             let acl_end = acl_start + (*dacl).AclSize as usize;
@@ -800,7 +948,7 @@ mod windows_config_security {
                     return Err(invalid.into());
                 }
             }
-            Ok(())
+            Ok(identity)
         }
     }
 }
