@@ -1842,9 +1842,6 @@ if args == ["update", "--client-handoff-protocols"]:
     print(cfg["version"])
     print(" ".join(cfg["protocols"]))
     sys.exit(0)
-if cfg.get("exec_client"):
-    pathlib.Path(cfg["record"]).with_suffix(".started").touch()
-    os.execv(cfg["exec_client"], [cfg["exec_client"], *args])
 record = {"argv": args, "pid": os.getpid(),
           "handoff": os.environ.get("PSEUDOLIFE_UPDATE_HANDOFF"),
           "report_env": os.environ.get("PSEUDOLIFE_UPDATE_HANDOFF_REPORT"),
@@ -1901,6 +1898,11 @@ if cfg.get("prompt"):
     print(cfg["prompt"], flush=True)
     record["answer"] = sys.stdin.readline().strip()
 save()
+if cfg.get("exec_client"):
+    if os.name == "nt":
+        import subprocess
+        sys.exit(subprocess.call([cfg["exec_client"], *args]))
+    os.execv(cfg["exec_client"], [cfg["exec_client"], *args])
 print(f"fixture {cfg['version']} updater: the newer code ran the daemon step", flush=True)
 if cfg.get("report") is not None and record["report_env"]:
     pathlib.Path(record["report_env"]).write_text(json.dumps(cfg["report"]))
@@ -3070,12 +3072,11 @@ def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path)
         assert not json.loads(path.read_text()).get("pg_ups")
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Unix lock inheritance after killing the rollback parent")
-@pytest.mark.parametrize("route", ["local", "fallback", "child"])
-@pytest.mark.parametrize("ambiguous", [False, True])
+@pytest.mark.parametrize("route,ambiguous", [
+    ("local", False), ("local", True), ("fallback", False),
+    ("child", False), ("child", True), ("busy", False),
+])
 def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
-    import fcntl
-
     binary = _native_binary()
     if not binary:
         pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
@@ -3111,30 +3112,56 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                 with subprocess.Popen([*cmd, *retry], cwd=repo, env=env,
                                       stdout=subprocess.DEVNULL) as rollback:
                     try:
-                        _await_file(path.with_name("compose-running"), rollback)
+                        marker = path.with_name("compose-running")
+                        _await_file(marker, rollback)
+                        if os.name == "nt":
+                            import _winapi
+                            compose = _winapi.OpenProcess(0x100000, False, int(marker.read_text()))
                         assert json.loads(pending.read_text())["rollback_from"] == "release-container"
                     finally:
                         rollback.kill()
                         rollback.wait(timeout=15)
-                        path.with_name("release-compose").touch()
-                _await_file(path.with_name("compose-settled"), scheduled)
-                # Wait for the orphaned Compose process to close its inherited descriptor.
-                with (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update.lock").open("a+b") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
+                        if os.name != "nt":
+                            path.with_name("release-compose").touch()
+                if os.name == "nt":
+                    # The updater job must terminate Compose without releasing the barrier.
+                    try:
+                        assert _winapi.WaitForSingleObject(compose, 15000) == 0
+                        assert not path.with_name("compose-settled").exists()
+                    finally:
+                        _winapi.CloseHandle(compose)
+                else:
+                    import fcntl
+                    _await_file(path.with_name("compose-settled"), scheduled)
+                    # Wait for the orphan to close its inherited descriptor.
+                    with (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update.lock").open("a+b") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
                 state = _edit(path, lambda s: s.update(
                     calls=[], hold_recreate=False, interrupted_recreate=False, next_release=target,
                     failure="ambiguous_project_daemon" if ambiguous else ""))
                 assert state["running"]["Id"] == "release-container"
+                if route == "busy":
+                    with _held_update_lock(env) as holder:
+                        path.with_name("resume").touch()
+                        output, _ = scheduled.communicate(timeout=90)
+                        assert scheduled.returncode == 4 and f"pid {holder}" in output
             finally:
                 path.with_name("resume").touch()
-            output, _ = scheduled.communicate(timeout=90)
+            if route != "busy":
+                output, _ = scheduled.communicate(timeout=90)
         state = json.loads(path.read_text())
-        assert (Path(env["HOME"]) / "child-runs.started").exists() == (route == "child")
+        if route == "child" and not ambiguous:
+            child, = _child_runs(env)
+            assert child["lock_held"] and child["handoff"] == child["lock_pid"] == str(scheduled.pid)
+        else:
+            assert not _child_runs(env)
         if route == "fallback":
             assert "could not fetch release" in output
-        if route == "child" or ambiguous:
-            assert scheduled.returncode == 2
-            assert ("another pseudolife-mcp update" if route == "child" else "Recovery is pending") in output
+        if route == "busy" or ambiguous:
+            assert not _native_requests(env)
+            if ambiguous:
+                assert scheduled.returncode == 2 and "Recovery is pending" in output
+                assert f"--rollback-return {activation}" in output
             assert not stages(state) and pending.exists()
             assert _labels(path)["org.pseudolife.activation"] == activation
             if ambiguous:

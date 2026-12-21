@@ -184,7 +184,7 @@
       },
       "test-lite-macos": {
         "minutes": 22.197,
-        "estimate": "21 December 2026. Retain the previous 22.1 minutes and add 0.097 minute for both updater child-lock tests. The exact selection took 4.13 seconds with the existing debug client on the Linux dev box at fa6b33f91. Applying the previous estimate's 40% runner allowance gives 5.782 seconds, rounded up to 0.097 minute. Remeasure on hosted macOS."
+        "estimate": "21 December 2026. Run 50651429582 took 1114 seconds including 43.10 seconds for the two updater lock cases (4.13 seconds on Linux). All eight cases with two workers took 17.98 seconds on the Linux dev box. Applying the same hosted ratio gives 188 seconds for that step and about 21 minutes total, within the existing 22.197 minutes. Remeasure on hosted macOS."
       },
       "frontend": {
         "minutes": 0.5

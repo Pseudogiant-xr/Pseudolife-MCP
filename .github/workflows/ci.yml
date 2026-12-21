@@ -924,7 +924,8 @@ jobs:
         run: |
           export PSEUDOLIFE_UPDATE_TEST_BINARY="$PSEUDOLIFE_NATIVE_TEST_BINARY"
           test -x "$PSEUDOLIFE_UPDATE_TEST_BINARY"
-          python -m pytest -q rust/cli_harness/test_update_transactions_part2.py::test_return_to_release_child_keeps_lock -ra
+          python -m pytest -q -n 2 --dist worksteal rust/cli_harness/test_update_transactions_part2.py::test_return_to_release_child_keeps_lock \
+            rust/cli_harness/test_update_transactions_part2.py::test_return_to_release_scheduled_recovery -ra
 
       - name: Hook, installer and embedded-provider tests
         # The plugin hooks' BSD branches (stat -f, base64 -D, shasum,

@@ -313,16 +313,24 @@ impl Update {
 
     /// Runs the whole update with release `target`'s own updater; `true` when
     /// it ran (its result is now this run's), `false` to continue here.
-    pub(super) fn full_handoff(&mut self) -> bool {
+    pub(super) fn full_handoff(&mut self) -> super::Result<bool> {
         let Some(target) = self.full_handoff_target() else {
-            return false;
+            return Ok(false);
         };
         let own = env!("CARGO_PKG_VERSION");
         // Held until the child exits; the child borrows it. A busy lock is
         // left to this run's own code, which reports it as it always has.
         let Ok(lock) = UpdateLock::acquire() else {
-            return false;
+            return Ok(false);
         };
+        // A rollback can interrupt preflight. Reconcile it here, before a
+        // staged client can mistake its parent's lock for another updater.
+        if super::release::return_pending() {
+            self.check_return_recovery()?;
+            if self.full_handoff_target().as_ref() != Some(&target) {
+                return Ok(false);
+            }
+        }
         let layout = crate::runtime::default_layout();
         let staging = layout
             .as_ref()
@@ -334,7 +342,7 @@ impl Update {
                 self.note(format!(
                     "could not prepare a folder for release {target}'s client ({why}); this update continues with {own}'s code"
                 ));
-                return false;
+                return Ok(false);
             }
         };
         // The child keeps the lock's open file even if this process is
@@ -368,7 +376,7 @@ impl Update {
         let (code, report, failure) = match attempt {
             Attempt::Fallback(note) => {
                 self.note(note);
-                return false;
+                return Ok(false);
             }
             Attempt::Ran {
                 code,
@@ -379,7 +387,7 @@ impl Update {
         drop(staging);
         drop(lock);
         self.adopt(&target, code, report, failure, quiet);
-        true
+        Ok(true)
     }
 
     /// A step that an unattended run also writes to its log: the hand-off

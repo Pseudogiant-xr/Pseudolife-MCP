@@ -212,7 +212,8 @@ elif a[:1]==["compose"]:
    if previous and previous not in s["images"].values():s.setdefault("orphaned",[]).append(previous)
  elif "up" in a:
   if s.get("hold_recreate"):
-   p.with_name("compose-running").touch()
+   p.with_name("compose-pid").write_text(str(os.getpid()))
+   p.with_name("compose-pid").replace(p.with_name("compose-running"))
    deadline=time.monotonic()+30
    while not p.with_name("release-compose").exists() and time.monotonic()<deadline:time.sleep(.02)
    mark="compose-settled"

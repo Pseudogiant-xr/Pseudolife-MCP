@@ -1032,7 +1032,7 @@ impl Update {
         }
         // A newer release's own updater runs the whole update, daemon step
         // included; it reports what it did, so nothing follows here.
-        if self.full_handoff() {
+        if self.full_handoff()? {
             return Ok(());
         }
         if self.o.unattended {
