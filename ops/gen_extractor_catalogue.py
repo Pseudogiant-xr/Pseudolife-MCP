@@ -675,10 +675,10 @@ STEPS: tuple[tuple[tuple[str, ...], str], ...] = (
      "for static-build-linux.json (a Linux dev box) and once on Windows for static-build-windows.json (the "
      "Windows dev VM)."),
     (("rust/daemon/harness/goldens/config-knobs.json",),
-     "Re-record the knob table's echoes: build the daemon test binary (`cargo test -p pseudolife-daemon "
-     "--bin pseudolife-daemon --no-run` in rust/, on a dev machine), run `PL_CONFIG_KNOBS_WRITE=1 <binary> "
-     "--exact config_io::tests::record_config_knobs` there outside CI, then check it with "
-     "`python rust/daemon/harness/gen_config_knobs.py --rust-test-bin <binary>`."),
+     "Re-record the knob table's echoes as the deliberate update rust/daemon/README.md describes: from "
+     "rust/ on a dev machine, run `cargo test -p pseudolife-daemon --bin pseudolife-daemon "
+     "config_io::tests::record_config_knobs -- --exact` with the write opt-in that README names, outside CI "
+     "and Nextest, then run it again without the opt-in to check it."),
     (("evals/claude_shim.py", "evals/codex_shim.py"),
      "Re-record the Python shims' contract snapshots: `python rust/extractor_harness/run.py --binary "
      "<native client> --stub-exe <harness stub> --suite contract --record-goldens`, once on Linux for "
