@@ -268,9 +268,7 @@ pub async fn hook_coordination_start(
             if let Some(agent) = agent_param(params.get("agent"))
                 && app.service.snapshot().storage.is_some()
             {
-                body.push_str(
-                    &super::conductor::brief(app.board.conductor_grants(&principal, agent)).await,
-                );
+                body.push_str(&super::conductor::brief(app.board.clone(), principal, agent).await);
             }
             text(body, Some("on".into()))
         }

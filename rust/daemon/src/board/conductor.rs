@@ -10,6 +10,7 @@ use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
+use tokio::time::{Instant as Deadline, timeout_at};
 
 const REMINDER: &str = "Conductor: raw output goes to a subagent; a quiet wake gets one line.\n";
 const TTL: Duration = Duration::from_secs(60);
@@ -189,20 +190,58 @@ pub(crate) async fn reminder(app: &App, h: &HeaderMap, agent: Option<&String>) -
     }
 }
 
-// A start must see a transfer even if a reminder is cached or in flight.
-// Drop the read on timeout. The next start makes its own attempt.
-pub(super) async fn brief(fetch: impl Future<Output = Result<Vec<(String, f64)>>>) -> String {
-    let started = tokio::time::Instant::now();
-    let Ok(Ok(grants)) = tokio::time::timeout(BUDGET, fetch).await else {
+type Grants = Vec<(String, f64)>;
+
+// Limit the wait for the board independently of the caller. A ready future
+// can win timeout_at even after the deadline, so check again before sending.
+async fn read_before<T, F: Future<Output = Result<Grants>>>(
+    deadline: Deadline,
+    ready: impl Future<Output = Result<T>>,
+    submit: impl FnOnce(T) -> F,
+) -> Result<Grants> {
+    let Ok(ready) = timeout_at(deadline, ready).await else {
+        return Ok(Vec::new());
+    };
+    if Deadline::now() >= deadline {
+        return Ok(Vec::new());
+    }
+    submit(ready?).await
+}
+
+pub(super) async fn brief(board: Arc<Board>, principal: String, agent: &str) -> String {
+    let address = agent.to_owned();
+    brief_with(agent, super::store::now, move |deadline| async move {
+        let Ok(mut conn) = timeout_at(deadline, board.conn.lock()).await else {
+            return Ok(Vec::new());
+        };
+        read_before(deadline, conn.client(), |client| async move {
+            query_grants(client, &principal, &address, super::store::now()).await
+        })
+        .await
+    })
+    .await
+}
+
+// A submitted query keeps the connection until it completes. Timing out
+// drops the join handle only. No result is retained for a subsequent start.
+async fn brief_with<F: Future<Output = Result<Grants>> + Send + 'static>(
+    agent: &str,
+    wall_now: impl FnOnce() -> f64,
+    fetch: impl FnOnce(Deadline) -> F,
+) -> String {
+    let deadline = Deadline::now() + BUDGET;
+    let Ok(Ok(Ok(grants))) = timeout_at(deadline, tokio::spawn(fetch(deadline))).await else {
         return String::new();
     };
-    let elapsed = started.elapsed();
-    if elapsed >= BUDGET {
+    if Deadline::now() >= deadline {
         return String::new();
     }
+    // Leases use absolute timestamps. A monotonic timer may stop during
+    // suspend, and one project may have expired while the others remain.
+    let now = wall_now();
     let projects: std::collections::BTreeSet<_> = grants
         .iter()
-        .filter(|(_, remaining)| remaining.is_finite() && *remaining > elapsed.as_secs_f64())
+        .filter(|(_, expires)| expires.is_finite() && *expires > now)
         .filter_map(|(name, _)| super::lease::conductor_project(name))
         .collect();
     let mut names: Vec<String> = projects
@@ -224,7 +263,7 @@ pub(super) async fn brief(fetch: impl Future<Output = Result<Vec<(String, f64)>>
     format!(
         r#"
 You are the maintainer's conductor for {projects}. Keep this session's context for decisions:
-- Start a watcher once: `pseudolife-mcp conductor-watch --detach`; it prints its board id. Park with park_needs="decision events" and park_clear_by=<that id> before ending a turn that waits. On a wake, read with memory_message(action="receive", ack=true), act, and park again. If it has stopped, run it again; it answers "already running" when it is live.
+- Start a watcher once: `pseudolife-mcp conductor-watch --detach --owner {agent}`; it prints its board id. Park with park_needs="decision events" and park_clear_by=<that id> before ending a turn that waits. On a wake, read with memory_message(action="receive", ack=true), act, and park again. If it has stopped, run it again; it answers "already running" when it is live.
 - Hand raw output (CI logs, test runs, long diffs) to a subagent that returns at most ten lines. Put what you already know in its brief (paths, symbols, what is settled) so it reads little. Run it in the foreground while you are working; a background one wakes you when it finishes.
 - Ask workers for decision-ready mail and to keep progress in their board status.
 - Answer a quiet wake in one line, with no tool calls.
@@ -236,19 +275,6 @@ impl Board {
     /// `conductor_of`: only an owned credentialed agent with an unexpired
     /// operator/maintainer grant at the hold's current fence qualifies.
     async fn conductor_remaining(&self, principal: &str, agent: &str) -> Result<Option<f64>> {
-        Ok(self
-            .conductor_grants(principal, agent)
-            .await?
-            .into_iter()
-            .map(|(_, remaining)| remaining)
-            .reduce(f64::min))
-    }
-
-    pub(super) async fn conductor_grants(
-        &self,
-        principal: &str,
-        agent: &str,
-    ) -> Result<Vec<(String, f64)>> {
         self.service
             .storage_tier()
             .await
@@ -256,11 +282,28 @@ impl Board {
         let mut conn = self.conn.lock().await;
         let c = conn.client().await?;
         let now = super::store::now();
-        let events = vec!["lease_conductor".to_string(), "lease_delegate".to_string()];
-        let actors = vec!["operator".to_string(), "maintainer".to_string()];
-        let rows = c
-            .query(
-                "SELECT l.name, l.expires_at FROM coordination_leases l \
+        Ok(query_grants(c, principal, agent, now)
+            .await?
+            .into_iter()
+            .map(|(_, expires)| expires - now)
+            .reduce(f64::min))
+    }
+}
+
+async fn query_grants(
+    c: &tokio_postgres::Client,
+    principal: &str,
+    agent: &str,
+    now: f64,
+) -> Result<Grants> {
+    use tokio_postgres::types::Type;
+    // Parse, bind and execute in one submission. Preparing separately
+    // would allow a late prepare response to start a new read.
+    let events = vec!["lease_conductor".to_string(), "lease_delegate".to_string()];
+    let actors = vec!["operator".to_string(), "maintainer".to_string()];
+    let rows = c
+        .query_typed(
+            "SELECT l.name, l.expires_at FROM coordination_leases l \
              WHERE (left(l.name,10)='conductor:' OR left(l.name,9)='delegate:') \
              AND EXISTS (SELECT 1 FROM coordination_agents a WHERE a.agent_id=$1 \
              AND a.principal=$5 AND a.credential_hash IS NOT NULL) \
@@ -269,13 +312,18 @@ impl Board {
              AND e.actor=ANY($4) AND e.agent_id=l.holder_agent_id \
              AND CASE WHEN e.event=ANY($3) THEN e.payload::jsonb->>'name'=l.name \
              AND (e.payload::jsonb->>'fence')::bigint=l.fence ELSE false END)",
-                &[&agent, &now, &events, &actors, &principal],
-            )
-            .await?;
-        rows.iter()
-            .map(|r| Ok((r.try_get(0)?, r.try_get::<_, f64>(1)? - now)))
-            .collect()
-    }
+            &[
+                (&agent, Type::TEXT),
+                (&now, Type::FLOAT8),
+                (&events, Type::TEXT_ARRAY),
+                (&actors, Type::TEXT_ARRAY),
+                (&principal, Type::TEXT),
+            ],
+        )
+        .await?;
+    rows.iter()
+        .map(|r| Ok((r.try_get(0)?, r.try_get::<_, f64>(1)?)))
+        .collect()
 }
 
 // The admission matrix on a real bank (board.boundary --conductor-reminder).

@@ -1053,8 +1053,8 @@ revoke shows within a minute; for the brief it checks at each session start.
 
 **The decision watcher: `pseudolife-mcp conductor-watch`.** The brief tells
 the conductor to start this once with `pseudolife-mcp conductor-watch
---detach` (`delegate-watch`, its older name, still works and prints one
-line naming `conductor-watch`). It waits without a model and sends its owner
+--detach --owner <its board address>` (`delegate-watch`, its older name,
+still works and prints one line naming `conductor-watch`). It waits without a model and sends its owner
 one board message per batch of events. The owner is by default the session
 whose `.agent` file sits beside its digest; `--owner` names another. The
 events are:

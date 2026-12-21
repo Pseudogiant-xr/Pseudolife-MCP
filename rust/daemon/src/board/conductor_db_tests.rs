@@ -522,7 +522,7 @@ async fn start(f: &Fixture, query: &str, state: &str) -> String {
         .unwrap();
     tokio::time::pause();
     let response = tokio::select! {
-        result = crate::http::handle(axum::extract::State(f.app.clone()), request) => result,
+        result = Box::pin(crate::http::handle(axum::extract::State(f.app.clone()), request)) => result,
         () = async { loop { tokio::task::yield_now().await; } } => unreachable!(),
     };
     tokio::time::resume();
@@ -538,11 +538,11 @@ fn checkin() -> String {
     format!("{}\n", crate::board::http::CHECKIN_TEXT)
 }
 
-fn expected(projects: &str) -> String {
+fn expected(projects: &str, agent: &str) -> String {
     format!(
         r#"{}
 You are the maintainer's conductor for {projects}. Keep this session's context for decisions:
-- Start a watcher once: `pseudolife-mcp conductor-watch --detach`; it prints its board id. Park with park_needs="decision events" and park_clear_by=<that id> before ending a turn that waits. On a wake, read with memory_message(action="receive", ack=true), act, and park again. If it has stopped, run it again; it answers "already running" when it is live.
+- Start a watcher once: `pseudolife-mcp conductor-watch --detach --owner {agent}`; it prints its board id. Park with park_needs="decision events" and park_clear_by=<that id> before ending a turn that waits. On a wake, read with memory_message(action="receive", ack=true), act, and park again. If it has stopped, run it again; it answers "already running" when it is live.
 - Hand raw output (CI logs, test runs, long diffs) to a subagent that returns at most ten lines. Put what you already know in its brief (paths, symbols, what is settled) so it reads little. Run it in the foreground while you are working; a background one wakes you when it finishes.
 - Ask workers for decision-ready mail and to keep progress in their board status.
 - Answer a quiet wake in one line, with no tool calls.
@@ -560,7 +560,7 @@ async fn session_start_briefs_only_current_conductors() {
         assert_eq!(
             body,
             if c.told {
-                expected("sample")
+                expected("sample", c.agent)
             } else {
                 checkin()
             },
@@ -627,7 +627,7 @@ async fn session_start_follows_reassignment_immediately() {
     .await;
     let old_query = format!("?agent={old}");
     let new_query = format!("?agent={new}");
-    assert_eq!(start(&f, &old_query, "on").await, expected("moved"));
+    assert_eq!(start(&f, &old_query, "on").await, expected("moved", old));
     assert_eq!(start(&f, &new_query, "on").await, checkin());
     // A different holder's event cannot prove a grant at the new fence.
     f.seed(&grant(old, 72)).await;
@@ -640,5 +640,5 @@ async fn session_start_follows_reassignment_immediately() {
     // Only the new holder's matching event completes the proof.
     f.seed(&grant(new, 72)).await;
     assert_eq!(start(&f, &old_query, "on").await, checkin());
-    assert_eq!(start(&f, &new_query, "on").await, expected("moved"));
+    assert_eq!(start(&f, &new_query, "on").await, expected("moved", new));
 }
