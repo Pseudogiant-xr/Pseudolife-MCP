@@ -3468,6 +3468,7 @@ def test_the_rust_harness_run_mirrors_ci_and_what_the_suite_skips():
         assert f" {path} " in workflow or f" {path}\n" in workflow, path
     # Without w2e lifecycle this would miss #877's break again.
     assert "rust/daemon/harness/test_w2e_lifecycle.py" in paths
+    assert "rust/daemon/harness/test_profile_bank.py" in paths
     # Census currency is CI's `--ci-check` verdict, not a test, so nothing
     # under rust/ fails on a branch that leaves the census to the batch.
     assert "committed_census_matches_current_tree" not in workflow

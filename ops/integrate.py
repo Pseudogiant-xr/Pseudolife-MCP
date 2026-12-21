@@ -130,6 +130,7 @@ CENSUS_SUBJECT = "Regenerate producer census and CI metadata for this batch"
 # path here is still one a CI pytest step names (a test pins that too).
 RUST_HARNESS = (
     "rust/test_contract_inventory.py", "rust/test_producer_census.py",
+    "rust/daemon/harness/test_profile_bank.py",
     "rust/daemon/harness/test_w2e_lifecycle.py", "rust/daemon/harness/test_w2e_own_decisions.py",
     "rust/daemon/harness/board/test_norm.py", "rust/daemon/harness/board/test_run.py",
     "rust/daemon/harness/board/test_boundary.py",
