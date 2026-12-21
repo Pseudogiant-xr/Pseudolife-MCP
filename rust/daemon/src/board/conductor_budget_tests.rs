@@ -154,7 +154,7 @@ async fn brief_waits_only_until_its_deadline_and_retries() {
 #[tokio::test(start_paused = true)]
 async fn brief_excludes_expired_and_nonfinite_grants_at_delivery() {
     let body = brief(async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::advance(Duration::from_millis(100)).await;
         Ok(vec![
             ("conductor:expired".into(), 0.05),
             ("conductor:invalid".into(), f64::NAN),
