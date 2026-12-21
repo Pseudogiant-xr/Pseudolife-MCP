@@ -165,7 +165,10 @@ test of the host-route guards through dispatch and SQL: the owner check on a
 the per-route advisory lock. `--t3-rings` runs the board wake phase 2a
 tests through dispatch and SQL: the two-step T3 agreement and its turn
 counters, ring claims, the fence and report, the hourly cap and the T3
-grants `settle` makes.
+grants `settle` makes. `--conductor-reminder` runs the per-prompt
+conductor reminder through the hook and SQL: who of eight recorded kinds of
+agent is told, and that a disabled board, a denied principal and a caller
+without a bearer tell no one.
 
 The server is the Linux dev boxes' test PostgreSQL on 127.0.0.1:5434, or,
 with `--ci-fixture`, the loopback server a GitHub Actions job started for
