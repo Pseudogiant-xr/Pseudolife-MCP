@@ -1,11 +1,16 @@
-import { test, expect } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { test, expect, onTestFinished } from "vitest";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 
 test("rendered passkey recovery", async () => {
+  // Optimizing in the dev server's cache can invalidate its live imports.
+  const cacheDir = await mkdtemp("node_modules/.vite-passkey-");
+  onTestFinished(() => rm(cacheDir, { recursive: true, force: true }));
   // Never load the development config's daemon proxies.
   const server = await createServer({
+    cacheDir,
     configFile: false,
     plugins: [svelte()],
     base: "/ui/",
