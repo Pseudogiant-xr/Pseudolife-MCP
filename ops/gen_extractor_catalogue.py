@@ -143,8 +143,9 @@ def _check_keys(where: str, table: object, keys: set[str]) -> None:
 def load(root: Path = ROOT) -> Catalogue:
     """Read and check the catalogue."""
     try:
-        data = tomllib.loads((root / CATALOGUE).read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as error:
+        # A Windows checkout writes CRLF, which a multi-line string would keep.
+        data = tomllib.loads((root / CATALOGUE).read_bytes().decode("utf-8").replace("\r\n", "\n"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise CatalogueError(f"{CATALOGUE}: {error}") from error
     _check_keys(CATALOGUE, data, {"extractor", "family"})
     extractor = data["extractor"]
@@ -542,7 +543,7 @@ class ShimList:
     name: str
     key: str
     PATTERN = (r'(?m)^(?P<indent> +)cli\.model,(?P<ids>(?:\s*"[^"\n]+",)*)'
-               r'\s*"extractor", "bench"\]\)\]\}\)$')
+               r'\s*"extractor",\s*"bench"\]\)\]\}\)$')
 
     def ids(self, path: str, text: str) -> tuple[re.Match, list[str]]:
         match = _one(path, self.name, list(re.finditer(self.PATTERN, text)))
@@ -554,7 +555,7 @@ class ShimList:
         want = cat.family(self.key).shims_order
         if ids == want:
             return lines
-        tokens = ["cli.model,"] + [f'"{m}",' for m in want] + ['"extractor",', '"bench"])]})']
+        tokens = ["cli.model,"] + [f'"{m}",' for m in want] + ['"extractor", "bench"])]})']
         new = "\n".join(wrap(match["indent"], tokens, match["indent"], 99))
         return (text[:match.start()] + new + text[match.end():]).split("\n")
 
@@ -770,6 +771,12 @@ def write(path: Path, data: bytes) -> None:
         raise
 
 
+def report(results: list[Result]) -> list[str]:
+    """What --check prints: each stale copy, then the command that writes it."""
+    stale = [f"{r.path}: {', '.join(r.changed)} differ from {CATALOGUE}" for r in results if r.changed]
+    return stale + [f"Run `{COMMAND}`."] if stale else []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument("--check", action="store_true", help="exit 1 naming each copy that differs")
@@ -781,10 +788,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     stale = [result for result in results if result.changed]
     if args.check:
-        for result in stale:
-            print(f"{result.path}: {', '.join(result.changed)} differ from {CATALOGUE}")
-        if stale:
-            print(f"Run `{COMMAND}`.")
+        for line in report(results):
+            print(line)
         return 1 if stale else 0
     for result in stale:
         write(ROOT / result.path, result.data)
