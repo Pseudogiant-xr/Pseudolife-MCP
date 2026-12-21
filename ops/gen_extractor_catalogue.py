@@ -49,8 +49,9 @@ FAMILIES = {"claude": re.compile(r"claude-[a-z0-9][a-z0-9.-]*[a-z0-9]"),
             "openai": re.compile(r"gpt-[a-z0-9][a-z0-9.-]*[a-z0-9]")}
 MODE_ID = re.compile(r"[a-z][a-z-]*[a-z]")
 # Text an installer prints inside a double-quoted string, where sh and
-# PowerShell would expand or end on these.
-UNSAFE = re.compile(r'["$`\\]')
+# PowerShell would expand or end on these. PowerShell also ends a double-
+# quoted string at a typographic double quote (U+201C, U+201D, U+201E).
+UNSAFE = re.compile('["$`\\\\\u201c\u201d\u201e]')
 MARK = re.compile(r"^(?P<indent>[ \t]*)(?P<comment>#|//) (?P<dir>>>>|<<<) "
                   r"extractor catalogue: (?P<name>[a-z][a-z ]*[a-z]) (?P=dir)$")
 KNOB = "memory.dream.extractor_model_override"
@@ -133,7 +134,8 @@ def _fields(where: str, table: dict, required: set[str], optional: set[str] = fr
 
 def _unsafe(where: str, text: str) -> None:
     if UNSAFE.search(text):
-        raise CatalogueError(f"{where} holds one of \" $ ` \\, which an installer string would expand")
+        raise CatalogueError(f"{where} holds one of \" $ ` \\ or a typographic double quote, which an "
+                             "installer's quoted string would expand or end at; reword it without them")
 
 
 def _check_keys(where: str, table: object, keys: set[str]) -> None:
@@ -414,12 +416,44 @@ def guide_other_models(key: str) -> Callable[[Catalogue], str]:
     return render
 
 
+def _gpt_parts(model_id: str) -> tuple[str, str]:
+    """gpt-5.6-terra: ("5.6", "Terra"), as the prose summaries name it."""
+    match = re.fullmatch(r"gpt-(?P<version>\d+(?:\.\d+)*)-(?P<name>[a-z]+)", model_id)
+    if not match:
+        raise CatalogueError(
+            f"{model_id} is not gpt-<version>-<name>, the shape the guide's GPT menu summary and README's "
+            "GPT versions are written from; extend _gpt_parts in ops/gen_extractor_catalogue.py")
+    return match["version"], match["name"].capitalize()
+
+
+def gpt_menu_summary(cat: Catalogue) -> str:
+    """GPT-5.6 Terra / Sol / Luna, GPT-6 Sol / Luna, GPT-6.1 Sol"""
+    groups: dict[str, list[str]] = {}
+    for model in cat.openai.installer_order:
+        version, name = _gpt_parts(model)
+        groups.setdefault(version, []).append(name)
+    return ", ".join(f"GPT-{version} " + " / ".join(names) for version, names in groups.items())
+
+
+def gpt_versions(cat: Catalogue) -> str:
+    """GPT-5.6, GPT-6 or GPT-6.1"""
+    versions = [f"GPT-{v}" for v in dict.fromkeys(_gpt_parts(m)[0] for m in cat.openai.installer_order)]
+    return versions[0] if len(versions) == 1 else ", ".join(versions[:-1]) + " or " + versions[-1]
+
+
+def mode_lines(cat: Catalogue) -> str:
+    return r"^#   (?:" + "|".join(map(re.escape, cat.mode_ids)) + ") "
+
+
 # ── regions ──────────────────────────────────────────────────────────────────
 
 
 def _one(path: str, name: str, matches: list) -> object:
     if len(matches) != 1:
-        raise CatalogueError(f"{path}: the {name} region was found {len(matches)} times, not once")
+        raise CatalogueError(
+            f"{path}: the {name} region was found {len(matches)} times, not once. Restore it (its markers, or "
+            f"the text it is found by); if that text was reworded on purpose, update the {name} region of "
+            f"{path} in FILES in ops/gen_extractor_catalogue.py")
     return matches[0]
 
 
@@ -452,12 +486,16 @@ class Marked:
 @dataclass(frozen=True)
 class Lines:
     """Whole lines after the one line `anchor` matches (`skip` lines on),
-    up to the first line `stop` matches (a blank line when stop is "")."""
+    up to the first line `stop` matches (a blank line when stop is ""). A
+    line `owns` matches anywhere else in the file refuses, since it would
+    survive a regeneration as a second, stale copy (a list split by a blank
+    line, say)."""
     name: str
     anchor: str
     skip: int
     stop: str
     render: Callable[[Catalogue], list[str]]
+    owns: Callable[[Catalogue], str]
 
     def span(self, path: str, lines: list[str]) -> tuple[int, int]:
         anchor = _one(path, self.name, [i for i, line in enumerate(lines) if re.search(self.anchor, line)])
@@ -469,6 +507,12 @@ class Lines:
 
     def apply(self, path: str, lines: list[str], cat: Catalogue) -> list[str]:
         start, stop = self.span(path, lines)
+        owned = re.compile(self.owns(cat))
+        for index, line in enumerate(lines):
+            if not start <= index < stop and owned.search(line):
+                raise CatalogueError(
+                    f"{path}:{index + 1}: a line of the {self.name} region stands outside it; join it to the "
+                    f"region or remove it, then run `{COMMAND}`")
         return lines[:start] + self.render(cat) + lines[stop:]
 
 
@@ -477,14 +521,20 @@ class Run:
     """A list written into prose: `pattern` (groups run and tail) over the
     paragraph that starts on the one line `anchor` matches, its lines joined
     by single spaces. The lines from the run's first to the tail's last are
-    refilled at `width` after `prefix` (or the run is replaced in place when
-    width is None, on one line), so text around the run keeps its words."""
+    refilled at `width` after `prefix` (`first` on the anchor's line, when
+    it differs, as in a numbered item), or the run is replaced in place when
+    width is None, on one line, so text around the run keeps its words."""
     name: str
     prefix: str
     anchor: str
     pattern: str
     render: Callable[[Catalogue], str]
     width: int | None
+    first: str | None = None
+
+    @property
+    def head(self) -> str:
+        return self.prefix if self.first is None else self.first
 
     def span(self, path: str, lines: list[str]) -> tuple[int, int, re.Match, list[str]]:
         start = _one(path, self.name, [i for i, line in enumerate(lines) if re.search(self.anchor, line)])
@@ -492,8 +542,8 @@ class Run:
         while (self.width and stop < len(lines) and lines[stop].startswith(self.prefix)
                and lines[stop][len(self.prefix):].strip()):
             stop += 1
-        contents = [line[len(self.prefix):] for line in lines[start:stop]]
-        if not lines[start].startswith(self.prefix) or self.width and any(
+        contents = [lines[start][len(self.head):]] + [line[len(self.prefix):] for line in lines[start + 1:stop]]
+        if not lines[start].startswith(self.head) or self.width and any(
                 "  " in text or text != text.strip() for text in contents):
             # A refilled paragraph's soft breaks become single spaces.
             raise CatalogueError(f"{path}: the {self.name} paragraph is not single-spaced text after {self.prefix!r}")
@@ -516,9 +566,9 @@ class Run:
         if self.width is None:
             if stop - start != 1:
                 raise CatalogueError(f"{path}: the {self.name} list must stay on one line")
-            new = [self.prefix + text]
+            new = [self.head + text]
         else:
-            new = fill(text.split(" "), self.prefix, self.width)
+            new = wrap(self.head, text.split(" "), self.prefix, self.width)
         return lines[:start] + new + lines[stop:]
 
 
@@ -588,7 +638,7 @@ GUIDE_RUN = r"(?P<run>`[\w.-]+`(?: / `[\w.-]+`)*)"
 FILES: dict[str, tuple] = {
     "ops/install-native.sh": (
         Lines("usage", r'^# docs/guide/dreaming\.md, "Extractor modes and dreamer models"\):$', 1,
-              r"^# The earlier spellings", usage("sh")),
+              r"^# The earlier spellings", usage("sh"), mode_lines),
         Marked("lists", "#", sh_lists),
         Marked("aliases", "#", sh_aliases),
         Marked("mode menu", "#", sh_mode_menu),
@@ -597,7 +647,7 @@ FILES: dict[str, tuple] = {
     ),
     "ops/install-native.ps1": (
         Lines("header", r'^# docs/guide/dreaming\.md, "Extractor modes and dreamer models"\):$', 1,
-              r"^# The earlier spellings", usage("ps")),
+              r"^# The earlier spellings", usage("ps"), mode_lines),
         Marked("validate set", "#", ps_validate_set),
         Marked("lists", "#", ps_lists),
         Marked("aliases", "#", ps_aliases),
@@ -635,19 +685,32 @@ FILES: dict[str, tuple] = {
         Value("codex default", r"^#PSEUDOLIFE_CODEX_SHIM_MODEL=(?P<v>\S+)$", lambda cat: cat.openai.default),
     ),
     "docs/guide/dreaming.md": (
-        Lines("mode table", r"^\| Mode \| Primary extractor \| Bundled sidecar \|$", 2, "", guide_table),
-        Lines("models", r"^- Claude:$", 0, "", guide_models),
+        Lines("mode table", r"^\| Mode \| Primary extractor \| Bundled sidecar \|$", 2, "", guide_table,
+              lambda cat: r"^\| `[a-z-]+` \|"),
+        Lines("models", r"^- Claude:$", 0, "", guide_models,
+              lambda cat: r"^(?:- (?:Claude|OpenAI):$|  - `(?:claude|gpt)-[\w.-]+`:)"),
         Run("claude console list", "   ", r"^   between `claude-", r"(?P<lead>between )" + GUIDE_RUN + r"(?P<tail> \(or any)",
             guide_console_run("claude"), 76),
         Run("codex --model list", "", r"# --model gpt-", r"(?P<lead># --model )(?P<run>[\w.-]+(?: / [\w.-]+)*)"
             r"(?P<tail> to change the default)", guide_other_models("openai"), None),
         Run("openai console list", "", r"card switches between `gpt-", r"(?P<lead>switches between )" + GUIDE_RUN
             + r"(?P<tail> live, exactly)", guide_console_run("openai"), 76),
+        Run("gpt menu summary", "   ", r"^1\. It prompts for the GPT dreamer \(",
+            r"(?P<lead>GPT dreamer \()(?P<run>GPT-[\d.]+ [A-Z][a-z]*(?: / [A-Z][a-z]*)*"
+            r"(?:, GPT-[\d.]+ [A-Z][a-z]*(?: / [A-Z][a-z]*)*)*)(?P<tail>\)\.)", gpt_menu_summary, 76, "1. "),
+    ),
+    "README.md": (
+        Run("gpt versions", "  ", r"ChatGPT plan: GPT-",
+            r"(?P<lead>ChatGPT plan: )(?P<run>GPT-[\d.]+(?:, GPT-[\d.]+)*(?: or GPT-[\d.]+)?)(?P<tail> \(`gpt-)",
+            gpt_versions, 76),
     ),
     "frontend/src/lib/dreamer.ts": (Marked("dreamer models", "//", dreamer_rows),),
     "rust/daemon/harness/goldens/config-knobs.json": (Suggestions(),),
     "evals/claude_shim.py": (ShimList("/models", "claude"),),
-    "evals/codex_shim.py": (ShimList("/models", "openai"),),
+    "evals/codex_shim.py": (
+        ShimList("/models", "openai"),
+        Value("default", r'add_argument\("--model", default="(?P<v>[^"\n]+)"\)', lambda cat: cat.openai.default),
+    ),
     "rust/shim/src/extractor_shim/config.rs": (
         Marked("claude shim models", "//", rust_ids("claude")),
         Marked("openai shim models", "//", rust_ids("openai")),

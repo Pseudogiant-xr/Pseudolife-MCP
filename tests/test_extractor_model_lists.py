@@ -96,11 +96,18 @@ def _hand_edits(path: str, region, lines: list[str]):
     block = lines[start:stop]
     if isinstance(region, gen.Run):
         # Only the run is derived: the text around it on its lines is not.
-        text = "\n".join(block)
-        ids = [i for i in CAT.claude.ids + CAT.openai.ids
-               if re.search(rf"(?<![\w.-]){re.escape(i)}(?![\w.-])", text)]
-        yield "one changed character", lines[:start] + _swap(text, ids[0], ids[0] + "x").split("\n") + lines[stop:]
-        yield "reordered", lines[:start] + _swap(text, ids[0], ids[1]).split("\n") + lines[stop:]
+        # Edit the run, then lay its lines out as the region does.
+        _, _, match, contents = region.span(path, lines)
+        text = " ".join(contents[:stop - start])
+        items = re.split(r"( / |, | or )", match["run"])
+        edits = [("one changed character", match["run"] + "x")]
+        if len(items) > 2:
+            edits.append(("reordered", "".join([items[2], items[1], items[0], *items[3:]])))
+        for label, run in edits:
+            new = text[:match.start("run")] + run + text[match.end("run"):]
+            laid = ([region.head + new] if region.width is None
+                    else gen.wrap(region.head, new.split(" "), region.prefix, region.width))
+            yield label, lines[:start] + laid + lines[stop:]
     else:
         yield "one changed character", lines[:start] + [block[0] + "x"] + lines[start + 1:]
         pairs = [i for i in range(len(block) - 1) if block[i] != block[i + 1]]
@@ -174,6 +181,70 @@ def test_near_misses_pass():
         assert left_alone not in gen.FILES
 
 
+@pytest.mark.parametrize("char", ['"', "$", "`", "\\", "\u201c", "\u201d", "\u201e"])
+def test_text_an_installer_quotes_refuses_what_either_shell_would_read(tmp_path, char):
+    """A menu note is printed inside double quotes by sh and by PowerShell,
+    which also ends a string at a typographic double quote: the catalogue
+    refuses such text before anything is written."""
+    target = tmp_path / gen.CATALOGUE
+    target.parent.mkdir(parents=True)
+    text = (ROOT / gen.CATALOGUE).read_text(encoding="utf-8")
+    assert text.count('menu = "balanced"') == 1
+    target.write_text(text.replace('menu = "balanced"', f"menu = 'balanced {char}low latency{char}'"),
+                      encoding="utf-8")
+    with pytest.raises(gen.CatalogueError, match="menu holds"):
+        gen.load(tmp_path)
+
+
+@pytest.mark.parametrize("path,owned,after", [
+    # a blank line splits the guide's model list, or its mode table
+    (GUIDE, "- OpenAI:", None),
+    (GUIDE, "| `claude-only` |", None),
+    # a mode line left below the usage list's end
+    (SH, "#   openai-only ", "# The earlier spellings"),
+    (PS, "#   openai-only ", "# The earlier spellings"),
+])
+def test_a_list_split_from_its_region_refuses(path, owned, after):
+    """A region found by the text around it ends at a blank line or a fixed
+    line: lines it owns left outside it would survive a regeneration as a
+    second, stale copy, so they refuse instead."""
+    lines = _lines(path)
+    index = next(i for i, line in enumerate(lines) if line.startswith(owned))
+    if after is None:
+        split = lines[:index] + [""] + lines[index:]
+    else:
+        end = next(i for i, line in enumerate(lines) if line.startswith(after))
+        split = lines[:end + 1] + [lines[index]] + lines[end + 1:]
+    with pytest.raises(gen.CatalogueError, match=re.escape(path)):
+        gen.render(path, split, CAT)
+
+
+@pytest.mark.parametrize("key,promoted,sites", [
+    ("claude", "claude-opus-5", {
+        SH: {"lists", "claude menu"}, PS: {"lists", "claude menu"},
+        "ops/install-shim-autostart.sh": {"help", "default", "empty --model"},
+        "ops/install-shim-autostart.ps1": {"help", "default"}, "ops/shim_autostart.py": {"claude default"},
+        "ops/.env.example": {"claude default"}, GUIDE: {"models"},
+        "rust/shim/src/extractor_shim/config.rs": {"managed claude default"}}),
+    ("openai", "gpt-5.6-sol", {
+        SH: {"lists", "openai menu"}, PS: {"lists", "openai menu"},
+        "ops/install-codex-shim-autostart.sh": {"help", "default", "empty --model"},
+        "ops/install-codex-shim-autostart.ps1": {"help", "default"}, "ops/shim_autostart.py": {"codex default"},
+        "ops/.env.example": {"codex default"}, GUIDE: {"models", "codex --model list", "gpt menu summary"},
+        "evals/codex_shim.py": {"default"}, "rust/shim/src/extractor_shim/config.rs": {"codex default"}}),
+])
+def test_a_default_promotion_reaches_every_place_that_names_the_default(key, promoted, sites):
+    family = CAT.family(key)
+    cat = dataclasses.replace(CAT, **{key: dataclasses.replace(family, default=promoted)})
+    reached = {}
+    for path in gen.FILES:
+        new, changed = gen.render(path, _lines(path), cat)
+        if changed:
+            reached[path] = set(changed)
+        assert gen.render(path, new, cat)[1] == [], path
+    assert reached == sites
+
+
 # ── a catalogue edit reaches every copy, in one regeneration ────────────────
 
 
@@ -187,14 +258,18 @@ def _with_model(key: str, model_id: str):
 def _reached(key: str) -> dict[str, list[str]]:
     shim = "evals/claude_shim.py" if key == "claude" else "evals/codex_shim.py"
     autostart = "ops/install-shim-autostart" if key == "claude" else "ops/install-codex-shim-autostart"
-    guide = ["models", f"{key} console list"] + (["codex --model list"] if key == "openai" else [])
-    return {SH: ["lists", f"{key} menu"], PS: ["lists", f"{key} menu"], f"{autostart}.sh": ["help"],
-            f"{autostart}.ps1": ["help"], GUIDE: guide, "frontend/src/lib/dreamer.ts": ["dreamer models"],
-            "rust/daemon/harness/goldens/config-knobs.json": ["panel suggestions"], shim: ["/models"],
-            "rust/shim/src/extractor_shim/config.rs": [f"{key} shim models"]}
+    guide = ["models", f"{key} console list"] + (
+        ["codex --model list", "gpt menu summary"] if key == "openai" else [])
+    reached = {SH: ["lists", f"{key} menu"], PS: ["lists", f"{key} menu"], f"{autostart}.sh": ["help"],
+               f"{autostart}.ps1": ["help"], GUIDE: guide, "frontend/src/lib/dreamer.ts": ["dreamer models"],
+               "rust/daemon/harness/goldens/config-knobs.json": ["panel suggestions"], shim: ["/models"],
+               "rust/shim/src/extractor_shim/config.rs": [f"{key} shim models"]}
+    if key == "openai":  # gpt-7-nova is a new GPT version too
+        reached["README.md"] = ["gpt versions"]
+    return reached
 
 
-@pytest.mark.parametrize("key,model_id", [("claude", "claude-example-9"), ("openai", "gpt-example-9")])
+@pytest.mark.parametrize("key,model_id", [("claude", "claude-example-9"), ("openai", "gpt-7-nova")])
 def test_a_new_model_reaches_every_list_in_one_regeneration(key, model_id):
     cat = _with_model(key, model_id)
     reached = {}
@@ -202,7 +277,8 @@ def test_a_new_model_reaches_every_list_in_one_regeneration(key, model_id):
         new, changed = gen.render(path, _lines(path), cat)
         if changed:
             reached[path] = changed
-            assert model_id in "\n".join(new), path
+            # README names the new version (GPT-7), the rest the id
+            assert (model_id if path != "README.md" else "GPT-7") in "\n".join(new), path
             # Without regenerating, the copy no longer matches.
             assert gen.render(path, new, CAT)[1], path
         assert gen.render(path, new, cat)[1] == [], f"{path}: a second regeneration changed it again"
@@ -284,7 +360,9 @@ def _guide_entries(family: str) -> list[tuple[str, str]]:
     """(model, text) per `  - \\`model\\`: text` item under `- Family:`.
     One item per model: an id mentioned inside another item's prose does not
     count as an entry."""
-    match = re.search(rf"(?m)^- {family}:\n((?:  .*\n)+)", _guide_section())
+    section = _guide_section()
+    assert len(re.findall(rf"(?m)^- {family}:$", section)) == 1, f"dreaming.md names '- {family}:' twice"
+    match = re.search(rf"(?m)^- {family}:\n((?:  .*\n)+)", section)
     assert match, f"dreaming.md has no '- {family}:' list"
     entries = re.findall(rf"(?m)^  - `({MODEL})`:(.*(?:\n    .*)*)", match.group(1))
     assert entries, f"dreaming.md's {family} list has no '  - `model`:' items"
@@ -349,6 +427,14 @@ def test_each_model_list_is_the_catalogue_in_its_order(key, prefix, heading, men
         f"{shim} /models": (_shim_models(shim), shims),
         f"native {kind} /models": (_native_models(kind), shims),
     }
+    if key == "openai":
+        summary = re.search(r"It prompts for the GPT dreamer \((.*?)\)\.", " ".join(_read(GUIDE).split()))
+        named = [f"gpt-{version}-{name.lower()}" for group in summary.group(1).split(", ")
+                 for version, names in [group.removeprefix("GPT-").split(" ", 1)] for name in names.split(" / ")]
+        sources[f"{GUIDE} installer summary"] = (named, installer)
+        versions = re.search(r"ChatGPT plan: (.*?) \(`gpt-", " ".join(_read("README.md").split()))
+        sources["README.md GPT versions"] = (re.findall(r"GPT-([\d.]+)", versions.group(1)),
+                                             list(dict.fromkeys(m.split("-")[1] for m in installer)))
     for where, (found, want) in sources.items():
         assert found == want, f"{where}: {found} is not {want}"
 
@@ -397,6 +483,9 @@ def test_every_place_names_the_same_default(family, prefix, sh_autostart, ps_aut
         "ops/.env.example": _one(rf"(?m)^#PSEUDOLIFE_{shim_prefix}_SHIM_MODEL=(\S+)$", "ops/.env.example"),
         "native shim launch default": _one(native, "rust/shim/src/extractor_shim/config.rs"),
     }
+    if key == "openai":  # the Python Claude shim's claude-sonnet-5 is the unmanaged launch default, not this
+        names["evals/codex_shim.py --model"] = _one(r'add_argument\("--model", default="([^"]+)"\)',
+                                                    "evals/codex_shim.py")
     assert set(names.values()) == {default}, names
 
 
