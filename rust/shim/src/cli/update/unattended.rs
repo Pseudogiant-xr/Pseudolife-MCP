@@ -41,7 +41,18 @@ pub(crate) fn log_line(text: &str) {
     let _ = append_line(text);
 }
 
-pub(super) fn append_line(text: &str) -> std::io::Result<()> {
+/// Before the step log opens, keep the original cause and exit status even
+/// if the same access problem prevents recording the failure.
+pub(super) fn log_early_failure(mut error: UpdateError) -> UpdateError {
+    if append_line(&format!("stopped: {error}")).is_err() {
+        error.message.push_str(&format!(
+            "\nCould not record the failure in {LOG_NAME}. Check file access and free disk space."
+        ));
+    }
+    error
+}
+
+fn append_line(text: &str) -> std::io::Result<()> {
     let path = seams::data_dir().join(LOG_NAME);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -735,13 +746,14 @@ pub(super) fn scheduled_lock(
     let error = match result {
         Ok(lock) => return Ok(Some(lock)),
         Err(error) if busy(&error) => error,
-        Err(error) => return Err(error),
+        Err(error) => return Err(log_early_failure(error)),
     };
     // Only announce a release when the daemon and version were verified.
     // Do not query a daemon being replaced during return or rollback.
     let release = if matches!(stage, LockStage::Local { docker: true })
         && !super::release::return_pending()
         && let Some(health) = update.daemon_health()
+        && health["updates"]["unattended_daemon"] == true
         && let Ok(current) = health_version(&health)
         && let Ok(Some(latest)) = update.target_version()
         && version_is_newer(&latest, &current)

@@ -5,8 +5,74 @@ the cli and cli-store shards each run about half the hosted Windows time;
 the shared fixture is update_transactions_support.py. The native side of
 what the deleted frozen-updater tests checked runs from the host state that
 updater left (``fixtures/python-updater-hosts.json``).
+
+Scheduled exits before deployment (first matching row). The table below
+drives test_scheduled_exit. A dash means the input is not consulted. Text
+identifies the JSON stdout diagnostic and the matching durable step or
+stopped line. An unavailable log records nothing. The final column counts
+notice attempts, even if the daemon refuses delivery.
+
+Lock           Log        Opt-in    Journal      Exit  Text                         Notices
+cannot open    writable   -         any             2  lock access and retry              0
+cannot open    failed     -         any             2  same plus log failure              0
+held           failed     -         any             1  holder and log failure             0
+held           writable   -         pending         4  holder and retry                   0
+held           writable   true      none            4  holder and retry                   1*
+held           writable   false/down none           4  holder and retry                   0
+free           any        -         invalid         2  restore record (+ log failure)     0
+free           any        -         interrupted   1/2  rollback command or conflict       0
+owned          failed     -         clear           1  file access and disk space         0
+owned          writable   down      clear           2  did not answer /health            0
+owned          writable   false     clear,newer     4  unattended_daemon is off           0
+owned          writable   on/off    clear,current   3  newest release                     0
+
+Failed means open or first write. Held includes an attended writer or a
+rollback before it records intent. After intent, the rollback holds the
+pending row. Owned means free or borrowed. Clear means absent or resolved
+under lock. A child cannot inherit a pending return from a valid handoff:
+the parent reconciles before staging and excludes other writers. A busy
+or inaccessible lock cannot resolve a journal. A failed log cannot reach
+run_inner. *Only a verified newer release on a Docker host qualifies.
+No target, missing health or invalid version means no contention notice.
+
+Remaining owned, clear, writable exits (same stdout/log convention).
+The second health read rechecks version and policy. Names refer to the
+collected cases here, in test_native_unattended or in the Rust updater.
+
+Condition                            Exit  Diagnostic                      Notices
+tier or import inspection error       1/2  original access or recovery cause     0
+log directory/open/write/clone error    1  file access and free space            0
+non-Docker without shim                 2  neither install                       0
+client shim                             -  run_clients owns further decisions    -
+unfinished import, retired Python       4  attended command, once per cause     0/1
+discovery error, invalid version        2  release or health error               0
+health lost or invalid on recheck       2  health or version error               0
+no published release                    3  no published release                  0
+current, including moved-before-lock    3  nothing to do                         0
+board unavailable, malformed or active  4  held off and why                      1
+policy revoked at second health read    4  off after taking lock                 0
+eligible, idle                          -  transaction starts                    -
+
+A non-Docker shim delegates to run_clients. It follows the daemon without
+consulting the daemon update policy or posting notices. It returns 2 on
+incompatible flags or unavailable/invalid health, 3 when current, or the
+original error on failed local checks. A malformed explicit tag is rejected
+by Options before scheduling. Discovery validates the published version.
+Failure cloning the log handle after its first write is an I/O error with
+the header only. A failed first write cannot reach that clone.
+
+test_scheduled_exit_recheck covers health loss, invalid version, revocation
+and a daemon that became current.
+test_return_to_release_scheduled_recovery covers live and interrupted
+rollback, ambiguity, resolution, both start orders and borrowed handoff.
+test_native_unattended_refusal_parity covers current, invalid health, board
+errors, refusal and movement. github_discovery_unattended_exits_three_for_incomplete_release
+covers no target. test_unattended_posts_each_hold_reason_once_per_release
+and test_unattended_python_host_at_the_newest_release_holds cover the
+separate attended migration notice. test_native_unattended_rechecks_board_after_backup_before_tagging
+covers entry into deployment.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -3076,6 +3142,129 @@ def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path)
         assert _labels(path)["org.pseudolife.activation"] == original
         assert not (_accepted(env).parent / "pending-return").exists()
         assert not json.loads(path.read_text()).get("pg_ups")
+
+
+# One representative for each indistinguishable input group above. Before
+# a health read, varying the daemon policy cannot change the decision.
+@pytest.mark.parametrize("lock,health,journal,code,diagnostic,posts", [
+    ("denied", "on", False, 2, "cannot take the update lock", 0),
+    ("denied", "on", True, 2, "cannot take the update lock", 0),
+    ("held", "on", False, 4, "pid {pid}", 1),
+    ("held", "off", False, 4, "pid {pid}", 0),
+    ("held", "down", False, 4, "pid {pid}", 0),
+    ("held", "on", True, 4, "pid {pid}", 0),
+    ("held", "current", False, 4, "pid {pid}", 0),
+    ("free", "on", True, 2, "cannot read the return record", 0),
+    *[(owner, health, False, code, message, count)
+      for owner in ("free", "borrowed")
+      for health, code, message, count in (
+          ("on", 3, "is the newest release", 0),
+          ("current-off", 3, "is the newest release", 0),
+          ("missing", 2, "this install is neither", 0),
+          ("overflow", 2, "newest release number could not be understood", 0),
+          ("off", 4, "unattended_daemon is off", 0),
+          ("down", 2, "did not answer /health", 0),
+      )],
+])
+@pytest.mark.parametrize("sink", ["writable", "open"] + (["write"] if sys.platform == "linux" else []))
+def test_scheduled_exit(tmp_path, lock, health, journal, code, diagnostic, posts, sink):
+    from . import lease_fixture
+
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    with host(tmp_path) as (repo, env, path):
+        state = json.loads(path.read_text())
+        _rust_host(state, env)
+        state.update(unattended_daemon_off=health in ("off", "current-off"),
+                     canonical_missing=health == "missing", archived_python=health == "down",
+                     bridge_health_offline=health == "down")
+        path.write_text(json.dumps(state))
+        env["PSEUDOLIFE_MCP_TOKEN"] = "fixture-bearer"
+        data = Path(env["PSEUDOLIFE_MCP_DATA_DIR"])
+        data.mkdir(exist_ok=True)
+        pending = _accepted(env).parent / "pending-return"
+        if journal:
+            pending.write_bytes(b"invalid")
+        log = data / "unattended-update.log"
+        if sink == "open":
+            log.mkdir()
+        elif sink == "write":
+            log.symlink_to("/dev/full")
+        guard = data / "update.lock"
+        if lock == "denied":
+            guard.touch()
+            guard.chmod(0o400)
+            if os.access(guard, os.W_OK):
+                # Root can still write a mode-0400 file.
+                guard.unlink()
+                guard.mkdir()
+        held = lock in ("held", "borrowed")
+        with _held_update_lock(env) if held else nullcontext() as pid:
+            if lock == "borrowed":
+                env["PSEUDOLIFE_UPDATE_HANDOFF"] = pid
+            target = "0.21.0" if code == 3 or health == "current" else "0.21.1"
+            if health == "overflow":
+                target = "18446744073709551616.0.0"
+            result = _return_arm(repo, env, binary, ["--unattended", "--tag", target, "--json"])
+            if held:
+                assert lease_fixture.probe(guard) and (data / "update.lock.pid").read_text().strip() == pid
+            if lock == "denied":
+                assert guard.is_dir() or not os.access(guard, os.W_OK)
+                if guard.is_file():
+                    guard.chmod(0o600)
+        if journal:
+            assert pending.read_bytes() == b"invalid"
+        assert not stages(json.loads(path.read_text()))
+        diagnostic = diagnostic.format(pid=pid)
+        if sink != "writable":
+            posts = 0
+            if lock == "held":
+                code = 1
+            elif lock != "denied" and not journal:
+                code, diagnostic = 1, "cannot read or save update files"
+            if lock in ("held", "denied") or journal:
+                assert log.name in result.stdout
+            assert log.is_dir() if sink == "open" else log.is_symlink()
+            recorded = ""
+        else:
+            recorded = log.read_text(encoding="utf-8")
+            assert recorded.count(diagnostic) == 1
+        assert result.returncode == code and diagnostic in result.stdout
+        if lock == "denied":
+            assert "check the data directory's access and retry" in result.stdout
+            if recorded:
+                assert "check the data directory's access and retry" in recorded
+        notices = path.with_name("notices.jsonl")
+        sent = notices.read_text(encoding="utf-8") if notices.exists() else ""
+        assert len(sent.splitlines()) == posts
+        if posts:
+            assert diagnostic in sent
+        assert env["PSEUDOLIFE_MCP_TOKEN"] not in result.stdout + result.stderr + recorded + sent
+
+
+@pytest.mark.parametrize("scenario,code,diagnostic", [
+    ("revoked", 4, "off after taking the update lock"),
+    ("offline-again", 2, "did not answer /health after the update lock was taken"),
+    ("invalid-again", 2, "carries no version"),
+    ("moved-before-lock", 3, "another update moved it"),
+])
+def test_scheduled_exit_recheck(tmp_path, scenario, code, diagnostic):
+    from .test_native_unattended import _docker, _endpoint, _environment
+
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    with _endpoint(scenario) as (url, requests):
+        env = _environment(tmp_path, url, _docker(tmp_path))
+        result = _return_arm(tmp_path, env, binary, ["--unattended", "--tag", "0.15.1", "--json"])
+        assert requests.count(("GET", "/health")) == 2
+        assert requests.count(("POST", "/api/coordination/agents")) == 1
+        assert ("POST", "/api/daemon-notice") not in requests
+        assert result.returncode == code and diagnostic in result.stdout
+        log = (tmp_path / "data/unattended-update.log").read_text(encoding="utf-8")
+        assert log.count(diagnostic) == 1
+        assert env["PSEUDOLIFE_MCP_TOKEN"] not in result.stdout + result.stderr + log
 
 
 @pytest.mark.parametrize("route,ambiguous", [
