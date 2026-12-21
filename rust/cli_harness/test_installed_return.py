@@ -27,7 +27,7 @@ import pytest
 
 
 def _call(*args):
-    return subprocess.check_output(args, text=True, timeout=150).strip()
+    return subprocess.check_output(args, encoding="utf-8", timeout=150).strip()
 
 
 def _inspect(service):
@@ -51,7 +51,7 @@ def _bank(table):
 
 def _update(*args):
     result = subprocess.run(["pseudolife-mcp", "update", "--json", *args], capture_output=True,
-                            text=True, timeout=300)
+                            encoding="utf-8", timeout=300)
     return result.returncode, json.loads(result.stdout)
 
 
@@ -62,7 +62,7 @@ def _verify(kind, accepted, url, token):
     assert ("org.pseudolife.checkout" in labels) == (kind == "checkout")
     assert ("org.pseudolife.release" in labels) == (kind == "release")
     selection = Path("data/update-engine/docker-compose.engine.json") if kind == "checkout" else accepted
-    service = json.loads(selection.read_text())["services"]["pseudolife-daemon"]
+    service = json.loads(selection.read_text(encoding="utf-8"))["services"]["pseudolife-daemon"]
     assert labels["org.pseudolife.activation"] == service["labels"]["org.pseudolife.activation"]
     if kind == "release":
         assert labels["org.pseudolife.release"] == "0.31.0"

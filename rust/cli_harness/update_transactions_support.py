@@ -341,7 +341,7 @@ def _program(path, script):
         path.write_bytes(launcher + f'#!"{sys.executable}"\n'.encode() + payload.getvalue())
     else:
         import shlex
-        path.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(source))} \"$@\"\n")
+        path.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(source))} \"$@\"\n", encoding="utf-8")
         path.chmod(0o755)
     return path
 
@@ -384,10 +384,10 @@ def host(tmp_path, failure="", mode="release", python_build=True):
     backup = programs / "backup.py"
     backup.write_text(BACKUP)
     if os.name == "nt":
-        (ops / "backup.ps1").write_text(f"& '{sys.executable.replace(chr(39),chr(39)*2)}' '{str(backup).replace(chr(39),chr(39)*2)}' @args\nexit $LASTEXITCODE\n")
+        (ops / "backup.ps1").write_text(f"& '{sys.executable.replace(chr(39),chr(39)*2)}' '{str(backup).replace(chr(39),chr(39)*2)}' @args\nexit $LASTEXITCODE\n", encoding="utf-8")
     else:
         import shlex
-        (ops / "backup.sh").write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(backup))} \"$@\"\n")
+        (ops / "backup.sh").write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(backup))} \"$@\"\n", encoding="utf-8")
     state_path = home / "fixture-state.json"
     # The release publishes its Rust image: the Python daemon is retired, so
     # a release update moves this Python host to Rust (a case that models an

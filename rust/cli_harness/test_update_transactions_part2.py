@@ -2792,6 +2792,11 @@ def test_a_terminal_run_keeps_compose_output_off_the_screen(tmp_path):
         assert "fixture-compose-up" not in result.stdout + result.stderr, result.stdout + result.stderr
 
 
+def _return_arm(repo, env, binary, args):
+    # Native diagnostics and recovery files use UTF-8 independently of the parent locale.
+    return run_arm(repo, env, binary, args, encoding="utf-8")
+
+
 @contextmanager
 def _return_host(tmp_path, failure=""):
     with host(tmp_path, failure, python_build=False) as (repo, env, path):
@@ -2833,7 +2838,7 @@ def test_return_to_release_guidance(tmp_path, args):
     if not binary:
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
     with _return_host(tmp_path) as (repo, env, path, selection):
-        result = run_arm(repo, env, binary, [*args, "--json"])
+        result = _return_arm(repo, env, binary, [*args, "--json"])
         assert result.returncode == 2
         assert "pseudolife-mcp update --return-to-release --tag" in result.stdout
         assert not stages(json.loads(path.read_text()))
@@ -2846,7 +2851,7 @@ def test_return_to_release_installer_refusal(tmp_path):
     with _return_host(tmp_path) as (repo, env, path, selection):
         result = subprocess.run([binary, "installer", "engine", "prepare", "--repo", str(repo),
                                  "--engine", "rust-checkout"], cwd=repo, env=env, capture_output=True,
-                                text=True, timeout=30)
+                                encoding="utf-8", timeout=30)
         assert result.returncode != 0
         assert "pseudolife-mcp update --return-to-release --tag" in result.stderr
         assert not stages(json.loads(path.read_text()))
@@ -2859,13 +2864,13 @@ def test_return_to_release_even_at_same_version(tmp_path):
     with _return_host(tmp_path) as (repo, env, path, selection):
         original = selection.read_bytes()
         assert not _accepted(env).exists()
-        result = run_arm(repo, env, binary, ["--return-to-release", "--tag", "0.31.0", "--json"])
+        result = _return_arm(repo, env, binary, ["--return-to-release", "--tag", "0.31.0", "--json"])
         assert result.returncode == 0, result.stdout + result.stderr
         state = json.loads(path.read_text())
         assert stages(state) == ["pull", "backup", "tag", "up"]
         assert not state.get("pg_ups")
         assert state["running"]["Image"] == "sha256:replacement"
-        accepted = json.loads(_accepted(env).read_text())["services"][SERVICE]
+        accepted = json.loads(_accepted(env).read_text(encoding="utf-8"))["services"][SERVICE]
         assert accepted["image"].endswith("@sha256:" + "b" * 64)
         labels = _labels(path)
         assert labels["org.pseudolife.release"] == "0.31.0"
@@ -2874,9 +2879,9 @@ def test_return_to_release_even_at_same_version(tmp_path):
         assert selection.read_bytes() == original
         assert not (_accepted(env).parent / "pending-return").exists()
         detected = subprocess.run([binary, "installer", "engine", "detect", "--repo", str(repo)],
-                                  env=env, cwd=repo, capture_output=True, text=True, timeout=30)
+                                  env=env, cwd=repo, capture_output=True, encoding="utf-8", timeout=30)
         assert detected.returncode == 0 and detected.stdout.strip() == "rust"
-        plain = run_arm(repo, env, binary, ["--json"])
+        plain = _return_arm(repo, env, binary, ["--json"])
         assert json.loads(plain.stdout)["mode"] == "release"
 
 
@@ -2911,7 +2916,7 @@ def test_return_to_release_refuses_before_cutover(tmp_path, case):
             state["failure"] = "backup"
         path.write_text(json.dumps(state))
         args = [] if case == "unrequested" else ["--return-to-release", "--tag", "0.31.0"]
-        result = run_arm(repo, env, binary, [*args, "--json"])
+        result = _return_arm(repo, env, binary, [*args, "--json"])
         if case == "unrequested":
             assert json.loads(result.stdout)["mode"] == "checkout"
             assert stages(json.loads(path.read_text())) == ["tag", "build", "backup", "up"]
@@ -2939,19 +2944,19 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
                 try:
                     _await_file(path.with_name("rust-health-requested"), child)
                     assert pending.exists()
-                    busy = run_arm(repo, env, binary, args)
+                    busy = _return_arm(repo, env, binary, args)
                     assert "another pseudolife-mcp update" in busy.stdout
                 finally:
                     if child.poll() is None:
                         child.kill()
                     child.communicate(timeout=15)
         else:
-            failed = run_arm(repo, env, binary, [*args, "--health-retries", "1"])
+            failed = _return_arm(repo, env, binary, [*args, "--health-retries", "1"])
             assert failed.returncode != 0
         assert pending.exists() and not _accepted(env).exists()
         installer = subprocess.run([binary, "installer", "engine", "prepare", "--repo", str(repo),
                                     "--engine", "rust"], env=env, cwd=repo, capture_output=True,
-                                   text=True, timeout=30)
+                                   encoding="utf-8", timeout=30)
         assert installer.returncode != 0 and "unfinished" in installer.stderr
         if cut in ("settings", "ambiguous", "cutover"):
             if cut == "cutover":
@@ -2960,26 +2965,27 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
                 _edit(path, lambda s: s["config"]["services"][SERVICE]["environment"].update(EXTRA="changed"))
             else:
                 _edit(path, lambda s: s.update(failure="ambiguous_project_daemon"))
-            refused = run_arm(repo, env, binary, ["--json"])
+            refused = _return_arm(repo, env, binary, ["--json"])
             assert refused.returncode != 0 and "to roll back" not in refused.stdout
             assert pending.exists()
             return
         for retry in ([], ["--unattended"], args[:-1]):
-            refused = run_arm(repo, env, binary, [*retry, "--json"])
+            refused = _return_arm(repo, env, binary, [*retry, "--json"])
             assert refused.returncode != 0 and "to roll back" in refused.stdout
-        record = json.loads(pending.read_text())
+        record = json.loads(pending.read_text(encoding="utf-8"))
         if cut == "accepted":
             # The activation was published but the process did not remove the marker.
-            _accepted(env).write_text(json.dumps({"services": {SERVICE: record["candidate"]}}))
+            _accepted(env).write_text(json.dumps({"services": {SERVICE: record["candidate"]}}), encoding="utf-8")
             _edit(path, lambda s: s.update(failure=""))
-            plain = run_arm(repo, env, binary, ["--json"])
+            plain = _return_arm(repo, env, binary, ["--json"])
             assert json.loads(plain.stdout)["mode"] == "release", json.loads(plain.stdout)["steps"]
             assert not pending.exists()
             return
         if cut == "changed-rollback":
             overlay = Path(record["rollback"]["overlay"])
-            overlay.write_text(overlay.read_text().replace(record["rollback"]["tag"], "foreign"))
-            refused = run_arm(repo, env, binary, ["--json"])
+            content = overlay.read_text(encoding="utf-8")
+            overlay.write_text(content.replace(record["rollback"]["tag"], "foreign"), encoding="utf-8")
+            refused = _return_arm(repo, env, binary, ["--json"])
             assert refused.returncode != 0 and "to roll back" not in refused.stdout
             assert pending.exists()
             return
@@ -2993,7 +2999,7 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
         assert _labels(path)["org.pseudolife.checkout"] == str(repo)
         assert json.loads(path.read_text())["running"]["Image"] == "sha256:validated"
         _edit(path, lambda s: s.update(failure="build", wait_for_rust=False))
-        plain = run_arm(repo, env, binary, ["--json"])
+        plain = _return_arm(repo, env, binary, ["--json"])
         assert json.loads(plain.stdout)["mode"] == "checkout"
         assert not pending.exists()
 
@@ -3007,7 +3013,7 @@ def test_return_to_release_child_keeps_lock(tmp_path, rollback):
     with _return_host(tmp_path) as (repo, env, path, selection):
         args = ["--return-to-release", "--tag", "0.31.0", "--json"]
         if rollback:
-            assert run_arm(repo, env, binary, args).returncode == 0
+            assert _return_arm(repo, env, binary, args).returncode == 0
             args = ["--rollback-return", _labels(path)["org.pseudolife.activation"], "--json"]
         _edit(path, lambda s: s.update(hold_recreate=True))
         pending = _accepted(env).parent / "pending-return"
@@ -3017,7 +3023,7 @@ def test_return_to_release_child_keeps_lock(tmp_path, rollback):
                 _await_file(path.with_name("compose-running"), child)
                 child.kill()
                 child.wait(timeout=15)
-                busy = run_arm(repo, env, binary, ["--check", "--tag", "0.31.0", "--json"])
+                busy = _return_arm(repo, env, binary, ["--check", "--tag", "0.31.0", "--json"])
                 assert "another pseudolife-mcp update" in busy.stdout
                 assert pending.exists()
             finally:
@@ -3028,7 +3034,7 @@ def test_return_to_release_child_keeps_lock(tmp_path, rollback):
         assert path.with_name("compose-settled").exists()
         deadline = time.monotonic() + 15
         while True:
-            next_run = run_arm(repo, env, binary, ["--check", "--tag", "0.31.0", "--json"])
+            next_run = _return_arm(repo, env, binary, ["--check", "--tag", "0.31.0", "--json"])
             if "another pseudolife-mcp update" not in next_run.stdout:
                 break
             assert time.monotonic() < deadline
@@ -3044,14 +3050,14 @@ def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path)
         pytest.skip("set PSEUDOLIFE_RUST_BINARY")
     with _return_host(tmp_path) as (repo, env, path, selection):
         original = _labels(path)["org.pseudolife.activation"]
-        result = run_arm(repo, env, binary, ["--return-to-release", "--tag", "0.31.0", "--json"])
+        result = _return_arm(repo, env, binary, ["--return-to-release", "--tag", "0.31.0", "--json"])
         assert result.returncode == 0
         activation = _labels(path)["org.pseudolife.activation"]
         _edit(path, lambda s: s.update(rollback_duplicate=True))
         args = ["--rollback-return", activation, "--json"]
-        assert run_arm(repo, env, binary, args).returncode != 0
+        assert _return_arm(repo, env, binary, args).returncode != 0
         for attempt in (args, ["--json"]):
-            refused = run_arm(repo, env, binary, attempt)
+            refused = _return_arm(repo, env, binary, attempt)
             assert refused.returncode != 0
             assert "release-container" in refused.stdout and original in refused.stdout
             assert "sha256:validated" in refused.stdout
@@ -3062,7 +3068,7 @@ def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path)
         # healthy and accepted, so a plain update would resume release mode.
         state = _edit(path, lambda s: s.update(rollback_duplicate=False, failure=""))
         assert state["running"]["Id"] == "release-container"
-        assert json.loads(_accepted(env).read_text())["services"][SERVICE]["labels"][
+        assert json.loads(_accepted(env).read_text(encoding="utf-8"))["services"][SERVICE]["labels"][
             "org.pseudolife.activation"] == activation
         shell = ([shutil.which("pwsh") or "pwsh", "-NoProfile", "-NonInteractive", "-Command"]
                  if os.name == "nt" else ["/bin/sh", "-ec"])
@@ -3080,6 +3086,9 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
     binary = _native_binary()
     if not binary:
         pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    if ambiguous and route == "child":
+        # CP1252 rejects one UTF-8 sequence and silently misreads the other.
+        tmp_path = tmp_path / "Áé"
     with _return_host(tmp_path) as (repo, env, path, selection):
         def older(state):
             state.update(running_version="0.30.0", target_version="0.30.0", no_board_peer=True)
@@ -3089,7 +3098,7 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
         original = _labels(path)["org.pseudolife.activation"]
 
         def run(*args):
-            return run_arm(repo, env, binary, [*args, "--json"])
+            return _return_arm(repo, env, binary, [*args, "--json"])
 
         assert run("--return-to-release", "--tag", "0.30.0").returncode == 0
         activation = _labels(path)["org.pseudolife.activation"]
@@ -3124,7 +3133,7 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                         if os.name == "nt":
                             import _winapi
                             compose = _winapi.OpenProcess(0x100000, False, int(marker.read_text()))
-                        assert json.loads(pending.read_text())["rollback_from"] == "release-container"
+                        assert json.loads(pending.read_text(encoding="utf-8"))["rollback_from"] == "release-container"
                     finally:
                         rollback.kill()
                         rollback.wait(timeout=15)
@@ -3171,11 +3180,12 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                 assert f"--rollback-return {activation}" in output
                 cause, = [step.removeprefix("WARNING: ") for step in json.loads(output)["steps"]
                           if "Recovery is pending" in step]
+                if route == "child":
+                    assert "Áé" in cause
                 command, = [line for line in cause.splitlines() if "--rollback-return" in line]
                 first = logged()
                 # A fresh scheduler encounters the same journal at entry.
-                again = run_arm(repo, env, binary, ["--unattended", "--tag", target, "--json"],
-                                encoding="utf-8")
+                again = run("--unattended", "--tag", target)
                 assert again.returncode == 2 and "WARNING: " + cause in json.loads(again.stdout)["steps"]
                 both = logged()
                 assert both.startswith(first)
@@ -3201,7 +3211,7 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             assert stages(state) == ["pull", "backup", "tag", "up"]
             current = _labels(path)["org.pseudolife.activation"]
             assert current != activation
-            assert json.loads(_accepted(env).read_text())["services"][SERVICE]["labels"][
+            assert json.loads(_accepted(env).read_text(encoding="utf-8"))["services"][SERVICE]["labels"][
                 "org.pseudolife.activation"] == current
             assert "could not reach GitHub" in run().stdout
             assert run("--check", "--tag", target).returncode == 3
