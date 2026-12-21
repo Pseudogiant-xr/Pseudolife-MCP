@@ -78,6 +78,8 @@ fn finish_replacement(recovery: &Path, retry_cleanup: bool) -> Result<()> {
     loop {
         match fs::remove_file(&intent) {
             Err(e) if retries > 0 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                #[cfg(all(test, windows))]
+                tests::release_marker_reader(&e);
                 retries -= 1;
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }

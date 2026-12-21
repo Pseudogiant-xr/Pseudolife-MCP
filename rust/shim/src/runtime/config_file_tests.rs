@@ -144,6 +144,19 @@ fn collision_preserves_the_concurrent_file_and_all_recovery_evidence() {
     assert_eq!(fs::read(recovery.join("pending")).unwrap(), b"after");
 }
 
+#[cfg(windows)]
+thread_local! {
+    static MARKER_READER: std::cell::Cell<Option<fs::File>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(windows)]
+pub(super) fn release_marker_reader(error: &std::io::Error) {
+    if let Some(reader) = MARKER_READER.take() {
+        assert_eq!(error.raw_os_error(), Some(32), "{error}");
+        drop(reader);
+    }
+}
+
 #[test]
 #[cfg(windows)]
 fn antigravity_retries_marker_cleanup_before_restarting_publication() {
@@ -161,22 +174,23 @@ fn antigravity_retries_marker_cleanup_before_restarting_publication() {
             .unwrap()
     };
     let config_reader = reader(&path);
-    let mut release = None;
+    let mut opened = false;
     let error = write_checked(
         &path,
         b"before",
         b"after",
         || {
-            let marker = reader(&f.recovery().join(INTENT));
-            release = Some(std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(250));
-                drop(marker);
-            }));
+            MARKER_READER.set(Some(reader(&f.recovery().join(INTENT))));
+            opened = true;
         },
         true,
     )
     .unwrap_err();
-    release.unwrap().join().unwrap();
+    assert!(opened);
+    assert!(
+        MARKER_READER.take().is_none(),
+        "no marker delete denial observed"
+    );
     assert!(error.contains("os error 32"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), b"before");
     assert_eq!(fs::read(f.recovery().join("pending")).unwrap(), b"after");
