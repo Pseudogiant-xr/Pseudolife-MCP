@@ -196,44 +196,89 @@ def test_text_an_installer_quotes_refuses_what_either_shell_would_read(tmp_path,
         gen.load(tmp_path)
 
 
-@pytest.mark.parametrize("path,owned,after", [
-    # a blank line splits the guide's model list, or its mode table
-    (GUIDE, "- OpenAI:", None),
-    (GUIDE, "| `claude-only` |", None),
-    # a mode line left below the usage list's end
-    (SH, "#   openai-only ", "# The earlier spellings"),
-    (PS, "#   openai-only ", "# The earlier spellings"),
-])
-def test_a_list_split_from_its_region_refuses(path, owned, after):
+def _moved(lines: list[str], line_prefix: str, after_prefix: str) -> list[str]:
+    """The first line starting with line_prefix, moved below the first line
+    starting with after_prefix."""
+    index = next(i for i, line in enumerate(lines) if line.startswith(line_prefix))
+    rest = lines[:index] + lines[index + 1:]
+    target = next(i for i, line in enumerate(rest) if line.startswith(after_prefix))
+    return rest[:target + 1] + [lines[index]] + rest[target + 1:]
+
+
+def _blank_before(lines: list[str], line_prefix: str) -> list[str]:
+    index = next(i for i, line in enumerate(lines) if line.startswith(line_prefix))
+    return lines[:index] + [""] + lines[index:]
+
+
+def _splits():
+    yield "guide list split before OpenAI", GUIDE, lambda ls: _blank_before(ls, "- OpenAI:")
+    yield "guide list split inside an entry", GUIDE, lambda ls: _blank_before(ls, "    comparison that chose Opus")
+    yield "guide list split after its heading", GUIDE, lambda ls: _blank_before(ls, "  - `claude-opus-5-5`:")
+    yield "guide table split", GUIDE, lambda ls: _blank_before(ls, "| `claude-only` |")
+    for path, continuation in ((SH, "#                    plan or server needed)"),
+                               (PS, "#                    -Model) — sidecar never built")):
+        yield f"{path} mode line below the list", path, lambda ls: _moved(ls, "#   openai-only ", "# openai-* modes.")
+        yield f"{path} continuation below the list", path, lambda ls, c=continuation: _moved(
+            ls, c, "# openai-* modes.")
+
+
+@pytest.mark.parametrize("label,path,split", [pytest.param(*case, id=case[0]) for case in _splits()])
+def test_a_list_split_from_its_region_refuses(label, path, split):
     """A region found by the text around it ends at a blank line or a fixed
-    line: lines it owns left outside it would survive a regeneration as a
-    second, stale copy, so they refuse instead."""
+    line: its lines left outside it (an entry, a heading, a continuation)
+    would survive a regeneration as a second, stale copy, so they refuse
+    instead, before anything is written."""
     lines = _lines(path)
-    index = next(i for i, line in enumerate(lines) if line.startswith(owned))
-    if after is None:
-        split = lines[:index] + [""] + lines[index:]
-    else:
-        end = next(i for i, line in enumerate(lines) if line.startswith(after))
-        split = lines[:end + 1] + [lines[index]] + lines[end + 1:]
     with pytest.raises(gen.CatalogueError, match=re.escape(path)):
-        gen.render(path, split, CAT)
+        gen.render(path, split(lines), CAT)
 
 
-@pytest.mark.parametrize("key,promoted,sites", [
-    ("claude", "claude-opus-5", {
-        SH: {"lists", "claude menu"}, PS: {"lists", "claude menu"},
-        "ops/install-shim-autostart.sh": {"help", "default", "empty --model"},
-        "ops/install-shim-autostart.ps1": {"help", "default"}, "ops/shim_autostart.py": {"claude default"},
-        "ops/.env.example": {"claude default"}, GUIDE: {"models"},
-        "rust/shim/src/extractor_shim/config.rs": {"managed claude default"}}),
-    ("openai", "gpt-5.6-sol", {
-        SH: {"lists", "openai menu"}, PS: {"lists", "openai menu"},
-        "ops/install-codex-shim-autostart.sh": {"help", "default", "empty --model"},
-        "ops/install-codex-shim-autostart.ps1": {"help", "default"}, "ops/shim_autostart.py": {"codex default"},
-        "ops/.env.example": {"codex default"}, GUIDE: {"models", "codex --model list", "gpt menu summary"},
-        "evals/codex_shim.py": {"default"}, "rust/shim/src/extractor_shim/config.rs": {"codex default"}}),
-])
-def test_a_default_promotion_reaches_every_place_that_names_the_default(key, promoted, sites):
+def _near_misses():
+    """Text that looks like a list's lines but is not part of one."""
+    yield GUIDE, "## Extractor modes and dreamer models", [
+        "", "| Flag | Meaning |", "|---|---|", "| `--model` | the dreamer model |",
+        "", "- OpenAI:", "  - `gpt-6-sol`: named in a nested item, not a list entry.", "", "## A note"]
+    yield SH, "# <<< usage <<<", ["#   endpoint and endpoint-fallback need a URL."]
+    yield PS, "param(", ["#   endpoint and endpoint-fallback need a URL."]
+
+
+@pytest.mark.parametrize("path,before,added", list(_near_misses()))
+def test_text_shaped_like_a_list_but_apart_from_it_passes(path, before, added):
+    """The near misses the split refusal must let through: a table keyed by
+    a backticked word, a lone family bullet and a nested item elsewhere in
+    the guide, and a comment that starts with a mode's name."""
+    lines = _lines(path)
+    if path == GUIDE:  # at the end of the extractor section, away from its lists
+        index = next(i for i, line in enumerate(lines) if line.startswith("## ")
+                     and i > lines.index(before))
+    else:
+        index = lines.index(before)
+    assert gen.render(path, lines[:index] + added + lines[index:], CAT)[1] == []
+
+
+# Every region that names a family's default; a promotion must reach each.
+DEFAULT_SITES = {
+    "claude": {SH: {"lists", "claude menu"}, PS: {"lists", "claude menu"},
+               "ops/install-shim-autostart.sh": {"help", "default", "empty --model"},
+               "ops/install-shim-autostart.ps1": {"help", "default"}, "ops/shim_autostart.py": {"claude default"},
+               "ops/.env.example": {"claude default"}, GUIDE: {"models", "claude default"},
+               "rust/shim/src/extractor_shim/config.rs": {"managed claude default"}},
+    "openai": {SH: {"lists", "openai menu"}, PS: {"lists", "openai menu"},
+               "ops/install-codex-shim-autostart.sh": {"help", "default", "empty --model"},
+               "ops/install-codex-shim-autostart.ps1": {"help", "default"}, "ops/shim_autostart.py": {"codex default"},
+               "ops/.env.example": {"codex default"},
+               GUIDE: {"models", "codex --model list", "gpt menu summary", "codex default"},
+               "README.md": {"codex default"}, "docs/atlas/atlas.json": {"codex default"},
+               "evals/codex_shim.py": {"default", "usage"}, "rust/shim/src/extractor_shim/config.rs": {"codex default"}},
+}
+# Regions a promotion may also move: they follow the default's GPT version.
+FOLLOWS_THE_VERSION = {"README.md": {"gpt versions"}, "evals/codex_shim.py": {"docstring"}}
+
+
+@pytest.mark.parametrize("key,promoted", [(key, model) for key in ("claude", "openai")
+                                          for model in CAT.family(key).installer_order[1:]])
+def test_a_default_promotion_reaches_every_place_that_names_the_default(key, promoted):
+    """Any model but today's default, whichever that is, promoted."""
     family = CAT.family(key)
     cat = dataclasses.replace(CAT, **{key: dataclasses.replace(family, default=promoted)})
     reached = {}
@@ -242,7 +287,12 @@ def test_a_default_promotion_reaches_every_place_that_names_the_default(key, pro
         if changed:
             reached[path] = set(changed)
         assert gen.render(path, new, cat)[1] == [], path
-    assert reached == sites
+        if key == "openai":
+            _check_gpt_summaries(path, new, cat)
+    for path, names in DEFAULT_SITES[key].items():
+        assert names <= reached.get(path, set()), (path, names, reached.get(path))
+    for path, names in reached.items():
+        assert names <= DEFAULT_SITES[key].get(path, set()) | FOLLOWS_THE_VERSION.get(path, set()), (path, names)
 
 
 # ── a catalogue edit reaches every copy, in one regeneration ────────────────
@@ -255,7 +305,7 @@ def _with_model(key: str, model_id: str):
     return dataclasses.replace(CAT, **{key: dataclasses.replace(family, models=family.models + (model,))})
 
 
-def _reached(key: str) -> dict[str, list[str]]:
+def _reached(key: str, new_version: bool = False) -> dict[str, list[str]]:
     shim = "evals/claude_shim.py" if key == "claude" else "evals/codex_shim.py"
     autostart = "ops/install-shim-autostart" if key == "claude" else "ops/install-codex-shim-autostart"
     guide = ["models", f"{key} console list"] + (
@@ -264,13 +314,17 @@ def _reached(key: str) -> dict[str, list[str]]:
                f"{autostart}.ps1": ["help"], GUIDE: guide, "frontend/src/lib/dreamer.ts": ["dreamer models"],
                "rust/daemon/harness/goldens/config-knobs.json": ["panel suggestions"], shim: ["/models"],
                "rust/shim/src/extractor_shim/config.rs": [f"{key} shim models"]}
-    if key == "openai":  # gpt-7-nova is a new GPT version too
+    if new_version:  # README names the GPT versions offered
         reached["README.md"] = ["gpt versions"]
     return reached
 
 
-@pytest.mark.parametrize("key,model_id", [("claude", "claude-example-9"), ("openai", "gpt-7-nova")])
-def test_a_new_model_reaches_every_list_in_one_regeneration(key, model_id):
+@pytest.mark.parametrize("key,model_id,new_version", [
+    ("claude", "claude-example-9", False),
+    ("openai", "gpt-7-nova", True),
+    ("openai", "gpt-6-nova", False),  # an earlier version's model, offered after a later one
+])
+def test_a_new_model_reaches_every_list_in_one_regeneration(key, model_id, new_version):
     cat = _with_model(key, model_id)
     reached = {}
     for path in gen.FILES:
@@ -281,9 +335,11 @@ def test_a_new_model_reaches_every_list_in_one_regeneration(key, model_id):
             assert (model_id if path != "README.md" else "GPT-7") in "\n".join(new), path
             # Without regenerating, the copy no longer matches.
             assert gen.render(path, new, CAT)[1], path
+        if key == "openai":
+            _check_gpt_summaries(path, new, cat)
         assert gen.render(path, new, cat)[1] == [], f"{path}: a second regeneration changed it again"
     assert {path: sorted(names) for path, names in reached.items()} == {
-        path: sorted(names) for path, names in _reached(key).items()}
+        path: sorted(names) for path, names in _reached(key, new_version).items()}
     # What a write then prints is every build and re-record, then the knob
     # pin: the same text, in the same order, as `--steps` after the command.
     assert gen.steps(set(reached)) == gen.steps()[2:]
@@ -428,15 +484,34 @@ def test_each_model_list_is_the_catalogue_in_its_order(key, prefix, heading, men
         f"native {kind} /models": (_native_models(kind), shims),
     }
     if key == "openai":
-        summary = re.search(r"It prompts for the GPT dreamer \((.*?)\)\.", " ".join(_read(GUIDE).split()))
-        named = [f"gpt-{version}-{name.lower()}" for group in summary.group(1).split(", ")
-                 for version, names in [group.removeprefix("GPT-").split(" ", 1)] for name in names.split(" / ")]
-        sources[f"{GUIDE} installer summary"] = (named, installer)
-        versions = re.search(r"ChatGPT plan: (.*?) \(`gpt-", " ".join(_read("README.md").split()))
-        sources["README.md GPT versions"] = (re.findall(r"GPT-([\d.]+)", versions.group(1)),
-                                             list(dict.fromkeys(m.split("-")[1] for m in installer)))
+        sources[f"{GUIDE} installer summary"] = (_summary_ids(_read(GUIDE)), installer)
+        sources["README.md GPT versions"] = (_readme_versions(_read("README.md")), _versions(installer))
     for where, (found, want) in sources.items():
         assert found == want, f"{where}: {found} is not {want}"
+
+
+def _summary_ids(text: str) -> list[str]:
+    """The guide's "It prompts for the GPT dreamer (...)" as ids, in order."""
+    summary = re.search(r"It prompts for the GPT dreamer \((.*?)\)\.", " ".join(text.split()))
+    return [f"gpt-{version}-{name.lower()}" for group in summary.group(1).split(", ")
+            for version, names in [group.removeprefix("GPT-").split(" ", 1)] for name in names.split(" / ")]
+
+
+def _readme_versions(text: str) -> list[str]:
+    versions = re.search(r"ChatGPT plan: (.*?) \(`gpt-", " ".join(text.split()))
+    return re.findall(r"GPT-([\d.]+)", versions.group(1))
+
+
+def _versions(models: list[str]) -> list[str]:
+    return list(dict.fromkeys(m.split("-")[1] for m in models))
+
+
+def _check_gpt_summaries(path: str, lines: list[str], cat) -> None:
+    """The independent readers agree with a regenerated copy too."""
+    if path == GUIDE:
+        assert _summary_ids("\n".join(lines)) == cat.openai.installer_order
+    if path == "README.md":
+        assert _readme_versions("\n".join(lines)) == _versions(cat.openai.installer_order)
 
 
 def _one(pattern: str, rel: str) -> str:

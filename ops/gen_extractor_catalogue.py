@@ -427,12 +427,17 @@ def _gpt_parts(model_id: str) -> tuple[str, str]:
 
 
 def gpt_menu_summary(cat: Catalogue) -> str:
-    """GPT-5.6 Terra / Sol / Luna, GPT-6 Sol / Luna, GPT-6.1 Sol"""
-    groups: dict[str, list[str]] = {}
+    """GPT-5.6 Terra / Sol / Luna, GPT-6 Sol / Luna, GPT-6.1 Sol: the menu's
+    order, with neighbours of one version grouped, so the summary names the
+    models exactly as the menu offers them."""
+    groups: list[tuple[str, list[str]]] = []
     for model in cat.openai.installer_order:
         version, name = _gpt_parts(model)
-        groups.setdefault(version, []).append(name)
-    return ", ".join(f"GPT-{version} " + " / ".join(names) for version, names in groups.items())
+        if groups and groups[-1][0] == version:
+            groups[-1][1].append(name)
+        else:
+            groups.append((version, [name]))
+    return ", ".join(f"GPT-{version} " + " / ".join(names) for version, names in groups)
 
 
 def gpt_versions(cat: Catalogue) -> str:
@@ -441,8 +446,19 @@ def gpt_versions(cat: Catalogue) -> str:
     return versions[0] if len(versions) == 1 else ", ".join(versions[:-1]) + " or " + versions[-1]
 
 
-def mode_lines(cat: Catalogue) -> str:
-    return r"^#   (?:" + "|".join(map(re.escape, cat.mode_ids)) + ") "
+def usage_lines(cat: Catalogue) -> str:
+    """A usage mode entry (its name, then the two-space gap) or one of its
+    continuation lines (exactly 20 spaces in)."""
+    return r"^#   (?:" + "|".join(map(re.escape, cat.mode_ids)) + r") {2,}\S|^# {20}\S"
+
+
+def guide_list_lines(cat: Catalogue) -> str:
+    ids = "|".join(map(re.escape, cat.claude.ids + cat.openai.ids))
+    return rf"^(?:- (?:Claude|OpenAI):$|  - `(?:{ids})`: |    \S)"
+
+
+def guide_table_rows(cat: Catalogue) -> str:
+    return r"^\| `(?:" + "|".join(map(re.escape, cat.mode_ids)) + r")` \|"
 
 
 # ── regions ──────────────────────────────────────────────────────────────────
@@ -486,16 +502,23 @@ class Marked:
 @dataclass(frozen=True)
 class Lines:
     """Whole lines after the one line `anchor` matches (`skip` lines on),
-    up to the first line `stop` matches (a blank line when stop is ""). A
-    line `owns` matches anywhere else in the file refuses, since it would
-    survive a regeneration as a second, stale copy (a list split by a blank
-    line, say)."""
+    up to the first line `stop` matches (a blank line when stop is "").
+
+    A list split from its region (by a blank line, or by a moved boundary)
+    would survive a regeneration as a second, stale copy, so this refuses
+    before anything is written: within the region's `scope` (its Markdown
+    section, or the comment block around it), a line `owns` matches
+    anywhere outside the region, or a line `follows` matches straight after
+    it (blank lines aside, or after another such line). Text elsewhere that
+    merely looks like a list line is left alone."""
     name: str
     anchor: str
     skip: int
     stop: str
     render: Callable[[Catalogue], list[str]]
-    owns: Callable[[Catalogue], str]
+    scope: str  # "section" or "comments"
+    owns: Callable[[Catalogue], str] | None = None
+    follows: Callable[[Catalogue], str] | None = None
 
     def span(self, path: str, lines: list[str]) -> tuple[int, int]:
         anchor = _one(path, self.name, [i for i, line in enumerate(lines) if re.search(self.anchor, line)])
@@ -505,14 +528,41 @@ class Lines:
                 return start, index
         raise CatalogueError(f"{path}: the {self.name} region has no end")
 
+    def bounds(self, lines: list[str], start: int, stop: int) -> tuple[int, int]:
+        if self.scope == "section":
+            heading = lambda i: lines[i].startswith("## ")  # noqa: E731
+            low = next((i for i in range(start - 1, -1, -1) if heading(i)), 0)
+            high = next((i for i in range(stop, len(lines)) if heading(i)), len(lines))
+        else:
+            low, high = start, stop
+            while low > 0 and lines[low - 1].startswith("#"):
+                low -= 1
+            while high < len(lines) and lines[high].startswith("#"):
+                high += 1
+        return low, high
+
+    def strays(self, lines: list[str], start: int, stop: int, cat: Catalogue) -> list[int]:
+        low, high = self.bounds(lines, start, stop)
+        found = []
+        if self.owns:
+            owned = re.compile(self.owns(cat))
+            found += [i for i in range(low, high) if not start <= i < stop and owned.search(lines[i])]
+        if self.follows:
+            follows = re.compile(self.follows(cat))
+            index = stop
+            while index < high and (not lines[index].strip() or follows.search(lines[index])):
+                if lines[index].strip():
+                    found.append(index)
+                index += 1
+        return sorted(set(found))
+
     def apply(self, path: str, lines: list[str], cat: Catalogue) -> list[str]:
         start, stop = self.span(path, lines)
-        owned = re.compile(self.owns(cat))
-        for index, line in enumerate(lines):
-            if not start <= index < stop and owned.search(line):
-                raise CatalogueError(
-                    f"{path}:{index + 1}: a line of the {self.name} region stands outside it; join it to the "
-                    f"region or remove it, then run `{COMMAND}`")
+        strays = self.strays(lines, start, stop, cat)
+        if strays:
+            raise CatalogueError(
+                f"{path}:{strays[0] + 1}: a line of the {self.name} region stands apart from it (split by a "
+                f"blank line or a moved boundary); join it to the region or delete it, then run `{COMMAND}`")
         return lines[:start] + self.render(cat) + lines[stop:]
 
 
@@ -638,7 +688,7 @@ GUIDE_RUN = r"(?P<run>`[\w.-]+`(?: / `[\w.-]+`)*)"
 FILES: dict[str, tuple] = {
     "ops/install-native.sh": (
         Lines("usage", r'^# docs/guide/dreaming\.md, "Extractor modes and dreamer models"\):$', 1,
-              r"^# The earlier spellings", usage("sh"), mode_lines),
+              r"^# The earlier spellings", usage("sh"), "comments", owns=usage_lines),
         Marked("lists", "#", sh_lists),
         Marked("aliases", "#", sh_aliases),
         Marked("mode menu", "#", sh_mode_menu),
@@ -647,7 +697,7 @@ FILES: dict[str, tuple] = {
     ),
     "ops/install-native.ps1": (
         Lines("header", r'^# docs/guide/dreaming\.md, "Extractor modes and dreamer models"\):$', 1,
-              r"^# The earlier spellings", usage("ps"), mode_lines),
+              r"^# The earlier spellings", usage("ps"), "comments", owns=usage_lines),
         Marked("validate set", "#", ps_validate_set),
         Marked("lists", "#", ps_lists),
         Marked("aliases", "#", ps_aliases),
@@ -686,9 +736,10 @@ FILES: dict[str, tuple] = {
     ),
     "docs/guide/dreaming.md": (
         Lines("mode table", r"^\| Mode \| Primary extractor \| Bundled sidecar \|$", 2, "", guide_table,
-              lambda cat: r"^\| `[a-z-]+` \|"),
-        Lines("models", r"^- Claude:$", 0, "", guide_models,
-              lambda cat: r"^(?:- (?:Claude|OpenAI):$|  - `(?:claude|gpt)-[\w.-]+`:)"),
+              "section", follows=guide_table_rows),
+        Lines("models", r"^- Claude:$", 0, "", guide_models, "section", follows=guide_list_lines),
+        Value("claude default", r"\(default dreamer model `(?P<v>[^`\n]+)`\)", lambda cat: cat.claude.default),
+        Value("codex default", r"serving `(?P<v>gpt-[^`\n]+)` by\s+default", lambda cat: cat.openai.default),
         Run("claude console list", "   ", r"^   between `claude-", r"(?P<lead>between )" + GUIDE_RUN + r"(?P<tail> \(or any)",
             guide_console_run("claude"), 76),
         Run("codex --model list", "", r"# --model gpt-", r"(?P<lead># --model )(?P<run>[\w.-]+(?: / [\w.-]+)*)"
@@ -703,6 +754,10 @@ FILES: dict[str, tuple] = {
         Run("gpt versions", "  ", r"ChatGPT plan: GPT-",
             r"(?P<lead>ChatGPT plan: )(?P<run>GPT-[\d.]+(?:, GPT-[\d.]+)*(?: or GPT-[\d.]+)?)(?P<tail> \(`gpt-)",
             gpt_versions, 76),
+        Value("codex default", r"\(`(?P<v>gpt-[^`\n]+)` by default\)", lambda cat: cat.openai.default),
+    ),
+    "docs/atlas/atlas.json": (
+        Value("codex default", r"Serves (?P<v>gpt-[^ \n]+) by default", lambda cat: cat.openai.default),
     ),
     "frontend/src/lib/dreamer.ts": (Marked("dreamer models", "//", dreamer_rows),),
     "rust/daemon/harness/goldens/config-knobs.json": (Suggestions(),),
@@ -710,6 +765,8 @@ FILES: dict[str, tuple] = {
     "evals/codex_shim.py": (
         ShimList("/models", "openai"),
         Value("default", r'add_argument\("--model", default="(?P<v>[^"\n]+)"\)', lambda cat: cat.openai.default),
+        Value("usage", r"\[--model (?P<v>gpt-[^\]\n]+)\]", lambda cat: cat.openai.default),
+        Value("docstring", r"serving (?P<v>GPT-[\d.]+) via", lambda cat: "GPT-" + _gpt_parts(cat.openai.default)[0]),
     ),
     "rust/shim/src/extractor_shim/config.rs": (
         Marked("claude shim models", "//", rust_ids("claude")),
