@@ -1106,19 +1106,13 @@ impl Update {
         ), recovery.unverified_progress()))
     }
 
-    pub(super) fn refuse_import_noop(&self, locked: bool) -> Result<()> {
+    /// The scheduler already owns the update lock.
+    pub(super) fn refuse_import_noop(&self) -> Result<()> {
         if let Err(error) = fs::symlink_metadata(ImportRecovery::pending_path())
             && error.kind() == std::io::ErrorKind::NotFound
         {
             return Ok(());
         }
-        let _lock = if locked {
-            None
-        } else {
-            Some(UpdateLock::acquire_borrowing(
-                self.o.handoff.from.as_deref(),
-            )?)
-        };
         let Some(recovery) = self.active_import()? else {
             return Ok(());
         };

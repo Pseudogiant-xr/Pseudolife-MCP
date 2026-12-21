@@ -224,6 +224,7 @@ elif a[:1]==["compose"]:
    code=1
    s["canonical_missing"]=s["interrupted_recreate"]=="removed"
   if code==0:
+   s.pop("canonical_missing", None)
    if s.get("next_release"):
     s["target_version"]=s.pop("next_release")
     s["replacement_id"]="updated-release"

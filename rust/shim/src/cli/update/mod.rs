@@ -1008,10 +1008,14 @@ impl Update {
     }
     // Entry and full handoff run before run_unattended opens its step log.
     fn check_early_return_recovery(&mut self) -> Result<()> {
-        self.check_return_recovery().inspect_err(|error| {
-            if self.o.unattended {
-                unattended::log_line(&format!("stopped: {error}"));
+        self.check_return_recovery().map_err(|mut error| {
+            if self.o.unattended && unattended::append_line(&format!("stopped: {error}")).is_err() {
+                error.message.push_str(&format!(
+                    "\nCould not record the failure in {}. Check file access and free disk space.",
+                    unattended::LOG_NAME
+                ));
             }
+            error
         })
     }
 

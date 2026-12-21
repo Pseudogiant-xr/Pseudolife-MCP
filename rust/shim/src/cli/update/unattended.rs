@@ -41,7 +41,7 @@ pub(crate) fn log_line(text: &str) {
     let _ = append_line(text);
 }
 
-fn append_line(text: &str) -> std::io::Result<()> {
+pub(super) fn append_line(text: &str) -> std::io::Result<()> {
     let path = seams::data_dir().join(LOG_NAME);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -376,6 +376,15 @@ fn health_version(health: &Value) -> Result<String> {
 
 /// The caller owns the final result file; this layer owns only its append log.
 pub(crate) fn run_unattended(update: &mut Update) -> Result<u8> {
+    // A full handoff can fall back after a busy lock or a failed stage.
+    // This probe is only for a possible contention notice. Re-read the tier
+    // under the lock before acting, even if the probe failed.
+    let docker =
+        !super::release::return_pending() && update.detect_tier().is_ok_and(|t| t == "docker");
+    let Some(_lock) = scheduled_lock(update, LockStage::Local { docker })? else {
+        return Ok(4);
+    };
+    update.check_early_return_recovery()?;
     let log = seams::data_dir().join(LOG_NAME);
     fs::create_dir_all(log.parent().unwrap())?;
     let mut handle = OpenOptions::new().append(true).create(true).open(&log)?;
@@ -408,10 +417,6 @@ fn run_inner(
     let tier = update.detect_tier()?;
     update.report.tier = tier.clone();
     if tier != "docker" {
-        // Compose can temporarily remove the daemon between entry and inspection.
-        if rollback_busy(update)? {
-            return Ok(4);
-        }
         update.refuse_missing_import_daemon()?;
         if on_shim_runtime() {
             return run_clients(update);
@@ -426,9 +431,6 @@ fn run_inner(
         return Ok(attended_hold(update, latest.as_deref(), &reason));
     }
     let Some(health) = update.daemon_health() else {
-        if rollback_busy(update)? {
-            return Ok(4);
-        }
         return Err(update.import_health_error(UpdateError::usage(
             "the daemon did not answer /health; nothing was changed",
         )));
@@ -446,13 +448,7 @@ fn run_inner(
         ));
     }
     if !version_is_newer(&latest, &current) {
-        if let Err(error) = update.refuse_import_noop(false) {
-            if !busy(&error) {
-                return Err(error);
-            }
-            update.step(format!("held off: {error}"));
-            return Ok(4);
-        }
+        update.refuse_import_noop()?;
         // A Python host already at the newest release still has to move: the
         // Python daemon is retired, so the run holds for an attended update
         // instead of reporting nothing to do (an unreadable host is left out).
@@ -502,18 +498,6 @@ fn run_inner(
             return Ok(4);
         }
     };
-    let Some(_lock) = scheduled_lock(
-        update,
-        LockStage::Daemon {
-            latest: &latest,
-            current: &current,
-        },
-    )?
-    else {
-        return Ok(4);
-    };
-    // A rollback may have started and died since execute checked the journal.
-    update.check_return_recovery()?;
     if let Some(reason) = update.attended_resume_reason()? {
         return Ok(attended_hold(update, Some(&latest), &reason));
     }
@@ -523,7 +507,7 @@ fn run_inner(
     let current = health_version(&health)?;
     update.report.current = Some(current.clone());
     if !version_is_newer(&latest, &current) {
-        update.refuse_import_noop(true)?;
+        update.refuse_import_noop()?;
         update.step(format!(
             "current: the daemon already runs {current} (another update moved it); nothing to do"
         ));
@@ -684,15 +668,6 @@ fn run_clients(update: &mut Update) -> Result<u8> {
         ));
         return Ok(3);
     }
-    let Some(_lock) = scheduled_lock(update, LockStage::Clients)? else {
-        return Ok(4);
-    };
-    let own = client_version();
-    update.report.current = Some(own.clone());
-    if current(&own)? {
-        update.step(format!("current: this machine's shim already runs {own} (another update moved it); nothing to do"));
-        return Ok(3);
-    }
     refuse_checkout_shadow(&daemon)?;
     update.refuse_tunnel_move(None)?;
     update.step(format!("the daemon runs {daemon} and this machine's shim {own}: updating this machine's clients to {daemon} unattended"));
@@ -741,45 +716,54 @@ fn refuse_checkout_shadow(target: &str) -> Result<()> {
     Ok(())
 }
 
-// A journal alone does not establish contention. If the rollback has
-// already exited, preserve the original preflight result.
-fn rollback_busy(update: &mut Update) -> Result<bool> {
-    Ok(super::release::return_pending() && scheduled_lock(update, LockStage::Entry)?.is_none())
-}
-
-pub(super) enum LockStage<'a> {
+pub(super) enum LockStage {
     Entry,
-    Daemon { latest: &'a str, current: &'a str },
-    Clients,
+    Local { docker: bool },
 }
 
-/// None means a logged hold. Only the transaction may borrow a hand-off lock.
+/// None means a recorded hold. Only a transaction can borrow its handoff parent's lock.
 pub(super) fn scheduled_lock(
     update: &mut Update,
-    stage: LockStage<'_>,
+    stage: LockStage,
 ) -> Result<Option<super::UpdateLock>> {
     let result = match stage {
         LockStage::Entry => super::UpdateLock::acquire(),
-        _ => super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()),
+        LockStage::Local { .. } => {
+            super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref())
+        }
     };
     let error = match result {
         Ok(lock) => return Ok(Some(lock)),
         Err(error) if busy(&error) => error,
         Err(error) => return Err(error),
     };
-    let text = match stage {
-        LockStage::Daemon { latest, current } => format!(
+    // Only announce a release when the daemon and version were verified.
+    // Do not query a daemon being replaced during return or rollback.
+    let release = if matches!(stage, LockStage::Local { docker: true })
+        && !super::release::return_pending()
+        && let Some(health) = update.daemon_health()
+        && let Ok(current) = health_version(&health)
+        && let Ok(Some(latest)) = update.target_version()
+        && version_is_newer(&latest, &current)
+    {
+        update.report.current = Some(current.clone());
+        update.report.target = Some(latest.clone());
+        Some(format!(
             "Pseudolife-MCP: release {latest} is available (the daemon runs {current}); the unattended update held off because {error}. It tries again at the next scheduled run."
-        ),
-        _ => format!("held off: {error}; it tries again at the next scheduled run"),
+        ))
+    } else {
+        None
     };
+    let text = release
+        .clone()
+        .unwrap_or_else(|| format!("held off: {error}; it tries again at the next scheduled run"));
     // Exit 4 counts as success to the scheduler. Record the hold exactly
     // once even before the step log opens, or surface both failures.
     append_line(&text).map_err(|_| UpdateError::new(format!(
         "{error}. Could not record the hold in {LOG_NAME}. Check file access and free disk space, then retry"
     )))?;
-    update.report_step(text.clone());
-    if matches!(stage, LockStage::Daemon { .. }) {
+    update.report_step(text);
+    if let Some(text) = release {
         notice(update, &text);
     }
     Ok(None)

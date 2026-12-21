@@ -3081,7 +3081,8 @@ def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path)
 @pytest.mark.parametrize("route,ambiguous", [
     ("local", False), ("local", True), ("fallback", False),
     ("child", False), ("child", True), ("busy", False),
-    ("downtime", False), ("removed", False),
+    ("downtime", False), ("removed", False), ("interrupted", False), ("log-open", False),
+    *([("log-append", False)] if sys.platform == "linux" else []),  # /dev/full
 ])
 def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
     binary = _native_binary()
@@ -3104,8 +3105,9 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
         assert run("--return-to-release", "--tag", "0.30.0").returncode == 0
         activation = _labels(path)["org.pseudolife.activation"]
         pending = _accepted(env).parent / "pending-return"
-        target = "0.31.0" if route == "local" else NEWER
-        if route != "local":
+        local = route in ("local", "interrupted")
+        target = "0.31.0" if local else NEWER
+        if not local:
             # Negotiate a newer version, then execute the actual client under the parent's lock.
             _newer_release(env, path, version=target, exec_client=binary,
                            archive="missing" if route == "fallback" else "ok")
@@ -3117,7 +3119,8 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             return log.read_text(encoding="utf-8") if log.exists() else ""
 
         assert not logged()
-        downtime = route in ("downtime", "removed")
+        log_failure = route in ("log-open", "log-append")
+        downtime = route in ("downtime", "removed") or log_failure
         contended = downtime or route == "busy"
         if route == "downtime":
             # The fixture's offline bridge returns HTTP 503 from /health.
@@ -3134,7 +3137,8 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                 # First Docker call is after execute's pending-return check, before locking.
                 _await_file(path.with_name("scheduled"), scheduled)
                 assert not pending.exists()
-                _edit(path, lambda s: s.update(hold_recreate=True, interrupted_recreate="before"))
+                stop = "removed" if route == "interrupted" else "before"
+                _edit(path, lambda s: s.update(hold_recreate=True, interrupted_recreate=stop))
                 with subprocess.Popen([*cmd, *retry], cwd=repo, env=env,
                                       stdout=subprocess.DEVNULL) as rollback:
                     try:
@@ -3165,22 +3169,41 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                             attended = run("--tag", target)
                             assert attended.returncode == 2 and f"pid {rollback.pid}" in attended.stdout
                             assert logged() == early_log
+                        if route == "interrupted" and os.name == "nt":
+                            # Windows kills Compose before it saves its final state.
+                            _edit(path, lambda s: s.update(canonical_missing=True))
                         if downtime:
                             journal = pending.read_bytes()
                             before = logged()
-                            paused = _edit(path, lambda s: s.update(
-                                archived_python=True, bridge_health_offline=True,
-                                canonical_missing=route == "removed"))
-                            prior_stages = stages(paused)
+                            if log_failure:
+                                if route == "log-open":
+                                    log.mkdir()
+                                else:
+                                    log.symlink_to("/dev/full")
+                            else:
+                                _edit(path, lambda s: s.update(
+                                    archived_python=True, bridge_health_offline=True,
+                                    canonical_missing=route == "removed"))
+                            prior_stages = stages(json.loads(path.read_text()))
                             path.with_name("resume").touch()
                             output, _ = scheduled.communicate(timeout=25)
-                            assert scheduled.returncode == 4 and rollback.poll() is None
+                            assert rollback.poll() is None
                             assert not path.with_name("compose-settled").exists()
                             assert pending.read_bytes() == journal
                             assert stages(json.loads(path.read_text())) == prior_stages
-                            entry = logged()[len(before):]
-                            assert entry.count(f"pid {rollback.pid}") == 1 and "held off" in entry
-                            assert "did not answer" not in entry and f"pid {rollback.pid}" in output
+                            if log_failure:
+                                assert scheduled.returncode == 1 and log.name in output
+                                assert f"pid {rollback.pid}" in output
+                                if route == "log-open":
+                                    log.rmdir()
+                                else:
+                                    log.unlink()
+                                entry = ""
+                            else:
+                                assert scheduled.returncode == 4
+                                entry = logged()[len(before):]
+                                assert entry.count(f"pid {rollback.pid}") == 1 and "held off" in entry
+                                assert "did not answer" not in entry and f"pid {rollback.pid}" in output
                             assert env["PSEUDOLIFE_MCP_TOKEN"] not in entry + output
                             assert not _native_requests(env)
                     finally:
@@ -3203,6 +3226,21 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                     with (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update.lock").open("a+b") as lock:
                         fcntl.flock(lock, fcntl.LOCK_EX)
                     assert path.with_name("compose-settled").exists()
+                if route == "interrupted":
+                    journal = pending.read_bytes()
+                    stopped = _edit(path, lambda s: s.update(calls=[], hold_recreate=False, interrupted_recreate=False))
+                    assert stopped["canonical_missing"]
+                    path.with_name("resume").touch()
+                    output, _ = scheduled.communicate(timeout=90)
+                    assert scheduled.returncode == 1 and f"--rollback-return {activation}" in output
+                    assert logged().count(f"--rollback-return {activation}") == 1
+                    assert env["PSEUDOLIFE_MCP_TOKEN"] not in output + logged()
+                    assert pending.read_bytes() == journal and not stages(json.loads(path.read_text()))
+                    assert not _native_requests(env) and not _child_runs(env)
+                    assert run(*retry).returncode == 0
+                    assert not pending.exists() and _labels(path)["org.pseudolife.activation"] == original
+                    assert not json.loads(path.read_text()).get("pg_ups")
+                    return
                 state = _edit(path, lambda s: s.update(
                     calls=[], hold_recreate=False, interrupted_recreate=False, next_release=target,
                     archived_python=False, bridge_health_offline=False, canonical_missing=False,
