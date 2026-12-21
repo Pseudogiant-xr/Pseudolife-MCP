@@ -568,9 +568,9 @@ def host(tmp_path, failure="", mode="release", python_build=True):
 # updater following a host the Python updater left, the upgrade every existing
 # user makes, runs from the captured host state
 # (test_native_updater_follows_*).
-def run_arm(repo, env, native, args):
+def run_arm(repo, env, native, args, *, encoding=None):
     return subprocess.run([native, "update", *args], env=env, cwd=repo,
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding=encoding, timeout=60)
 
 
 def stages(state):

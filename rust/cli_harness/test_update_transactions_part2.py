@@ -3107,8 +3107,9 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             return log.read_text(encoding="utf-8") if log.exists() else ""
 
         assert not logged()
+        # Compare native UTF-8 diagnostics with the log even on legacy Windows code pages.
         with subprocess.Popen([*cmd, "--unattended", "--tag", target], cwd=repo,
-                              env=dict(env, FIXTURE_PAUSE_SCHEDULE="1"), text=True,
+                              env=dict(env, FIXTURE_PAUSE_SCHEDULE="1"), encoding="utf-8",
                               stdout=subprocess.PIPE) as scheduled:
             try:
                 # First Docker call is after execute's pending-return check, before locking.
@@ -3173,7 +3174,8 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                 command, = [line for line in cause.splitlines() if "--rollback-return" in line]
                 first = logged()
                 # A fresh scheduler encounters the same journal at entry.
-                again = run("--unattended", "--tag", target)
+                again = run_arm(repo, env, binary, ["--unattended", "--tag", target, "--json"],
+                                encoding="utf-8")
                 assert again.returncode == 2 and "WARNING: " + cause in json.loads(again.stdout)["steps"]
                 both = logged()
                 assert both.startswith(first)
