@@ -505,6 +505,9 @@ prove are yours.
 - **New behaviour has a test watched RED before the fix;** for invalidation
   contracts, disable each hook and confirm the test goes red (one that never
   does is decoration: say so).
+- For a race or recovery test, verify that the triggering condition still
+  holds when the code makes its decision, then verify the outcome after the
+  condition clears.
 - **A tuning constant set for a measured reason carries a comment naming
   the measurement** (what, when, scale; see `max_searches_per_hop` in
   `rust/daemon/src/config.rs`), added as files are touched, no
