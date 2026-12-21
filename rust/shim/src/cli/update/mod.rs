@@ -711,6 +711,9 @@ impl Update {
     pub fn step(&mut self, text: impl Into<String>) {
         let text = text.into();
         unattended::log_step(&text);
+        self.report_step(text);
+    }
+    fn report_step(&mut self, text: String) {
         if !self.o.as_json {
             let _ = output(&format!("==> {text}\n"), false);
             let _ = std::io::stdout().flush();

@@ -3081,6 +3081,7 @@ def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path)
 @pytest.mark.parametrize("route,ambiguous", [
     ("local", False), ("local", True), ("fallback", False),
     ("child", False), ("child", True), ("busy", False),
+    ("downtime", False), ("removed", False),
 ])
 def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
     binary = _native_binary()
@@ -3116,6 +3117,15 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             return log.read_text(encoding="utf-8") if log.exists() else ""
 
         assert not logged()
+        downtime = route in ("downtime", "removed")
+        contended = downtime or route == "busy"
+        if route == "downtime":
+            # The fixture's offline bridge returns HTTP 503 from /health.
+            _edit(path, lambda s: s.update(archived_python=True, bridge_health_offline=True))
+            alone = run("--unattended", "--tag", "0.31.0")
+            assert alone.returncode == 2 and "did not answer /health" in alone.stdout
+            assert "did not answer /health" in logged()
+            _edit(path, lambda s: s.update(archived_python=False, bridge_health_offline=False))
         # Compare native UTF-8 diagnostics with the log even on legacy Windows code pages.
         with subprocess.Popen([*cmd, "--unattended", "--tag", target], cwd=repo,
                               env=dict(env, FIXTURE_PAUSE_SCHEDULE="1"), encoding="utf-8",
@@ -3137,6 +3147,17 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                         if route == "busy":
                             # A second scheduler sees the journal already present at entry.
                             journal, snapshot = pending.read_bytes(), path.read_bytes()
+                            log.mkdir()
+                            failed = [run("--unattended", "--tag", target)]
+                            log.rmdir()
+                            if sys.platform == "linux":
+                                log.symlink_to("/dev/full")  # Open succeeds, append fails.
+                                failed.append(run("--unattended", "--tag", target))
+                                log.unlink()
+                            for result in failed:
+                                assert result.returncode == 1 and f"pid {rollback.pid}" in result.stdout
+                                assert log.name in result.stdout
+                                assert env["PSEUDOLIFE_MCP_TOKEN"] not in result.stdout + result.stderr
                             late = run("--unattended", "--tag", target)
                             early_log = logged()
                             assert rollback.poll() is None
@@ -3144,6 +3165,24 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                             attended = run("--tag", target)
                             assert attended.returncode == 2 and f"pid {rollback.pid}" in attended.stdout
                             assert logged() == early_log
+                        if downtime:
+                            journal = pending.read_bytes()
+                            before = logged()
+                            paused = _edit(path, lambda s: s.update(
+                                archived_python=True, bridge_health_offline=True,
+                                canonical_missing=route == "removed"))
+                            prior_stages = stages(paused)
+                            path.with_name("resume").touch()
+                            output, _ = scheduled.communicate(timeout=25)
+                            assert scheduled.returncode == 4 and rollback.poll() is None
+                            assert not path.with_name("compose-settled").exists()
+                            assert pending.read_bytes() == journal
+                            assert stages(json.loads(path.read_text())) == prior_stages
+                            entry = logged()[len(before):]
+                            assert entry.count(f"pid {rollback.pid}") == 1 and "held off" in entry
+                            assert "did not answer" not in entry and f"pid {rollback.pid}" in output
+                            assert env["PSEUDOLIFE_MCP_TOKEN"] not in entry + output
+                            assert not _native_requests(env)
                     finally:
                         rollback.kill()
                         rollback.wait(timeout=15)
@@ -3158,12 +3197,15 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                         _winapi.CloseHandle(compose)
                 else:
                     import fcntl
-                    _await_file(path.with_name("compose-settled"), scheduled)
+                    if not downtime:
+                        _await_file(path.with_name("compose-settled"), scheduled)
                     # Wait for the orphan to close its inherited descriptor.
                     with (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update.lock").open("a+b") as lock:
                         fcntl.flock(lock, fcntl.LOCK_EX)
+                    assert path.with_name("compose-settled").exists()
                 state = _edit(path, lambda s: s.update(
                     calls=[], hold_recreate=False, interrupted_recreate=False, next_release=target,
+                    archived_python=False, bridge_health_offline=False, canonical_missing=False,
                     failure="ambiguous_project_daemon" if ambiguous else ""))
                 assert state["running"]["Id"] == "release-container"
                 if route == "busy":
@@ -3183,7 +3225,7 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                             assert env["PSEUDOLIFE_MCP_TOKEN"] not in entry + report
             finally:
                 path.with_name("resume").touch()
-            if route != "busy":
+            if not contended:
                 output, _ = scheduled.communicate(timeout=90)
         state = json.loads(path.read_text())
         if route == "child" and not ambiguous:
@@ -3193,7 +3235,7 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             assert not _child_runs(env)
         if route == "fallback":
             assert "could not fetch release" in output
-        if route == "busy" or ambiguous:
+        if contended or ambiguous:
             assert not _native_requests(env)
             if ambiguous:
                 assert scheduled.returncode == 2 and "Recovery is pending" in output
@@ -3221,7 +3263,7 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                     assert pending.exists()
                     assert logged() == both
                 _edit(path, lambda s: s.update(failure=""))
-            if route == "busy":
+            if contended:
                 # After release, a scheduler can reconcile the journal and see a current daemon.
                 assert run("--unattended", "--tag", "0.30.0").returncode == 3
                 assert not pending.exists() and not stages(json.loads(path.read_text()))

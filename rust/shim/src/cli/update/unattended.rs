@@ -38,17 +38,17 @@ pub(crate) fn log_step(text: &str) {
 /// Appends `text` to the unattended log from outside `run_unattended` (the
 /// full hand-off runs before it opens the log); best effort.
 pub(crate) fn log_line(text: &str) {
+    let _ = append_line(text);
+}
+
+fn append_line(text: &str) -> std::io::Result<()> {
     let path = seams::data_dir().join(LOG_NAME);
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent)?;
     }
-    if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(&path) {
-        let _ = writeln!(
-            file,
-            "[{}] {text}",
-            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-        );
-    }
+    let mut file = OpenOptions::new().append(true).create(true).open(path)?;
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    file.write_all(format!("[{now}] {text}\n").as_bytes())
 }
 struct LogGuard;
 impl Drop for LogGuard {
@@ -408,6 +408,10 @@ fn run_inner(
     let tier = update.detect_tier()?;
     update.report.tier = tier.clone();
     if tier != "docker" {
+        // Compose can temporarily remove the daemon between entry and inspection.
+        if rollback_busy(update)? {
+            return Ok(4);
+        }
         update.refuse_missing_import_daemon()?;
         if on_shim_runtime() {
             return run_clients(update);
@@ -421,11 +425,14 @@ fn run_inner(
         update.report.target = latest.clone();
         return Ok(attended_hold(update, latest.as_deref(), &reason));
     }
-    let health = update.daemon_health().ok_or_else(|| {
-        update.import_health_error(UpdateError::usage(
+    let Some(health) = update.daemon_health() else {
+        if rollback_busy(update)? {
+            return Ok(4);
+        }
+        return Err(update.import_health_error(UpdateError::usage(
             "the daemon did not answer /health; nothing was changed",
-        ))
-    })?;
+        )));
+    };
     update.report.current = health["version"].as_str().map(str::to_owned);
     let Some(latest) = update.target_version()? else {
         update.step(super::NO_PUBLISHED_RELEASE);
@@ -734,6 +741,12 @@ fn refuse_checkout_shadow(target: &str) -> Result<()> {
     Ok(())
 }
 
+// A journal alone does not establish contention. If the rollback has
+// already exited, preserve the original preflight result.
+fn rollback_busy(update: &mut Update) -> Result<bool> {
+    Ok(super::release::return_pending() && scheduled_lock(update, LockStage::Entry)?.is_none())
+}
+
 pub(super) enum LockStage<'a> {
     Entry,
     Daemon { latest: &'a str, current: &'a str },
@@ -754,19 +767,20 @@ pub(super) fn scheduled_lock(
         Err(error) if busy(&error) => error,
         Err(error) => return Err(error),
     };
-    if let LockStage::Daemon { latest, current } = stage {
-        let text = format!(
+    let text = match stage {
+        LockStage::Daemon { latest, current } => format!(
             "Pseudolife-MCP: release {latest} is available (the daemon runs {current}); the unattended update held off because {error}. It tries again at the next scheduled run."
-        );
-        update.step(&text);
+        ),
+        _ => format!("held off: {error}; it tries again at the next scheduled run"),
+    };
+    // Exit 4 counts as success to the scheduler. Record the hold exactly
+    // once even before the step log opens, or surface both failures.
+    append_line(&text).map_err(|_| UpdateError::new(format!(
+        "{error}. Could not record the hold in {LOG_NAME}. Check file access and free disk space, then retry"
+    )))?;
+    update.report_step(text.clone());
+    if matches!(stage, LockStage::Daemon { .. }) {
         notice(update, &text);
-    } else {
-        let text = format!("held off: {error}; it tries again at the next scheduled run");
-        // Entry precedes the step log and has no verified release to announce.
-        if matches!(stage, LockStage::Entry) {
-            log_line(&text);
-        }
-        update.step(text);
     }
     Ok(None)
 }
