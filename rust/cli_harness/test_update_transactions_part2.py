@@ -3134,6 +3134,16 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                             import _winapi
                             compose = _winapi.OpenProcess(0x100000, False, int(marker.read_text()))
                         assert json.loads(pending.read_text(encoding="utf-8"))["rollback_from"] == "release-container"
+                        if route == "busy":
+                            # A second scheduler sees the journal already present at entry.
+                            journal, snapshot = pending.read_bytes(), path.read_bytes()
+                            late = run("--unattended", "--tag", target)
+                            early_log = logged()
+                            assert rollback.poll() is None
+                            assert pending.read_bytes() == journal and path.read_bytes() == snapshot
+                            attended = run("--tag", target)
+                            assert attended.returncode == 2 and f"pid {rollback.pid}" in attended.stdout
+                            assert logged() == early_log
                     finally:
                         rollback.kill()
                         rollback.wait(timeout=15)
@@ -3160,7 +3170,17 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                     with _held_update_lock(env) as holder:
                         path.with_name("resume").touch()
                         output, _ = scheduled.communicate(timeout=90)
-                        assert scheduled.returncode == 4 and f"pid {holder}" in output
+                        both = logged()
+                        assert both.startswith(early_log)
+                        for code, report, entry, pid in (
+                            (scheduled.returncode, output, both[len(early_log):], holder),
+                            (late.returncode, late.stdout, early_log, rollback.pid),
+                        ):
+                            assert code == 4
+                            step, = [s for s in json.loads(report)["steps"] if f"pid {pid}" in s]
+                            assert "held off" in step and "next scheduled run" in step
+                            assert entry.count(step) == entry.count(f"pid {pid}") == 1
+                            assert env["PSEUDOLIFE_MCP_TOKEN"] not in entry + report
             finally:
                 path.with_name("resume").touch()
             if route != "busy":
@@ -3201,6 +3221,11 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
                     assert pending.exists()
                     assert logged() == both
                 _edit(path, lambda s: s.update(failure=""))
+            if route == "busy":
+                # After release, a scheduler can reconcile the journal and see a current daemon.
+                assert run("--unattended", "--tag", "0.30.0").returncode == 3
+                assert not pending.exists() and not stages(json.loads(path.read_text()))
+                assert _labels(path)["org.pseudolife.activation"] == activation
             assert "could not reach GitHub" in run().stdout  # Discovery is deliberately offline.
             assert run("--check", "--tag", "0.30.0").returncode == 3
             assert not pending.exists()

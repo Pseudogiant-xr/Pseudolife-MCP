@@ -1020,7 +1020,17 @@ impl Update {
             return self.rollback_return(&id);
         }
         if self.o.return_to_release || release::return_pending() {
-            let lock = UpdateLock::acquire()?;
+            let lock = if self.o.unattended {
+                let Some(lock) = unattended::scheduled_lock(self, unattended::LockStage::Entry)?
+                else {
+                    self.report.mode = "unattended".into();
+                    self.report.exit_code = 4;
+                    return Ok(());
+                };
+                lock
+            } else {
+                UpdateLock::acquire()?
+            };
             self.check_early_return_recovery()?;
             if self.o.return_to_release {
                 lock.inherit_by_children()?;

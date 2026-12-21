@@ -495,18 +495,15 @@ fn run_inner(
             return Ok(4);
         }
     };
-    // A full hand-off child borrows the lock of the updater that started it.
-    let _lock = match super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()) {
-        Ok(lock) => lock,
-        Err(error) if busy(&error) => {
-            let text = format!(
-                "Pseudolife-MCP: release {latest} is available (the daemon runs {current}); the unattended update held off because {error}. It tries again at the next scheduled run."
-            );
-            update.step(&text);
-            notice(update, &text);
-            return Ok(4);
-        }
-        Err(error) => return Err(error),
+    let Some(_lock) = scheduled_lock(
+        update,
+        LockStage::Daemon {
+            latest: &latest,
+            current: &current,
+        },
+    )?
+    else {
+        return Ok(4);
     };
     // A rollback may have started and died since execute checked the journal.
     update.check_return_recovery()?;
@@ -680,15 +677,8 @@ fn run_clients(update: &mut Update) -> Result<u8> {
         ));
         return Ok(3);
     }
-    let _lock = match super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()) {
-        Ok(lock) => lock,
-        Err(error) if busy(&error) => {
-            update.step(format!(
-                "held off: {error}; it tries again at the next scheduled run"
-            ));
-            return Ok(4);
-        }
-        Err(error) => return Err(error),
+    let Some(_lock) = scheduled_lock(update, LockStage::Clients)? else {
+        return Ok(4);
     };
     let own = client_version();
     update.report.current = Some(own.clone());
@@ -742,6 +732,43 @@ fn refuse_checkout_shadow(target: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(super) enum LockStage<'a> {
+    Entry,
+    Daemon { latest: &'a str, current: &'a str },
+    Clients,
+}
+
+/// None means a logged hold. Only the transaction may borrow a hand-off lock.
+pub(super) fn scheduled_lock(
+    update: &mut Update,
+    stage: LockStage<'_>,
+) -> Result<Option<super::UpdateLock>> {
+    let result = match stage {
+        LockStage::Entry => super::UpdateLock::acquire(),
+        _ => super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()),
+    };
+    let error = match result {
+        Ok(lock) => return Ok(Some(lock)),
+        Err(error) if busy(&error) => error,
+        Err(error) => return Err(error),
+    };
+    if let LockStage::Daemon { latest, current } = stage {
+        let text = format!(
+            "Pseudolife-MCP: release {latest} is available (the daemon runs {current}); the unattended update held off because {error}. It tries again at the next scheduled run."
+        );
+        update.step(&text);
+        notice(update, &text);
+    } else {
+        let text = format!("held off: {error}; it tries again at the next scheduled run");
+        // Entry precedes the step log and has no verified release to announce.
+        if matches!(stage, LockStage::Entry) {
+            log_line(&text);
+        }
+        update.step(text);
+    }
+    Ok(None)
 }
 
 fn busy(error: &UpdateError) -> bool {
