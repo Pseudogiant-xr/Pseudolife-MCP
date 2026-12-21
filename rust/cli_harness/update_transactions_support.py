@@ -45,6 +45,10 @@ def _await_file(path, process):
 DOCKER = r'''
 import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"])
+if os.getenv("FIXTURE_PAUSE_SCHEDULE") and not p.with_name("resume").exists():
+ p.with_name("scheduled").touch()
+ deadline=time.monotonic()+60
+ while not p.with_name("resume").exists() and time.monotonic()<deadline:time.sleep(.02)
 s=json.loads(p.read_text());a=sys.argv[1:]
 def models_overlay(s,files):
  # The Rust overlay that carries the models volume at /models: the checkout
@@ -219,6 +223,9 @@ elif a[:1]==["compose"]:
    code=1
    s["canonical_missing"]=s["interrupted_recreate"]=="removed"
   if code==0:
+   if s.get("next_release"):
+    s["target_version"]=s.pop("next_release")
+    s["replacement_id"]="updated-release"
    s["deployed"]=True
    built=""
    overlays=[a[i+1] for i,v in enumerate(a[:-1]) if v=="-f"]

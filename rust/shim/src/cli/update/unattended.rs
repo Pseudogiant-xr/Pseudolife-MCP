@@ -508,6 +508,8 @@ fn run_inner(
         }
         Err(error) => return Err(error),
     };
+    // A rollback may have started and died since execute checked the journal.
+    update.check_return_recovery()?;
     if let Some(reason) = update.attended_resume_reason()? {
         return Ok(attended_hold(update, Some(&latest), &reason));
     }

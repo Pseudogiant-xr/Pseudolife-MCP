@@ -1842,6 +1842,9 @@ if args == ["update", "--client-handoff-protocols"]:
     print(cfg["version"])
     print(" ".join(cfg["protocols"]))
     sys.exit(0)
+if cfg.get("exec_client"):
+    pathlib.Path(cfg["record"]).with_suffix(".started").touch()
+    os.execv(cfg["exec_client"], [cfg["exec_client"], *args])
 record = {"argv": args, "pid": os.getpid(),
           "handoff": os.environ.get("PSEUDOLIFE_UPDATE_HANDOFF"),
           "report_env": os.environ.get("PSEUDOLIFE_UPDATE_HANDOFF_REPORT"),
@@ -3065,3 +3068,94 @@ def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path)
         assert _labels(path)["org.pseudolife.activation"] == original
         assert not (_accepted(env).parent / "pending-return").exists()
         assert not json.loads(path.read_text()).get("pg_ups")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix lock inheritance after killing the rollback parent")
+@pytest.mark.parametrize("route", ["local", "fallback", "child"])
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
+    import fcntl
+
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        def older(state):
+            state.update(running_version="0.30.0", target_version="0.30.0", no_board_peer=True)
+            state["return_marker"]["version"] = "0.30.0"
+
+        _edit(path, older)
+        original = _labels(path)["org.pseudolife.activation"]
+
+        def run(*args):
+            return run_arm(repo, env, binary, [*args, "--json"])
+
+        assert run("--return-to-release", "--tag", "0.30.0").returncode == 0
+        activation = _labels(path)["org.pseudolife.activation"]
+        pending = _accepted(env).parent / "pending-return"
+        target = "0.31.0" if route == "local" else NEWER
+        if route != "local":
+            # Negotiate a newer version, then execute the actual client under the parent's lock.
+            _newer_release(env, path, version=target, exec_client=binary,
+                           archive="missing" if route == "fallback" else "ok")
+        retry = ["--rollback-return", activation]
+        cmd = [binary, "update", "--json"]
+        with subprocess.Popen([*cmd, "--unattended", "--tag", target], cwd=repo,
+                              env=dict(env, FIXTURE_PAUSE_SCHEDULE="1"), text=True,
+                              stdout=subprocess.PIPE) as scheduled:
+            try:
+                # First Docker call is after execute's pending-return check, before locking.
+                _await_file(path.with_name("scheduled"), scheduled)
+                assert not pending.exists()
+                _edit(path, lambda s: s.update(hold_recreate=True, interrupted_recreate="before"))
+                with subprocess.Popen([*cmd, *retry], cwd=repo, env=env,
+                                      stdout=subprocess.DEVNULL) as rollback:
+                    try:
+                        _await_file(path.with_name("compose-running"), rollback)
+                        assert json.loads(pending.read_text())["rollback_from"] == "release-container"
+                    finally:
+                        rollback.kill()
+                        rollback.wait(timeout=15)
+                        path.with_name("release-compose").touch()
+                _await_file(path.with_name("compose-settled"), scheduled)
+                # Wait for the orphaned Compose process to close its inherited descriptor.
+                with (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "update.lock").open("a+b") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                state = _edit(path, lambda s: s.update(
+                    calls=[], hold_recreate=False, interrupted_recreate=False, next_release=target,
+                    failure="ambiguous_project_daemon" if ambiguous else ""))
+                assert state["running"]["Id"] == "release-container"
+            finally:
+                path.with_name("resume").touch()
+            output, _ = scheduled.communicate(timeout=90)
+        state = json.loads(path.read_text())
+        assert (Path(env["HOME"]) / "child-runs.started").exists() == (route == "child")
+        if route == "fallback":
+            assert "could not fetch release" in output
+        if route == "child" or ambiguous:
+            assert scheduled.returncode == 2
+            assert ("another pseudolife-mcp update" if route == "child" else "Recovery is pending") in output
+            assert not stages(state) and pending.exists()
+            assert _labels(path)["org.pseudolife.activation"] == activation
+            if ambiguous:
+                for args in ([], retry):
+                    assert "Recovery is pending" in run(*args).stdout
+                    assert pending.exists()
+                _edit(path, lambda s: s.update(failure=""))
+            assert "could not reach GitHub" in run().stdout  # Discovery is deliberately offline.
+            assert run("--check", "--tag", "0.30.0").returncode == 3
+            assert not pending.exists()
+            assert run(*retry).returncode == 0
+            assert _labels(path)["org.pseudolife.activation"] == original
+        else:
+            assert scheduled.returncode == 0 and not pending.exists()
+            assert stages(state) == ["pull", "backup", "tag", "up"]
+            current = _labels(path)["org.pseudolife.activation"]
+            assert current != activation
+            assert json.loads(_accepted(env).read_text())["services"][SERVICE]["labels"][
+                "org.pseudolife.activation"] == current
+            assert "could not reach GitHub" in run().stdout
+            assert run("--check", "--tag", target).returncode == 3
+            assert run(*retry).returncode == 2
+            assert _labels(path)["org.pseudolife.activation"] == current
+        assert not pending.exists() and not json.loads(path.read_text()).get("pg_ups")
