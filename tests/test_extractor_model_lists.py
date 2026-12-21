@@ -208,6 +208,10 @@ def test_a_new_model_reaches_every_list_in_one_regeneration(key, model_id):
         assert gen.render(path, new, cat)[1] == [], f"{path}: a second regeneration changed it again"
     assert {path: sorted(names) for path, names in reached.items()} == {
         path: sorted(names) for path, names in _reached(key).items()}
+    # What a write then prints is every build and re-record, then the knob
+    # pin: the same text, in the same order, as `--steps` after the command.
+    assert gen.steps(set(reached)) == gen.steps()[2:]
+    assert COMMAND in gen.steps()[1] and "test_config_knobs_golden.py" in gen.steps()[-1]
 
 
 def test_check_names_the_stale_file_and_the_command_and_keeps_line_endings(tmp_path):

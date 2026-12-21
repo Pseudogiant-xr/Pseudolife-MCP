@@ -20,9 +20,10 @@ stays as written:
 Every region of every file is rendered and checked before the first write,
 and a file is replaced whole, so a refusal leaves nothing half-written.
 Writing also regenerates llms-full.txt (ops/gen_llms_txt.py), which copies
-the guide. The Console bundle, the knob table's recorded echoes and the
-shims' contract snapshots have their own writers: the steps for them are
-printed when their sources change.
+the guide. The Console bundle and the snapshots that name it, the knob
+table's recorded echoes and pin, and the Python shims' contract snapshots
+have their own writers: a write prints the steps its changes need, and
+`--steps` prints everything adding a model takes, in order.
 
 tests/test_extractor_model_lists.py runs the --check comparison, so a copy
 edited by hand, or a catalogue edit without this script, fails it.
@@ -656,23 +657,45 @@ FILES: dict[str, tuple] = {
     "rust/shim/src/cli/installer/state.rs": (Marked("installer modes", "//", rust_modes),),
 }
 
-# What each changed source asks of the tools that build or record from it.
-FOLLOW_UPS = {
-    "frontend/src/lib/dreamer.ts": (
-        "the Console bundle: `npm --prefix frontend ci && npm --prefix frontend run build`, commit frontend/dist, "
-        "then re-record rust/daemon/harness/goldens/static-build-{linux,windows}.json on each OS "
-        "(rust/daemon/harness/run.py golden --only static-build)"),
-    "rust/daemon/harness/goldens/config-knobs.json": (
-        "the knob table's recorded echoes: build the daemon test binary and run "
-        "`PL_CONFIG_KNOBS_WRITE=1 <binary> --exact config_io::tests::record_config_knobs`, then review the "
-        "sha256 pin in rust/daemon/harness/test_config_knobs_golden.py"),
-    "evals/claude_shim.py": (
-        "the shims' contract snapshots: re-record rust/extractor_harness/goldens/contract.{linux,windows}.json "
-        "with `rust/extractor_harness/run.py --suite contract --record-goldens` on each OS"),
-    "evals/codex_shim.py": (
-        "the shims' contract snapshots: re-record rust/extractor_harness/goldens/contract.{linux,windows}.json "
-        "with `rust/extractor_harness/run.py --suite contract --record-goldens` on each OS"),
-}
+# What adding a model costs, in order: the catalogue edit, this script, then
+# each build and re-record with its own writer and the machine it needs, then
+# the knob table's pin. `--steps` prints them all; a write prints the ones its
+# changes need, in the same words. (source, text): a step after this script
+# applies when its source file changed.
+STEPS: tuple[tuple[tuple[str, ...], str], ...] = (
+    ((), "Edit ops/extractor_catalogue.toml: add the model at the end of its family, as an option "
+         "(a family's default changes only after a measured extraction-ladder run)."),
+    ((), f"Run `{COMMAND}` (Python 3.11 or newer, any machine): it rewrites every copy and llms-full.txt."),
+    (("frontend/src/lib/dreamer.ts",),
+     "Rebuild the Console: `npm --prefix frontend ci && npm --prefix frontend run build` (Node 22.12 or "
+     "newer, any machine), and commit frontend/dist."),
+    (("frontend/src/lib/dreamer.ts",),
+     "Re-record the static-build snapshots, which name the new bundle: `python rust/daemon/harness/run.py "
+     "golden --rust-bin <pseudolife-daemon> --only static-build --record-candidate --write`, once on Linux "
+     "for static-build-linux.json (a Linux dev box) and once on Windows for static-build-windows.json (the "
+     "Windows dev VM)."),
+    (("rust/daemon/harness/goldens/config-knobs.json",),
+     "Re-record the knob table's echoes: build the daemon test binary (`cargo test -p pseudolife-daemon "
+     "--bin pseudolife-daemon --no-run` in rust/, on a dev machine), run `PL_CONFIG_KNOBS_WRITE=1 <binary> "
+     "--exact config_io::tests::record_config_knobs` there outside CI, then check it with "
+     "`python rust/daemon/harness/gen_config_knobs.py --rust-test-bin <binary>`."),
+    (("evals/claude_shim.py", "evals/codex_shim.py"),
+     "Re-record the Python shims' contract snapshots: `python rust/extractor_harness/run.py --binary "
+     "<native client> --stub-exe <harness stub> --suite contract --record-goldens`, once on Linux for "
+     "contract.linux.json (a Linux dev box) and once on Windows for contract.windows.json (the Windows "
+     "dev VM)."),
+    (("rust/daemon/harness/goldens/config-knobs.json",),
+     "Review the knob table's diff, then set the sha256 pin in "
+     "rust/daemon/harness/test_config_knobs_golden.py by hand to the hash its failure names."),
+)
+
+
+def steps(changed: set[str] | None = None) -> list[str]:
+    """Every step of an addition, or the ones after this script that the
+    changed files need."""
+    if changed is None:
+        return [text for _, text in STEPS]
+    return [text for sources, text in STEPS if set(sources) & changed]
 
 
 # ── files ────────────────────────────────────────────────────────────────────
@@ -780,7 +803,12 @@ def report(results: list[Result]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n", 1)[0])
     parser.add_argument("--check", action="store_true", help="exit 1 naming each copy that differs")
+    parser.add_argument("--steps", action="store_true", help="print what adding a model takes, in order")
     args = parser.parse_args(argv)
+    if args.steps:
+        for number, step in enumerate(steps(), 1):
+            print(f"{number}. {step}")
+        return 0
     try:
         results = plan()
     except CatalogueError as error:
@@ -799,9 +827,8 @@ def main(argv: list[str] | None = None) -> int:
     # llms-full.txt copies the guide; its own writer refreshes it every time,
     # so a rerun after an interrupted one leaves it current too.
     status = subprocess.run([sys.executable, str(ROOT / "ops" / "gen_llms_txt.py")], cwd=ROOT).returncode
-    steps = dict.fromkeys(FOLLOW_UPS[r.path] for r in stale if r.path in FOLLOW_UPS)
-    for step in steps:
-        print(f"Then {step}.")
+    for number, step in enumerate(steps({r.path for r in stale}), 1):
+        print(f"Then {number}. {step}")
     return status
 
 
