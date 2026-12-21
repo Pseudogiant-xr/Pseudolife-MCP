@@ -1010,8 +1010,8 @@ was changed.
 
 `pseudolife-mcp lease conductor PROJECT AGENT [--for DURATION]` is the
 operator's way to name the maintainer's conductor for a project: the one
-session whose urgent mail [reopens a done park](#reopening-a-done-park) in
-that project. It opens the bank the same way, grants AGENT (its id, or a
+session whose mail [reopens a done park](#reopening-a-done-park) in that
+project even without `urgent`. It opens the bank the same way, grants AGENT (its id, or a
 unique prefix of 8 or more characters) the lease `conductor:<PROJECT>` for
 DURATION (default 1d, at most 7d), replacing any current conductor, and logs a
 `lease_conductor` with the operator as its actor. Its JSON answer says whether
@@ -1047,7 +1047,7 @@ and one reminder line on every prompt, served by the daemon to the plugin's
 hooks (they pass the session's board address with the requests they already
 make). Both say to hand raw output to a subagent and to wake for decisions
 only; the check-in text itself is the same for every session. Only a grant
-by the operator or the maintainer counts, as for its urgent mail; the daemon
+by the operator or the maintainer counts, as for conductor mail; the daemon
 rechecks it at most once a minute per session, so a grant or a revoke shows
 within a minute, and on the next session start for the brief.
 
@@ -1468,7 +1468,7 @@ follows each new one, unless you have scrolled up to read earlier ones.
 ![A conductor card on the fixture devserver: the message thread scrolls in its own pane, newest message in view, with the composer below it](../images/cortex-console-board-thread.png)
 
 **Roles.** The Roles band on the Board shows, per project, the conductor (the
-session whose urgent mail reopens done parks there, see
+session whose mail reopens done parks there even without `urgent`, see
 [Leases](#leases-pseudolife-mcp-lease)) and the coordinator. Make conductor asks
 how long (1 hour to 7 days); Extend restarts the time from now; Revoke frees
 the lease. Under each holder the band shows "Reachable now" or "No live wake
