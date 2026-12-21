@@ -145,6 +145,50 @@ fn collision_preserves_the_concurrent_file_and_all_recovery_evidence() {
 }
 
 #[test]
+#[cfg(windows)]
+fn antigravity_retries_marker_cleanup_before_restarting_publication() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let f = Fixture::new();
+    let path = f.0.join("mcp_config.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    let reader = |file: &Path| {
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(file)
+            .unwrap()
+    };
+    let config_reader = reader(&path);
+    let mut release = None;
+    let error = write_checked(
+        &path,
+        b"before",
+        b"after",
+        || {
+            let marker = reader(&f.recovery().join(INTENT));
+            release = Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                drop(marker);
+            }));
+        },
+        true,
+    )
+    .unwrap_err();
+    release.unwrap().join().unwrap();
+    assert!(error.contains("os error 32"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"before");
+    assert_eq!(fs::read(f.recovery().join("pending")).unwrap(), b"after");
+    assert!(!f.recovery().join("previous").exists());
+    check_antigravity_recovery(&path).unwrap();
+    drop(config_reader);
+    write_antigravity(&path, b"before", b"after").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"after");
+    check_antigravity_recovery(&path).unwrap();
+}
+
+#[test]
 fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one() {
     let f = Fixture::new();
     let path = f.0.join("mcp_config.json");

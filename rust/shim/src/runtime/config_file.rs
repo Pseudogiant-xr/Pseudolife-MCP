@@ -64,14 +64,26 @@ fn start_replacement(recovery: &Path) -> Result<()> {
         .map_err(|e| e.to_string())
 }
 
-fn finish_replacement(recovery: &Path) -> Result<()> {
+fn finish_replacement(recovery: &Path, retry_cleanup: bool) -> Result<()> {
     use crate::setup::files::sync_parent;
     let intent = recovery.join(INTENT);
     // Persist both sides of the rename before clearing the refusal.
     sync_parent(recovery)
         .and_then(|()| sync_parent(&intent))
         .map_err(|e| e.to_string())?;
-    fs::remove_file(&intent).map_err(io_error)?;
+    // A reader can deny deletion even after a verified no-move refusal.
+    // Keep both locks and retry only cleanup. Re-entering publication with
+    // the marker still present would look like an interrupted replacement.
+    let mut retries = if retry_cleanup { 40 } else { 0 };
+    loop {
+        match fs::remove_file(&intent) {
+            Err(e) if retries > 0 && matches!(e.raw_os_error(), Some(5 | 32 | 33)) => {
+                retries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            result => break result.map_err(io_error)?,
+        }
+    }
     sync_parent(&intent).map_err(|e| e.to_string())
 }
 
@@ -243,7 +255,7 @@ fn write_checked(
                     && read_optional(&target)?.as_deref() == Some(before)
                     && read_optional(&pending)?.as_deref() == Some(after)
                 {
-                    finish_replacement(&recovery)?;
+                    finish_replacement(&recovery, true)?;
                 }
                 return Err(io_error(error));
             }
@@ -251,7 +263,7 @@ fn write_checked(
                 if restore_conflicts {
                     restore_displaced(&target, &previous, after)?;
                     if !previous.try_exists().map_err(io_error)? {
-                        finish_replacement(&recovery)?;
+                        finish_replacement(&recovery, false)?;
                     }
                     return Err("Antigravity saved changes during replacement. Review the current configuration and retry.".into());
                 }
@@ -276,7 +288,7 @@ fn write_checked(
             );
         }
         if replacing {
-            finish_replacement(&recovery)?;
+            finish_replacement(&recovery, false)?;
         }
         Ok(backup)
     })();
