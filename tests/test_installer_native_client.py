@@ -1498,6 +1498,49 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             assert updated["registrations"][0]["client"] == "antigravity"
             assert Path(updated["runtime"]).is_dir()
             assert config.read_bytes() == saved
+            # Only Antigravity is registered. Hold the same setup lock as
+            # the publisher, then leave identical intent behind on exit.
+            live = config.parent / ".client-native-backup-33333333-3333-4333-8333-333333333333"
+            live.mkdir()
+            with (config.parent / ".pseudolife-setup.lock").open("r+b") as lock:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                (live / "antigravity.intent").write_bytes(b"1")
+                busy = json.loads(update().stdout)["clients"]["shim"]
+            abandoned = json.loads(update().stdout)["clients"]["shim"]
+            assert config.read_bytes() == saved
+            live.rename(tmp_path / "interrupted")
+            if os.name == "nt":
+                # The CRT reader allows reads and writes but denies deletion.
+                # Wait for a second attempt before releasing it, so a lucky
+                # first replacement cannot satisfy the retry assertion.
+                import concurrent.futures
+                import time
+                repair = [str(launcher), "installer", "credentials", "antigravity",
+                          "--command", str(launcher), "--config", str(config), "--daemon-url", url,
+                          "--token-file", str(token)]
+                for _ in range(2):
+                    entry["env"] = old.copy()
+                    config.write_text(json.dumps(original), encoding="utf-8")
+                    prior = set(config.parent.glob(".client-native-backup-*"))
+                    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+                        with config.open("rb"):
+                            attempt = pool.submit(subprocess.run, repair, env=env, capture_output=True, timeout=30)
+                            while not attempt.done():
+                                if len(set(config.parent.glob(".client-native-backup-*")) - prior) >= 2:
+                                    break
+                                time.sleep(0.01)
+                        assert attempt.result().returncode == 0
+                    assert len(set(config.parent.glob(".client-native-backup-*")) - prior) >= 2
+                    assert json.loads(config.read_bytes()) == written
+                    assert subprocess.run(repair, env=env, capture_output=True, timeout=30).returncode == 0
+            assert busy["state"] == abandoned["state"] == "failed"
+            assert "in progress" in busy["detail"] and "restore" not in busy["detail"], busy
+            assert "Interrupted Antigravity recovery" in abandoned["detail"]
             # Unknown pins prohibit pruning, but another managed client's
             # update must still be possible during an Antigravity save.
             gemini = home / ".gemini/settings.json"

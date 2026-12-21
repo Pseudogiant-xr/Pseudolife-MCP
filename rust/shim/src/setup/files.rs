@@ -15,6 +15,10 @@ mod removal;
 pub(crate) struct TransactionLock(std::fs::File);
 impl TransactionLock {
     pub fn acquire(config: &Path) -> Result<Self, SetupError> {
+        Self::acquire_for(config, "Codex")
+    }
+
+    pub(crate) fn acquire_for(config: &Path, client: &str) -> Result<Self, SetupError> {
         let parent = config
             .parent()
             .ok_or_else(|| file_error(config, "parent"))?;
@@ -32,15 +36,31 @@ impl TransactionLock {
         let opened = created
             .or_else(|_| open_published_lock(&path))
             .map_err(|cause| file_error(&path, cause))?;
-        opened.file.try_lock().map_err(|_| {
-            SetupError("Another Codex setup is in progress; retry after it finishes.")
+        Self::lock(&path, opened, client)
+    }
+
+    /// Discovery must not create a lock or a client directory. Reopen the
+    /// publisher's lock and verify that it is still the same file.
+    pub(crate) fn existing_antigravity(config: &Path) -> Result<Self, SetupError> {
+        let path = config.with_file_name(".pseudolife-setup.lock");
+        let opened = open_published_lock(&path).map_err(|_| {
+            SetupError("Cannot verify Antigravity setup ownership. Let setup finish, then rerun the installer.")
         })?;
-        if state::open(&path)
-            .map_err(|cause| file_error(&path, cause))?
+        Self::lock(&path, opened, "Antigravity")
+    }
+
+    fn lock(path: &Path, opened: state::PrivateFile, client: &str) -> Result<Self, SetupError> {
+        opened.file.try_lock().map_err(|_| {
+            SetupError::detail(format!(
+                "Another {client} setup is in progress; retry after it finishes."
+            ))
+        })?;
+        if state::open(path)
+            .map_err(|cause| file_error(path, cause))?
             .identity
             != opened.identity
         {
-            return Err(file_error(&path, "changed"));
+            return Err(file_error(path, "changed"));
         }
         Ok(Self(opened.file))
     }

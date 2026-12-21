@@ -179,18 +179,22 @@ fn write_checked(
         }
     }
     #[cfg(windows)]
-    if meta.is_some() {
+    let original_id = if meta.is_some() {
         use std::os::windows::fs::OpenOptionsExt;
         let opened = fs::OpenOptions::new()
             .read(true)
             .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&target)
             .map_err(io_error)?;
-        windows_config_security::validate(&opened, true).map_err(|error| {
-            let shown = display_path(&target);
-            format!("{shown}: {}", error.replace("<path>", &shown))
-        })?;
-    }
+        Some(
+            windows_config_security::validate(&opened, true).map_err(|error| {
+                let shown = display_path(&target);
+                format!("{shown}: {}", error.replace("<path>", &shown))
+            })?,
+        )
+    } else {
+        None
+    };
     let recovery = parent.join(format!(".client-native-backup-{}", uuid::Uuid::new_v4()));
     crate::board::state::private_dir(&recovery).map_err(str::to_owned)?;
     let observed = recovery.join("observed");
@@ -207,7 +211,9 @@ fn write_checked(
     if let Some(meta) = &meta {
         keep_group_and_mode(&opened.file, &target, meta).map_err(io_error)?;
     }
-    drop(opened);
+    #[cfg(windows)]
+    let pending_id = opened.identity;
+    drop(opened.file);
     let result = (|| {
         if read_optional(&target)?.as_deref().unwrap_or_default() != before {
             return Err(
@@ -220,7 +226,27 @@ fn write_checked(
         }
         before_replace();
         let backup = if meta.is_some() {
-            replace_preserving(&target, &pending, &previous).map_err(io_error)?;
+            if let Err(error) = replace_preserving(&target, &pending, &previous) {
+                // Retry only a clean refusal: the original and staged file
+                // must both be back at their original names, unchanged.
+                #[cfg(windows)]
+                if replacing
+                    && matches!(error.raw_os_error(), Some(5 | 32 | 33))
+                    && fs::symlink_metadata(&previous)
+                        .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                    && fs::File::open(&target).is_ok_and(|file| {
+                        windows_config_security::validate(&file, true)
+                            .is_ok_and(|id| Some(id) == original_id)
+                    })
+                    && crate::board::state::open(&pending)
+                        .is_ok_and(|file| file.identity == pending_id)
+                    && read_optional(&target)?.as_deref() == Some(before)
+                    && read_optional(&pending)?.as_deref() == Some(after)
+                {
+                    finish_replacement(&recovery)?;
+                }
+                return Err(io_error(error));
+            }
             if read_optional(&previous)?.as_deref() != Some(before) {
                 if restore_conflicts {
                     restore_displaced(&target, &previous, after)?;
@@ -763,7 +789,7 @@ mod windows_config_security {
     /// lets other accounts write it: true for a client's own configuration,
     /// which the client already trusts as it is; false for this tool's own
     /// backups, which must be private.
-    pub(super) fn validate(file: &fs::File, others_may_write: bool) -> Result<()> {
+    pub(super) fn validate(file: &fs::File, others_may_write: bool) -> Result<(u32, u32, u32)> {
         let invalid = if others_may_write {
             "its owner and permissions could not be read, so it was not replaced; check that this account can read its security settings (icacls \"<path>\"), then retry"
         } else {
@@ -843,10 +869,15 @@ mod windows_config_security {
             {
                 return Err(if others_may_write { not_owner } else { invalid }.into());
             }
+            let identity = (
+                info.dwVolumeSerialNumber,
+                info.nFileIndexHigh,
+                info.nFileIndexLow,
+            );
             if others_may_write {
                 // Who else may write it is not a reason to refuse (see
                 // write_config_with); nothing below applies.
-                return Ok(());
+                return Ok(identity);
             }
             let acl_start = dacl as usize;
             let acl_end = acl_start + (*dacl).AclSize as usize;
@@ -903,7 +934,7 @@ mod windows_config_security {
                     return Err(invalid.into());
                 }
             }
-            Ok(())
+            Ok(identity)
         }
     }
 }

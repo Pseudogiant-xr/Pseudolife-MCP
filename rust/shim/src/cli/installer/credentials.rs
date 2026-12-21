@@ -602,7 +602,8 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     }
     crate::credentials::reject_ancestor_redirects(config)
         .map_err(|_| "Use an unredirected Antigravity config directory.")?;
-    let _lock = crate::setup::files::TransactionLock::acquire(config).map_err(|e| e.to_string())?;
+    let _lock = crate::setup::files::TransactionLock::acquire_for(config, "Antigravity")
+        .map_err(|e| e.to_string())?;
     registrations::check_antigravity_recovery(config)?;
     let before = crate::setup::files::read_config(config).map_err(|e| e.to_string())?;
     let mut data = match &before {

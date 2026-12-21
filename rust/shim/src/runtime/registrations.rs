@@ -462,6 +462,13 @@ fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration
     // selected migration and connect must never rewrite an Antigravity entry.
     let path = home().join(".gemini/config/mcp_config.json");
     let registration = check_antigravity_recovery(&path)
+        .or_else(|_| {
+            // Initial discovery runs before the update lock. A live
+            // publisher can still own the marker or have just cleared it.
+            let _owner = crate::setup::files::TransactionLock::existing_antigravity(&path)
+                .map_err(|error| error.to_string())?;
+            check_antigravity_recovery(&path)
+        })
         .and_then(|()| json_registrations("antigravity", path, &[SERVER], &mut found));
     if let Err(error) = registration
         && !update.is_some_and(|(layout, repo)| {
