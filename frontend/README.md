@@ -25,6 +25,12 @@ Board needs that daemon's bearer token (kept in browser storage as
 
 ## Check, test and build
 
+`npm test` requires Google Chrome (stable), included on the Ubuntu CI runner.
+After `npm ci`, run `npm test -- passkey-recovery` to run just the rendered
+scenario. Playwright opens headless Chrome with a temporary profile. The
+test serves the same page as the manual check on a local, ephemeral port
+with synthetic responses and no daemon proxy.
+
 ```bash
 npm run check        # svelte-check, warnings fail
 npm test             # vitest: src/**/*.test.ts and scripts/**/*.test.mjs
