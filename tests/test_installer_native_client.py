@@ -1508,6 +1508,51 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             assert isolated["state"] == "installed:" + version
             assert isolated["registrations"][0]["client"] == "gemini"
             assert config.read_bytes() == b"{"
+            # Replay a save racing the installer. Only recovery evidence
+            # names this real runtime once the replacement becomes active.
+            runtime = Path(isolated["runtime"])
+            executable = runtime / ("pseudolife-mcp.exe" if os.name == "nt" else "pseudolife-mcp")
+            assert executable.is_file()
+            pin = json.dumps({"mcpServers": {name: {"command": str(executable)}}, "keep": 2}).encode()
+            recovery = config.parent / ".client-native-backup-22222222-2222-4222-8222-222222222222"
+            recovery.mkdir()
+            (recovery / "antigravity.intent").write_bytes(b"1")
+            (recovery / "observed").write_bytes(json.dumps({"keep": 1}).encode())
+            repair = [str(launcher), "installer", "credentials", "antigravity",
+                      "--command", str(launcher), "--config", str(config), "--daemon-url", url,
+                      "--token-file", str(token)]
+            outcomes = []
+            for phase, active, copies in (
+                ("prepared", pin, {"pending": saved}),
+                ("exchange", saved, {"pending": pin}),
+                ("backup", saved, {"previous": pin}),
+                ("contested", None, {"previous": pin, "contested": saved}),
+                ("later", saved, {"previous": pin, "contested": saved}),
+            ):
+                if active is None:
+                    config.rename(tmp_path / "removed-live.json")
+                else:
+                    config.write_bytes(active)
+                for key, value in copies.items():
+                    (recovery / key).write_bytes(value)
+                if phase == "backup":
+                    (recovery / "pending").rename(tmp_path / "exchanged.json")
+                retry = subprocess.run(repair, env=env, capture_output=True, timeout=30)
+                result = update()
+                other = json.loads(result.stdout)["clients"]["shim"]
+                assert other["state"] == "installed:" + version
+                assert other["registrations"][0]["client"] == "gemini"
+                assert all((recovery / key).read_bytes() == value for key, value in copies.items())
+                outcomes.append((phase, retry.returncode, executable.is_file(),
+                                 "recovery" in str(other["pruned"]["error"]),
+                                 config.read_bytes() == active if config.exists() else active is None))
+            recovery.rename(tmp_path / "resolved")
+            config.write_bytes(saved)
+            assert subprocess.run(repair, env=env, capture_output=True, timeout=30).returncode == 0
+            assert config.read_bytes() == saved
+            assert json.loads(update().stdout)["clients"]["shim"]["state"] == "installed:" + version
+            assert not runtime.exists()
+            assert all(row[1:] == (1, True, True, True) for row in outcomes), outcomes
             gemini.rename(tmp_path / "gemini.json")
             config.write_bytes(saved)
 

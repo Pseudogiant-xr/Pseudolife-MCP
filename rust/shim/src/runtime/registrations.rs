@@ -460,16 +460,16 @@ fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration
     let mut found = find_selected_registrations(|_| true)?;
     // Update, tunnel checks and pruning need this evidence. The installer’s
     // selected migration and connect must never rewrite an Antigravity entry.
-    if let Err(error) = json_registrations(
-        "antigravity",
-        home().join(".gemini/config/mcp_config.json"),
-        &[SERVER],
-        &mut found,
-    ) && !update.is_some_and(|(layout, repo)| {
-        found
-            .iter()
-            .any(|r| matches!(r.install_kind(layout, repo), "managed" | "legacy"))
-    }) {
+    let path = home().join(".gemini/config/mcp_config.json");
+    let registration = check_antigravity_recovery(&path)
+        .and_then(|()| json_registrations("antigravity", path, &[SERVER], &mut found));
+    if let Err(error) = registration
+        && !update.is_some_and(|(layout, repo)| {
+            found
+                .iter()
+                .any(|r| matches!(r.install_kind(layout, repo), "managed" | "legacy"))
+        })
+    {
         return Err(error);
     }
     Ok(found)

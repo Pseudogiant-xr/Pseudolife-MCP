@@ -154,6 +154,7 @@ fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one()
         b"before",
         b"after",
         || {
+            assert!(check_antigravity_recovery(&path).is_err());
             fs::write(&path, b"concurrent edit").unwrap();
         },
         true,
@@ -161,6 +162,7 @@ fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one()
     .unwrap_err();
     assert!(error.contains("Antigravity saved changes"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), b"concurrent edit");
+    check_antigravity_recovery(&path).unwrap();
     assert_eq!(fs::read(f.recovery().join("observed")).unwrap(), b"before");
     let previous = f.0.join("previous");
     fs::write(&previous, b"earlier save").unwrap();

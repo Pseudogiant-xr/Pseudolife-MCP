@@ -722,6 +722,8 @@ fn antigravity(options: &Options) -> Result<Value, String> {
         }
     }
     let after = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
+    // Serialize publication with discovery through the last prune decision.
+    let _update = crate::runtime::UpdateLock::acquire(&crate::runtime::default_layout()?)?;
     if let Some(edit) = edit.as_mut() {
         if crate::setup::files::read_config(config).map_err(|e| e.to_string())? != before {
             return Err(custom.into());
@@ -733,6 +735,7 @@ fn antigravity(options: &Options) -> Result<Value, String> {
             .map_err(|e| e.to_string())?;
     }
     if let Err(error) = super::codex_config::retry_sharing(|| {
+        registrations::check_antigravity_recovery(config)?;
         registrations::write_antigravity(config, before.as_deref().unwrap_or_default(), &after)
     }) {
         // A late failure may have published the registration. Only undo a

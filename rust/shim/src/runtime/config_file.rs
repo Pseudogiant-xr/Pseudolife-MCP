@@ -20,11 +20,18 @@ pub(crate) fn write_antigravity(path: &Path, before: &[u8], after: &[u8]) -> Res
     write_checked(path, before, after, || {}, true)
 }
 
-/// Interrupted conflict recovery has both names. A completed exclusive
-/// restore consumes exactly one. Never guess which of two saves should win.
+const INTENT: &str = "antigravity.intent";
+
+/// Never infer completion from the live JSON. The displaced save may be
+/// under pending (exchange), previous (backup), or contested (restore).
 pub(crate) fn check_antigravity_recovery(path: &Path) -> Result<()> {
     let parent = path.parent().ok_or("client config has no parent")?;
-    for item in fs::read_dir(parent).map_err(io_error)? {
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_error(e)),
+    };
+    for item in entries {
         let item = item.map_err(io_error)?;
         if !item
             .file_name()
@@ -35,16 +42,37 @@ pub(crate) fn check_antigravity_recovery(path: &Path) -> Result<()> {
             continue;
         }
         let dir = item.path();
-        if dir.join("contested").try_exists().map_err(io_error)?
-            && dir.join("previous").try_exists().map_err(io_error)?
+        if dir.join(INTENT).try_exists().map_err(io_error)?
+            || (dir.join("contested").try_exists().map_err(io_error)?
+                && dir.join("previous").try_exists().map_err(io_error)?)
         {
             return Err(format!(
-                "Interrupted Antigravity recovery. Preserve any current mcp_config.json, compare it with previous and contested in {}, restore the intended settings, then move that backup directory aside and retry.",
+                "Interrupted Antigravity recovery. Preserve any current mcp_config.json, compare it with observed, pending, previous and contested where present in {}, restore the intended settings, then move that backup directory outside the config folder and retry.",
                 dir.display()
             ));
         }
     }
     Ok(())
+}
+
+fn start_replacement(recovery: &Path) -> Result<()> {
+    use crate::setup::files::{create_exclusive, sync_parent};
+    let intent = recovery.join(INTENT);
+    create_exclusive(&intent, b"1")
+        .and_then(|()| sync_parent(&intent))
+        .and_then(|()| sync_parent(recovery))
+        .map_err(|e| e.to_string())
+}
+
+fn finish_replacement(recovery: &Path) -> Result<()> {
+    use crate::setup::files::sync_parent;
+    let intent = recovery.join(INTENT);
+    // Persist both sides of the rename before clearing the refusal.
+    sync_parent(recovery)
+        .and_then(|()| sync_parent(&intent))
+        .map_err(|e| e.to_string())?;
+    fs::remove_file(&intent).map_err(io_error)?;
+    sync_parent(&intent).map_err(|e| e.to_string())
 }
 
 fn write_checked(
@@ -186,12 +214,19 @@ fn write_checked(
                 "client configuration changed during the edit; newer content was preserved".into(),
             );
         }
+        let replacing = restore_conflicts && meta.is_some();
+        if replacing {
+            start_replacement(&recovery)?;
+        }
         before_replace();
         let backup = if meta.is_some() {
             replace_preserving(&target, &pending, &previous).map_err(io_error)?;
             if read_optional(&previous)?.as_deref() != Some(before) {
                 if restore_conflicts {
                     restore_displaced(&target, &previous, after)?;
+                    if !previous.try_exists().map_err(io_error)? {
+                        finish_replacement(&recovery)?;
+                    }
                     return Err("Antigravity saved changes during replacement. Review the current configuration and retry.".into());
                 }
                 return Err("client configuration changed during replacement; the actual displaced file was preserved; review the recovery copy before retrying".into());
@@ -213,6 +248,9 @@ fn write_checked(
             return Err(
                 "client configuration changed after the edit; newer content was preserved".into(),
             );
+        }
+        if replacing {
+            finish_replacement(&recovery)?;
         }
         Ok(backup)
     })();
