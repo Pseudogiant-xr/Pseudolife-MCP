@@ -236,26 +236,44 @@ pub async fn daemon_notice(app: &App, h: &HeaderMap, body: Map<String, Value>) -
 /// `unavailable_reason`: why this caller cannot use the board, without
 /// storage I/O.
 pub fn unavailable_reason(app: &App, headers: &HashMap<String, String>) -> Option<String> {
+    board_principal(app, headers).err()
+}
+
+fn board_principal(app: &App, headers: &HashMap<String, String>) -> Result<String, String> {
     if !app.board.config.enabled {
-        return Some("disabled".into());
+        return Err("disabled".into());
     }
     let principal = match authenticated_principal(app, headers) {
         Ok(p) => p,
-        Err(BoardError::Refused(r)) => return Some(r.code),
-        Err(_) => return Some("coordination_unavailable".into()),
+        Err(BoardError::Refused(r)) => return Err(r.code),
+        Err(_) => return Err("coordination_unavailable".into()),
     };
     if !app.board.admitted(&principal) {
-        return Some("principal_not_allowed".into());
+        return Err("principal_not_allowed".into());
     }
-    None
+    Ok(principal)
 }
 
 /// `GET /api/hook/coordination-start` after the browser gate and the verb.
-pub fn hook_coordination_start(app: &App, h: &HeaderMap) -> Response {
+pub async fn hook_coordination_start(
+    app: &App,
+    h: &HeaderMap,
+    params: &HashMap<String, String>,
+) -> Response {
     let headers = header_dict(h);
-    match unavailable_reason(app, &headers) {
-        Some(reason) => text(String::new(), Some(format!("off; reason={reason}"))),
-        None => text(format!("{CHECKIN_TEXT}\n"), Some("on".into())),
+    match board_principal(app, &headers) {
+        Err(reason) => text(String::new(), Some(format!("off; reason={reason}"))),
+        Ok(principal) => {
+            let mut body = format!("{CHECKIN_TEXT}\n");
+            if let Some(agent) = agent_param(params.get("agent"))
+                && app.service.snapshot().storage.is_some()
+            {
+                body.push_str(
+                    &super::conductor::brief(app.board.conductor_grants(&principal, agent)).await,
+                );
+            }
+            text(body, Some("on".into()))
+        }
     }
 }
 

@@ -124,3 +124,47 @@ async fn wait_ends_at_budget_and_late_answer_reaches_cache() {
     // earlier whenever a request starts mid-millisecond.
     assert_eq!(BUDGET, EXPECTED_BUDGET);
 }
+
+#[tokio::test(start_paused = true)]
+async fn brief_waits_only_until_its_deadline_and_retries() {
+    let grant = || Ok(vec![("conductor:sample".to_owned(), 60.0)]);
+    let (tx, rx) = oneshot::channel();
+    let mut waiting = Box::pin(brief(async { rx.await.unwrap() }));
+    assert_eq!(poll_once(&mut waiting).await, Poll::Pending);
+    tokio::time::advance(EXPECTED_BUDGET - MARGIN).await;
+    assert_eq!(poll_once(&mut waiting).await, Poll::Pending);
+    tx.send(grant()).unwrap();
+    assert!(waiting.await.contains("conductor for sample."));
+
+    let mut stalled = Box::pin(brief(std::future::pending()));
+    assert_eq!(poll_once(&mut stalled).await, Poll::Pending);
+    tokio::time::advance(EXPECTED_BUDGET).await;
+    assert_eq!(poll_once(&mut stalled).await, Poll::Ready(String::new()));
+    assert_eq!(
+        brief(async { Err(super::super::error::BoardError::Internal("offline".into())) }).await,
+        ""
+    );
+    assert!(
+        brief(async { grant() })
+            .await
+            .contains("conductor for sample.")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn brief_excludes_expired_and_nonfinite_grants_at_delivery() {
+    let body = brief(async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Ok(vec![
+            ("conductor:expired".into(), 0.05),
+            ("conductor:invalid".into(), f64::NAN),
+            ("delegate:unbounded".into(), f64::INFINITY),
+            ("conductor:third".into(), 1.0),
+            ("delegate:first".into(), 1.0),
+            ("conductor:first".into(), 1.0),
+            ("conductor:sec\nond".into(), 1.0),
+        ])
+    })
+    .await;
+    assert!(body.starts_with("\nYou are the maintainer's conductor for first, second and third."));
+}

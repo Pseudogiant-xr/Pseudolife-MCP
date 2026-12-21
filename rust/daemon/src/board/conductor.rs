@@ -1,4 +1,4 @@
-//! The optional per-prompt conductor reminder (`coordination.py`).
+//! The session-start brief and per-prompt conductor reminder (`coordination.py`).
 //! A lookup may outlive the request, but neither its wait nor its cache is unbounded.
 
 use super::{Board, error::Result, http};
@@ -189,45 +189,92 @@ pub(crate) async fn reminder(app: &App, h: &HeaderMap, agent: Option<&String>) -
     }
 }
 
+// A start must see a transfer even if a reminder is cached or in flight.
+// Drop the read on timeout. The next start makes its own attempt.
+pub(super) async fn brief(fetch: impl Future<Output = Result<Vec<(String, f64)>>>) -> String {
+    let started = tokio::time::Instant::now();
+    let Ok(Ok(grants)) = tokio::time::timeout(BUDGET, fetch).await else {
+        return String::new();
+    };
+    let elapsed = started.elapsed();
+    if elapsed >= BUDGET {
+        return String::new();
+    }
+    let projects: std::collections::BTreeSet<_> = grants
+        .iter()
+        .filter(|(_, remaining)| remaining.is_finite() && *remaining > elapsed.as_secs_f64())
+        .filter_map(|(name, _)| super::lease::conductor_project(name))
+        .collect();
+    let mut names: Vec<String> = projects
+        .into_iter()
+        .map(|name| {
+            name.chars()
+                .filter(|&c| crate::storage::py_printable(c))
+                .collect()
+        })
+        .collect();
+    let Some(last) = names.pop() else {
+        return String::new();
+    };
+    let projects = if names.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", names.join(", "))
+    };
+    format!(
+        r#"
+You are the maintainer's conductor for {projects}. Keep this session's context for decisions:
+- Start a watcher once: `pseudolife-mcp conductor-watch --detach`; it prints its board id. Park with park_needs="decision events" and park_clear_by=<that id> before ending a turn that waits. On a wake, read with memory_message(action="receive", ack=true), act, and park again. If it has stopped, run it again; it answers "already running" when it is live.
+- Hand raw output (CI logs, test runs, long diffs) to a subagent that returns at most ten lines. Put what you already know in its brief (paths, symbols, what is settled) so it reads little. Run it in the foreground while you are working; a background one wakes you when it finishes.
+- Ask workers for decision-ready mail and to keep progress in their board status.
+- Answer a quiet wake in one line, with no tool calls.
+"#
+    )
+}
+
 impl Board {
     /// `conductor_of`: only an owned credentialed agent with an unexpired
     /// operator/maintainer grant at the hold's current fence qualifies.
     async fn conductor_remaining(&self, principal: &str, agent: &str) -> Result<Option<f64>> {
+        Ok(self
+            .conductor_grants(principal, agent)
+            .await?
+            .into_iter()
+            .map(|(_, remaining)| remaining)
+            .reduce(f64::min))
+    }
+
+    pub(super) async fn conductor_grants(
+        &self,
+        principal: &str,
+        agent: &str,
+    ) -> Result<Vec<(String, f64)>> {
         self.service
             .storage_tier()
             .await
             .map_err(super::error::BoardError::Internal)?;
         let mut conn = self.conn.lock().await;
         let c = conn.client().await?;
-        if c.query_opt(
-            "SELECT 1 FROM coordination_agents WHERE agent_id=$1 AND principal=$2 \
-             AND credential_hash IS NOT NULL",
-            &[&agent, &principal],
-        )
-        .await?
-        .is_none()
-        {
-            return Ok(None);
-        }
         let now = super::store::now();
         let events = vec!["lease_conductor".to_string(), "lease_delegate".to_string()];
         let actors = vec!["operator".to_string(), "maintainer".to_string()];
         let rows = c
             .query(
-                "SELECT l.expires_at FROM coordination_leases l \
+                "SELECT l.name, l.expires_at FROM coordination_leases l \
              WHERE (left(l.name,10)='conductor:' OR left(l.name,9)='delegate:') \
+             AND EXISTS (SELECT 1 FROM coordination_agents a WHERE a.agent_id=$1 \
+             AND a.principal=$5 AND a.credential_hash IS NOT NULL) \
              AND l.holder_agent_id=$1 AND l.expires_at>$2 AND EXISTS \
              (SELECT 1 FROM coordination_events e WHERE e.event=ANY($3) \
              AND e.actor=ANY($4) AND e.agent_id=l.holder_agent_id \
              AND CASE WHEN e.event=ANY($3) THEN e.payload::jsonb->>'name'=l.name \
              AND (e.payload::jsonb->>'fence')::bigint=l.fence ELSE false END)",
-                &[&agent, &now, &events, &actors],
+                &[&agent, &now, &events, &actors, &principal],
             )
             .await?;
-        Ok(rows
-            .iter()
-            .map(|r| r.get::<_, f64>(0) - now)
-            .reduce(f64::min))
+        rows.iter()
+            .map(|r| Ok((r.try_get(0)?, r.try_get::<_, f64>(1)? - now)))
+            .collect()
     }
 }
 
