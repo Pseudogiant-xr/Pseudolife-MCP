@@ -83,6 +83,20 @@ echo "==> Backup: $BACKUP_FILE ($(( $(wc -c < "$BACKUP_FILE") / 1024 )) KB)"
 if [ -n "$STATE_ARCHIVE" ]; then
     [ -s "$STATE_ARCHIVE" ] || { echo "state archive missing or empty: $STATE_ARCHIVE" >&2; exit 1; }
     echo "==> State archive: $STATE_ARCHIVE ($(( $(wc -c < "$STATE_ARCHIVE") / 1024 )) KB)"
+    # Read it to its end the way a real restore unpacks it, before anything
+    # changes: by then /data has been emptied. tar accepts an archive cut
+    # between two files, and an empty one, so its listing must also name a
+    # file and close with the end marker (GNU tar's -R prints it).
+    img="$(docker inspect -f '{{.Config.Image}}' "$DAEMON_CONTAINER")" \
+        || { echo "cannot inspect $DAEMON_CONTAINER, whose image reads the state archive. Nothing was changed." >&2; exit 1; }
+    dir="$(cd "$(dirname "$STATE_ARCHIVE")" && pwd)"
+    name="$(basename "$STATE_ARCHIVE")"
+    if ! docker run --rm --entrypoint sh -v "$dir:/pl_backup:ro" "$img" \
+        -c "tar tzf /pl_backup/$name > /dev/null && tar tzRf /pl_backup/$name | awk 'END { exit !(NR > 1 && /Block of NULs/) }'"; then
+        echo "cannot read the state archive $STATE_ARCHIVE to its end in the daemon's image: it is damaged, or the container may not read it. Pass an intact archive, or leave out --state-archive to restore the database alone. Nothing was changed." >&2
+        exit 1
+    fi
+    echo "==> State archive OK: complete and readable."
 else
     newest_state="$(ls -1t "$repo/data/backups"/pseudolife_state-*.tgz 2>/dev/null | head -1 || true)"
     if [ -n "$newest_state" ]; then
@@ -177,38 +191,10 @@ if [ "$APPLY" -eq 0 ]; then
         exit 1
     fi
 
-    if [ -n "$STATE_ARCHIVE" ]; then
-        # Integrity-check the state tar (listing decompresses everything).
-        echo "==> Rehearsing state archive (list-only, nothing written)..."
-        state_tmp="/tmp/pl_state_rehearse.tgz"
-        docker cp "$STATE_ARCHIVE" "$DAEMON_CONTAINER:$state_tmp"
-        if n="$(docker exec "$DAEMON_CONTAINER" sh -c "tar tzf $state_tmp | wc -l")"; then
-            docker exec "$DAEMON_CONTAINER" rm -f "$state_tmp" || true
-            echo "==> State archive OK ($n entries)."
-        else
-            docker exec "$DAEMON_CONTAINER" rm -f "$state_tmp" || true
-            echo "state archive is unreadable - investigate before trusting it" >&2
-            exit 1
-        fi
-    fi
     echo "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.)"
 else
     # ── REAL RESTORE ─────────────────────────────────────────────────────
     echo "WARNING: REAL RESTORE: this REPLACES the live bank '$DB' with $BACKUP_FILE" >&2
-    if [ -n "$STATE_ARCHIVE" ]; then
-        # Read to its end the way it is unpacked below, before anything
-        # changes: by then /data has been emptied. tar accepts an archive cut
-        # between two files, and an empty one, so the closing zero blocks must
-        # be there too.
-        img="$(docker inspect -f '{{.Config.Image}}' "$DAEMON_CONTAINER")"
-        dir="$(cd "$(dirname "$STATE_ARCHIVE")" && pwd)"
-        name="$(basename "$STATE_ARCHIVE")"
-        if ! docker run --rm --entrypoint sh -v "$dir:/pl_backup:ro" "$img" \
-            -c "tar tzf /pl_backup/$name > /dev/null && gzip -dc /pl_backup/$name | tail -c 1024 | cmp -s -n 1024 - /dev/zero"; then
-            echo "cannot read the state archive $STATE_ARCHIVE to its end in the daemon's image (see the line above); pass an intact archive the container may read, or leave out --state-archive to restore the database alone. Nothing was changed." >&2
-            exit 1
-        fi
-    fi
     echo "==> Safety-dumping the current bank first..."
     "$(dirname "$0")/backup.sh" --container "$CONTAINER" --db "$DB" --user "$DB_USER" \
         --daemon-container "$DAEMON_CONTAINER" --no-rotate

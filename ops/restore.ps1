@@ -83,6 +83,20 @@ if ($StateArchive) {
         throw "state archive missing or empty: $StateArchive"
     }
     Write-Host "==> State archive: $StateArchive ($([math]::Round((Get-Item $StateArchive).Length/1KB)) KB)"
+    # Read it to its end the way a real restore unpacks it, before anything
+    # changes: by then /data has been emptied. tar accepts an archive cut
+    # between two files, and an empty one, so its listing must also name a
+    # file and close with the end marker (GNU tar's -R prints it).
+    $img = docker inspect -f '{{.Config.Image}}' $DaemonContainer
+    if ($LASTEXITCODE -ne 0) { throw "cannot inspect $DaemonContainer, whose image reads the state archive. Nothing was changed." }
+    $dir = (Get-Item $StateArchive).DirectoryName
+    $name = Split-Path $StateArchive -Leaf
+    docker run --rm --entrypoint sh -v "${dir}:/pl_backup:ro" $img `
+        -c "tar tzf /pl_backup/$name > /dev/null && tar tzRf /pl_backup/$name | awk 'END { exit !(NR > 1 && /Block of NULs/) }'"
+    if ($LASTEXITCODE -ne 0) {
+        throw "cannot read the state archive $StateArchive to its end in the daemon's image: it is damaged, or the container may not read it. Pass an intact archive, or leave out -StateArchive to restore the database alone. Nothing was changed."
+    }
+    Write-Host "==> State archive OK: complete and readable."
 } else {
     $newestState = Get-ChildItem (Join-Path $repo "data\backups") -Filter "pseudolife_state-*.tgz" -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -189,37 +203,11 @@ try {
                    " - investigate before trusting this backup. (Rehearsing a deliberately OLD artifact? A table that more than doubled since the dump trips the 'more than half' check legitimately.)")
         }
 
-        if ($StateArchive) {
-            # Integrity-check the state tar (listing decompresses everything).
-            Write-Host "==> Rehearsing state archive (list-only, nothing written)..."
-            $stateTmp = "/tmp/pl_state_rehearse.tgz"
-            docker cp $StateArchive "${DaemonContainer}:$stateTmp"
-            if ($LASTEXITCODE -ne 0) { throw "docker cp into $DaemonContainer failed - is the daemon container present?" }
-            $n = docker exec $DaemonContainer sh -c "tar tzf $stateTmp | wc -l"
-            $tarOk = $LASTEXITCODE -eq 0
-            docker exec $DaemonContainer rm -f $stateTmp
-            if (-not $tarOk) { throw "state archive is unreadable - investigate before trusting it" }
-            Write-Host "==> State archive OK ($($n.Trim()) entries)."
-        }
         Write-Host "==> Rehearsal PASSED: the backup restores cleanly. (Counts differ from live only by writes since the dump.)"
     }
     else {
         # ── REAL RESTORE ─────────────────────────────────────────────────
         Write-Warning "REAL RESTORE: this REPLACES the live bank '$Db' with $BackupFile"
-        if ($StateArchive) {
-            # Read to its end the way it is unpacked below, before anything
-            # changes: by then /data has been emptied. tar accepts an archive
-            # cut between two files, and an empty one, so the closing zero
-            # blocks must be there too.
-            $img = docker inspect -f '{{.Config.Image}}' $DaemonContainer
-            if ($LASTEXITCODE -ne 0) { throw "cannot inspect $DaemonContainer, whose image reads the state archive. Nothing was changed." }
-            $dir = (Get-Item $StateArchive).DirectoryName
-            $name = Split-Path $StateArchive -Leaf
-            docker run --rm --entrypoint sh -v "${dir}:/pl_backup:ro" $img -c "tar tzf /pl_backup/$name > /dev/null && gzip -dc /pl_backup/$name | tail -c 1024 | cmp -s -n 1024 - /dev/zero"
-            if ($LASTEXITCODE -ne 0) {
-                throw "cannot read the state archive $StateArchive to its end in the daemon's image; pass an intact archive the container may read, or leave out -StateArchive to restore the database alone. Nothing was changed."
-            }
-        }
         Write-Host "==> Safety-dumping the current bank first..."
         & (Join-Path $PSScriptRoot "backup.ps1") -Container $Container -Db $Db -User $User `
             -DaemonContainer $DaemonContainer -NoRotate
