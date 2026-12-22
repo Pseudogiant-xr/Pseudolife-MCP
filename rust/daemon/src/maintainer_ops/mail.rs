@@ -47,6 +47,7 @@ pub(super) async fn send(
         proof,
         identity,
         stamp,
+        false,
     )
     .await
 }
@@ -62,6 +63,7 @@ async fn board_send(
     proof: &Value,
     identity: &(String, String),
     stamp: (String, i64),
+    exact: bool,
 ) -> Outcome<Value> {
     let result = store
         .send_in(
@@ -85,6 +87,7 @@ async fn board_send(
                 claim: false,
                 probe_busy: false,
                 grant_fence: None,
+                exact,
             },
         )
         .await
@@ -142,6 +145,10 @@ pub(super) async fn repudiate(
                 proof,
                 identity,
                 stamp,
+                // The row that acknowledged the instruction is told, at its
+                // own address, even if its T3 thread has a later session
+                // (#2478): this mail stays there and is flagged to it.
+                true,
             )
             .await?,
         )

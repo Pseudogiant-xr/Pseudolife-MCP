@@ -731,9 +731,29 @@ async fn rows_without_a_takeover_are_never_linked() {
     assert_eq!(summary(&f.heartbeat(&n, &joined, 'n').await), expected);
     let received = f.call("receive", json!({}), &n.h, "alice").await;
     assert_eq!(summary(&received), expected);
+    // The flag also reaches the session's own mailbox, which its hooks
+    // show: one daemon notice for that address and message, not one per
+    // heartbeat.
+    let got = texts(received["messages"].as_array().unwrap());
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!(got[0], "succession proof plain");
+    assert!(
+        got[1].contains(&m.id) && got[1].contains("maintainer"),
+        "{got:?}"
+    );
+    assert!(
+        received["messages"][1]["sender_principal"] == json!("daemon"),
+        "{received}"
+    );
+    f.heartbeat(&n, &joined, 'n').await;
     assert_eq!(
-        texts(received["messages"].as_array().unwrap()),
-        vec!["succession proof plain".to_string()]
+        f.count(
+            "SELECT count(*) FROM coordination_messages WHERE recipient_agent_id=$1 \
+             AND sender_principal='daemon'",
+            &n.id
+        )
+        .await,
+        1
     );
     // A session that succeeds no row with such mail gets no field.
     let plain = f.call("receive", json!({}), &peer.h, "alice").await;
@@ -848,4 +868,93 @@ async fn park_clear_by_follows_the_thread_for_a_live_park_only() {
         )
         .await;
     assert_eq!(reopen["wake"]["reason"], json!("parked_done"), "{reopen}");
+}
+
+/// Round 1 (Codex P2): a sender of another principal retrying a send whose
+/// message moved learns nothing its board list does not show: the receipt
+/// keeps the address it wrote.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_replay_names_the_new_address_only_to_who_may_see_it() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let foreign = f.register("bob", "foreign peer", claude()).await;
+    let peer = f.register("alice", "peer", claude()).await;
+    let a = f.register("alice", "earlier session", claude()).await;
+    let attached = f.attach(&a, 'a', Some(route(113))).await;
+    let theirs = f.send(&foreign, &a.id, "foreign").await;
+    let mine = f.send(&peer, &a.id, "own").await;
+    f.detach(&a, &attached, 'a').await;
+    let b = f.register("alice", "later session", claude()).await;
+    f.attach(&b, 'b', Some(route(113))).await;
+    let replay = f.send(&foreign, &a.id, "foreign").await;
+    assert_eq!(replay["message_id"], theirs["message_id"]);
+    assert_eq!(replay["recipient_agent_id"], json!(a.id), "{replay}");
+    assert!(!replay.to_string().contains(&b.id), "{replay}");
+    let own = f.send(&peer, &a.id, "own").await;
+    assert_eq!(own["message_id"], mine["message_id"]);
+    assert_eq!(own["recipient_agent_id"], json!(b.id), "{own}");
+}
+
+/// Round 1 (Codex P2): when the later session leaves the thread (it
+/// attaches without a T3 route, for instance resumed outside T3 Code), the
+/// earlier address still reads no mail; a send is refused with the cause.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn an_earlier_address_is_refused_after_the_thread_has_no_session() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register("alice", "peer", claude()).await;
+    let (a, b, taken) = takeover(&f, 114).await;
+    f.detach(&b, &taken, 'b').await;
+    let outside = f.attach(&b, 'c', None).await;
+    assert!(outside.get("host").is_none(), "{outside}");
+    assert_eq!(f.host_refused(&a.id).await.as_deref(), Some("superseded"));
+    let (code, detail) = refused(f.try_send(&peer, &a.id, "nobody").await);
+    assert_eq!(code, "recipient_superseded");
+    assert!(detail.contains("no session runs"), "{detail}");
+    assert!(!detail.contains(&b.id), "{detail}");
+}
+
+/// Round 1 (Codex P2): a fan-out the thread already settled (its later
+/// session acknowledged its own copy) does not come back from the earliest
+/// address at a second takeover.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_settled_fan_out_does_not_come_back_at_a_later_takeover() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let peer = f.register_in("alice", "peer", claude(), "settled").await;
+    let a = f
+        .register_in("alice", "earlier session", claude(), "settled")
+        .await;
+    let attached = f.attach(&a, 'a', Some(route(115))).await;
+    let b = f
+        .register_in("alice", "later session", claude(), "settled")
+        .await;
+    let plain = f.attach(&b, 'b', None).await;
+    f.call(
+        "send",
+        json!({"to": "project:settled", "text": "to everyone", "request_id": "settled"}),
+        &peer.h,
+        "alice",
+    )
+    .await;
+    f.detach(&a, &attached, 'a').await;
+    f.detach(&b, &plain, 'b').await;
+    let taken = f.attach(&b, 'c', Some(route(115))).await;
+    let got = f.call("receive", json!({"ack": true}), &b.h, "alice").await;
+    assert_eq!(
+        texts(got["messages"].as_array().unwrap()),
+        vec!["to everyone".to_string()]
+    );
+    f.detach(&b, &taken, 'c').await;
+    let c = f
+        .register_in("alice", "third session", claude(), "settled")
+        .await;
+    f.attach(&c, 'd', Some(route(115))).await;
+    assert!(
+        f.receive(&c).await.is_empty(),
+        "the thread already settled that request"
+    );
 }

@@ -690,6 +690,8 @@ async fn challenge(
 #[cfg(test)]
 mod conductor_authority_db_tests;
 #[cfg(test)]
+mod succession_db_tests;
+#[cfg(test)]
 #[path = "maintainer_ops_tests.rs"]
 mod tests;
 

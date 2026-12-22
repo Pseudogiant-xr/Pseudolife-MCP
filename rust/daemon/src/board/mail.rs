@@ -330,6 +330,10 @@ pub struct SendArgs<'a> {
     pub probe_busy: bool,
     /// A lease grant's fence, so its ring finds what the settle reserved.
     pub grant_fence: Option<i64>,
+    /// A send that must reach this exact row because of its own state (the
+    /// follow-up to a withdrawn maintainer instruction the row had
+    /// acknowledged), never refused as a T3 thread's earlier address.
+    pub exact: bool,
 }
 
 impl Store {
@@ -551,6 +555,19 @@ impl Store {
             .collect::<std::collections::HashMap<String, AgentRow>>();
         let mut existing = existing.to_vec();
         let owners = self.owners.list();
+        // A message moved to a T3 thread's later session (#2478) replays
+        // naming that session only to a sender that may see the link, as a
+        // fresh refusal would; anyone else sees the address it wrote.
+        for row in &mut existing {
+            let addressed = succession::addressed_to(row).to_string();
+            if addressed != row.recipient_agent_id
+                && !agents.get(&row.recipient_agent_id).is_some_and(|r| {
+                    succession::may_see(&row.sender_principal, &r.principal, &owners)
+                })
+            {
+                row.recipient_agent_id = addressed;
+            }
+        }
         let mut events = Vec::new();
         for row in &mut existing {
             // A replay issues no claim; it applies due lapses and returns,
@@ -847,17 +864,18 @@ impl Store {
             vec![AgentRow::from_row(&row)]
         };
         // #2478: a T3 thread's earlier address whose attachment has lapsed
-        // reads no mail; the send is refused with the thread's current
-        // address and writes nothing.
-        if fanout.is_none() {
+        // reads no mail; an ordinary send is refused, naming the thread's
+        // current address to a sender that may see it, and writes nothing.
+        // The daemon's notices and lease grants, and the follow-up to a
+        // withdrawn maintainer instruction, concern that row's own state and
+        // reach it exactly, as they did before.
+        if fanout.is_none() && !args.notice && !args.lease_grant && !args.exact {
             let recipient = &recipients[0];
-            if succession::superseded(recipient)
-                && succession::lapsed(recipient, now)
-                && let Some(current) = succession::holder(tx, recipient).await?
-            {
+            if succession::superseded(recipient) && succession::lapsed(recipient, now) {
+                let current = succession::holder(tx, recipient).await?;
                 return Err(succession::refusal(
                     recipient,
-                    &current,
+                    current.as_ref(),
                     principal,
                     &self.owners.list(),
                 ));
