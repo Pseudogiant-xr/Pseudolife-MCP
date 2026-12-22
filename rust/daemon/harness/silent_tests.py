@@ -147,7 +147,7 @@ def handed_to_children(sources: list[str]) -> set[str]:
         rest = re.sub(r"^\s*(?://|#\[ignore\b).*$|\benv_remove\([^)]*\)", "",
                       CONST.sub("", READ.sub("", text)), flags=re.M)
         given |= set(re.findall(r'"([A-Z][A-Z0-9_]{4,})"', rest))
-        given |= set(re.findall(r"\b([A-Z][A-Z0-9_]{4,})=", rest))  # a child's launcher script
+        given |= set(re.findall(r"\b([A-Z][A-Z0-9_]{4,})='?\{", rest))  # a child's launcher script
         given |= {value for name, value in constants.items() if re.search(rf"\b{name}\b", rest)}
     return given
 
