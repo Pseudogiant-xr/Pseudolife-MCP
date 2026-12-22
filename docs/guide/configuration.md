@@ -1051,14 +1051,14 @@ and one reminder line on every prompt, served by the daemon to the plugin's
 hooks (they pass the session's board address with the requests they already
 make). Both say to hand raw output to a subagent and to wake for decisions
 only; the check-in text itself is the same for every session. Only a grant
-by the operator or the maintainer counts, as for conductor mail; the daemon
-rechecks it at most once a minute per session, so a grant or a revoke shows
-within a minute, and on the next session start for the brief.
+by the operator or the maintainer counts, as for conductor mail. For the reminder
+the daemon rechecks it at most once a minute per session, so a grant or a
+revoke shows within a minute; for the brief it checks at each session start.
 
 **The decision watcher: `pseudolife-mcp conductor-watch`.** The brief tells
 the conductor to start this once with `pseudolife-mcp conductor-watch
---detach` (`delegate-watch`, its older name, still works and prints one
-line naming `conductor-watch`). It waits without a model and sends its owner
+--detach --owner <its board address>` (`delegate-watch`, its older name,
+still works and prints one line naming `conductor-watch`). It waits without a model and sends its owner
 one board message per batch of events. The owner is by default the session
 whose `.agent` file sits beside its digest; `--owner` names another. The
 events are:

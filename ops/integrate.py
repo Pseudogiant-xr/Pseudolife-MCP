@@ -76,7 +76,7 @@ import tempfile
 import time
 import urllib.parse
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 LABEL = "ready-to-batch"
@@ -3530,6 +3530,12 @@ AFTER_DROP_TOOL_CONFIG_RE = re.compile(r"(tsconfig[^/]*\.json|(vite|vitest|eslin
 AFTER_DROP_TEST = "test"
 AFTER_DROP_TEST_KEY = ("check", "CI", "test")
 AFTER_DROP_SCOPE_KEY = ("check", "CI", "scope")
+# Never carried either where the new or the closed head changes only Rust and
+# documentation: there it is the one job that runs the documents' tests, and a
+# drop alone can break one (llms-full.txt against a guide the dropped member
+# had regenerated it for).
+AFTER_DROP_GUARDS = "guards"
+AFTER_DROP_GUARDS_KEY = ("check", "CI", "guards")
 # CodeQL's checks are never carried either: the analysis reads the whole
 # tree, and the new head lost the dropped members' code, so the closed head's
 # result says nothing about the new one (a finding a dropped member's code
@@ -4661,6 +4667,56 @@ def _after_drop_rulings(test: str | None, scope: str | None, summaries: list[tup
             "again without --after-drop"), [], notes
 
 
+# CI's own classifier, master's copy, never the batch head's, judging a diff.
+_RUST_DOCS_RUNNER = """import json, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+from rust.ci import docs_scope
+docs_scope.ROOT = pathlib.Path.cwd()
+judge = getattr(docs_scope, 'rust_docs_paths', None)
+print(json.dumps(judge(*docs_scope.changed_paths(sys.argv[2], sys.argv[3])) if judge else []))
+"""
+
+
+def _rust_docs(plan: Plan) -> bool | None:
+    """Whether hosted CI skips the Python suite lanes for this head because it
+    changes only Rust and documentation, by master's rust/ci/docs_scope.py;
+    None when that cannot say. It never excuses a batch from its local suite."""
+    master = plan.bundle_base
+    try:
+        if not _out("ls-tree", master, "--", DOCS_SCOPE):
+            return False        # no hosted run can have taken a rule master lacks
+        with tempfile.TemporaryDirectory(prefix="integrate-rust-docs-") as tmp:
+            for path in DOCS_SCOPE_FILES:
+                target = Path(tmp) / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(_out("show", f"{master}:{path}") + "\n", encoding="utf-8")
+            proc = _run([sys.executable, "-I", "-S", "-c", _RUST_DOCS_RUNNER, tmp, plan.base_sha, plan.head],
+                        check=False, cwd=_out("rev-parse", "--show-toplevel"), timeout=120)
+        documents = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except (Refusal, OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if not isinstance(documents, list) or not all(isinstance(path, str) for path in documents):
+        return None
+    return bool(documents)
+
+
+def _after_drop_needs_guards(plan: Plan, test: str) -> bool:
+    """Whether `guards` must pass on this head itself because `test` was
+    skipped and the new or the closed head changes only Rust and
+    documentation (its `guards` stood in for the suite, so its pass says
+    nothing about a head without the dropped member, whatever kind that one
+    is). By master's classifier; a head it cannot judge counts unless CI's
+    scope step calls it Rust-only."""
+    if test != "SKIPPED":
+        return False
+    closed = replace(plan, base_sha=plan.after_drop["base"], head=plan.after_drop["head"])
+    for head in (plan, closed):
+        mixed = _rust_docs(head)
+        if mixed or mixed is None and _rust_only(head)[0] is not True:
+            return True
+    return False
+
+
 def _after_drop_skipped(check: dict, new: dict, plan: Plan) -> str | None:
     """The refusal, or None, for a job that failed (or never finished) on
     the closed head and finished other than SUCCESS on the new one. Only a
@@ -4724,8 +4780,10 @@ def _after_drop_merge(plan: Plan, view: dict, *,
                      defer_scanning: bool = False) -> tuple[list[str], list[str], list[str]]:
     """For a batch built `--after-drop`: (waiting, report, notes) on the new
     head. A job still running there is excused only when it concluded
-    SUCCESS on the closed batch's head; `test` and CodeQL's checks
-    (`_code_scanning`) must pass on the new head itself. Finished failures
+    SUCCESS on the closed batch's head; `test`, CodeQL's checks
+    (`_code_scanning`) and, where a head of only Rust and documentation is
+    involved (`_after_drop_needs_guards`), `guards` must pass on the new head
+    itself. Finished failures
     are refused before this (_merge_checks), except a red `CodeQL` result
     with `defer_scanning`, which `merge` judges last."""
     record = plan.after_drop
@@ -4767,13 +4825,28 @@ def _after_drop_merge(plan: Plan, view: dict, *,
     test_state = "" if test is None or _unfinished(test) else _check_state(test)
     scope = new.get(AFTER_DROP_SCOPE_KEY)
     scope_state = None if scope is None else "" if _unfinished(scope) else _check_state(scope)
+    fresh = {AFTER_DROP_TEST_KEY}
+    if _after_drop_needs_guards(plan, test_state):
+        fresh.add(AFTER_DROP_GUARDS_KEY)
     eligible = {k for k, c in new.items()
-                if _unfinished(c) and k != AFTER_DROP_TEST_KEY and not _code_scanning(k)
+                if _unfinished(c) and k not in fresh and not _code_scanning(k)
                 and passed_old(k)}
     refusal, waiting, notes = _after_drop_rulings(test_state, scope_state,
                                                   _after_drop_summaries(new, eligible), plan)
     if refusal:
         raise Refusal(refusal)
+    if AFTER_DROP_GUARDS_KEY in fresh:
+        guards = new.get(AFTER_DROP_GUARDS_KEY)
+        if guards is None:
+            waiting.append(f"{AFTER_DROP_GUARDS} (not reported yet)")
+        elif not _unfinished(guards) and _check_state(guards) != "SUCCESS":
+            raise Refusal(f"`{AFTER_DROP_GUARDS}` was {_check_state(guards).lower()} on #{plan.pr} at "
+                          f"{plan.head[:12]}, so nothing ran the tests that stand in for the skipped suite "
+                          f"there; it must succeed on the new head ({AFTER_DROP_DOC}). Rerun "
+                          f"it, or close #{plan.pr} and build again without --after-drop")
+        notes.append(f"this head or the closed one changes only Rust and documentation, so {AFTER_DROP_GUARDS}, "
+                     "which runs the documents' tests in place of the skipped suite, must pass on this head and "
+                     "is never carried")
     carried, anew = [], []
     for key, check in sorted(new.items(), key=lambda kv: _check_name(kv[1])):
         name = _check_name(check)
@@ -4790,7 +4863,7 @@ def _after_drop_merge(plan: Plan, view: dict, *,
         source = passed_old(key)
         if name in waiting:
             continue          # judged above (`scope` behind a skipped `test`)
-        if name == AFTER_DROP_TEST or source is None or _code_scanning(key):
+        if name == AFTER_DROP_TEST or key in fresh or source is None or _code_scanning(key):
             waiting.append(name)
         else:
             carried.append(f"{name}: carried, success on #{record['batch']}'s head "

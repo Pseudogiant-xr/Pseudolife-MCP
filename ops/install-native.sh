@@ -248,21 +248,26 @@ fi
 echo "Native client install."
 # >>> extractor modes >>>
 # The dream extractor modes, named for the extractor family, and the models
-# the CLI shim modes offer. tests/test_extractor_model_lists.py keeps these
-# lists identical to install.ps1's, the Claude shim autostart scripts',
-# docs/guide/dreaming.md's and the Console's. The model lists are the menu,
-# not a gate: a CLI shim mode passes an id it does not list to the shim
-# unchanged, so a model release is usable the day it ships.
+# the CLI shim modes offer, the default first. The blocks marked "extractor
+# catalogue" in this file are written from ops/extractor_catalogue.toml by
+# ops/gen_extractor_catalogue.py: edit the catalogue, not them. The mode list
+# in the usage text, which --help prints, is kept by hand. The model lists
+# are the menu, not a gate: a CLI shim mode passes an id it does not list to
+# the shim unchanged, so a model release is usable the day it ships.
+# >>> extractor catalogue: lists >>>
 EXTRACTOR_MODES="sidecar claude-only claude-fallback openai-only openai-fallback endpoint endpoint-fallback"
 CLAUDE_MODELS="claude-opus-5-5 claude-opus-5 claude-sonnet-5-5 claude-sonnet-5 claude-haiku-5-5 claude-haiku-4-5 claude-fable-5-1 claude-fable-5"
 OPENAI_MODELS="gpt-5.6-terra gpt-5.6-sol gpt-5.6-luna gpt-6-sol gpt-6-luna gpt-6.1-sol"
+# <<< extractor catalogue: lists <<<
 # The model-era names (2026-07-14 to 2026-09-28) stay accepted.
 extractor_alias=""
 case "$EXTRACTOR" in
+    # >>> extractor catalogue: aliases >>>
     sonnet-only) extractor_alias=claude-only ;;
     sonnet-fallback) extractor_alias=claude-fallback ;;
     codex-only) extractor_alias=openai-only ;;
     codex-fallback) extractor_alias=openai-fallback ;;
+    # <<< extractor catalogue: aliases <<<
 esac
 if [ -n "$extractor_alias" ]; then
     echo "note: --extractor $EXTRACTOR is a deprecated spelling of --extractor $extractor_alias, which this run uses." >&2
@@ -1955,6 +1960,7 @@ if [ -z "$EXTRACTOR" ] && [ -z "$CLIENT_ONLY" ]; then
     else
         echo ""
         echo "Which dream extractor should consolidate memories?"
+        # >>> extractor catalogue: mode menu >>>
         echo "  1) claude-only       — lightest: Claude CLI shim only; sidecar never built (~11.8 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
         echo "  2) claude-fallback   — Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus the ~11.8 GB image)"
         echo "  3) sidecar           — bundled local CPU model (no Claude plan needed, works for everyone; ~11.8 GB image)"
@@ -1975,6 +1981,7 @@ if [ -z "$EXTRACTOR" ] && [ -z "$CLIENT_ONLY" ]; then
                 7) EXTRACTOR=endpoint-fallback ;;
                 *) echo "  please answer 1-7" ;;
             esac
+        # <<< extractor catalogue: mode menu <<<
             if [ -n "$EXTRACTOR" ] && [ -n "$choice" ]; then extractor_requested=1; fi
         done
         case "$EXTRACTOR" in endpoint|endpoint-fallback)
@@ -2096,6 +2103,7 @@ if [ -n "$claude_shim_mode" ] && [ -z "$MODEL" ]; then
     if [ -z "${INSTALLER_UNATTENDED:-}${INSTALLER_RERUN:-}" ] && [ -t 0 ]; then
         echo ""
         echo "Which Claude model should extract memories (the 'dreamer')?"
+        # >>> extractor catalogue: claude menu >>>
         echo "  1) claude-opus-5-5   — recommended: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
         echo "  2) claude-opus-5     — the earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
         echo "  3) claude-sonnet-5-5 — balanced"
@@ -2121,6 +2129,7 @@ if [ -n "$claude_shim_mode" ] && [ -z "$MODEL" ]; then
         done
     else
         MODEL=claude-opus-5-5
+        # <<< extractor catalogue: claude menu <<<
     fi
     step "Dreamer model: $MODEL${INSTALLER_UNATTENDED:+ (unattended default)}"
 fi
@@ -2132,6 +2141,7 @@ if [ -n "$codex_shim_mode" ] && [ -z "$MODEL" ]; then
     if [ -z "${INSTALLER_UNATTENDED:-}${INSTALLER_RERUN:-}" ] && [ -t 0 ]; then
         echo ""
         echo "Which GPT model should extract memories (the 'dreamer')?"
+        # >>> extractor catalogue: openai menu >>>
         echo "  1) gpt-5.6-terra — balanced default (extraction quality unmeasured)"
         echo "  2) gpt-5.6-sol   — flagship (unmeasured)"
         echo "  3) gpt-5.6-luna  — fastest / lightest on plan usage (unmeasured)"
@@ -2153,6 +2163,7 @@ if [ -n "$codex_shim_mode" ] && [ -z "$MODEL" ]; then
         done
     else
         MODEL=gpt-5.6-terra
+        # <<< extractor catalogue: openai menu <<<
     fi
     step "Dreamer model: $MODEL${INSTALLER_UNATTENDED:+ (unattended default)}"
 fi

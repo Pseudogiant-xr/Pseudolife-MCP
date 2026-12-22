@@ -124,3 +124,218 @@ async fn wait_ends_at_budget_and_late_answer_reaches_cache() {
     // earlier whenever a request starts mid-millisecond.
     assert_eq!(BUDGET, EXPECTED_BUDGET);
 }
+
+const AGENT: &str = "00000000000000000000000000000001";
+
+fn grant() -> Result<Grants> {
+    Ok(vec![("conductor:sample".into(), 60.0)])
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropped_start_cancels_pending_connection_wait() {
+    let connection = Arc::new(tokio::sync::Mutex::new(()));
+    let held = connection.lock().await;
+    let queued = connection.clone();
+    let deadline = Deadline::now() + EXPECTED_BUDGET;
+    let (entered, pending) = oneshot::channel();
+    let (submit, mut submitted) = oneshot::channel();
+    let (done, finished) = oneshot::channel();
+    let mut start = Box::pin(brief_with(
+        AGENT,
+        || 0.0,
+        move |wait| async move {
+            let result = read_before(
+                wait,
+                async {
+                    let mut lock = Box::pin(queued.lock());
+                    assert!(poll_once(&mut lock).await.is_pending());
+                    entered.send(()).unwrap();
+                    Ok(lock.await)
+                },
+                |_| async {
+                    submit.send(()).unwrap();
+                    grant()
+                },
+            )
+            .await;
+            done.send(()).unwrap();
+            result
+        },
+    ));
+    assert_eq!(poll_once(&mut start).await, Poll::Pending);
+    pending.await.unwrap();
+    assert!(connection.try_lock().is_err());
+    assert_eq!(
+        submitted.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    );
+    assert_eq!(poll_once(&mut start).await, Poll::Pending);
+    drop(start);
+    finished.await.unwrap();
+    assert!(Deadline::now() < deadline, "waiter survived until timeout");
+    assert_eq!(
+        submitted.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    );
+    drop(held);
+    let fresh = brief_with(
+        AGENT,
+        || 0.0,
+        move |wait| async move {
+            read_before(wait, async { Ok(connection.lock().await) }, |_| async {
+                grant()
+            })
+            .await
+        },
+    )
+    .await;
+    assert!(fresh.contains("conductor for sample."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropped_start_drains_submitted_read() {
+    let (submit, submitted) = oneshot::channel();
+    let (release, answer) = oneshot::channel();
+    let (done, finished) = oneshot::channel();
+    let mut start = Box::pin(brief_with(
+        AGENT,
+        || 0.0,
+        move |wait| async move {
+            read_before(wait, async { Ok(()) }, |_| async {
+                submit.send(()).unwrap();
+                answer.await.unwrap();
+                done.send(()).unwrap();
+                grant()
+            })
+            .await
+        },
+    ));
+    assert_eq!(poll_once(&mut start).await, Poll::Pending);
+    submitted.await.unwrap();
+    assert!(!release.is_closed());
+    assert_eq!(poll_once(&mut start).await, Poll::Pending);
+    drop(start);
+    tokio::task::yield_now().await;
+    release.send(()).unwrap();
+    finished.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn busy_connection_cannot_submit_after_the_start_deadline() {
+    let (release, busy) = oneshot::channel();
+    let (submitted, mut observed) = oneshot::channel();
+    let (done, finished) = oneshot::channel();
+    let mut waiting = Box::pin(brief_with(
+        AGENT,
+        || 0.0,
+        move |wait| async move {
+            let result = read_before(
+                wait,
+                async {
+                    busy.await.unwrap();
+                    Ok(())
+                },
+                |_| async {
+                    submitted.send(()).unwrap();
+                    grant()
+                },
+            )
+            .await;
+            done.send(()).unwrap();
+            result
+        },
+    ));
+    assert_eq!(poll_once(&mut waiting).await, Poll::Pending);
+    tokio::task::yield_now().await;
+    tokio::time::advance(EXPECTED_BUDGET - MARGIN).await;
+    assert_eq!(poll_once(&mut waiting).await, Poll::Pending);
+    tokio::time::advance(MARGIN).await;
+    assert_eq!(poll_once(&mut waiting).await, Poll::Ready(String::new()));
+    let _ = release.send(());
+    finished.await.unwrap();
+    assert!(matches!(
+        observed.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    ));
+    // A ready acquisition can win the timer race, even at the deadline.
+    let (caller, _keep_alive) = oneshot::channel();
+    let late = read_before(
+        StartWait {
+            deadline: Deadline::now(),
+            caller,
+        },
+        async { Ok(()) },
+        |_| async { panic!("submitted too late") },
+    )
+    .await
+    .unwrap();
+    assert!(late.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn submitted_read_finishes_after_timeout_and_the_next_start_reads_again() {
+    let (sent, submitted) = oneshot::channel();
+    let (release, answer) = oneshot::channel();
+    let (done, finished) = oneshot::channel();
+    let mut waiting = Box::pin(brief_with(
+        AGENT,
+        || 0.0,
+        move |wait| async move {
+            read_before(wait, async { Ok(()) }, |_| async {
+                sent.send(()).unwrap();
+                answer.await.unwrap();
+                done.send(()).unwrap();
+                grant()
+            })
+            .await
+        },
+    ));
+    assert_eq!(poll_once(&mut waiting).await, Poll::Pending);
+    submitted.await.unwrap();
+    tokio::time::advance(EXPECTED_BUDGET).await;
+    assert_eq!(poll_once(&mut waiting).await, Poll::Ready(String::new()));
+    release.send(()).unwrap();
+    finished.await.unwrap();
+
+    assert_eq!(
+        brief_with(
+            AGENT,
+            || 0.0,
+            |_| async { Err(super::super::error::BoardError::Internal("offline".into())) }
+        )
+        .await,
+        ""
+    );
+    let fresh = brief_with(
+        AGENT,
+        || 0.0,
+        |_| async {
+            tokio::time::advance(EXPECTED_BUDGET - MARGIN).await;
+            Ok(vec![("conductor:fresh".into(), 60.0)])
+        },
+    )
+    .await;
+    assert!(fresh.contains("conductor for fresh."));
+}
+
+#[tokio::test(start_paused = true)]
+async fn brief_excludes_expired_and_nonfinite_grants_at_delivery() {
+    // The wall clock has advanced across suspend while the timer has not.
+    let body = brief_with(
+        AGENT,
+        || 120.0,
+        |_| async {
+            Ok(vec![
+                ("conductor:expired".into(), 120.0),
+                ("conductor:invalid".into(), f64::NAN),
+                ("delegate:unbounded".into(), f64::INFINITY),
+                ("conductor:third".into(), 121.0),
+                ("delegate:first".into(), 121.0),
+                ("conductor:first".into(), 121.0),
+                ("conductor:sec\nond".into(), 121.0),
+            ])
+        },
+    )
+    .await;
+    assert!(body.starts_with("\nYou are the maintainer's conductor for first, second and third."));
+}

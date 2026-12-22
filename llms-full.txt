@@ -4850,6 +4850,7 @@ The one-shot installers take the extractor as a mode
 (`ops/install.sh --extractor <mode>`, `ops\install.ps1 -Extractor <mode>`);
 re-running with another mode switches it.
 
+<!-- >>> extractor catalogue: mode table >>> -->
 | Mode | Primary extractor | Bundled sidecar |
 |---|---|---|
 | `sidecar` | the bundled CPU sidecar | built and run |
@@ -4859,6 +4860,7 @@ re-running with another mode switches it.
 | `openai-fallback` | a GPT model through the Codex CLI shim (ChatGPT plan) | automatic fallback |
 | `endpoint` | any OpenAI-compatible server you name | never built |
 | `endpoint-fallback` | any OpenAI-compatible server you name | automatic fallback |
+<!-- <<< extractor catalogue: mode table <<< -->
 
 The endpoint modes take the server's base URL and one of its model names:
 `--extractor endpoint --extractor-url http://127.0.0.1:1234/v1 --model
@@ -4887,6 +4889,7 @@ spellings of `claude-only`, `claude-fallback`, `openai-only` and
 The CLI shim modes offer these dreamer models (`--model`, or the installer's
 menu):
 
+<!-- >>> extractor catalogue: models >>> -->
 - Claude:
   - `claude-opus-5-5`: the default. It clears the extraction-ladder gate with
     no regression against Opus 5
@@ -4908,6 +4911,7 @@ menu):
   - `gpt-6-sol`: GPT-6 flagship.
   - `gpt-6-luna`: GPT-6 fastest, lightest.
   - `gpt-6.1-sol`: GPT-6.1 flagship.
+<!-- <<< extractor catalogue: models <<< -->
 
 No paired ladder run, the gate a Claude default passed, has measured the
 OpenAI models' extraction: GPT-5.6 Terra and Luna have only historical
@@ -7879,14 +7883,14 @@ and one reminder line on every prompt, served by the daemon to the plugin's
 hooks (they pass the session's board address with the requests they already
 make). Both say to hand raw output to a subagent and to wake for decisions
 only; the check-in text itself is the same for every session. Only a grant
-by the operator or the maintainer counts, as for conductor mail; the daemon
-rechecks it at most once a minute per session, so a grant or a revoke shows
-within a minute, and on the next session start for the brief.
+by the operator or the maintainer counts, as for conductor mail. For the reminder
+the daemon rechecks it at most once a minute per session, so a grant or a
+revoke shows within a minute; for the brief it checks at each session start.
 
 **The decision watcher: `pseudolife-mcp conductor-watch`.** The brief tells
 the conductor to start this once with `pseudolife-mcp conductor-watch
---detach` (`delegate-watch`, its older name, still works and prints one
-line naming `conductor-watch`). It waits without a model and sends its owner
+--detach --owner <its board address>` (`delegate-watch`, its older name,
+still works and prints one line naming `conductor-watch`). It waits without a model and sends its owner
 one board message per batch of events. The owner is by default the session
 whose `.agent` file sits beside its digest; `--owner` names another. The
 events are:

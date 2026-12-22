@@ -154,12 +154,13 @@ def test_every_live_test_of_rust_files_runs_in_guards():
     named = set(re.findall(r"tests/(test_[a-z0-9_]+\.py)", guards))
     readers = {name for name in classes if RUST_PATH.search((TESTS / name).read_text(encoding="utf-8"))}
     assert sorted(readers - named) == [], "add these to ci.yml's guards job: they read rust/ files"
-    # They run on a Rust-only batch, push or merge group (scope's rust_only),
-    # not on every ordinary pull request.
+    # They run on a Rust-only batch, push or merge group (scope's rust_only)
+    # and on a batch of Rust and documentation (rust_docs), not on every
+    # ordinary pull request.
     step = next(s for s in jobs["guards"]["steps"] if s.get("name") == "Live tests that read rust/ files")
     # (and skip on a master push whose merged batch passed guards on the same
     # tree, tests/test_ci_batch_passed.py).
-    assert step["if"] == ("${{ needs.scope.outputs.rust_only == 'true' && "
+    assert step["if"] == ("${{ (needs.scope.outputs.rust_only == 'true' || needs.scope.outputs.rust_docs == 'true') && "
                           "!contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}")
     # (Those already in the tree-wide step run on every guards run.)
     # They need the guards job's PostgreSQL, and fail rather than skip without it.

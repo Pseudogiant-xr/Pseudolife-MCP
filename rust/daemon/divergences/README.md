@@ -31,6 +31,11 @@ acceptance and keep their named errors. Each row says "maintainer,
 Rows can overlap one closure obligation, so entry counts are not counts of
 unique bugs or implementation batches.
 
+On 2026-12-22 the maintainer closed the two W2-E replay-acceptance rows
+(`Frozen store catalog snapshots` and `New reaper recording's startup state`)
+as no longer applicable, because #1378 retired the 42 recordings and the
+`w2e.py` golden replay that consumed them.
+
 Python remains the documented default until G2. This index changes no
 runtime default and does not close B12, G1 or G2.
 
@@ -89,9 +94,7 @@ whose remaining item is a proof keeps that boundary visible in its entry.
 | [Per-call `_ensure_init` passes: correction / reinstatement / curation / lesson-synthesis recovery](write-path-w2-e/per-call-ensure-init-passes-correction.md) | Every MCP/Console service call after a write leaves recovery pending, including `store::mcp_memory_store` | B4 lifecycle / B14b cross-tool recovery barriers |
 | [File mode (`graph_requires_postgres`)](write-path-w2-e/the-graph-store-s-write-tools/file-mode-graph-requires-postgres.md) | Python CLI `serve` file-mode fallback followed by MCP graph write tools | B9 / D1 file-mode retirement, with R7 / B12 deprecation documentation |
 | [Autosave and clean-exit flush](write-path-w2-e/w2-e-first-increment-boundaries/autosave-and-clean-exit-flush.md) | Opt-in engine update on a pre-v57 bank through `pseudolife_memory/update_engine.py::require_imported_bank` | R4 / B11 installed legacy migration; D2 remains the documented Python exception |
-| [Frozen store catalog snapshots](write-path-w2-e/w2-e-first-increment-boundaries/frozen-store-catalog-snapshots.md) | `rust/daemon/harness/w2e.py::run_golden` consumes the frozen store catalog for replay acceptance | B8 / B14b W2-E frozen-catalog acceptance |
 | [Hosted write-path execution](write-path-w2-e/w2-e-first-increment-boundaries/hosted-write-path-execution.md) | `.github/workflows/rust.yml` `body-evidence` invokes `rust/ci/body_evidence.py::run` for D6/D11 acceptance | B13 scheduled-master evidence and Windows-specific comparisons |
-| [New reaper recording's startup state](write-path-w2-e/w2-e-first-increment-boundaries/new-reaper-recording-s-startup-state.md) | `rust/daemon/harness/w2e.py::run_golden` consumes the reaper recording and `dbstate.py::dump` compares startup state | B4 / W3-H reaper-startup recording acceptance |
 
 ## Keeping the index current
 

@@ -25,10 +25,12 @@
 # (it rewrites that file and restarts the shim it proves is its own), or
 # edit the file and run `python ops\shim_autostart.py restart codex`, which
 # stops every codex_shim.py on that port this account may stop.
+# >>> extractor catalogue: help >>>
 #   OpenAI models: gpt-5.6-terra (default), gpt-5.6-sol, gpt-5.6-luna, gpt-6-sol,
 #   gpt-6-luna, gpt-6.1-sol (the list ops\install.ps1 offers; the GPT-6 ids were
 #   accepted by the Codex CLI on 2026-09-29, gpt-6.1-sol on 2026-11-08 by
 #   Codex CLI 0.165.0; any other id passes to the shim unchanged)
+# <<< extractor catalogue: help <<<
 #
 # The shim wraps the ChatGPT-plan `codex` CLI as an OpenAI-compatible endpoint
 # on 127.0.0.1 for the daemon's dream pass. Requires a signed-in CLI
@@ -49,7 +51,9 @@ param(
     [string]$NativeExe = "",
     [string]$NativeTaskName = "",
     [int]$Port = 8086,
+    # >>> extractor catalogue: default >>>
     [string]$Model = "gpt-5.6-terra",
+    # <<< extractor catalogue: default <<<
     [int]$HealthTtl = 1800,
     [string]$CodexCli = "",
     [string]$LogFile = "$env:USERPROFILE\.pseudolife-mcp\codex-shim.log",
