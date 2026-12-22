@@ -112,7 +112,9 @@ pub(crate) async fn route(
                 _ => crate::board::http::hook_subagent(app, h, &query).await,
             }
         }
-        "/api/hook/coordination-start" => crate::board::http::hook_coordination_start(app, h),
+        "/api/hook/coordination-start" => {
+            crate::board::http::hook_coordination_start(app, h, &parse_query(raw_query)).await
+        }
         "/api/hook/session-end" => {
             match resolve(app, h) {
                 Resolved::Unavailable => return principals_unavailable(),
