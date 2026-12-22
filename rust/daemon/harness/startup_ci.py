@@ -105,7 +105,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::preimage_tests::forget_sources::a_rollback_after_a_forget_does_not_unwind_a_conversion_into_that_notes_value",
     "dream::run::preimage_tests::forget_sources::a_rollback_after_a_forget_unwinds_a_conversion_a_hand_confirm_backs",
     # What a dream rollback reverses, and the Console dream and read routes
-    # on a bank, as the w2e recordings they replace showed them.
+    # on a bank, with expected values from the w2e recordings retired in
+    # December 2026 (#1378).
     "dream::run::preimage_tests::rollback_recorded::a_rollback_reverses_each_write_of_the_recorded_dream_pass",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_unwinds_a_conversion_reparks_a_settled_contender_and_restores_a_member",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_respects_writes_made_after_the_pass",
