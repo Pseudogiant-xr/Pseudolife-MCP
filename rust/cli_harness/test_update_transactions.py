@@ -1714,16 +1714,26 @@ def test_unattended_posts_again_when_release_discovery_is_unavailable(tmp_path):
                                             "--health-retries", "1"])
         assert first.returncode == 1 and "health gate" in first.stdout, first.stdout
         env["HTTPS_PROXY"] = env["https_proxy"] = env["PSEUDOLIFE_MCP_DAEMON_URL"]
-        for _ in range(2):
+        refused = state_path.with_name("release-discovery-refused")
+        sent = state_path.with_name("notices.jsonl")
+        for count in (1, 2):
+            assert not refused.exists()
             held = run_arm(repo, env, binary, ["--unattended", "--json"])
             assert held.returncode == 4, held.stdout + held.stderr
-            assert json.loads(held.stdout).get("target") is None
-        assert state_path.with_name("release-discovery-refused").is_file()
+            assert refused.is_file() and json.loads(held.stdout).get("target") is None
+            assert len(sent.read_text(encoding="utf-8").splitlines()) == count
+            refused.rename(refused.with_suffix(f".{count}"))
         notices = [json.loads(line) for line in state_path.with_name("notices.jsonl").read_text().splitlines()]
         assert len(notices) == 2
         assert all("unfinished" in notice and "pseudolife-mcp update --engine rust`" in notice for notice in notices)
         state_dir = Path(env["PSEUDOLIFE_MCP_DATA_DIR"], "unattended-attended-releases")
         assert not state_dir.exists() or not list(state_dir.iterdir())
+        # Once a release is known, the same bridge cause is deduplicated.
+        for _ in range(2):
+            tagged = run_arm(repo, env, binary, ["--unattended", "--tag", "0.25.0", "--json"])
+            assert tagged.returncode == 4 and not refused.exists()
+            messages = sent.read_text(encoding="utf-8").splitlines()
+            assert len(messages) == 3 and "release 0.25.0" in messages[-1] and "unfinished" in messages[-1]
 
 
 @pytest.mark.parametrize("manifest_denied", [False, True])

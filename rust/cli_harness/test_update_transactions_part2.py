@@ -15,7 +15,8 @@ notice attempts, even if the daemon refuses delivery.
 Lock           Log        Opt-in    Journal      Exit  Text                         Notices
 cannot open    writable   -         any             2  lock access and retry              0
 cannot open    failed     -         any             2  same plus log failure              0
-held           failed     -         any             1  holder and log failure             0
+held           failed     -         pending         1  holder and log failure             0
+held           failed     probed    none            1  holder and log failure             0
 held           writable   -         pending         4  holder and retry                   0
 held           writable   true      none            4  holder and retry                   1*
 held           writable   false/down none           4  holder and retry                   0
@@ -33,7 +34,10 @@ under lock. A child cannot inherit a pending return from a valid handoff:
 the parent reconciles before staging and excludes other writers. A busy
 or inaccessible lock cannot resolve a journal. A failed log cannot reach
 run_inner. *Only a verified newer release on a Docker host qualifies.
-No target, missing health or invalid version means no contention notice.
+On local Docker contention without a journal, the health probe and
+opt-in check precede the append, even when it fails. No probe is needed
+at entry or on a client. No target, missing health or invalid version
+means no contention notice. A failed append prevents a notice.
 
 Remaining owned, clear, writable exits (same stdout/log convention).
 The second health read rechecks version and policy. Names refer to the
@@ -44,7 +48,8 @@ tier or import inspection error       1/2  original access or recovery cause    
 log directory/open/write/clone error    1  file access and free space            0
 non-Docker without shim                 2  neither install                       0
 client shim                             -  run_clients owns further decisions    -
-unfinished import, retired Python       4  attended command, once per cause     0/1
+unfinished import or retired, tagged    4  once per release and cause           0/1
+unfinished import, no release known     4  untagged attended command each run     1
 discovery error, invalid version        2  release or health error               0
 health lost or invalid on recheck       2  health or version error               0
 no published release                    3  no published release                  0
@@ -69,7 +74,9 @@ test_native_unattended_refusal_parity covers current, invalid health, board
 errors, refusal and movement. github_discovery_unattended_exits_three_for_incomplete_release
 covers no target. test_unattended_posts_each_hold_reason_once_per_release
 and test_unattended_python_host_at_the_newest_release_holds cover the
-separate attended migration notice. test_native_unattended_rechecks_board_after_backup_before_tagging
+separate attended migration notice. The untagged exception is covered by
+test_unattended_posts_again_when_release_discovery_is_unavailable.
+test_native_unattended_rechecks_board_after_backup_before_tagging
 covers entry into deployment.
 """
 from contextlib import contextmanager, nullcontext
@@ -3173,7 +3180,14 @@ def test_scheduled_exit(tmp_path, lock, health, journal, code, diagnostic, posts
     binary = _native_binary()
     if not binary:
         pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
-    with host(tmp_path) as (repo, env, path):
+    probes = []
+
+    def on_health():
+        # Observe the live holder and sink before the HTTP response.
+        if lock == "held":
+            probes.append((lease_fixture.probe(guard), log.is_dir(), log.is_symlink()))
+
+    with host(tmp_path, on_health=on_health) as (repo, env, path):
         state = json.loads(path.read_text())
         _rust_host(state, env)
         state.update(unattended_daemon_off=health in ("off", "current-off"),
@@ -3213,6 +3227,9 @@ def test_scheduled_exit(tmp_path, lock, health, journal, code, diagnostic, posts
                 assert guard.is_dir() or not os.access(guard, os.W_OK)
                 if guard.is_file():
                     guard.chmod(0o600)
+        if lock == "held":
+            expected = (True, sink == "open", sink == "write")
+            assert probes == ([] if journal else [expected])
         if journal:
             assert pending.read_bytes() == b"invalid"
         assert not stages(json.loads(path.read_text()))
@@ -3241,6 +3258,15 @@ def test_scheduled_exit(tmp_path, lock, health, journal, code, diagnostic, posts
         if posts:
             assert diagnostic in sent
         assert env["PSEUDOLIFE_MCP_TOKEN"] not in result.stdout + result.stderr + recorded + sent
+        if lock == "held" and not journal and sink != "writable":
+            if sink == "open":
+                log.rmdir()
+            else:
+                log.unlink()
+            _edit(path, lambda s: s.update(archived_python=False, bridge_health_offline=False))
+            again = _return_arm(repo, env, binary, ["--unattended", "--tag", "0.21.0", "--json"])
+            assert again.returncode == 3 and "is the newest release" in log.read_text(encoding="utf-8")
+            assert not notices.exists() and not stages(json.loads(path.read_text()))
 
 
 @pytest.mark.parametrize("scenario,code,diagnostic", [

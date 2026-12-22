@@ -348,7 +348,7 @@ def _program(path, script):
 
 
 @contextmanager
-def host(tmp_path, failure="", mode="release", python_build=True):
+def host(tmp_path, failure="", mode="release", python_build=True, *, on_health=None):
     """``python_build`` models a checkout from before the Python daemon image
     retired (30 November 2026): it still has ops/Dockerfile.daemon and its
     Compose configuration builds the daemon. Only such a checkout can deploy
@@ -448,6 +448,8 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                     return
                 body = json.dumps({"tag_name": self.path.rsplit("/", 1)[-1], "draft": False}).encode()
             elif self.path == "/health":
+                if on_health is not None:
+                    on_health()
                 if current.get("archived_python") and current.get("bridge_health_offline"):
                     self.send_response(503)
                     self.end_headers()
