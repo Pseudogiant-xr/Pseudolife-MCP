@@ -37,3 +37,15 @@ and `startup_ci.py --record-candidate`
 and `w2e.py golden` retired in December 2026 under #1378). The graph store,
 the principals and the dream cursors have none yet; their `--record` records
 the frozen Python.
+
+Many rows cite a `w2e.py`, `w2d_console.py` or `w2d_search.py` scenario, or
+another live comparison with the Python daemon. Such a citation is a record of
+a comparison that passed when the row was written. It cannot be run again: the
+Python daemon was deleted on 3 December 2026 and the scenarios were removed
+later that month (#S22ISSUE). Their definitions stand in
+`rust/daemon/harness/` at `feb45ef00`, and that issue lists the ones no Rust
+test covers. Only `w2e.py`'s clean-exit checks (`counters-restore`,
+`search-after-restart`) and its 16 queue-judge scenarios are left. To check a
+row whose scenario is gone, read the definition at that commit, look for the
+Rust test of the behaviour, and cite that test in the row; if there is none
+and the issue does not list it, add it there.

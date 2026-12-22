@@ -160,8 +160,20 @@ reproduce exactly from the Python daemon when it writes: `memory_store` first,
 then the cortex, outcomes, episodes and autosave as their pull requests land.
 References are to `pseudolife_memory/` at master `35b8f5d2`. The contract is
 the response by value plus the full database state after every write; the
-harness (`harness/w2e.py`) diffs both. Declared divergences are in
+harness (`harness/w2e.py`) compared both. Declared divergences are in
 `divergences.md` under "Write path (W2-E)".
+
+Many entries on this page name a `w2e.py`, `w2d_console.py` or `w2d_search.py` scenario, or
+another live comparison with the Python daemon. Such a citation is a record of
+a comparison that passed when the entry was written. It cannot be run again: the
+Python daemon was deleted on 3 December 2026 and the scenarios were removed
+later that month (#S22ISSUE). Their definitions stand in
+`rust/daemon/harness/` at `feb45ef00`, and that issue lists the ones no Rust
+test covers. Only `w2e.py`'s clean-exit checks (`counters-restore`,
+`search-after-restart`) and its 16 queue-judge scenarios are left. To check an
+entry whose scenario is gone, read the definition at that commit, look for the
+Rust test of the behaviour, and cite that test in the entry; if there is none
+and the issue does not list it, add it there.
 
 ## W0. Tool bodies and their callers
 
