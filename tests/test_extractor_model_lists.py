@@ -105,9 +105,9 @@ def _ids(text: str) -> list[str]:
 
 
 def _words(text: str) -> list[str]:
-    """Each whole word of a hand-kept list, so a mistyped id is not read as
-    the id inside it."""
-    return [word.strip("`") for word in re.split(r"(?:\s|/|,|\bor\b|\band\b)+", text) if word]
+    """What stands between the separators of a hand-kept list, all of it: a
+    mistyped id or a stray separator is left over and matches nothing."""
+    return [word.strip("`") for word in re.split(r"\s*/\s*|,\s+(?:(?:or|and)\s+)?|\s+(?:or|and)\s+", text)]
 
 
 def _in_block(name: str, text: str) -> Callable[[str], str]:
@@ -190,12 +190,13 @@ def _calls(text: str, name: str) -> list[ast.Call]:
 
 
 def _shim_models(text: str) -> list[str]:
-    """The Python shims' /models: dict.fromkeys([cli.model, "...", ...])."""
+    """The Python shims' /models: dict.fromkeys([cli.model, "...", ...]), all
+    of it after the launch model."""
     lists = [call.args[0].elts for call in _calls(text, "fromkeys") if call.args
              and isinstance(call.args[0], ast.List) and ast.unparse(call.args[0].elts[0]) == "cli.model"]
     if len(lists) != 1:
         raise NotFound(f"dict.fromkeys([cli.model, ...]) stands {len(lists)} times, not once")
-    return [e.value for e in lists[0] if isinstance(e, ast.Constant) and re.fullmatch(MODEL, e.value)]
+    return [e.value if isinstance(e, ast.Constant) else ast.unparse(e) for e in lists[0][1:]]
 
 
 def _flag_default(text: str) -> list[str]:
@@ -411,7 +412,7 @@ READERS: dict[tuple[str, str], Spot] = {
         r"`127\.0\.0\.1:8086`,\s+serving\s+`([^`]+)`\s+by\s+default", _same, _default(openai),
         "Another endpoint, serving `gpt-0-example` by default, is no business of this one."),
     ("README.md", "GPT versions"): _text_spot(
-        r"on\s+a\s+signed-in\s+ChatGPT\s+plan:\s+([^()]+?)\s+\(", lambda listed: re.findall(r"GPT-([\w.]*\w)", listed),
+        r"on\s+a\s+signed-in\s+ChatGPT\s+plan:\s+([^()]+?)\s+\(", lambda listed: [word.removeprefix("GPT-") for word in _words(listed)],
         lambda cat: list(dict.fromkeys(_parts(m["id"])[1] for m in cat.openai.models)),
         "A free ChatGPT plan: GPT-0 (`gpt-0-example`) only.", ", GPT-{version}"),
     ("README.md", "Codex default"): _text_spot(
@@ -419,9 +420,9 @@ READERS: dict[tuple[str, str], Spot] = {
         "Another shim (`gpt-0-example` by default) is made up."),
     ("docs/atlas/atlas.json", "Codex default"): _json_spot(_atlas_default, _default(openai), _other_atlas_node),
     ("evals/claude_shim.py", "/models list"): _python_spot(
-        _shim_models, lambda cat: _shims_order(cat.claude), _OTHER_LIST, _serve),
+        _shim_models, lambda cat: [*_shims_order(cat.claude), "extractor", "bench"], _OTHER_LIST, _serve),
     ("evals/codex_shim.py", "/models list"): _python_spot(
-        _shim_models, lambda cat: _shims_order(cat.openai), _OTHER_LIST, _serve),
+        _shim_models, lambda cat: [*_shims_order(cat.openai), "extractor", "bench"], _OTHER_LIST, _serve),
     ("evals/codex_shim.py", "--model default"): _python_spot(
         _flag_default, _default(openai), 'other.add_argument("--judge-model", default="gpt-0-example")'),
     ("evals/codex_shim.py", "usage line"): _python_spot(
