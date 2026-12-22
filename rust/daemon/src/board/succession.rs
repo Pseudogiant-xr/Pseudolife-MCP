@@ -34,8 +34,8 @@ pub const MOVED: &str = "moved_to_successor";
 pub const MOVE_EVENT: &str = "mail_moved";
 /// The one condition, on a `coordination_messages` row, that keeps a
 /// message on the earlier address: the maintainer's mail, whose passkey
-/// signature names that address (pending the maintainer's ruling of 22
-/// December 2026 on whether it moves). [`adopt`] moves what it does not
+/// signature names that address (the maintainer's ruling of 22 December
+/// 2026: it stays, and the current session is told). [`adopt`] moves what it does not
 /// match and [`earlier_mail`] reports what it does; were it `false`, all of
 /// it would move and nothing would be reported.
 pub const STAYS: &str = "origin='maintainer'";
