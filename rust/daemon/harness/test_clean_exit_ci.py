@@ -5,8 +5,9 @@
 results and a store still running at the signal are there afterwards. The
 "Daemon clean-exit checks" step of the Linux cli-store parity shard runs this
 file, which ``rust/ci/harness-test-selections.json`` classifies as native; the
-work is the two scripts', unchanged. Each also runs one deliberate break, so a
-check that can no longer fail shows here.
+work is the two scripts', unchanged. Two deliberate breaks run beside them, one
+for the counters and one for the running store, so those checks cannot lose
+their force unseen.
 
 The daemon embeds with the small offline model of ``embedding_fixture.py``.
 Inside GitHub Actions nothing here passes by skipping. On a dev box, name a
@@ -58,8 +59,10 @@ def environment(tmp_path_factory):
 @pytest.mark.parametrize("name", CHECKS)
 def test_clean_exit(daemon, environment, tmp_path, name):
     script, *arguments = CHECKS[name]
+    # No timeout here: it would kill the script before it stops its daemon and
+    # drops its banks. The script bounds each of its own waits.
     done = subprocess.run([sys.executable, str(HERE / script), *arguments, "--rust-bin", str(daemon),
-                           "--out", str(tmp_path / "result.json")], env=environment, timeout=300,
+                           "--out", str(tmp_path / "result.json")], env=environment,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
     sys.stdout.write(done.stdout)
     assert done.returncode == 0, f"{script} {' '.join(arguments)} exited {done.returncode}: {done.stdout[-1500:]}"

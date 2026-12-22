@@ -14,7 +14,8 @@ The tables name what each answer was checked against; "guide" is
 docs/guide/configuration.md, its audit log and backup sections.
 
 The 41 audit cases of ``rust/ci/audit_golden_cases.json`` replay their
-committed goldens here too. Those are recordings.
+committed goldens here too. Those are recordings, most of the Python client,
+some of the Rust one (``recorded_from_candidate`` in the golden).
 """
 from __future__ import annotations
 
@@ -41,12 +42,18 @@ _REDACTED = ("the rules of `redact` applied to a second copy of the bank with SQ
              "copies compared; guide: it blanks the send row's body and salt, blanks the live copy, ends its "
              "delivery and appends a chained redact row")
 _EXPORTED = "the bank's stored rows, one JSON object per line in seq order"
-_VERIFIED = "the harness's own chain walk (audit_oracle.py) over the stored rows"
+# audit_oracle.py is the Python client's own chain walk, kept by the harness:
+# not the client under test, but no check of the old client's answers either.
+_INTACT = "guide: an intact chain is exit 0 with the events, the head and the cut it starts from"
+_VERIFIED = "the Python client's chain walk (audit_oracle.py) over the stored rows; " + _INTACT
 # The Python client gave these before it was deleted (rows/audit.file.<system>.json,
 # rows/audit.stats.references.json). Each was checked once, on 23 December 2026,
-# against what follows; that check found none wrong.
+# against what follows; that check found none wrong. The usage lines and error
+# sentences in them have no other source, and neither do the sentences of the
+# redaction refusals and notes, which rows/audit.py transcribes.
 _STORED = "the Python client's stored answer; "
-_WALK = _STORED + "equal to the harness's own chain walk over the same file"
+_WALK = _STORED + _INTACT
+_BROKEN = _STORED + "the row is the one the case edits; guide: "
 _NO_SOURCE = _STORED + "no source but the old client"
 
 AUDIT = {
@@ -58,7 +65,7 @@ AUDIT = {
     "redact-kept-v45": _REDACTED + "; guide: a pre-v46 audit copy stays, the live copy is blanked, audit_copy kept",
     "redact-gone": _REDACTED + "; guide: with the send row pruned it still blanks the mailbox row, audit_copy gone",
     "redact-future-expiry": _REDACTED + "; guide: it ends the message's delivery, so the expiry moves to now",
-    "redact-stdout-closed": _REDACTED + "; exit 120, not 1, because the redaction is committed (redact.rs)",
+    "redact-stdout-closed": _REDACTED + "; exit 120 is what CPython gave for a closed stdout, and not 1, which would say refused",
     "redact-vacuum-warning": _REDACTED + "; guide: a clean-up step Postgres skips gives vacuumed false and its warning",
     "redact-surrogate-send": _REDACTED + "; the seed is checked to hold a lone surrogate in the send payload",
     "redact-nonfinite-fanout": _REDACTED + "; the seed is checked to hold a NaN in a fan-out send payload",
@@ -100,7 +107,7 @@ AUDIT = {
     "input-unrecognized": _NO_SOURCE,
     # --- the rest of the row
     "input-wide-object": _STORED + "guide: exit 2 when it could not check",
-    "input-surrogate-before-link": _WALK + "; guide: broken_link",
+    "input-surrogate-before-link": _BROKEN + "broken_link",
     "root-delimiter": _STORED + "help: the usage line shows an action from the list as required",
     "short-help-joined-tail": _STORED + "the options and their meaning agree with the guide",
     "input-head-nondecimal-digit": _STORED + "help: --expect-head takes SEQ:HASH",
@@ -108,36 +115,36 @@ AUDIT = {
     "input-rich": _WALK,
     "input-rich-expect-head": _WALK,
     "input-expect-head-first": _WALK,
-    "input-head-mismatch": _WALK + "; guide: head_mismatch",
-    "input-head-missing": _WALK + "; guide: head_missing",
-    "input-head-19-digits": _WALK + "; guide: head_missing",
-    "input-head-i64-max": _WALK + "; guide: head_missing",
+    "input-head-mismatch": _BROKEN + "head_mismatch",
+    "input-head-missing": _BROKEN + "head_missing",
+    "input-head-19-digits": _BROKEN + "head_missing",
+    "input-head-i64-max": _BROKEN + "head_missing",
     "input-head-19-digits-matches": _WALK + "; guide: start_cut",
     "input-head-earlier": _WALK,
     "input-rich-crlf": _WALK,
-    "input-broken-before-decode": _WALK + "; guide: hash_mismatch, the first failing row",
+    "input-broken-before-decode": _BROKEN + "hash_mismatch, the first failing row",
     "input-decode-before-broken": _STORED + "guide: exit 2 when it could not check",
     "input-rich-cr-blank": _WALK,
     "input-pruned-start-cut": _WALK + "; guide: start_cut",
-    "input-pruned-head-pruned": _WALK + "; guide: head_pruned",
+    "input-pruned-head-pruned": _BROKEN + "head_pruned",
     "input-legacy-v45": _WALK + "; guide: a pre-v46 export still verifies",
-    "input-stripped": _WALK + "; guide: body_not_exported",
-    "input-blanked": _WALK + "; guide: body_missing",
-    "input-edited-body": _WALK + "; guide: body_mismatch",
-    "input-resalted": _WALK + "; guide: body_mismatch",
-    "input-salt-only": _WALK + "; guide: body_mismatch",
+    "input-stripped": _BROKEN + "body_not_exported",
+    "input-blanked": _BROKEN + "body_missing",
+    "input-edited-body": _BROKEN + "body_mismatch",
+    "input-resalted": _BROKEN + "body_mismatch",
+    "input-salt-only": _BROKEN + "body_mismatch",
     "input-wrong-type": _STORED + "guide: exit 2 when it could not check",
     "input-wrong-type-cr": _STORED + "guide: exit 2 when it could not check",
     "input-seq-string": _STORED + "guide: exit 2 when it could not check",
     "audit-reserved-number-key-duplicates-exported":
         _STORED + "guide: exit 2 when it could not check, and a repeated key is refused",
-    "input-payload-edit": _WALK + "; guide: hash_mismatch, the first failing row",
-    "input-late-garbage": _WALK + "; guide: hash_mismatch, the first failing row",
-    "input-gap": _WALK + "; guide: sequence_gap",
-    "input-link": _WALK + "; guide: broken_link",
-    "input-genesis": _WALK + "; guide: broken_link",
-    "input-unanchored": _WALK + "; guide: unanchored_start",
-    "input-redact-kept-body": _WALK + "; guide: body_mismatch",
+    "input-payload-edit": _BROKEN + "hash_mismatch, the first failing row",
+    "input-late-garbage": _BROKEN + "hash_mismatch, the first failing row",
+    "input-gap": _BROKEN + "sequence_gap",
+    "input-link": _BROKEN + "broken_link",
+    "input-genesis": _BROKEN + "broken_link",
+    "input-unanchored": _BROKEN + "unanchored_start",
+    "input-redact-kept-body": _BROKEN + "body_mismatch",
     "input-pathlib": _STORED + "guide: exit 2 when it could not check",
     "input-directory": _STORED + "guide: exit 2 when it could not check",
     "input-joined": _WALK,
@@ -146,7 +153,7 @@ AUDIT = {
     "input-missing-value": _STORED + "help: --input takes a value",
     "input-negative-unicode": _STORED + "guide: exit 2 when it could not check",
     "input-unknown-with-space": _STORED + "guide: exit 2 when it could not check",
-    "input-zero-padded-head": _WALK + "; guide: head_missing",
+    "input-zero-padded-head": _BROKEN + "head_missing",
     "input-option-as-value": _STORED + "help: --input takes a value",
     "input-bad-head": _STORED + "help: --expect-head takes SEQ:HASH",
     "redact-required": _STORED + "help: the usage line shows both options as required",
@@ -192,7 +199,7 @@ AUDIT = {
     "redact-already": "guide: already_redacted, exit 1; every table equal to the seed",
     "redact-unknown": "guide: message_not_found, exit 1; every table equal to the seed",
     "redact-unknown-prefix": "guide: message_not_found, exit 1; every table equal to the seed",
-    "redact-invalid-id": "exit 1 and invalid_message_id, which the guide does not list; every table equal to the seed",
+    "redact-invalid-id": _NO_SOURCE + " (the guide does not list invalid_message_id); every table equal to the seed",
     "redact-reason-control": "guide: invalid_reason, exit 1; every table equal to the seed",
     "redact-reason-long": "guide: invalid_reason, exit 1; every table equal to the seed",
     "redact-reason-blank": "guide: invalid_reason, exit 1; every table equal to the seed",
@@ -242,9 +249,13 @@ AUDIT = {
     "export-invalid-payload-prefix": "exit 2; the one good row before the bad one, as stored; every table as it was",
     "export-out-missing-dir-before-agent": "exit 2; no file made; every table as it was",
 }
-# Their expected answers carry the Python client's sentence, so only its
-# presence is compared.
-REWORDED = {"export-output-loop", "export-invalid-payload-prefix", "export-out-missing-dir-before-agent"}
+# Their expected answers carry the Python client's sentence. Of the Rust
+# client's own, only the words that name the cause the case set up must stand.
+REWORDED = {
+    "export-output-loop": b"already exists",
+    "export-invalid-payload-prefix": b"audit payload",
+    "export-out-missing-dir-before-agent": b"parent directory does not exist",
+}
 LINUX_ONLY = {"export-output-loop", *(name for name in AUDIT if name.startswith(("stats-local-", "stats-durations-"))
                                       and name != "stats-local-system-zone")}
 # Not here: input-long-line (a 17 s speed test), export-local-minute-no-bank
@@ -267,8 +278,8 @@ BACKUP = {
     "file-mode-out-absolute-keep-half-day": "the source tree; " + _ROTATION + ", half a day here",
     "file-mode-keep-one-minute": "the source tree; " + _ROTATION + ", a minute here, so the new archive stays",
     "file-mode-empty-data-dir": "an empty data directory gives an empty archive, not a failure",
-    "file-mode-stdout-closed": "the source tree; exit 120, not 1, because the backup is written (backup/mod.rs)",
-    "file-mode-keep-nan": _ROTATION + "; nothing is older than a number that is none (docker_backup.rs says the same)",
+    "file-mode-stdout-closed": "the source tree; exit 120 is what CPython gave for a closed stdout, and not 1, which would say failed",
+    "file-mode-keep-nan": _ROTATION + "; nothing is older than a number that is none",
     "file-mode-keep-infinity": _ROTATION + "; nothing is older than that",
     "member-kinds-roundtrip": "the source tree, against the archive as Python's tarfile extracts it",
     "dsn-path": "the dump restored with psql into a second bank and every table compared; " + _DUMP_FIRST,
@@ -315,6 +326,16 @@ def home() -> Path:
     return core._home_root() / "h"
 
 
+def without_password(observation: dict) -> dict:
+    """The observation, unless a stream shows the test login's password; the
+    failure then names the stream and never prints it."""
+    password = _bank._login()[1].encode()
+    shown = [field for field in ("stdout", "stderr") if password in core.decode(observation, field)]
+    if shown:
+        pytest.fail(f"the client printed the database password on {' and '.join(shown)}", pytrace=False)
+    return observation
+
+
 def report(differences) -> None:
     if differences:
         pytest.fail("\n".join(differences), pytrace=False)
@@ -326,9 +347,10 @@ def report(differences) -> None:
 def test_audit_case(candidate, audit_cases, case_id):
     case = audit_cases[case_id]
     expected = case.reference(home())
-    observed = core.run_arm(case, candidate, home())
+    observed = without_password(core.run_arm(case, candidate, home()))
     if case_id in REWORDED:
-        assert core.decode(observed, "stderr").startswith(b"board-audit: ")
+        said = core.decode(observed, "stderr")
+        assert said.startswith(b"board-audit: ") and REWORDED[case_id] in said, said
         expected["stderr"] = observed["stderr"]
     report(compare.diff(expected, observed, case.rules, labels=("expected", "client")))
 
@@ -525,12 +547,17 @@ def _restore_and_compare(compressed: str) -> str:
     text = re.sub(r"^COMMENT ON EXTENSION [^\n]*\n", "", text, flags=re.M)
     copy = _bank.name("pl_cf_w1c_backup_copy")
     # schema=False: the dump must bring the whole schema itself.
-    url = _bank.create(copy, schema=False)
+    _bank.create(copy, schema=False)
+    user, password = _bank._login()
+    host, _, port = _bank._host_port().rpartition(":")
     try:
         psql = backup._pg0_version() / "bin" / ("psql.exe" if core.WINDOWS else "psql")
-        done = subprocess.run([str(psql), "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", url, "-f", "-"],
+        # The password goes through the environment: a failure or a timeout
+        # prints the arguments.
+        done = subprocess.run([str(psql), "-X", "-q", "-v", "ON_ERROR_STOP=1", "-h", host, "-p", port, "-U", user,
+                               "-d", copy, "-f", "-"], env={**os.environ, "PGPASSWORD": password},
                               input=text.encode("utf-8"), capture_output=True, timeout=120)
-        assert done.returncode == 0, done.stderr.decode("utf-8", "replace").replace(url, "<bank>")[-800:]
+        assert done.returncode == 0, done.stderr.decode("utf-8", "replace")[-800:]
         assert _bank.dump(copy) == backup._BASELINE, "the restored bank differs from the one backed up"
     finally:
         _bank.teardown(copy)
@@ -575,14 +602,13 @@ def _expected_backup(case) -> dict:
 def test_backup_case(candidate, backup_cases, case_id):
     case = backup_cases[case_id]
     expected = _expected_backup(case)
-    raw = core.run_arm(case, candidate, home())
+    raw = without_password(core.run_arm(case, candidate, home()))
     observed = normalize.apply(raw, case.rules, raw["home"])
     observed["home"] = None
     _sorted_members(observed)
     if case_id == "dsn-pg-dump-fails":
         # PostgreSQL words the reason, and its server the address before it.
         said = core.decode(raw, "stderr").decode("utf-8")
-        assert _bank._login()[1] not in said, "the failure shows the database password"
         assert re.fullmatch(re.escape(FAILED) + r"pg_dump failed: [^\r\n]*" + re.escape(
             f'database "{backup.ABSENT_DB}" does not exist') + r"\s*", said), said
         observed["stderr"] = expected["stderr"]

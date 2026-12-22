@@ -1628,7 +1628,7 @@ def cases() -> list[core.Case]:
                   timeout=30.0 if os.name == "nt" else 5.0),
         # Each time falls among the seed's events, which start at T0
         # (2023-11-14 22:13:20 UTC) a few seconds apart: a dropped offset,
-        # hour or second then selects other rows.
+        # hour, second or fraction then selects other rows.
         *[bank_export_case(f"export-iso-{name}", "rich", ["--since", value], since=since)
           for name, value, since in [
             ("week-date", "2023-W46-3", datetime(2023, 11, 15)),
@@ -1636,8 +1636,8 @@ def cases() -> list[core.Case]:
             ("hour", "2023-11-14T23", datetime(2023, 11, 14, 23)),
             ("compact-offset", "2023-11-14T23:14:20+0100", datetime(2023, 11, 14, 22, 14, 20, tzinfo=timezone.utc)),
             ("hour-offset", "2023-11-14T23:14:20+01", datetime(2023, 11, 14, 22, 14, 20, tzinfo=timezone.utc)),
-            ("comma-fraction", "2023-11-14T22:14:20,5+00:00",
-             datetime(2023, 11, 14, 22, 14, 20, 500_000, tzinfo=timezone.utc)),
+            ("comma-fraction", "2023-11-14T22:14:03,9+00:00",
+             datetime(2023, 11, 14, 22, 14, 3, 900_000, tzinfo=timezone.utc)),
             ("compact-hour", "20231114T23", datetime(2023, 11, 14, 23)),
             ("second-offset", "2023-11-14T22:13:50-00:00:30",
              datetime(2023, 11, 14, 22, 14, 20, tzinfo=timezone.utc)),
@@ -1797,10 +1797,10 @@ def cases() -> list[core.Case]:
                          ["--since", "2023-11-14T22:14:20+00:00", "--until", "2023-11-14T23:15:00+01:00"],
                          since=T0 + 60, until=T0 + 100),
         bank_export_case("export-since-iso-fraction", "rich",
-                         ["--since", "2023-11-14T22:14:20.500000+00:00", "--until",
-                          "2023-11-14T23:15:00.000001+01:00"], since=T0 + 60.5, until=T0 + 100.000001),
+                         ["--since", "2023-11-14T22:14:03.900000+00:00", "--until",
+                          "2023-11-14T23:15:00.000001+01:00"], since=T0 + 43.9, until=T0 + 100.000001),
         bank_export_case("export-since-iso-long-fraction", "rich",
-                         ["--since", "2023-11-14T22:14:20.123456789+00:00"], since=T0 + 60.123456),
+                         ["--since", "2023-11-14T22:14:03.923456789+00:00"], since=T0 + 43.923456),
         bank_export_case("export-until-iso-epoch-boundary", "fraction",
                          ["--until", "1970-01-01T00:00:59.999999+00:01"], until=-0.000001),
         bank_export_case("export-agent-full", "rich", ["--agent", _rich("b")], agent=_rich("b")),
