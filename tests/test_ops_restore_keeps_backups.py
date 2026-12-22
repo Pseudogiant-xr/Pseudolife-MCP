@@ -8,8 +8,11 @@ read only after that, once ``/data`` has been emptied, so the restore then
 stopped with the bank replaced and the state gone.
 
 The real restore and backup scripts run from a temp repo. ``docker`` is a stub
-whose ``run`` does to a throwaway folder what the container would do to
-``/data``. Nothing here touches a real container or backup folder.
+whose ``run`` knows the scripts' two container commands. It runs the archive
+check and the unpacking with this machine's ``tar``, ``gzip`` and ``cmp`` on a
+throwaway folder, clears that folder itself and refuses any other command, so
+no delete is ever handed to a shell.
+Nothing here touches a real container or backup folder.
 """
 
 from __future__ import annotations
@@ -45,6 +48,10 @@ SCENARIOS = {
     "fresh": (1, None),
     "cut_short": (1, "cut"),
     "not_an_archive": (1, "text"),
+    # Both pass `tar tzf` alone: a tar cut between two files and compressed
+    # afterwards, and an empty one.
+    "cut_between_files": (1, "member"),
+    "empty_archive": (1, "empty"),
     # Without a state archive: the database alone.
     "old_database_only": (22, None),
     "fresh_database_only": (1, None),
@@ -56,13 +63,26 @@ _DUMP = gzip.compress(
     + b"-- PostgreSQL database dump complete\n")
 
 
-def _state(text: bytes) -> bytes:
+def _tar(*texts: bytes) -> bytes:
     raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w:gz") as archive:
-        member = tarfile.TarInfo("config.yaml")
-        member.size = len(text)
-        archive.addfile(member, io.BytesIO(text))
+    with tarfile.open(fileobj=raw, mode="w") as archive:
+        for number, text in enumerate(texts):
+            member = tarfile.TarInfo("config.yaml" if number == 0 else f"file{number}")
+            member.size = len(text)
+            archive.addfile(member, io.BytesIO(text))
     return raw.getvalue()
+
+
+def _state(damage: str | None = None) -> bytes:
+    tar = _tar(b"restored", b"more")
+    return {
+        None: gzip.compress(tar),
+        "cut": gzip.compress(tar)[:-12],
+        "text": b"not an archive",
+        # One header block and one data block: the first file, whole.
+        "member": gzip.compress(tar[:1024]),
+        "empty": gzip.compress(b""),
+    }[damage]
 
 
 def _pair(stamp: str) -> tuple[str, str]:
@@ -84,10 +104,7 @@ def _stage(root: Path, name: str, suffix: str) -> Path:
         for stamp in (STAMP, OTHER):
             dump, state = _pair(stamp)
             (folder / dump).write_bytes(_DUMP)
-            (folder / state).write_bytes(_state(b"restored"))
-            if damage and stamp == STAMP:
-                whole = _state(os.urandom(4096))
-                (folder / state).write_bytes(whole[:-200] if damage == "cut" else b"not an archive")
+            (folder / state).write_bytes(_state(damage if stamp == STAMP else None))
             for file in (dump, state):
                 os.utime(folder / file, (then, then))
     return sdir
@@ -107,17 +124,16 @@ function global:docker {
     }
     if ($a[0] -ne "run") { return }
     $folder = @($a | Where-Object { $_ -like "*:/pl_backup:ro" })[0] -replace ':/pl_backup:ro$', ''
-    if ($line -notmatch '/pl_backup/(\S+)') { throw "unexpected docker run: $line" }
-    $file = Join-Path $folder $Matches[1]
-    if ($line -like "*-delete*") { Remove-Item "$global:Sandbox/volume/*" -Force }
-    try {
-        $in = [System.IO.Compression.GZipStream]::new([System.IO.File]::OpenRead($file),
-            [System.IO.Compression.CompressionMode]::Decompress)
-        $out = [System.IO.MemoryStream]::new()
-        try { $in.CopyTo($out) } finally { $in.Dispose() }
-        if ($out.Length % 512 -ne 0) { throw "cut short" }
-    } catch { $global:LASTEXITCODE = 2; return }
-    if ($line -like "*-delete*") { Set-Content -LiteralPath "$global:Sandbox/volume/config.yaml" -Value "restored" -NoNewline }
+    $command = $a[-1]
+    $name = $command -replace '^.*?/pl_backup/([^ ]+).*$', '$1'
+    if ($command -ceq "find /data -mindepth 1 -delete && tar xzf /pl_backup/$name -C /data") {
+        Remove-Item "$global:Sandbox/volume/*" -Force
+        $command = "tar xzf ./$name -C ../../../volume"
+    } elseif ($command -clike "tar tzf /pl_backup/$name *" -and $command -cnotmatch "delete|rm |/data") {
+        $command = $command.Replace("/pl_backup/", "./")
+    } else { throw "refused to run: $command" }
+    Push-Location $folder
+    try { & $global:Bash -c $command } finally { Pop-Location }
 }
 '''
 
@@ -130,15 +146,23 @@ docker() {
         exec) case "$*" in *"cat >"*) cat > /dev/null ;; esac ;;
         cp) case "$2" in *:/tmp/pl_*) cp "$SCENARIO_DIR/artifact.sql.gz" "$3" ;; esac ;;
         run)
-            local folder="" file="" a
+            local folder="" command="" a
             for a in "$@"; do
                 case "$a" in *:/pl_backup:ro) folder="${a%:/pl_backup:ro}" ;; esac
+                command="$a"
             done
-            file="$(printf '%s\n' "$*" | sed -n 's#.*/pl_backup/\([^ ]*\).*#\1#p')"
-            [ -n "$folder" ] && [ -n "$file" ] || { echo "unexpected docker run: $*" >&2; return 1; }
-            case "$*" in *-delete*) rm -f "$SCENARIO_DIR/volume/"* ;; esac
-            gzip -t "$folder/$file" || return 2
-            case "$*" in *-delete*) printf restored > "$SCENARIO_DIR/volume/config.yaml" ;; esac ;;
+            a="${command#*/pl_backup/}"; a="${a%% *}"
+            case "$command" in
+                "find /data -mindepth 1 -delete && tar xzf /pl_backup/$a -C /data")
+                    rm -f "$SCENARIO_DIR"/volume/*
+                    command="tar xzf ./$a -C ../../../volume" ;;
+                *delete*|*"rm "*|*/data*) echo "refused to run: $command" >&2; return 1 ;;
+                "tar tzf /pl_backup/$a "*)
+                    command="$(printf '%s' "$command" | sed 's#/pl_backup/#./#g')" ;;
+                *) echo "refused to run: $command" >&2; return 1 ;;
+            esac
+            (cd "$folder" && bash -c "$command")
+            return ;;
     esac
     return 0
 }
@@ -154,7 +178,7 @@ def _scenarios(root: Path, suffix: str) -> list[Scenario]:
         dump, state = ((sdir / "repo" / "data" / "backups" / f).as_posix() for f in _pair(STAMP))
         mirror = (sdir / "mirror").as_posix()
         if suffix == ".ps1":
-            setup = f"{_PS1_STUB}\n$env:PSEUDOLIFE_BACKUP_MIRROR = '{mirror}'\n$env:PSEUDOLIFE_BACKUP_MIRROR_KEEP = $null"
+            setup = f"$global:Bash = '{BASH}'\n{_PS1_STUB}\n$env:PSEUDOLIFE_BACKUP_MIRROR = '{mirror}'\n$env:PSEUDOLIFE_BACKUP_MIRROR_KEEP = $null"
             invoke = f'& "{script}" -Apply -NoStart -BackupFile "{dump}"'
             option = f' -StateArchive "{state}"'
         else:
@@ -169,8 +193,8 @@ def _scenarios(root: Path, suffix: str) -> list[Scenario]:
 
 @pytest.fixture(scope="module")
 def ps1_batch(tmp_path_factory):
-    if PWSH is None:
-        pytest.skip("PowerShell not on PATH")
+    if PWSH is None or BASH is None:
+        pytest.skip("PowerShell or bash not available")
     root = tmp_path_factory.mktemp("restore_keeps_ps1")
     return run_ps1_batch(root, _scenarios(root, ".ps1"), env=hermetic_env())
 
@@ -232,7 +256,7 @@ def test_the_safety_backup_is_still_complete(restore, name):
     assert "Retained last" not in res.stdout, res.detail()
 
 
-@pytest.mark.parametrize("name", ["cut_short", "not_an_archive"])
+@pytest.mark.parametrize("name", ["cut_short", "not_an_archive", "cut_between_files", "empty_archive"])
 def test_an_unreadable_state_archive_stops_before_anything_changes(restore, name):
     res = restore[name]
     assert res.returncode != 0, res.detail()
