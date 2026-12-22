@@ -11,7 +11,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const THREAD: &str = "mcp:00000000-0000-4000-8000-000000000001";
+/// Each test takes its own thread, because the tests of one selection share
+/// a bank and run in parallel.
+const THREADS: [&str; 3] = [
+    "mcp:00000000-0000-4000-8000-000000000101",
+    "mcp:00000000-0000-4000-8000-000000000102",
+    "mcp:00000000-0000-4000-8000-000000000103",
+];
 const ENV: &str = "00000000-0000-4000-8000-0000000000e1";
 
 type Headers = HashMap<String, String>;
@@ -28,8 +34,8 @@ fn codex() -> Value {
     json!({"pull": true, "channel": false, "codex": false, "resumable": true, "ring": true})
 }
 
-fn route() -> Value {
-    json!({"kind": "t3", "thread_id": THREAD, "env": ENV})
+fn route(thread: usize) -> Value {
+    json!({"kind": "t3", "thread_id": THREADS[thread], "env": ENV})
 }
 
 struct Fixture {
@@ -145,11 +151,11 @@ async fn mail_to_a_succeeded_address_reaches_the_successor() {
     f.service.ensure_init().await.unwrap();
     let (_peer, ph) = f.register("alice", "peer", claude()).await;
     let (a, ah) = f.register("alice", "old session", claude()).await;
-    let attached = f.attach(&ah, "alice", 'a', Some(route())).await;
+    let attached = f.attach(&ah, "alice", 'a', Some(route(0))).await;
     assert_eq!(attached["host"], json!({"kind": "t3", "generation": 1}));
     f.detach(&ah, "alice", &attached, 'a').await;
     let (_b, bh) = f.register("alice", "new session", claude()).await;
-    let taken = f.attach(&bh, "alice", 'b', Some(route())).await;
+    let taken = f.attach(&bh, "alice", 'b', Some(route(0))).await;
     assert_eq!(taken["host"], json!({"kind": "t3", "generation": 1}), "{taken}");
 
     let sent = f.send(&ph, "alice", &a, "after").await;
@@ -172,10 +178,10 @@ async fn an_idle_release_keeps_mail_on_the_same_address() {
     f.service.ensure_init().await.unwrap();
     let (_peer, ph) = f.register("alice", "peer", claude()).await;
     let (a, ah) = f.register("alice", "released session", claude()).await;
-    let attached = f.attach(&ah, "alice", 'a', Some(route())).await;
+    let attached = f.attach(&ah, "alice", 'a', Some(route(1))).await;
     f.detach(&ah, "alice", &attached, 'a').await;
     f.send(&ph, "alice", &a, "waiting").await;
-    let back = f.attach(&ah, "alice", 'c', Some(route())).await;
+    let back = f.attach(&ah, "alice", 'c', Some(route(1))).await;
     assert_eq!(back["host"], json!({"kind": "t3", "generation": 1}), "{back}");
     let got = f.receive(&ah, "alice").await;
     assert_eq!(texts(&got), vec!["succession proof waiting".to_string()]);
@@ -192,14 +198,14 @@ async fn a_codex_row_has_no_recorded_thread() {
     f.service.ensure_init().await.unwrap();
     let (_peer, ph) = f.register("alice", "peer", claude()).await;
     let (a, ah) = f.register("alice", "codex session", codex()).await;
-    let attached = f.attach(&ah, "alice", 'a', Some(route())).await;
+    let attached = f.attach(&ah, "alice", 'a', Some(route(2))).await;
     assert_eq!(
         attached["host"],
         json!({"kind": "t3", "refused": "no_marker"})
     );
     f.detach(&ah, "alice", &attached, 'a').await;
     let (_b, bh) = f.register("alice", "claude session", claude()).await;
-    let taken = f.attach(&bh, "alice", 'b', Some(route())).await;
+    let taken = f.attach(&bh, "alice", 'b', Some(route(2))).await;
     assert_eq!(taken["host"], json!({"kind": "t3", "generation": 1}), "{taken}");
     let sent = f.send(&ph, "alice", &a, "codex").await;
     eprintln!("send receipt to the codex address: {sent}");
