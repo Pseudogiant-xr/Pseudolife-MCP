@@ -457,7 +457,8 @@ def test_audit_remaining_export_references(monkeypatch, tmp_path):
                 if data is not None:
                     files["out.jsonl"] = "file:" + base64.b64encode(data).decode()
                     if not audit.core.WINDOWS:
-                        modes["out.jsonl"] = "0o644"
+                        # A finished export is owner-only; a refusal leaves what was there.
+                        modes["out.jsonl"] = "0o600" if code == 0 else "0o644"
                 if case_id == "export-output-loop":
                     files["loop"] = "link:loop"
                     # A symlink created under the same umask has the seed's
