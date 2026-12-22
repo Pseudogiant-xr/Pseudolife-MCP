@@ -620,10 +620,10 @@ Mail reaches a recipient on its next Pseudolife tool call or prompt; nothing in
 MCP can start a turn in a session that has gone idle, so the host has to.
 `pseudolife-mcp wait-mail` gives the host something to wake on: it blocks until
 the daemon rings this session for mail nothing has shown yet, prints the mail
-and exits. Plain mail never ends the wait (maintainer decision 2026-10-02):
-the daemon rings a parked session for mail that clears its need, or any
-idle session for `urgent` mail ([the wake decision](#park-records-and-the-wake-decision)),
-so park before you wait.
+and exits. Only a ring ends the wait, and ordinary mail from a peer does not
+ring a session that has not parked (maintainer decision 2026-10-02), so park
+before you wait. Which mail rings: [the wake
+decision](#park-records-and-the-wake-decision).
 
 ```sh
 pseudolife-mcp wait-mail [--session-id ID | --digest PATH] [--timeout SECONDS] [--interval SECONDS]
@@ -1797,8 +1797,8 @@ never grants it, also when it moves the host to the native client, so the
 next installer run with `--codex-hook-trust yes` sets it. When the approval
 is not set, the end-of-setup notice says how to choose it.
 
-The reason is the doorbell: a board ring wakes a thread only when it has mail
-it needs, and a woken thread that must ask before calling `memory_message`
+The reason is the doorbell: a board ring wakes a thread so that it reads its
+mail, and a woken thread that must ask before calling `memory_message`
 stalls on that prompt. A recipient running with approval policy `never`
 cannot execute a tool that still requires approval.
 
@@ -2721,8 +2721,8 @@ touching messages the parent.
 
 ### Park records and the wake decision
 
-A session that stops records why, so a peer's mail can wake it only when the
-mail clears what it is waiting for (schema v49, maintainer decision
+A session that stops records why, so a peer's ordinary mail can wake it only
+when the mail clears what it is waiting for (schema v49, maintainer decision
 2026-09-28: on 2026-09-27 a session sat all night on a blocker that had
 cleared, while any message could wake a session with nothing to wait for).
 The **park record** lives on the agent row and is set through

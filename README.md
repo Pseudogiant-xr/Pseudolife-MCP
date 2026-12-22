@@ -1144,9 +1144,9 @@ retired, so move its bank to the Docker tier with
 
 **Upgrading past 2026-09-28: board mail starts waking idle sessions.** Once
 the plugin cache and the shim move (`-All`, then a client restart), a
-Claude Code session and a Codex task with a `codex` CLI are woken when mail
-arrives that clears the need they parked on; before this both wake paths
-were opt-in. Nothing rings for chatter, and rings are capped. To keep the
+Claude Code session and a Codex task with a `codex` CLI are woken when
+the daemon rings them for mail, such as mail that clears the need they parked
+on; before this both wake paths were opt-in. Nothing rings for chatter, and rings are capped. To keep the
 old behaviour:
 
 - set `PSEUDOLIFE_AGENT_WAKE_HOOK=0` in the `env` block of
@@ -1930,16 +1930,15 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Note where this install keeps its data; step 3 removes the containers
-#    that know it. Each line shows the type, volume name, host path and path
-#    in the container. That last path says what it is:
-#      /var/lib/postgresql or /var/lib/postgresql/data = the bank
-#      /data = the daemon's state, /models = the model cache
+# 2. See where this install keeps its data, and save the output: step 3
+#    removes the containers that know it. Read the notes below first.
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Source}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
-# 3. Stop and remove the containers (volumes survive this). The second
-#    command must print nothing before you go on.
-docker compose -f ops/docker-compose.yml down
-docker ps -a --filter name=pseudolife-mcp-postgres --filter name=pseudolife-mcp-daemon --format '{{.Names}}'
+# 3. Stop and remove every container of the install. Volumes and host
+#    folders survive this. The last command must print nothing before you
+#    go on.
+cd ~
+docker compose -p pseudolife-mcp down
+docker ps -a --filter name=pseudolife-mcp- --format '{{.Names}}'
 # 4. Remove the MCP registrations made with a CLI.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
@@ -1950,16 +1949,25 @@ docker volume rm <bank volume from step 2> <state volume from step 2>
 docker volume rm <models volume from step 2>
 ```
 
-If you deployed the [stack file](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager)
-instead, remove the stack in its manager in step 3, or run `docker compose
---env-file .env -f docker-compose.stack.yml down` in its folder. Keep the
-volumes at that point.
+Step 2 prints one line for each place: type, volume name, host path, and
+path in the container. The path in the container says what it is:
 
-A `bind` line in step 2 has no volume name. That data is in the host folder
-it shows, and `docker volume rm` does not delete it. If you cannot tell which
-line is the bank, stop after step 3: no data is deleted yet.
+- `/var/lib/postgresql` or `/var/lib/postgresql/data`: the bank;
+- `/data`: the daemon's state;
+- `/models`: the model cache;
+- `/documents`: your own documents folder. These steps leave it alone.
 
-The names are usually `pseudolife-mcp-bank`, `pseudolife-mcp-state` and
+If you cannot tell which line is the bank, do not start step 3.
+
+Steps 5 and 6 delete `volume` lines only. A `bind` line is a folder on this
+machine and has no volume name. To erase a bank or state kept that way,
+delete that folder yourself after step 3, and only if nothing else uses it.
+
+If a stack manager deployed the containers, remove the stack there instead of
+running `docker compose`, and keep its volumes. If you gave the Compose
+project another name, use that name after `-p`.
+
+The volume names are usually `pseudolife-mcp-bank`, `pseudolife-mcp-state` and
 `pseudolife-mcp_pseudolife_rust_models`. They differ on an older install and
 after `ops/migrate-pg18.ps1`, which moved the bank to a new volume
 (`pseudolife-mcp-bank-pg18` unless you named another). That script also kept

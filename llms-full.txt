@@ -1890,9 +1890,9 @@ retired, so move its bank to the Docker tier with
 
 **Upgrading past 2026-09-28: board mail starts waking idle sessions.** Once
 the plugin cache and the shim move (`-All`, then a client restart), a
-Claude Code session and a Codex task with a `codex` CLI are woken when mail
-arrives that clears the need they parked on; before this both wake paths
-were opt-in. Nothing rings for chatter, and rings are capped. To keep the
+Claude Code session and a Codex task with a `codex` CLI are woken when
+the daemon rings them for mail, such as mail that clears the need they parked
+on; before this both wake paths were opt-in. Nothing rings for chatter, and rings are capped. To keep the
 old behaviour:
 
 - set `PSEUDOLIFE_AGENT_WAKE_HOOK=0` in the `env` block of
@@ -2676,16 +2676,15 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Note where this install keeps its data; step 3 removes the containers
-#    that know it. Each line shows the type, volume name, host path and path
-#    in the container. That last path says what it is:
-#      /var/lib/postgresql or /var/lib/postgresql/data = the bank
-#      /data = the daemon's state, /models = the model cache
+# 2. See where this install keeps its data, and save the output: step 3
+#    removes the containers that know it. Read the notes below first.
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Source}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
-# 3. Stop and remove the containers (volumes survive this). The second
-#    command must print nothing before you go on.
-docker compose -f ops/docker-compose.yml down
-docker ps -a --filter name=pseudolife-mcp-postgres --filter name=pseudolife-mcp-daemon --format '{{.Names}}'
+# 3. Stop and remove every container of the install. Volumes and host
+#    folders survive this. The last command must print nothing before you
+#    go on.
+cd ~
+docker compose -p pseudolife-mcp down
+docker ps -a --filter name=pseudolife-mcp- --format '{{.Names}}'
 # 4. Remove the MCP registrations made with a CLI.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
@@ -2696,16 +2695,25 @@ docker volume rm <bank volume from step 2> <state volume from step 2>
 docker volume rm <models volume from step 2>
 ```
 
-If you deployed the [stack file](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager)
-instead, remove the stack in its manager in step 3, or run `docker compose
---env-file .env -f docker-compose.stack.yml down` in its folder. Keep the
-volumes at that point.
+Step 2 prints one line for each place: type, volume name, host path, and
+path in the container. The path in the container says what it is:
 
-A `bind` line in step 2 has no volume name. That data is in the host folder
-it shows, and `docker volume rm` does not delete it. If you cannot tell which
-line is the bank, stop after step 3: no data is deleted yet.
+- `/var/lib/postgresql` or `/var/lib/postgresql/data`: the bank;
+- `/data`: the daemon's state;
+- `/models`: the model cache;
+- `/documents`: your own documents folder. These steps leave it alone.
 
-The names are usually `pseudolife-mcp-bank`, `pseudolife-mcp-state` and
+If you cannot tell which line is the bank, do not start step 3.
+
+Steps 5 and 6 delete `volume` lines only. A `bind` line is a folder on this
+machine and has no volume name. To erase a bank or state kept that way,
+delete that folder yourself after step 3, and only if nothing else uses it.
+
+If a stack manager deployed the containers, remove the stack there instead of
+running `docker compose`, and keep its volumes. If you gave the Compose
+project another name, use that name after `-p`.
+
+The volume names are usually `pseudolife-mcp-bank`, `pseudolife-mcp-state` and
 `pseudolife-mcp_pseudolife_rust_models`. They differ on an older install and
 after `ops/migrate-pg18.ps1`, which moved the bank to a new volume
 (`pseudolife-mcp-bank-pg18` unless you named another). That script also kept
@@ -7491,10 +7499,10 @@ Mail reaches a recipient on its next Pseudolife tool call or prompt; nothing in
 MCP can start a turn in a session that has gone idle, so the host has to.
 `pseudolife-mcp wait-mail` gives the host something to wake on: it blocks until
 the daemon rings this session for mail nothing has shown yet, prints the mail
-and exits. Plain mail never ends the wait (maintainer decision 2026-10-02):
-the daemon rings a parked session for mail that clears its need, or any
-idle session for `urgent` mail ([the wake decision](#park-records-and-the-wake-decision)),
-so park before you wait.
+and exits. Only a ring ends the wait, and ordinary mail from a peer does not
+ring a session that has not parked (maintainer decision 2026-10-02), so park
+before you wait. Which mail rings: [the wake
+decision](#park-records-and-the-wake-decision).
 
 ```sh
 pseudolife-mcp wait-mail [--session-id ID | --digest PATH] [--timeout SECONDS] [--interval SECONDS]
@@ -8668,8 +8676,8 @@ never grants it, also when it moves the host to the native client, so the
 next installer run with `--codex-hook-trust yes` sets it. When the approval
 is not set, the end-of-setup notice says how to choose it.
 
-The reason is the doorbell: a board ring wakes a thread only when it has mail
-it needs, and a woken thread that must ask before calling `memory_message`
+The reason is the doorbell: a board ring wakes a thread so that it reads its
+mail, and a woken thread that must ask before calling `memory_message`
 stalls on that prompt. A recipient running with approval policy `never`
 cannot execute a tool that still requires approval.
 
@@ -9592,8 +9600,8 @@ touching messages the parent.
 
 ### Park records and the wake decision
 
-A session that stops records why, so a peer's mail can wake it only when the
-mail clears what it is waiting for (schema v49, maintainer decision
+A session that stops records why, so a peer's ordinary mail can wake it only
+when the mail clears what it is waiting for (schema v49, maintainer decision
 2026-09-28: on 2026-09-27 a session sat all night on a blocker that had
 cleared, while any message could wake a session with nothing to wait for).
 The **park record** lives on the agent row and is set through
@@ -13857,8 +13865,8 @@ hooks/commands layer. It is the only path that registers the session
 identity with the daemon (SessionStart forwards Claude Code's own
 `session_id`) and closes the episode on SessionEnd. Its `Stop` hook (on by
 default since 2026-09-28, `PSEUDOLIFE_AGENT_WAKE_HOOK=0` turns it off) also
-wakes an idle session when board mail that clears its declared need arrives
-(see
+wakes an idle session when the daemon rings it for board mail, such as mail
+that clears its declared need (see
 [Configuration](configuration.md#waking-an-idle-claude-code-session-the-stop-hook)).
 
 `ops/install-hook.*` is the non-plugin fallback. It installs:
@@ -14654,16 +14662,13 @@ If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
 a token for the principal `antigravity` to that map. Without one, setup stops
 with "Configure a token for the antigravity principal."
 
-After the bank's token changes:
-
-- **The entry names an `antigravity-local.<id>.token` file:** delete that
-  file, which holds only the old token, and rerun the installer with
-  Antigravity in its client list. While the file still holds the old token, a
-  rerun refuses the entry as custom.
-- **The entry names any other file:** do not delete it, because another
-  client may use it too. Put the new token in it and keep it
-  [owner-only](remote-bank.md#the-token-file). If you paired again, set
-  `PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead.
+After the bank's token changes, put the new token in the file the entry names
+and keep that file owner-only ([how to write
+it](remote-bank.md#the-token-file)). Do not delete the file: another client
+may use it, and the installer does not always write it again. If you paired
+this machine again, set `PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead.
+On the bank's own host, an installer rerun refuses the entry as custom until
+the file holds the new token.
 
 ### An entry with only two settings
 

@@ -114,8 +114,8 @@ hooks/commands layer. It is the only path that registers the session
 identity with the daemon (SessionStart forwards Claude Code's own
 `session_id`) and closes the episode on SessionEnd. Its `Stop` hook (on by
 default since 2026-09-28, `PSEUDOLIFE_AGENT_WAKE_HOOK=0` turns it off) also
-wakes an idle session when board mail that clears its declared need arrives
-(see
+wakes an idle session when the daemon rings it for board mail, such as mail
+that clears its declared need (see
 [Configuration](configuration.md#waking-an-idle-claude-code-session-the-stop-hook)).
 
 `ops/install-hook.*` is the non-plugin fallback. It installs:
@@ -911,16 +911,13 @@ If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
 a token for the principal `antigravity` to that map. Without one, setup stops
 with "Configure a token for the antigravity principal."
 
-After the bank's token changes:
-
-- **The entry names an `antigravity-local.<id>.token` file:** delete that
-  file, which holds only the old token, and rerun the installer with
-  Antigravity in its client list. While the file still holds the old token, a
-  rerun refuses the entry as custom.
-- **The entry names any other file:** do not delete it, because another
-  client may use it too. Put the new token in it and keep it
-  [owner-only](remote-bank.md#the-token-file). If you paired again, set
-  `PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead.
+After the bank's token changes, put the new token in the file the entry names
+and keep that file owner-only ([how to write
+it](remote-bank.md#the-token-file)). Do not delete the file: another client
+may use it, and the installer does not always write it again. If you paired
+this machine again, set `PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead.
+On the bank's own host, an installer rerun refuses the entry as custom until
+the file holds the new token.
 
 ### An entry with only two settings
 
