@@ -149,11 +149,11 @@ impl Update {
         Ok(())
     }
 
-    pub(crate) fn return_to_release(&mut self) -> Result<()> {
+    pub(crate) fn return_to_release(&mut self, lock: &UpdateLock) -> Result<()> {
         // A user part never chose the daemon. Drop it before anything can
         // record, compare or print it.
         self.o.daemon_url = without_user(&self.o.daemon_url);
-        let (ready, journal) = self.prepare_return().map_err(|mut error| {
+        let (ready, journal) = self.prepare_return(lock).map_err(|mut error| {
             error.message = format!(
                 "{}. The switch did not start. It did not replace the daemon or change its selection files or the bank's contents.",
                 error.message.trim_end_matches('.')
@@ -215,7 +215,8 @@ impl Update {
     /// Everything up to the journal. The daemon, its selection files and the
     /// bank stay as they are. A backup, an image, its tag, a receipt or a
     /// cached Compose bundle may remain.
-    fn prepare_return(&mut self) -> Result<(Ready, Vec<u8>)> {
+    fn prepare_return(&mut self, lock: &UpdateLock) -> Result<(Ready, Vec<u8>)> {
+        lock.inherit_by_children()?;
         let target = self
             .o
             .tag

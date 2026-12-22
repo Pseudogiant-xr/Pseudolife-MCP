@@ -1063,11 +1063,10 @@ impl Update {
             };
             self.check_early_return_recovery()?;
             if self.o.return_to_release {
-                lock.inherit_by_children()?;
                 self.o.daemon_only = true;
                 self.report.tier = "docker".into();
                 self.report.mode = "release".into();
-                return self.return_to_release();
+                return self.return_to_release(&lock);
             }
         }
         if self.o.engine.is_some() {
