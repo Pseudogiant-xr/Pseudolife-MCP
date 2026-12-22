@@ -877,7 +877,8 @@ stall record and reports it:
   - for a stall that stops dreams, only when no pass is due (a due pass
     runs next and is the better witness), the stall names the primary's
     URL, and the check disproves its cause: one the primary's own probe
-    recorded (`signed_out`, `probe_refused`, `cli_error`, or the probe's
+    recorded (`signed_out`, `probe_refused`, its own `auth_refused`,
+    `cli_error`, or the probe's
     own HTTP or transport failure, also when the fallback then failed
     too), or the extract call not reaching the endpoint
     (`connection_refused` and `unresolved` always; `timeout` and
@@ -887,7 +888,7 @@ stall record and reports it:
     ran out, not the connection attempt) counts as after connecting, so it
     never closes on a check. A timeout or reset after connecting, what the
     endpoint answered (`model_not_served`, `http_error`, `bad_reply`,
-    `bad_output`, `auth_refused`) and `overdue` wait for the next dream,
+    `bad_output`, an extract call's `auth_refused`) and `overdue` wait for the next dream,
     and so does a stall about the fallback alone (`extractor_mode`
     `fallback`, `endpoint_role: "fallback"`), whatever its URL.
   - A stall the overdue rule opened waits for a dream too, the fallback's
@@ -917,9 +918,9 @@ stall record and reports it:
     <reason> since <time>); no dream has run on it yet." after a stall that
     stopped dreams. An incident that closes while its first notice is on
     the way still gets it.
-  - The check sends no API key, so a primary that wants one even for
-    `/health` and `/models` answers 401 and is never closed by a check; its
-    next dream closes it.
+  - The check sends the primary's own API key, as its extract calls do, and
+    only to the primary: never to the fallback, and never on to the target
+    of a redirect, which is asked without it.
 
   The record lives in the daemon process: a restart forgets it, and two
   failed sweeps open it again; a reopened stall is not announced again
@@ -935,10 +936,11 @@ stall record and reports it:
 - **What it was.** The record's `cause` says what the probe or the extract
   call saw: `signed_out` (a shim's `/health` said its CLI is signed out,
   naming the CLI or not), `auth_refused` (an extract call's 401/403 or a
-  sign-in error in its answer), `probe_refused` (the primary probe's
-  401/403; the probe sends no API key, so this says nothing of the key, and
-  the fix is to let `/health` and `/models` answer without one or to set
-  the extractor mode to `primary`), `connection_refused`, `timeout`, `unresolved` (the host name does not
+  sign-in error in its answer, or the primary probe's 401/403 for the key it
+  sent), `probe_refused` (the primary probe's 401/403 when no key went with
+  it: set the key the server expects in `PSEUDOLIFE_DREAM_API_KEY`; if one is
+  set, the server redirected the check, and setting the extractor mode to
+  `primary` sends dreams to it without a check), `connection_refused`, `timeout`, `unresolved` (the host name does not
   resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `model_not_served` (a
   400 or 404 whose answer names the requested model as not served; `model`

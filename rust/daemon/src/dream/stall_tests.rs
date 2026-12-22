@@ -259,11 +259,26 @@ fn every_recorded_cause_is_named_with_its_fix() {
             ),
             "Pseudolife-MCP: dream primary extractor down since <m> (served_by_fallback): the \
              primary extractor at http://host.docker.internal:8082/v1 refused the daemon's health \
-             check (/health HTTP 401), which carries no API key, so the fallback is serving; if it \
-             needs a key even for /health and /models, let those two answer without one, or set \
-             the extractor mode to `primary` (`PSEUDOLIFE_DREAM_EXTRACTOR_MODE`, or the Console's \
-             Extractor panel when its settings source is `config`) so dreams go to it and their \
-             own answer shows whether the key works.",
+             check (/health HTTP 401), which carried no API key, so the fallback is serving; set \
+             the key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or \
+             `memory.dream.extractor_api_key` in the daemon's config file) and recreate the \
+             daemon; if one is set already, the server redirected the check, and a key is never \
+             sent past a redirect: set the extractor mode to `primary` \
+             (`PSEUDOLIFE_DREAM_EXTRACTOR_MODE`, or the Console's Extractor panel when its \
+             settings source is `config`) so dreams go to it without the check.",
+        ),
+        (
+            base(
+                "served_by_fallback",
+                "auth_refused",
+                "primary /models HTTP 401",
+            ),
+            "Pseudolife-MCP: dream primary extractor down since <m> (served_by_fallback): the \
+             primary extractor at http://host.docker.internal:8082/v1 refused the daemon's \
+             credentials (/models HTTP 401), so the fallback is serving; sign in the CLI it \
+             runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or \
+             `memory.dream.extractor_api_key` in the daemon's config file) and recreate the \
+             daemon.",
         ),
         (
             base("login_expired", "auth_refused", "HTTP 401"),

@@ -1592,17 +1592,25 @@ def test_run_clocks_never_finish_before_they_start(harness):
 def test_extractor_keys_reach_only_their_own_endpoint(harness):
     from stub_extractor import auth_digest
     scn = {"extractor_keys": {"primary": "kp", "fallback": "kf"}}
-    ok = [{"method": "GET", "path": "/health", "authorization": None},
+    ok = [{"method": "GET", "path": "/health", "authorization": auth_digest("Bearer kp")},
+          {"method": "GET", "path": "/v1/models", "authorization": None},
+          {"method": "GET", "path": "/fallback/health", "authorization": None},
           {"method": "POST", "path": "/fallback/v1/chat/completions",
            "authorization": auth_digest("Bearer kf")},
           {"method": "POST", "path": "/v1/chat/completions",
            "authorization": auth_digest("Bearer kp")}]
     assert harness.extractor_key_diffs("rust", scn, ok) == []
-    bad = [{**ok[1], "authorization": auth_digest("Bearer kp")},
-           {**ok[0], "authorization": auth_digest("Bearer kp")}]
+    bad = [{**ok[3], "authorization": auth_digest("Bearer kp")},
+           {**ok[2], "authorization": auth_digest("Bearer kp")},
+           {**ok[0], "authorization": None},
+           {**ok[0], "authorization": auth_digest("Bearer kf")}]
     diffs = harness.extractor_key_diffs("rust", scn, bad)
-    assert len(diffs) == 2 and "expected the fallback key" in diffs[0]
+    assert len(diffs) == 4 and "expected the fallback key" in diffs[0]
     assert "expected no key" in diffs[1]
+    assert all("expected the primary key" in d for d in diffs[2:])
+    # Without a primary key the probe carries no header.
+    only_fallback = {"extractor_keys": {"fallback": "kf"}}
+    assert harness.extractor_key_diffs("rust", only_fallback, [{**ok[0], "authorization": None}]) == []
     assert harness.extractor_key_diffs("rust", {}, bad) == []
     env = harness.extractor_env({**scn, "extractor": {}}, type("S", (), {
         "base_url": "b", "fallback_base_url": "f"})())

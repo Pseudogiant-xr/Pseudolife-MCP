@@ -25,8 +25,8 @@ pub(crate) mod cause {
     /// A CLI shim's `/health` answered `login_required` (naming its
     /// provider, or not).
     pub const SIGNED_OUT: &str = "signed_out";
-    /// The extract call, which sends the daemon's credentials, got HTTP
-    /// 401/403 or sign-in words in the answer.
+    /// The extract call got HTTP 401/403 or sign-in words in the answer, or
+    /// the primary probe got 401/403 for the key it sent.
     pub const AUTH_REFUSED: &str = "auth_refused";
     pub const CONNECTION_REFUSED: &str = "connection_refused";
     pub const TIMEOUT: &str = "timeout";
@@ -45,8 +45,8 @@ pub(crate) mod cause {
     /// The reply arrived, and the model's content was not the JSON the
     /// dream asked for.
     pub const BAD_OUTPUT: &str = "bad_output";
-    /// The primary probe's GET (sent without credentials) got 401/403, so
-    /// it says nothing of the key the extract calls send.
+    /// The primary probe got 401/403 for a GET that carried no key: none is
+    /// set, or the check was redirected (a key never follows a redirect).
     pub const PROBE_REFUSED: &str = "probe_refused";
     /// The overdue rule: no dream succeeded while memories waited, and no
     /// pass recorded why.
@@ -315,7 +315,7 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in {key_setting} and recreate the daemon{said}"
         ),
         cause::PROBE_REFUSED => format!(
-            "{s} refused the daemon's health check{err}, which carries no API key{serving}; if it needs a key even for /health and /models, let those two answer without one, or set the extractor mode to `primary` ({MODE_SETTING}) so dreams go to it and their own answer shows whether the key works"
+            "{s} refused the daemon's health check{err}, which carried no API key{serving}; set the key it expects in {key_setting} and recreate the daemon; if one is set already, the server redirected the check, and a key is never sent past a redirect: set the extractor mode to `primary` ({MODE_SETTING}) so dreams go to it without the check"
         ),
         cause::CONNECTION_REFUSED => format!(
             "{s} refused the connection (nothing listens there){serving}; start it, or point its URL at where it listens ({url_setting})"

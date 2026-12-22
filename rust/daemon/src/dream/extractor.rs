@@ -2634,12 +2634,19 @@ pub fn primary_extra_body(cfg: &DreamConfig) -> Option<Map<String, Value>> {
     (!body.is_empty()).then_some(body)
 }
 
+/// The primary's own key: what its extract calls and its health check send,
+/// and only to its own endpoint. An empty value is no key.
+fn primary_key_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    env("PSEUDOLIFE_DREAM_API_KEY")
+        .filter(|v| !v.is_empty())
+        .or_else(|| cfg.extractor_api_key.clone())
+        .filter(|v| !v.is_empty())
+}
+
 /// `build_extractor` (`memory/dream.py:2366-2395`) over a given environment.
 pub fn build_extractor_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> Extractor {
     let r = resolve_endpoints_with(cfg, env);
-    let api_key = env("PSEUDOLIFE_DREAM_API_KEY")
-        .filter(|v| !v.is_empty())
-        .or_else(|| cfg.extractor_api_key.clone());
+    let api_key = primary_key_with(cfg, env);
     if r.has_primary() {
         return Extractor::Compat(Box::new(
             Compat::new(
@@ -2692,9 +2699,7 @@ pub async fn build_extractor_with_fallback_using(
     let r = resolve_endpoints_with(cfg, env);
     let keys = extractor_keys_with(cfg, env);
     let fallback_key = if crate::mutants::active("mcp-dream-extractor-shared-key") {
-        env("PSEUDOLIFE_DREAM_API_KEY")
-            .filter(|v| !v.is_empty())
-            .or_else(|| cfg.extractor_api_key.clone())
+        primary_key_with(cfg, env)
     } else {
         env("PSEUDOLIFE_DREAM_FALLBACK_API_KEY")
             .filter(|v| !v.is_empty())
@@ -2714,7 +2719,10 @@ pub async fn build_extractor_with_fallback_using(
         return Ok((build_extractor_with(cfg, env), "primary", None));
     }
     let cause = match r.primary_url.as_deref().filter(|u| !u.is_empty()) {
-        Some(url) => probe_primary(url, retry_delay, &keys).await,
+        Some(url) => {
+            let key = primary_key_with(cfg, env);
+            probe_primary(url, retry_delay, key.as_deref(), &keys).await
+        }
         None => Some(ProbeCause::plain(
             "extractor_error",
             super::stall_text::cause::UNKNOWN,
@@ -2886,7 +2894,8 @@ async fn signed_out_probe_with(
     let r = resolve_endpoints_with(cfg, env);
     let url = r.primary_url.as_deref().filter(|u| !u.is_empty())?;
     let keys = extractor_keys_with(cfg, env);
-    let cause = probe_endpoint_cause(url, 3.0, &keys).await?;
+    let key = primary_key_with(cfg, env);
+    let cause = probe_endpoint_cause(url, 3.0, key.as_deref(), &keys).await?;
     let provider = cause.provider?;
     Some(PrimaryProbe {
         reason: cause.reason.to_string(),
@@ -2916,26 +2925,67 @@ pub async fn build_extractor_with_fallback(cfg: &DreamConfig) -> Result<Built, S
 /// A plain `urllib.request.urlopen` GET: redirects followed. A URL with
 /// userinfo fails as urllib fails it, without connecting.
 async fn get(url: &str, timeout: f64) -> Result<(u16, Vec<u8>), Raised> {
+    get_keyed(url, timeout, None)
+        .await
+        .map(|(status, body, _)| (status, body))
+}
+
+/// [`get`] sending `key` as the extract call does, and whether the request
+/// that was answered carried it. The key goes to `url` alone: a redirect is
+/// followed as a keyless GET is, without the key, even back to the same
+/// server (reqwest's own policy would keep it there).
+async fn get_keyed(
+    url: &str,
+    timeout: f64,
+    key: Option<&str>,
+) -> Result<(u16, Vec<u8>, bool), Raised> {
+    let started = Instant::now();
     let timeout = Duration::try_from_secs_f64(timeout)
         .map_err(|_| Raised::other("ValueError", "invalid timeout"))?;
     if let Some(refused) = userinfo_refusal(url) {
         return Err(refused);
     }
-    let client = http_client(timeout, true)?;
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| transport_failure(&e, Phase::Send))?;
+    let mut redirect = None;
+    if let Some(key) = key.filter(|k| !k.is_empty()) {
+        let resp = http_client(timeout, false)?
+            .get(url)
+            .bearer_auth(key)
+            .send()
+            .await
+            .map_err(|e| transport_failure(&e, Phase::Send))?;
+        let status = resp.status().as_u16();
+        redirect = matches!(status, 301 | 302 | 303 | 307 | 308)
+            .then(|| resp.headers().get(reqwest::header::LOCATION))
+            .flatten()
+            .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
+            .and_then(|v| resp.url().join(v).ok());
+        if redirect.is_none() {
+            return Ok((status, capped_body(resp, MAX_ANSWER_BODY).await?, true));
+        }
+    }
+    // The redirect shares the one request's time limit, as when followed.
+    let left = timeout.saturating_sub(started.elapsed());
+    let client = http_client(left, true)?;
+    let resp = match redirect {
+        Some(target) => client.get(target),
+        None => client.get(url),
+    }
+    .send()
+    .await
+    .map_err(|e| transport_failure(&e, Phase::Send))?;
     let status = resp.status().as_u16();
-    Ok((status, capped_body(resp, MAX_ANSWER_BODY).await?))
+    Ok((status, capped_body(resp, MAX_ANSWER_BODY).await?, false))
 }
 
-/// `probe_endpoint` (`memory/dream.py`): [`probe_endpoint_cause`] is
-/// `None`. Only HTTP 200 counts.
-pub async fn probe_endpoint(base_url: &str, timeout: f64) -> bool {
-    // Only whether it answers: no line is quoted, so no keys are needed.
-    probe_endpoint_cause(base_url, timeout, &[]).await.is_none()
+/// Whether the primary at `url` (`cfg`'s own) answers its health check,
+/// which sends the primary's key: [`probe_endpoint_cause`] is `None`. Only
+/// HTTP 200 counts.
+pub async fn primary_answers(cfg: &DreamConfig, url: &str, timeout: f64) -> bool {
+    let key = primary_key_with(cfg, &process_env);
+    // Only whether it answers: no line is quoted, so none is redacted.
+    probe_endpoint_cause(url, timeout, key.as_deref(), &[])
+        .await
+        .is_none()
 }
 
 /// `_HEALTH_STATUS_RE` (`memory/dream.py`): the `/health` status token a
@@ -2951,8 +3001,15 @@ fn health_status_token(token: &str) -> bool {
 /// or a shim's `"status": "login_required"`, else `extractor_error`; the
 /// error names the path, the HTTP status and a status token of the fixed
 /// shape, read from the first `_AUTH_BODY_PEEK` bytes of the answer; its
-/// quoted line has the daemon's extractor `keys` redacted.
-fn probe_answer_cause(path: &str, code: u16, body: &[u8], keys: &[String]) -> ProbeCause {
+/// quoted line has the daemon's extractor `keys` redacted. `keyed`: the
+/// request it answers carried the endpoint's key, so a 401/403 refuses it.
+fn probe_answer_cause(
+    path: &str,
+    code: u16,
+    body: &[u8],
+    keyed: bool,
+    keys: &[String],
+) -> ProbeCause {
     let peek = &body[..body.len().min(4096)];
     let answer = crate::mcp::py_loads::loads(&String::from_utf8_lossy(peek));
     let obj = answer.as_ref().and_then(Value::as_object);
@@ -2979,11 +3036,14 @@ fn probe_answer_cause(path: &str, code: u16, body: &[u8], keys: &[String]) -> Pr
     let cause = if login && provider.is_some() {
         c::SIGNED_OUT
     } else if login_required {
-        // A shim's sign-in failure that named no CLI: the probe sent no
-        // credentials, so nothing of the daemon's was refused.
+        // A shim's sign-in failure that named no CLI: its own login, not
+        // the daemon's key.
         c::SIGNED_OUT
+    } else if login && keyed {
+        c::AUTH_REFUSED
     } else if login {
-        // A bare 401/403 to the probe's GET, which sends no key.
+        // A bare 401/403 to a GET that carried no key: none is set, or the
+        // check was redirected.
         c::PROBE_REFUSED
     } else if status.as_deref() == Some("cli_error") {
         c::CLI_ERROR
@@ -3045,10 +3105,13 @@ impl ProbeCause {
 /// `probe_endpoint_cause` (`memory/dream.py`): `None` when the endpoint is
 /// alive, else the cause in the dream-stall vocabulary.
 /// `GET {root}/health` (any trailing `/v1` stripped); a 404 there retries
-/// `GET {base}/models`. Only HTTP 200 counts.
+/// `GET {base}/models`. Only HTTP 200 counts. `key` is this endpoint's own
+/// key, sent as its extract calls send it ([`get_keyed`]); `keys` are only
+/// redacted from a quoted answer.
 pub async fn probe_endpoint_cause(
     base_url: &str,
     timeout: f64,
+    key: Option<&str>,
     keys: &[String],
 ) -> Option<ProbeCause> {
     let base = base_url.trim_end_matches('/');
@@ -3057,17 +3120,19 @@ pub async fn probe_endpoint_cause(
         ("/health", format!("{root}/health")),
         ("/models", format!("{base}/models")),
     ] {
-        match get(&url, timeout).await {
-            Ok((200, _)) => return None,
-            Ok((status, _)) if (200..300).contains(&status) => {
+        match get_keyed(&url, timeout, key).await {
+            Ok((200, ..)) => return None,
+            Ok((status, ..)) if (200..300).contains(&status) => {
                 return Some(ProbeCause::plain(
                     "extractor_error",
                     super::stall_text::cause::HTTP_ERROR,
                     format!("{path} HTTP {status}"),
                 ));
             }
-            Ok((404, _)) if path == "/health" => continue,
-            Ok((status, body)) => return Some(probe_answer_cause(path, status, &body, keys)),
+            Ok((404, ..)) if path == "/health" => continue,
+            Ok((status, body, keyed)) => {
+                return Some(probe_answer_cause(path, status, &body, keyed, keys));
+            }
             Err(raised) => {
                 let labelled = raised.label("probe", false);
                 let (reason, error) = labelled.classify();
@@ -3083,14 +3148,19 @@ pub async fn probe_endpoint_cause(
 }
 
 /// `_probe_primary` (`memory/dream.py`): the primary's probe cause
-/// (`None`: healthy), with one retry after the delay; a quoted answer has
-/// the daemon's extractor `keys` redacted.
-pub async fn probe_primary(url: &str, delay: f64, keys: &[String]) -> Option<ProbeCause> {
-    probe_endpoint_cause(url, 3.0, keys).await?;
+/// (`None`: healthy), with one retry after the delay; it sends the primary's
+/// `key`, and a quoted answer has the daemon's extractor `keys` redacted.
+pub async fn probe_primary(
+    url: &str,
+    delay: f64,
+    key: Option<&str>,
+    keys: &[String],
+) -> Option<ProbeCause> {
+    probe_endpoint_cause(url, 3.0, key, keys).await?;
     if let Ok(d) = Duration::try_from_secs_f64(delay) {
         tokio::time::sleep(d).await;
     }
-    probe_endpoint_cause(url, 3.0, keys).await
+    probe_endpoint_cause(url, 3.0, key, keys).await
 }
 
 /// `FALLBACK_UNRESOLVED` (`memory/dream.py`).
@@ -3302,7 +3372,7 @@ pub async fn status_extractor_fields(
         Some(_) if has_fallback && crate::mutants::active("mcp-dream-status-no-probe") => {
             Some(true)
         }
-        Some(url) if has_fallback && !url.is_empty() => Some(probe_endpoint(url, 2.0).await),
+        Some(url) if has_fallback && !url.is_empty() => Some(primary_answers(cfg, url, 2.0).await),
         _ => None,
     };
     m.insert("primary_healthy".into(), json!(healthy));
@@ -3949,7 +4019,7 @@ mod tests {
     #[test]
     fn probe_answer_cause_matches_python() {
         let pair = |path: &str, code: u16, body: &[u8]| {
-            let c = probe_answer_cause(path, code, body, &[]);
+            let c = probe_answer_cause(path, code, body, false, &[]);
             (c.reason, c.error)
         };
         let signed_out = br#"{"status": "login_required", "detail": "OAuth session expired"}"#;
@@ -3989,7 +4059,7 @@ mod tests {
     #[test]
     fn probe_answer_identity_matches_python() {
         let id = |body: &str| {
-            let c = probe_answer_cause("/health", 503, body.as_bytes(), &[]);
+            let c = probe_answer_cause("/health", 503, body.as_bytes(), false, &[]);
             (c.provider, c.shim_user)
         };
         let some = |s: &str| Some(s.to_string());
@@ -4359,10 +4429,11 @@ mod tests {
     #[test]
     fn probe_answers_carry_their_stall_cause() {
         use super::super::stall_text::cause as c;
-        let of = |code: u16, body: &[u8]| {
-            let p = probe_answer_cause("/health", code, body, &[]);
+        let answered = |code: u16, body: &[u8], keyed: bool| {
+            let p = probe_answer_cause("/health", code, body, keyed, &[]);
             (p.cause, p.detail)
         };
+        let of = |code: u16, body: &[u8]| answered(code, body, false);
         assert_eq!(
             of(503, br#"{"status": "login_required", "provider": "claude", "user": "root", "detail": "Not logged in"}"#),
             (c::SIGNED_OUT, Some("Not logged in".to_string()))
@@ -4383,8 +4454,16 @@ mod tests {
             )
         );
         assert_eq!(of(503, b"<html>bad gateway</html>"), (c::HTTP_ERROR, None));
-        // The probe sends no key, so its 401 says nothing of the key.
-        assert_eq!(of(401, b"{}").0, "probe_refused");
+        // A 401 to a check that carried no key says nothing of a key; one
+        // to a check that did refuses it. A shim's sign-in stays its own.
+        assert_eq!(of(401, b"{}").0, c::PROBE_REFUSED);
+        for code in [401, 403] {
+            assert_eq!(answered(code, b"{}", true).0, c::AUTH_REFUSED, "{code}");
+        }
+        assert_eq!(
+            answered(503, br#"{"status": "login_required"}"#, true).0,
+            c::SIGNED_OUT
+        );
     }
 
     /// A quoted answer (`upstream_said`) never carries the daemon's
@@ -4472,6 +4551,257 @@ mod tests {
                 .unwrap_or_else(|| panic!("{source}: no signed-out probe"));
             assert_eq!(probe.detail.as_deref(), Some(want), "{source} signed out");
         }
+    }
+
+    // ---- The health check's key (#2180) -------------------------------------
+
+    /// What a stand-in server was asked: each request's path and its
+    /// `Authorization` value, None without one.
+    type Asked = std::sync::Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+    /// A server that answers by what it was asked (path, `Authorization`):
+    /// status, extra header line and body. Returns its origin and its log.
+    fn serve_by(
+        answer: impl Fn(&str, Option<&str>) -> (u16, String, String) + Send + 'static,
+    ) -> (String, Asked) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Asked::default();
+        let log = asked.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { return };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut chunk) {
+                        Ok(n) if n > 0 => buf.extend_from_slice(&chunk[..n]),
+                        _ => break,
+                    }
+                }
+                let head = String::from_utf8_lossy(&buf).into_owned();
+                let path = head.split(' ').nth(1).unwrap_or("").to_string();
+                let auth = head.lines().find_map(|l| {
+                    let (name, value) = l.split_once(':')?;
+                    name.eq_ignore_ascii_case("authorization")
+                        .then(|| value.trim().to_string())
+                });
+                log.lock().unwrap().push((path.clone(), auth.clone()));
+                let (status, header, body) = answer(&path, auth.as_deref());
+                let _ = s.write_all(
+                    format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\
+                         {header}\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        (origin, asked)
+    }
+
+    const OWN_KEY: &str = "plum-tree-walrus";
+    const FALLBACK_KEY: &str = "fig-leaf-heron";
+
+    /// A server that wants [`OWN_KEY`] on every path; with it, `/health` has
+    /// the given status and everything else answers 200.
+    fn key_protected(health: u16) -> (String, Asked) {
+        serve_by(move |path, auth| {
+            let status = match (auth, path) {
+                (Some(a), _) if a != format!("Bearer {OWN_KEY}") => 401,
+                (None, _) => 401,
+                (Some(_), "/health") => health,
+                _ => 200,
+            };
+            (status, String::new(), "{}".into())
+        })
+    }
+
+    fn open_server() -> (String, Asked) {
+        serve_by(|_, _| (200, String::new(), "{}".into()))
+    }
+
+    /// Settings for a primary and a fallback in auto mode, every value from
+    /// the config file.
+    fn beside_a_fallback(primary: &str, key: Option<&str>, fallback: &str) -> DreamConfig {
+        DreamConfig {
+            extractor_source: "config".into(),
+            extractor_mode: "auto".into(),
+            extractor_base_url: Some(format!("{primary}/v1")),
+            extractor_model: Some("m".into()),
+            extractor_api_key: key.map(str::to_string),
+            fallback_base_url: Some(format!("{fallback}/v1")),
+            fallback_model: Some("f".into()),
+            fallback_api_key: Some(FALLBACK_KEY.into()),
+            ..DreamConfig::default()
+        }
+    }
+
+    async fn chosen(cfg: &DreamConfig, env_key: Option<&str>) -> Built {
+        let env_key = env_key.map(str::to_string);
+        let env = move |k: &str| env_key.clone().filter(|_| k == "PSEUDOLIFE_DREAM_API_KEY");
+        build_extractor_with_fallback_using(cfg, &env, 0.0)
+            .await
+            .expect("an extractor")
+    }
+
+    fn sent(asked: &Asked) -> Vec<(String, Option<String>)> {
+        asked.lock().unwrap().clone()
+    }
+
+    fn bearer(key: &str) -> Option<String> {
+        Some(format!("Bearer {key}"))
+    }
+
+    /// A primary that wants its key even for its health check serves the
+    /// dream: on `/health`, and on `/models` where it has no `/health`; the
+    /// key set in the environment or the config file. The status reads it
+    /// as healthy too, and the fallback is asked nothing.
+    #[tokio::test]
+    async fn a_primary_that_needs_its_key_serves_the_dream() {
+        for health in [200, 404] {
+            for from_env in [true, false] {
+                let (primary, asked) = key_protected(health);
+                let (fallback, fallback_asked) = open_server();
+                let in_file = (!from_env).then_some(OWN_KEY);
+                let cfg = beside_a_fallback(&primary, in_file, &fallback);
+                let (_, which, probe) = chosen(&cfg, from_env.then_some(OWN_KEY)).await;
+                assert_eq!((which, probe), ("primary", None), "{health} {from_env}");
+                if !from_env {
+                    let status = status_extractor_fields(&cfg, None).await;
+                    assert_eq!(status["primary_healthy"], json!(true), "{health}");
+                }
+                let asked = sent(&asked);
+                assert!(!asked.is_empty());
+                assert!(
+                    asked.iter().all(|(_, a)| *a == bearer(OWN_KEY)),
+                    "{asked:?}"
+                );
+                assert_eq!(sent(&fallback_asked), [], "{health} {from_env}");
+            }
+        }
+    }
+
+    /// A key the primary refuses reads as refused, the fallback serves with
+    /// its own key, and neither the record nor the fallback sees the key.
+    #[tokio::test]
+    async fn a_refused_key_reads_as_refused_and_the_fallback_serves() {
+        let wrong = "plum-tree-weasel";
+        let (primary, _) = key_protected(200);
+        let (fallback, fallback_asked) = open_server();
+        let cfg = beside_a_fallback(&primary, Some(wrong), &fallback);
+        let (extractor, which, probe) = chosen(&cfg, None).await;
+        let probe = probe.expect("a failed probe");
+        assert_eq!(which, "fallback");
+        assert_eq!(
+            (
+                probe.cause.as_str(),
+                probe.reason.as_str(),
+                probe.error.as_str()
+            ),
+            ("auth_refused", "login_expired", "/health HTTP 401")
+        );
+        assert!(!format!("{probe:?}").contains(wrong));
+        let Extractor::Compat(fallback) = extractor else {
+            panic!("no fallback extractor");
+        };
+        let _ = fallback.post("{}".into()).await;
+        assert_eq!(
+            sent(&fallback_asked),
+            [("/v1/chat/completions".to_string(), bearer(FALLBACK_KEY))]
+        );
+    }
+
+    /// Without a key of its own the primary is asked without one: an open
+    /// server stays healthy, one that wants a key reads as asked without
+    /// one, and the fallback's key is never tried on it.
+    #[tokio::test]
+    async fn without_a_key_the_check_carries_none() {
+        for (server, want, cause) in [
+            (open_server(), "primary", None),
+            (key_protected(200), "fallback", Some("probe_refused")),
+        ] {
+            let (primary, asked) = server;
+            let (fallback, _) = open_server();
+            // An empty value is no key.
+            for key in [None, Some("")] {
+                let cfg = beside_a_fallback(&primary, key, &fallback);
+                let (_, which, probe) = chosen(&cfg, None).await;
+                assert_eq!(which, want);
+                assert_eq!(probe.map(|p| p.cause).as_deref(), cause);
+            }
+            let asked = sent(&asked);
+            assert!(asked.iter().all(|(_, a)| a.is_none()), "{asked:?}");
+        }
+    }
+
+    /// The key goes no further than the primary: a redirected check is
+    /// followed without it, to another server and back to the same one, and
+    /// the target's answer decides, as it does for a check without a key.
+    #[tokio::test]
+    async fn a_redirected_check_leaves_the_key_behind() {
+        for code in [301, 302, 303, 307, 308] {
+            for target_status in [200, 401] {
+                for same_server in [false, true] {
+                    let label = format!("{code} {target_status} same_server={same_server}");
+                    let (other, other_asked) =
+                        serve_by(move |_, _| (target_status, String::new(), "{}".into()));
+                    let to = if same_server { String::new() } else { other };
+                    let (primary, asked) = serve_by(move |path, _| match path {
+                        "/health" => (code, format!("Location: {to}/moved\r\n"), String::new()),
+                        _ => (target_status, String::new(), "{}".into()),
+                    });
+                    let (fallback, _) = open_server();
+                    let cfg = beside_a_fallback(&primary, Some(OWN_KEY), &fallback);
+                    let (_, which, probe) = chosen(&cfg, None).await;
+                    let healthy = target_status == 200;
+                    assert_eq!(
+                        which,
+                        if healthy { "primary" } else { "fallback" },
+                        "{label}"
+                    );
+                    assert_eq!(
+                        probe.map(|p| p.cause).as_deref(),
+                        (!healthy).then_some("probe_refused"),
+                        "{label}"
+                    );
+                    let mut moved = sent(&asked);
+                    moved.extend(sent(&other_asked));
+                    moved.retain(|(path, auth)| {
+                        if path == "/health" {
+                            assert_eq!(*auth, bearer(OWN_KEY), "{label}");
+                        }
+                        path != "/health"
+                    });
+                    assert!(!moved.is_empty(), "{label}: the redirect was not followed");
+                    assert!(
+                        moved.iter().all(|(p, a)| p == "/moved" && a.is_none()),
+                        "{label}: {moved:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The check a failed primary-only dream makes for who is signed out
+    /// sends the key too: a proxy that wants one passes it to the shim.
+    #[tokio::test]
+    async fn the_signed_out_check_sends_the_key() {
+        let (primary, _) = serve_by(|_, auth| match auth {
+            Some(_) => (
+                503,
+                String::new(),
+                r#"{"status": "login_required", "provider": "claude", "user": "svc"}"#.into(),
+            ),
+            None => (401, String::new(), "{}".into()),
+        });
+        let mut cfg = beside_a_fallback(&primary, Some(OWN_KEY), &primary);
+        cfg.extractor_mode = "primary".into();
+        let result = json!({"extractor_failed": true, "pulled": 1,
+            "extractor_error": {"reason": "login_expired"}});
+        let probe = signed_out_probe_with(&cfg, result.as_object().unwrap(), &|_| None).await;
+        assert_eq!(probe.and_then(|p| p.provider).as_deref(), Some("claude"));
     }
 
     // ---- A reply whose outermost JSON value is a list ----------------------

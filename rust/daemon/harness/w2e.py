@@ -194,8 +194,9 @@ answered, and compares the two request sequences element by element on
 method, path, body bytes and the digest of the ``Authorization`` header;
 with ``"extractor_keys": {"primary": ..., "fallback": ...}`` (passed as
 ``PSEUDOLIFE_DREAM_API_KEY`` and ``PSEUDOLIFE_DREAM_FALLBACK_API_KEY``)
-each side's chat requests must also carry their own endpoint's key and its
-GETs none (``extractor_key_diffs``); each side's stub origin in its
+each side's chat requests and the primary's ``/health`` probe must also
+carry their own endpoint's key and every other GET none
+(``extractor_key_diffs``); each side's stub origin in its
 responses becomes ``http://stub``. With ``"extractor_all_used": true`` every
 reply carrying ``times`` must be used up on each side by the scenario's end
 (``unused_reply_diffs``). The claim: given identical model replies, both
@@ -6132,8 +6133,9 @@ def extractor_env(scn: dict, stub: StubExtractor | None, side: str | None = None
 def extractor_key_diffs(side: str, scn: dict, requests: list[dict]) -> list[str]:
     """With ``extractor_keys`` declared, each chat request must carry its own
     endpoint's key (the fallback key on a ``/fallback/`` path, the primary
-    key elsewhere, no header where none is configured) and every probe and
-    models GET none: no key reaches the other endpoint."""
+    key elsewhere, no header where none is configured), the primary's
+    ``GET /health`` probe the primary key, and every other GET none: no key
+    reaches the other endpoint."""
     keys = scn.get("extractor_keys")
     if not keys:
         return []
@@ -6142,9 +6144,9 @@ def extractor_key_diffs(side: str, scn: dict, requests: list[dict]) -> list[str]
     for i, r in enumerate(requests):
         if r["method"] == "POST":
             key = keys.get("fallback") if r["path"].startswith("/fallback/") else keys.get("primary")
-            want = auth_digest(f"Bearer {key}") if key else None
         else:
-            want = None
+            key = keys.get("primary") if r["path"] == "/health" else None
+        want = auth_digest(f"Bearer {key}") if key else None
         if r.get("authorization") != want:
             which = "no key" if want is None else ("the fallback key" if key == keys.get("fallback")
                                                     else "the primary key")
