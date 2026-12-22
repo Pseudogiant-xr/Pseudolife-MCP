@@ -197,12 +197,14 @@ else
     echo "WARNING: REAL RESTORE: this REPLACES the live bank '$DB' with $BACKUP_FILE" >&2
     if [ -n "$STATE_ARCHIVE" ]; then
         # Read to its end the way it is unpacked below, before anything
-        # changes: by then /data has been emptied.
+        # changes: by then /data has been emptied. tar accepts an archive cut
+        # between two files, and an empty one, so the closing zero blocks must
+        # be there too.
         img="$(docker inspect -f '{{.Config.Image}}' "$DAEMON_CONTAINER")"
         dir="$(cd "$(dirname "$STATE_ARCHIVE")" && pwd)"
         name="$(basename "$STATE_ARCHIVE")"
         if ! docker run --rm --entrypoint sh -v "$dir:/pl_backup:ro" "$img" \
-            -c "tar tzf /pl_backup/$name > /dev/null"; then
+            -c "tar tzf /pl_backup/$name > /dev/null && gzip -dc /pl_backup/$name | tail -c 1024 | cmp -s -n 1024 - /dev/zero"; then
             echo "cannot read the state archive $STATE_ARCHIVE to its end in the daemon's image (see the line above); pass an intact archive the container may read, or leave out --state-archive to restore the database alone. Nothing was changed." >&2
             exit 1
         fi

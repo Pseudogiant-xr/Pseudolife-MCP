@@ -208,12 +208,14 @@ try {
         Write-Warning "REAL RESTORE: this REPLACES the live bank '$Db' with $BackupFile"
         if ($StateArchive) {
             # Read to its end the way it is unpacked below, before anything
-            # changes: by then /data has been emptied.
+            # changes: by then /data has been emptied. tar accepts an archive
+            # cut between two files, and an empty one, so the closing zero
+            # blocks must be there too.
             $img = docker inspect -f '{{.Config.Image}}' $DaemonContainer
             if ($LASTEXITCODE -ne 0) { throw "cannot inspect $DaemonContainer, whose image reads the state archive. Nothing was changed." }
             $dir = (Get-Item $StateArchive).DirectoryName
             $name = Split-Path $StateArchive -Leaf
-            docker run --rm --entrypoint sh -v "${dir}:/pl_backup:ro" $img -c "tar tzf /pl_backup/$name > /dev/null"
+            docker run --rm --entrypoint sh -v "${dir}:/pl_backup:ro" $img -c "tar tzf /pl_backup/$name > /dev/null && gzip -dc /pl_backup/$name | tail -c 1024 | cmp -s -n 1024 - /dev/zero"
             if ($LASTEXITCODE -ne 0) {
                 throw "cannot read the state archive $StateArchive to its end in the daemon's image; pass an intact archive the container may read, or leave out -StateArchive to restore the database alone. Nothing was changed."
             }
