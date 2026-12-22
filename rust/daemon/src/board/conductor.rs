@@ -192,29 +192,48 @@ pub(crate) async fn reminder(app: &App, h: &HeaderMap, agent: Option<&String>) -
 
 type Grants = Vec<(String, f64)>;
 
-// Limit the wait for the board independently of the caller. A ready future
-// can win timeout_at even after the deadline, so check again before sending.
-async fn read_before<T, F: Future<Output = Result<Grants>>>(
+// Dropping the request closes the channel. Only connection acquisition
+// observes it: once submitted, a read must drain on the shared connection.
+struct StartWait {
     deadline: Deadline,
+    caller: tokio::sync::oneshot::Sender<()>,
+}
+
+impl StartWait {
+    async fn acquire<T>(&mut self, ready: impl Future<Output = T>) -> Option<T> {
+        tokio::select! {
+            biased;
+            () = self.caller.closed() => None,
+            result = timeout_at(self.deadline, ready) => {
+                // Readiness can win a race with cancellation or the timer.
+                if self.caller.is_closed() || Deadline::now() >= self.deadline {
+                    None
+                } else {
+                    result.ok()
+                }
+            }
+        }
+    }
+}
+
+async fn read_before<T, F: Future<Output = Result<Grants>>>(
+    mut wait: StartWait,
     ready: impl Future<Output = Result<T>>,
     submit: impl FnOnce(T) -> F,
 ) -> Result<Grants> {
-    let Ok(ready) = timeout_at(deadline, ready).await else {
+    let Some(ready) = wait.acquire(ready).await else {
         return Ok(Vec::new());
     };
-    if Deadline::now() >= deadline {
-        return Ok(Vec::new());
-    }
     submit(ready?).await
 }
 
 pub(super) async fn brief(board: Arc<Board>, principal: String, agent: &str) -> String {
     let address = agent.to_owned();
-    brief_with(agent, super::store::now, move |deadline| async move {
-        let Ok(mut conn) = timeout_at(deadline, board.conn.lock()).await else {
+    brief_with(agent, super::store::now, move |mut wait| async move {
+        let Some(mut conn) = wait.acquire(board.conn.lock()).await else {
             return Ok(Vec::new());
         };
-        read_before(deadline, conn.client(), |client| async move {
+        read_before(wait, conn.client(), |client| async move {
             query_grants(client, &principal, &address, super::store::now()).await
         })
         .await
@@ -227,10 +246,12 @@ pub(super) async fn brief(board: Arc<Board>, principal: String, agent: &str) -> 
 async fn brief_with<F: Future<Output = Result<Grants>> + Send + 'static>(
     agent: &str,
     wall_now: impl FnOnce() -> f64,
-    fetch: impl FnOnce(Deadline) -> F,
+    fetch: impl FnOnce(StartWait) -> F,
 ) -> String {
     let deadline = Deadline::now() + BUDGET;
-    let Ok(Ok(Ok(grants))) = timeout_at(deadline, tokio::spawn(fetch(deadline))).await else {
+    let (caller, _keep_alive) = tokio::sync::oneshot::channel();
+    let wait = StartWait { deadline, caller };
+    let Ok(Ok(Ok(grants))) = timeout_at(deadline, tokio::spawn(fetch(wait))).await else {
         return String::new();
     };
     if Deadline::now() >= deadline {

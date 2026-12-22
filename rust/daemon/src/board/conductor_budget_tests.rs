@@ -132,6 +132,78 @@ fn grant() -> Result<Grants> {
 }
 
 #[tokio::test(start_paused = true)]
+async fn dropped_start_cancels_pending_connection_wait() {
+    let (entered, pending) = oneshot::channel();
+    let (release, busy) = oneshot::channel();
+    let (submit, mut submitted) = oneshot::channel();
+    let (done, finished) = oneshot::channel();
+    let mut start = Box::pin(brief_with(
+        AGENT,
+        || 0.0,
+        move |wait| async move {
+            let result = read_before(
+                wait,
+                async {
+                    entered.send(()).unwrap();
+                    busy.await.unwrap();
+                    Ok(())
+                },
+                |_| async {
+                    submit.send(()).unwrap();
+                    grant()
+                },
+            )
+            .await;
+            done.send(()).unwrap();
+            result
+        },
+    ));
+    assert_eq!(poll_once(&mut start).await, Poll::Pending);
+    pending.await.unwrap();
+    assert!(!release.is_closed());
+    assert_eq!(
+        submitted.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    );
+    assert_eq!(poll_once(&mut start).await, Poll::Pending);
+    drop(start);
+    let _ = release.send(());
+    finished.await.unwrap();
+    assert_eq!(
+        submitted.try_recv(),
+        Err(oneshot::error::TryRecvError::Closed)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn dropped_start_drains_submitted_read() {
+    let (submit, submitted) = oneshot::channel();
+    let (release, answer) = oneshot::channel();
+    let (done, finished) = oneshot::channel();
+    let mut start = Box::pin(brief_with(
+        AGENT,
+        || 0.0,
+        move |wait| async move {
+            read_before(wait, async { Ok(()) }, |_| async {
+                submit.send(()).unwrap();
+                answer.await.unwrap();
+                done.send(()).unwrap();
+                grant()
+            })
+            .await
+        },
+    ));
+    assert_eq!(poll_once(&mut start).await, Poll::Pending);
+    submitted.await.unwrap();
+    assert!(!release.is_closed());
+    assert_eq!(poll_once(&mut start).await, Poll::Pending);
+    drop(start);
+    tokio::task::yield_now().await;
+    release.send(()).unwrap();
+    finished.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn busy_connection_cannot_submit_after_the_start_deadline() {
     let (release, busy) = oneshot::channel();
     let (submitted, mut observed) = oneshot::channel();
@@ -139,9 +211,9 @@ async fn busy_connection_cannot_submit_after_the_start_deadline() {
     let mut waiting = Box::pin(brief_with(
         AGENT,
         || 0.0,
-        move |deadline| async move {
+        move |wait| async move {
             let result = read_before(
-                deadline,
+                wait,
                 async {
                     busy.await.unwrap();
                     Ok(())
@@ -169,9 +241,15 @@ async fn busy_connection_cannot_submit_after_the_start_deadline() {
         Err(oneshot::error::TryRecvError::Closed)
     ));
     // A ready acquisition can win the timer race, even at the deadline.
-    let late = read_before(Deadline::now(), async { Ok(()) }, |_| async {
-        panic!("submitted too late")
-    })
+    let (caller, _keep_alive) = oneshot::channel();
+    let late = read_before(
+        StartWait {
+            deadline: Deadline::now(),
+            caller,
+        },
+        async { Ok(()) },
+        |_| async { panic!("submitted too late") },
+    )
     .await
     .unwrap();
     assert!(late.is_empty());
@@ -185,8 +263,8 @@ async fn submitted_read_finishes_after_timeout_and_the_next_start_reads_again() 
     let mut waiting = Box::pin(brief_with(
         AGENT,
         || 0.0,
-        move |deadline| async move {
-            read_before(deadline, async { Ok(()) }, |_| async {
+        move |wait| async move {
+            read_before(wait, async { Ok(()) }, |_| async {
                 sent.send(()).unwrap();
                 answer.await.unwrap();
                 done.send(()).unwrap();
