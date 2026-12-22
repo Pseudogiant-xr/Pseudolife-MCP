@@ -546,8 +546,10 @@ pub(super) async fn call(
     Ok(strip_fence(result.as_str().unwrap_or("")))
 }
 
+/// One line on stdout and in the log file, each best effort: a request that
+/// logs must not fail because nobody reads the shim's output any more.
 pub(super) fn log(c: &Config, line: &str) {
-    println!("{line}");
+    let _ = writeln!(std::io::stdout().lock(), "{line}");
     if let Some(path) = &c.log {
         if let Some(parent) = path.parent() {
             let _ = fs::create_dir_all(parent);

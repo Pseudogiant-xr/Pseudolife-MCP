@@ -201,6 +201,15 @@ def retired_note(model: str) -> str:
             f"shim serves {replacement} in its place.")
 
 
+def _say(text: str) -> None:
+    """A log line on the request path, best effort: a request must not fail
+    because nobody reads the shim's output any more."""
+    try:
+        print(text, flush=True)
+    except (OSError, ValueError):  # a broken pipe, a closed stream
+        pass
+
+
 def resolve_model(requested: str | None, default: str) -> str:
     """Per-request model override, mirroring claude_shim.resolve_model: a
     request naming a concrete OpenAI model (``gpt-*``/``codex-*``) wins over
@@ -439,9 +448,8 @@ class CodexCli:
             raise CliCallFailed(f"codex exec rc={rc}: {detail}",
                                 bool(_SIGN_IN_RE.search(full)))
         reply = _parse_reply(out.decode("utf-8", "replace"))
-        print(f"codex_shim: call {n} ok "
-              f"({time.monotonic() - t0:.1f}s, {len(reply)} chars)",
-              flush=True)
+        _say(f"codex_shim: call {n} ok "
+             f"({time.monotonic() - t0:.1f}s, {len(reply)} chars)")
         return reply
 
     @property
@@ -488,7 +496,7 @@ class CodexCli:
             return
         self.retired_requests.add(requested)
         if requested != self.retired:
-            print(f"codex_shim: {retired_note(requested)}", flush=True)
+            _say(f"codex_shim: {retired_note(requested)}")
 
     def noted(self, body: dict) -> dict:
         """A ``/health`` body naming the retired models this shim was asked

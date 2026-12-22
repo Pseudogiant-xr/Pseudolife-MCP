@@ -4943,9 +4943,16 @@ Codex on 23 December 2026 at 20:00 UTC. The Codex CLI shim serves
 the Console's override, a judge's model). `pseudolife-mcp update` restarts
 the shim the installer registered, so that host keeps dreaming with no edit.
 A shim from 0.31.0 or earlier that is still running asks for the retired
-model until it is replaced: one you start by hand (on macOS, every one) or
-registered with your own `--name` must be stopped and started again after
-the update. The shim's log and its `/health` (`note`) name both models and
+model until it is replaced. `update` does not replace one you start by hand
+(on macOS, every one) or registered with your own `--name`:
+
+1. After the update, `pseudolife-mcp version` must name the new release. If
+   it does not, rerun the installer: `update` installs the client only where
+   an MCP registration or a default autostart uses it.
+2. Stop the old shim. Start it again with that `pseudolife-mcp`, or for your
+   own `--name` rerun its `install-autostart` command with the same flags.
+
+The shim's log and its `/health` (`note`) name both models and
 the date, and so does the dream status when it is the primary extractor's
 model (`primary_model_note`, shown on the Console's **Dreamer** card). A
 model of the

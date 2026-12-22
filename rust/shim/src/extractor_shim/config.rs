@@ -123,9 +123,9 @@ impl Retired {
         )
     }
     /// The same for a shim that may have started before its checkout knew.
-    pub fn unserved_until_restarted(&self) -> String {
+    pub fn unserved_until_replaced(&self) -> String {
         format!(
-            "a shim it started before this checkout was updated still asks OpenAI for {}, whose retirement date in Codex is {}, until it is restarted (python ops/shim_autostart.py restart codex in the checkout)",
+            "a shim it started before this checkout was updated still asks OpenAI for {}, whose retirement date in Codex is {}, until it is replaced",
             self.id, self.on
         )
     }

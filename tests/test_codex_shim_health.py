@@ -122,6 +122,25 @@ def test_a_retired_model_is_served_by_its_successor_and_said(capsys):
     assert live.noted({"status": "ok"}) == {"status": "ok", "note": note}
 
 
+def test_a_log_nobody_reads_does_not_fail_the_request_it_describes(monkeypatch):
+    # The notice is written before the successor is called: with the shim's
+    # stdout gone, that first request answered HTTP 500 instead.
+    class Gone:
+        def write(self, _text):
+            raise BrokenPipeError
+
+        def flush(self):
+            raise BrokenPipeError
+
+    cli = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)
+    _stub_run(cli, stdout=b'{"type":"item.completed","item":'
+                          b'{"type":"agent_message","text":"ok"}}')
+    monkeypatch.setattr(shim.sys, "stdout", Gone())
+    cli.note_retired_request("gpt-5.6-sol")
+    assert cli.chat("sys", "hi", model="gpt-6.2-sol") == "ok"
+    assert cli.noted({"status": "ok"})["note"] == shim.retired_note("gpt-5.6-sol")
+
+
 def test_chat_threads_the_per_request_model_into_argv():
     # Without this, the card's override would flip the response's model echo
     # while every real call still ran the launch default.

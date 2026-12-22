@@ -592,7 +592,7 @@ pub fn retired_python_runner(repo: &std::path::Path) -> Option<String> {
     let current = std::fs::read_to_string(repo.join("evals/codex_shim.py"))
         .is_ok_and(|text| text.contains("\nRETIRED = {"));
     Some(if current {
-        gone.unserved_until_restarted()
+        gone.unserved_until_replaced()
     } else {
         gone.unserved()
     })

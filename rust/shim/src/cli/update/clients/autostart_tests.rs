@@ -299,7 +299,7 @@ fn a_python_runner_that_asks_for_a_retired_model_says_its_dreams_stop() {
     assert!(!current.contains("dreams stop"), "{current}");
     assert!(
         current.contains("still asks OpenAI for gpt-5.6-terra")
-            && current.contains("restart codex"),
+            && current.contains("until it is replaced; to move it"),
         "{current}"
     );
 }
