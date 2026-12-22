@@ -5151,10 +5151,10 @@
   "models": "a /models body's run of the provider's listed models, exactly in the native order after the launch model, as one token",
   "prompt": "the production prompt's text as <production prompt>"
  },
- "oracle_head": "bcc0675e084ce8f1f73f6c6fd2968aac33097eec",
+ "oracle_head": "2e5eda700eccb6591c713640aaabbb84208ec958",
  "python_sources": {
   "evals/claude_shim.py": "17d2cf5ed3e75a0994f537fc8b9259a4fc2aa0d73fa39b6cad98f5c30ba2feeb",
-  "evals/codex_shim.py": "a4e2e07fd8d28137184e6f2c25547e7d3dec03924a870d14de5db246dcefc700",
+  "evals/codex_shim.py": "d73ad19bcd2d2b44c1eb7ef837a7f58a19b65d42dc2ac1383b48719dee091708",
   "ops/shim_autostart.py": "c62a0101385fd964b314e4fcbf5f79a8b756a5e1fa0b36b9865e66d394cfd6e1"
  }
 }
