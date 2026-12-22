@@ -16,6 +16,7 @@ daemon built with ``--features mutants`` in ``PL_CLEAN_EXIT_DAEMON``.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +33,11 @@ CHECKS = {
     # Its own second arm is the break.
     "shutdown": ["w2e_shutdown.py", "--mutant", "store-cancellable"],
 }
+
+
+# One daemon start that stalls takes the scripts' own 300 s; the rest of a
+# script takes under a minute.
+LIMIT, GRACE = 420, 60
 
 
 @pytest.fixture(scope="module")
@@ -59,10 +65,22 @@ def environment(tmp_path_factory):
 @pytest.mark.parametrize("name", CHECKS)
 def test_clean_exit(daemon, environment, tmp_path, name):
     script, *arguments = CHECKS[name]
-    # No timeout here: it would kill the script before it stops its daemon and
-    # drops its banks. The script bounds each of its own waits.
-    done = subprocess.run([sys.executable, str(HERE / script), *arguments, "--rust-bin", str(daemon),
-                           "--out", str(tmp_path / "result.json")], env=environment,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
-    sys.stdout.write(done.stdout)
-    assert done.returncode == 0, f"{script} {' '.join(arguments)} exited {done.returncode}: {done.stdout[-1500:]}"
+    command = [sys.executable, str(HERE / script), *arguments, "--rust-bin", str(daemon),
+               "--out", str(tmp_path / "result.json")]
+    with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8") as process:
+        try:
+            output, ended = process.communicate(timeout=LIMIT)[0], True
+        except subprocess.TimeoutExpired:
+            # Interrupted, not killed: the script's own ``finally`` blocks stop
+            # its daemon and drop its banks.
+            process.send_signal(signal.SIGINT)
+            try:
+                output, ended = process.communicate(timeout=GRACE)[0], False
+            except subprocess.TimeoutExpired:
+                process.kill()
+                output, ended = process.communicate()[0], False
+    sys.stdout.write(output)
+    what = f"{script} {' '.join(arguments)}"
+    assert ended, f"{what} did not end within {LIMIT} s: {output[-1500:]}"
+    assert process.returncode == 0, f"{what} exited {process.returncode}: {output[-1500:]}"

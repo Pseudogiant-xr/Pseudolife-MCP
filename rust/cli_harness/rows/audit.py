@@ -1798,7 +1798,7 @@ def cases() -> list[core.Case]:
                          since=T0 + 60, until=T0 + 100),
         bank_export_case("export-since-iso-fraction", "rich",
                          ["--since", "2023-11-14T22:14:03.900000+00:00", "--until",
-                          "2023-11-14T23:15:00.000001+01:00"], since=T0 + 43.9, until=T0 + 100.000001),
+                          "2023-11-14T23:14:04.000001+01:00"], since=T0 + 43.9, until=T0 + 44.000001),
         bank_export_case("export-since-iso-long-fraction", "rich",
                          ["--since", "2023-11-14T22:14:03.923456789+00:00"], since=T0 + 43.923456),
         bank_export_case("export-until-iso-epoch-boundary", "fraction",

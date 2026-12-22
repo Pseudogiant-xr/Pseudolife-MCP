@@ -1550,11 +1550,12 @@ jobs:
       # after the restart, and a store still running at the signal. Linux
       # only: the checks rest on signals and sockets, and a Windows leg first
       # needs 20 clean hosted runs (CLAUDE.md). 37 s with a debug daemon on a
-      # Linux dev box (23 December 2026); each daemon start may take minutes
-      # on a stalled runner, so five.
+      # Linux dev box (23 December 2026). Ten minutes let one script reach its
+      # own limit (420 s, one stalled daemon start) and clean up (60 s) beside
+      # the other two.
       - name: Daemon clean-exit checks
         if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.cli_postgres.outcome == 'success' }}
-        timeout-minutes: 5
+        timeout-minutes: 10
         shell: pwsh
         env:
           PL_CLEAN_EXIT_DAEMON: rust/target/release/pseudolife-daemon

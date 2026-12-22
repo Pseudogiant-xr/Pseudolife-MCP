@@ -27,6 +27,8 @@ import re
 import stat
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
@@ -47,13 +49,12 @@ _EXPORTED = "the bank's stored rows, one JSON object per line in seq order"
 _INTACT = "guide: an intact chain is exit 0 with the events, the head and the cut it starts from"
 _VERIFIED = "the Python client's chain walk (audit_oracle.py) over the stored rows; " + _INTACT
 # The Python client gave these before it was deleted (rows/audit.file.<system>.json,
-# rows/audit.stats.references.json). Each was checked once, on 23 December 2026,
-# against what follows; that check found none wrong. The usage lines and error
+# rows/audit.stats.references.json). Each that names a source
+# here was checked against it once, on 23 December 2026, and none was wrong. The usage lines and error
 # sentences in them have no other source, and neither do the sentences of the
 # redaction refusals and notes, which rows/audit.py transcribes.
 _STORED = "the Python client's stored answer; "
 _WALK = _STORED + _INTACT
-_BROKEN = _STORED + "the row is the one the case edits; guide: "
 _NO_SOURCE = _STORED + "no source but the old client"
 
 AUDIT = {
@@ -65,7 +66,8 @@ AUDIT = {
     "redact-kept-v45": _REDACTED + "; guide: a pre-v46 audit copy stays, the live copy is blanked, audit_copy kept",
     "redact-gone": _REDACTED + "; guide: with the send row pruned it still blanks the mailbox row, audit_copy gone",
     "redact-future-expiry": _REDACTED + "; guide: it ends the message's delivery, so the expiry moves to now",
-    "redact-stdout-closed": _REDACTED + "; exit 120 is what CPython gave for a closed stdout, and not 1, which would say refused",
+    "redact-stdout-closed":
+        _REDACTED + "; exit 120 is what CPython gave for a closed stdout, and not 1, which would say refused",
     "redact-vacuum-warning": _REDACTED + "; guide: a clean-up step Postgres skips gives vacuumed false and its warning",
     "redact-surrogate-send": _REDACTED + "; the seed is checked to hold a lone surrogate in the send payload",
     "redact-nonfinite-fanout": _REDACTED + "; the seed is checked to hold a NaN in a fan-out send payload",
@@ -101,13 +103,15 @@ AUDIT = {
     "input-duplicate": _STORED + "guide: a line that repeats a key is refused; the line named is the one the case edits",
     "audit-reserved-number-key-duplicates-escaped":
         _STORED + "guide: a line that repeats a key is refused; an escape does not make it another key (RFC 8259, 8.3)",
-    "audit-reserved-number-key-single": _STORED + "guide: exit 0 and ok for an intact chain; the head is the file's one row",
+    "audit-reserved-number-key-single":
+        _STORED + "guide: exit 0 and ok for an intact chain; the head is the file's one row",
     "input-payload-domain": _STORED + "guide: exit 2 when it could not check, never ok",
     "input-unknown-option": _NO_SOURCE,
     "input-unrecognized": _NO_SOURCE,
     # --- the rest of the row
     "input-wide-object": _STORED + "guide: exit 2 when it could not check",
-    "input-surrogate-before-link": _BROKEN + "broken_link",
+    "input-surrogate-before-link":
+        _STORED + "guide: broken_link; row 1 names a row before it, and its payload holds a lone surrogate",
     "root-delimiter": _STORED + "help: the usage line shows an action from the list as required",
     "short-help-joined-tail": _STORED + "the options and their meaning agree with the guide",
     "input-head-nondecimal-digit": _STORED + "help: --expect-head takes SEQ:HASH",
@@ -115,45 +119,55 @@ AUDIT = {
     "input-rich": _WALK,
     "input-rich-expect-head": _WALK,
     "input-expect-head-first": _WALK,
-    "input-head-mismatch": _BROKEN + "head_mismatch",
-    "input-head-missing": _BROKEN + "head_missing",
-    "input-head-19-digits": _BROKEN + "head_missing",
-    "input-head-i64-max": _BROKEN + "head_missing",
+    "input-head-mismatch":
+        _STORED + "guide: head_mismatch; the archive is whole, and the hash --expect-head names is another",
+    "input-head-missing":
+        _STORED + "guide: head_missing; the archive is whole, and the number is the one --expect-head names",
+    "input-head-19-digits":
+        _STORED + "guide: head_missing; the archive is whole, and the number is the one --expect-head names",
+    "input-head-i64-max":
+        _STORED + "guide: head_missing; the archive is whole, and the number is the one --expect-head names",
     "input-head-19-digits-matches": _WALK + "; guide: start_cut",
     "input-head-earlier": _WALK,
     "input-rich-crlf": _WALK,
-    "input-broken-before-decode": _BROKEN + "hash_mismatch, the first failing row",
+    "input-broken-before-decode":
+        _STORED + "guide: hash_mismatch; row 1 gets another task, long before a byte that is not UTF-8",
     "input-decode-before-broken": _STORED + "guide: exit 2 when it could not check",
     "input-rich-cr-blank": _WALK,
     "input-pruned-start-cut": _WALK + "; guide: start_cut",
-    "input-pruned-head-pruned": _BROKEN + "head_pruned",
+    "input-pruned-head-pruned":
+        _STORED + "guide: head_pruned; the pruned archive is whole, and --expect-head names a row it cut",
     "input-legacy-v45": _WALK + "; guide: a pre-v46 export still verifies",
-    "input-stripped": _BROKEN + "body_not_exported",
-    "input-blanked": _BROKEN + "body_missing",
-    "input-edited-body": _BROKEN + "body_mismatch",
-    "input-resalted": _BROKEN + "body_mismatch",
-    "input-salt-only": _BROKEN + "body_mismatch",
+    "input-stripped":
+        _STORED + "guide: body_not_exported; every row loses its body fields, and 8 is the first v46 send",
+    "input-blanked": _STORED + "guide: body_missing; row 39, the send to be redacted, loses body and salt",
+    "input-edited-body": _STORED + "guide: body_mismatch; row 39, the send to be redacted, gets another body",
+    "input-resalted": _STORED + "guide: body_mismatch; row 39, the send to be redacted, gets another salt",
+    "input-salt-only":
+        _STORED + "guide: body_mismatch; row 39, the send to be redacted, loses its body and keeps the salt",
     "input-wrong-type": _STORED + "guide: exit 2 when it could not check",
     "input-wrong-type-cr": _STORED + "guide: exit 2 when it could not check",
     "input-seq-string": _STORED + "guide: exit 2 when it could not check",
     "audit-reserved-number-key-duplicates-exported":
         _STORED + "guide: exit 2 when it could not check, and a repeated key is refused",
-    "input-payload-edit": _BROKEN + "hash_mismatch, the first failing row",
-    "input-late-garbage": _BROKEN + "hash_mismatch, the first failing row",
-    "input-gap": _BROKEN + "sequence_gap",
-    "input-link": _BROKEN + "broken_link",
-    "input-genesis": _BROKEN + "broken_link",
-    "input-unanchored": _BROKEN + "unanchored_start",
-    "input-redact-kept-body": _BROKEN + "body_mismatch",
+    "input-payload-edit": _STORED + "guide: hash_mismatch; row 4 gets another payload",
+    "input-late-garbage":
+        _STORED + "guide: hash_mismatch; row 4 gets another payload, before a last line that is not JSON",
+    "input-gap": _STORED + "guide: sequence_gap; row 6 is taken out, and 7 is the first after the gap",
+    "input-link": _STORED + "guide: broken_link; the link of row 7 to the row before it is another",
+    "input-genesis": _STORED + "guide: broken_link; row 1 names a row before it",
+    "input-unanchored": _STORED + "guide: unanchored_start; rows 1 to 4 are taken out, and 5 is the first left",
+    "input-redact-kept-body": _STORED + "guide: body_mismatch; row 32, the redacted send, gets its body back",
     "input-pathlib": _STORED + "guide: exit 2 when it could not check",
     "input-directory": _STORED + "guide: exit 2 when it could not check",
     "input-joined": _WALK,
-    "input-abbreviated": _WALK,
-    "input-repeated": _WALK,
+    "input-abbreviated": _WALK + "; that --in means --input has no source but the old client",
+    "input-repeated": _WALK + "; that the last --input counts has no source but the old client",
     "input-missing-value": _STORED + "help: --input takes a value",
     "input-negative-unicode": _STORED + "guide: exit 2 when it could not check",
     "input-unknown-with-space": _STORED + "guide: exit 2 when it could not check",
-    "input-zero-padded-head": _BROKEN + "head_missing",
+    "input-zero-padded-head":
+        _STORED + "guide: head_missing, for an empty archive; that ٠٠١ means 1 has no source but the old client",
     "input-option-as-value": _STORED + "help: --input takes a value",
     "input-bad-head": _STORED + "help: --expect-head takes SEQ:HASH",
     "redact-required": _STORED + "help: the usage line shows both options as required",
@@ -165,7 +179,8 @@ AUDIT = {
     "audit-missing-action": _STORED + "help: the usage line shows an action from the list as required",
     "audit-invalid-action": _STORED + "help: the usage line shows an action from the list as required",
     "audit-root-unknown": _NO_SOURCE,
-    "audit-root-help": _STORED + "the options and their meaning agree with the guide",
+    "audit-root-help":
+        _STORED + "the four actions agree with the guide; it still names the lite tier, which is retired",
     "export-help": _STORED + "the options and their meaning agree with the guide",
     "redact-help": _STORED + "the options and their meaning agree with the guide",
     "help-explicit-value": _NO_SOURCE,
@@ -186,7 +201,8 @@ AUDIT = {
     "export-iso-comma-fraction": _EXPORTED + ", from the time on; guide: --since takes ISO 8601",
     "export-iso-compact-hour": _EXPORTED + ", from the time on; guide: --since takes ISO 8601",
     "export-iso-second-offset": _EXPORTED + ", from the time on; guide: --since takes ISO 8601",
-    "export-repeated-abbreviated": _EXPORTED + ", of the last task named",
+    "export-repeated-abbreviated":
+        _EXPORTED + ", of the last task named; that the last one counts, and --ta, have no source but the old client",
     "export-negative-time": _EXPORTED + ", from the time on; guide: --since takes epoch seconds",
     "export-underscore-time": _EXPORTED + ", from the time on; guide: --since takes epoch seconds",
     "export-since-iso": _EXPORTED + ", between the two times; guide: --since and --until take ISO 8601",
@@ -218,10 +234,8 @@ AUDIT = {
     "stats-input-utf8": _STORED + "a file that cannot be read or written is exit 2 and names the file",
     "stats-empty-default-window": _STORED + "guide: the default window is the last 24 hours",
     "stats-bank-precision": _STORED + "every figure recomputed from the events and the guide's definitions",
-    "stats-bank-rich":
-        _STORED + "every figure recomputed from the bank's rows; guide: `absent` wakes give no rings",
-    "stats-bank-no-wakes":
-        _STORED + "every figure recomputed from the bank's rows; guide: `absent` wakes give no rings",
+    "stats-bank-rich": _STORED + "events by kind, sends, latency and session hours recomputed from the bank's rows",
+    "stats-bank-no-wakes": _STORED + "as stats-bank-rich, and without the wakes table no ring is counted",
     "stats-bank-nolog": _STORED + "a bank older than v42 has no audit log",
     "stats-local-ny-fold": _STORED + "guide: a time without an offset is local; recomputed with the time zone database",
     "stats-durations-ny-fold":
@@ -278,7 +292,8 @@ BACKUP = {
     "file-mode-out-absolute-keep-half-day": "the source tree; " + _ROTATION + ", half a day here",
     "file-mode-keep-one-minute": "the source tree; " + _ROTATION + ", a minute here, so the new archive stays",
     "file-mode-empty-data-dir": "an empty data directory gives an empty archive, not a failure",
-    "file-mode-stdout-closed": "the source tree; exit 120 is what CPython gave for a closed stdout, and not 1, which would say failed",
+    "file-mode-stdout-closed":
+        "the source tree; exit 120 is what CPython gave for a closed stdout, and not 1, which would say failed",
     "file-mode-keep-nan": _ROTATION + "; nothing is older than a number that is none",
     "file-mode-keep-infinity": _ROTATION + "; nothing is older than that",
     "member-kinds-roundtrip": "the source tree, against the archive as Python's tarfile extracts it",
@@ -326,14 +341,43 @@ def home() -> Path:
     return core._home_root() / "h"
 
 
-def without_password(observation: dict) -> dict:
-    """The observation, unless a stream shows the test login's password; the
-    failure then names the stream and never prints it."""
-    password = _bank._login()[1].encode()
-    shown = [field for field in ("stdout", "stderr") if password in core.decode(observation, field)]
+def observe(case, candidate) -> dict:
+    """Run a case on the client. No failure here may show the test login's
+    password: it names the case and the stream instead."""
+    password = _bank._login()[1]
+    forms = {password, quote(password, safe=""), repr(password)[1:-1]}
+    observed, stopped = None, None
+    try:
+        observed = core.run_arm(case, candidate, home())
+    except RuntimeError as error:  # a timeout's message quotes stderr
+        stopped = error
+    texts = ({"the message of a run that did not finish": str(stopped)} if observed is None else
+             {field: core.decode(observed, field).decode("utf-8", "replace") for field in ("stdout", "stderr")})
+    shown = [where for where, text in texts.items() if any(form in text for form in forms)]
     if shown:
-        pytest.fail(f"the client printed the database password on {' and '.join(shown)}", pytrace=False)
-    return observation
+        pytest.fail(f"{case.id}: the client printed the database password: {', '.join(shown)}", pytrace=False)
+    if stopped is not None:
+        raise stopped
+    return observed
+
+
+@pytest.mark.parametrize("way", ["raw", "encoded", "timeout"])
+def test_a_printed_password_never_reaches_the_report(monkeypatch, way):
+    password = "p@ss/w%rd"
+    monkeypatch.setattr(_bank, "_login", lambda: ("user", password))
+
+    def run_arm(case, candidate, home):
+        if way == "timeout":
+            raise RuntimeError(f"no exit within 30s; stderr={password!r}")
+        said = password if way == "raw" else quote(password, safe="")
+        return {"stdout": "", "stderr": base64.b64encode(f"cannot reach {said}".encode()).decode()}
+
+    monkeypatch.setattr(core, "run_arm", run_arm)
+    with pytest.raises(pytest.fail.Exception) as failure:
+        observe(SimpleNamespace(id="some-case"), None)
+    assert failure.value.__context__ is None  # pytest would print that error too
+    assert "some-case" in str(failure.value)
+    assert not {password, quote(password, safe="")} & set(str(failure.value).split())
 
 
 def report(differences) -> None:
@@ -347,7 +391,7 @@ def report(differences) -> None:
 def test_audit_case(candidate, audit_cases, case_id):
     case = audit_cases[case_id]
     expected = case.reference(home())
-    observed = without_password(core.run_arm(case, candidate, home()))
+    observed = observe(case, candidate)
     if case_id in REWORDED:
         said = core.decode(observed, "stderr")
         assert said.startswith(b"board-audit: ") and REWORDED[case_id] in said, said
@@ -360,7 +404,7 @@ def test_recorded_audit_case(candidate, audit_cases, case_id):
     golden = runner._golden_path("audit")
     recorded = json.loads(golden.read_text(encoding="utf-8"))["cases"][case_id]
     case = audit_cases[case_id]
-    observed = core.run_arm(case, candidate, home())
+    observed = observe(case, candidate)
     report(compare.diff(recorded, observed, case.rules, labels=("recorded", "client")))
 
 
@@ -398,7 +442,7 @@ def test_a_redacted_body_is_in_no_table_and_no_statistics(candidate):
         before.update(_holding(audit.REDACT_DB, needles))
 
     case.setup = setup
-    observed = core.run_arm(case, candidate, home())
+    observed = observe(case, candidate)
     assert {"pg_catalog.pg_stats: body", "pg_catalog.pg_stats: salt", "pg_catalog.pg_stats: fingerprint",
             'public."coordination_events": body', 'public."coordination_messages": body'} <= before
     assert observed["exit"] == 0 and json.loads(core.decode(observed, "stdout"))["vacuumed"] is True
@@ -542,21 +586,22 @@ def _expect_failure(case, reason: str) -> dict:
 def _restore_and_compare(compressed: str) -> str:
     """Restore a dump into a second bank with psql and compare the two."""
     import gzip
+
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
     text = gzip.decompress(base64.b64decode(compressed.removeprefix("file:"))).decode("utf-8")
     # The test login does not own the extension, so it may not comment on it.
     text = re.sub(r"^COMMENT ON EXTENSION [^\n]*\n", "", text, flags=re.M)
     copy = _bank.name("pl_cf_w1c_backup_copy")
     # schema=False: the dump must bring the whole schema itself.
-    _bank.create(copy, schema=False)
-    user, password = _bank._login()
-    host, _, port = _bank._host_port().rpartition(":")
+    target = conninfo_to_dict(_bank.create(copy, schema=False))
+    # The password goes through the environment: a failure or a timeout
+    # prints the arguments.
+    env = {**os.environ, "PGPASSWORD": target.pop("password")}
     try:
         psql = backup._pg0_version() / "bin" / ("psql.exe" if core.WINDOWS else "psql")
-        # The password goes through the environment: a failure or a timeout
-        # prints the arguments.
-        done = subprocess.run([str(psql), "-X", "-q", "-v", "ON_ERROR_STOP=1", "-h", host, "-p", port, "-U", user,
-                               "-d", copy, "-f", "-"], env={**os.environ, "PGPASSWORD": password},
-                              input=text.encode("utf-8"), capture_output=True, timeout=120)
+        done = subprocess.run([str(psql), "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", make_conninfo(**target),
+                               "-f", "-"], env=env, input=text.encode("utf-8"), capture_output=True,
+                              timeout=120)
         assert done.returncode == 0, done.stderr.decode("utf-8", "replace")[-800:]
         assert _bank.dump(copy) == backup._BASELINE, "the restored bank differs from the one backed up"
     finally:
@@ -602,7 +647,7 @@ def _expected_backup(case) -> dict:
 def test_backup_case(candidate, backup_cases, case_id):
     case = backup_cases[case_id]
     expected = _expected_backup(case)
-    raw = without_password(core.run_arm(case, candidate, home()))
+    raw = observe(case, candidate)
     observed = normalize.apply(raw, case.rules, raw["home"])
     observed["home"] = None
     _sorted_members(observed)
