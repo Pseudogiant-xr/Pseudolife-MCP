@@ -459,7 +459,8 @@ def _problem(path: str, name: str, text: str, cat) -> str | None:
     if by_hand and name != "/models list" and sorted(found) == sorted(want) or found == want:
         return None
     fix = (f"This copy is kept by hand, so edit it there: `{COMMAND}` does not write it." if by_hand
-           else f"Run `{COMMAND}`.")
+           else f"Run `{COMMAND}`. If it has nothing to write, the words to edit are the catalogue's own: in the "
+                'guide, the default\'s entry, and no other, begins "the default".')
     return f"{path}: the {name} names {found}, but {gen.CATALOGUE} says {want}. {fix}"
 
 

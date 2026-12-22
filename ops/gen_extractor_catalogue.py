@@ -518,7 +518,8 @@ def _hand_step() -> str:
                 if any(change.endswith(" default") for change in hand.changes)
                 and not any(change in MODEL_CHANGES for change in hand.changes)]
     return "\n".join(lines + ["   An addition leaves these alone; only promoting a default changes them: "
-                              + ", ".join(promoted)])
+                              + ", ".join(promoted) + ", and the prose that records the decision (README.md, "
+                              "the guide's -Model paragraph, the Claude autostart scripts' comments)"])
 
 
 # What adding a model costs, in order. `--steps` prints it, and a write that
