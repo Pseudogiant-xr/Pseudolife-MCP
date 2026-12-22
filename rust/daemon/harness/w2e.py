@@ -6,8 +6,10 @@
 Only native Rust-only queue-judge and clean-exit checks run here, with an
 explicit --only selection. The 42 w2e golden recordings under
 rust/daemon/harness/goldens/w2e/ and the golden replay mode (including
---record-candidate and --mutant) were retired in December 2026 (#1378) and
-replaced by Rust tests in rust/daemon/src/.
+--record-candidate and --mutant) were retired in December 2026 (#1378); when
+they were retired, Rust tests in rust/daemon/src/ covered 32 of the 42
+scenarios and part of 5 more, and the cases left uncovered are recorded in
+#2444 and #2456 to #2460.
 
 Any Rust build serves ``memory_store``, ``memory_fact_set``,
 ``memory_set_add``, ``memory_set_remove``, ``memory_fact_resolve``,

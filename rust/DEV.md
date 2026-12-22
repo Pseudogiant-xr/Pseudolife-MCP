@@ -72,7 +72,9 @@ read-only bank), and a golden that would not replay against its own run. All
 both OSes, so replay a written one on the other OS before landing it. The 42
 w2e scenario recordings under `rust/daemon/harness/goldens/w2e/` and `w2e.py
 golden` (including `--record-candidate` and `--mutant`) were retired in
-December 2026 (#1378) and replaced by Rust tests under `rust/daemon/src/`.
+December 2026 (#1378); when they were retired, Rust tests under
+`rust/daemon/src/` covered 32 of the 42 scenarios and part of 5 more, and the
+cases left uncovered are recorded in #2444 and #2456 to #2460.
 
 CLI source mutants were retired on 17 November 2026. Run the Rust unit and
 contract tests and committed golden replay; CLI changes no longer maintain

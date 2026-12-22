@@ -122,8 +122,10 @@ shards (run 43449162029), and a master push about 230 (runs 43456549508 and
    by default.
 4. Issue #1378 (the daemon's `w2e.py golden` replay could not catch a
    regression): retired in December 2026; the 42 recordings under
-   `rust/daemon/harness/goldens/w2e/` and `w2e.py golden` were removed after
-   replacing their coverage with Rust tests (#2445, #2446, #2451).
+   `rust/daemon/harness/goldens/w2e/` and `w2e.py golden` were removed. When
+   they were retired, Rust tests (including #2445, #2446, #2451, #2462) covered
+   32 of the 42 scenarios and part of 5 more; the cases left uncovered are
+   recorded in #2444 and #2456 to #2460.
 5. CodeQL: default setup retired; an advanced-setup workflow
    (`.github/workflows/codeql.yml`) analyses the surviving code on
    integration batches, master pushes and weekly, with `pseudolife_memory/`
