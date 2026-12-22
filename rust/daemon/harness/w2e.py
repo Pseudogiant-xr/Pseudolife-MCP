@@ -8,8 +8,8 @@ disposable bank and holds the whole bank to what the step must leave.
 
 * The clean-exit checks (``counters-restore``, ``search-after-restart``):
   ``run_clean_lifecycle`` with ``w2e_clean_state.py``. ``w2e_shutdown.py``
-  is the third one and uses this module's helpers. No CI job runs them yet:
-  run them by hand after a change to startup, saving or shutdown.
+  is the third one and uses this module's helpers. ``test_clean_exit_ci.py``
+  runs all three in the Linux cli-store parity shard.
 * The queue judges' 16 scenarios (``link-*``, ``junk-*``, ``candidate-*``,
   ``curation-*``) in ``w2e_queue_judges.py``. NO JOB RUNS THEM, and they
   fail by hand: ``w2e_queue_contract.json`` pins the bank at schema 59.

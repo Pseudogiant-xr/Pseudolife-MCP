@@ -208,6 +208,8 @@ turn CI green.
 
 Rows with no replayed golden, whose only CI replay was a recording the same
 run made from the oracle, are listed in `rust/ci/parity_scope.py`
-(`UNREPLAYED_ROWS`); daemon scenarios no shard replays are listed in
+(`UNREPLAYED_ROWS`). The `audit` cases and the `backup` cases that guard a
+user's data run in `test_kept_cases.py` all the same, against answers that do
+not come from the client. Daemon scenarios no shard replays are listed in
 `rust/ci/inventory.py` (`UNREPLAYED_SCENARIOS`). The plan for the rest is
 `rust/CUTOVER.md` "Stop comparing with Python".

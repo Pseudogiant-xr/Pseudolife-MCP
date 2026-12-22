@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "fa11b84c551362b1",
+  "fingerprint": "d0d106f926f2449c",
+  "reason": "Two Linux shards gain tests; no Windows shard changes. ubuntu-latest / w1c-connect runs rust/cli_harness/test_kept_cases.py (233 tests, 44 to 48 s on a Linux dev box with a debug client): about 1.5 min more on a hosted runner, so near 8.3 against the measured 6.8, which the tool keeps until a batch run is measured. ubuntu-latest / cli-store gains the step Daemon clean-exit checks; its estimate in ci_budget.json rises from 9.5 to 11.0. In all about 3 runner minutes: 268.7 becomes about 271.7 of 291. The rename to Config knob golden, which lost four test files, is on this branch too."
+}

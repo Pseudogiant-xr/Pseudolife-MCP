@@ -2093,12 +2093,18 @@ function python {
         expected_terminals.append("rust/cli_harness/test_pair_terminal.py")
     if "maintainer_setup" in rows:
         expected_terminals.append("rust/cli_harness/test_maintainer_setup_terminal.py")
+    # The kept audit and backup cases run after them, in their own process.
+    kept = "rust/cli_harness/test_kept_cases.py"
+    run_kept = [call for call in terminals if kept in call]
+    assert len(run_kept) == int("maintainer_setup" in rows and not windows)
+    assert not run_kept or terminals[-1] is run_kept[0]
+    terminals = [call for call in terminals if kept not in call]
     assert [call[3] for call in terminals] == expected_terminals
     if "maintainer_setup" in rows:
         for required in ("test_operator_transport.py", "test_audit_stats.py",
                          "test_maintainer_setup_native.py", "test_audit_native.py"):
             assert f"rust/cli_harness/{required}" in terminals[-1]
-    calls = [call for call in calls if call not in terminals]
+    calls = [call for call in calls if call not in terminals + run_kept]
     # One golden pass over every row of the shard; no live pass since the
     # Python freeze (14 November 2026).
     assert len(calls) == 1
@@ -2108,17 +2114,34 @@ function python {
     assert call[call.index("--candidate") + 1] == "fixture-candidate"
 
 
-def test_w1c_guard_rejects_dropping_native_audit_tests(tmp_path, monkeypatch):
+def test_the_clean_exit_step_runs_in_the_linux_cli_store_shard():
+    steps = workflow()["jobs"]["parity-checks"]["steps"]
+    index = {step.get("id") or step.get("name"): number for number, step in enumerate(steps)}
+    step = steps[index["Daemon clean-exit checks"]]
+    for part in ("matrix.suite == 'cli-store'", "runner.os == 'Linux'", "steps.shard_setup.outcome == 'success'",
+                 "steps.cli_postgres.outcome == 'success'"):
+        assert part in step["if"]
+    assert index["shard_setup"] < index["cli_postgres"] < index["Daemon clean-exit checks"]
+    source = (ROOT / "rust/daemon/harness/test_clean_exit_ci.py").read_text(encoding="utf-8")
+    assert [name for name in step["env"]] == ["PL_CLEAN_EXIT_DAEMON"] and 'DAEMON_ENV = "PL_CLEAN_EXIT_DAEMON"' in source
+    assert "python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_clean_exit_ci.py " in step["run"]
+    # The step's daemon is the one with the deliberate breaks compiled in.
+    build = next(s for s in workflow()["jobs"]["candidate-harness"]["steps"]
+                 if "-p pseudolife-daemon --bins --features mutants" in s.get("run", ""))
+    assert build
+
+
+@pytest.mark.parametrize("path", ["rust/cli_harness/test_audit_native.py", "rust/cli_harness/test_kept_cases.py"])
+def test_w1c_guard_rejects_dropping_native_audit_tests(tmp_path, monkeypatch, path):
     changed = copy.deepcopy(workflow())
     job = changed["jobs"]["parity-checks"]
     step = next(s for s in job["steps"] if s.get("name") == "CLI W1-C golden harness")
-    path = "rust/cli_harness/test_audit_native.py"
     assert path in step["run"]
     step["run"] = step["run"].replace(path, "")
     suite = next(s["suite"] for s in job["strategy"]["matrix"]["include"]
                  if "'maintainer_setup'" in s.get("w1c_rows", ""))
     monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
-    with pytest.raises(AssertionError, match="test_audit_native.py"):
+    with pytest.raises(AssertionError):
         test_w1c_powershell_replays_every_row_of_its_shard(tmp_path, suite, False)
 
 
