@@ -56,6 +56,7 @@ _VERIFIED = "the Python client's chain walk (audit_oracle.py) over the stored ro
 _STORED = "the Python client's stored answer; "
 _WALK = _STORED + _INTACT
 _NO_SOURCE = _STORED + "no source but the old client"
+_EXIT_2 = "; that a failed export is exit 2 has no source but the old client"
 
 AUDIT = {
     # --- redact: a redaction that succeeds, judged by the stored rows
@@ -226,17 +227,17 @@ AUDIT = {
     "stats-export-metrics": _STORED + "every figure recomputed from the events and the guide's definitions",
     "stats-out-and-append": _STORED + "every figure recomputed from the events and the guide's definitions",
     "stats-out-exists": _STORED + "guide: --out is never replaced",
-    "stats-stdout-closed": _STORED + "a report that did not get out is not a success",
-    "stats-out-missing-parent": _STORED + "a file that cannot be read or written is exit 2 and names the file",
-    "stats-append-missing-parent": _STORED + "a file that cannot be read or written is exit 2 and names the file",
-    "stats-input-malformed": _STORED + "a file that cannot be read or written is exit 2 and names the file",
-    "stats-input-duplicate": _STORED + "guide: a line that repeats a key is refused",
-    "stats-input-utf8": _STORED + "a file that cannot be read or written is exit 2 and names the file",
+    "stats-stdout-closed": _NO_SOURCE,
+    "stats-out-missing-parent": _NO_SOURCE,
+    "stats-append-missing-parent": _NO_SOURCE,
+    "stats-input-malformed": _NO_SOURCE,
+    "stats-input-duplicate": _STORED + "guide: verify refuses a line that repeats a key, and stats reads the same files",
+    "stats-input-utf8": _NO_SOURCE,
     "stats-empty-default-window": _STORED + "guide: the default window is the last 24 hours",
     "stats-bank-precision": _STORED + "every figure recomputed from the events and the guide's definitions",
     "stats-bank-rich": _STORED + "events by kind, sends, latency and session hours recomputed from the bank's rows",
     "stats-bank-no-wakes": _STORED + "as stats-bank-rich, and without the wakes table no ring is counted",
-    "stats-bank-nolog": _STORED + "a bank older than v42 has no audit log",
+    "stats-bank-nolog": _STORED + "guide: schema v42 adds the audit log, so an older bank has none",
     "stats-local-ny-fold": _STORED + "guide: a time without an offset is local; recomputed with the time zone database",
     "stats-durations-ny-fold":
         _STORED + "guide: a time without an offset is local; recomputed with the time zone database",
@@ -259,9 +260,9 @@ AUDIT = {
     "stats-local-system-zone":
         _STORED + "guide: a time without an offset is local; recomputed with the time zone database",
     # --- a refusal the Rust client words in its own way (see REWORDED)
-    "export-output-loop": "exit 2; the link --out names, every other file and every table are as they were",
-    "export-invalid-payload-prefix": "exit 2; the one good row before the bad one, as stored; every table as it was",
-    "export-out-missing-dir-before-agent": "exit 2; no file made; every table as it was",
+    "export-output-loop": "the link --out names, every other file and every table are as they were" + _EXIT_2,
+    "export-invalid-payload-prefix": "the one good row before the bad one, as stored; every table as it was" + _EXIT_2,
+    "export-out-missing-dir-before-agent": "no file made; every table as it was" + _EXIT_2,
 }
 # Their expected answers carry the Python client's sentence. Of the Rust
 # client's own, only the words that name the cause the case set up must stand.
