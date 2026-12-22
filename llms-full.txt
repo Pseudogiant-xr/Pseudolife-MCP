@@ -13640,16 +13640,21 @@ nothing.
 The exemption has a limit: it keeps the mailboxes, not the sessions'
 addresses. A shim discards its saved adapter state when the bank URL changes,
 so every re-pointed session starts with a new address. Mail sent to an old
-address stays in the bank, undelivered, with one exception: when a Claude Code
-session that T3 Code runs comes back in the same T3 thread under the same
-principal, unread mail from other sessions moves to its new address, and a new
-send to the old one is refused, naming the new address to a sender of the same
-principal (see "A thread's earlier address" under [Sessions run in T3
-Code](configuration.md#sessions-run-in-t3-code)). The move's report counts what
-waited per old address at the move; to give an address back, follow `rebind`
-(step 5 of the restore procedure above). If you ever bring a moved bank's old
-host back alongside the new one, it is a second copy, and this procedure applies
-to it in full.
+address stays in the bank, undelivered, with one exception. When a Claude Code
+session that T3 Code runs attaches again in the same T3 thread under the same
+principal, it takes the thread over from its old address: unread mail from other
+sessions moves to the new address, where `receive` shows it with `addressed_to`,
+and a new send to the old address is refused, naming the new one to a sender of
+the same principal. Unless the old session detached, an attach within 45 seconds
+of the old address's last heartbeat is refused the thread, and the session takes
+it only at a later attach; the mail moves, and new sends are refused, from 60
+seconds after that heartbeat. Mail from the maintainer and the daemon's own
+notices stay at the old address in every case. See "A thread's earlier address"
+under [Sessions run in T3 Code](configuration.md#sessions-run-in-t3-code). The
+move's report counts what waited per old address at the move; to give an address
+back, follow `rebind` (step 5 of the restore procedure above). If you ever bring
+a moved bank's old host back alongside the new one, it is a second copy, and
+this procedure applies to it in full.
 
 ## The audit log across a restore
 

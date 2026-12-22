@@ -2099,10 +2099,13 @@ Each test is watched RED before its fix. Near-miss cases are marked
      `superseded` and keeps its ids without holding the route (before #2478
      its route fields were cleared), and its mode is withdrawn; its
      `pending`, `held`, `claimed` and `not_started` rings move to
-     `route = listener` with their tokens cleared, and `serve_wake` serves them; the old
-     claimant's fence is refused; its `spawning` ring's later report
-     finishes without a second notice (`not_started` moves it to the
-     listener); and its `sent` ring is unchanged. The old row's senders
+     `route = listener` with their tokens cleared; `serve_wake` serves
+     such a ring to the old row only while its message is still addressed
+     to that row, so since #2478 a ring whose message moved to the new row
+     is not served, and that session sees the message at its next heartbeat
+     or `receive`; the old claimant's fence is refused; its `spawning`
+     ring's later report finishes without a second notice (`not_started`
+     moves it to the listener); and its `sent` ring is unchanged. The old row's senders
      get listener receipts, never `host_unattended` with the thread's
      ids; since #2478 the retry of a send whose unread message moved to the
      new row says `moved_to_successor`. Near-miss: a row of a different
