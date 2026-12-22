@@ -547,7 +547,7 @@ def test_text_an_installer_quotes_refuses_what_either_shell_would_read(tmp_path,
     refuses such text before anything is written."""
     target = tmp_path / gen.CATALOGUE
     target.parent.mkdir(parents=True)
-    text = _read(gen.CATALOGUE)
+    text = (ROOT / gen.CATALOGUE).read_text(encoding="utf-8")  # any line endings, as gen.load accepts
     notes = list(re.finditer(r'(?m)^menu = ".*"$', text))
     for note in (notes[0], notes[-1]):  # a mode's, and a model's
         target.write_text(f"{text[:note.start()]}menu = 'fast {char}low latency{char}'{text[note.end():]}", encoding="utf-8")
