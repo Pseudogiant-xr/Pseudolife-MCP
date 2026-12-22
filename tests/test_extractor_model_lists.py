@@ -2,29 +2,34 @@
 
 ops/extractor_catalogue.toml holds the dreamer models of each CLI shim
 family, each family's default with its decision, and the extractor modes
-with their aliases. ops/gen_extractor_catalogue.py writes every copy from
-it: the installers' lists, menus, usage and -Extractor ValidateSet, the shim
-autostart scripts' help and defaults, the dreaming guide's lists, the
-Console's dreamer menu, the Extractor panel's suggestions, both shims'
-/models lists and the native installer's mode list. A model release added in
-one place only would leave an installer refusing a model the guide offers,
-or the reverse, so this test fails while any list or named default differs
-from the catalogue, and names the file and the command that rewrites it.
+with their aliases. A model release added in one place only would leave an
+installer refusing a model the guide offers, or the reverse, so this test
+fails while any copy differs from the catalogue. There are two kinds:
 
-Readers written here, independent of the generator, check each copy's
-order and default too, so a generator that renders the wrong thing cannot
-agree with itself; and the tests about behaviour stay: each menu number
-picks the name it shows, the old mode names survive only as aliases, and
-each family's default is the recorded decision.
+- a marked copy, which ops/gen_extractor_catalogue.py writes between its own
+  marker comments: compared byte for byte, and read back in its order by a
+  reader written here, so a script that renders the wrong thing cannot agree
+  with itself;
+- a copy kept by hand (gen.HAND: prose, --help text, JSON, files whose bytes
+  are pinned): a reader finds exactly that text and compares its ids, or the
+  default it names, in any order and wording.
+
+Every reader has text it must not mistake for its own (beside), and every
+list kept by hand the edit a person makes for a new model (add). The tests about
+behaviour stay: each menu number picks the name it shows, the old mode names
+survive only as aliases, and each family's default is the recorded decision.
 """
 from __future__ import annotations
 
+import ast
 import dataclasses
+import functools
 import importlib.util
 import json
 from pathlib import Path
 import re
 import sys
+from typing import Callable
 
 import pytest
 
@@ -38,147 +43,485 @@ _spec.loader.exec_module(gen)
 CAT = gen.load()
 COMMAND = "python ops/gen_extractor_catalogue.py"
 MODEL = r"(?:claude|gpt)-[a-z0-9][a-z0-9.-]*[a-z0-9]"
-SH, PS = "ops/install-native.sh", "ops/install-native.ps1"
-GUIDE = "docs/guide/dreaming.md"
+SH, PS, GUIDE, KNOBS = gen.SH, gen.PS, gen.GUIDE, gen.KNOBS
+AUTOSTART = {"claude": "ops/install-shim-autostart", "openai": "ops/install-codex-shim-autostart"}
 
 
+@functools.lru_cache(maxsize=None)
 def _read(rel: str) -> str:
-    return (ROOT / rel).read_text(encoding="utf-8")
+    return "\n".join(gen.Text.read(ROOT / rel).lines)
 
 
-def _lines(rel: str) -> list[str]:
-    return gen.Text.read(ROOT / rel).lines
+# ── what the catalogue wants, worked out here ────────────────────────────────
 
 
-# ── every copy is current ────────────────────────────────────────────────────
+def _default_first(family) -> list[str]:
+    return [family.default] + [m["id"] for m in family.models if m["id"] != family.default]
+
+
+def _shims_order(family) -> list[str]:
+    first = family.shims_first or family.models[0]["id"]
+    return [first] + [m["id"] for m in family.models if m["id"] != first]
+
+
+def _modes(cat) -> list[str]:
+    return [m["id"] for m in cat.modes]
+
+
+def _parts(model: str) -> list[str]:
+    """gpt-5.6-terra: gpt, 5.6, terra."""
+    return model.split("-", 2)
+
+
+# ── readers ──────────────────────────────────────────────────────────────────
+
+
+class NotFound(LookupError):
+    """The text a reader checks is not there exactly once."""
+
+
+def _only(pattern: str, text: str):
+    found = re.findall(pattern, text)
+    if len(found) != 1:
+        raise NotFound(f"{pattern!r} matches {len(found)} times, not once")
+    return found[0]
+
+
+# Backticked ids one after another, however a person separates them.
+RUN = r"(`[^`\s]+`(?:(?:\s*(?:/|,|or\b|and\b))+\s*`[^`\s]+`)*)"
+
+
+def _ids(text: str) -> list[str]:
+    return re.findall(MODEL, text)
+
+
+def _in_block(name: str, text: str) -> Callable[[str], str]:
+    """`only` for one marked copy: the group of the one match that overlaps
+    the block between its markers. The pattern still names the code or
+    heading around the block, so a pair of markers moved to another list is
+    seen, and the same words elsewhere in the file are not."""
+    begin, end = ([m for m in re.finditer(rf"(?m)^\s*(?:#|//|<!--) {side} extractor catalogue: {name} {side}", text)]
+                  for side in (">>>", "<<<"))
+    if len(begin) != 1 or len(end) != 1:
+        raise NotFound(f"its markers stand {len(begin)} and {len(end)} times, not once")
+
+    def only(pattern: str) -> str:
+        found = [m[1] for m in re.finditer(pattern, text) if m.start() < end[0].start() and m.end() > begin[0].end()]
+        if len(found) != 1:
+            raise NotFound(f"{pattern!r} matches {len(found)} times at its markers, not once")
+        return found[0]
+    return only
+
+
+def _sh_lists(only) -> list[str]:
+    return [name for variable in ("EXTRACTOR_MODES", "CLAUDE_MODELS", "OPENAI_MODELS")
+            for name in only(rf'(?m)^{variable}="([^"]*)"$').split()]
+
+
+def _ps_lists(only) -> list[str]:
+    return [name for variable in ("extractorModes", "claudeModels", "openaiModels")
+            for name in re.findall(r'"([^"]+)"', only(rf"(?m)^\${variable} = @\(([^)]*)\)$"))]
+
+
+def _menu(question: str) -> Callable:
+    """The names a menu offers, in order, then the non-interactive choice."""
+    def read(only) -> list[str]:
+        block = only(rf'(?s)"{question}((?:(?!"Which ).)*?\n(?:fi|\}})\n)')
+        return (re.findall(r'(?m)^\s*(?:echo|Write-Host) "  \d+\) ([\w.-]+)', block)
+                + re.findall(r'else(?: \{)?\n\s*(?:\$Model = "|MODEL=)([\w.-]+)', block))
+    return read
+
+
+def _validate_set(only) -> list[str]:
+    return re.findall(r'"([a-z-]*)"', only(r"\[ValidateSet\(([^)]*)\)\]\n(?: *#[^\n]*\n)*? *\[string\]\$Extractor\b"))
+
+
+def _autostart_help(label: str) -> Callable:
+    """The listed ids, then the one marked (default). The comment is unwrapped
+    first, so where its lines break does not matter."""
+    def read(only) -> list[str]:
+        unwrapped = " ".join(only(r">>>\n((?:#   .*\n)+)# <<<").replace("\n#   ", " ").split())
+        listed = _only(rf"^# {label} models: ((?:[^(]|\(default\))+)\((?!default)", unwrapped)
+        return _ids(listed) + re.findall(rf"({MODEL}) \(default\)", listed)
+    return read
+
+
+GUIDE_BLOCK = r"(?s)-->\n((?:(?!<!--).)*)<!--"
+
+
+def _guide_models(only) -> list[str]:
+    """Each heading and its entries, then the entries that say `the default`.
+    An id named inside another entry's prose is not an entry."""
+    block = only(GUIDE_BLOCK)
+    return (re.findall(r"(?m)^(?:- |  - `)([\w.-]+)`?:", block)
+            + re.findall(rf"(?m)^  - `({MODEL})`: the default\b", block))
+
+
+def _suggestions(table: dict) -> list[str]:
+    items = [k["item"] for k in table["knobs"] if k["item"]["path"] == "memory.dream.extractor_model_override"]
+    if len(items) != 1:
+        raise NotFound(f"memory.dream.extractor_model_override is a knob {len(items)} times, not once")
+    return [name for name in items[0]["suggestions"] if re.fullmatch(MODEL, name)]
+
+
+def _atlas_default(atlas: dict) -> list[str]:
+    lines = [line for node in atlas["nodes"] if node.get("p") == "evals/codex_shim.py" for line in node["d"]]
+    return [_only(r"(?m)^Serves (\S+) by default", "\n".join(lines))]
+
+
+def _calls(text: str, name: str) -> list[ast.Call]:
+    return [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute) and node.func.attr == name]
+
+
+def _shim_models(text: str) -> list[str]:
+    """The Python shims' /models: dict.fromkeys([cli.model, "...", ...])."""
+    lists = [call.args[0].elts for call in _calls(text, "fromkeys") if call.args
+             and isinstance(call.args[0], ast.List) and ast.unparse(call.args[0].elts[0]) == "cli.model"]
+    if len(lists) != 1:
+        raise NotFound(f"dict.fromkeys([cli.model, ...]) stands {len(lists)} times, not once")
+    return [e.value for e in lists[0] if isinstance(e, ast.Constant) and re.fullmatch(MODEL, e.value)]
+
+
+def _flag_default(text: str) -> list[str]:
+    found = [keyword.value.value for call in _calls(text, "add_argument")
+             if ast.unparse(call.args[0]) == "'--model'" for keyword in call.keywords if keyword.arg == "default"]
+    if len(found) != 1:
+        raise NotFound(f"--model has {len(found)} defaults, not one")
+    return found
+
+
+def _kind_default(kind: str) -> Callable[[str], list[str]]:
+    def read(text: str) -> list[str]:
+        values = [node.value for node in ast.parse(text).body if isinstance(node, (ast.Assign, ast.AnnAssign))
+                  and "KINDS" in ast.unparse(node).split("=")[0]]
+        if len(values) != 1:
+            raise NotFound(f"KINDS is assigned {len(values)} times, not once")
+        return [ast.literal_eval(values[0])[kind]["defaults"]["model"]]
+    return read
+
+
+def _gpt_summary(listed: str) -> list[str]:
+    """GPT-5.6 Terra / Sol, GPT-7: gpt-5.6-terra, gpt-5.6-sol, gpt-7."""
+    out = []
+    for group in " ".join(listed.split()).split(", "):
+        version, _, names = group.partition(" ")
+        out += [f"{version} {name}".strip().lower().replace(" ", "-") for name in names.split(" / ")]
+    return out
+
+
+def _usage_modes(listed: str) -> list[str]:
+    """A name, two spaces or more, its description. Another line that starts
+    with a mode is prose."""
+    return re.findall(r"(?m)^#   ([a-z][a-z-]*[a-z]) {2,}\S", listed)
+
+
+def _line(pattern: str) -> Callable:
+    return lambda only: [only(pattern)]
+
+
+# ── the marked copies, each read back in its order ───────────────────────────
+
+claude, openai = (lambda cat: cat.claude), (lambda cat: cat.openai)
+
+
+def _default(family) -> Callable:
+    return lambda cat: [family(cat).default]
+
+
+def _menu_want(family) -> Callable:
+    return lambda cat: _default_first(family(cat)) + [family(cat).default]
+
+
+def _lists_want(cat) -> list[str]:
+    return _modes(cat) + _default_first(cat.claude) + _default_first(cat.openai)
+
+
+def _set_want(cat) -> list[str]:
+    return ["", *_modes(cat), *cat.aliases]
+
+
+def _guide_want(cat) -> list[str]:
+    return ["Claude", *_default_first(cat.claude), "OpenAI", *_default_first(cat.openai),
+            cat.claude.default, cat.openai.default]
+
+
+NATIVE = gen.NATIVE_SHIM
+MARKED: dict[tuple[str, str], tuple[Callable, Callable]] = {
+    (SH, "lists"): (_sh_lists, _lists_want),
+    (SH, "aliases"): (lambda only: re.findall(r"([a-z-]+)\) extractor_alias=([a-z-]+) ;;",
+                                              only(r"((?:    [a-z-]+\) extractor_alias=[a-z-]+ ;;\n)+)")),
+                      lambda cat: list(cat.aliases.items())),
+    (SH, "mode menu"): (_menu("Which dream extractor"), lambda cat: list(cat.menu_order)),
+    (SH, "claude menu"): (_menu("Which Claude model"), _menu_want(claude)),
+    (SH, "openai menu"): (_menu("Which GPT model"), _menu_want(openai)),
+    (PS, "validate set"): (_validate_set, _set_want),
+    (PS, "lists"): (_ps_lists, _lists_want),
+    (PS, "aliases"): (lambda only: re.findall(r'"([a-z-]+)" = "([a-z-]+)"', only(r"\$extractorAliases = @\{([^}]*)\}")),
+                      lambda cat: list(cat.aliases.items())),
+    (PS, "mode menu"): (_menu("Which dream extractor"), lambda cat: list(cat.menu_order)),
+    (PS, "claude menu"): (_menu("Which Claude model"), _menu_want(claude)),
+    (PS, "openai menu"): (_menu("Which GPT model"), _menu_want(openai)),
+    ("ops/install.ps1", "validate set"): (_validate_set, _set_want),
+    **{(f"{AUTOSTART[key]}.{shell}", name): spot
+       for key, label, family in (("claude", "Claude", claude), ("openai", "OpenAI", openai))
+       for shell, name, spot in (
+           ("sh", "help", (_autostart_help(label), _menu_want(family))),
+           ("sh", "default", (_line(r'(?m)^MODEL="([^"]+)"$'), _default(family))),
+           ("sh", "empty model", (_line(r'(?m)^\[ -n "\$MODEL" \] \|\| MODEL="([^"]+)"$'), _default(family))),
+           ("ps1", "help", (_autostart_help(label), _menu_want(family))),
+           ("ps1", "default", (_line(r'(?m)^    \[string\]\$Model = "([^"]+)",$'), _default(family))))},
+    (GUIDE, "mode table"): (lambda only: re.findall(r"(?m)^\| `([a-z-]+)` \|", only(GUIDE_BLOCK)), _modes),
+    (GUIDE, "models"): (_guide_models, _guide_want),
+    (gen.CONSOLE, "dreamer models"): (
+        lambda only: re.findall(r'id: "([^"]+)"', only(r"(?s)DREAMER_MODELS = \[(.*?)\n\]")),
+        lambda cat: [m["id"] for family in (cat.claude, cat.openai) for m in family.models]),
+    (NATIVE, "claude shim models"): (lambda only: _ids(only(r"Self::Claude => &\[([^\]]*)\]")),
+                                     lambda cat: _shims_order(cat.claude)),
+    (NATIVE, "openai shim models"): (lambda only: _ids(only(r"Self::Codex => &\[([^\]]*)\]")),
+                                     lambda cat: _shims_order(cat.openai)),
+    (NATIVE, "managed claude default"): (_line(r'Kind::Claude if managed => "([^"]+)"'), _default(claude)),
+    (NATIVE, "codex default"): (_line(r'Kind::Codex => "([^"]+)"'), _default(openai)),
+    ("rust/shim/src/cli/installer/state.rs", "installer modes"): (
+        lambda only: re.findall(r'"([a-z-]+)"', only(r"const MODES: \[&str; \d+\] = \[([^\]]*)\];")), _modes),
+}
+
+
+# ── the copies kept by hand ──────────────────────────────────────────────────
+
+
+@dataclasses.dataclass(frozen=True)
+class Spot:
+    """read: the ids, or the default, in exactly this copy's text. want: the
+    catalogue's. beside: the file with legitimate text added that is not this
+    copy's business. add: the file after the edit a person makes for a new id
+    (None where only a default is named)."""
+    read: Callable[[str], list[str]]
+    want: Callable
+    beside: Callable[[str], str]
+    add: Callable[[str, str], str] | None = None
+
+
+def _text_spot(pattern: str, parse: Callable, want: Callable, beside: str, add: str | None = None,
+               within: str | None = None) -> Spot:
+    """A copy inside running text: group 1 of the one match of `pattern`.
+    `beside` joins the file as paragraphs of its own, first and last, or
+    follows the line `within` starts; `add` follows the copy."""
+    def edit(text: str, new: str) -> str:
+        [match] = re.finditer(pattern, text)
+        _, version, name = [*_parts(new), ""][:3]
+        written = add.format(id=new, version=version, name=f" {name.capitalize()}" if name else "")
+        return text[:match.end(1)] + written + text[match.end(1):]
+
+    def near(text: str) -> str:
+        if within is None:
+            return f"{beside}\n\n{text}\n{beside}\n"
+        [match] = re.finditer(rf"(?m)^{within}.*\n", text)
+        return text[:match.end()] + beside + "\n" + text[match.end():]
+    return Spot(lambda text: parse(_only(pattern, text)), want, near, add and edit)
+
+
+def _python_spot(read: Callable, want: Callable, beside: str, add: Callable | None = None) -> Spot:
+    return Spot(read, want, lambda text: f"{text}\n{beside}\n", add)
+
+
+def _json_spot(read: Callable, want: Callable, beside: Callable, add: Callable | None = None) -> Spot:
+    def edited(change: Callable, text: str, *new: str) -> str:
+        table = json.loads(text)
+        change(table, *new)
+        return json.dumps(table, indent=1, ensure_ascii=False) + "\n"
+    return Spot(lambda text: read(json.loads(text)), want, functools.partial(edited, beside),
+                add and functools.partial(edited, add))
+
+
+PANEL = "memory.dream.extractor_model_override"
+
+
+def _suggest(table: dict, new: str) -> None:
+    next(k["item"] for k in table["knobs"] if k["item"]["path"] == PANEL)["suggestions"].append(new)
+
+
+def _other_suggestions(table: dict) -> None:
+    _suggest(table, "my-local-model")
+    next(k["item"] for k in table["knobs"] if k["item"]["path"] != PANEL)["suggestions"] = ["gpt-0-example"]
+
+
+def _other_atlas_node(atlas: dict) -> None:
+    next(n for n in atlas["nodes"] if n.get("p") != "evals/codex_shim.py")["d"].append("Serves gpt-0-example by default")
+
+
+def _serve(text: str, new: str) -> str:
+    """A new id in a Python shim's /models list."""
+    [match] = re.finditer(r"dict\.fromkeys\(\[\s*cli\.model,", text)
+    return f'{text[:match.end()]} "{new}",{text[match.end():]}'
+
+
+_ids_of = lambda family: lambda cat: [m["id"] for m in family(cat).models]  # noqa: E731
+_same = lambda found: [found]  # noqa: E731
+_MODES_LIST = (r'"Extractor modes and dreamer models"\):\n((?:(?!# The earlier spellings|# <<< usage)#.*\n)+)'
+               r"# The earlier spellings")
+_MODES_BESIDE = "#   endpoint and endpoint-fallback need a URL.\n#   docker    builds the images"
+_OTHER_LIST = 'OTHER = dict.fromkeys(["claude-example-0", "gpt-0-example"])  # "claude-example-0" is not served here'
+
+READERS: dict[tuple[str, str], Spot] = {
+    (KNOBS, "suggestions of memory.dream.extractor_model_override (the Extractor panel)"): _json_spot(
+        _suggestions, lambda cat: _ids_of(claude)(cat) + _ids_of(openai)(cat), _other_suggestions, _suggest),
+    (GUIDE, "Claude Console list"): _text_spot(
+        r"one\s+click\s+between\s+" + RUN + r"\s+\(or\s+any\b", _ids, _ids_of(claude),
+        "Another card switches between `claude-example-0` and a typed name (or any alias).", " / `{id}`"),
+    (GUIDE, "GPT Console list"): _text_spot(
+        r"card\s+switches\s+between\s+" + RUN + r"\s+live\b", _ids, _ids_of(openai),
+        "Another card switches between `gpt-0-example` and `gpt-5.6-sol` on a rerun.", " / `{id}`"),
+    (GUIDE, "Codex --model hint"): _text_spot(
+        r"extractor-shim codex --repo \. +# --model ([^\n]+?) to change the default", _ids,
+        lambda cat: [m["id"] for m in cat.openai.models if m["id"] != cat.openai.default],
+        "    pseudolife-mcp extractor-shim claude --repo .   # --model claude-example-0 to change the default", " / {id}"),
+    (GUIDE, "GPT menu summary"): _text_spot(
+        r"prompts\s+for\s+the\s+GPT\s+dreamer\s+\(([^()]+)\)", _gpt_summary, _ids_of(openai),
+        "It never prompts for the GPT dreamer when --model names one (GPT-0 Example, say).", ", GPT-{version}{name}"),
+    (GUIDE, "Claude default"): _text_spot(
+        r"Claude-primary\s+fallback\s+setup\s+\(default\s+dreamer\s+model\s+`([^`]+)`\)", _same, _default(claude),
+        "Another setup (default dreamer model `claude-example-0`) is made up."),
+    (GUIDE, "Codex default"): _text_spot(
+        r"`127\.0\.0\.1:8086`,\s+serving\s+`([^`]+)`\s+by\s+default", _same, _default(openai),
+        "Another endpoint, serving `gpt-0-example` by default, is no business of this one."),
+    ("README.md", "GPT versions"): _text_spot(
+        r"on\s+a\s+signed-in\s+ChatGPT\s+plan:\s+([^()]+?)\s+\(", lambda listed: re.findall(r"GPT-([\w.]*\w)", listed),
+        lambda cat: list(dict.fromkeys(_parts(m["id"])[1] for m in cat.openai.models)),
+        "A free ChatGPT plan: GPT-0 (`gpt-0-example`) only.", ", GPT-{version}"),
+    ("README.md", "Codex default"): _text_spot(
+        r"on\s+a\s+signed-in\s+ChatGPT\s+plan:\s+[^()]+\(`([^`]+)`\s+by\s+default\)", _same, _default(openai),
+        "Another shim (`gpt-0-example` by default) is made up."),
+    ("docs/atlas/atlas.json", "Codex default"): _json_spot(_atlas_default, _default(openai), _other_atlas_node),
+    ("evals/claude_shim.py", "/models list"): _python_spot(
+        _shim_models, lambda cat: _shims_order(cat.claude), _OTHER_LIST, _serve),
+    ("evals/codex_shim.py", "/models list"): _python_spot(
+        _shim_models, lambda cat: _shims_order(cat.openai), _OTHER_LIST, _serve),
+    ("evals/codex_shim.py", "--model default"): _python_spot(
+        _flag_default, _default(openai), 'other.add_argument("--judge-model", default="gpt-0-example")'),
+    ("evals/codex_shim.py", "usage line"): _text_spot(
+        r"python evals/codex_shim\.py(?:\s+\[(?!--model)[^\]]*\])*\s+\[--model ([^\]\s]+)\]", _same, _default(openai),
+        "    python evals/other.py [--model gpt-0-example]", within="Usage:"),
+    ("evals/codex_shim.py", "GPT version served"): _text_spot(
+        r'\A"""OpenAI-compatible shim serving GPT-([\w.]*\w) via', _same, lambda cat: [_parts(cat.openai.default)[1]],
+        "    A shim serving GPT-0 via another CLI would be a new file.", within="Usage:"),
+    ("ops/shim_autostart.py", "Claude default"): _python_spot(
+        _kind_default("claude"), _default(claude), 'OTHER = {"claude": {"defaults": {"model": "claude-example-0"}}}'),
+    ("ops/shim_autostart.py", "Codex default"): _python_spot(
+        _kind_default("codex"), _default(openai), 'OTHER = {"codex": {"defaults": {"model": "gpt-0-example"}}}'),
+    ("ops/.env.example", "Claude default"): _text_spot(
+        r"(?m)^#PSEUDOLIFE_CLAUDE_SHIM_MODEL=(\S+)", _same, _default(claude),
+        "# PSEUDOLIFE_CLAUDE_SHIM_MODEL=claude-example-0 would serve another model.\n#PSEUDOLIFE_CLAUDE_SHIM_MODELS=x"),
+    ("ops/.env.example", "Codex default"): _text_spot(
+        r"(?m)^#PSEUDOLIFE_CODEX_SHIM_MODEL=(\S+)", _same, _default(openai),
+        "# PSEUDOLIFE_CODEX_SHIM_MODEL=gpt-0-example would serve another model.\n#PSEUDOLIFE_CODEX_SHIM_MODELS=x"),
+    # --help prints what stands between the usage markers, so the list must.
+    (SH, "usage text"): _text_spot(
+        r"# >>> usage >>>\n(?:(?!# <<< usage).*\n)*?.*" + _MODES_LIST, _usage_modes, _modes, _MODES_BESIDE,
+        "#   {id}  a made-up mode\n", within="# The earlier spellings"),
+    (PS, "header text"): _text_spot(
+        _MODES_LIST, _usage_modes, _modes, _MODES_BESIDE, "#   {id}  a made-up mode\n", within="# The earlier spellings"),
+}
+
+
+def _problem(path: str, name: str, text: str, cat) -> str | None:
+    """What is wrong with one copy, in words a person can act on, or None."""
+    by_hand = (path, name) in READERS
+    want = (READERS[path, name].want if by_hand else MARKED[path, name][1])(cat)
+    try:
+        found = READERS[path, name].read(text) if by_hand else MARKED[path, name][0](_in_block(name, text))
+    except NotFound as error:
+        return (f"{path}: the reader of the {name} did not find it ({error}). If the text was reworded on purpose, "
+                "update that reader in tests/test_extractor_model_lists.py.")
+    if by_hand and sorted(found) == sorted(want) or found == want:
+        return None
+    fix = (f"This copy is kept by hand, so edit it there: `{COMMAND}` does not write it." if by_hand
+           else f"Run `{COMMAND}`.")
+    return f"{path}: the {name} names {found}, but {gen.CATALOGUE} says {want}. {fix}"
+
+
+def _problems(path: str, text: str, cat) -> dict[str, str]:
+    found = {name: _problem(path, name, text, cat) for where, name in [*MARKED, *READERS] if where == path}
+    return {name: problem for name, problem in found.items() if problem}
+
+
+# ── every copy is current, and every copy has a reader ───────────────────────
 
 
 @pytest.mark.parametrize("path", sorted(gen.FILES))
-def test_every_copy_matches_the_catalogue(path):
+def test_every_marked_copy_matches_the_catalogue(path):
     try:
-        _, changed = gen.render(path, _lines(path), CAT)
+        _, changed = gen.render(path, _read(path).split("\n"), CAT)
     except gen.CatalogueError as error:
-        pytest.fail(f"{error}. Restore the region's markers or the text around it, then run `{COMMAND}`.")
-    assert not changed, (f"{path}: {', '.join(changed)} differ from ops/extractor_catalogue.toml. "
+        pytest.fail(str(error))
+    assert not changed, (f"{path}: {', '.join(changed)} differ from {gen.CATALOGUE}. "
                          f"Edit the catalogue, not the copy, then run `{COMMAND}`.")
 
 
-def _swap(text: str, a: str, b: str) -> str:
-    """Swap two whole ids (claude-opus-5 is not a part of claude-opus-5-5)."""
-    word = r"(?<![\w.-]){}(?![\w.-])"
-    text = re.sub(word.format(re.escape(a)), "\0", text)
-    text = re.sub(word.format(re.escape(b)), a, text)
-    return text.replace("\0", b)
+@pytest.mark.parametrize("path,name", sorted([*MARKED, *READERS]))
+def test_every_copy_names_what_the_catalogue_names(path, name):
+    problem = _problem(path, name, _read(path), CAT)
+    assert problem is None, problem
 
 
-def _hand_edits(path: str, region, lines: list[str]):
-    """Edits a person might make inside one region: the same ids in another
-    order, and one changed character."""
-    if isinstance(region, gen.Suggestions):
-        table = json.loads("\n".join(lines))
-        knob = next(k for k in table["knobs"] if k["item"]["path"] == gen.KNOB)["item"]
-        knob["suggestions"] = knob["suggestions"][::-1]
-        yield "reordered", (json.dumps(table, indent=1, ensure_ascii=False) + "\n").split("\n")
-        return
-    if isinstance(region, gen.ShimList):
-        text = "\n".join(lines)
-        _, ids = region.ids(path, text)
-        yield "reordered", _swap(text, ids[0], ids[1]).split("\n")
-        return
-    if isinstance(region, gen.Value):
-        text = "\n".join(lines)
-        match = re.search(region.pattern, text, re.M | re.S)
-        family = CAT.claude if match["v"].startswith("claude-") else CAT.openai
-        other = next(m for m in family.ids if m != match["v"])
-        yield "another model", (text[:match.start("v")] + other + text[match.end("v"):]).split("\n")
-        return
-    start, stop = region.span(path, lines)[:2]
-    block = lines[start:stop]
-    if isinstance(region, gen.Run):
-        # Only the run is derived: the text around it on its lines is not.
-        # Edit the run, then lay its lines out as the region does.
-        _, _, match, contents = region.span(path, lines)
-        text = " ".join(contents[:stop - start])
-        items = re.split(r"( / |, | or )", match["run"])
-        edits = [("one changed character", match["run"] + "x")]
-        if len(items) > 2:
-            edits.append(("reordered", "".join([items[2], items[1], items[0], *items[3:]])))
-        for label, run in edits:
-            new = text[:match.start("run")] + run + text[match.end("run"):]
-            laid = ([region.head + new] if region.width is None
-                    else gen.wrap(region.head, new.split(" "), region.prefix, region.width))
-            yield label, lines[:start] + laid + lines[stop:]
-    else:
-        yield "one changed character", lines[:start] + [block[0] + "x"] + lines[start + 1:]
-        pairs = [i for i in range(len(block) - 1) if block[i] != block[i + 1]]
-        if pairs:
-            i = pairs[0]
-            yield "two lines swapped", (lines[:start] + block[:i] + [block[i + 1], block[i]] + block[i + 2:]
-                                        + lines[stop:])
+def test_every_copy_has_a_reader():
+    """The marked blocks the script writes, and the list of hand edits it
+    prints, are exactly the copies read here."""
+    assert set(MARKED) == {(path, block.name) for path, blocks in gen.FILES.items() for block in blocks}
+    assert set(READERS) == {(hand.path, hand.name) for hand in gen.HAND} and len(gen.HAND) == len(READERS)
+    assert all(hand.why and hand.changes for hand in gen.HAND)
+    steps = "\n".join(gen.STEPS)
+    for hand in gen.HAND:
+        if hand.changes != ("mode",):
+            assert f"{hand.path}, {hand.name}: for " in steps or f"{hand.path} ({hand.name})" in steps, hand
+    assert "test_config_knobs_golden.py" in gen.STEPS[-1]
 
 
-def _regions():
-    for path, regions in gen.FILES.items():
-        for region in regions:
-            yield pytest.param(path, region, id=f"{path}:{region.name}")
+def test_help_prints_no_marker():
+    usage = _only(r"(?s)# >>> usage >>>\n(.*?)# <<< usage <<<", _read(SH))
+    assert "extractor catalogue:" not in usage
 
 
-@pytest.mark.parametrize("path,region", list(_regions()))
-def test_a_hand_edit_inside_a_copy_fails(path, region):
-    """Every region is checked: an edit in it fails, so none is decoration."""
-    edits = list(_hand_edits(path, region, _lines(path)))
-    assert edits
-    for label, mutated in edits:
-        try:
-            _, changed = gen.render(path, mutated, CAT)
-        except gen.CatalogueError:
-            continue
-        assert region.name in changed, f"{path}: {label} inside {region.name} passed"
+# ── text a reader or the script must leave alone ─────────────────────────────
 
 
-def test_a_menu_equal_as_a_set_but_reordered_or_reworded_fails():
-    """The comparison the set check missed: the same models in another order,
-    or one note's wording, while the derived menu itself passes."""
-    region = next(r for r in gen.FILES[SH] if r.name == "claude menu")
-    lines = _lines(SH)
-    start, _ = region.span(SH, lines)
-    assert gen.render(SH, lines, CAT)[1] == []
-    swapped = lines[:start] + [lines[start + 1], lines[start]] + lines[start + 2:]
-    assert gen.render(SH, swapped, CAT)[1] == ["claude menu"]
-    reworded = lines[:start] + [lines[start].replace(" — ", " - ")] + lines[start + 1:]
-    assert reworded != lines and gen.render(SH, reworded, CAT)[1] == ["claude menu"]
+@pytest.mark.parametrize("path,name", sorted(MARKED))
+def test_the_same_code_elsewhere_in_the_file_passes(path, name):
+    """Another list, default or menu of the same shape, naming other models,
+    before or after the marked one: neither the script nor a reader takes it
+    for the copy."""
+    lines = _read(path).split("\n")
+    start, stop = gen.spans(path, lines)[name]
+    alike = [re.sub(r"\b(claude|gpt|openai|sidecar|endpoint)\b", r"\1-example", line)
+             for line in [*lines[start - 2:start - 1], *lines[start:stop], *lines[stop + 1:stop + 2]]]
+    for beside in ([*alike, "", *lines], [*lines, "", *alike, ""]):
+        assert _problems(path, "\n".join(beside), CAT) == {}
+        assert gen.render(path, beside, CAT) == (beside, [])
 
 
-@pytest.mark.parametrize("fault", ["no end marker", "a second start marker", "a malformed marker",
-                                   "an unknown region", "a marker in the usage text", "no anchor"])
-def test_a_broken_region_refuses_naming_the_file(fault):
-    lines = _lines(SH)
-    begin = lines.index("# >>> extractor catalogue: lists >>>")
-    end = lines.index("# <<< extractor catalogue: lists <<<")
-    usage = lines.index("# >>> usage >>>")
-    mutated = {
-        "no end marker": lines[:end] + lines[end + 1:],
-        "a second start marker": lines[:begin] + [lines[begin]] + lines[begin:],
-        "a malformed marker": lines[:begin] + ["# >>> extractor catalogue: lists >>"] + lines[begin + 1:],
-        "an unknown region": lines[:begin] + ["# >>> extractor catalogue: listz >>>"] + lines[begin + 1:],
-        "a marker in the usage text": (lines[:usage + 1] + ["# >>> extractor catalogue: lists >>>"]
-                                       + lines[usage + 1:begin] + lines[begin + 1:]),
-        "no anchor": [line.replace('"Extractor modes and dreamer models"', '"Extractor modes"')
-                      for line in lines],
-    }[fault]
-    with pytest.raises(gen.CatalogueError, match=re.escape(SH)):
-        gen.render(SH, mutated, CAT)
+@pytest.mark.parametrize("path,name", sorted(READERS))
+def test_legitimate_text_beside_a_hand_kept_copy_passes(path, name):
+    text = _read(path)
+    beside = READERS[path, name].beside(text)
+    assert beside != text
+    assert _problems(path, beside, CAT) == {}
+    if path in gen.FILES:
+        assert gen.render(path, beside.split("\n"), CAT)[1] == []
 
 
-def test_near_misses_pass():
-    """A model named in prose outside a list, and an id in test data, are not
-    lists: the guard reads neither."""
-    lines = _lines(GUIDE)
-    prose = lines + ["", "A made-up `claude-example-9`, unlike claude-opus-5, is named here in prose."]
-    assert gen.render(GUIDE, prose, CAT)[1] == []
-    for left_alone in ("rust/cli_harness/rows/hook.py", "frontend/src/lib/dreamer.test.ts", "llms-full.txt",
-                       "rust/producer-census.json"):
-        assert left_alone not in gen.FILES
+def test_legitimate_text_in_the_guide_section_passes():
+    """Round three's near misses: a table keyed by a backticked word, a lone
+    family bullet, a nested item that names a model, and prose that names the
+    markers, in the section that holds the lists."""
+    lines = _read(GUIDE).split("\n")
+    added = ("| Flag | Meaning |\n|---|---|\n| `--model` | the dreamer model |\n| `endpoint` | see above |\n\n"
+             "- OpenAI:\n  - `gpt-6-sol`: named in a nested item, not a list entry.\n\n"
+             "The extractor catalogue: one list. `# >>> extractor catalogue: lists >>>` opens a block of it.\n").split("\n")
+    for start, stop in gen.spans(GUIDE, lines).values():
+        for at in (start - 1, stop + 1):  # just before the start marker, just after the end one
+            beside = [*lines[:at], "", *added, *lines[at:]]
+            assert _problems(GUIDE, "\n".join(beside), CAT) == {}
+            assert gen.render(GUIDE, beside, CAT) == (beside, [])
 
 
 @pytest.mark.parametrize("char", ['"', "$", "`", "\\", "\u201c", "\u201d", "\u201e"])
@@ -196,154 +539,229 @@ def test_text_an_installer_quotes_refuses_what_either_shell_would_read(tmp_path,
         gen.load(tmp_path)
 
 
-def _moved(lines: list[str], line_prefix: str, after_prefix: str) -> list[str]:
-    """The first line starting with line_prefix, moved below the first line
-    starting with after_prefix."""
-    index = next(i for i, line in enumerate(lines) if line.startswith(line_prefix))
-    rest = lines[:index] + lines[index + 1:]
-    target = next(i for i, line in enumerate(rest) if line.startswith(after_prefix))
-    return rest[:target + 1] + [lines[index]] + rest[target + 1:]
+# ── a copy that drifts fails ─────────────────────────────────────────────────
 
 
-def _blank_before(lines: list[str], line_prefix: str) -> list[str]:
-    index = next(i for i, line in enumerate(lines) if line.startswith(line_prefix))
-    return lines[:index] + [""] + lines[index:]
+@pytest.mark.parametrize("path,name", sorted(MARKED))
+def test_a_hand_edit_inside_a_marked_copy_fails(path, name):
+    """One changed character, or two lines swapped: the byte comparison names
+    the block, and the next write puts it back."""
+    lines = _read(path).split("\n")
+    start, stop = gen.spans(path, lines)[name]
+    edits = [lines[:start] + [lines[start] + "x"] + lines[start + 1:]]
+    swap = next((i for i in range(start, stop - 1) if lines[i] != lines[i + 1]), None)
+    if swap is not None:
+        edits.append(lines[:swap] + [lines[swap + 1], lines[swap]] + lines[swap + 2:])
+    for edited in edits:
+        new, changed = gen.render(path, edited, CAT)
+        assert changed == [name] and new == lines
 
 
-def _splits():
-    yield "guide list split before OpenAI", GUIDE, lambda ls: _blank_before(ls, "- OpenAI:")
-    yield "guide list split inside an entry", GUIDE, lambda ls: _blank_before(ls, "    comparison that chose Opus")
-    yield "guide list split after its heading", GUIDE, lambda ls: _blank_before(ls, "  - `claude-opus-5-5`:")
-    yield "guide table split", GUIDE, lambda ls: _blank_before(ls, "| `claude-only` |")
-    for path, continuation in ((SH, "#                    plan or server needed)"),
-                               (PS, "#                    -Model) — sidecar never built")):
-        yield f"{path} mode line below the list", path, lambda ls: _moved(ls, "#   openai-only ", "# openai-* modes.")
-        yield f"{path} continuation below the list", path, lambda ls, c=continuation: _moved(
-            ls, c, "# openai-* modes.")
+@pytest.mark.parametrize("path,name", sorted(READERS))
+def test_a_hand_kept_copy_that_drifts_fails(path, name):
+    """The catalogue moves on and the copy does not: the failure names the
+    file and says to edit it by hand. So does the text going away."""
+    text = _read(path)
+    [hand] = [hand for hand in gen.HAND if (hand.path, hand.name) == (path, name)]
+    for change in hand.changes:
+        problem = _problem(path, name, text, _changed(change))
+        assert problem and problem.startswith(f"{path}: the {name} names") and "by hand" in problem, (change, problem)
+    gone = '{"knobs": [], "nodes": []}' if path.endswith(".json") else ""
+    assert "did not find it" in _problem(path, name, gone, CAT)
 
 
-@pytest.mark.parametrize("label,path,split", [pytest.param(*case, id=case[0]) for case in _splits()])
-def test_a_list_split_from_its_region_refuses(label, path, split):
-    """A region found by the text around it ends at a blank line or a fixed
-    line: its lines left outside it (an entry, a heading, a continuation)
-    would survive a regeneration as a second, stale copy, so they refuse
-    instead, before anything is written."""
-    lines = _lines(path)
-    with pytest.raises(gen.CatalogueError, match=re.escape(path)):
-        gen.render(path, split(lines), CAT)
+def test_a_mode_missing_or_repeated_in_the_usage_text_fails():
+    """Round three's finding 3: a row moved below the alias note, past an
+    empty line, is no longer in the list. The script leaves the text alone."""
+    text = _read(SH)
+    row = _only(r"(?m)^(#   openai-only  .*\n)", text)
+    note = _only(r"(?m)^(# The earlier spellings.*\n)", text)
+    moved = text.replace(row, "").replace(note, f"{note}\n{row}")
+    repeated = text.replace(row, row * 2)
+    for edited in (moved, repeated):
+        assert set(_problems(SH, edited, CAT)) == {"usage text"}
+        assert gen.render(SH, edited.split("\n"), CAT) == (edited.split("\n"), [])
 
 
-def _near_misses():
-    """Text that looks like a list's lines but is not part of one."""
-    yield GUIDE, "## Extractor modes and dreamer models", [
-        "", "| Flag | Meaning |", "|---|---|", "| `--model` | the dreamer model |",
-        "", "- OpenAI:", "  - `gpt-6-sol`: named in a nested item, not a list entry.", "", "## A note"]
-    yield SH, "# <<< usage <<<", ["#   endpoint and endpoint-fallback need a URL."]
-    yield PS, "param(", ["#   endpoint and endpoint-fallback need a URL."]
+# ── the script writes only between its markers ───────────────────────────────
 
 
-@pytest.mark.parametrize("path,before,added", list(_near_misses()))
-def test_text_shaped_like_a_list_but_apart_from_it_passes(path, before, added):
-    """The near misses the split refusal must let through: a table keyed by
-    a backticked word, a lone family bullet and a nested item elsewhere in
-    the guide, and a comment that starts with a mode's name."""
-    lines = _lines(path)
-    if path == GUIDE:  # at the end of the extractor section, away from its lists
-        index = next(i for i, line in enumerate(lines) if line.startswith("## ")
-                     and i > lines.index(before))
-    else:
-        index = lines.index(before)
-    assert gen.render(path, lines[:index] + added + lines[index:], CAT)[1] == []
+def _marker_faults(path: str):
+    lines = _read(path).split("\n")
+    first, second = gen.FILES[path][:2]
+    begin, end = first.marker(">>>"), first.marker("<<<")
+    at = {marker: next(i for i, line in enumerate(lines) if line.strip() == marker)
+          for marker in (begin, end, second.marker(">>>"))}
+    without = lambda index: lines[:index] + lines[index + 1:]  # noqa: E731
+    replaced = lambda index, line: lines[:index] + [line] + lines[index + 1:]  # noqa: E731
+    yield "no start marker", without(at[begin]), end
+    yield "no end marker", without(at[end]), begin
+    yield "neither marker", [line for line in lines if line.strip() not in (begin, end)], begin
+    yield "a second start marker", lines[:at[begin]] + [begin] + lines[at[begin]:], begin
+    yield "a second end marker", lines[:at[end]] + [end] + lines[at[end]:], end
+    yield "a second pair", lines + [begin, end], begin
+    yield "end before start", [begin if line.strip() == end else end if line.strip() == begin else line
+                               for line in lines], end
+    yield "a block inside a block", replaced(at[end], "") + [end], begin
+    yield "a misspelt name", replaced(at[begin], begin.replace(first.name, first.name + "z")), first.name + "z"
+    yield "a cut marker", replaced(at[begin], begin.replace(f"{first.name} >>>", f"{first.name} >>")), f"{first.name} >>"
 
 
-# Every region that names a family's default; a promotion must reach each.
-DEFAULT_SITES = {
-    "claude": {SH: {"lists", "claude menu"}, PS: {"lists", "claude menu"},
-               "ops/install-shim-autostart.sh": {"help", "default", "empty --model"},
-               "ops/install-shim-autostart.ps1": {"help", "default"}, "ops/shim_autostart.py": {"claude default"},
-               "ops/.env.example": {"claude default"}, GUIDE: {"models", "claude default"},
-               "rust/shim/src/extractor_shim/config.rs": {"managed claude default"}},
-    "openai": {SH: {"lists", "openai menu"}, PS: {"lists", "openai menu"},
-               "ops/install-codex-shim-autostart.sh": {"help", "default", "empty --model"},
-               "ops/install-codex-shim-autostart.ps1": {"help", "default"}, "ops/shim_autostart.py": {"codex default"},
-               "ops/.env.example": {"codex default"},
-               GUIDE: {"models", "codex --model list", "gpt menu summary", "codex default"},
-               "README.md": {"codex default"}, "docs/atlas/atlas.json": {"codex default"},
-               "evals/codex_shim.py": {"default", "usage"}, "rust/shim/src/extractor_shim/config.rs": {"codex default"}},
-}
-# Regions a promotion may also move: they follow the default's GPT version.
-FOLLOWS_THE_VERSION = {"README.md": {"gpt versions"}, "evals/codex_shim.py": {"docstring"}}
+@pytest.mark.parametrize("path,fault,lines,marker", [
+    pytest.param(path, *fault, id=f"{path}: {fault[0]}") for path in (SH, GUIDE) for fault in _marker_faults(path)])
+def test_a_broken_marker_refuses_naming_the_file_and_the_marker(path, fault, lines, marker):
+    with pytest.raises(gen.CatalogueError) as error:
+        gen.render(path, lines, CAT)
+    assert path in str(error.value) and marker in str(error.value), (fault, str(error.value))
 
 
-@pytest.mark.parametrize("key,promoted", [(key, model) for key in ("claude", "openai")
-                                          for model in CAT.family(key).installer_order[1:]])
-def test_a_default_promotion_reaches_every_place_that_names_the_default(key, promoted):
-    """Any model but today's default, whichever that is, promoted."""
-    family = CAT.family(key)
-    cat = dataclasses.replace(CAT, **{key: dataclasses.replace(family, default=promoted)})
+@pytest.mark.parametrize("name", [block.name for block in gen.FILES[GUIDE]])
+def test_text_put_inside_a_guide_list_leaves_no_second_copy(name):
+    """Round three's finding 2 and advisory: an empty line, a paragraph or a
+    rewrapped entry inside a list used to end it, and the rest survived a
+    write as a stale copy. The markers end it now, wherever it is split."""
+    lines = _read(GUIDE).split("\n")
+    start, stop = gen.spans(GUIDE, lines)[name]
+    for index in range(start, stop + 1):
+        for added in ([""], ["", "Some prose.", ""], ["", "  - `gpt-6.1-sol`:", "    GPT-6.1 flagship."]):
+            assert gen.render(GUIDE, lines[:index] + added + lines[index:], CAT) == (lines, [name])
+
+
+# ── adding a model, and promoting a default ──────────────────────────────────
+
+
+def _with_model(cat, key: str, model_id: str):
+    family = cat.family(key)
+    model = {"id": model_id, "label": "Example", "console": "a made-up model", "menu": "a made-up model",
+             "guide": "a made-up model."}
+    return dataclasses.replace(cat, **{key: dataclasses.replace(family, models=family.models + (model,))})
+
+
+def _promoted(cat, key: str, model_id: str):
+    """The default moves, with the guide's words for both models."""
+    family = cat.family(key)
+    words = {family.default: "an earlier default.", model_id: "the default."}
+    models = tuple({**m, "guide": words.get(m["id"], m["guide"])} for m in family.models)
+    return dataclasses.replace(cat, **{key: dataclasses.replace(family, default=model_id, models=models)})
+
+
+def _changed(change: str):
+    """The catalogue after one of gen.HAND's changes."""
+    if change == "mode":
+        mode = {"id": "example-mode", "menu": "made up", "guide_primary": "made up", "guide_sidecar": "made up"}
+        return dataclasses.replace(CAT, modes=CAT.modes + (mode,), menu_order=(*CAT.menu_order, "example-mode"))
+    if change.endswith(" default"):
+        key = change.removesuffix(" default")
+        family = CAT.family(key)
+        version = lambda model: _parts(model)[1]  # noqa: E731
+        other = [m for m in family.ids if m != family.default]
+        return _promoted(CAT, key, next((m for m in other if version(m) != version(family.default)), other[0]))
+    return _with_model(CAT, *{"claude model": ("claude", "claude-example-0"), "openai model": ("openai", "gpt-0-example"),
+                              "gpt version": ("openai", "gpt-0-example")}[change])
+
+
+def _outside(path: str, lines: list[str]) -> list[str]:
+    """The lines the script may not write: everything but its blocks."""
+    keep = [True] * len(lines)
+    for start, stop in gen.spans(path, lines).values():
+        keep[start:stop] = [False] * (stop - start)
+    return [line for line, kept in zip(lines, keep) if kept]
+
+
+def _write(texts: dict[str, str], cat) -> dict[str, list[str]]:
+    """What the script does to every marked copy; the blocks it changed."""
     reached = {}
     for path in gen.FILES:
-        new, changed = gen.render(path, _lines(path), cat)
+        before = texts[path].split("\n")
+        after, changed = gen.render(path, before, cat)
+        assert _outside(path, after) == _outside(path, before), f"{path}: a write changed text outside its markers"
+        assert gen.render(path, after, cat) == (after, []), f"{path}: a second write changed it again"
+        texts[path] = "\n".join(after)
         if changed:
-            reached[path] = set(changed)
-        assert gen.render(path, new, cat)[1] == [], path
-        if key == "openai":
-            _check_gpt_summaries(path, new, cat)
-    for path, names in DEFAULT_SITES[key].items():
-        assert names <= reached.get(path, set()), (path, names, reached.get(path))
-    for path, names in reached.items():
-        assert names <= DEFAULT_SITES[key].get(path, set()) | FOLLOWS_THE_VERSION.get(path, set()), (path, names)
-
-
-# ── a catalogue edit reaches every copy, in one regeneration ────────────────
-
-
-def _with_model(key: str, model_id: str):
-    family = CAT.family(key)
-    model = {"id": model_id, "label": "Example 9", "console": "a made-up model",
-             "menu": "a made-up model", "guide": "a made-up model."}
-    return dataclasses.replace(CAT, **{key: dataclasses.replace(family, models=family.models + (model,))})
-
-
-def _reached(key: str, new_version: bool = False) -> dict[str, list[str]]:
-    shim = "evals/claude_shim.py" if key == "claude" else "evals/codex_shim.py"
-    autostart = "ops/install-shim-autostart" if key == "claude" else "ops/install-codex-shim-autostart"
-    guide = ["models", f"{key} console list"] + (
-        ["codex --model list", "gpt menu summary"] if key == "openai" else [])
-    reached = {SH: ["lists", f"{key} menu"], PS: ["lists", f"{key} menu"], f"{autostart}.sh": ["help"],
-               f"{autostart}.ps1": ["help"], GUIDE: guide, "frontend/src/lib/dreamer.ts": ["dreamer models"],
-               "rust/daemon/harness/goldens/config-knobs.json": ["panel suggestions"], shim: ["/models"],
-               "rust/shim/src/extractor_shim/config.rs": [f"{key} shim models"]}
-    if new_version:  # README names the GPT versions offered
-        reached["README.md"] = ["gpt versions"]
+            reached[path] = changed
     return reached
 
 
-@pytest.mark.parametrize("key,model_id,new_version", [
-    ("claude", "claude-example-9", False),
-    ("openai", "gpt-7-nova", True),
-    ("openai", "gpt-6-nova", False),  # an earlier version's model, offered after a later one
-])
-def test_a_new_model_reaches_every_list_in_one_regeneration(key, model_id, new_version):
-    cat = _with_model(key, model_id)
-    reached = {}
-    for path in gen.FILES:
-        new, changed = gen.render(path, _lines(path), cat)
-        if changed:
-            reached[path] = changed
-            # README names the new version (GPT-7), the rest the id
-            assert (model_id if path != "README.md" else "GPT-7") in "\n".join(new), path
-            # Without regenerating, the copy no longer matches.
-            assert gen.render(path, new, CAT)[1], path
-        if key == "openai":
-            _check_gpt_summaries(path, new, cat)
-        assert gen.render(path, new, cat)[1] == [], f"{path}: a second regeneration changed it again"
-    assert {path: sorted(names) for path, names in reached.items()} == {
-        path: sorted(names) for path, names in _reached(key, new_version).items()}
-    # What a write then prints is every build and re-record, then the knob
-    # pin: the same text, in the same order, as `--steps` after the command.
-    assert gen.steps(set(reached)) == gen.steps()[2:]
-    assert COMMAND in gen.steps()[1] and "test_config_knobs_golden.py" in gen.steps()[-1]
+def _all_problems(texts: dict[str, str], cat) -> dict[tuple[str, str], str]:
+    return {(path, name): problem for path in texts for name, problem in _problems(path, texts[path], cat).items()}
+
+
+def _texts() -> dict[str, str]:
+    return {path: _read(path) for path in sorted({path for path, _ in [*MARKED, *READERS]})}
+
+
+ADDITIONS = {
+    "a Claude model": [("claude", "claude-example-0")],
+    "a new GPT version": [("openai", "gpt-0-example")],
+    "an earlier GPT version's model": [("openai", f"gpt-{_parts(CAT.openai.ids[0])[1]}-example")],
+    "a long id": [("openai", "gpt-0.10-averyveryverylongmadeupname")],
+    "four GPT versions in turn": [("openai", f"gpt-0.{n}-example") for n in range(1, 5)],
+}
+
+
+@pytest.mark.parametrize("added", ADDITIONS.values(), ids=list(ADDITIONS))
+def test_adding_a_model_is_one_catalogue_edit_the_listed_hand_edits_and_one_write(added):
+    """The whole journey `--steps` describes. Before the hand edits the guard
+    names exactly the copies that step lists; after them it is green."""
+    cat, texts = CAT, _texts()
+    for key, model_id in added:
+        offered = {_parts(m)[1] for m in cat.openai.ids}
+        cat = _with_model(cat, key, model_id)
+        due = {f"{key} model"} | ({"gpt version"} if key == "openai" and _parts(model_id)[1] not in offered else set())
+        reached = _write(texts, cat)
+        shell = AUTOSTART[key]
+        assert reached == {
+            SH: sorted([f"{key} menu", "lists"]), PS: sorted([f"{key} menu", "lists"]), f"{shell}.sh": ["help"],
+            f"{shell}.ps1": ["help"], GUIDE: ["models"], gen.CONSOLE: ["dreamer models"], NATIVE: [f"{key} shim models"]}
+        stale = {(hand.path, hand.name) for hand in gen.HAND if due & set(hand.changes)}
+        assert set(_all_problems(texts, cat)) == stale
+        for path, name in sorted(stale):
+            texts[path] = READERS[path, name].add(texts[path], model_id)
+        assert _all_problems(texts, cat) == {}
+        assert _write(texts, cat) == {}
+
+
+@pytest.mark.parametrize("key,stem", [("claude", "claude-"), ("openai", "gpt-0-")])
+def test_an_id_of_any_length_reads_back_wherever_the_lines_break(key, stem):
+    """The help comments and the PowerShell lists wrap, so an id's length
+    moves every break after it. Offered or promoted, each reads back."""
+    paths = [f"{AUTOSTART[key]}.sh", f"{AUTOSTART[key]}.ps1", PS]
+    for length in range(2, 60):
+        offered = _with_model(CAT, key, stem + "x" * length)
+        for cat in (offered, _promoted(offered, key, stem + "x" * length)):
+            for path in paths:
+                lines = gen.render(path, _read(path).split("\n"), cat)[0]
+                assert _problems(path, "\n".join(lines), cat) == {}
+                assert gen.render(path, lines, cat) == (lines, [])
+
+
+@pytest.mark.parametrize("key,promoted", [(key, model) for key in ("claude", "openai")
+                                          for model in _default_first(CAT.family(key))[1:]])
+def test_promoting_any_model_reaches_every_copy_that_names_the_default(key, promoted):
+    """Whichever model is today's default. The marked copies follow in one
+    write, the hand-kept ones are exactly the listed ones, and swapping the
+    two ids there is enough."""
+    was = CAT.family(key).default
+    cat, texts = _promoted(CAT, key, promoted), _texts()
+    reached = _write(texts, cat)
+    default = "managed claude default" if key == "claude" else "codex default"
+    shell = AUTOSTART[key]
+    assert reached == {
+        SH: sorted([f"{key} menu", "lists"]), PS: sorted([f"{key} menu", "lists"]),
+        f"{shell}.sh": ["default", "empty model", "help"],
+        f"{shell}.ps1": ["default", "help"], GUIDE: ["models"], NATIVE: [default]}
+    listed = {(hand.path, hand.name) for hand in gen.HAND if f"{key} default" in hand.changes}
+    same_version = _parts(promoted)[1] == _parts(was)[1]
+    assert set(_all_problems(texts, cat)) == listed - (
+        {("evals/codex_shim.py", "GPT version served")} if same_version else set())
+    for path in {path for path, _ in listed}:
+        swapped = re.sub(rf"(?<![\w.-])(?:{re.escape(was)}|{re.escape(promoted)})(?![\w-]|\.\w)",
+                         lambda match: promoted if match[0] == was else was, texts[path])
+        if path not in gen.FILES:
+            texts[path] = swapped.replace(f"serving GPT-{_parts(was)[1]} via", f"serving GPT-{_parts(promoted)[1]} via")
+        else:  # the guide: only the text outside the marked lists is a person's
+            texts[path] = "\n".join(gen.render(path, swapped.split("\n"), cat)[0])
+    assert _all_problems(texts, cat) == {}
 
 
 def test_check_names_the_stale_file_and_the_command_and_keeps_line_endings(tmp_path):
@@ -357,167 +775,19 @@ def test_check_names_the_stale_file_and_the_command_and_keeps_line_endings(tmp_p
     assert gen.report(gen.plan(tmp_path)) == []
     catalogue = tmp_path / gen.CATALOGUE
     catalogue.write_bytes(catalogue.read_bytes().replace(
-        b"[family.openai]", b'[[family.claude.model]]\r\nid = "claude-example-9"\r\nlabel = "Example 9"\r\n'
+        b"[family.openai]", b'[[family.claude.model]]\r\nid = "claude-example-0"\r\nlabel = "Example 9"\r\n'
         b'console = "a made-up model"\r\nmenu = "a made-up model"\r\nguide = "a made-up model."\r\n\r\n'
         b"[family.openai]"))
     results = gen.plan(tmp_path)
     lines = gen.report(results)
     assert lines[-1] == f"Run `{COMMAND}`."
-    assert f"{SH}: lists, claude menu differ from {gen.CATALOGUE}" in lines
-    assert {line.split(":")[0] for line in lines[:-1]} == set(_reached("claude"))
+    assert f"{SH}: claude menu, lists differ from {gen.CATALOGUE}" in lines
+    assert len(lines) == 8
     for result in results:
         assert result.data.count(b"\n") == result.data.count(b"\r\n"), result.path
 
 
-# ── readers independent of the generator ────────────────────────────────────
-
-
-def _ordered_family(models: list[str], prefix: str) -> list[str]:
-    # claude-only / claude-fallback are modes, not models.
-    return [m for m in models if m.startswith(prefix) and not m.endswith(("-only", "-fallback"))]
-
-
-def _sh_list(name: str) -> list[str]:
-    match = re.search(rf'(?m)^{name}="([^"]*)"$', _read(SH))
-    assert match, f"{SH} has no {name}=\"...\" list"
-    return match.group(1).split()
-
-
-def _ps_list(name: str) -> list[str]:
-    match = re.search(rf"(?ms)^\${name} = @\((.*?)\)$", _read(PS))
-    assert match, f"{PS} has no ${name} = @(...) list"
-    return re.findall(r'"([^"]+)"', match.group(1))
-
-
-def _menu_block(text: str, start: str, end: str) -> str:
-    assert start in text, start
-    return text.replace("\r\n", "\n").split(start, 1)[1].split(end, 1)[0]
-
-
-def _menu(rel: str, start: str, end: str) -> list[str]:
-    """Names a menu offers, in order: `  N) name ...` lines."""
-    return re.findall(r'(?m)^\s*(?:echo|Write-Host) "  \d+\) ([\w.-]+)', _menu_block(_read(rel), start, end))
-
-
-def _autostart(rel: str, family: str) -> list[str]:
-    # The help comment may wrap: read from the label to "(the list ...".
-    match = re.search(rf"(?s)#\s+{family} models:(.*?)\(the list", _read(rel))
-    assert match, f"{rel} has no '# {family} models: ... (the list ...)' help text"
-    return re.findall(MODEL, match.group(1))
-
-
-def _guide_section() -> str:
-    text = _read(GUIDE)
-    assert "\n## Extractor modes and dreamer models\n" in text
-    return text.split("\n## Extractor modes and dreamer models\n", 1)[1].split("\n## ", 1)[0]
-
-
-def _guide_entries(family: str) -> list[tuple[str, str]]:
-    """(model, text) per `  - \\`model\\`: text` item under `- Family:`.
-    One item per model: an id mentioned inside another item's prose does not
-    count as an entry."""
-    section = _guide_section()
-    assert len(re.findall(rf"(?m)^- {family}:$", section)) == 1, f"dreaming.md names '- {family}:' twice"
-    match = re.search(rf"(?m)^- {family}:\n((?:  .*\n)+)", section)
-    assert match, f"dreaming.md has no '- {family}:' list"
-    entries = re.findall(rf"(?m)^  - `({MODEL})`:(.*(?:\n    .*)*)", match.group(1))
-    assert entries, f"dreaming.md's {family} list has no '  - `model`:' items"
-    return entries
-
-
-def _guide_default(family: str) -> str:
-    defaults = [model for model, text in _guide_entries(family) if text.lstrip().startswith("the default")]
-    assert len(defaults) == 1, f"dreaming.md's {family} list names {defaults} as the default"
-    return defaults[0]
-
-
-def _guide_modes() -> list[str]:
-    return re.findall(r"(?m)^\| `([a-z-]+)` \|", _guide_section())
-
-
-def _console_models() -> list[str]:
-    block = _read("frontend/src/lib/dreamer.ts").split("export const DREAMER_MODELS = [", 1)[1].split("];", 1)[0]
-    return re.findall(rf'id: "({MODEL})"', block)
-
-
-def _panel_suggestions() -> list[str]:
-    """The Extractor panel's suggestions: the knob table the daemon embeds
-    (``rust/daemon/src/config_io.rs`` includes this file)."""
-    knobs = json.loads(_read("rust/daemon/harness/goldens/config-knobs.json"))["knobs"]
-    (item,) = [k["item"] for k in knobs if k["item"]["path"] == gen.KNOB]
-    return [name for name in item["suggestions"] if re.fullmatch(MODEL, name)]
-
-
-def _shim_models(rel: str) -> list[str]:
-    block = _read(rel).split('"/v1/models", "/models"', 1)[1].split("])]", 1)[0]
-    return re.findall(rf'"({MODEL})"', block)
-
-
-def _native_models(kind: str) -> list[str]:
-    block = re.search(rf"Self::{kind} => &\[(.*?)\]", _read("rust/shim/src/extractor_shim/config.rs"), re.S)
-    assert block, f"native extractor has no {kind} model list"
-    return re.findall(rf'"({MODEL})"', block.group(1))
-
-
-@pytest.mark.parametrize("key,prefix,heading,menu,sh_name,ps_name,autostart,label,shim,kind", [
-    ("claude", "claude-", "Claude", "Which Claude model", "CLAUDE_MODELS", "claudeModels",
-     "ops/install-shim-autostart", "Claude", "evals/claude_shim.py", "Claude"),
-    ("openai", "gpt-", "OpenAI", "Which GPT model", "OPENAI_MODELS", "openaiModels",
-     "ops/install-codex-shim-autostart", "OpenAI", "evals/codex_shim.py", "Codex"),
-])
-def test_each_model_list_is_the_catalogue_in_its_order(key, prefix, heading, menu, sh_name, ps_name, autostart,
-                                                       label, shim, kind):
-    family = CAT.family(key)
-    installer, console, shims = family.installer_order, family.ids, family.shims_order
-    assert installer[0] == family.default
-    sources = {
-        f"{SH} {sh_name}": (_sh_list(sh_name), installer),
-        f"{PS} ${ps_name}": (_ps_list(ps_name), installer),
-        f"{SH} menu": (_menu(SH, f'echo "{menu}', 'step "Dreamer model'), installer),
-        f"{PS} menu": (_menu(PS, f'Write-Host "{menu}', 'Step "Dreamer model'), installer),
-        f"{autostart}.sh help": (_autostart(f"{autostart}.sh", label), installer),
-        f"{autostart}.ps1 help": (_autostart(f"{autostart}.ps1", label), installer),
-        GUIDE: ([model for model, _ in _guide_entries(heading)], installer),
-        "dreamer.ts DREAMER_MODELS": (_ordered_family(_console_models(), prefix), console),
-        "config-knobs extractor_model_override": (_ordered_family(_panel_suggestions(), prefix), console),
-        f"{shim} /models": (_shim_models(shim), shims),
-        f"native {kind} /models": (_native_models(kind), shims),
-    }
-    if key == "openai":
-        sources[f"{GUIDE} installer summary"] = (_summary_ids(_read(GUIDE)), installer)
-        sources["README.md GPT versions"] = (_readme_versions(_read("README.md")), _versions(installer))
-    for where, (found, want) in sources.items():
-        assert found == want, f"{where}: {found} is not {want}"
-
-
-def _summary_ids(text: str) -> list[str]:
-    """The guide's "It prompts for the GPT dreamer (...)" as ids, in order."""
-    summary = re.search(r"It prompts for the GPT dreamer \((.*?)\)\.", " ".join(text.split()))
-    return [f"gpt-{version}-{name.lower()}" for group in summary.group(1).split(", ")
-            for version, names in [group.removeprefix("GPT-").split(" ", 1)] for name in names.split(" / ")]
-
-
-def _readme_versions(text: str) -> list[str]:
-    versions = re.search(r"ChatGPT plan: (.*?) \(`gpt-", " ".join(text.split()))
-    return re.findall(r"GPT-([\d.]+)", versions.group(1))
-
-
-def _versions(models: list[str]) -> list[str]:
-    return list(dict.fromkeys(m.split("-")[1] for m in models))
-
-
-def _check_gpt_summaries(path: str, lines: list[str], cat) -> None:
-    """The independent readers agree with a regenerated copy too."""
-    if path == GUIDE:
-        assert _summary_ids("\n".join(lines)) == cat.openai.installer_order
-    if path == "README.md":
-        assert _readme_versions("\n".join(lines)) == _versions(cat.openai.installer_order)
-
-
-def _one(pattern: str, rel: str) -> str:
-    match = re.search(pattern, _read(rel))
-    assert match, f"{rel}: no match for {pattern!r}"
-    return match.group(1)
+# ── decisions and behaviour ──────────────────────────────────────────────────
 
 
 # Maintainer decisions: claude-opus-5-5 promoted 2026-09-29 on the paired
@@ -525,72 +795,11 @@ def _one(pattern: str, rel: str) -> str:
 # gpt-5.6-terra stays until a ladder run measures GPT-6. A default moves only
 # with a measured ladder run, recorded here and in the catalogue's
 # default_decision.
-@pytest.mark.parametrize("family,prefix,sh_autostart,ps_autostart,default", [
-    ("Claude", "claude-", "ops/install-shim-autostart.sh", "ops/install-shim-autostart.ps1",
-     "claude-opus-5-5"),
-    ("OpenAI", "gpt-", "ops/install-codex-shim-autostart.sh",
-     "ops/install-codex-shim-autostart.ps1", "gpt-5.6-terra"),
-])
-def test_every_place_names_the_same_default(family, prefix, sh_autostart, ps_autostart, default):
-    """A default is promoted in one change: the catalogue with its recorded
-    decision, the autostart scripts' own default, the installers' menu entry
-    1 (Enter) and non-interactive choice, the guide's '(the default' model,
-    and the shims' launch defaults all agree."""
-    key = "claude" if family == "Claude" else "openai"
+@pytest.mark.parametrize("key,default", [("claude", "claude-opus-5-5"), ("openai", "gpt-5.6-terra")])
+def test_every_place_names_the_same_default(key, default):
+    """The catalogue's default is the recorded decision; the tests above hold
+    every copy that names it to the catalogue."""
     assert CAT.family(key).default == default and default in CAT.family(key).decision
-    shim_prefix = "CLAUDE" if key == "claude" else "CODEX"
-    native = (r'Kind::Claude if managed => "([^"]+)"' if key == "claude" else r'Kind::Codex => "([^"]+)"')
-    installer = "ops/install-shim-autostart" if key == "claude" else "ops/install-codex-shim-autostart"
-    names = {
-        f"{sh_autostart} MODEL=": _one(rf'(?m)^MODEL="({prefix}[^"]+)"$', sh_autostart),
-        f"{ps_autostart} $Model =": _one(rf'\[string\]\$Model = "({prefix}[^"]+)"', ps_autostart),
-        # (?!only|fallback): the extractor-mode menu's "1) claude-only" is a mode.
-        f"{SH} menu 1)": _one(rf'(?m)^\s*echo "  1\) ({prefix}(?!only\b|fallback\b)[\w.-]+)', SH),
-        f"{PS} menu 1)": _one(rf'(?m)^\s*Write-Host "  1\) ({prefix}(?!only\b|fallback\b)[\w.-]+)', PS),
-        f"{SH} non-interactive": _one(rf'(?m)^\s*else\n\s*MODEL=({prefix}[\w.-]+)\n', SH),
-        f"{PS} non-interactive": _one(rf'\}} else \{{\r?\n\s*\$Model = "({prefix}[\w.-]+)"', PS),
-        GUIDE: _guide_default(family),
-        # the fallback an empty --model (installer pass-through) lands on
-        f"{sh_autostart} empty --model": _one(rf'(?m)^\[ -n "\$MODEL" \] \|\| MODEL="({prefix}[^"]+)"$',
-                                              sh_autostart),
-        "ops/shim_autostart.py": _one(rf'"installer": "{installer}",\s*"defaults": \{{[^}}]*?"model": "([^"]+)"',
-                                      "ops/shim_autostart.py"),
-        "ops/.env.example": _one(rf"(?m)^#PSEUDOLIFE_{shim_prefix}_SHIM_MODEL=(\S+)$", "ops/.env.example"),
-        "native shim launch default": _one(native, "rust/shim/src/extractor_shim/config.rs"),
-    }
-    if key == "openai":  # the Python Claude shim's claude-sonnet-5 is the unmanaged launch default, not this
-        names["evals/codex_shim.py --model"] = _one(r'add_argument\("--model", default="([^"]+)"\)',
-                                                    "evals/codex_shim.py")
-    assert set(names.values()) == {default}, names
-
-
-def _validate_set(rel: str) -> list[str]:
-    params = _read(rel).split("param(", 1)[1].split("[string]$Extractor", 1)[0]
-    return re.findall(r'"([a-z-]*)"', params.split("[ValidateSet(", 1)[1])
-
-
-def test_the_extractor_mode_list_is_one_list():
-    modes = CAT.mode_ids
-    assert {"sidecar", "claude-only", "endpoint"} <= set(modes)
-    usage = _read(SH).split("# >>> usage >>>", 1)[1].split("# <<< usage <<<", 1)[0]
-    header = _read(PS).split("param(", 1)[0]
-    listed = lambda text: re.findall(r"(?m)^#   ([a-z][a-z-]*[a-z]) {2,}\S", text.split(  # noqa: E731
-        "# Extractor modes (spec:", 1)[1].split("# The earlier spellings", 1)[0])
-    state = _read("rust/shim/src/cli/installer/state.rs").split("const MODES:", 1)[1].split("];", 1)[0]
-    sources = {
-        f"{SH} EXTRACTOR_MODES": (_sh_list("EXTRACTOR_MODES"), modes),
-        f"{PS} $extractorModes": (_ps_list("extractorModes"), modes),
-        f"{SH} menu": (_menu(SH, 'echo "Which dream extractor', "\nfi\n"), list(CAT.menu_order)),
-        f"{PS} menu": (_menu(PS, 'Write-Host "Which dream extractor', "\n}\n"), list(CAT.menu_order)),
-        f"{SH} usage": (listed(usage), list(CAT.usage_order)),
-        f"{PS} header": (listed(header), list(CAT.usage_order)),
-        f"{PS} -Extractor ValidateSet": (_validate_set(PS), ["", *modes, *CAT.aliases]),
-        "ops/install.ps1 -Extractor ValidateSet": (_validate_set("ops/install.ps1"), ["", *modes, *CAT.aliases]),
-        GUIDE: (_guide_modes(), modes),
-        "rust/shim/src/cli/installer/state.rs MODES": (re.findall(r'"([a-z-]+)"', state), modes),
-    }
-    for where, (found, want) in sources.items():
-        assert found == want, f"{where}: {found} is not {want}"
 
 
 @pytest.mark.parametrize("old,mode", [("sonnet-only", "claude-only"), ("sonnet-fallback", "claude-fallback"),
@@ -601,44 +810,41 @@ def test_the_old_mode_names_survive_only_as_aliases(old, mode):
     assert CAT.aliases[old] == mode
     assert f"    {old}) extractor_alias={mode} ;;" in _read(SH)
     assert f'"{old}" = "{mode}"' in _read(PS)
-    assert old in _validate_set(PS) and old in _validate_set("ops/install.ps1")
-    assert old not in _sh_list("EXTRACTOR_MODES")
-    assert old not in _ps_list("extractorModes")
-    assert old not in _guide_modes()
+    named = lambda path, name: MARKED[path, name][0](_in_block(name, _read(path)))  # noqa: E731
+    assert old in named(PS, "validate set") and old in named("ops/install.ps1", "validate set")
+    for path, name in ((SH, "lists"), (PS, "lists"), (GUIDE, "mode table"),
+                       ("rust/shim/src/cli/installer/state.rs", "installer modes")):
+        assert old not in named(path, name)
     assert old not in CAT.mode_ids
 
 
-# (installer, block start, block end, offered line, chosen line, Enter line)
+# offered line, chosen line, Enter line
 _SH_MENU = (r'(?m)^\s*echo "  (\d+)\) ([\w.-]+)',
             r'(?m)^\s*(?:""\|)?(\d+)\) (?:MODEL|EXTRACTOR)=([\w.-]+) ;;',
             r'(?m)^\s*""\|(\d+)\) (?:MODEL|EXTRACTOR)=([\w.-]+) ;;')
 _PS_MENU = (r'(?m)^\s*Write-Host "  (\d+)\) ([\w.-]+)',
             r'(?m)^\s*"(\d+)" \{ \$(?:Model|Extractor) = "([\w.-]+)" \}',
             r'(?m)^\s*(?:\{ \$_ -in "", "(\d+)" \}|""()) \{ \$(?:Model|Extractor) = "([\w.-]+)" \}')
-_MENUS = [
-    (SH, _SH_MENU, 'echo "Which dream extractor', "\nfi\n", "sidecar"),
-    (SH, _SH_MENU, 'echo "Which Claude model', 'step "Dreamer model', "claude-opus-5-5"),
-    (SH, _SH_MENU, 'echo "Which GPT model', 'step "Dreamer model', "gpt-5.6-terra"),
-    (PS, _PS_MENU, 'Write-Host "Which dream extractor', "\n}\n", "sidecar"),
-    (PS, _PS_MENU, 'Write-Host "Which Claude model', 'Step "Dreamer model', "claude-opus-5-5"),
-    (PS, _PS_MENU, 'Write-Host "Which GPT model', 'Step "Dreamer model', "gpt-5.6-terra"),
-]
 
 
-@pytest.mark.parametrize("rel,patterns,start,end,enter", _MENUS,
-                         ids=lambda v: v if isinstance(v, str) and "Which" in v else None)
-def test_each_menu_number_picks_the_name_it_shows(rel, patterns, start, end, enter):
+@pytest.mark.parametrize("rel,patterns", [(SH, _SH_MENU), (PS, _PS_MENU)], ids=["sh", "ps1"])
+@pytest.mark.parametrize("question,ends,enter", [
+    ("Which dream extractor", ("\nfi\n", "\n}\n"), "sidecar"),
+    ("Which Claude model", ('step "Dreamer model', 'Step "Dreamer model'), CAT.claude.default),
+    ("Which GPT model", ('step "Dreamer model', 'Step "Dreamer model'), CAT.openai.default),
+], ids=["mode", "claude", "openai"])
+def test_each_menu_number_picks_the_name_it_shows(rel, patterns, question, ends, enter):
     """A menu line `N) name` and the case arm for N must name the same thing,
     and Enter must pick what the prompt says, so reordering a menu cannot
     leave the number a user types pointing at a different model."""
     offered_pat, chosen_pat, enter_pat = patterns
-    block = _menu_block(_read(rel), start, end)
+    block = _only(rf'(?s)"{question}(.*?){re.escape(ends[rel == PS])}', _read(rel))
     offered = dict(re.findall(offered_pat, block))
     chosen = dict(re.findall(chosen_pat, block))
     [pick] = re.findall(enter_pat, block)
     if pick[0]:  # PowerShell's `{ $_ -in "", "1" }` arm is choice 1 too
         chosen.setdefault(pick[0], pick[-1])
-    assert offered and offered == chosen, (rel, start, offered, chosen)
-    assert pick[-1] == enter, (rel, start, pick)
+    assert offered and offered == chosen, (rel, question, offered, chosen)
+    assert pick[-1] == enter, (rel, question, pick)
     number = next(n for n, name in offered.items() if name == enter)
-    assert re.search(rf"Choose [\d/-]+ \(Enter = {number}\b", block), (rel, start, number)
+    assert re.search(rf"Choose [\d/-]+ \(Enter = {number}\b", block), (rel, question, number)

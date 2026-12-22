@@ -987,9 +987,13 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<Option<Config>, String> {
         (
             "model".into(),
             match kind {
+                // >>> extractor catalogue: managed claude default >>>
                 Kind::Claude if managed => "claude-opus-5-5",
+                // <<< extractor catalogue: managed claude default <<<
                 Kind::Claude => "claude-sonnet-5",
+                // >>> extractor catalogue: codex default >>>
                 Kind::Codex => "gpt-5.6-terra",
+                // <<< extractor catalogue: codex default <<<
             }
             .into(),
         ),
