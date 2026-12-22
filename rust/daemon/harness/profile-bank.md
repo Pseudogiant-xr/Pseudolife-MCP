@@ -2,25 +2,54 @@
 
 ## Baseline on 19 December 2026
 
+**This profile ran with cross-encoder reranking on. The product ships
+with it off.** The driver set `memory.reranker.enabled: true`, and
+the default is `false`. The search, recall and search concurrency
+figures therefore do not describe a default install. Do not subtract
+the reranking time to estimate one, because the recorded intervals
+overlap. A measurement at the default setting is planned in
+[#1533](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/1533).
+
 The maintainer accepted this engineering profile as an exception on
 20 December 2026. It is not a registered benchmark claim. The eight
 private-run figures checked by CI come from one run whose driver kept
 only summaries. No raw samples exist to recompute those figures. CI
 checks the document against the committed summary at
 `rust/daemon/harness/profile-bank.json`, including two synthetic RSS
-figures. That check verifies transcription, not the measurements.
+figures and the reranking setting. That check verifies transcription,
+not the measurements.
 
-Eight concurrent searches completed **0.729 searches/s**, almost the
-same as one (0.730). Their p95 rose from 1.68 to 11.09 seconds. The
-outer search mutex accounted for most of the additional time in the
-instrumented run. Reranking dominated the work inside it.
+With reranking on, eight concurrent searches completed
+**0.729 searches/s**, almost the same as one (0.730). Their p95 rose
+from 1.68 to 11.09 seconds. The outer search mutex accounted for most of
+the additional time in the instrumented run. Reranking dominated the
+work inside it.
 
 The expectation was that inference, PostgreSQL and extraction would
 dominate, leaving room to improve concurrency, memory and tail latency.
 The first two depended on the operation. Reranking took 82% of mean
-search time and 69% of recall time. PostgreSQL first-response intervals
-accounted for 93% of the session-start hook. The extractor was a fixed
-local stub, so the cost of a real extractor remains unknown.
+search time and 69% of recall time in this run, which had switched it
+on. PostgreSQL first-response intervals accounted for 93% of the
+session-start hook. The extractor was a fixed local stub, so the cost of
+a real extractor remains unknown.
+
+### What the reranking setting affects
+
+Traced in the product source at `555d57079`:
+
+- **Search and recall follow the setting.** Every figure in their rows
+  and in the concurrency table was measured with reranking on, including
+  the stages other than reranking.
+- **The other timed operations never call the reranker**, at either
+  setting: store, fact get and set, the session-start hook, both dream
+  runs, the shim, the CLI commands and the number-text reads. Their
+  figures still carry the other conditions below, and any indirect
+  effect of the reranked calls around them was not measured.
+- **Readiness does not wait for the reranker.** The daemon loads its
+  model in the background at either setting.
+- **The effect on memory is unknown.** The warm-up search after each
+  start follows the setting, as do the searches in the workload. No RSS
+  figure here, idle or peak, can be taken as the default's.
 
 ### Conditions and scope
 
@@ -43,8 +72,9 @@ significant figures, with positive counts below 100 shown as “under
 Credentials were replaced or cleared. Client sessions and all six
 coordination tables started empty, including the roster, messages,
 events, leases, waiters and wakes. Hook timing therefore excludes the
-cost of a populated board. The daemon used generated settings and
-fixture-only dream eligibility. No archived settings were loaded.
+cost of a populated board. The daemon used generated settings, with
+reranking on and fixture-only dream eligibility. No archived settings
+were loaded.
 
 One untimed start initialized the template with the run's writer.
 Each row below starts a new process with a fresh home on a separate
@@ -54,6 +84,7 @@ The lifetime high-water mark includes startup and is only an upper
 bound on resident memory during the workload. The private run recorded
 idle VmRSS and lifetime VmHWM. It did not sample workload RSS separately,
 and no further private run was authorized. RSS is in millions of KiB. Load is the one-minute average at each end.
+All five runs had reranking on, which is not the default.
 
 | Run | Ready (s) | Idle RSS | Lifetime peak RSS | Load |
 | --- | ---: | ---: | ---: | --- |
@@ -69,12 +100,13 @@ Each row has 40 calls in milliseconds on the clean build. With 40
 samples p95 is the 38th sorted observation. The maximum matters here,
 especially for the fixed claim. The aggregate cannot identify the
 cause of its 100-second outlier. Neither dream run needed a retry.
+Search and recall ran with reranking on, which is not the default.
 
 | Operation | Minimum | p50 | p95 | Maximum |
 | --- | ---: | ---: | ---: | ---: |
 | Store | 91.13 | 100.43 | 120.66 | 475.30 |
-| Search | 768.43 | 1497.74 | 1750.19 | 1882.80 |
-| Recall | 654.87 | 5694.55 | 20695.52 | 20906.47 |
+| Search, reranking on | 768.43 | 1497.74 | 1750.19 | 1882.80 |
+| Recall, reranking on | 654.87 | 5694.55 | 20695.52 | 20906.47 |
 | Fact set | 65.63 | 78.99 | 97.03 | 1722.65 |
 | Fact get, reused session | 1.48 | 1.76 | 10.33 | 16.71 |
 | Session-start hook | 729.33 | 773.48 | 911.45 | 1625.70 |
@@ -100,12 +132,13 @@ Mean milliseconds per call in the separate instrumented run. JSON sums
 input prefixing, parsing, restoration and the two output timers. A dash
 means no interval was recorded. The [artifact](profile-bank.json) also
 reports transaction waits and hold times. The intervals overlap.
+Search and recall ran with reranking on, which is not the default.
 
 | Operation | Total | Embed | Rerank | PostgreSQL | JSON | TX held |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | store | 114.390 | 92.845 | — | 2.238 | 0.020 | 2.343 |
-| search | 1402.743 | 14.615 | 1145.009 | 8.881 | 0.107 | 22.335 |
-| recall | 7162.578 | 140.952 | 4965.717 | 51.338 | 0.061 | 542.471 |
+| search, reranking on | 1402.743 | 14.615 | 1145.009 | 8.881 | 0.107 | 22.335 |
+| recall, reranking on | 7162.578 | 140.952 | 4965.717 | 51.338 | 0.061 | 542.471 |
 | fact_set | 85.343 | 53.581 | — | 25.660 | 0.035 | 29.883 |
 | fact_get | 1.909 | — | — | 1.255 | 0.023 | 1.356 |
 | hook | 872.004 | — | — | 814.110 | — | 848.009 |
@@ -113,12 +146,13 @@ reports transaction waits and hold times. The intervals overlap.
 
 ### Search concurrency
 
+Reranking was on for every search here, which is not the default.
 Each width ran 40 searches total over the same eight repeated queries.
 The embedding cache was warm. No embedding calls were recorded during
 these groups. Throughput and p95 are clean measurements. Lock columns
 are mean milliseconds per call from the instrumented build.
 
-| Clients | Searches/s | p95 (ms) | Search wait | Search held | Writer wait | Writer held |
+| Clients, reranking on | Searches/s | p95 (ms) | Search wait | Search held | Writer wait | Writer held |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 0.730 | 1683.14 | 0.000 | 1367.496 | 0.001 | 1349.343 |
 | 2 | 0.726 | 3368.91 | 1347.436 | 1368.146 | 0.001 | 1349.649 |
@@ -133,6 +167,10 @@ with saves, including through cancellation. At eight clients the outer
 wait averaged 8.75 seconds while the writer wait was 0.23 ms. Removing
 the outer guard alone could move the queue to the writer.
 
+Searches take both locks at either setting. How long they hold them at
+the default, and so how much concurrent searches queue there, was not
+measured.
+
 ### Preserving number text
 
 On a fact read with one numeric metadata key, prefixing and restoring
@@ -143,15 +181,19 @@ the pair took **0.145 ms** of 3.629 ms (4.0%). Parsing itself took
 
 ### Next measurements
 
-1. Profile recall's repeated ranking and search's serialized ranking
-   together. Check whether scoring can run outside both locks while
-   keeping counter commits and telemetry ordered.
-2. Trace the session-start hook's database requests. Compare a populated
+1. Measure search, recall and search concurrency with reranking off, the
+   default ([#1533](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/1533)).
+   The search and recall figures above cannot show what to improve there.
+2. With reranking on, profile recall's repeated ranking and search's
+   serialized ranking together. Check whether scoring can run outside
+   both locks while keeping counter commits and telemetry ordered.
+3. Trace the session-start hook's database requests. Compare a populated
    board with an empty one and count round trips before changing queries.
-3. Repeat the fixed-claim tail and sample memory over time. Peak RSS
+4. Repeat the fixed-claim tail and sample memory over time. Peak RSS
    alone cannot distinguish persistent allocations from startup peaks.
-   Session reuse may help frequent small reads. The observed JSON share
-   gives little reason to prioritize changing number handling.
+   Session reuse may help frequent small reads. The JSON share observed
+   on fact reads gives little reason to prioritize changing number
+   handling.
 
 ## Reproduce the synthetic workload
 
@@ -192,6 +234,11 @@ database. Use a multiple of eight for `RUNS`. Eight checks the wiring.
 The synthetic workload starts empty and grows through stores, so its
 times do not estimate performance on a populated bank.
 
+The launcher also switches reranking on, through the config that
+`environment` in [profile_start.py](profile_start.py) writes. Its search,
+recall, concurrency and memory results do not describe a default install
+either. State the setting beside any figure taken from it.
+
 PostgreSQL runs in a new container with networking disabled. The
 unprivileged driver enters only that network namespace. It starts the
 daemon, shim and fixed extractor stub on the same loopback interface.
@@ -206,12 +253,14 @@ container and volume before repeating.
 
 On the same class of Linux guest, driver `e9fbd4be8` with the original
 release binaries sampled VmRSS every 100 ms during the eight-iteration
-main workload. The synthetic clone started at 10,598,079 bytes with
-zero entries and facts, 11 relations, three metadata rows, one
-coordination event and one retrieval event. All other tables were empty.
+main workload, again with `memory.reranker.enabled: true`. The synthetic
+clone started at 10,598,079 bytes with zero entries and facts, 11
+relations, three metadata rows, one coordination event and one retrieval
+event. All other tables were empty.
 The maximum of 43 workload samples was **2,017,624 KiB**, compared with
 1,944,276 KiB idle. Short peaks can fall between samples. This verifies
-the sampler only. It cannot estimate the populated bank's workload RSS.
+the sampler only. It cannot estimate the workload RSS of a populated
+bank or of the default setting.
 
 ## Repeating the populated run with an authorized seed
 
@@ -245,8 +294,9 @@ server. Use the same lease and board checks as above.
    input files immediately after verification. Never load archived
    configuration, tokens or keys.
 4. Set `RUNS=40`. Keep the generated config, stub, one writer and new
-   home per cell. Prime once, rename `profile` to `profile_template`,
-   then create `profile` from that template before each cell. Drop only
+   home per cell. That config switches reranking on, as in the baseline,
+   so report the setting with the results. Prime once, rename `profile`
+   to `profile_template`, then create `profile` from that template before each cell. Drop only
    the disposable clone after its process exits. Run main, instrumented
    main, empty, claim and instrumented claim in order. Give each a
    distinct directory, passing the corresponding mode and binary
@@ -281,8 +331,9 @@ with a ready database, embedder and completed initialization, polled
 every 25 ms. Idle RSS is sampled one second later. The high-water mark
 includes startup and the workload. The driver probes fact get and set
 before the measured loop. Each iteration interleaves a store, search,
-recall, fact set and session-start hook. Only stores the daemon accepted enter the store distribution. A filtered
-store gets a new random suffix, up to four attempts total. The result
+recall, fact set and session-start hook. The generated config switches
+reranking on for the searches and recalls. Only stores the daemon
+accepted enter the store distribution. A filtered store gets a new random suffix, up to four attempts total. The result
 records the filtered count.
 
 The two dream runs come last, each on its own clone. Each iteration
@@ -338,6 +389,9 @@ on drop. Send only the timers to the daemon log alongside the driver's
 | Search order | Wait for `search_guard`, then its lifetime in `read/search_route.rs`, including the cortex block |
 | Ranking writer | Wait for `ready.write`, then its lifetime through blocking ranking, moving the timer with the guard |
 | Transactions | Wait for and lifetime of the two `TX` acquisitions in `txn.rs` |
+
+The reranking interval exists only because the generated config switches
+reranking on. At the default setting these workloads would record none.
 
 Repeat the main and fixed-claim workloads on fresh clones. Sum each
 stage between the start and end markers and divide by the number of
