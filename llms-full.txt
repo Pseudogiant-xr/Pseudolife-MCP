@@ -10046,22 +10046,30 @@ Pseudolife settings, and a T3 release can change them.
       principal is told only the cause, because the link between the two
       rows is not on its board list. The maintainer is told the address to
       use when the Console lists the row's principal (an owner principal).
-      A retry of a send made before the refusal (the same `request_id`)
-      still answers with its receipt;
+      If no session holds the thread any more (the later session attached
+      without a T3 route, for instance resumed outside T3 Code), the send is
+      still refused, and every sender is told only that. A retry of a send
+      made before the refusal (the same `request_id`) still answers with its
+      receipt. The daemon's own notices and lease grants, and the
+      follow-up the maintainer's withdrawal of an instruction sends to the
+      address that acknowledged it, still reach the earlier address;
     - unread mail waiting on the earlier address moves to the current
       session at its next attach, heartbeat (every 20 seconds while it is
       attached) or receive, in the order it was sent. `receive` shows it
       with `addressed_to` set to the address the sender wrote, the
       sender's `history` keeps that address, one acknowledgement settles
       it, and a retry of the same send answers with a receipt naming where
-      it is now. Mail from the maintainer (its passkey signature names the
-      earlier address) and the daemon's own notices stay on the earlier
-      address, and a copy of a fan-out that already reached the current
-      session is not moved again. While maintainer mail waits there, the
-      current session's attach, heartbeat and `receive` results carry
-      `earlier_address_mail`: for each such address, `agent_id`,
+      it is now (a sender of another principal sees the address it wrote).
+      Mail from the maintainer (its passkey signature names the earlier
+      address) and the daemon's own notices stay on the earlier address,
+      and a copy of a request the thread already received (a fan-out that
+      reached the current session too, or a copy acknowledged on any of the
+      thread's addresses) is not moved again. While maintainer mail waits
+      there, the current session's attach, heartbeat and `receive` results
+      carry `earlier_address_mail`: for each such address, `agent_id`,
       `maintainer_pending` and a `note` asking it to have the maintainer
-      resend that mail;
+      resend that mail; the board also posts that note once into the
+      session's own mailbox as a daemon notice, so its hooks show it;
     - a reply (`reply_to`) to mail from the earlier address may be sent to
       the current session;
     - a park whose `park_clear_by` names the earlier address may be cleared
