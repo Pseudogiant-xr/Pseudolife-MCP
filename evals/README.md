@@ -269,6 +269,8 @@ serves another model, makes the run incomplete instead of being skipped.
 
 ## Offline supersession audit
 
+> **Historical:** `audit_supersessions.py` ran on the frozen Python engine and was deleted on 29 November 2026. Its command below no longer runs.
+
 `audit_supersessions.py` reads a private snapshot and replays uniquely linked
 replacement pairs through the current contradiction detector on CPU. It uses
 persisted vectors and slots; it never calls an embedding model, NLI model,
@@ -5162,6 +5164,8 @@ reversal of the hold decision.
 ---
 
 # Retrieval telemetry, offline replay, and the graph ablation (2026-09-04)
+
+> **Historical:** all three scripts ran on the frozen Python engine and were deleted on 29 November 2026. This introduction describes them as they were.
 
 Three read-only harnesses over a **restored copy** of a live bank. None of
 them touches `pseudolife_memory` or the shared `pseudolife_memory_bench`:

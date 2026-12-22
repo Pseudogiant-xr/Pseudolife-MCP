@@ -20,7 +20,7 @@ backups. Part of the [user guide](../../README.md#documentation).
 | `PSEUDOLIFE_MCP_TRUST_BIND` | _(unset)_ | Set `1` to allow a non-loopback bind without a token when the boundary is external (containerized, loopback-published). The compose daemon sets this; never set it for a host daemon. |
 | `PSEUDOLIFE_MCP_DATA_DIR` | `./data` (cwd-relative) | Holds `config.yaml` and the daemon's state; pre-v57 files left here (such as a ChromaDB document store) are imported by the release update, not by the daemon. The Docker tier's compose file sets it to `/data`, the daemon's state volume. |
 | `PSEUDOLIFE_MCP_CONFIG` | `<data_dir>/config.yaml` if present, else built-ins | Override MIRAS / embedding / memory config. |
-| `PSEUDOLIFE_WRITER_ID` | `unknown` | Identifies this writer on every canonical write (schema v11). The shim forwards it as the `X-PL-Writer` header; the compose daemon defaults to `mcp-client`, and the installer pins `claude-code` / `claude-desktop` / `codex` / `gemini` / `mcp-client` in `ops/.env` per the selected `--client`. Existing installs that predate the client selector should set `PSEUDOLIFE_WRITER_ID=claude-code` in `ops/.env` to keep their writer identity (and any `PSEUDOLIFE_MCP_TIER_MAP` keyed on it) stable. |
+| `PSEUDOLIFE_WRITER_ID` | `unknown` | Identifies this writer on every canonical write (schema v11). The shim forwards it as the `X-PL-Writer` header; the compose daemon defaults to `mcp-client`, and the installer pins `claude-code` / `claude-desktop` / `codex` / `gemini` / `antigravity` / `mcp-client` in `ops/.env` per the selected `--client`. Existing installs that predate the client selector should set `PSEUDOLIFE_WRITER_ID=claude-code` in `ops/.env` to keep their writer identity (and any `PSEUDOLIFE_MCP_TIER_MAP` keyed on it) stable. |
 | `PSEUDOLIFE_MCP_SHARED_HOST` | _(unset)_ | Set `1` on a stdio shim launcher serving multiple cloud/ChatGPT/Dot conversations without a supported per-conversation binding. It registers no board address and refuses mailbox operations, while memory and awareness calls remain available. Writer IDs `claude-desktop` and `tunnel` always use this guard. The operator setting takes precedence over Codex metadata and channel mode; it does not authenticate a caller. See [Delivery and recovery](#delivery-and-recovery). |
 | `PSEUDOLIFE_MCP_AUTOSAVE_SECONDS` | `30` | Interval of the daemon's autosave loop, which saves the counters, access counts and any canonical change whose own save failed (entries write through at each call regardless). |
 | `PSEUDOLIFE_MALLOC_TRIM_SECONDS` | `60` | Daemon on Linux/glibc only (the Docker tier): how often a background thread calls `malloc_trim(0)` to hand back heap memory glibc keeps after embedder encode bursts. Measured 2026-09-23 with four persistent worker threads, 1,007-1,433 MiB of it was still resident at idle with the fp32 embedder (897-1,476 MiB bf16), and a trim took a median 7 ms with no measurable slowdown of the next encode (`evals/results/allocator-trim-pool-20260923.json`, `allocator-trim-probe-20260923.json`, `allocator-trim-latency-20260923.json`). It lowers what the daemon holds after a burst, not the peak of the burst itself. `0` disables. |
@@ -508,7 +508,9 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    `~/.pseudolife-mcp/claude-code.token` and `~/.pseudolife-mcp/gemini.token`.
    A `PSEUDOLIFE_MCP_TOKENS` map entry for that client's principal
    (`claude-code`, `gemini`) wins over the singular token. List a map's
-   principals in `allowed_principals`.
+   principals in `allowed_principals`. Google Antigravity gets a token file
+   of its own too, under a different name
+   ([its token file](providers.md#antigravitys-token-file)).
 3. It registers Claude Code with `PSEUDOLIFE_MCP_TOKEN_FILE` (re-read on every
    call, so a rotation needs no restart), `PSEUDOLIFE_MCP_DAEMON_URL` and
    `PSEUDOLIFE_AGENT_STATE_DIR` (`~/.pseudolife-mcp/claude-code-agents`, which
@@ -1859,9 +1861,10 @@ It is on by default since 2026-09-28 (before that, opt-in with
 coordination adapter is up (on by default with a bearer token, off with
 `PSEUDOLIFE_AGENT_COORDINATION=0`, which stays the master off switch). It
 rings only when the daemon decides a message should wake the task: the task
-is parked with a declared need and the message plausibly clears it, or an
-unparked task receives capped urgent mail with turn state unknown (see the
-`wake` caps under [Experimental agent coordination](#experimental-agent-coordination)).
+is parked with a declared need and the message plausibly clears it, an
+unparked task receives capped urgent mail with turn state unknown, or the
+mail is signed maintainer mail or comes from the project's verified conductor
+(see the `wake` caps under [Experimental agent coordination](#experimental-agent-coordination)).
 Set these in the Pseudolife MCP server's environment, next to
 `PSEUDOLIFE_AGENT_COORDINATION`, to turn it off or to name the CLI:
 
@@ -1898,8 +1901,10 @@ Hook setup sets that approval when you approve the hooks
   eligible daemon `rung` decision, or explicit permission for one capped urgent
   unknown-state bell, with new unshown addressed mail and 30 seconds quiet on
   Pseudolife. The quiet interval is a rate guard, not proof of native idle state.
-  A parked need supplies intended-idle eligibility. Plain mail to an unparked
-  task never rings it. Urgent unparked Codex mail spends the existing urgent,
+  A parked need supplies intended-idle eligibility. Plain peer mail to an
+  unparked task never rings it; signed maintainer mail and the project
+  conductor's mail can, whether or not the task is parked.
+  Urgent unparked Codex mail spends the existing urgent,
   recipient, nightly and stagger caps before any recent-activity hint branch.
   With an armed queue listener, the sender receives `no_path`,
   `reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`
@@ -1907,7 +1912,8 @@ Hook setup sets that approval when you approve the hooks
   `turn state unknown`; it does not prove a turn is idle or interrupt an active
   turn. A known-busy attention hint remains pull/hint delivery. No desktop
   steer route is proved or enabled.
-  Historical database ring grants also require the current live park and
+  Except for those two senders' mail,
+  historical database ring grants also require the current live park and
   retained audit ordering proving the grant follows its latest park update.
   Clearing, expiry or refinement invalidates the old grant, even when clock
   stamps repeat or go backwards. Missing audit evidence stays pending for
@@ -2821,21 +2827,30 @@ it is the text the check-in bench measured, and changes only with a new run.)
 
 **The daemon decides, the shim rings.** `memory_message(action="send")` takes
 two optional fields, `clears` (which parked need the message answers, 120
-characters) and `urgent`, and returns `wake` beside the receipt:
+characters) and `urgent`, and returns `wake` beside the receipt.
+
+Signed maintainer mail and mail from the verified conductor of the
+recipient's project are decided before the rules in this table. Such mail
+rings an active, idle, parked or `done` recipient without `urgent`
+(`reason: maintainer_message` or `conductor`), so it is never `hinted` or
+`withheld`, and never `not_needed` because of a park. It can still answer
+`capped` at its own hourly allowance, or `no_path` when nothing is
+listening. For all other mail:
 
 | `wake.decision` | When | Extra fields |
 | --- | --- | --- |
 | `hinted` | ordinary mail to a recipient that is not parked and acted on the board within `active_seconds` (unparked Codex urgency takes the capped attention branch first); its next tool result carries the mail (a parked session has stopped, so it is decided on its park however recently it parked) | |
 | `not_needed` | the recipient is parked `done` and the mail does not reopen it (`reason: parked_done`; see [Reopening a done park](#reopening-a-done-park)), or has not parked at all or its park has lapsed (`reason: no_park`) and the mail is not `urgent`: it is waiting on nobody, so the mail waits for its next turn (a `clears` changes nothing; there is no need to clear) | `reopen_by` for `parked_done`: who could reopen it |
 | `no_path` | unparked Codex urgency has no proved steer path (`reason: no_steer_path`, `delivery: queue_pending`, `recipient_state: unknown`, `queue_allowed: true` for a capped unknown-state bell), or the mail would ring the recipient, but it has neither a live channel nor a currently armed ring listener; an installed or declared ring capability alone is insufficient | the parked need, if any; `reason: listener_unknown`, `listener_expired` or `listener_rearming` for an unarmed, expired or re-arming ring path; `fallback` (text) and `fallback_paths`, the other ways to reach that client: `codex_doorbell` and `maintainer_types` for a Codex thread, `t3_thread_send`, `claude_desktop_send_message` and `maintainer_types` for a Claude Code session; `reopened` for a reopened done park |
-| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; a done park rings only for the urgent reopen described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` for a done park |
+| `rung` | a live path is armed and the recipient is parked with a need the mail plausibly clears: the sender is `park_clear_by` (or, when that names a lease, released it or let it expire within the last 60 seconds, by the daemon's audit log; never for `maintainer`, an agent id or an id prefix), `park_clear_by` is `anyone`, `clears` names the need (the same words, or one's words as a run of whole words inside the other's, holding a word of four letters or more), or `urgent` within the sender's cap; or a non-Codex recipient has old board activity and is not parked (or its park lapsed) and the mail is `urgent`, within the same sender cap (`reason: urgent`); urgent mail from the maintainer or the maintainer's conductor for the recipient's project is `reason: maintainer` or `conductor` (`delegate` on rows recorded before the role's rename, `coordinator` before 0.16.1) and spends the authority budget instead; a done park rings only for the reopens described under [Reopening a done park](#reopening-a-done-park) | `ring_at`; `reopened: true` for a done park |
 | `pending` | only for a T3 Code recipient the board rings through T3 (schema v61): a path already holds the ring and will send its notice, so the sender does nothing and does not resend (`reason`: `host_starting`, `host_retrying`, `recipient_executor`, `staggered` or `held`) | `route: t3`, `note` |
 | `withheld` | parked with a need the mail does not clear | `park_needs`, `park_clear_by`, `retry` (what would ring it: `urgent`, or `clears` naming the need) |
-| `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`) | the parked need, if any |
+| `capped` | over a cap: `reason` names it (`recipient_hour`, `nightly`, `urgent_sender_hour`, `authority_sender_hour`, or `maintainer_hour` for signed maintainer mail) | the parked need, if any |
 
 `reason` says which branch decided (`active`, `parked_done`, `wake_disabled`,
 `listener_unknown`, `listener_expired`, `listener_rearming`, `no_steer_path`,
-`clearer`, `anyone`, `clears`, `urgent`, `maintainer`, `conductor`,
+`clearer`, `anyone`, `clears`, `urgent`, `maintainer`,
+`maintainer_message`, `conductor`,
 `need_not_cleared`, `no_park`, or a cap). `rung` is evidence of a known armed
 path at send time; it does not mean that a turn started, that the recipient
 read the message, or that it acted.
@@ -2854,7 +2869,7 @@ with `host_satisfied` (the mail was read, the grant is gone or the park no
 longer takes it, and no notice was sent). See
 [Sessions run in T3 Code](#sessions-run-in-t3-code), "Rings through T3".
 
-Chatter never rings, and regular mail never wakes (maintainer decision
+Chatter never rings, and regular peer mail never wakes (maintainer decision
 2026-10-02): a parked recipient rings for mail that clears its need, and
 a non-Codex recipient retains its established urgent ring contract. Unparked
 Codex urgency spends the sender's urgent allowance (the authority budget when
@@ -4884,8 +4899,8 @@ through the stdio shim) or pass explicit tier-2 `episode` handles on its
 writes. The installer's shim mode wires **Codex** through the shim by
 default (2026-07-19), and **Gemini CLI** the same way (2026-08-29); each
 first-class provider's registration also carries its own
-`PSEUDOLIFE_WRITER_ID` (`claude-code` / `codex` / `gemini`) so a shared
-bank attributes writes per agent (see
+`PSEUDOLIFE_WRITER_ID` (`claude-code` / `claude-desktop` / `codex` /
+`gemini` / `antigravity`) so a shared bank attributes writes per agent (see
 [the providers guide](providers.md)). ChatGPT connectors and other
 direct-HTTP clients still hit the tier-3 leak.
 

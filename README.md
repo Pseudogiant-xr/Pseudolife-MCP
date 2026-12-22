@@ -127,9 +127,9 @@ The bank with the bundled extractor, external volumes, health-checked
 services, and backup/rollback tooling. It requires:
 
 - Docker, with the compose v2 and buildx plugins;
-- at least one MCP-capable coding agent. Claude Code, Codex, and Gemini CLI
-  are wired end-to-end; anything else gets paste-ready config
-  ([provider matrix](docs/guide/providers.md)).
+- at least one MCP-capable coding agent. The installer registers Claude Code,
+  Claude Desktop, Codex, Gemini CLI and Google Antigravity; anything else
+  gets paste-ready config ([provider matrix](docs/guide/providers.md)).
 
 For Portainer, Dockge, Komodo or a plain compose folder, use the
 [supported external-stack path](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager);
@@ -242,8 +242,9 @@ definitions, and verifies execution. If verification fails, the same
 approval allows the standing memory block as a fallback; setup reports the
 remaining repair step.
 
-Hook-less providers (Gemini CLI and generic agents) are offered the
-standing block.
+Gemini CLI and generic agents have no hooks and are offered the standing
+block. Claude Desktop and Google Antigravity have no hooks and get no
+standing block; the server's own short instructions guide them.
 
 The related flags:
 
@@ -350,7 +351,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, or `generic` when none are found. | Explicit client flags |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, plus Google Antigravity where `~/.gemini/config` exists (stdio shim only), or `generic` when none are found. | Explicit client flags |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -626,12 +627,13 @@ Five rows above are summaries. The rest of what those tools do:
   sender does nothing, `withheld` with the parked need, `no_path`,
   `capped`); only a T3 Code recipient's receipt also names its
   `wake.route` (`t3`, or `listener` once its T3 ring mode was withdrawn):
-  - a parked peer rings only for mail that clears what it declared it
-    needs (or `urgent` mail);
-  - a peer parked `done` can ring without `urgent` for signed maintainer
-    mail or mail from the project's verified conductor
-    (`pseudolife-mcp lease conductor`). Otherwise it rings only for `urgent`
-    mail from a listed maintainer principal or the park's named clearer;
+  - signed maintainer mail and mail from the project's verified conductor
+    (`pseudolife-mcp lease conductor`) can ring any peer without `urgent`,
+    parked or not. The other rules are for mail from everyone else:
+  - a parked peer rings for mail that clears what it declared it needs, or
+    for `urgent` mail;
+  - a peer parked `done` rings only for `urgent` mail from a listed
+    maintainer principal or the park's named clearer;
   - an idle peer that has not parked rings only for `urgent` mail; plain
     mail to it waits for its next turn
     ([park records and wake](docs/guide/configuration.md#park-records-and-the-wake-decision)).
@@ -1393,8 +1395,9 @@ Note: since 2026-06-18 Google no longer serves individual-tier accounts
 points at Antigravity. The wiring above stays correct, but individual
 accounts need API-key auth (`GEMINI_API_KEY`) to actually run sessions —
 or use Google Antigravity itself, which connects to the same bank via
-`~/.gemini/config/mcp_config.json`; both are covered in
-[the providers guide](docs/guide/providers.md#gemini-cli).
+`~/.gemini/config/mcp_config.json`. The providers guide covers both:
+[Gemini CLI](docs/guide/providers.md#gemini-cli) and
+[Google Antigravity](docs/guide/providers.md#google-antigravity).
 
 **Any other MCP-capable agent** (Cursor, Windsurf, Zed, Copilot CLI, …) —
 add the generic `mcpServers` entry to that tool's MCP config (`ops/install.sh
@@ -1927,17 +1930,38 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Stop and remove the containers (volumes survive this).
+# 2. Note this install's volume names; step 3 removes the containers that
+#    know them. /var/lib/postgresql is the bank, /data the daemon's state,
+#    /models the model cache.
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
+# 3. Stop and remove the containers (volumes survive this).
 docker compose -f ops/docker-compose.yml down
-# 3. Remove the MCP registration.
+# 4. Remove the MCP registrations made with a CLI.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
-# 4. Only when you're sure: delete the data volumes (THIS is the memory).
-docker volume rm pseudolife-mcp-bank pseudolife-mcp-state
-# 5. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
-docker volume rm pseudolife-mcp_pseudolife_rust_models
+# 5. Only when you're sure: delete the data volumes (THIS is the memory).
+docker volume rm <bank volume from step 2> <state volume from step 2>
+# 6. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
+docker volume rm <models volume from step 2>
 ```
+
+The names are usually `pseudolife-mcp-bank`, `pseudolife-mcp-state` and
+`pseudolife-mcp_pseudolife_rust_models`. They differ on an older install and
+after `ops/migrate-pg18.ps1`, which moved the bank to a new volume
+(`pseudolife-mcp-bank-pg18` unless you named another). That script also kept
+the PostgreSQL 16 volume, with the bank as it was before the migration.
+Step 2 does not list that volume, and steps 5 and 6 leave it in place.
+`docker volume ls` shows it; delete it separately when you no longer want
+that copy.
+
+Two apps have no command for step 4, so edit their files:
+
+- **Google Antigravity:** remove `pseudolife-memory` from `mcpServers` in
+  `~/.gemini/config/mcp_config.json`.
+- **Claude Desktop:** remove `pseudolife-desktop` from `mcpServers` in
+  `claude_desktop_config.json` ([where it
+  is](#wire-into-your-coding-agent)), then quit and relaunch the app.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with

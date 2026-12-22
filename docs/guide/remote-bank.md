@@ -259,13 +259,15 @@ set up with a copied token included):
 
 ```bash
 pseudolife-mcp pair http://100.64.0.2:8765 7K3Q-M9XA-2PDF
-pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point every client
+pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point the registered clients
 ```
 
 `pair` mints the bearer token on the new machine, writes it to an
 owner-only `~/.pseudolife-mcp/<principal>.token` (never replacing an
 existing file), and sends the daemon only the token's SHA-256. The token
 never appears in a terminal, a chat, shell history or a network response.
+`connect` does not re-point [Google
+Antigravity](providers.md#after-the-bank-moves-to-another-address).
 `--read-code` reads the code from stdin instead of the command line. When
 an answer is lost on the way back, `pair` retries; if the outcome stays
 unknown, it keeps the token file and says so (exit 5), because the code may
@@ -423,11 +425,11 @@ Pair it: run `pseudolife-mcp invite <name>` on the daemon host, then give
 the code to the installer below (`--pairing-code` / `-PairingCode`, or
 pasted where it asks for the token), or, where the shim is installed, run
 `pseudolife-mcp pair <url> --read-code`, or `pseudolife-mcp connect <url>
---read-code` to also re-point the clients already registered ([Adding a
-machine](#adding-a-machine-invite-and-pair)). Pairing writes the token
-file for you. A token pasted or copied from the daemon's environment still
-works as the fallback, and the installer's closing lines then say how to
-pair if another machine uses the same token.
+--read-code` to also re-point the clients already registered, other than
+Google Antigravity ([Adding a machine](#adding-a-machine-invite-and-pair)).
+Pairing writes the token file for you. A token pasted or copied from the
+daemon's environment still works as the fallback, and the installer's closing
+lines then say how to pair if another machine uses the same token.
 
 ### The token file
 
@@ -514,7 +516,10 @@ The registrars then create only what is still missing. Entries connect does
 not rewrite (a project-scoped Claude Code entry, for example) are named, for
 you to change by hand. A shim too old to have `connect` (one a running
 session kept in place) only gets a warning: that run leaves existing
-registrations as they are, as before.
+registrations as they are, as before. An existing [Google Antigravity
+entry](providers.md#after-the-bank-moves-to-another-address) for another
+address is also left as it is, with a warning that names it; that one is
+yours to change.
 
 The installer takes one token file per run, so run it once per client, each
 with that client's own pairing code (one `pseudolife-mcp invite <name>` per
@@ -653,8 +658,8 @@ pseudolife-mcp connect http://100.64.0.2:8765 --dry-run   # the plan; writes not
 pseudolife-mcp connect http://100.64.0.2:8765             # asks once, then applies
 ```
 
-It finds every registration of the shim (Claude Code, Codex, Claude
-Desktop, Gemini CLI) and the copies the plugin hooks read (the `env` block
+It finds the shim's registrations in Claude Code, Codex, Claude Desktop and
+Gemini CLI, and the copies the plugin hooks read (the `env` block
 of `~/.claude/settings.json`, and Codex's `~/.codex/pseudolife/connection.json`),
 and reports each as `current`, `change`, `manual` (found but not written; the
 line says what to do) or `absent` (with the command that registers it;
@@ -662,6 +667,10 @@ line says what to do) or `absent` (with the command that registers it;
 path and, for a daemon on another machine, `PSEUDOLIFE_MCP_NO_SPAWN=1`
 change; the command, writer id and anything else in an entry stay as they
 are.
+
+`connect` does not read or change Google Antigravity's entry, and does not
+report it. Change that one yourself: [After the bank moves to another
+address](providers.md#after-the-bank-moves-to-another-address).
 
 Before writing anything it proves the target accepts every credential it
 would point there: the shim's owner-only check of each token file, an
@@ -741,7 +750,8 @@ first, and if one write fails the files already written are restored.
   the report names.
 - **With the installer:** a client-only installer run (answer 2, or
   `--daemon-url`) runs `connect` for the clients it installs, so re-running
-  the installer against the new URL re-points them too.
+  the installer against the new URL re-points them too. An existing Google
+  Antigravity entry is the exception.
 
 `--yes` applies without asking (a run that is not interactive needs it),
 and `--json` prints one machine-readable report. Exit codes: 0 done or
@@ -806,7 +816,9 @@ The move, in order:
 5. Starts the target once and waits until `--target-url` serves the moved
    bank.
 6. Writes `/data/moved.json` into the stopped source: the commit point.
-7. Points this machine's clients at the target.
+7. Points this machine's clients at the target with `connect`. Google
+   Antigravity stays on the old address until [you change its
+   entry](providers.md#after-the-bank-moves-to-another-address).
 
 **Before the commit point**, a failure or an interrupt rolls the move back.
 The target is proved stopped and gated before the source's fence lifts and
@@ -1207,7 +1219,8 @@ The order:
    those fails (a dropped ssh connection, say), the move exits 5 and lists
    each follow-up with its exact command.
 10. **Re-point this machine's clients** with `pseudolife-mcp connect
-    <target-url> --yes`.
+    <target-url> --yes` (not [Google
+    Antigravity](providers.md#after-the-bank-moves-to-another-address)).
 11. **Report**: the manual rollback, the `connect <target-url>` line for
     every other machine's principal, board leases still held (each with its
     `lease break` line), undelivered mail per old board address, the source
@@ -1291,7 +1304,8 @@ revoked token from an unknown one, so the line says only "refused". Fix it by
 pairing again: on the daemon host run `pseudolife-mcp invite <name>`, then on
 this machine `pseudolife-mcp connect <daemon-url> --read-code`, which pairs
 and repoints this machine's clients (`pair` alone leaves them on the refused
-token). New sessions pick it up.
+token). New sessions pick it up. Google Antigravity is not among those
+clients: see [its token file](providers.md#antigravitys-token-file).
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another

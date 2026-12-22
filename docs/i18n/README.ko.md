@@ -1,8 +1,8 @@
-<!-- i18n-sync: v18 -->
+<!-- i18n-sync: v19 -->
 
 # Pseudolife-MCP
 
-[영어 원본 README](../../README.md)와 동기화된 버전: v18 (2026-12-14)
+[영어 원본 README](../../README.md)와 동기화된 버전: v19 (2026-12-23)
 
 **Claude Code, Codex, 그리고 그 밖의 MCP 클라이언트를 위한 영구적인 장기 메모리.**
 
@@ -59,9 +59,9 @@ lite 티어(내장형 PostgreSQL 뱅크를 쓰고 Docker가 필요 없는 pip �
 
 장기간 운영되는 뱅크(bank)를 원한다면: 번들 추출기, 외부
 볼륨, 상태 점검이 적용된 서비스, 백업/롤백 도구가 포함됩니다. Docker와
-MCP를 지원하는 코딩 에이전트가 최소 하나 필요합니다 — Claude Code, Codex,
-Gemini CLI는 엔드투엔드로 연결되어 있으며, 그 외의 에이전트에는 바로
-붙여넣을 수 있는 설정을 제공합니다. 클론부터 첫 메모리 저장까지 명령
+MCP를 지원하는 코딩 에이전트가 최소 하나 필요합니다. 설치 프로그램은 Claude Code,
+Claude Desktop, Codex, Gemini CLI, Google Antigravity를 등록하며, 그 외의
+에이전트에는 바로 붙여넣을 수 있는 설정을 제공합니다. 클론부터 첫 메모리 저장까지 명령
 한 줄이면 충분합니다:
 
 ```bash
