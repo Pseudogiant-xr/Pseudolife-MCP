@@ -756,7 +756,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -789,7 +789,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -822,7 +822,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -855,7 +855,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -888,7 +888,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -954,7 +954,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -989,7 +989,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1022,7 +1022,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1055,7 +1055,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1088,7 +1088,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1121,7 +1121,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1150,7 +1150,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1179,7 +1179,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1212,7 +1212,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1245,7 +1245,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1274,7 +1274,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1303,7 +1303,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1332,7 +1332,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1361,7 +1361,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1390,7 +1390,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1419,7 +1419,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1448,7 +1448,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1477,7 +1477,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1506,7 +1506,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1535,7 +1535,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1564,7 +1564,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1593,7 +1593,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1622,7 +1622,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1651,7 +1651,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1680,7 +1680,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1709,7 +1709,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1738,7 +1738,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1767,7 +1767,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1796,7 +1796,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1825,7 +1825,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1854,7 +1854,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1883,7 +1883,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1912,7 +1912,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1941,7 +1941,7 @@
      "argv": [
       "exec",
       "--model",
-      "gpt-5.6-terra",
+      "gpt-6.1-terra",
       "--json",
       "--sandbox",
       "read-only",
@@ -1971,12 +1971,12 @@
     [
      "models",
      200,
-     "{\"object\": \"list\", \"data\": [{\"id\": \"gpt-5.6-terra\", \"object\": \"model\"}, {\"id\": \"<codex listed models>\", \"object\": \"model\"}, {\"id\": \"extractor\", \"object\": \"model\"}, {\"id\": \"bench\", \"object\": \"model\"}]}"
+     "{\"object\": \"list\", \"data\": [{\"id\": \"gpt-6.1-terra\", \"object\": \"model\"}, {\"id\": \"<codex listed models>\", \"object\": \"model\"}, {\"id\": \"extractor\", \"object\": \"model\"}, {\"id\": \"bench\", \"object\": \"model\"}], \"model_notes\": {\"gpt-5.6-terra\": \"OpenAI's retirement date for gpt-5.6-terra in Codex is 23 December 2026, so this shim serves gpt-6.1-terra in its place.\", \"gpt-5.6-sol\": \"OpenAI's retirement date for gpt-5.6-sol in Codex is 23 December 2026, so this shim serves gpt-6.2-sol in its place.\"}}"
     ],
     [
      "models-v1",
      200,
-     "{\"object\": \"list\", \"data\": [{\"id\": \"gpt-5.6-terra\", \"object\": \"model\"}, {\"id\": \"<codex listed models>\", \"object\": \"model\"}, {\"id\": \"extractor\", \"object\": \"model\"}, {\"id\": \"bench\", \"object\": \"model\"}]}"
+     "{\"object\": \"list\", \"data\": [{\"id\": \"gpt-6.1-terra\", \"object\": \"model\"}, {\"id\": \"<codex listed models>\", \"object\": \"model\"}, {\"id\": \"extractor\", \"object\": \"model\"}, {\"id\": \"bench\", \"object\": \"model\"}], \"model_notes\": {\"gpt-5.6-terra\": \"OpenAI's retirement date for gpt-5.6-terra in Codex is 23 December 2026, so this shim serves gpt-6.1-terra in its place.\", \"gpt-5.6-sol\": \"OpenAI's retirement date for gpt-5.6-sol in Codex is 23 December 2026, so this shim serves gpt-6.2-sol in its place.\"}}"
     ],
     [
      "health",
@@ -2006,22 +2006,22 @@
     [
      "model-None",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{\\\"\\u00e9\\\": \\\"\\ud83d\\ude00\\\"}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{\\\"\\u00e9\\\": \\\"\\ud83d\\ude00\\\"}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "model-extractor",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{\\\"\\u00e9\\\": \\\"\\ud83d\\ude00\\\"}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{\\\"\\u00e9\\\": \\\"\\ud83d\\ude00\\\"}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "model-bench",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{\\\"\\u00e9\\\": \\\"\\ud83d\\ude00\\\"}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{\\\"\\u00e9\\\": \\\"\\ud83d\\ude00\\\"}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "model-Qwen/Qwen3",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{\\\"\\u00e9\\\": \\\"\\ud83d\\ude00\\\"}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{\\\"\\u00e9\\\": \\\"\\ud83d\\ude00\\\"}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "model-gpt-future",
@@ -2031,47 +2031,47 @@
     [
      "effort-  high ",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"[]\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"[]\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "effort-",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"[]\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"[]\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "effort-17",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"[]\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"[]\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "effort-None",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"[]\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"[]\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "stream-is-ignored",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"text\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"text\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "empty",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "ascii-del",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\\u007f\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\\u007f\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "long-system",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"OK\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"OK\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "production-prompt",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"{}\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "bad-b''",
@@ -2156,7 +2156,7 @@
     [
      "reply-type-None-0",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "reply-type-None-1",
@@ -2166,7 +2166,7 @@
     [
      "reply-type-0-0",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "reply-type-0-1",
@@ -2176,7 +2176,7 @@
     [
      "reply-type-False-0",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "reply-type-False-1",
@@ -2186,7 +2186,7 @@
     [
      "reply-type-[]-0",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "reply-type-[]-1",
@@ -2196,7 +2196,7 @@
     [
      "reply-type-{}-0",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "reply-type-{}-1",
@@ -2206,7 +2206,7 @@
     [
      "invalid-earlier-reply",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"last\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"last\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ],
     [
      "turn-failed-0",
@@ -2226,7 +2226,7 @@
     [
      "last-reply",
      200,
-     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-5.6-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"last\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
+     "{\"id\": \"codex-shim-<time>\", \"object\": \"chat.completion\", \"model\": \"gpt-6.1-terra\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"last\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 0, \"completion_tokens\": 0, \"total_tokens\": 0}}"
     ]
    ]
   },
@@ -2378,7 +2378,7 @@
    "responses": [
     [
      200,
-     "{\"object\": \"list\", \"data\": [{\"id\": \"gpt-fixture\", \"object\": \"model\"}, {\"id\": \"<codex listed models>\", \"object\": \"model\"}, {\"id\": \"extractor\", \"object\": \"model\"}, {\"id\": \"bench\", \"object\": \"model\"}]}"
+     "{\"object\": \"list\", \"data\": [{\"id\": \"gpt-fixture\", \"object\": \"model\"}, {\"id\": \"<codex listed models>\", \"object\": \"model\"}, {\"id\": \"extractor\", \"object\": \"model\"}, {\"id\": \"bench\", \"object\": \"model\"}], \"model_notes\": {\"gpt-5.6-terra\": \"OpenAI's retirement date for gpt-5.6-terra in Codex is 23 December 2026, so this shim serves gpt-6.1-terra in its place.\", \"gpt-5.6-sol\": \"OpenAI's retirement date for gpt-5.6-sol in Codex is 23 December 2026, so this shim serves gpt-6.2-sol in its place.\"}}"
     ],
     [
      200,
@@ -2637,10 +2637,10 @@
   "models": "a /models body's run of the provider's listed models, exactly in the native order after the launch model, as one token",
   "prompt": "the production prompt's text as <production prompt>"
  },
- "oracle_head": "4b3462e84c4a89f15b70ceb4fa366c5348637de9",
+ "oracle_head": "e195db475946ec7fca46ebe40f4b87ee21f2bb41",
  "python_sources": {
-  "evals/claude_shim.py": "e1b394d088f767c3663a3b7ad3b59409daadb89f95f9874f2468fae1274a6100",
-  "evals/codex_shim.py": "f4c02755608a64a6e7263c3e8cc9b50ee02ee8789a0602b3b443153d64ee2639",
-  "ops/shim_autostart.py": "c046460aea32c80311fd9575bc55e672c3e259d10ae8d216e0d94ac1dbcfa3d4"
+  "evals/claude_shim.py": "17d2cf5ed3e75a0994f537fc8b9259a4fc2aa0d73fa39b6cad98f5c30ba2feeb",
+  "evals/codex_shim.py": "a04858607f99ba39887beb84294caadec44e5f31b1b8a2e9d1fdca2f2c6c50ec",
+  "ops/shim_autostart.py": "c62a0101385fd964b314e4fcbf5f79a8b756a5e1fa0b36b9865e66d394cfd6e1"
  }
 }
