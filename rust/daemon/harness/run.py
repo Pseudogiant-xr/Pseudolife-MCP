@@ -2497,8 +2497,6 @@ def main() -> int:
 def rescrub_goldens() -> None:
     """Apply golden_scrub to committed goldens in place (no re-record)."""
     for path in sorted(GOLDENS.glob("*.json")):
-        if path.name == "routes.json":
-            continue
         data = golden_scrub(json.loads(path.read_text(encoding="utf-8")))
         data.setdefault("normalizers", {})["golden"] = "golden_scrub in run.py"
         text = json.dumps(data, indent=1, sort_keys=True) + "\n"
