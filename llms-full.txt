@@ -7259,7 +7259,11 @@ launches it with, so concurrent sessions never share one and `claude --resume
 lifetime: `/clear`, compaction or an in-session `/resume` keeps the running
 shim and its address. `claude --continue`, or `--resume` without an id, may
 launch the shim with the process's startup id instead of the resumed one, and
-the session then gets a new address.
+the session then gets a new address. So may T3 Code when it continues a
+thread on a fork of the session; there the board refuses mail to the
+earlier address with the new one and moves its waiting mail (see "A
+thread's earlier address" under [Sessions run in T3
+Code](#sessions-run-in-t3-code)).
 
 A state-backed address registers as resumable and is kept for seven days after
 its last activity or lease (longer while a retained message names it), so the
@@ -10019,10 +10023,53 @@ Pseudolife settings, and a T3 release can change them.
     reply): `nested_session` (a shim inside another session's tool shell),
     `duplicate_route` (another session holds the thread: an attached one,
     or one of another principal),
+    `superseded` (a newer session of the same principal took the thread
+    over; see "A thread's earlier address" below),
     `no_marker` (a Codex session), `not_resumable` (a session that would
     come back with a new board identity), `thread_id_shape` or `no_env_id`
     (T3's thread or environment id could not be read). Such a session keeps
-    today's receipts.
+    today's receipts. Beside `duplicate_route` and `superseded` the owner
+    also sees `host_refused_detail`, which says what it means and when it
+    clears.
+  - **A thread's earlier address** (#2478). When a newer session of the
+    same principal takes a thread over from a session that is no longer
+    attached (T3 Code continued the thread in a new Claude Code session,
+    for instance on a fork of it), the earlier row reads `superseded` to its
+    owner and holds no route; the thread's current session is the row of
+    that principal holding the thread now. Once the earlier row's
+    attachment has lapsed (at once after a clean detach, otherwise within
+    about a minute):
+    - a send to the earlier address is refused with `recipient_superseded`
+      and nothing is stored. A sender of the same principal is told the
+      address to use ("`<old>` was this T3 thread's earlier session; the
+      thread now runs as `<new>`. Send to `<new>`."); a sender of another
+      principal is told only the cause, because the link between the two
+      rows is not on its board list. A retry of a send made before the
+      refusal (the same `request_id`) still answers with its receipt;
+    - unread mail waiting on the earlier address moves to the current
+      session at its next attach, heartbeat (every 20 seconds while it is
+      attached) or receive, in the order it was sent. `receive` shows it
+      with `addressed_to` set to the address the sender wrote, the
+      sender's `history` keeps that address, one acknowledgement settles
+      it, and a retry of the same send answers with a receipt naming where
+      it is now. Mail from the maintainer and the daemon's own notices
+      stay on the earlier address, and a copy of a fan-out that already
+      reached the current session is not moved again;
+    - a reply (`reply_to`) to mail from the earlier address may be sent to
+      the current session;
+    - a park whose `park_clear_by` names the earlier address may be cleared
+      by the current session, unless it is a `done` park, whose reopen
+      right stays with the exact address; no lease, conductor grant or
+      urgent allowance moves.
+    A row still inside its attachment keeps its mail and its sends until
+    its attachment lapses. A session that starts while the earlier one
+    still looks attached gets `duplicate_route` and takes the thread, and
+    the mail, at its next attach. A takeover is never inferred for a Codex
+    session, which holds no route, or across principals, threads or
+    environments. The earlier row returns to its own address when it
+    attaches on the thread again, and is pruned after seven days like any
+    row (sooner neither while unmoved mail names it); after that a send to
+    it reads `recipient_not_found`.
   - Parking such a session returns a `warning` saying when its mail will
     wait for its next turn (see [Park records](#park-records-and-the-wake-decision)).
   - The shim keeps the admitted route in a private file under
