@@ -32,6 +32,9 @@ mod episode_tools;
 mod episodes;
 mod fact_resolve;
 mod fact_set;
+#[cfg(test)]
+#[path = "../../shared/float_repr_cases.rs"]
+mod float_repr_cases;
 mod forget_tools;
 mod freshness;
 mod graph_consolidation;
