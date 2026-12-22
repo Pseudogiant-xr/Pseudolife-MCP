@@ -22,8 +22,9 @@
 # folder on ANOTHER disk / synced share. Mirror failure warns, never throws —
 # the primary backup already succeeded and deploys must not abort because a
 # mirror drive is unplugged. --mirror-keep (or PSEUDOLIFE_BACKUP_MIRROR_KEEP)
-# caps the mirror at the newest N files by filename stamp — cloud-synced
-# folders have untrustworthy mtimes and metered space; 0 = age-based.
+# caps the mirror at the newest N files by filename stamp (this run's copy
+# stays even beside N whose names sort above it) — cloud-synced folders have
+# untrustworthy mtimes and metered space; 0 = age-based.
 set -euo pipefail
 
 CONTAINER="pseudolife-mcp-postgres"

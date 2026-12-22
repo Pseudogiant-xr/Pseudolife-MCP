@@ -27,7 +27,8 @@ param(
     # the primary backup already succeeded and deploys must not abort
     # because a mirror drive is unplugged.
     [string]$MirrorDir = $env:PSEUDOLIFE_BACKUP_MIRROR,
-    # Keep exactly the newest N files on the MIRROR, by filename stamp — the
+    # Keep the newest N files per kind on the MIRROR, by filename stamp, and
+    # this run's copy even beside N whose names sort above it — the
     # mirror is typically a cloud-synced folder (Google Drive etc.) where
     # mtimes are untrustworthy and space is metered. 0 = the primary's
     # age-based KeepDays rotation (the pre-knob behavior).
