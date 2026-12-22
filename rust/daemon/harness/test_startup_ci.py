@@ -239,80 +239,139 @@ class SilentTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.found = silent_tests.scan(silent_tests.crates())
+        cls.crates = silent_tests.crates()
+        cls.tests, cls.loose = silent_tests.scan(cls.crates)
 
-    def test_every_test_that_needs_something_is_in_a_selection(self):
-        missing = silent_tests.unselected(self.found)
-        self.assertFalse(missing, "no harness runs these, so they can pass or sit ignored without testing "
-                                  "anything; add each to a selection (database_tests.py for a database test):\n"
-                         + "\n".join(f"{name}: {why}" for name, why in missing.items()))
+    def test_no_test_can_pass_or_sit_ignored_without_testing_anything(self):
+        found = silent_tests.problems(self.tests, self.loose)
+        self.assertFalse(found, "\n".join(["", *(f"{name}: {why}" for name, why in found.items())]))
 
-    def test_the_scan_sees_every_selected_test_as_ignored_and_reading_its_bank(self):
-        tests = {*(f"daemon {name}" for name in database_tests.DAEMON_TESTS),
-                 *(f"client {name}" for name in database_tests.CLIENT_TESTS)}
-        for name in tests:
-            self.assertRegex(self.found.get(name, "missing"), r"^reads PL_\w+_DSN$", name)
-        ignored = {f"{crate.name} {'::'.join((*crate.module(path), *test.module, test.name))}"
-                   for crate in silent_tests.crates() for path, text in crate.files.items()
-                   for test in silent_tests.functions(text)
-                   if test.is_test and silent_tests.IGNORE.search(test.attributes)}
-        self.assertFalse(tests - ignored)
+    def test_the_scan_reads_every_test(self):
+        for crate in self.crates:
+            for path, text in crate.files.items():
+                marked = len(silent_tests.TEST.findall(silent_tests.code(text)[0]))
+                self.assertEqual(sum(fn.is_test for fn in silent_tests.functions(text)), marked, path.name)
 
-    def test_every_accepted_or_driven_test_is_still_there(self):
-        self.assertFalse(set(silent_tests.KNOWN) - set(self.found), "remove these from KNOWN")
+    def test_the_scan_sees_the_42_as_ignored(self):
+        for name in (*(f"daemon {name}" for name in database_tests.DAEMON_TESTS),
+                     *(f"client {name}" for name in database_tests.CLIENT_TESTS)):
+            self.assertTrue(name in self.tests and self.tests[name].ignored, name)
+
+    def test_every_listed_test_is_still_there(self):
+        self.assertFalse(set(silent_tests.KNOWN) - set(self.tests), "remove these from KNOWN")
         for name, script in silent_tests.DRIVEN.items():
-            self.assertIn(f"daemon {name}", self.found)
+            self.assertIn(f"daemon {name}", self.tests)
             self.assertIn(f'"{name}"', (HERE / script).read_text(encoding="utf-8"), script)
+        read = {name for crate in self.crates for text in crate.files.values()
+                for name, _ in silent_tests.bank_reads(text)}
+        for name, script in silent_tests.OPTIONAL.items():
+            self.assertIn(name, read, "remove it from OPTIONAL")
+            self.assertRegex((HERE / script).read_text(encoding="utf-8"), rf"\b{name}\b")
 
-    def suspects(self, body, attributes="", extra=""):
-        source = f"mod tests {{\n{extra}    #[tokio::test]\n{attributes}    async fn it() {{\n{body}    }}\n}}\n"
-        return silent_tests.suspects(source, {"CHILD_ROOT"}).get(("tests", "it"))
+    def scan(self, source, **others):
+        """What the scan says of the test ``it`` in one made-up daemon file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in {"lib": source, **others}.items():
+                path = Path(tmp) / "src" / f"{name}.rs"
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            tests, loose = silent_tests.scan([silent_tests.Crate("daemon", Path(tmp))])
+        found = silent_tests.problems(tests, loose)
+        return [why.split(", and no harness")[0].split(": a test without")[0] for why in found.values()]
 
-    def test_it_names_each_way_a_test_can_be_silent(self):
-        helper = ('    fn dsn() -> String {\n        std::env::var("PL_NEW_DSN").unwrap()\n    }\n\n'
-                  "    async fn bank() -> Client {\n        connect(&dsn()).await\n    }\n\n")
-        for name, arguments, why in (
-            ("reads", ('        let dsn = std::env::var("PL_NEW_DSN").unwrap();\n',), "reads PL_NEW_DSN"),
-            ("helper", ("        let c = bank().await;\n", "", helper), "reads PL_NEW_DSN"),
-            ("ignored", ("        run();\n", '    #[ignore = "needs a database"]\n'),
-             "is ignored: needs a database"),
-            ("let else", ("        let Some(tool) = find_tool() else {\n            return;\n        };\n",),
-             "returns early at `let Some(tool) = find_tool() else {`"),
-            ("one line", ("        let Some(tool) = find_tool() else { return };\n",),
-             "returns early at `let Some(tool) = find_tool() else { return };`"),
-            ("chain", ('        let Some(x) = std::env::var("TOOL")\n            .ok()\n'
-                       "            .filter(|v| !v.is_empty())\n        else {\n"
-                       '            eprintln!("unset");\n            return;\n        };\n',),
-             "returns early without TOOL"),
-            ("environment", ('        if std::env::var_os("TOOL").is_none() {\n            return;\n        }\n',),
-             "returns early without TOOL"),
-            ("says so", ('        if as_root() {\n            eprintln!(\n                "root"\n'
-                         "            );\n            return;\n        }\n",),
-             "returns early at `if as_root() {`"),
-        ):
-            with self.subTest(name):
-                self.assertEqual(self.suspects(*arguments), why)
+    def body(self, *lines, attributes="", extra=""):
+        inside = "".join(f"        {line}\n" for line in lines)
+        return f"mod tests {{\n{extra}    #[tokio::test]\n{attributes}    async fn it() {{\n{inside}    }}\n}}\n"
 
-    def test_it_leaves_the_legitimate_shapes_alone(self):
-        for name, body in {
-            "a child its parent starts":
-                '        let Some(root) = std::env::var_os("CHILD_ROOT") else {\n'
-                "            return;\n        };\n",
-            "a branch that checked something":
-                "        if let Some(out) = child() {\n            assert!(out.ok);\n"
-                "            return;\n        }\n",
-            "an else that panics":
-                '        let Some(row) = read() else {\n            panic!("no row");\n        };\n',
-            "an ordinary variable": '        let home = std::env::var("HOME").unwrap();\n',
+    def test_a_bank_is_read_only_so_that_a_missing_one_fails(self):
+        for name, lines in {
+            "let else": ('let Ok(dsn) = std::env::var("PL_NEW_DSN") else {', "    return;", "};"),
+            "match": ('match std::env::var("PL_NEW_DSN") {', "    Ok(dsn) => run(dsn),", "    Err(_) => {}", "}"),
+            "if let": ('if let Ok(dsn) = std::env::var("PL_NEW_DSN") {', "    run(dsn);", "}"),
+            "ok": ('let dsn = std::env::var("PL_NEW_DSN").ok();',),
+            "default": ('let dsn = std::env::var("PL_NEW_DSN").unwrap_or_default();',),
         }.items():
             with self.subTest(name):
-                self.assertIsNone(self.suspects(body))
+                self.assertIn("read without `.expect(...)`", self.scan(self.body(*lines)))
+        self.assertEqual(self.scan(self.body('let dsn = setting("PL_NEW_DSN");')), ["passed to `setting`"])
+        constant = 'const BANK: &str = "PL_NEW_DSN";\n'
+        self.assertEqual(self.scan(constant + self.body("let dsn = std::env::var(BANK).ok();")),
+                         ["read without `.expect(...)`"])
+        for name, lines in {
+            "expect": ('let dsn = std::env::var("PL_NEW_DSN").expect("a bank");',),
+            "filtered": ('let dsn = std::env::var("PL_NEW_DSN")', "    .ok()", "    .filter(|d| !d.is_empty())",
+                         '    .expect("a bank");'),
+            "handed to a child": ('Command::new(exe).env("PL_NEW_DSN", dsn).env_remove("PL_NEW_DSN");',),
+            "a comment": ('// std::env::var("PL_NEW_DSN").ok()', "run();"),
+            "a string": ('let source = r#"let d = std::env::var("PL_NEW_DSN").ok();"#;',),
+            "the product's own setting": ('let old = std::env::var("PSEUDOLIFE_MCP_DATABASE_URL").ok();',),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.scan(self.body(*lines)), [])
 
-    def test_a_selected_test_that_reads_a_bank_is_accepted(self):
-        selected = f"daemon {database_tests.EMPTY_TESTS[0]}"
-        new = "daemon principals::tests::db_new"
-        found = {selected: "reads PL_W1A_EMPTY_DSN", new: "reads PL_W1A_EMPTY_DSN"}
-        self.assertEqual(silent_tests.unselected(found), {new: "reads PL_W1A_EMPTY_DSN"})
+    def test_a_test_that_takes_an_optional_bank_needs_a_selection(self):
+        helper = ('    pub fn shadow_dsn() -> Option<String> {\n'
+                  '        std::env::var("PL_SHADOW_REFRESH_DSN").ok()\n    }\n\n')
+        for call in ("shadow_dsn()", "super::shadow_dsn()", "crate::other::shadow_dsn()"):
+            with self.subTest(call):
+                self.assertEqual(self.scan(self.body(f"let dsn = {call}.unwrap_or_default();"), other=helper),
+                                 ["returns without its bank"])
+        self.assertEqual(self.scan(self.body('let dsn = std::env::var("PL_SHADOW_REFRESH_DSN").ok();')),
+                         ["returns without PL_SHADOW_REFRESH_DSN"])
+
+    def test_an_ignored_test_needs_a_harness_that_asks_for_ignored_tests(self):
+        for attributes, why in (('    #[ignore = "needs a database"]\n', "is ignored: needs a database"),
+                                ("    #[ignore]\n", "is ignored: no reason given")):
+            self.assertEqual(self.scan(self.body("run();", attributes=attributes)), [why])
+        probe = self.body('Command::new(exe).args(["--exact", "tests::child"]);') \
+            + '#[test]\n#[ignore = "subprocess fixture"]\nfn child() {\n}\n'
+        self.assertEqual(self.scan(probe), [], "another test starts it")
+        for name, ignored, runs in (
+                (database_tests.EMPTY_TESTS[0], True, True), (startup_ci.BANK_IDENTITY_CHECKS[0], True, True),
+                (startup_ci.BANK_IDENTITY_CHECKS[0], False, False),
+                (startup_ci.SHADOW_DB_FILTERS[0] + "new", False, True),
+                (startup_ci.SHADOW_DB_FILTERS[0] + "new", True, False), ("principals::tests::db_new", True, False)):
+            with self.subTest(name=name, ignored=ignored):
+                self.assertEqual(silent_tests.selected(f"daemon {name}", ignored), runs)
+
+    def test_it_names_each_way_of_giving_up(self):
+        for name, lines, why in (
+            ("let else", ("let Some(tool) = find_tool() else {", "    return;", "};"),
+             "returns early at `let Some(tool) = find_tool() else {`"),
+            ("one line", ("let Some(tool) = find_tool() else { return };",),
+             "returns early at `let Some(tool) = find_tool() else { return };`"),
+            ("chain", ('let Some(x) = std::env::var("TOOL")', "    .ok()", "    .filter(|v| !v.is_empty())",
+                       "else {", '    eprintln!("unset");', "    return;", "};"), "returns early without TOOL"),
+            ("environment", ('if std::env::var_os("TOOL").is_none() {', "    return;", "}"),
+             "returns early without TOOL"),
+            ("arm", ("let tool = match find_tool() {", "    Some(tool) => tool,", "    None => return,", "};"),
+             "returns early at `None => return,`"),
+            ("arm with a block", ("match find_tool() {", "    Ok(tool) => run(tool),", "    Err(_) => {",
+                                  "        clean();", "        return;", "    }", "}"),
+             "returns early at `Err(_) => {`"),
+            ("says so, then cleans up", ("if as_root() {", "    eprintln!(", '        "skipped"', "    );",
+                                         "    clean();", "    return;", "}"), "returns early at `if as_root() {`"),
+            ("in a loop", ("for case in cases {", "    if as_root() {", '        eprintln!("skipped");',
+                           "        return;", "    }", "}"), "returns early at `if as_root() {`"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.scan(self.body(*lines)), [why])
+
+    def test_it_leaves_the_legitimate_shapes_alone(self):
+        starts = 'fn start() {\n    Command::new(exe).env("CHILD_ROOT", root);\n}\n'
+        script = 'fn start() {\n    write(format!("export CHILD_ROOT=\'{}\'", root));\n}\n'
+        child = self.body('let Some(root) = std::env::var_os("CHILD_ROOT") else {', "    return;", "};")
+        for name, source in {
+            "a child its parent starts": starts + child, "a child a script starts": script + child,
+            "a branch that checked something": self.body(
+                "if let Some(out) = child() {", "    assert!(out.ok);", "    return;", "}"),
+            "an else that panics": self.body("let Some(row) = read() else {", '    panic!("no row");', "};"),
+            "a closure's own return": self.body(
+                "let read = move || {", "    let Some(row) = next() else {", "        return;", "    };", "};"),
+            "a bare condition": self.body("if rerun() {", "    return;", "}"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.scan(source), [])
 
 
 class StressProfileMatchesStartupCi(unittest.TestCase):

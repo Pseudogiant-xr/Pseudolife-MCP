@@ -144,7 +144,9 @@ def role_bank():
     from psycopg import sql
     from rust.ci import disposable_postgres
     login, name = "pl_role_tests", "pl_cf_w1a_roles"
-    server = disposable_postgres.start(Path.home(), "pl-ci-roles-")
+    # The self-hosted runner clears what an interrupted job left by this
+    # prefix, lease_ci.py's own (ops/selfhosted/setup-linux-runner.sh).
+    server = disposable_postgres.start(Path.home(), "pl-cli-lease-postgres-roles-")
     try:
         password = secrets.token_hex(16)
         with psycopg.connect(server.url("postgres"), autocommit=True) as conn:
