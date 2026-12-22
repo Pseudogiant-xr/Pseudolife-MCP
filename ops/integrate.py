@@ -76,7 +76,7 @@ import tempfile
 import time
 import urllib.parse
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
 LABEL = "ready-to-batch"
@@ -4667,13 +4667,20 @@ def _after_drop_rulings(test: str | None, scope: str | None, summaries: list[tup
 
 
 def _after_drop_needs_guards(plan: Plan, test: str) -> bool:
-    """Whether `guards` stands in for the skipped `test` on this head: it
-    changes only Rust and documentation by master's classifier, or that
-    classifier cannot say and CI's does not call it Rust-only."""
+    """Whether `guards` must pass on this head itself because `test` was
+    skipped and the new or the closed head changes only Rust and
+    documentation (its `guards` stood in for the suite, so its pass says
+    nothing about a head without the dropped member, whatever kind that one
+    is). By master's classifier; a head it cannot judge counts unless CI's
+    scope step calls it Rust-only."""
     if test != "SKIPPED":
         return False
-    mixed, _, _ = _rust_docs(plan, select=False)
-    return mixed is True or mixed is None and _rust_only(plan)[0] is not True
+    closed = replace(plan, base_sha=plan.after_drop["base"], head=plan.after_drop["head"])
+    for head in (plan, closed):
+        mixed, _, _ = _rust_docs(head, select=False)
+        if mixed or mixed is None and _rust_only(head)[0] is not True:
+            return True
+    return False
 
 
 def _after_drop_skipped(check: dict, new: dict, plan: Plan) -> str | None:
@@ -4740,8 +4747,9 @@ def _after_drop_merge(plan: Plan, view: dict, *,
     """For a batch built `--after-drop`: (waiting, report, notes) on the new
     head. A job still running there is excused only when it concluded
     SUCCESS on the closed batch's head; `test`, CodeQL's checks
-    (`_code_scanning`) and, on a head of only Rust and documentation,
-    `guards` must pass on the new head itself. Finished failures
+    (`_code_scanning`) and, where a head of only Rust and documentation is
+    involved (`_after_drop_needs_guards`), `guards` must pass on the new head
+    itself. Finished failures
     are refused before this (_merge_checks), except a red `CodeQL` result
     with `defer_scanning`, which `merge` judges last."""
     record = plan.after_drop
@@ -4799,11 +4807,12 @@ def _after_drop_merge(plan: Plan, view: dict, *,
             waiting.append(f"{AFTER_DROP_GUARDS} (not reported yet)")
         elif not _unfinished(guards) and _check_state(guards) != "SUCCESS":
             raise Refusal(f"`{AFTER_DROP_GUARDS}` was {_check_state(guards).lower()} on #{plan.pr} at "
-                          f"{plan.head[:12]}, which changes only Rust and documentation, so nothing ran its "
-                          f"documents' tests there; it must succeed on the new head ({AFTER_DROP_DOC}). Rerun "
+                          f"{plan.head[:12]}, so nothing ran the tests that stand in for the skipped suite "
+                          f"there; it must succeed on the new head ({AFTER_DROP_DOC}). Rerun "
                           f"it, or close #{plan.pr} and build again without --after-drop")
-        notes.append(f"this head changes only Rust and documentation, so {AFTER_DROP_GUARDS}, which runs its "
-                     "documents' tests in place of the skipped suite, must pass on it and is never carried")
+        notes.append(f"this head or the closed one changes only Rust and documentation, so {AFTER_DROP_GUARDS}, "
+                     "which runs the documents' tests in place of the skipped suite, must pass on this head and "
+                     "is never carried")
     carried, anew = [], []
     for key, check in sorted(new.items(), key=lambda kv: _check_name(kv[1])):
         name = _check_name(check)
@@ -5537,8 +5546,10 @@ documents = judge(*docs_scope.changed_paths(sys.argv[2], sys.argv[3])) if judge 
 print(json.dumps([documents, docs_scope.doc_tests(documents) if documents and sys.argv[4] == 'select' else []]))
 """
 # The selected run's workers: the launcher adds none to a chosen selection,
-# and in one process the two sets take longer than the full suite does.
-RUST_DOCS_WORKERS = ("-n", "4", "--dist", "loadfile")
+# and in one process the two sets take longer than the full suite does. Two,
+# as ops/wsl-suite.sh sizes a full run under a dispatch's 16 GB (one per
+# 6 GB), and as the hosted `guards` and `test` jobs run them.
+RUST_DOCS_WORKERS = ("-n", "2", "--dist", "loadfile")
 
 
 def _rust_docs(plan: Plan, *, select: bool = True) -> tuple[bool | None, str, list[str]]:

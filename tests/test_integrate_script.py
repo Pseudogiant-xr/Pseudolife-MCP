@@ -10002,7 +10002,7 @@ DOCUMENT_TESTS = {
     "tests/test_one_reader.py": "def test_reads(): assert 'dreaming.md'\n\ndef test_other(): pass\n",
     "tests/test_reads_it.py": CLIENT_TESTS["tests/test_reads_it.py"] + "\ndef test_guide(): assert 'dreaming.md'\n",
 }
-WORKERS = ["-n", "4", "--dist", "loadfile"]
+WORKERS = ["-n", "2", "--dist", "loadfile"]
 
 
 def _document_tests() -> list[str]:
@@ -10144,10 +10144,11 @@ def test_masters_classifier_is_the_one_hosted_ci_runs():
     assert "documents = rust_docs_paths(" in DOCS_CLASSIFIER[integrate.DOCS_SCOPE]
 
 
-def _mixed_after_drop(world, capsys, guards: dict | None, *, changed: str = "mixed") -> str:
-    """A batch that lost a document member, built again after the drop. Its
-    `test` was skipped by scope on both heads, and `guards` passed on the closed
-    one, which held the document that kept the other's reader green."""
+def _mixed_after_drop(world, capsys, guards: dict | None, *, changed: str = "mixed", drop: str = "document") -> str:
+    """A batch that lost a member (by default a document), built again after
+    the drop. Its `test` was skipped by scope on both heads, and `guards`
+    passed on the closed one, which held the file that kept another's reader
+    green."""
     world.advance_master({".github/workflows/ci.yml": CI_YML, **DOCS_CLASSIFIER, GUIDE: "# Dreaming\n"})
     mixed = {"mixed": {10: {"rust/daemon/src/a.rs": "pub fn a() {}\n"}, 12: {GUIDE: "# Dreaming, again\n"}},
              "rust-only": {10: {"rust/daemon/src/a.rs": "pub fn a() {}\n"}, 12: {"rust/shim/b.rs": "// b\n"}},
@@ -10155,7 +10156,8 @@ def _mixed_after_drop(world, capsys, guards: dict | None, *, changed: str = "mix
     lanes = [_run("scope"), _run("test", "SKIPPED"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")]
     return _after_drop_opened(
         world, capsys, [*lanes, _run("Rust / windows-latest"), *([guards] if guards else [])],
-        files={**mixed, 11: {"docs/generated.md": "for the dropped member\n"}},
+        files={**mixed, 11: {"docs/generated.md": "for the dropped member\n"} if drop == "document" else
+               {"rust/shim/c.rs": "// c\n"}},
         rollup=[*lanes, _run("guards"), _run("Rust / windows-latest", "FAILURE")])
 
 
@@ -10163,7 +10165,8 @@ def _mixed_after_drop(world, capsys, guards: dict | None, *, changed: str = "mix
     # The drop alone broke a document's reader: the new head's guards is red.
     (_run("guards", "FAILURE"), "guards (FAILURE)"),
     (_run("guards", None, status="IN_PROGRESS"), "cannot carry (guards"),
-    (_run("guards", "SKIPPED"), "so nothing ran its documents' tests there"),
+    (_run("guards", "SKIPPED"), "so nothing ran the tests that stand in for the skipped suite"),
+    (_run("guards", "NEUTRAL"), "it must succeed on the new head"),
     (None, "guards (not reported yet)"),
 ])
 def test_after_drop_never_carries_the_document_tests_of_a_rust_and_docs_head(world, capsys, guards, says):
@@ -10187,10 +10190,23 @@ def test_after_drop_merges_a_rust_and_docs_head_whose_guards_passed_on_it(world,
     assert "- test: skipped on this head" in comment and "- guards: success on this head" in comment
 
 
-@pytest.mark.parametrize("changed", ["rust-only", "docs-only"])
-def test_after_drop_still_carries_guards_on_a_rust_only_or_docs_only_head(world, capsys, changed):
+@pytest.mark.parametrize("changed, drop", [("docs-only", "rust"), ("rust-only", "document")])
+def test_after_drop_never_carries_guards_from_a_closed_rust_and_docs_head(world, capsys, changed, drop):
+    """The drop took the last Rust or the last document, so the new head is
+    documentation or Rust alone. The closed head's `guards` stood in for the
+    suite, where a skipped one was never carried before."""
     _needs_scope_bash()
-    _mixed_after_drop(world, capsys, _run("guards", None, status="IN_PROGRESS"), changed=changed)
+    _mixed_after_drop(world, capsys, _run("guards", None, status="IN_PROGRESS"), changed=changed, drop=drop)
+
+    assert integrate.main(["merge"]) == 2
+
+    assert "cannot carry (guards" in capsys.readouterr().err and _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("changed, drop", [("rust-only", "rust"), ("docs-only", "document")])
+def test_after_drop_still_carries_guards_between_heads_of_one_kind(world, capsys, changed, drop):
+    _needs_scope_bash()
+    _mixed_after_drop(world, capsys, _run("guards", None, status="IN_PROGRESS"), changed=changed, drop=drop)
 
     assert integrate.main(["merge"]) == 0, capsys.readouterr()
 

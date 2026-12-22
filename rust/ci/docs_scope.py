@@ -29,6 +29,15 @@ RUST_ONLY = re.compile(r"(rust/|\.github/workflows/rust\.yml$|CHANGELOG\.md$|cha
 # runs everything rather than be judged by its own edit. (A copy edited to
 # drop this check is caught by the local gate, which reads master's.)
 RUST_DOCS_CLASSIFIER = frozenset({"rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "rust/producer_census.py"})
+# Files under rust/ that the Python suite itself runs on, not Rust: what
+# ci.yml's suite lanes install or run from there, and the Python modules the
+# suite's shared fixtures and helpers import. Any test may rest on one, so
+# this shortcut refuses them (test_docs_scope.py derives the list). A
+# Rust-only batch's verdict is ci.yml's and does not read this.
+SUITE_INPUTS = re.compile(
+    r"rust/(?:harness_support/.+\.py|cli_harness/(?:__init__|_credential_checks|credential_files)\.py"
+    r"|ci/requirements-[a-z-]+\.txt|ci/disposable_postgres\.py|ci/test_pr_precheck(?:_run)?\.py"
+    r"|rust-toolchain\.toml)")
 # The guards steps such a batch runs in place of the Python suite lanes. Its
 # master push skips the lanes only if the batch passed every one.
 GUARDS_STEPS = ("Tree-wide guards", "Documentation guards and readers", "Live tests that read rust/ files")
@@ -141,11 +150,12 @@ def rust_docs_paths(paths: list[str], regular: bool) -> list[str]:
     documentation and nothing else, or [] for every other diff.
 
     Each path must be one ci.yml calls Rust-only or one the documentation
-    classifier accepts, with something under rust/. A diff either rule covers
+    classifier accepts, with something under rust/ and nothing the Python
+    suite itself runs on (SUITE_INPUTS). A diff either rule covers
     alone is left to that rule. `ops/integrate.py` asks master's copy of this
     about a batch, so the local gate follows the hosted verdict."""
     if (not regular or not all(map(plain_path, paths)) or not any(path.startswith("rust/") for path in paths)
-            or RUST_DOCS_CLASSIFIER.intersection(paths)):
+            or RUST_DOCS_CLASSIFIER.intersection(paths) or any(map(SUITE_INPUTS.fullmatch, paths))):
         return []
     if all(map(RUST_ONLY.match, paths)) or pull_request_docs(paths, regular):
         return []

@@ -1,8 +1,10 @@
 """Docs-only scope decisions for CI and Rust shim."""
 
+import ast
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -668,10 +670,55 @@ def test_a_rust_and_docs_batch_reads_its_documents_under_rust_too(repo):
     "docs/\u00e9t\u00e9.md", "rust/\u00e9t\u00e9.rs", 'rust/a"b.rs', "llms.txt.py",
     # What decides this shortcut never takes it.
     *sorted(docs_scope.RUST_DOCS_CLASSIFIER),
+    # Under rust/, but the Python suite runs on them.
+    "rust/ci/requirements-tests.txt", "rust/ci/requirements-evals.txt", "rust/ci/requirements-postgres.txt",
+    "rust/harness_support/database_guard.py", "rust/cli_harness/credential_files.py", "rust/rust-toolchain.toml",
 ])
 def test_anything_else_beside_rust_and_docs_runs_everything(extra):
     assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE], True) == [GUIDE]
     assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE, extra], True) == []
+
+
+def suite_inputs():
+    """Tracked rust/ files the suite lanes name, and the rust/ modules that
+    tests/ helpers (every .py there but a test file) import, transitively."""
+    tracked = set(subprocess.check_output(["git", "ls-files", "-z", "rust", "tests"], cwd=ROOT).decode().split("\0"))
+    jobs = workflow("ci.yml")["jobs"]
+    lanes = json.dumps([jobs[name] for name in sorted(PYTHON_LANES)])
+    lanes += (ROOT / "ops/ci_tests.sh").read_text(encoding="utf-8")
+    found = {path for path in re.findall(r"rust/[\w./-]+", lanes) if path in tracked}
+    pending = [path for path in tracked if re.fullmatch(r"tests/(?!test_)[^/]+\.py", path)]
+    while pending:
+        path = pending.pop()
+        package = path.split("/")[:-1]
+        for node in ast.walk(ast.parse((ROOT / path).read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                modules = [alias.name.split(".") for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = package[:len(package) - node.level + 1] if node.level else []
+                base = [*base, *(node.module or "").split(".")] if node.module else base
+                modules = [base, *([*base, alias.name] for alias in node.names)]
+            else:
+                continue
+            for module in modules:
+                stem = "/".join(module)
+                for target in {f"{stem}.py", f"{stem}/__init__.py"} & tracked - found:
+                    if target.startswith("rust/"):
+                        found.add(target)
+                        pending.append(target)
+    return found
+
+
+def test_every_rust_file_the_python_suite_runs_on_is_a_suite_input():
+    inputs = suite_inputs()
+    assert {"rust/ci/requirements-tests.txt", "rust/ci/requirements-evals.txt", "rust/ci/requirements-postgres.txt",
+            "rust/harness_support/database_guard.py", "rust/harness_support/_windows_fixture_acl.py",
+            "rust/cli_harness/_credential_checks.py"} <= inputs
+    assert [path for path in sorted(inputs) if not docs_scope.SUITE_INPUTS.fullmatch(path)] == [], (
+        "add these to docs_scope.SUITE_INPUTS")
+    # Rust itself is not one, so an ordinary Rust change still takes the skip.
+    for path in ("rust/shim/src/main.rs", "rust/Cargo.lock", "rust/ci/parity_scope_data.json", "rust/PORTING.md"):
+        assert not docs_scope.SUITE_INPUTS.fullmatch(path), path
 
 
 def test_every_excluded_directory_runs_everything():
