@@ -36,15 +36,23 @@ pub(crate) struct Shadow {
 
 impl Shadow {
     pub(crate) async fn open(dsn: &str, model: &std::path::Path) -> Shadow {
-        Shadow::open_with(dsn, model, true).await
+        Shadow::open_with(dsn, model, true, true).await
+    }
+
+    /// A restart: this service closed, a fresh one started cold on the same
+    /// bank as it stands.
+    pub(crate) async fn reopen(self, dsn: &str, model: &std::path::Path) -> Shadow {
+        let read_only = self.service.config.read_only;
+        self.close().await;
+        Shadow::open_with(dsn, model, read_only, false).await
     }
 
     /// The same fixture service in writer mode.
     async fn open_writer(dsn: &str, model: &std::path::Path) -> Shadow {
-        Shadow::open_with(dsn, model, false).await
+        Shadow::open_with(dsn, model, false, true).await
     }
 
-    async fn open_with(dsn: &str, model: &std::path::Path, read_only: bool) -> Shadow {
+    async fn open_with(dsn: &str, model: &std::path::Path, read_only: bool, clear: bool) -> Shadow {
         let defaults = Config::default();
         let config = Config {
             read_only,
@@ -72,7 +80,9 @@ impl Shadow {
         // What `install` sets at startup.
         let _ = service.handle.set(Arc::downgrade(&service));
         let storage = Arc::new(Storage::open(dsn).await.unwrap());
-        storage.client().batch_execute(CLEAR).await.unwrap();
+        if clear {
+            storage.client().batch_execute(CLEAR).await.unwrap();
+        }
         let embedder = Embedder::load_config(&service.config.embedding, Some(model), 1).unwrap();
         assert_eq!(embedder.embedding_dim(), crate::bank::DIM);
         {

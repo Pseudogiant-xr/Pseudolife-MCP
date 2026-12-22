@@ -636,13 +636,14 @@ async fn rows_lost_while_disconnected_come_back_with_the_next_change() {
     );
 }
 
-/// A read-only shadow sees what a writer saved row by row: a new session,
-/// then a change to one stored episode.
+/// A read-only shadow sees what a writer saved row by row, a new session,
+/// then a change to one stored episode, and sees it again after a restart.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_shadow_reloads_what_a_save_wrote() {
     use crate::service::shadow_refresh_tests::{Shadow, fixture_model};
-    let shadow = Shadow::open(&fixture_dsn(), &fixture_model().unwrap()).await;
+    let (dsn, model) = (fixture_dsn(), fixture_model().unwrap());
+    let mut shadow = Shadow::open(&dsn, &model).await;
     let side = Side::open().await;
     side.seed(0, 5).await;
     let ready = shadow.service.ensure_init().await.unwrap();
@@ -665,6 +666,13 @@ async fn a_shadow_reloads_what_a_save_wrote() {
         // Asks the bank now, not at the shadow's next look.
         let ready = shadow.service.refresh_writer_session().await.unwrap();
         assert_bank_is_resident(&side, &ready, change).await;
+        drop(ready);
+        let kept = side.rows().await;
+        shadow = shadow.reopen(&dsn, &model).await;
+        assert_eq!(side.rows().await, kept, "a restart writes no episode");
+        let ready = shadow.service.ensure_init().await.unwrap();
+        let when = format!("{change}, then the shadow restarted");
+        assert_bank_is_resident(&side, &ready, &when).await;
     }
     shadow.close().await;
 }
@@ -1006,6 +1014,10 @@ async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
                 "resumed by its key",
                 reopened && matches!(op, "start" | "store" | "nested"),
             );
+            note(
+                "opened by a store",
+                op == "store" && done["stored"] == true && new.difference(&old).count() == 1,
+            );
             note("reopened by handle", reopened && op.ends_with("by handle"));
             note(
                 "reopened from a tombstone",
@@ -1061,6 +1073,7 @@ async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
         }
     }
     for what in [
+        "opened by a store",
         "resumed by its key",
         "reopened by handle",
         "reopened from a tombstone",
