@@ -110,7 +110,7 @@ const ECHO_VALUE_WORDS: [&str; 82] = [
     "was", "were", "had", "did", "will", "would", "might", "could", "should", "must", "can",
 ];
 /// `_DIRECT_TIERS` (`cortex.py:210`).
-const DIRECT_TIERS: [&str; 2] = ["user", "action"];
+pub(super) const DIRECT_TIERS: [&str; 2] = ["user", "action"];
 /// The refusal `write_fact` raises at a set-valued slot (`cortex.py:503`).
 pub const SET_SLOT_REFUSAL: &str =
     "slot holds a set; use add_member/remove_member \u{2014} scalar writes are rejected";

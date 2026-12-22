@@ -47,14 +47,23 @@ pub fn commit_outcome_unknown() -> bool {
 }
 
 /// Taken before the resident copy is re-read; [`restore_commit_outcome_unknown`]
-/// puts it back when the re-read fails. True when it was set.
+/// puts it back when the re-read fails. True when it was set. The re-read
+/// covers an abandoned `COMMIT` too, so its marker goes as well: left set, the
+/// next transaction would raise the flag again for a commit already read.
 pub fn take_commit_outcome_unknown() -> bool {
+    COMMIT_SENT.store(false, Ordering::SeqCst);
     COMMIT_OUTCOME_UNKNOWN.swap(false, Ordering::SeqCst)
 }
 
 /// The re-read failed: the next call tries again.
 pub fn restore_commit_outcome_unknown() {
     COMMIT_OUTCOME_UNKNOWN.store(true, Ordering::SeqCst);
+}
+
+/// The bank holds a row the resident stores do not know: read it again
+/// before serving, as after a `COMMIT` whose outcome is unknown.
+pub fn reread_the_bank() {
+    note_commit_outcome_unknown();
 }
 
 #[cfg(test)]
