@@ -6,7 +6,8 @@ set ``CARGO_TARGET_DIR``. No PostgreSQL service is provisioned here.
 ``--test-bin-out`` without running anything: CI builds it once per OS in the
 fixtures job, and the parity shards run it with ``--no-build``. With
 ``--client`` it builds the client's library test executable instead, for the
-client's database tests (``database_tests.py``).
+client's database tests (``database_tests.py``), and hands over a copy without
+debug symbols (Linux).
 """
 from __future__ import annotations
 
@@ -56,6 +57,16 @@ def build_command(package: str = PACKAGE) -> list[str]:
     target = ["--lib"] if package == CLIENT else ["--bin", PACKAGE, "--features", "mutants"]
     return ["cargo", "test", "--locked", "--manifest-path", "Cargo.toml", "-p", package, *target,
             "--no-run", "--message-format=json", "-j", "3"]
+
+
+def without_debug_symbols(binary: Path) -> Path:
+    """A copy to hand over: 111 MB of 390 (23 December 2026). A panic still
+    names its line."""
+    copy = binary.with_name(binary.name + "-stripped")
+    code = subprocess.run(["strip", "--strip-debug", "-o", str(copy), str(binary)]).returncode
+    if code:
+        raise ValueError(f"strip failed on the client test executable (exit {code})")
+    return copy
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -142,6 +153,8 @@ def main(argv: list[str] | None = None) -> int:
             binary = test_artifact(build.stdout, package)
         if not binary.is_file():
             raise ValueError("the test executable does not exist")
+        if args.client:
+            binary = without_debug_symbols(binary)
         if args.test_bin_out:
             handoff = args.test_bin_out.resolve()
             handoff.parent.mkdir(parents=True, exist_ok=True)

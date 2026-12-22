@@ -380,6 +380,22 @@ class SchemaBuildOnly(unittest.TestCase):
         self.assertEqual(schema_ci.build_command(schema_ci.CLIENT)[:9],
                          ["cargo", "test", "--locked", "--manifest-path", "Cargo.toml",
                           "-p", "pseudolife-stdio", "--lib", "--no-run"])
+        with tempfile.TemporaryDirectory() as tmp:
+            built, handoff = Path(tmp) / "pseudolife_stdio-0123", Path(tmp) / "path.txt"
+            built.write_bytes(b"")
+            artifact = {"reason": "compiler-artifact", "profile": {"test": True}, "executable": str(built),
+                        "package_id": "path+file:///rust/shim#pseudolife-stdio@0.31.0"}
+            for stripped in (0, 1):
+                def fake_run(command, **kwargs):
+                    code = stripped if command[0] == "strip" else 0
+                    return subprocess.CompletedProcess(command, code, json.dumps(artifact) + "\n", "")
+                handoff.unlink(missing_ok=True)
+                with patch.object(schema_ci.subprocess, "run", side_effect=fake_run), patch("sys.stderr"):
+                    self.assertEqual(schema_ci.main(["--build-only", "--client", "--test-bin-out", str(handoff)]),
+                                     stripped)
+                # The copy without debug symbols is what travels, or nothing.
+                self.assertEqual(handoff.is_file() and handoff.read_text(encoding="utf-8").strip().endswith("-stripped"),
+                                 not stripped)
         with self.assertRaises(SystemExit), patch("sys.stderr"):
             schema_ci.main(["--client", "--no-build", "--rust-test-bin", "x", "--out", "schema.json"])
 
