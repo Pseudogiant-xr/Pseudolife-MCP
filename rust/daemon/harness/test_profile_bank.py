@@ -310,19 +310,20 @@ class SeededRunTests(unittest.TestCase):
         rows = profile_seeded.stage_rows(self.LOG)
         self.assertEqual(rows, [dict(operation=2, block=1, timer=12, count=2, nanoseconds=4000000),
                                 dict(operation=2, block=3, timer=1, count=1, nanoseconds=2000000)])
+        self.assertEqual(profile_seeded.stage_means(rows, {"failures": [[7, 2, 1, 2]]}), {})
         self.assertEqual(profile_seeded.stage_means(rows, {"search": {"n": 2}}),
                          {"search": {"embed": {"ms": 1.0, "count": .5}, "pg": {"ms": 2.0, "count": 1.0}}})
 
-    def test_daemon_background_statements_are_not_credited_to_an_operation(self):
+    def test_statements_the_idle_daemon_sends_too_stay_unresolved(self):
         def sent(*calls):
             return {"tables": [], "statements": [dict(query=query, calls=count) for query, count in calls]}
-        trace = profile_trace.attribute({
-            "idle": sent(("SELECT token FROM principals", 3), ("SELECT value FROM meta", 1)),
-            "hook": sent(("SELECT token FROM principals", 2), ("INSERT INTO episodes (id) VALUES ($1)", 80),
-                         ("SELECT value FROM meta", profile_trace.CALLS))}, ["principals", "episodes", "meta", "facts"])
-        self.assertEqual(trace["hook"]["own_tables"], ["episodes", "meta"])
-        self.assertEqual([s["background"] for s in trace["hook"]["statements"]], [True, False, False])
-        self.assertEqual(trace["idle"]["own_tables"], [])
+        for calls in (2, 8, 80):
+            trace = profile_trace.attribute({
+                "idle": sent(("SELECT token FROM principals", 3)),
+                "hook": sent(("SELECT token FROM principals", calls), ("INSERT INTO episodes (id) VALUES ($1)", 1)),
+            }, ["principals", "episodes", "facts"])
+            self.assertEqual(trace["hook"]["own_tables"], ["episodes"])
+            self.assertEqual(trace["hook"]["unresolved_tables"], ["principals"])
 
     def test_a_session_start_without_registration_is_a_failure(self):
         response = unittest.mock.Mock(status=200)
@@ -336,29 +337,53 @@ class SeededRunTests(unittest.TestCase):
             self.assertGreater(profile.hook(1)["bytes"], 1000)
 
     def test_a_measurement_holds_the_suite_lock_until_cleanup_ends(self):
-        with tempfile.TemporaryDirectory() as directory:
-            lock = Path(directory)
+        order = []
+        busy = profile_seeded.suite_lock.SuiteLockBusy
+        with (patch.object(profile_seeded.suite_lock, "acquire", side_effect=lambda *_, **__: order.append("lock")) as lock,
+              patch.object(profile_seeded.suite_lock, "release", side_effect=lambda *_, **__: order.append("release")),
+              patch.object(profile_seeded, "profile", side_effect=lambda _: order.append("profile")) as work):
+            profile_seeded.run(unittest.mock.Mock(quick=False))
+            self.assertEqual(order, ["lock", "profile", "release"])
+            self.assertEqual(lock.call_args.args[1], "fail")
+            work.side_effect = KeyboardInterrupt
+            with self.assertRaises(KeyboardInterrupt):
+                profile_seeded.run(unittest.mock.Mock(quick=False))
+            self.assertEqual(order[-1], "release")
+            work.reset_mock()
+            lock.side_effect = busy("held")
+            with self.assertRaisesRegex(SystemExit, "suite is running"):
+                profile_seeded.run(unittest.mock.Mock(quick=False))
+            work.assert_not_called()
 
-            def busy():
-                try:
-                    profile_seeded.suite_lock.release(
-                        profile_seeded.suite_lock.acquire(lock, "fail", worktree="suite"), record=False)
-                except profile_seeded.suite_lock.SuiteLockBusy:
-                    return True
-                return False
-            seen = []
-            args = unittest.mock.Mock(quick=False)
-            with (patch.object(profile_seeded.suite_lock, "lock_dir", return_value=lock),
-                  patch.object(profile_seeded, "profile", side_effect=lambda _: seen.append(busy()))):
-                profile_seeded.run(args)
-                self.assertEqual((seen, busy()), ([True], False))
-                held = profile_seeded.suite_lock.acquire(lock, "fail", worktree="suite")
-                try:
-                    with self.assertRaisesRegex(SystemExit, "suite is running"):
-                        profile_seeded.run(args)
-                finally:
-                    profile_seeded.suite_lock.release(held, record=False)
-                self.assertEqual(len(seen), 1)
+    def test_an_unconfirmed_removal_names_the_container(self):
+        server = profile_seeded.Postgres()
+        for replies, warned in ((["abc", "", ""], False), (["", ""], False), (["abc", "", "abc"], True),
+                                (OSError(), True)):
+            with (patch.object(server, "docker", side_effect=replies) as docker,
+                  patch("sys.stderr", io.StringIO()) as errors):
+                server.remove()
+            self.assertEqual(server.name in errors.getvalue(), warned)
+            removed = [call.args for call in docker.call_args_list if call.args[0] == "rm"]
+            self.assertEqual(removed, [("rm", "-fv", server.name)] if replies in (["abc", "", ""], ["abc", "", "abc"])
+                             else [])
+
+    @unittest.skipUnless(os.name == "posix", "Linux profile driver")
+    def test_a_stop_during_the_container_start_waits_for_its_id(self):
+        server = profile_seeded.Postgres()
+
+        def create():
+            os.kill(os.getpid(), signal.SIGTERM)
+            server.id = "abc"
+
+        def stop(*_):
+            raise SystemExit(server.id)
+        previous = signal.signal(signal.SIGTERM, stop)
+        try:
+            with patch.object(server, "create", side_effect=create), self.assertRaises(SystemExit) as stopped:
+                server.start()
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+        self.assertEqual(stopped.exception.code, "abc")
 
     @unittest.skipUnless(os.name == "posix", "Linux profile driver")
     def test_a_stop_does_not_wait_for_calls_in_flight(self):

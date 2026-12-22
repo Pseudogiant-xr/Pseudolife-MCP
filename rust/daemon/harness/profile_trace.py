@@ -48,17 +48,15 @@ def operations(client):
 
 
 def attribute(result, tables):
-    """Mark each operation's statements that the daemon also sends on its own, and name the tables of the rest."""
-    background = {statement["query"] for statement in result["idle"]["statements"]}
-    for name, operation in result.items():
-        own = set()
+    """Separate the statements the idle daemon sends too. Counters cannot tell who sent those."""
+    idle = {statement["query"] for statement in result["idle"]["statements"]}
+    for operation in result.values():
+        named = {True: set(), False: set()}
         for statement in operation["statements"]:
-            # An operation that needs the same statement sends it in every call.
-            statement["background"] = statement["query"] in background and (
-                name == "idle" or statement["calls"] < CALLS)
-            if not statement["background"]:
-                own |= set(re.findall(r"\w+", statement["query"])) & set(tables)
-        operation["own_tables"] = sorted(own)
+            statement["unresolved"] = statement["query"] in idle
+            named[statement["unresolved"]] |= set(re.findall(r"\w+", statement["query"])) & set(tables)
+        operation["own_tables"] = sorted(named[False])
+        operation["unresolved_tables"] = sorted(named[True] - named[False])
     return result
 
 

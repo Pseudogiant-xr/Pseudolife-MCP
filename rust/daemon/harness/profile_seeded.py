@@ -150,12 +150,21 @@ class Postgres:
     """A disposable server with no network. Nothing else can reach it."""
 
     def __init__(self):
-        self.label = f"{LABEL}={uuid.uuid4().hex}"
+        self.name = f"{LABEL}-{uuid.uuid4().hex}"
         self.id = None
 
     def start(self):
+        # A stop waits until Docker has answered, so removal never races creation.
+        stops = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+        signal.pthread_sigmask(signal.SIG_BLOCK, stops)
+        try:
+            self.create()
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, stops)
+
+    def create(self):
         self.id = self.docker("run", "--pull", "never", "--network", "none", "--log-driver", "none", "-d",
-                              "--label", self.label, "--ulimit", "core=0:0", "--user", "999:999", "--cap-drop", "ALL",
+                              "--label", LABEL, "--name", self.name, "--ulimit", "core=0:0", "--user", "999:999", "--cap-drop", "ALL",
                               "--security-opt", "no-new-privileges", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
                               "-e", "POSTGRES_USER=pseudolife", "-e", "POSTGRES_DB=profile", IMAGE,
                               "postgres", "-p", "15436", "-c", "listen_addresses=127.0.0.1").strip()
@@ -214,12 +223,17 @@ class Postgres:
         self.ready()
 
     def remove(self):
-        # By label, because a stop during start() can come before the id is known.
-        for _ in range(1 if self.id else 3):
-            for container in self.docker("ps", "-aq", "--filter", f"label={self.label}").split():
-                self.docker("rm", "-fv", container)
-            if not self.id:
-                time.sleep(1)
+        """Remove the container by name, also when Docker created it but could not start it."""
+        def found():
+            return self.docker("ps", "-aq", "--filter", f"name=^{self.name}$").split()
+        try:
+            if found():
+                self.docker("rm", "-fv", self.name)
+            left = found()
+        except (OSError, subprocess.SubprocessError):
+            left = True
+        if left:
+            print(f"Cleanup is not confirmed. Check with: sudo docker rm -fv {self.name}", file=sys.stderr)
 
 
 def cell_command(cell, args, server, directory, binaries):
@@ -320,10 +334,12 @@ def stage_rows(log):
 
 
 def stage_means(rows, result):
-    """Mean milliseconds and intervals per call."""
+    """Mean milliseconds and intervals per call, for the operations that completed."""
     means = defaultdict(lambda: defaultdict(lambda: dict(ms=0, count=0)))
     for row in rows:
         operation = OPERATIONS[row["operation"] - 1]
+        if operation not in result:
+            continue
         entry = means[operation][TIMERS[row["timer"] - 1]]
         entry["ms"] += row["nanoseconds"] / 1e6 / result[operation]["n"]
         entry["count"] += row["count"] / result[operation]["n"]

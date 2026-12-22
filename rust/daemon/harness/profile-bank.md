@@ -401,9 +401,8 @@ choices, not measurements:
   sits closer to other rows than a true embedding does, so more rows pass
   the relevance floors. That adds little work. Entries are cut to the top
   few before their floor, and document chunks have none. The fact block
-  sorts every fact over its floor. With all 11,117 current facts over it,
-  a copy of that sort took 0.3 ms at the median of 200 runs on a desktop
-  PC.
+  sorts every fact over its floor. The `cortex` timer below includes that
+  sort, so the results show the most it can cost.
 
 The default bank capacity is 5,250 entries, so at 7,000 entries each
 store also evicts one. That is what a default install does at this size.
@@ -436,9 +435,11 @@ and 8 clients with those eight queries, whose embeddings are cached, and
 questions are the normal case for a person asking something. Half of them
 name an entity.
 
-A recall stops after 20 seconds (`memory.recall.time_budget_seconds`) and
-returns what it has. Each recall row reports the share of its calls that
-were cut this way. For those the time is the limit and not the full cost.
+A recall checks a budget of 20 seconds (`memory.recall.time_budget_seconds`)
+between the steps of its walk. Past it, the recall starts no new step,
+finishes the current one and returns what it has, so it can take longer
+than 20 seconds. Each recall row reports the share of its calls whose walk
+was cut. Their time is not the cost of a complete walk.
 
 Serving runs go off, on, on, off, so that drift during the window shows as
 a difference between the two runs of one setting. Session starts alone
@@ -448,8 +449,9 @@ mean time in each stage comes from a separate instrumented build. The last
 runs record tables and statements from PostgreSQL's own counters, eight
 calls per operation. The daemon also refreshes accounts and saves counters
 on its own, so the trace first records 35 seconds without calls. A
-statement seen there counts as background unless an operation sent it at
-least once per call.
+statement seen there is marked unresolved wherever it appears, because the
+counters do not show who sent it. A daemon statement that did not occur in
+those 35 seconds would be credited to the operation.
 
 ### Runs that do not count
 
@@ -494,19 +496,23 @@ Intervals overlap, so they do not add up to the total.
 ### Run it
 
 The prerequisites, the lease and the board checks are those of "Reproduce
-the synthetic workload". Commit first, because the summary refuses an
-uncommitted checkout. In the same shell, after the image and release build:
+the synthetic workload", up to and including the image and release build.
+Commit first, because the summary refuses an uncommitted checkout. Then
+hold the registered lease for the whole run, on the machine that has the
+lease CLI and the board. `lease run` waits for the lease, holds it and
+releases it when the command ends. Do not add `check_step` here, because it
+would find the lease held. On the guest itself:
 
 ```bash
-check_step python3 rust/daemon/harness/profile_seeded.py run \
+pseudolife-mcp lease run "$GUEST_LEASE" --expect 100m -- \
+    python3 rust/daemon/harness/profile_seeded.py run \
     --rerankers off,on,on,off --models "$MODELS" --runtime "$ORT_DYLIB_PATH"
 ```
 
-The run holds the machine's full-suite lock until its cleanup ends, and
-does not start while a suite is running or queued. A suite that starts
-later waits for it. `check_step` only checks the lease. Where the board is
-in reach, wrap the command in `pseudolife-mcp lease run "$GUEST_LEASE" --`
-on the coordinating machine as well, so that other agents see the holder.
+From a coordinating machine, put the guest's command after `--` as an
+`ssh -tt` command. Without a terminal a stop would not reach the guest. The driver also takes the guest's own full-suite lock until
+its cleanup ends. It refuses to start while a suite is running or queued
+there, and a suite that starts later waits.
 
 The first line names the results directory. Add `--probe-bin DIR` for the
 stage timers. `--quick` checks the wiring on a small bank in a few minutes
@@ -514,7 +520,8 @@ and needs no quiet window. The short vectors are kept under
 `~/.cache/pseudolife-profile` and reused. `--rerankers off` alone gives a shorter before and after comparison at the default.
 
 Stopping the command stops the daemon and removes the container and its
-volume within ten seconds, without waiting for calls in flight. After a lost host session, list leftovers with
+volume, without waiting for calls in flight. If removal cannot be
+confirmed, it prints the container's name. After a lost host session, list leftovers with
 `sudo docker ps -a --filter label=pseudolife-profile`.
 
 `profile_seeded.py summarize RESULTS --machine "Linux dev box" --out FILE`
