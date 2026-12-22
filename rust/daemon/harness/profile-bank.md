@@ -397,8 +397,13 @@ choices, not measurements:
   encodes 637 short texts (topics, sentence patterns and name words), and
   each row averages the ones it is made of. In a trial on a busy guest
   the embedder had not finished 512 of the 30,080 rows after three
-  minutes, so encoding them all would take about three hours or more. A mean sits closer to other rows than a
-  true embedding does, so more rows pass the relevance floor.
+  minutes, so encoding them all would take about three hours or more. A mean
+  sits closer to other rows than a true embedding does, so more rows pass
+  the relevance floors. That adds little work. Entries are cut to the top
+  few before their floor, and document chunks have none. The fact block
+  sorts every fact over its floor. With all 11,117 current facts over it,
+  a copy of that sort took 0.3 ms at the median of 200 runs on a desktop
+  PC.
 
 The default bank capacity is 5,250 entries, so at 7,000 entries each
 store also evicts one. That is what a default install does at this size.
@@ -414,10 +419,12 @@ goes idle after 30 minutes, which is longer than a run should last.
 The driver starts PostgreSQL in a container without a network, starts the
 daemon once on an empty database, loads the bank and starts the daemon
 once more. Every run then starts a new process on a new copy of that
-database. All other settings are the shipped defaults, except that dreams,
-judges, update checks and outgoing endpoints are off. Each result holds
-the configuration as written and the differences the daemon itself reports
-from its defaults. Before each run the driver also times 500 small
+database. All other settings are the shipped defaults, with these
+exceptions. Dreams, judges, update checks, stall notices and outgoing
+endpoints are off, and only the driver's own entries may be dreamed. Each
+result holds the configuration as written, and the differences the
+daemon's configuration dump shows from its defaults. The dump leaves some
+settings out. Before each run the driver also times 500 small
 commits, because a write waits for the disk once per transaction.
 
 A serving run repeats one loop 40 times: store, search, recall, fact set,
@@ -429,13 +436,20 @@ and 8 clients with those eight queries, whose embeddings are cached, and
 questions are the normal case for a person asking something. Half of them
 name an entity.
 
+A recall stops after 20 seconds (`memory.recall.time_budget_seconds`) and
+returns what it has. Each recall row reports the share of its calls that
+were cut this way. For those the time is the limit and not the full cost.
+
 Serving runs go off, on, on, off, so that drift during the window shows as
 a difference between the two runs of one setting. Session starts alone
 follow, with the whole bank, without board rows and without episode
 history. Each repeats with a project name, which the plugin sends too. The
 mean time in each stage comes from a separate instrumented build. The last
 runs record tables and statements from PostgreSQL's own counters, eight
-calls per operation.
+calls per operation. The daemon also refreshes accounts and saves counters
+on its own, so the trace first records 35 seconds without calls. A
+statement seen there counts as background unless an operation sent it at
+least once per call.
 
 ### Runs that do not count
 
@@ -444,11 +458,13 @@ The driver marks a run as not valid, and the summary refuses it, when:
 - a filled table starts at the wrong size or loses rows, apart from the
   entries evicted by stores and the links deleted with them;
 - the reaper closes a session or a dream runs;
-- the reranker is unavailable;
-- an operation fails, a search serves fewer than eight entries, a recall
+- the daemon logs anything as failed, skipped, disabled or falling back,
+  such as a side write or the reranker;
+- an operation fails, a session start returns no session episode, a search serves fewer than eight entries, a recall
   names no entity, no recall in its group follows a link, or a session
   start returns less than 1,000 bytes.
 
+The summary also refuses a run that stopped before its last planned cell.
 A run on a small bank (`--quick`) carries a mark that the summary refuses.
 The generator is not changed after the measured runs to bring a figure
 closer to the 19 December profile. Any gap is reported as it is.
@@ -486,17 +502,27 @@ check_step python3 rust/daemon/harness/profile_seeded.py run \
     --rerankers off,on,on,off --models "$MODELS" --runtime "$ORT_DYLIB_PATH"
 ```
 
+The run holds the machine's full-suite lock until its cleanup ends, and
+does not start while a suite is running or queued. A suite that starts
+later waits for it. `check_step` only checks the lease. Where the board is
+in reach, wrap the command in `pseudolife-mcp lease run "$GUEST_LEASE" --`
+on the coordinating machine as well, so that other agents see the holder.
+
 The first line names the results directory. Add `--probe-bin DIR` for the
 stage timers. `--quick` checks the wiring on a small bank in a few minutes
 and needs no quiet window. The short vectors are kept under
 `~/.cache/pseudolife-profile` and reused. `--rerankers off` alone gives a shorter before and after comparison at the default.
 
 Stopping the command stops the daemon and removes the container and its
-volume. After a lost host session, list leftovers with
+volume within ten seconds, without waiting for calls in flight. After a lost host session, list leftovers with
 `sudo docker ps -a --filter label=pseudolife-profile`.
 
 `profile_seeded.py summarize RESULTS --machine "Linux dev box" --out FILE`
-writes the summary and one numeric JSONL file with every sample, named by
-its SHA-256. The summary is committed. The samples stay out of the tree and
+writes the summary and one numeric JSONL file, named by its SHA-256. The
+file holds every timed call, and for the instrumented runs the count and
+nanoseconds of each timer per call. Calls in parallel share one row per
+timer. `operation` and `timer` are one-based positions in
+`profile_bank.OPERATIONS` and `profile_seeded.TIMERS`, and `cell` is the
+position in the summary's list. The trace counts are in the summary itself. The summary is committed. The samples stay out of the tree and
 are attached to the next product release, as [evals/README.md](../../../evals/README.md)
 describes.

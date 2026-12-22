@@ -1,5 +1,6 @@
 """Which tables and statements each profiled operation uses. See profile-bank.md."""
 import json
+import re
 import subprocess
 import time
 
@@ -19,6 +20,9 @@ STATEMENTS = """SELECT coalesce(json_agg(s), '[]') FROM (
   SELECT regexp_replace(query, '\\s+', ' ', 'g') AS query, calls, total_exec_time AS ms, rows
   FROM pg_stat_statements JOIN pg_roles ON pg_roles.oid = userid
   WHERE query NOT LIKE '%pg_stat%' ORDER BY total_exec_time DESC) s;"""
+NAMES = "SELECT json_agg(relname) FROM pg_stat_user_tables;"
+# Longer than the daemon's ten-second account refresh and its thirty-second autosave.
+IDLE = 35
 RESET = "SELECT pg_stat_statements_reset(); SELECT pg_stat_reset();"
 
 
@@ -32,7 +36,6 @@ def psql(container, sql):
 def operations(client):
     fresh = new_queries(CALLS, "trace")
     return {
-        "idle": lambda i: None,
         "store": lambda i: store_fixture(lambda args: call(client, "store", args), "database migration"),
         "search": lambda i: call(client, "search", {"query": "release checks"}),
         "search_new": lambda i: call(client, "search", {"query": fresh[i]}),
@@ -44,16 +47,42 @@ def operations(client):
     }
 
 
+def attribute(result, tables):
+    """Mark each operation's statements that the daemon also sends on its own, and name the tables of the rest."""
+    background = {statement["query"] for statement in result["idle"]["statements"]}
+    for name, operation in result.items():
+        own = set()
+        for statement in operation["statements"]:
+            # An operation that needs the same statement sends it in every call.
+            statement["background"] = statement["query"] in background and (
+                name == "idle" or statement["calls"] < CALLS)
+            if not statement["background"]:
+                own |= set(re.findall(r"\w+", statement["query"])) & set(tables)
+        operation["own_tables"] = sorted(own)
+    return result
+
+
 def run(container):
     psql(container, "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;")
-    result = {"calls": CALLS}
+    tables = json.loads(psql(container, NAMES))
+    result = {}
+
+    def read(name):
+        result[name] = {"tables": json.loads(psql(container, TABLES)),
+                        "statements": json.loads(psql(container, STATEMENTS))}
+
     with session() as client:
+        work = operations(client)
+        # Leave something for the autosave, then watch the daemon alone.
+        work["search"](0)
         time.sleep(SETTLE)
-        for name, operation in operations(client).items():
+        psql(container, RESET)
+        time.sleep(IDLE)
+        read("idle")
+        for name, operation in work.items():
             psql(container, RESET)
             for i in range(CALLS):
                 operation(i)
             time.sleep(SETTLE)
-            result[name] = {"tables": json.loads(psql(container, TABLES)),
-                            "statements": json.loads(psql(container, STATEMENTS))}
-    return result
+            read(name)
+    return attribute(result, tables)

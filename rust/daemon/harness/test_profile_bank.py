@@ -9,12 +9,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 import profile_bank as profile
 import profile_seed
 import profile_seeded
 import profile_start
+import profile_trace
 from profile_lease import checked_step
 
 
@@ -287,27 +289,108 @@ class SeededRunTests(unittest.TestCase):
     def test_background_work_and_empty_replies_are_not_valid(self):
         self.assertTrue(self.check(after={"dream_runs": 51}))
         self.assertTrue(self.check(log="session reaper: idle sessions closed or swept"))
-        self.assertTrue(self.check(log="Cross-encoder reranker failed to load (x) — disabling reranking"))
+        for line in ("Cross-encoder reranker failed to load (x) — disabling reranking",
+                     "episode write-through failed: x", "reference pool skipped: x"):
+            self.assertTrue(self.check(log=f"ready\n{line}\n"), line)
+        self.assertEqual(self.check(log='{"text": "the step failed"}\nPROFILE search\n'), [])
         self.assertTrue(self.check(result={"failures": [[7, 2, 1, 2]]}))
-        for key, reply in (("search", {"served": [7, 9]}), ("recall_new", {"seeds": [0, 4], "edges": [0, 3]}),
-                           ("recall", {"seeds": [2, 4], "edges": [0, 0]}), ("hook", {"bytes": [10, 5000]})):
+        for key, reply in (("search", {"served": [7, 8, 9]}), ("recall_new", {"seeds": [0, 2, 4], "edges": [0, 1, 3]}),
+                           ("recall", {"seeds": [2, 3, 4], "edges": [0, 0, 0]}), ("hook", {"bytes": [10, 90, 5000]})):
             self.assertTrue(self.check(result={key: {"reply": reply}}), key)
-        self.assertEqual(self.check(result={"recall": {"reply": {"seeds": [2, 4], "edges": [0, 3]}},
-                                            "search_8": {"reply": {"served": [8, 9]}}}), [])
-        self.assertEqual(profile.spread([{"edges": 0}, {"edges": 3}]), {"edges": [0, 3]})
+        self.assertEqual(self.check(result={"recall": {"reply": {"seeds": [2, 3, 4], "edges": [0, .1, 3]}},
+                                            "search_8": {"reply": {"served": [8, 8, 9]}}}), [])
+        self.assertEqual(profile.spread([{"edges": 0}, {"edges": 3}]), {"edges": [0, 1.5, 3]})
+        self.assertEqual(profile.shape("recall", {"seeds": ["a"], "truncated": True}),
+                         dict(seeds=1, entities=0, edges=0, texts=0, cut=1))
+
+    LOG = ("TIMER pg 5000000\nPROFILE search\nTIMER pg 1000000\nTIMER pg 3000000\nother\n"
+           "PROFILE end\nTIMER pg 9000000\nPROFILE search\nTIMER embed 2000000\nPROFILE end\n")
 
     def test_stage_means_use_only_timers_between_the_markers(self):
-        log = ("TIMER pg 5000000\nPROFILE search\nTIMER pg 1000000\nTIMER pg 3000000\nother\n"
-               "PROFILE end\nTIMER pg 9000000\nPROFILE search\nTIMER embed 2000000\nPROFILE end\n")
-        self.assertEqual(profile_seeded.stage_means(log, {"search": {"n": 2}}),
+        rows = profile_seeded.stage_rows(self.LOG)
+        self.assertEqual(rows, [dict(operation=2, block=1, timer=12, count=2, nanoseconds=4000000),
+                                dict(operation=2, block=3, timer=1, count=1, nanoseconds=2000000)])
+        self.assertEqual(profile_seeded.stage_means(rows, {"search": {"n": 2}}),
                          {"search": {"embed": {"ms": 1.0, "count": .5}, "pg": {"ms": 2.0, "count": 1.0}}})
 
+    def test_daemon_background_statements_are_not_credited_to_an_operation(self):
+        def sent(*calls):
+            return {"tables": [], "statements": [dict(query=query, calls=count) for query, count in calls]}
+        trace = profile_trace.attribute({
+            "idle": sent(("SELECT token FROM principals", 3), ("SELECT value FROM meta", 1)),
+            "hook": sent(("SELECT token FROM principals", 2), ("INSERT INTO episodes (id) VALUES ($1)", 80),
+                         ("SELECT value FROM meta", profile_trace.CALLS))}, ["principals", "episodes", "meta", "facts"])
+        self.assertEqual(trace["hook"]["own_tables"], ["episodes", "meta"])
+        self.assertEqual([s["background"] for s in trace["hook"]["statements"]], [True, False, False])
+        self.assertEqual(trace["idle"]["own_tables"], [])
+
+    def test_a_session_start_without_registration_is_a_failure(self):
+        response = unittest.mock.Mock(status=200)
+        with patch.object(profile.http.client, "HTTPConnection") as connection, patch.dict(
+                os.environ, PSEUDOLIFE_MCP_TOKEN="t"):
+            connection.return_value.getresponse.return_value = response
+            response.read.return_value = b"policy " * 300
+            with self.assertRaises(ValueError):
+                profile.hook(1)
+            response.read.return_value += "Session episode: abc — pass".encode()
+            self.assertGreater(profile.hook(1)["bytes"], 1000)
+
+    def test_a_measurement_holds_the_suite_lock_until_cleanup_ends(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock = Path(directory)
+
+            def busy():
+                try:
+                    profile_seeded.suite_lock.release(
+                        profile_seeded.suite_lock.acquire(lock, "fail", worktree="suite"), record=False)
+                except profile_seeded.suite_lock.SuiteLockBusy:
+                    return True
+                return False
+            seen = []
+            args = unittest.mock.Mock(quick=False)
+            with (patch.object(profile_seeded.suite_lock, "lock_dir", return_value=lock),
+                  patch.object(profile_seeded, "profile", side_effect=lambda _: seen.append(busy()))):
+                profile_seeded.run(args)
+                self.assertEqual((seen, busy()), ([True], False))
+                held = profile_seeded.suite_lock.acquire(lock, "fail", worktree="suite")
+                try:
+                    with self.assertRaisesRegex(SystemExit, "suite is running"):
+                        profile_seeded.run(args)
+                finally:
+                    profile_seeded.suite_lock.release(held, record=False)
+                self.assertEqual(len(seen), 1)
+
+    @unittest.skipUnless(os.name == "posix", "Linux profile driver")
+    def test_a_stop_does_not_wait_for_calls_in_flight(self):
+        script = """
+import subprocess, sys, signal, threading, time
+from concurrent.futures import ThreadPoolExecutor
+import profile_start
+child = subprocess.Popen(["sleep", "600"])
+profile_start.CHILDREN.append(child)
+signal.signal(signal.SIGTERM, profile_start.stop_now)
+with ThreadPoolExecutor(1) as pool:
+    pool.submit(time.sleep, 600)
+    print(child.pid, flush=True)
+"""
+        driver = subprocess.Popen([sys.executable, "-c", script], cwd=Path(__file__).parent,
+                                  stdout=subprocess.PIPE, text=True)
+        self.addCleanup(driver.stdout.close)
+        self.addCleanup(driver.kill)
+        child = int(driver.stdout.readline())
+        driver.terminate()
+        self.assertEqual(driver.wait(timeout=120), 128 + signal.SIGTERM)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(child, 0)
+
     def summarize(self, root, **changes):
-        cell = dict(name="01", mode="serving", reranker="off", bank="seeded", stages=False, problems=[])
+        cell = dict(name="01", mode="serving", reranker="off", bank="seeded", stages=False, problems=[],
+                    result={"search": {"n": 2}})
         (root / "01").mkdir(exist_ok=True)
+        (root / "01/daemon.log").write_text(self.LOG)
         with open(root / "01/samples.jsonl", "w") as output:
             profile.write_samples(output, "search", [1.0, 3.0])
-        manifest = dict(quick=False, dirty=False, cells=[dict(cell, **changes.pop("cell", {}))])
+        manifest = dict(quick=False, dirty=False, planned=["01"], cells=[dict(cell, **changes.pop("cell", {}))])
         (root / "manifest.json").write_text(json.dumps(dict(manifest, **changes)))
         with patch("sys.stdout", io.StringIO()):
             profile_seeded.main(["summarize", str(root), "--machine", "Linux dev box",
@@ -317,7 +400,8 @@ class SeededRunTests(unittest.TestCase):
     def test_only_a_complete_measurement_can_be_summarized(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for changes in ({"quick": True}, {"dirty": True}, {"cell": {"problems": ["x"]}}):
+            for changes in ({"quick": True}, {"dirty": True}, {"cell": {"problems": ["x"]}},
+                            {"planned": ["01", "02"]}):
                 with self.assertRaises(SystemExit):
                     self.summarize(root, **changes)
                 self.assertFalse((root / "out.json").exists())
@@ -325,6 +409,10 @@ class SeededRunTests(unittest.TestCase):
             raw = (root / f"eval-rows-{result['raw_rows_sha256']}.jsonl").read_bytes()
             self.assertEqual(hashlib.sha256(raw).hexdigest(), result["raw_rows_sha256"])
             self.assertEqual(result["pooled"]["off"]["search"]["mean"], 2)
+            result = self.summarize(root, cell={"stages": True})
+            raw = (root / f"eval-rows-{result['raw_rows_sha256']}.jsonl").read_text().splitlines()
+            self.assertEqual([json.loads(row).get("nanoseconds") for row in raw], [None, None, 4000000, 2000000])
+            self.assertEqual(result["cells"][0]["stage"]["search"]["pg"], {"ms": 2.0, "count": 1.0})
 
 
 class LeaseTests(unittest.TestCase):

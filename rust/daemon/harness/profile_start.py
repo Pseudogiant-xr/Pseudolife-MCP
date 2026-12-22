@@ -65,7 +65,9 @@ def environment(root, models, runtime, reranker):
 
 
 def config_changes(binary, env):
-    """Every setting in which this run's parsed configuration differs from the shipped defaults."""
+    """What the daemon's own configuration dump shows as different from its defaults.
+
+    The dump leaves some settings out. The result holds the written file too."""
     def dump(directory):
         output = subprocess.run([binary], env=dict(env, PSEUDOLIFE_DAEMON_DUMP_CONFIG="1",
                                                    PSEUDOLIFE_MCP_DATA_DIR=str(directory)),
@@ -90,11 +92,20 @@ def load_average():
     return [float(value) for value in Path("/proc/loadavg").read_text().split()[:3]]
 
 
-def unwind(*_):
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, signal.SIG_IGN)
-    # Unwind through the finally blocks, so the daemon never outlives its driver.
-    raise SystemExit(143)
+CHILDREN = []
+
+
+def stop_now(number, _):
+    """Leave within five seconds. Unwinding would first wait for every client's remaining calls."""
+    for other in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(other, signal.SIG_IGN)
+    for child in CHILDREN:
+        child.terminate()
+        try:
+            child.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            child.kill()
+    os._exit(128 + number)
 
 
 def memory(pid, field):
@@ -117,7 +128,7 @@ def run(args):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.umask(0o077)
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, unwind)
+        signal.signal(number, stop_now)
     root = Path.cwd()
     (root / "driver.pid").write_text(str(os.getpid()))
     env = environment(root, args.models, args.runtime, args.reranker)
@@ -131,7 +142,10 @@ def run(args):
         threading.Thread(target=stub.serve_forever, daemon=True).start()
         start = time.perf_counter_ns()
         with step(3, "open"):
-            daemon = subprocess.Popen([args.bin / "pseudolife-daemon"], stdout=log, stderr=log)
+            # The kernel stops the daemon if this driver is killed outright.
+            daemon = subprocess.Popen(["/usr/bin/setpriv", "--pdeathsig", "TERM", args.bin / "pseudolife-daemon"],
+                                      stdout=log, stderr=log)
+            CHILDREN.append(daemon)
         try:
             with step(4, "ready"):
                 while elapsed(start) < 300000 and daemon.poll() is None:

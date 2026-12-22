@@ -180,7 +180,8 @@ def hook(i, project=None):
                      headers={"Authorization": "Bearer " + os.environ["PSEUDOLIFE_MCP_TOKEN"]})
         response = conn.getresponse()
         body = response.read()
-        if response.status != 200:
+        # The daemon answers 200 with the policy text alone when registration fails.
+        if response.status != 200 or b"Session episode: " not in body:
             raise ValueError("hook failed")
         return {"bytes": len(body)}
 
@@ -240,14 +241,16 @@ def shape(key, value):
     if key.startswith("search"):
         return {"served": len(value.get("entries", ()))}
     if key.startswith("recall"):
-        return {part: len(value.get(part, ())) for part in ("seeds", "entities", "edges", "texts")}
+        sizes = {part: len(value.get(part, ())) for part in ("seeds", "entities", "edges", "texts")}
+        # A recall that reaches its time budget returns what it has.
+        return dict(sizes, cut=int(value.get("truncated", False)))
     return value if key.startswith("hook") else {}
 
 
 def spread(shapes):
-    """The smallest and largest size of each part over all replies."""
-    return {part: [min(row[part] for row in shapes), max(row[part] for row in shapes)]
-            for part in shapes[0]} if shapes else {}
+    """The smallest, mean and largest size of each part over all replies."""
+    columns = {part: [row[part] for row in shapes] for part in shapes[0]} if shapes else {}
+    return {part: [min(sizes), math.fsum(sizes) / len(sizes), max(sizes)] for part, sizes in columns.items()}
 
 
 def parallel(n, width, output, name="search", queries=QUERIES):

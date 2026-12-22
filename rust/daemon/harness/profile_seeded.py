@@ -21,12 +21,21 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 from profile_bank import OPERATIONS, summary
 from profile_seed import BOARD, SEED, Bank, load_sql, targets, vector_parts
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO))
+from tests import suite_lock  # noqa: E402
+
+BINARIES = ("pseudolife-daemon", "pseudolife-stdio")
+# The timers of an instrumented build. A raw row holds the one-based position.
+TIMERS = ("embed", "embedwait", "rerank", "searchwait", "searchheld", "writewait", "writeheld", "rank", "cortex",
+          "txwait", "txheld", "pg", "vocabulary", "seeds", "annotate", "neighbourwait", "neighbour", "queue",
+          "register", "episodes", "briefing")
 IMAGE = "pseudolife-pg:18"
 LABEL = "pseudolife-profile"
 PG = ["-p", "15436", "-U", "pseudolife"]
@@ -141,8 +150,12 @@ class Postgres:
     """A disposable server with no network. Nothing else can reach it."""
 
     def __init__(self):
+        self.label = f"{LABEL}={uuid.uuid4().hex}"
+        self.id = None
+
+    def start(self):
         self.id = self.docker("run", "--pull", "never", "--network", "none", "--log-driver", "none", "-d",
-                              "--label", LABEL, "--ulimit", "core=0:0", "--user", "999:999", "--cap-drop", "ALL",
+                              "--label", self.label, "--ulimit", "core=0:0", "--user", "999:999", "--cap-drop", "ALL",
                               "--security-opt", "no-new-privileges", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
                               "-e", "POSTGRES_USER=pseudolife", "-e", "POSTGRES_DB=profile", IMAGE,
                               "postgres", "-p", "15436", "-c", "listen_addresses=127.0.0.1").strip()
@@ -201,7 +214,12 @@ class Postgres:
         self.ready()
 
     def remove(self):
-        self.docker("rm", "-fv", self.id)
+        # By label, because a stop during start() can come before the id is known.
+        for _ in range(1 if self.id else 3):
+            for container in self.docker("ps", "-aq", "--filter", f"label={self.label}").split():
+                self.docker("rm", "-fv", container)
+            if not self.id:
+                time.sleep(1)
 
 
 def cell_command(cell, args, server, directory, binaries):
@@ -213,6 +231,20 @@ def cell_command(cell, args, server, directory, binaries):
             "--reranker", cell["reranker"], "--container", server.id]
 
 
+def stop_driver(process, pid):
+    """End the cell in under seven seconds. `lease` commands kill their child after ten."""
+    for number, patience in ((signal.SIGTERM, 5.5), (signal.SIGKILL, 1)):
+        try:
+            os.kill(int(pid.read_text()), number)
+        except (OSError, ValueError):
+            pass  # not started yet, or gone already
+        try:
+            process.wait(timeout=patience)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def run_cell(cell, args, server, root, binaries):
     directory = root / cell["name"]
     directory.mkdir()
@@ -222,13 +254,7 @@ def run_cell(cell, args, server, root, binaries):
         try:
             code = process.wait()
         except BaseException:
-            pid = directory / "driver.pid"
-            if pid.exists():
-                try:
-                    os.kill(int(pid.read_text()), signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-            process.wait(timeout=150)
+            stop_driver(process, directory / "driver.pid")
             raise
     if code:
         raise SystemExit(f"{cell['name']} failed with exit code {code}. See {directory}/daemon.log.")
@@ -260,8 +286,9 @@ def problems(cell, before, after, result, log, want):
             found.append(f"{table} lost {lost} rows")
     if after["dream_runs"] != before["dream_runs"] or "session reaper: idle sessions" in log:
         found.append("a session was reaped or a dream ran")
-    if re.search(r"Cross-encoder .*(disabling|falling back)", log):
-        found.append("the reranker was not available")
+    # The daemon logs a failed side write or model call and still answers.
+    if failed := re.search(r"^[^{\n]*\b(failed|falling back|disabling|skipped)\b", log, re.MULTILINE):
+        found.append(f"the daemon reported: {failed[0][:100]}")
     found += [f"operation {OPERATIONS[operation - 1]} failed" for _, operation, _, _ in result.get("failures", ())]
     for key, value in result.items():
         if not isinstance(value, dict) or "reply" not in value:
@@ -276,29 +303,60 @@ def problems(cell, before, after, result, log, want):
     return found
 
 
-def stage_means(log, result):
-    """Mean milliseconds and intervals per call, from an instrumented build's timer lines."""
-    totals = defaultdict(lambda: defaultdict(lambda: [0, 0]))
-    current = None
+def stage_rows(log):
+    """One numeric row per timer and marked block: a call, or all calls at one client count."""
+    rows, current, block = {}, None, 0
     for line in log.splitlines():
         if line.startswith(STARTED):
-            current = line[len(STARTED):]
-        elif current in result and (timer := re.fullmatch(r"TIMER ([a-z_]+) (\d+)", line)):
-            entry = totals[current][timer[1]]
-            entry[0] += int(timer[2])
-            entry[1] += 1
-    return {key: {name: dict(ms=total / 1e6 / result[key]["n"], count=count / result[key]["n"])
-                  for name, (total, count) in sorted(timers.items())} for key, timers in totals.items()}
+            name = line[len(STARTED):]
+            current = OPERATIONS.index(name) + 1 if name in OPERATIONS else None
+            block += 1
+        elif current and (timer := re.fullmatch(r"TIMER ([a-z_]+) (\d+)", line)):
+            key = block, TIMERS.index(timer[1]) + 1
+            row = rows.setdefault(key, dict(operation=current, block=block, timer=key[1], count=0, nanoseconds=0))
+            row["count"] += 1
+            row["nanoseconds"] += int(timer[2])
+    return list(rows.values())
+
+
+def stage_means(rows, result):
+    """Mean milliseconds and intervals per call."""
+    means = defaultdict(lambda: defaultdict(lambda: dict(ms=0, count=0)))
+    for row in rows:
+        operation = OPERATIONS[row["operation"] - 1]
+        entry = means[operation][TIMERS[row["timer"] - 1]]
+        entry["ms"] += row["nanoseconds"] / 1e6 / result[operation]["n"]
+        entry["count"] += row["count"] / result[operation]["n"]
+    return means
+
+
+def digest_of(directory):
+    return hashlib.sha256((directory / "pseudolife-daemon").read_bytes()).hexdigest()
 
 
 def run(args):
+    if args.quick:
+        return profile(args)
+    try:
+        # A full suite that starts meanwhile queues on the same lock.
+        held = suite_lock.acquire(suite_lock.lock_dir(os.environ), "fail", worktree="daemon profile")
+    except suite_lock.SuiteLockBusy as busy:
+        raise SystemExit(f"A full suite is running or queued here, so nothing was started: {busy}") from None
+    try:
+        profile(args)
+    finally:
+        suite_lock.release(held, record=False)
+
+
+def profile(args):
     root = Path(tempfile.mkdtemp(prefix="quick-" if args.quick else "profile-", dir=args.results))
     print(f"results: {root}", flush=True)
     binaries = args.bin
-    for binary in ("pseudolife-daemon", "pseudolife-stdio"):
-        if not (binaries / binary).is_file():
-            raise SystemExit(f"{binaries / binary} is missing. Build it with: cd rust && cargo build --release "
-                             "--locked --bin pseudolife-daemon --bin pseudolife-stdio")
+    for directory in filter(None, (binaries, args.probe_bin)):
+        for binary in BINARIES:
+            if not (directory / binary).is_file():
+                raise SystemExit(f"{directory / binary} is missing. Build it with: cd rust && cargo build --release "
+                                 "--locked --bin pseudolife-daemon --bin pseudolife-stdio")
     if shutil.disk_usage(root).free < DISK_FLOOR:
         raise SystemExit("Less than 8 GiB is free. Free some space and run the command again.")
     git = ["git", "-C", str(REPO)]
@@ -312,6 +370,7 @@ def run(args):
     args.writer = "00000000-0000-4000-8000-000000001533"
     server = Postgres()
     try:
+        server.start()
         print(f"container: {server.id[:12]}", flush=True)
         server.ready()
         first = dict(name="00-first-start", mode="prime", reranker=args.rerankers[0])
@@ -320,15 +379,17 @@ def run(args):
         # One start on the full bank, so no timed start does one-off work.
         run_cell(dict(first, name="00-seeded-start"), args, server, root, binaries)
         want = targets(scale)
+        cells = plan(args.rerankers, args.probe_bin, args.quick)
         manifest = dict(quick=args.quick, commit=head, dirty=dirty, seed=args.seed, now=now,
                         bank_sha256=Bank(args.seed, 0.0, scale).digest(), model_sha256=vectors.identity,
                         rerankers=args.rerankers, runs=args.runs, rows=server.counts(),
                         bytes=int(server.sql("SELECT pg_database_size('profile');")),
-                        binary_sha256=hashlib.sha256((binaries / "pseudolife-daemon").read_bytes()).hexdigest(),
-                        cells=[])
+                        binary_sha256=digest_of(binaries),
+                        probe_sha256=digest_of(args.probe_bin) if args.probe_bin else None,
+                        planned=[cell["name"] for cell in cells], cells=[])
         server.sql("ALTER DATABASE profile RENAME TO profile_template;")
         tracing = False
-        for cell in plan(args.rerankers, args.probe_bin, args.quick):
+        for cell in cells:
             if cell["mode"] == "trace" and not tracing:
                 server.trace_statements()
                 tracing = True
@@ -342,8 +403,8 @@ def run(args):
             result, log = run_cell(cell, args, server, root, args.probe_bin if cell["stages"] else binaries)
             after = server.counts()
             faults = problems(cell, before, after, result, log, want)
-            manifest["cells"].append(dict(cell, seconds=round(time.time() - began), commit_ms=commit, problems=faults, result=result,
-                                          stage=stage_means(log, result) if cell["stages"] else {}))
+            manifest["cells"].append(dict(cell, seconds=round(time.time() - began), commit_ms=commit, problems=faults,
+                                          result=result, stage=stage_means(stage_rows(log), result)))
             (root / "manifest.json").write_text(json.dumps(manifest, indent=1))
             print(f"{cell['name']}: {round(time.time() - began)} s, "
                   f"{'; '.join(faults) if faults else 'valid'}", flush=True)
@@ -365,6 +426,8 @@ def summarize(args):
     manifest = json.loads((args.results / "manifest.json").read_text())
     if manifest["quick"]:
         raise SystemExit("This is a quick run. It is not a measurement.")
+    if [cell["name"] for cell in manifest["cells"]] != manifest["planned"]:
+        raise SystemExit("The run stopped before its last cell. It is not a measurement.")
     if manifest["dirty"] or any(cell["problems"] for cell in manifest["cells"]):
         raise SystemExit("The run used an uncommitted checkout or has a cell that is not valid.")
     lines = []
@@ -376,6 +439,10 @@ def summarize(args):
             operation = OPERATIONS[row["operation"] - 1]
             if not cell["stages"] and cell["bank"] == "seeded" and cell["mode"] == "serving":
                 pooled[cell["reranker"]][operation].append(row["milliseconds"])
+        if cell["stages"]:
+            timers = stage_rows((args.results / cell["name"] / "daemon.log").read_text(errors="replace"))
+            cell["stage"] = stage_means(timers, cell["result"])
+            lines += [json.dumps(dict(cell=index, **row)) + "\n" for row in timers]
     raw = "".join(lines).encode()
     digest = hashlib.sha256(raw).hexdigest()
     target = args.out.parent / f"eval-rows-{digest}.jsonl" if args.raw is None else args.raw / f"eval-rows-{digest}.jsonl"
