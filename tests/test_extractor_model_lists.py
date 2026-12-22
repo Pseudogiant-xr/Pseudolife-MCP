@@ -98,7 +98,7 @@ def _console_models() -> set[str]:
 def _panel_suggestions() -> set[str]:
     """The Extractor panel's suggestions: the knob table the daemon embeds
     (``rust/daemon/src/config_io.rs`` includes this file)."""
-    knobs = json.loads(_read("rust/daemon/src/config_io/config-knobs.json"))["knobs"]
+    knobs = json.loads(_read("rust/daemon/harness/goldens/config-knobs.json"))["knobs"]
     (item,) = [k["item"] for k in knobs if k["item"]["path"] == "memory.dream.extractor_model_override"]
     return {name for name in item["suggestions"] if re.fullmatch(MODEL, name)}
 
