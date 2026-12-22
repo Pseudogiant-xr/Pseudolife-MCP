@@ -306,6 +306,7 @@ if ($MirrorDir) {
         $artifacts = @($out)
         if (Test-Path $stateOut) { $artifacts += $stateOut }
         $artifacts += $manifestOut
+        $mirrored = $true
         foreach ($a in $artifacts) {
             Copy-Item $a $MirrorDir -Force
             $m = Join-Path $MirrorDir (Split-Path $a -Leaf)
@@ -313,9 +314,13 @@ if ($MirrorDir) {
                 Write-Host "Mirrored to $m"
             } else {
                 Write-Warning "mirror copy missing or size mismatch: $m"
+                $mirrored = $false
             }
         }
-        if ($rotation -ne "held") {
+        # An older copy may be the only complete one off this disk.
+        if (-not $mirrored) {
+            Write-Warning "the mirror is incomplete, so no older mirror file was removed (primary backup is safe)"
+        } elseif ($rotation -ne "held") {
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
                 if ($MirrorKeep -gt 0) {
