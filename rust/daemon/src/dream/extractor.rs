@@ -2634,13 +2634,14 @@ pub fn primary_extra_body(cfg: &DreamConfig) -> Option<Map<String, Value>> {
     (!body.is_empty()).then_some(body)
 }
 
-/// The primary's own key: what its extract calls and every check of it send,
-/// and only to its own endpoint. An empty value is no key.
+/// The key a dream's extract calls and health checks send the primary. An
+/// empty value is no key. (`memory_recall`'s `llm` driver chooses its own
+/// endpoint and key: `recall::llm_endpoint`.)
 ///
 /// No key for a primary without a URL and a model: no dream runs there, and
 /// its address may be a new one that the key was never meant for (the
 /// environment's key serves whichever URL the Console sets). The rule sits
-/// here because every sender takes the key from here.
+/// here because a dream's calls and checks all take the key from here.
 fn primary_key_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     if !resolve_endpoints_with(cfg, env).has_primary() {
         return None;
@@ -3001,7 +3002,17 @@ async fn get_keyed(
 /// which sends the primary's key: [`probe_endpoint_cause`] is `None`. Only
 /// HTTP 200 counts.
 pub async fn primary_answers(cfg: &DreamConfig, url: &str, timeout: f64) -> bool {
-    let key = primary_key_with(cfg, &process_env);
+    primary_answers_with(cfg, url, timeout, &process_env).await
+}
+
+/// [`primary_answers`] over a given environment.
+async fn primary_answers_with(
+    cfg: &DreamConfig,
+    url: &str,
+    timeout: f64,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> bool {
+    let key = primary_key_with(cfg, env);
     // Only whether it answers: no line is quoted, so none is redacted.
     probe_endpoint_cause(url, timeout, key.as_deref(), &[])
         .await
@@ -3346,7 +3357,16 @@ pub async fn status_extractor_fields(
     cfg: &DreamConfig,
     last_dream_extractor: Option<&Value>,
 ) -> Map<String, Value> {
-    let r = resolve_endpoints(cfg);
+    status_extractor_fields_with(cfg, last_dream_extractor, &process_env).await
+}
+
+/// [`status_extractor_fields`] over a given environment.
+async fn status_extractor_fields_with(
+    cfg: &DreamConfig,
+    last_dream_extractor: Option<&Value>,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Map<String, Value> {
+    let r = resolve_endpoints_with(cfg, env);
     let has_fallback = r.has_fallback();
     let served = match (&r.primary_url, &r.primary_model) {
         (Some(url), Some(model))
@@ -3396,7 +3416,7 @@ pub async fn status_extractor_fields(
         // its check answers: the fallback does.
         Some(url) if has_fallback && !url.is_empty() => {
             let usable = r.mode != "auto" || r.has_primary();
-            Some(usable && primary_answers(cfg, url, 2.0).await)
+            Some(usable && primary_answers_with(cfg, url, 2.0, env).await)
         }
         _ => None,
     };
@@ -4580,9 +4600,30 @@ mod tests {
 
     // ---- The health check's key (#2180) -------------------------------------
 
-    /// What a stand-in server was asked: each request's path and its
-    /// `Authorization` value, None without one.
-    type Asked = std::sync::Arc<Mutex<Vec<(String, Option<String>)>>>;
+    // These tests never read the process environment, which may hold a real
+    // key, and a stand-in keeps only a label for the key it was sent, so no
+    // failure can print one.
+
+    /// What a stand-in server was asked: each request's path (without its
+    /// query) and [`label`] of its `Authorization`.
+    type Asked = std::sync::Arc<Mutex<Vec<(String, &'static str)>>>;
+
+    const NO_KEY: &str = "no key";
+    const THE_KEY: &str = "the primary's key";
+    const THE_FALLBACKS: &str = "the fallback's key";
+
+    fn label(auth: Option<&str>) -> &'static str {
+        match auth.map(|a| a.strip_prefix("Bearer ").unwrap_or("")) {
+            None => NO_KEY,
+            Some(OWN_KEY) => THE_KEY,
+            Some(FALLBACK_KEY) => THE_FALLBACKS,
+            Some(_) => "another key",
+        }
+    }
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
 
     /// A server that answers by what it was asked (path, `Authorization`):
     /// status, extra header line and body. Returns its origin and its log.
@@ -4611,7 +4652,8 @@ mod tests {
                     name.eq_ignore_ascii_case("authorization")
                         .then(|| value.trim().to_string())
                 });
-                log.lock().unwrap().push((path.clone(), auth.clone()));
+                let bare = path.split('?').next().unwrap_or("").to_string();
+                log.lock().unwrap().push((bare, label(auth.as_deref())));
                 let (status, header, body) = answer(&path, auth.as_deref());
                 let _ = s.write_all(
                     format!(
@@ -4671,12 +4713,8 @@ mod tests {
             .expect("an extractor")
     }
 
-    fn sent(asked: &Asked) -> Vec<(String, Option<String>)> {
+    fn sent(asked: &Asked) -> Vec<(String, &'static str)> {
         asked.lock().unwrap().clone()
-    }
-
-    fn bearer(key: &str) -> Option<String> {
-        Some(format!("Bearer {key}"))
     }
 
     /// A primary that wants its key even for its health check serves the
@@ -4694,15 +4732,12 @@ mod tests {
                 let (_, which, probe) = chosen(&cfg, from_env.then_some(OWN_KEY)).await;
                 assert_eq!((which, probe), ("primary", None), "{health} {from_env}");
                 if !from_env {
-                    let status = status_extractor_fields(&cfg, None).await;
+                    let status = status_extractor_fields_with(&cfg, None, &no_env).await;
                     assert_eq!(status["primary_healthy"], json!(true), "{health}");
                 }
                 let asked = sent(&asked);
                 assert!(!asked.is_empty());
-                assert!(
-                    asked.iter().all(|(_, a)| *a == bearer(OWN_KEY)),
-                    "{asked:?}"
-                );
+                assert!(asked.iter().all(|(_, a)| *a == THE_KEY), "{asked:?}");
                 assert_eq!(sent(&fallback_asked), [], "{health} {from_env}");
             }
         }
@@ -4734,7 +4769,7 @@ mod tests {
         let _ = fallback.post("{}".into()).await;
         assert_eq!(
             sent(&fallback_asked),
-            [("/v1/chat/completions".to_string(), bearer(FALLBACK_KEY))]
+            [("/v1/chat/completions".to_string(), THE_FALLBACKS)]
         );
     }
 
@@ -4757,7 +4792,7 @@ mod tests {
                 assert_eq!(probe.map(|p| p.cause).as_deref(), cause);
             }
             let asked = sent(&asked);
-            assert!(asked.iter().all(|(_, a)| a.is_none()), "{asked:?}");
+            assert!(asked.iter().all(|(_, a)| *a == NO_KEY), "{asked:?}");
         }
     }
 
@@ -4790,14 +4825,14 @@ mod tests {
                     );
                     let mut requests = sent(&asked);
                     requests.extend(sent(&other_asked));
-                    assert_eq!(requests.first(), Some(&("/health".into(), bearer(OWN_KEY))));
-                    let keyless = |path: &str| (path.to_string(), None);
+                    assert_eq!(requests.first(), Some(&("/health".into(), THE_KEY)));
+                    let keyless = |path: &str| (path.to_string(), NO_KEY);
                     assert!(requests.contains(&keyless("/health")), "{label}");
                     assert!(requests.contains(&keyless("/moved")), "{label}");
                     assert!(
                         requests
                             .iter()
-                            .all(|(path, auth)| path == "/health" || auth.is_none()),
+                            .all(|(path, auth)| path == "/health" || *auth == NO_KEY),
                         "{label}: {requests:?}"
                     );
                 }
@@ -4811,7 +4846,11 @@ mod tests {
     #[tokio::test]
     async fn an_address_answered_to_the_key_is_never_asked() {
         for key in [OWN_KEY, "abc"] {
-            let (other, other_asked) = open_server();
+            let long = key == OWN_KEY;
+            let (other, other_asked) = serve_by(|path, _| {
+                let clean = path == "/in?key=nobody";
+                (if clean { 200 } else { 500 }, String::new(), "{}".into())
+            });
             let (primary, _) = serve_by(move |_, auth| {
                 let shown = auth.unwrap_or("nobody").replace("Bearer ", "");
                 let to = format!("Location: {other}/in?key={shown}\r\n");
@@ -4820,8 +4859,9 @@ mod tests {
             let (fallback, _) = open_server();
             let cfg = beside_a_fallback(&primary, Some(key), &fallback);
             let (_, which, _) = chosen(&cfg, None).await;
-            assert_eq!(which, "primary", "{key}");
-            assert_eq!(sent(&other_asked), [("/in?key=nobody".to_string(), None)]);
+            // The target answers 200 only to an address without the key.
+            assert_eq!(which, "primary", "long key: {long}");
+            assert_eq!(sent(&other_asked), [("/in".to_string(), NO_KEY)]);
         }
     }
 
@@ -4845,7 +4885,7 @@ mod tests {
             // carries no key: only a server that needs none answers it.
             for (mode, healthy) in [("auto", false), ("primary", open)] {
                 cfg.extractor_mode = mode.into();
-                let status = status_extractor_fields(&cfg, None).await;
+                let status = status_extractor_fields_with(&cfg, None, &no_env).await;
                 assert_eq!(status["primary_healthy"], json!(healthy), "{mode}");
             }
         }
@@ -4920,7 +4960,7 @@ mod tests {
                     let url = format!("{primary}/v1");
                     match check {
                         "status" => {
-                            status_extractor_fields(&cfg, None).await;
+                            status_extractor_fields_with(&cfg, None, &no_env).await;
                         }
                         "signed out" => {
                             let result = failed.as_object().unwrap();
@@ -4928,14 +4968,14 @@ mod tests {
                         }
                         // What the tick calls (`ticks::stall_tick`).
                         _ => {
-                            primary_answers(&cfg, &url, 3.0).await;
+                            primary_answers_with(&cfg, &url, 3.0, &no_env).await;
                         }
                     }
                     let keys: Vec<_> = sent(&asked).into_iter().map(|(_, a)| a).collect();
                     let kept = if model == Some("m") {
-                        !keys.is_empty() && keys.iter().all(|a| *a == bearer(OWN_KEY))
+                        !keys.is_empty() && keys.iter().all(|a| *a == THE_KEY)
                     } else {
-                        keys.iter().all(Option::is_none)
+                        keys.iter().all(|a| *a == NO_KEY)
                     };
                     if !kept {
                         misses.push(format!("{label}: {keys:?}"));
