@@ -799,7 +799,7 @@ def test_shards_cover_both_systems_and_build_once():
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--client", "--test-bin-out"))
     source = (ROOT / "rust/daemon/harness/database_tests.py").read_text(encoding="utf-8")
     name = re.search(r'^CLIENT_TEST_BIN = "([\w-]+)"$', source, re.M)[1]
-    assert f"-Destination 'rust/target/storage-test/{name}'" in client["run"]
+    assert f"strip --strip-debug -o 'rust/target/storage-test/{name}'" in client["run"]
     assert f"rust/target/storage-test/{name}" in fixture_steps[
         "Retain daemon storage test executable"]["with"]["path"].split()
     # No job builds, keeps or fetches the debug bind fixture any more: no
