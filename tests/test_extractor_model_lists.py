@@ -104,6 +104,12 @@ def _ids(text: str) -> list[str]:
     return re.findall(MODEL, text)
 
 
+def _words(text: str) -> list[str]:
+    """Each whole word of a hand-kept list, so a mistyped id is not read as
+    the id inside it."""
+    return [word.strip("`") for word in re.split(r"(?:\s|/|,|\bor\b|\band\b)+", text) if word]
+
+
 def _in_block(name: str, text: str) -> Callable[[str], str]:
     """`only` for one marked copy: the group of the one match that overlaps
     the block between its markers. The pattern still names the code or
@@ -372,8 +378,8 @@ def _other_atlas_node(atlas: dict) -> None:
 
 def _serve(text: str, new: str) -> str:
     """A new id in a Python shim's /models list."""
-    match = _match(r"dict\.fromkeys\(\[\s*cli\.model,", text)
-    return f'{text[:match.end()]} "{new}",{text[match.end():]}'
+    match = _match(r'"extractor",\s*"bench"\]\)', text)
+    return f'{text[:match.start()]}"{new}", {text[match.start():]}'
 
 
 _ids_of = lambda family: lambda cat: [m["id"] for m in family(cat).models]  # noqa: E731
@@ -386,13 +392,13 @@ READERS: dict[tuple[str, str], Spot] = {
     (KNOBS, "suggestions of memory.dream.extractor_model_override (the Extractor panel)"): _json_spot(
         _suggestions, lambda cat: _ids_of(claude)(cat) + _ids_of(openai)(cat), _other_suggestions, _suggest),
     (GUIDE, "Claude Console list"): _text_spot(
-        r"one\s+click\s+between\s+" + RUN + r"\s+\(or\s+any\b", _ids, _ids_of(claude),
+        r"one\s+click\s+between\s+" + RUN + r"\s+\(or\s+any\b", _words, _ids_of(claude),
         "Another card switches between `claude-example-0` and a typed name (or any alias).", " / `{id}`"),
     (GUIDE, "GPT Console list"): _text_spot(
-        r"card\s+switches\s+between\s+" + RUN + r"\s+live\b", _ids, _ids_of(openai),
+        r"card\s+switches\s+between\s+" + RUN + r"\s+live\b", _words, _ids_of(openai),
         "Another card switches between `gpt-0-example` and `gpt-5.6-sol` on a rerun.", " / `{id}`"),
     (GUIDE, "Codex --model hint"): _text_spot(
-        r"extractor-shim codex --repo \. +# --model ([^\n]+?) to change the default", _ids,
+        r"extractor-shim codex --repo \. +# --model ([^\n]+?) to change the default", _words,
         lambda cat: [m["id"] for m in cat.openai.models if m["id"] != cat.openai.default],
         "    pseudolife-mcp extractor-shim claude --repo .   # --model claude-example-0 to change the default", " / {id}"),
     (GUIDE, "GPT menu summary"): _text_spot(
@@ -449,7 +455,8 @@ def _problem(path: str, name: str, text: str, cat) -> str | None:
     except NotFound as error:
         return (f"{path}: the reader of the {name} did not find it ({error}). If the text was reworded on purpose, "
                 "update that reader in tests/test_extractor_model_lists.py.")
-    if by_hand and sorted(found) == sorted(want) or found == want:
+    # The contract recorder needs the Python shims' lists in the native order.
+    if by_hand and name != "/models list" and sorted(found) == sorted(want) or found == want:
         return None
     fix = (f"This copy is kept by hand, so edit it there: `{COMMAND}` does not write it." if by_hand
            else f"Run `{COMMAND}`.")
@@ -775,6 +782,8 @@ def test_promoting_any_model_reaches_every_copy_that_names_the_default(key, prom
     for path in {path for path, _ in listed}:
         swapped = re.sub(rf"(?<![\w.-])(?:{re.escape(was)}|{re.escape(promoted)})(?![\w-]|\.\w)",
                          lambda match: promoted if match[0] == was else was, texts[path])
+        if served := re.search(r"dict\.fromkeys\(\[[^\]]*\]\)", texts[path]):  # a promotion leaves /models as it is
+            swapped = re.sub(r"dict\.fromkeys\(\[[^\]]*\]\)", lambda _: served[0], swapped)
         if path not in gen.FILES:
             texts[path] = swapped.replace(f"serving GPT-{_parts(was)[1]} via", f"serving GPT-{_parts(promoted)[1]} via")
         else:  # the guide: only the text outside the marked lists is a person's

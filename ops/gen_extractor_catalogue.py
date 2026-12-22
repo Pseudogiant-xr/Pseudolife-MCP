@@ -474,12 +474,14 @@ class Hand:
     name: str
     changes: tuple[str, ...]
     why: str
+    where: str = ""
 
 
 MODEL_CHANGES = {"claude model": "a Claude model", "openai model": "a GPT model", "gpt version": "a new GPT version"}
 PROSE = "words inside a paragraph"
 PRINTED = "--help prints it, so a marker would be seen"
 PINNED = "the contract snapshots pin this file's bytes (rust/extractor_harness)"
+LAST = "last, before \"extractor\": step 7 needs the native shim's order"
 HAND: tuple[Hand, ...] = (
     Hand(KNOBS, "suggestions of memory.dream.extractor_model_override (the Extractor panel)",
          ("claude model", "openai model"), "JSON has no comments"),
@@ -492,8 +494,8 @@ HAND: tuple[Hand, ...] = (
     Hand("README.md", "GPT versions", ("gpt version",), PROSE),
     Hand("README.md", "Codex default", ("openai default",), PROSE),
     Hand("docs/atlas/atlas.json", "Codex default", ("openai default",), "JSON has no comments"),
-    Hand("evals/claude_shim.py", "/models list", ("claude model",), PINNED),
-    Hand("evals/codex_shim.py", "/models list", ("openai model",), PINNED),
+    Hand("evals/claude_shim.py", "/models list", ("claude model",), PINNED, LAST),
+    Hand("evals/codex_shim.py", "/models list", ("openai model",), PINNED, LAST),
     Hand("evals/codex_shim.py", "--model default", ("openai default",), PINNED),
     Hand("evals/codex_shim.py", "usage line", ("openai default",), PINNED),
     Hand("evals/codex_shim.py", "GPT version served", ("openai default",), PINNED),
@@ -511,7 +513,7 @@ def _hand_step() -> str:
     for hand in HAND:
         needs = [MODEL_CHANGES[change] for change in hand.changes if change in MODEL_CHANGES]
         if needs:
-            lines.append(f"   - {hand.path}, {hand.name}: for {' or '.join(needs)}")
+            lines.append(f"   - {hand.path}, {hand.name}: for {' or '.join(needs)}" + (f" ({hand.where})" if hand.where else ""))
     promoted = [f"{hand.path} ({hand.name})" for hand in HAND
                 if any(change.endswith(" default") for change in hand.changes)
                 and not any(change in MODEL_CHANGES for change in hand.changes)]
