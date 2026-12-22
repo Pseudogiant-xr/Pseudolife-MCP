@@ -358,8 +358,8 @@ async fn movable(
 /// [`adopt`] returned), for the current session's attach, heartbeat and
 /// receive results: `earlier_address_mail`, one entry per address, or
 /// `None`. Computed from the messages at each call, on the storage tier, so
-/// it goes when they are read, expire or are withdrawn; the shim shows it to
-/// the session's hooks. Reads nothing when `from` is empty.
+/// it goes when they are read, expire or are withdrawn. The session's hooks
+/// do not show it (#2487). Reads nothing when `from` is empty.
 pub async fn earlier_mail(
     c: &impl GenericClient,
     from: &[String],

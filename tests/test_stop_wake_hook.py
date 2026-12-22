@@ -653,23 +653,6 @@ def test_an_empty_or_malformed_digest_never_fires(tmp_path, watermark, body):
     assert _read_seen(tmp_path) == "3"
 
 
-def test_a_maintainer_mail_flag_with_no_pending_mail_never_holds_the_turn(tmp_path):
-    """#2478: with no mail pending, the shim's digest can still carry the
-    line that maintainer mail waits at an earlier address of this thread. It
-    is not mail of this session: an unseen digest with that body and no ring
-    must let the turn end, unmarked, so the next prompt still shows it. The
-    shim removes a leftover ring before it writes that digest
-    (board_ring_contract.rs)."""
-    flag = ("Coordination: 1 message from the maintainer waits at this thread's earlier board "
-            f"address {'0123456789abcdef' * 2} and cannot move here, because the maintainer's "
-            "signature names that address. Ask the maintainer to send it to this session again.")
-    _digest(tmp_path, 4, flag, ring=False)
-    _seen(tmp_path, 3)
-    result, _ = _run(_env(tmp_path, wait=3))
-    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
-    assert _read_seen(tmp_path) == "3"
-
-
 def test_a_wait_already_used_up_still_looks_once(tmp_path):
     """SECONDS counts the hook's own start-up, which costs seconds per spawn
     on a loaded Windows runner: a short PSEUDOLIFE_AGENT_WAKE_HOOK_WAIT used
