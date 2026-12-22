@@ -1235,6 +1235,7 @@ mod tests {
             closed_by_new_start: false,
             session_key: None,
             parent_id: parent.map(String::from),
+            saved: Default::default(),
         }
     }
 
