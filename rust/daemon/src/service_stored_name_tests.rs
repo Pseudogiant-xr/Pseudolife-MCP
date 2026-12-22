@@ -231,6 +231,23 @@ impl Bank {
         self.try_lesson(task, text, now).await.unwrap();
     }
 
+    /// A lesson whose only source is the note `id`, as the dream records it.
+    async fn lesson_from(&self, task: &str, text: &str, now: f64, id: i64) {
+        self.lesson(task, text, now).await;
+        let name = crate::stores::cortex::norm_key(task);
+        self.shadow
+            .exec(&format!(
+                "UPDATE lessons SET provenance = '[\"entry:{id}\"]' WHERE entity = '{task}'; \
+                 INSERT INTO store_decisions (store, entity_norm, attribute_norm, action, \
+                 decided_by, reason, record, decided_at) VALUES ('lesson', '{name}', \
+                 'approach', 'lineage', 'lesson_synthesis', 'verified_dependencies', \
+                 '{{\"lesson\": \"{text}\", \"asserted_at\": {now:?}, \
+                 \"source_entry_ids\": [{id}]}}', {now:?})"
+            ))
+            .await;
+        self.restart().await;
+    }
+
     fn lesson_current(&self, task: &str) -> Vec<String> {
         let snap = self.ready.lessons.snapshot();
         snap.records
@@ -1773,6 +1790,57 @@ async fn db_a_leftover_does_not_undo_a_restore() {
             .await;
         bank.restart().await;
     }
+    bank.close().await;
+}
+
+/// A lesson retired because its note was forgotten, then restored by an
+/// earlier version, which left the retired row under the other name. Until
+/// the start's repair is written, that row is still in the table. Forgetting
+/// another lesson's note then retires that other lesson only, though both
+/// lessons have the same text and time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_forgotten_note_retires_no_restored_lesson() {
+    use crate::graph_review_tools::slots::Store;
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let first = bank.note("the restored lesson's note", 1).await;
+    let second = bank.note("the other lesson's note", 2).await;
+    bank.lesson_from(MICRO, "measure", 1000.0, first).await;
+    bank.forget_note("the restored lesson's note")
+        .await
+        .unwrap();
+    assert!(bank.lesson_current(MICRO).is_empty());
+    bank.copy_rows("lessons", OTHER_NAME).await;
+    let out = bank.restore(Store::Lesson, MICRO, "approach").await;
+    assert_eq!(out["restored"], json!(1), "{out}");
+    bank.lesson_from(ASCII, "measure", 1000.0, second).await;
+    bank.restart().await;
+    let both = vec![row("measure", "current"), row("measure", "retired")];
+    assert_eq!(bank.lesson_current(MICRO), ["measure"]);
+    assert_eq!(bank.lesson_current(ASCII), ["measure"]);
+    bank.forget_note("the other lesson's note").await.unwrap();
+    // The repair had not been written when the forget chose.
+    assert_eq!(bank.rows("lessons", MICRO).await, both);
+    assert!(bank.lesson_current(ASCII).is_empty(), "served on");
+    assert_eq!(
+        bank.lesson_current(MICRO),
+        ["measure"],
+        "the restore undone"
+    );
+    bank.autosave().await;
+    bank.restart().await;
+    assert!(bank.clean());
+    for (task, status) in [(MICRO, "current"), (ASCII, "retired")] {
+        assert_eq!(
+            bank.rows("lessons", task).await,
+            vec![row("measure", status)],
+            "{task}"
+        );
+    }
+    bank.shadow.exec("DELETE FROM store_decisions").await;
     bank.close().await;
 }
 

@@ -1148,11 +1148,23 @@ pub(crate) async fn ensure_lessons_refreshed(ready: &Ready) -> Result<(), String
 
 /// `_refresh_source_retired_lessons_locked`: mirror the cascade's committed
 /// lesson retirements (`superseded_by_value = 'source_forgotten'`).
+///
+/// This reads every such row, also one of an earlier forget. That one may be
+/// a copy the load left out, still stored until the repair is written: an
+/// earlier version retired the lesson, a user restored it, and the restored
+/// row stands beside the retired one (#2485). It says nothing about the
+/// lesson served, so a retired row with a current one of the same record
+/// (task, aspect, text and time, as `older_copies` compares them) is passed
+/// over. A lesson this cascade retired has none: a slot with copies is
+/// unsaved, and the forget saves it first when it names the forgotten note.
 async fn refresh_source_retired_lessons(ready: &Ready) -> Result<(), ToolError> {
     let rows = crate::txn::with_client(ready.storage.client(), |c| async move {
         c.query(
             "SELECT entity, attribute, value, asserted_at, superseded_at \
-             FROM lessons WHERE status = 'retired' AND superseded_by_value = $1 ORDER BY id",
+             FROM lessons r WHERE status = 'retired' AND superseded_by_value = $1 \
+             AND NOT EXISTS (SELECT 1 FROM lessons c WHERE c.status = 'current' \
+              AND c.entity = r.entity AND c.attribute = r.attribute \
+              AND c.value = r.value AND c.asserted_at = r.asserted_at) ORDER BY id",
             &[&SOURCE_FORGOTTEN],
         )
         .await
