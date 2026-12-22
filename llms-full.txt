@@ -2676,12 +2676,16 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Note this install's volume names; step 3 removes the containers that
-#    know them. /var/lib/postgresql is the bank, /data the daemon's state,
-#    /models the model cache.
-docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
-# 3. Stop and remove the containers (volumes survive this).
+# 2. Note where this install keeps its data; step 3 removes the containers
+#    that know it. Each line shows the type, volume name, host path and path
+#    in the container. That last path says what it is:
+#      /var/lib/postgresql or /var/lib/postgresql/data = the bank
+#      /data = the daemon's state, /models = the model cache
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Source}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
+# 3. Stop and remove the containers (volumes survive this). The second
+#    command must print nothing before you go on.
 docker compose -f ops/docker-compose.yml down
+docker ps -a --filter name=pseudolife-mcp-postgres --filter name=pseudolife-mcp-daemon --format '{{.Names}}'
 # 4. Remove the MCP registrations made with a CLI.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
@@ -2691,6 +2695,15 @@ docker volume rm <bank volume from step 2> <state volume from step 2>
 # 6. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
 docker volume rm <models volume from step 2>
 ```
+
+If you deployed the [stack file](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager)
+instead, remove the stack in its manager in step 3, or run `docker compose
+--env-file .env -f docker-compose.stack.yml down` in its folder. Keep the
+volumes at that point.
+
+A `bind` line in step 2 has no volume name. That data is in the host folder
+it shows, and `docker volume rm` does not delete it. If you cannot tell which
+line is the bank, stop after step 3: no data is deleted yet.
 
 The names are usually `pseudolife-mcp-bank`, `pseudolife-mcp-state` and
 `pseudolife-mcp_pseudolife_rust_models`. They differ on an older install and
@@ -2707,7 +2720,9 @@ Two apps have no command for step 4, so edit their files:
   `~/.gemini/config/mcp_config.json`.
 - **Claude Desktop:** remove `pseudolife-desktop` from `mcpServers` in
   `claude_desktop_config.json` ([where it
-  is](#wire-into-your-coding-agent)), then quit and relaunch the app.
+  is](#wire-into-your-coding-agent)). Installers from before 25 September 2026
+  named it `pseudolife-memory`: remove that one too if its `env` sets
+  `PSEUDOLIFE_WRITER_ID` to `claude-desktop`. Then quit and relaunch the app.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with
@@ -7098,7 +7113,7 @@ passes a fixed cap of 12 notices an hour per session and per T3 thread
 (`capped`, reason `host_cap`; see [Sessions run in T3 Code](#sessions-run-in-t3-code)).
 
 `nudge_interval_seconds` is retired (2026-10-02): it bounded an hourly ring
-to an idle session that had not parked, and plain mail no longer rings such a
+to an idle session that had not parked, and plain peer mail no longer rings such a
 session at all. A config.yaml that still sets it loads as before and the key
 does nothing; it is no longer reported on `/health` or by `pseudolife-mcp
 doctor`.
@@ -7507,7 +7522,7 @@ It fires when that marker's watermark is past the shared `.seen` marker, the
 digest's watermark is past it too and the digest lists pending mail. So a
 ring that arrived while the agent was busy fires at once, while a ring whose
 mail a prompt hook, tool-result hint or earlier wake already showed does not,
-and plain mail keeps it waiting (the mail is still pending at the next turn).
+and mail that did not ring keeps it waiting (it is still pending at the next turn).
 On firing it prints the digest body verbatim on stdout, agent-origin framing
 included. It then advances `.seen` to the digest's watermark so neither the
 hook, the hint nor a re-arm repeats it, and appends a `wait` line to
@@ -10245,10 +10260,13 @@ through T3 is rung by a notice through T3 instead, its watcher never firing
 
 A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
-still cannot grant approval. That is why wake is policy-gated: the daemon
-rings a session only while it is parked with a declared need that the message
-plausibly clears (the sender is the one it named, the message is tagged
-`clears=<need>`, or the sender set `urgent`), and never for chatter. Every
+still cannot grant approval. That is why wake is policy-gated: a peer's
+message rings a session only when it plausibly clears the need the session
+parked with (the sender is the one it named, or the message is tagged
+`clears=<need>`) or the sender set `urgent`, and never for chatter. Signed
+maintainer mail and mail from the project's verified conductor can ring it
+without either, parked or not ([the wake
+decision](#park-records-and-the-wake-decision)). Every
 wake spends tokens, and two sessions can keep waking each other, so wakes are
 also capped (below, and by the daemon's `wake` caps under
 [Experimental agent coordination](#experimental-agent-coordination)).
@@ -10266,7 +10284,7 @@ also capped (below, and by the daemon's `wake` caps under
   and the digest lists mail. The shim writes the marker for `rung` mail
   only ([the wake decision](#park-records-and-the-wake-decision)), and the
   hook fires only on a `rung` marker, so chatter to a parked session, mail
-  the daemon withheld, plain mail to a session that has not parked (a
+  the daemon withheld, plain peer mail to a session that has not parked (a
   `nudged` marker left from before 2026-10-02 included; `urgent` mail to
   it is rung and does fire), and a digest that merely
   changed (an acknowledgement, an expiry) do not wake the session. A ring
@@ -14638,12 +14656,14 @@ with "Configure a token for the antigravity principal."
 
 After the bank's token changes:
 
-- **Bank on this machine:** delete the `.token` file the entry names, then
-  rerun the installer with Antigravity in its client list. While that file
-  still holds the old token, a rerun refuses the entry as custom.
-- **Bank on another machine:** put the new token in the file the entry names
-  and keep the file [owner-only](remote-bank.md#the-token-file). If you
-  paired again, set `PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead.
+- **The entry names an `antigravity-local.<id>.token` file:** delete that
+  file, which holds only the old token, and rerun the installer with
+  Antigravity in its client list. While the file still holds the old token, a
+  rerun refuses the entry as custom.
+- **The entry names any other file:** do not delete it, because another
+  client may use it too. Put the new token in it and keep it
+  [owner-only](remote-bank.md#the-token-file). If you paired again, set
+  `PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead.
 
 ### An entry with only two settings
 

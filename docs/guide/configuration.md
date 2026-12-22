@@ -242,7 +242,7 @@ passes a fixed cap of 12 notices an hour per session and per T3 thread
 (`capped`, reason `host_cap`; see [Sessions run in T3 Code](#sessions-run-in-t3-code)).
 
 `nudge_interval_seconds` is retired (2026-10-02): it bounded an hourly ring
-to an idle session that had not parked, and plain mail no longer rings such a
+to an idle session that had not parked, and plain peer mail no longer rings such a
 session at all. A config.yaml that still sets it loads as before and the key
 does nothing; it is no longer reported on `/health` or by `pseudolife-mcp
 doctor`.
@@ -651,7 +651,7 @@ It fires when that marker's watermark is past the shared `.seen` marker, the
 digest's watermark is past it too and the digest lists pending mail. So a
 ring that arrived while the agent was busy fires at once, while a ring whose
 mail a prompt hook, tool-result hint or earlier wake already showed does not,
-and plain mail keeps it waiting (the mail is still pending at the next turn).
+and mail that did not ring keeps it waiting (it is still pending at the next turn).
 On firing it prints the digest body verbatim on stdout, agent-origin framing
 included. It then advances `.seen` to the digest's watermark so neither the
 hook, the hint nor a re-arm repeats it, and appends a `wait` line to
@@ -3389,10 +3389,13 @@ through T3 is rung by a notice through T3 instead, its watcher never firing
 
 A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
-still cannot grant approval. That is why wake is policy-gated: the daemon
-rings a session only while it is parked with a declared need that the message
-plausibly clears (the sender is the one it named, the message is tagged
-`clears=<need>`, or the sender set `urgent`), and never for chatter. Every
+still cannot grant approval. That is why wake is policy-gated: a peer's
+message rings a session only when it plausibly clears the need the session
+parked with (the sender is the one it named, or the message is tagged
+`clears=<need>`) or the sender set `urgent`, and never for chatter. Signed
+maintainer mail and mail from the project's verified conductor can ring it
+without either, parked or not ([the wake
+decision](#park-records-and-the-wake-decision)). Every
 wake spends tokens, and two sessions can keep waking each other, so wakes are
 also capped (below, and by the daemon's `wake` caps under
 [Experimental agent coordination](#experimental-agent-coordination)).
@@ -3410,7 +3413,7 @@ also capped (below, and by the daemon's `wake` caps under
   and the digest lists mail. The shim writes the marker for `rung` mail
   only ([the wake decision](#park-records-and-the-wake-decision)), and the
   hook fires only on a `rung` marker, so chatter to a parked session, mail
-  the daemon withheld, plain mail to a session that has not parked (a
+  the daemon withheld, plain peer mail to a session that has not parked (a
   `nudged` marker left from before 2026-10-02 included; `urgent` mail to
   it is rung and does fire), and a digest that merely
   changed (an acknowledgement, an expiry) do not wake the session. A ring

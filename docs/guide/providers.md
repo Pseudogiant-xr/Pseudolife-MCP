@@ -913,12 +913,14 @@ with "Configure a token for the antigravity principal."
 
 After the bank's token changes:
 
-- **Bank on this machine:** delete the `.token` file the entry names, then
-  rerun the installer with Antigravity in its client list. While that file
-  still holds the old token, a rerun refuses the entry as custom.
-- **Bank on another machine:** put the new token in the file the entry names
-  and keep the file [owner-only](remote-bank.md#the-token-file). If you
-  paired again, set `PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead.
+- **The entry names an `antigravity-local.<id>.token` file:** delete that
+  file, which holds only the old token, and rerun the installer with
+  Antigravity in its client list. While the file still holds the old token, a
+  rerun refuses the entry as custom.
+- **The entry names any other file:** do not delete it, because another
+  client may use it too. Put the new token in it and keep it
+  [owner-only](remote-bank.md#the-token-file). If you paired again, set
+  `PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead.
 
 ### An entry with only two settings
 

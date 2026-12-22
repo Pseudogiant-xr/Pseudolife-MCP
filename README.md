@@ -1930,12 +1930,16 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Note this install's volume names; step 3 removes the containers that
-#    know them. /var/lib/postgresql is the bank, /data the daemon's state,
-#    /models the model cache.
-docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
-# 3. Stop and remove the containers (volumes survive this).
+# 2. Note where this install keeps its data; step 3 removes the containers
+#    that know it. Each line shows the type, volume name, host path and path
+#    in the container. That last path says what it is:
+#      /var/lib/postgresql or /var/lib/postgresql/data = the bank
+#      /data = the daemon's state, /models = the model cache
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Source}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
+# 3. Stop and remove the containers (volumes survive this). The second
+#    command must print nothing before you go on.
 docker compose -f ops/docker-compose.yml down
+docker ps -a --filter name=pseudolife-mcp-postgres --filter name=pseudolife-mcp-daemon --format '{{.Names}}'
 # 4. Remove the MCP registrations made with a CLI.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
@@ -1945,6 +1949,15 @@ docker volume rm <bank volume from step 2> <state volume from step 2>
 # 6. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
 docker volume rm <models volume from step 2>
 ```
+
+If you deployed the [stack file](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager)
+instead, remove the stack in its manager in step 3, or run `docker compose
+--env-file .env -f docker-compose.stack.yml down` in its folder. Keep the
+volumes at that point.
+
+A `bind` line in step 2 has no volume name. That data is in the host folder
+it shows, and `docker volume rm` does not delete it. If you cannot tell which
+line is the bank, stop after step 3: no data is deleted yet.
 
 The names are usually `pseudolife-mcp-bank`, `pseudolife-mcp-state` and
 `pseudolife-mcp_pseudolife_rust_models`. They differ on an older install and
@@ -1961,7 +1974,9 @@ Two apps have no command for step 4, so edit their files:
   `~/.gemini/config/mcp_config.json`.
 - **Claude Desktop:** remove `pseudolife-desktop` from `mcpServers` in
   `claude_desktop_config.json` ([where it
-  is](#wire-into-your-coding-agent)), then quit and relaunch the app.
+  is](#wire-into-your-coding-agent)). Installers from before 25 September 2026
+  named it `pseudolife-memory`: remove that one too if its `env` sets
+  `PSEUDOLIFE_WRITER_ID` to `claude-desktop`. Then quit and relaunch the app.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with
