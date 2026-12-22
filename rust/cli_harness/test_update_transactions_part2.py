@@ -3843,6 +3843,16 @@ OTHER = ('accepted.write_text(json.dumps({"services":{"pseudolife-daemon":{"labe
          '{"org.pseudolife.engine":"rust","org.pseudolife.activation":"c"*32}}}}))')
 
 
+def _faults(table, *windows):
+    """A table's cases. Hosted Windows runs them one after another in a bounded step, so it takes those that
+    rest on its paths, quoting or file replacement; the rest are the same Rust. PSEUDOLIFE_RETURN_FAULTS=all
+    runs every case there too, as the Windows dev VM does."""
+    assert set(windows) <= set(table)
+    every = os.name != "nt" or os.environ.get("PSEUDOLIFE_RETURN_FAULTS") == "all"
+    return [case if every or case in windows else pytest.param(case, marks=pytest.mark.skip(
+        reason="same path as on Linux; PSEUDOLIFE_RETURN_FAULTS=all runs it")) for case in table]
+
+
 def _quoted(value):
     return "'" + str(value).replace("'", "''" if os.name == "nt" else "'\"'\"'") + "'"
 
@@ -3933,7 +3943,7 @@ SWITCH_FAULTS = {
 }
 
 
-@pytest.mark.parametrize("case", SWITCH_FAULTS)
+@pytest.mark.parametrize("case", _faults(SWITCH_FAULTS, "up after replacing", "daemon ps", "accept", "clear"))
 def test_return_to_release_failure_after_its_journal(tmp_path, case):
     binary = _native_binary()
     if not binary:
@@ -4015,7 +4025,7 @@ ROLLBACK_FAULTS = {
 }
 
 
-@pytest.mark.parametrize("case", ROLLBACK_FAULTS)
+@pytest.mark.parametrize("case", _faults(ROLLBACK_FAULTS, "several listed", "clear"))
 def test_return_to_release_failure_of_its_rollback(tmp_path, case):
     binary = _native_binary()
     if not binary:
@@ -4071,7 +4081,7 @@ RECOVERY_FAULTS = {
 }
 
 
-@pytest.mark.parametrize("case", RECOVERY_FAULTS)
+@pytest.mark.parametrize("case", _faults(RECOVERY_FAULTS, "address", "accepted, clear"))
 def test_return_to_release_failure_of_its_recovery(tmp_path, case):
     binary = _native_binary()
     if not binary:
@@ -4156,7 +4166,7 @@ PREPARATION_FAULTS = {
 }
 
 
-@pytest.mark.parametrize("case", PREPARATION_FAULTS)
+@pytest.mark.parametrize("case", _faults(PREPARATION_FAULTS, "daemon ps", "recheck stopped"))
 def test_return_to_release_failure_before_its_journal(tmp_path, case):
     binary = _native_binary()
     if not binary:

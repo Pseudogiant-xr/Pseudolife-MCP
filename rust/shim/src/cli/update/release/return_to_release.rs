@@ -15,7 +15,7 @@ pub(crate) use stop::refuse_install;
 use stop::{Cause, During, Fault, Progress, Side, Stop, rollback_command, without_user};
 
 fn pending() -> PathBuf {
-    data_dir().join("update-engine/pending-return")
+    data_dir().join("update-engine").join("pending-return")
 }
 
 pub(crate) fn return_pending() -> bool {
