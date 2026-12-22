@@ -811,25 +811,33 @@ impl Update {
         )
     }
     pub fn daemon_present(&self) -> Result<bool> {
+        Ok(self.daemon_presence()?.unwrap_or(false))
+    }
+
+    // Only an explicit Docker "no such container" response proves absence.
+    // Keep native-client fallback separate from that diagnostic.
+    fn daemon_presence(&self) -> Result<Option<bool>> {
         // `update_cli`: `if not which(self.docker) and self.docker == "docker"`
         // is a client install; `which` finds only an absolute PATH entry's
         // docker, never one in the current directory.
         if self.docker == "docker"
             && crate::cli::program_lookup::find_program_path("docker").is_none()
         {
-            return Ok(false);
+            return Ok(None);
         }
         let (code, out) = self.docker_call(&["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]);
         if code == 0 {
-            return Ok(true);
+            return Ok(Some(true));
         }
         // Missing Docker and a confirmed absent container both mean a native
         // client install. An unavailable Docker engine never means absence.
-        if out.contains("missing executable")
-            || out.to_ascii_lowercase().contains("no such object")
+        if out.contains("missing executable") {
+            return Ok(None);
+        }
+        if out.to_ascii_lowercase().contains("no such object")
             || out.to_ascii_lowercase().contains("no such container")
         {
-            return Ok(false);
+            return Ok(Some(false));
         }
         if reqwest::Url::parse(&self.o.daemon_url)
             .ok()
@@ -837,7 +845,7 @@ impl Update {
             .is_some_and(|h| !matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1"))
             && self.daemon_health().is_some()
         {
-            return Ok(false);
+            return Ok(None);
         }
         Err(UpdateError::usage(
             "docker is installed but did not answer: start Docker and retry. Nothing was changed",
