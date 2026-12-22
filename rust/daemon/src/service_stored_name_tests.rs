@@ -1876,3 +1876,88 @@ async fn db_a_forget_waits_for_a_commit_it_has_not_read() {
     assert_eq!(count("facts").await, 0);
     bank.close().await;
 }
+
+/// A save cancelled while its COMMIT is on the wire, for real: a deferred
+/// trigger holds the COMMIT until the test lets go of a lock, the caller is
+/// dropped, and the COMMIT then lands. A forget behind it refuses. Once the
+/// bank is read again the retry works, also when another write succeeded in
+/// between.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn db_a_forget_works_after_the_reread_of_a_cancelled_commit() {
+    const HOLD: i64 = 2485;
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    bank.shadow
+        .exec(&format!(
+            "CREATE FUNCTION stored_name_held_commit() RETURNS trigger LANGUAGE plpgsql \
+             SET lock_timeout TO 0 AS \
+             $$ BEGIN PERFORM pg_advisory_xact_lock({HOLD}); RETURN NULL; END $$; \
+             CREATE CONSTRAINT TRIGGER stored_name_held_commit AFTER INSERT ON facts \
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.value = 'late') \
+             EXECUTE FUNCTION stored_name_held_commit();"
+        ))
+        .await;
+    for write_between in [false, true] {
+        bank.set(ASCII, "known").await;
+        bank.shadow
+            .exec(&format!("SELECT pg_advisory_lock({HOLD})"))
+            .await;
+        let (svc, ready) = (bank.shadow.service.clone(), bank.ready.clone());
+        let save = tokio::spawn(async move {
+            let mut a = CortexWriteArgs::new(ASCII, "another attribute", "late");
+            a.support = Some("user".into());
+            crate::fact_set::cortex_write(&svc, &ready, &caller(), "fixture".into(), a).await
+        });
+        // Its COMMIT is on the wire, and held.
+        loop {
+            assert!(!save.is_finished(), "the COMMIT was not held");
+            let held: bool = bank
+                .shadow
+                .side
+                .query_one(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' \
+                     AND objid = $1::bigint::oid AND NOT granted)",
+                    &[&HOLD],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            if held {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let (svc, ready) = (bank.shadow.service.clone(), bank.ready.clone());
+        let queued = tokio::spawn(async move {
+            let args = json!({"entity": ASCII});
+            crate::forget_tools::forget(&svc, &ready, "fact", args.as_object().unwrap())
+                .await
+                .map_err(|e| format!("{e:?}"))
+        });
+        save.abort();
+        assert!(save.await.unwrap_err().is_cancelled());
+        let e = queued.await.unwrap().unwrap_err();
+        assert!(e.contains("bank_reread_pending"), "{e}");
+        bank.shadow
+            .exec(&format!("SELECT pg_advisory_unlock({HOLD})"))
+            .await;
+        // The next call reads the bank: the cancelled save's fact is there.
+        bank.shadow.service.ensure_init_inner().await.unwrap();
+        assert_eq!(bank.ids("facts", ASCII).await.len(), 2, "the COMMIT landed");
+        if write_between {
+            bank.set("unrelated", "written in between").await;
+        }
+        let out = bank.forget("fact", ASCII).await;
+        assert_eq!(out["removed"], json!(2), "{out}");
+    }
+    bank.shadow
+        .exec(
+            "DROP TRIGGER stored_name_held_commit ON facts; \
+             DROP FUNCTION stored_name_held_commit()",
+        )
+        .await;
+    bank.close().await;
+}
