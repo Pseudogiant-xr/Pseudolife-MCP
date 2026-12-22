@@ -33,6 +33,8 @@ mod host_db_tests;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]
+mod succession_db_tests;
+#[cfg(test)]
 mod t3_db_tests;
 
 // The shim's byte-exact credential-shape guard and its pinned CPython 3.11

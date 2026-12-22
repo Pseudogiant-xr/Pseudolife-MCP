@@ -107,6 +107,9 @@ SELECTIONS: dict[str, Selection] = {
     "episode-rows": Selection(
         "board::host_db_tests::episode_rows_counts_live_rows_idle_or_not", True, True,
         "agents counts the live rows carrying an episode, idle ones included (#2390)"),
+    "succession": Selection(
+        "board::succession_db_tests::", False, True,
+        "mail to a T3 Code thread's old board address after a new session takes the thread (#2478)"),
     "t3-rings": Selection(
         "board::t3_db_tests::", False, True,
         "the T3 ring agreement, turn counters and T3 rings (board wake phase 2a)"),
@@ -122,7 +125,7 @@ SELECTIONS: dict[str, Selection] = {
 CI: tuple[str, ...] = (
     "conductor-authority",
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
-    "host-identity", "episode-rows", "t3-rings", "conductor-reminder",
+    "host-identity", "episode-rows", "t3-rings", "conductor-reminder", "succession",
 )
 # Registered selections CI leaves out, each with the reason.
 NOT_IN_CI: dict[str, str] = {}
