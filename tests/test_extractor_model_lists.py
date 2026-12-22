@@ -43,7 +43,12 @@ _spec.loader.exec_module(gen)
 CAT = gen.load()
 COMMAND = "python ops/gen_extractor_catalogue.py"
 MODEL = r"(?:claude|gpt)-[a-z0-9][a-z0-9.-]*[a-z0-9]"
-SH, PS, GUIDE, KNOBS = gen.SH, gen.PS, gen.GUIDE, gen.KNOBS
+# Spelled out here, so a search for tests that name a changed file finds this one.
+SH, PS = "ops/install-native.sh", "ops/install-native.ps1"
+GUIDE = "docs/guide/dreaming.md"
+CONSOLE = "frontend/src/lib/dreamer.ts"
+KNOBS = "rust/daemon/harness/goldens/config-knobs.json"
+NATIVE = "rust/shim/src/extractor_shim/config.rs"
 AUTOSTART = {"claude": "ops/install-shim-autostart", "openai": "ops/install-codex-shim-autostart"}
 
 
@@ -80,11 +85,15 @@ class NotFound(LookupError):
     """The text a reader checks is not there exactly once."""
 
 
-def _only(pattern: str, text: str):
-    found = re.findall(pattern, text)
+def _match(pattern: str, text: str) -> re.Match:
+    found = list(re.finditer(pattern, text))
     if len(found) != 1:
         raise NotFound(f"{pattern!r} matches {len(found)} times, not once")
     return found[0]
+
+
+def _only(pattern: str, text: str) -> str:
+    return _match(pattern, text)[1]
 
 
 # Backticked ids one after another, however a person separates them.
@@ -216,6 +225,10 @@ def _usage_modes(listed: str) -> list[str]:
     return re.findall(r"(?m)^#   ([a-z][a-z-]*[a-z]) {2,}\S", listed)
 
 
+def _one(pattern: str) -> Callable[[str], list[str]]:
+    return lambda text: [_only(pattern, text)]
+
+
 def _line(pattern: str) -> Callable:
     return lambda only: [only(pattern)]
 
@@ -246,7 +259,6 @@ def _guide_want(cat) -> list[str]:
             cat.claude.default, cat.openai.default]
 
 
-NATIVE = gen.NATIVE_SHIM
 MARKED: dict[tuple[str, str], tuple[Callable, Callable]] = {
     (SH, "lists"): (_sh_lists, _lists_want),
     (SH, "aliases"): (lambda only: re.findall(r"([a-z-]+)\) extractor_alias=([a-z-]+) ;;",
@@ -273,7 +285,7 @@ MARKED: dict[tuple[str, str], tuple[Callable, Callable]] = {
            ("ps1", "default", (_line(r'(?m)^    \[string\]\$Model = "([^"]+)",$'), _default(family))))},
     (GUIDE, "mode table"): (lambda only: re.findall(r"(?m)^\| `([a-z-]+)` \|", only(GUIDE_BLOCK)), _modes),
     (GUIDE, "models"): (_guide_models, _guide_want),
-    (gen.CONSOLE, "dreamer models"): (
+    (CONSOLE, "dreamer models"): (
         lambda only: re.findall(r'id: "([^"]+)"', only(r"(?s)DREAMER_MODELS = \[(.*?)\n\]")),
         lambda cat: [m["id"] for family in (cat.claude, cat.openai) for m in family.models]),
     (NATIVE, "claude shim models"): (lambda only: _ids(only(r"Self::Claude => &\[([^\]]*)\]")),
@@ -302,26 +314,32 @@ class Spot:
     add: Callable[[str, str], str] | None = None
 
 
-def _text_spot(pattern: str, parse: Callable, want: Callable, beside: str, add: str | None = None,
-               within: str | None = None) -> Spot:
+def _text_spot(pattern: str, parse: Callable, want: Callable, beside: str, add: str | None = None) -> Spot:
     """A copy inside running text: group 1 of the one match of `pattern`.
-    `beside` joins the file as paragraphs of its own, first and last, or
-    follows the line `within` starts; `add` follows the copy."""
+    `beside` joins the file as paragraphs of its own, first and last, and
+    `add` follows the copy."""
     def edit(text: str, new: str) -> str:
-        [match] = re.finditer(pattern, text)
+        match = _match(pattern, text)
         _, version, name = [*_parts(new), ""][:3]
         written = add.format(id=new, version=version, name=f" {name.capitalize()}" if name else "")
         return text[:match.end(1)] + written + text[match.end(1):]
 
-    def near(text: str) -> str:
-        if within is None:
-            return f"{beside}\n\n{text}\n{beside}\n"
-        [match] = re.finditer(rf"(?m)^{within}.*\n", text)
-        return text[:match.end()] + beside + "\n" + text[match.end():]
-    return Spot(lambda text: parse(_only(pattern, text)), want, near, add and edit)
+    return Spot(lambda text: parse(_only(pattern, text)), want,
+                lambda text: f"{beside}\n\n{text}\n{beside}\n", add and edit)
+
+
+def _usage_spot(pattern: str) -> Spot:
+    """The installers' mode list: `beside` follows it in the same comment."""
+    def beside(text: str) -> str:
+        end = text.index("\n", _match(pattern, text).end()) + 1
+        return (text[:end] + "#   endpoint and endpoint-fallback need a URL.\n#   docker    builds the images\n"
+                + text[end:])
+    spot = _text_spot(pattern, _usage_modes, _modes, "", "#   {id}  a made-up mode\n")
+    return dataclasses.replace(spot, beside=beside)
 
 
 def _python_spot(read: Callable, want: Callable, beside: str, add: Callable | None = None) -> Spot:
+    """A copy in a Python file, whose docstring must stay first."""
     return Spot(read, want, lambda text: f"{text}\n{beside}\n", add)
 
 
@@ -343,7 +361,9 @@ def _suggest(table: dict, new: str) -> None:
 
 def _other_suggestions(table: dict) -> None:
     _suggest(table, "my-local-model")
-    next(k["item"] for k in table["knobs"] if k["item"]["path"] != PANEL)["suggestions"] = ["gpt-0-example"]
+    beside = next(k["item"] for k in table["knobs"]
+                  if k["item"]["path"].startswith("memory.dream.") and k["item"]["path"] != PANEL)
+    beside["suggestions"] = ["gpt-0-example"]
 
 
 def _other_atlas_node(atlas: dict) -> None:
@@ -352,7 +372,7 @@ def _other_atlas_node(atlas: dict) -> None:
 
 def _serve(text: str, new: str) -> str:
     """A new id in a Python shim's /models list."""
-    [match] = re.finditer(r"dict\.fromkeys\(\[\s*cli\.model,", text)
+    match = _match(r"dict\.fromkeys\(\[\s*cli\.model,", text)
     return f'{text[:match.end()]} "{new}",{text[match.end():]}'
 
 
@@ -360,7 +380,6 @@ _ids_of = lambda family: lambda cat: [m["id"] for m in family(cat).models]  # no
 _same = lambda found: [found]  # noqa: E731
 _MODES_LIST = (r'"Extractor modes and dreamer models"\):\n((?:(?!# The earlier spellings|# <<< usage)#.*\n)+)'
                r"# The earlier spellings")
-_MODES_BESIDE = "#   endpoint and endpoint-fallback need a URL.\n#   docker    builds the images"
 _OTHER_LIST = 'OTHER = dict.fromkeys(["claude-example-0", "gpt-0-example"])  # "claude-example-0" is not served here'
 
 READERS: dict[tuple[str, str], Spot] = {
@@ -399,12 +418,12 @@ READERS: dict[tuple[str, str], Spot] = {
         _shim_models, lambda cat: _shims_order(cat.openai), _OTHER_LIST, _serve),
     ("evals/codex_shim.py", "--model default"): _python_spot(
         _flag_default, _default(openai), 'other.add_argument("--judge-model", default="gpt-0-example")'),
-    ("evals/codex_shim.py", "usage line"): _text_spot(
-        r"python evals/codex_shim\.py(?:\s+\[(?!--model)[^\]]*\])*\s+\[--model ([^\]\s]+)\]", _same, _default(openai),
-        "    python evals/other.py [--model gpt-0-example]", within="Usage:"),
-    ("evals/codex_shim.py", "GPT version served"): _text_spot(
-        r'\A"""OpenAI-compatible shim serving GPT-([\w.]*\w) via', _same, lambda cat: [_parts(cat.openai.default)[1]],
-        "    A shim serving GPT-0 via another CLI would be a new file.", within="Usage:"),
+    ("evals/codex_shim.py", "usage line"): _python_spot(
+        _one(r"python evals/codex_shim\.py(?:\s+\[(?!--model)[^\]]*\])*\s+\[--model ([^\]\s]+)\]"), _default(openai),
+        "# python evals/other.py [--model gpt-0-example]"),
+    ("evals/codex_shim.py", "GPT version served"): _python_spot(
+        _one(r'\A"""OpenAI-compatible shim serving GPT-([\w.]*\w) via'), lambda cat: [_parts(cat.openai.default)[1]],
+        "# An OpenAI-compatible shim serving GPT-0 via another CLI would be a new file."),
     ("ops/shim_autostart.py", "Claude default"): _python_spot(
         _kind_default("claude"), _default(claude), 'OTHER = {"claude": {"defaults": {"model": "claude-example-0"}}}'),
     ("ops/shim_autostart.py", "Codex default"): _python_spot(
@@ -416,11 +435,8 @@ READERS: dict[tuple[str, str], Spot] = {
         r"(?m)^#PSEUDOLIFE_CODEX_SHIM_MODEL=(\S+)", _same, _default(openai),
         "# PSEUDOLIFE_CODEX_SHIM_MODEL=gpt-0-example would serve another model.\n#PSEUDOLIFE_CODEX_SHIM_MODELS=x"),
     # --help prints what stands between the usage markers, so the list must.
-    (SH, "usage text"): _text_spot(
-        r"# >>> usage >>>\n(?:(?!# <<< usage).*\n)*?.*" + _MODES_LIST, _usage_modes, _modes, _MODES_BESIDE,
-        "#   {id}  a made-up mode\n", within="# The earlier spellings"),
-    (PS, "header text"): _text_spot(
-        _MODES_LIST, _usage_modes, _modes, _MODES_BESIDE, "#   {id}  a made-up mode\n", within="# The earlier spellings"),
+    (SH, "usage text"): _usage_spot(r"# >>> usage >>>\n(?:(?!# <<< usage).*\n)*?.*" + _MODES_LIST),
+    (PS, "header text"): _usage_spot(_MODES_LIST),
 }
 
 
@@ -531,12 +547,12 @@ def test_text_an_installer_quotes_refuses_what_either_shell_would_read(tmp_path,
     refuses such text before anything is written."""
     target = tmp_path / gen.CATALOGUE
     target.parent.mkdir(parents=True)
-    text = (ROOT / gen.CATALOGUE).read_text(encoding="utf-8")
-    assert text.count('menu = "balanced"') == 1
-    target.write_text(text.replace('menu = "balanced"', f"menu = 'balanced {char}low latency{char}'"),
-                      encoding="utf-8")
-    with pytest.raises(gen.CatalogueError, match="menu holds"):
-        gen.load(tmp_path)
+    text = _read(gen.CATALOGUE)
+    notes = list(re.finditer(r'(?m)^menu = ".*"$', text))
+    for note in (notes[0], notes[-1]):  # a mode's, and a model's
+        target.write_text(f"{text[:note.start()]}menu = 'fast {char}low latency{char}'{text[note.end():]}", encoding="utf-8")
+        with pytest.raises(gen.CatalogueError, match="menu holds"):
+            gen.load(tmp_path)
 
 
 # ── a copy that drifts fails ─────────────────────────────────────────────────
@@ -574,7 +590,7 @@ def test_a_mode_missing_or_repeated_in_the_usage_text_fails():
     """Round three's finding 3: a row moved below the alias note, past an
     empty line, is no longer in the list. The script leaves the text alone."""
     text = _read(SH)
-    row = _only(r"(?m)^(#   openai-only  .*\n)", text)
+    row = _only(rf"(?m)^(#   {CAT.mode_ids[-1]}  .*\n)", text)
     note = _only(r"(?m)^(# The earlier spellings.*\n)", text)
     moved = text.replace(row, "").replace(note, f"{note}\n{row}")
     repeated = text.replace(row, row * 2)
@@ -596,6 +612,8 @@ def _marker_faults(path: str):
     replaced = lambda index, line: lines[:index] + [line] + lines[index + 1:]  # noqa: E731
     yield "no start marker", without(at[begin]), end
     yield "no end marker", without(at[end]), begin
+    last = next(line for line in reversed(lines) if line.strip() in {block.marker("<<<") for block in gen.FILES[path]})
+    yield "no end marker on the last block", [line for line in lines if line != last], "has no end marker after it"
     yield "neither marker", [line for line in lines if line.strip() not in (begin, end)], begin
     yield "a second start marker", lines[:at[begin]] + [begin] + lines[at[begin]:], begin
     yield "a second end marker", lines[:at[end]] + [end] + lines[at[end]:], end
@@ -712,7 +730,7 @@ def test_adding_a_model_is_one_catalogue_edit_the_listed_hand_edits_and_one_writ
         shell = AUTOSTART[key]
         assert reached == {
             SH: sorted([f"{key} menu", "lists"]), PS: sorted([f"{key} menu", "lists"]), f"{shell}.sh": ["help"],
-            f"{shell}.ps1": ["help"], GUIDE: ["models"], gen.CONSOLE: ["dreamer models"], NATIVE: [f"{key} shim models"]}
+            f"{shell}.ps1": ["help"], GUIDE: ["models"], CONSOLE: ["dreamer models"], NATIVE: [f"{key} shim models"]}
         stale = {(hand.path, hand.name) for hand in gen.HAND if due & set(hand.changes)}
         assert set(_all_problems(texts, cat)) == stale
         for path, name in sorted(stale):

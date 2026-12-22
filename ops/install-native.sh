@@ -249,11 +249,11 @@ echo "Native client install."
 # >>> extractor modes >>>
 # The dream extractor modes, named for the extractor family, and the models
 # the CLI shim modes offer, the default first. The blocks marked "extractor
-# catalogue" in this file, and the mode list in its usage text, are written
-# from ops/extractor_catalogue.toml by ops/gen_extractor_catalogue.py: edit
-# the catalogue, not them. The model lists are the menu, not a gate: a CLI
-# shim mode passes an id it does not list to the shim unchanged, so a model
-# release is usable the day it ships.
+# catalogue" in this file are written from ops/extractor_catalogue.toml by
+# ops/gen_extractor_catalogue.py: edit the catalogue, not them. The mode list
+# in the usage text, which --help prints, is kept by hand. The model lists
+# are the menu, not a gate: a CLI shim mode passes an id it does not list to
+# the shim unchanged, so a model release is usable the day it ships.
 # >>> extractor catalogue: lists >>>
 EXTRACTOR_MODES="sidecar claude-only claude-fallback openai-only openai-fallback endpoint endpoint-fallback"
 CLAUDE_MODELS="claude-opus-5-5 claude-opus-5 claude-sonnet-5-5 claude-sonnet-5 claude-haiku-5-5 claude-haiku-4-5 claude-fable-5-1 claude-fable-5"

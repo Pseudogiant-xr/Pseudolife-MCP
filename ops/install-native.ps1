@@ -201,12 +201,12 @@ if ("$ClientUpdateSchedule" -notmatch '^(ask|yes|no|([01]?[0-9]|2[0-3]):[0-5][0-
 # >>> extractor modes >>>
 # The dream extractor modes, named for the extractor family, and the models
 # the CLI shim modes offer, the default first. The blocks marked "extractor
-# catalogue" in this file, and the mode list in its header, are written from
-# ops/extractor_catalogue.toml by ops/gen_extractor_catalogue.py: edit the
-# catalogue, not them. The model lists are the menu, not a gate: a CLI shim
-# mode passes an id it does not list to the shim unchanged, so a model
-# release is usable the day it ships. (-Model has no ValidateSet for that
-# reason.)
+# catalogue" in this file are written from ops/extractor_catalogue.toml by
+# ops/gen_extractor_catalogue.py: edit the catalogue, not them. The mode list
+# in the header is kept by hand. The model lists are the menu, not a gate: a
+# CLI shim mode passes an id it does not list to the shim unchanged, so a
+# model release is usable the day it ships. (-Model has no ValidateSet for
+# that reason.)
 # >>> extractor catalogue: lists >>>
 $extractorModes = @("sidecar", "claude-only", "claude-fallback", "openai-only",
     "openai-fallback", "endpoint", "endpoint-fallback")
