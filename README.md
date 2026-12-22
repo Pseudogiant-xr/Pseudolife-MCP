@@ -1963,6 +1963,11 @@ Steps 5 and 6 delete `volume` lines only. A `bind` line is a folder on this
 machine and has no volume name. To erase a bank or state kept that way,
 delete that folder yourself after step 3, and only if nothing else uses it.
 
+If the last command of step 3 still prints names, those containers were not
+part of that Compose project, or `~` holds a Compose file of its own. Run
+`docker stop <names>`, then `docker rm <names>`. Neither command deletes a
+volume.
+
 If a stack manager deployed the containers, remove the stack there instead of
 running `docker compose`, and keep its volumes. If you gave the Compose
 project another name, use that name after `-p`.

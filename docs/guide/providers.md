@@ -911,13 +911,22 @@ If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
 a token for the principal `antigravity` to that map. Without one, setup stops
 with "Configure a token for the antigravity principal."
 
-After the bank's token changes, put the new token in the file the entry names
-and keep that file owner-only ([how to write
-it](remote-bank.md#the-token-file)). Do not delete the file: another client
-may use it, and the installer does not always write it again. If you paired
-this machine again, set `PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead.
-On the bank's own host, an installer rerun refuses the entry as custom until
-the file holds the new token.
+After the bank's token changes, write the new token into the file the entry
+names. The command asks for the token and does not show it:
+
+```bash
+( umask 077; read -rs -p "token: " t; printf '%s\n' "$t" > "<file the entry names>" )
+```
+
+```powershell
+Read-Host "token" -MaskInput | Set-Content "<file the entry names>"   # PowerShell 7
+```
+
+Do not delete the file: another client may use it, and the installer does not
+always write it again. If you paired this machine again, set
+`PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead. On the bank's own host,
+an installer rerun refuses the entry as custom until the file holds the new
+token.
 
 ### An entry with only two settings
 
