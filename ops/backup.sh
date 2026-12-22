@@ -7,6 +7,7 @@
 #
 #   ops/backup.sh                  # dump into <repo>/data/backups
 #   ops/backup.sh --keep-days 30
+#   ops/backup.sh --keep-days 0   # remove every backup a day old or more
 #   ops/backup.sh --mirror-keep 2  # cap the mirror at the newest 2 per kind
 #   ops/backup.sh --accept-row-drop  # rotate despite a held row-count gate
 #
@@ -66,6 +67,10 @@ mkdir -p "$OUT_DIR"
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 out="$OUT_DIR/pseudolife_memory-$stamp.sql.gz"
+# This run's own files, which no rotation below may remove: a negative
+# --keep-days makes them old enough, and a tagged mirror dump sorts above
+# their stamp.
+own="*-$stamp.*"
 
 echo "Dumping $DB from container $CONTAINER -> $out"
 # Dump + compress INSIDE the container, then copy the artifact out (mirrors
@@ -277,7 +282,7 @@ fi
 # failing must not pile up full-size files forever on a machine that is
 # already having a bad day. A held row-count gate skips it all.
 if [ "$rotation" != held ]; then
-    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) -mtime +"$KEEP_DAYS" -delete
+    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
 fi
 
 # Off-disk mirror (opt-in; --keep-days retention, or newest-N per kind with
@@ -302,12 +307,14 @@ if [ -n "$MIRROR_DIR" ]; then
                 if [ "$MIRROR_KEEP" -gt 0 ]; then
                     ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r \
                         | tail -n +$((MIRROR_KEEP + 1)) | while IFS= read -r f; do
+                            # shellcheck disable=SC2254  # $own is a pattern
+                            case "$f" in $own) continue ;; esac
                             rm -f "$MIRROR_DIR/$f"
                         done || true
                 fi
             done
             if [ "$MIRROR_KEEP" -eq 0 ]; then
-                find "$MIRROR_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) -mtime +"$KEEP_DAYS" -delete
+                find "$MIRROR_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
             fi
         fi
     else

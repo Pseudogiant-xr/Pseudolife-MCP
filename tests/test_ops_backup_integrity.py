@@ -152,7 +152,8 @@ MIRROR_SCENARIOS: dict[str, tuple[int | None, int | None]] = {
 
 # One entry per own-files test: (-KeepDays, -MirrorKeep). Each out-dir and
 # mirror starts with a dump and a state tar from 30 days ago and one from an
-# hour ago; a name ending in ``_tagged`` stages a mirror dump whose name sorts above every stamp.
+# hour ago; a name ending in ``_tagged`` also stages a mirror dump whose name
+# sorts above every stamp.
 OWN_FILES_SCENARIOS: dict[str, tuple[int, int | None]] = {
     "own_keep_0": (0, None),
     "own_keep_negative": (-1, None),

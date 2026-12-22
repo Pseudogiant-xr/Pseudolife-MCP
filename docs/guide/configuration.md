@@ -5102,7 +5102,9 @@ pair together and copy it off-disk.
 Options:
 
 - `--keep-days` defaults to 7. Docker rotation keeps or removes a dump and
-  its state archive together and always keeps the newest three pairs.
+  its state archive together and always keeps the newest three pairs, so 0
+  leaves those three. 0 does not mean "never delete": to keep every backup,
+  pass a large number such as `36500`.
 - For nonstandard names, pass `--container <postgres>` and
   `--daemon-container <daemon>`.
 - `--db`, `--user` and `--db-port` override the database identity
@@ -5365,6 +5367,13 @@ hour a daylight-saving change repeats) is refused with `a backup stamped
 <time> already exists in <directory>` and keeps nothing. Retry a second
 later, or give concurrent backups separate `--out` directories.
 
+**Rotation.** Each run removes this command's own files in the backup
+directory once they are older than `--keep-days` (default 7), and never the
+files it has just written. `--keep-days 0`, or a negative number, therefore
+removes every earlier backup and keeps only the new one; to keep every
+backup, pass a large number such as `36500`. A run without a database
+rotates state archives only and leaves earlier dumps alone.
+
 **Permissions.** On Linux and macOS both files are created owner-only
 (`0600`), and a backup directory the run creates is `0700`; an existing
 directory keeps its mode.
@@ -5378,10 +5387,16 @@ the daemon's `config.yaml`, graph snapshots and any pre-v57 ChromaDB
 document store live only in that volume (the cortex, and ingested
 documents since v57, are in Postgres).
 
+- **Rotation.** `-KeepDays` / `--keep-days` (default 7) removes older
+  backups, never the files the run has just written. `-KeepDays 0` removes
+  every earlier backup; `--keep-days 0` in `backup.sh` counts whole days, so
+  it spares those less than a day old. To keep every backup, pass a large
+  number such as `36500`.
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
   carries both artifacts. `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
   `-MirrorKeep` / `--mirror-keep`) caps the mirror at the newest N files
-  per kind, which is handy for cloud-synced folders.
+  per kind by name, which is handy for cloud-synced folders. This run's copy
+  always stays, even beside N files whose names sort above it.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add

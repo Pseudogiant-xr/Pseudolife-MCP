@@ -6,6 +6,7 @@
 #
 #   ops\backup.ps1                 # dump into <repo>\data\backups
 #   ops\backup.ps1 -KeepDays 30
+#   ops\backup.ps1 -KeepDays 0    # remove every earlier backup, keep this one
 #   ops\backup.ps1 -MirrorKeep 2   # cap the mirror at the newest 2 per kind
 #   ops\backup.ps1 -AcceptRowDrop  # rotate despite a held row-count gate
 #
@@ -53,6 +54,9 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $out = Join-Path $OutDir "pseudolife_memory-$stamp.sql.gz"
+# This run's own files, which no rotation below may remove: -KeepDays 0 makes
+# them old enough, and a tagged mirror dump sorts above their stamp.
+$own = "*-$stamp.*"
 
 # PostgreSQL writes this as the last line of every plain-format dump.
 $dumpMarker = "PostgreSQL database dump complete"
@@ -285,7 +289,7 @@ if ($rotation -ne "held") {
     foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_memory-*.sql.gz.part",
                      "pseudolife_state-*.tgz", "pseudolife_manifest-*.json") {
         Get-ChildItem $OutDir -Filter $pat |
-            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
+            Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
             Remove-Item -Force
     }
 }
@@ -315,10 +319,11 @@ if ($MirrorDir) {
                 if ($MirrorKeep -gt 0) {
                     Get-ChildItem $MirrorDir -Filter $pat |
                         Sort-Object Name -Descending | Select-Object -Skip $MirrorKeep |
+                        Where-Object { $_.Name -notlike $own } |
                         Remove-Item -Force
                 } else {
                     Get-ChildItem $MirrorDir -Filter $pat |
-                        Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
+                        Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
                         Remove-Item -Force
                 }
             }

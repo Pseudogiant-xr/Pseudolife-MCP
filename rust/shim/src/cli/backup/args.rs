@@ -420,7 +420,7 @@ pub(super) fn help(width: usize) -> String {
         ("--out OUT", "destination dir (default: <data-dir>/backups)"),
         (
             "--keep-days KEEP_DAYS",
-            "rotate this tool's own backups older than N days (default 7)",
+            "rotate this tool's own backups older than N days (default 7); 0 keeps only this run's files (Docker: the newest three pairs)",
         ),
         ("--container CONTAINER", "Docker PostgreSQL container"),
         (

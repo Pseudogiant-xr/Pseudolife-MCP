@@ -787,7 +787,10 @@ fn assert_keep_days(label: &str, database: Option<&Path>, days: &str, rotated: &
     assert_eq!(written.len(), 1 + usize::from(database.is_some()));
     let removed = printed("rotated out:   ");
     for path in &written {
-        assert!(path.exists(), "keep {days}: this run's file is gone\n{stdout}");
+        assert!(
+            path.exists(),
+            "keep {days}: this run's file is gone\n{stdout}"
+        );
         assert!(!removed.contains(path), "keep {days}:\n{stdout}");
     }
     let expected: Vec<_> = rotated.iter().map(|name| backups.join(name)).collect();
