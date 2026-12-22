@@ -3,3 +3,4 @@
 - The dream's health check now sends the main model server its own key (`PSEUDOLIFE_DREAM_API_KEY`), as the dream itself does. A hosted server that asks for a key even for `/health` or `/models` used to read as down, so every dream went to the fallback.
 - The key goes to that server only: never to the fallback, and never on to where a redirect points.
 - When the server refuses the key, the status says so and names the setting. When no key is set and the server wants one, it says to set it.
+- A main server configured without a model name no longer takes dreams from a working fallback. Those dreams marked memories as done without reading them.

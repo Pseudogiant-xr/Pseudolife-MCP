@@ -2719,6 +2719,13 @@ pub async fn build_extractor_with_fallback_using(
         return Ok((build_extractor_with(cfg, env), "primary", None));
     }
     let cause = match r.primary_url.as_deref().filter(|u| !u.is_empty()) {
+        // It may answer its check, but the dream would run on the no-op
+        // extractor, whose empty extraction acknowledges the backlog.
+        Some(_) if !r.has_primary() => Some(ProbeCause::plain(
+            "extractor_error",
+            super::stall_text::cause::UNKNOWN,
+            "no primary model".to_string(),
+        )),
         Some(url) => {
             let key = primary_key_with(cfg, env);
             probe_primary(url, retry_delay, key.as_deref(), &keys).await
@@ -2930,10 +2937,22 @@ async fn get(url: &str, timeout: f64) -> Result<(u16, Vec<u8>), Raised> {
         .map(|(status, body, _)| (status, body))
 }
 
+/// An answer's status and body. An error answer keeps its status when its
+/// body fails: the status is the finding, the body only a hint.
+async fn answered(resp: reqwest::Response) -> Result<(u16, Vec<u8>), Raised> {
+    let status = resp.status();
+    let body = capped_body(resp, MAX_ANSWER_BODY).await;
+    if status.is_success() {
+        return Ok((status.as_u16(), body?));
+    }
+    Ok((status.as_u16(), body.unwrap_or_default()))
+}
+
 /// [`get`] sending `key` as the extract call does, and whether the request
 /// that was answered carried it. The key goes to `url` alone: a redirect is
 /// followed as a keyless GET is, without the key, even back to the same
-/// server (reqwest's own policy would keep it there).
+/// server (reqwest's own policy would keep it there), and one whose target
+/// repeats the key is not followed at all.
 async fn get_keyed(
     url: &str,
     timeout: f64,
@@ -2958,9 +2977,14 @@ async fn get_keyed(
             .then(|| resp.headers().get(reqwest::header::LOCATION))
             .flatten()
             .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
-            .and_then(|v| resp.url().join(v).ok());
+            .and_then(|v| resp.url().join(v).ok())
+            .filter(|target| {
+                let decoded = percent_encoding::percent_decode_str(target.as_str());
+                !super::stall_text::carries_key(&decoded.decode_utf8_lossy(), &[key.to_string()])
+            });
         if redirect.is_none() {
-            return Ok((status, capped_body(resp, MAX_ANSWER_BODY).await?, true));
+            let (status, body) = answered(resp).await?;
+            return Ok((status, body, true));
         }
     }
     // The redirect shares the one request's time limit, as when followed.
@@ -2973,8 +2997,8 @@ async fn get_keyed(
     .send()
     .await
     .map_err(|e| transport_failure(&e, Phase::Send))?;
-    let status = resp.status().as_u16();
-    Ok((status, capped_body(resp, MAX_ANSWER_BODY).await?, false))
+    let (status, body) = answered(resp).await?;
+    Ok((status, body, false))
 }
 
 /// Whether the primary at `url` (`cfg`'s own) answers its health check,
@@ -3015,7 +3039,7 @@ fn probe_answer_cause(
     let obj = answer.as_ref().and_then(Value::as_object);
     let status = obj
         .and_then(|o| o.get("status")?.as_str().map(String::from))
-        .filter(|s| health_status_token(s));
+        .filter(|s| health_status_token(s) && !super::stall_text::carries_key(s, keys));
     let error = match &status {
         Some(s) => format!("{path} HTTP {code} ({s})"),
         None => format!("{path} HTTP {code}"),
@@ -3029,7 +3053,7 @@ fn probe_answer_cause(
     let shim_user = obj
         .filter(|_| provider.is_some())
         .and_then(|o| o.get("user")?.as_str())
-        .filter(|u| shim_user_shape(u))
+        .filter(|u| shim_user_shape(u) && !super::stall_text::carries_key(u, keys))
         .map(String::from);
     let login = matches!(code, 401 | 403) || login_required;
     use super::stall_text::cause as c;
@@ -3372,7 +3396,10 @@ pub async fn status_extractor_fields(
         Some(_) if has_fallback && crate::mutants::active("mcp-dream-status-no-probe") => {
             Some(true)
         }
-        Some(url) if has_fallback && !url.is_empty() => Some(primary_answers(cfg, url, 2.0).await),
+        // Without a model it serves no dream, whatever its check answers.
+        Some(url) if has_fallback && !url.is_empty() => {
+            Some(r.has_primary() && primary_answers(cfg, url, 2.0).await)
+        }
         _ => None,
     };
     m.insert("primary_healthy".into(), json!(healthy));
@@ -4782,6 +4809,73 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A redirect whose target repeats the key, plain or percent-encoded, is
+    /// not followed: the target would read it from the address.
+    #[tokio::test]
+    async fn a_redirect_that_repeats_the_key_is_not_followed() {
+        for shown in ["plum-tree-walrus", "%70lum%2Dtree-walrus"] {
+            let (other, other_asked) = open_server();
+            let (primary, _) = serve_by(move |_, _| {
+                let to = format!("Location: {other}/in?key={shown}\r\n");
+                (302, to, String::new())
+            });
+            let (fallback, _) = open_server();
+            let cfg = beside_a_fallback(&primary, Some(OWN_KEY), &fallback);
+            let (_, which, probe) = chosen(&cfg, None).await;
+            assert_eq!(which, "fallback", "{shown}");
+            let probe = probe.expect("a failed probe");
+            assert_eq!(probe.error, "/health HTTP 302", "{shown}");
+            assert!(!format!("{probe:?}").contains(shown));
+            assert_eq!(sent(&other_asked), [], "{shown}");
+        }
+    }
+
+    /// A primary with no model serves no dream, whatever its check answers:
+    /// the fallback does. On the primary the no-op extractor would
+    /// acknowledge the memories without reading them.
+    #[tokio::test]
+    async fn a_primary_without_a_model_leaves_the_dream_to_the_fallback() {
+        for (server, key) in [(key_protected(200), Some(OWN_KEY)), (open_server(), None)] {
+            let (fallback, _) = open_server();
+            let mut cfg = beside_a_fallback(&server.0, key, &fallback);
+            cfg.extractor_model = None;
+            let (extractor, which, probe) = chosen(&cfg, None).await;
+            assert_eq!(which, "fallback");
+            assert!(extractor.as_compat().is_some_and(|c| c.model == "f"));
+            assert_eq!(probe.expect("why").error, "no primary model");
+            let status = status_extractor_fields(&cfg, None).await;
+            assert_eq!(status["primary_healthy"], json!(false));
+        }
+    }
+
+    /// A refusal keeps its status when the rest of its answer never comes.
+    #[tokio::test]
+    async fn a_refusal_with_a_broken_body_still_reads_as_refused() {
+        let base = serve_raw(raw_response("401 Unauthorized", b"{", &[], Some(999)));
+        let (fallback, _) = open_server();
+        let cfg = beside_a_fallback(base.trim_end_matches("/v1"), Some(OWN_KEY), &fallback);
+        let (_, which, probe) = chosen(&cfg, None).await;
+        let probe = probe.expect("a failed probe");
+        assert_eq!(
+            (which, probe.cause.as_str(), probe.error.as_str()),
+            ("fallback", "auth_refused", "/health HTTP 401")
+        );
+    }
+
+    /// The fields a probe keeps from an answer as they are never hold a key
+    /// the daemon sends; the quoted line is redacted on its own.
+    #[test]
+    fn a_probe_keeps_no_field_that_repeats_a_key() {
+        let keys = ["plum_tree_walrus".to_string()];
+        let body = br#"{"status": "plum_tree_walrus"}"#;
+        let c = probe_answer_cause("/health", 500, body, true, &keys);
+        assert_eq!(c.error, "/health HTTP 500");
+        let body =
+            br#"{"status": "login_required", "provider": "claude", "user": "plum_tree_walrus"}"#;
+        let c = probe_answer_cause("/health", 503, body, true, &keys);
+        assert_eq!((c.provider.as_deref(), c.shim_user), (Some("claude"), None));
     }
 
     /// The check a failed primary-only dream makes for who is signed out

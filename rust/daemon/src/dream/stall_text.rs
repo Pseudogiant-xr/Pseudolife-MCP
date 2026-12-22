@@ -311,9 +311,22 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
                 "{s} reports a signed-out CLI{serving}; sign in the CLI the shim runs, on the machine running it"
             ),
         },
-        cause::AUTH_REFUSED => format!(
-            "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in {key_setting} and recreate the daemon{said}"
-        ),
+        cause::AUTH_REFUSED => {
+            // From the primary's health check, not an extract call: some
+            // servers take a key for the model and refuse it on /health.
+            let checked = fallback
+                || text(record, "last_error").is_some_and(|e| e.starts_with("primary /"));
+            let or_skip = if checked {
+                format!(
+                    "; if that key is right and only the health check refuses it, set the extractor mode to `primary` ({MODE_SETTING}) so dreams go to it without the check"
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "{s} refused the daemon's credentials{err}{serving}; sign in the CLI it runs, or set the API key it expects in {key_setting} and recreate the daemon{or_skip}{said}"
+            )
+        }
         cause::PROBE_REFUSED => format!(
             "{s} refused the daemon's health check{err}, which carried no API key{serving}; set the key it expects in {key_setting} and recreate the daemon; if one is set already, the server redirected the check, and a key is never sent past a redirect: set the extractor mode to `primary` ({MODE_SETTING}) so dreams go to it without the check"
         ),
@@ -747,6 +760,14 @@ fn path_word(word: &str) -> bool {
 #[cfg(test)]
 pub(crate) fn safe_detail(raw: &str) -> Option<String> {
     safe_detail_with(raw, &[])
+}
+
+/// Whether `text` holds one of the daemon's `keys`, by the length rule
+/// [`safe_detail_with`] redacts with.
+pub(crate) fn carries_key(text: &str, keys: &[String]) -> bool {
+    keys.iter()
+        .map(|k| k.trim())
+        .any(|k| k.chars().count() >= MIN_KEY_CHARS && text.contains(k))
 }
 
 /// The first line of an upstream answer as the record may keep it

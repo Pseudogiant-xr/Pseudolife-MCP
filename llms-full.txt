@@ -5392,7 +5392,8 @@ stall record and reports it:
     the way still gets it.
   - The check sends the primary's own API key, as its extract calls do, and
     only to the primary: never to the fallback, and never on to the target
-    of a redirect, which is asked without it.
+    of a redirect, which is asked without it (or not at all, when the
+    address repeats the key).
 
   The record lives in the daemon process: a restart forgets it, and two
   failed sweeps open it again; a reopened stall is not announced again
@@ -5409,7 +5410,9 @@ stall record and reports it:
   call saw: `signed_out` (a shim's `/health` said its CLI is signed out,
   naming the CLI or not), `auth_refused` (an extract call's 401/403 or a
   sign-in error in its answer, or the primary probe's 401/403 for the key it
-  sent), `probe_refused` (the primary probe's 401/403 when no key went with
+  sent; a server that takes the key for its model and refuses it on `/health`
+  serves dreams with the extractor mode set to `primary`, which makes no
+  check), `probe_refused` (the primary probe's 401/403 when no key went with
   it: set the key the server expects in `PSEUDOLIFE_DREAM_API_KEY`; if one is
   set, the server redirected the check, and setting the extractor mode to
   `primary` sends dreams to it without a check), `connection_refused`, `timeout`, `unresolved` (the host name does not

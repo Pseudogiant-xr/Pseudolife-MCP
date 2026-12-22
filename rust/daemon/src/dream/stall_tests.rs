@@ -278,7 +278,10 @@ fn every_recorded_cause_is_named_with_its_fix() {
              credentials (/models HTTP 401), so the fallback is serving; sign in the CLI it \
              runs, or set the API key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or \
              `memory.dream.extractor_api_key` in the daemon's config file) and recreate the \
-             daemon.",
+             daemon; if that key is right and only the health check refuses it, set the \
+             extractor mode to `primary` (`PSEUDOLIFE_DREAM_EXTRACTOR_MODE`, or the Console's \
+             Extractor panel when its settings source is `config`) so dreams go to it without \
+             the check.",
         ),
         (
             base("login_expired", "auth_refused", "HTTP 401"),
