@@ -136,9 +136,7 @@ pub async fn succeeds(c: &impl GenericClient, sender: &AgentRow, named: &str) ->
 /// own principal learns the new address, and so does the maintainer when
 /// `old`'s principal is one of the owner principals (`owners`), whose rows
 /// the maintainer's Console lists; any other sender learns only the cause,
-/// because the link between the two rows is not on its board list. The
-/// maintainer's sentence has no closing period, because the Console ends a
-/// refusal's detail with one.
+/// because the link between the two rows is not on its board list.
 pub fn refusal(
     old: &AgentRow,
     new: &AgentRow,
@@ -160,7 +158,8 @@ pub fn refusal(
     )
 }
 
-/// [`refusal`]'s sentence for this sender.
+/// [`refusal`]'s sentence for this sender, without a closing period, as
+/// the board's other refusal details are (the Console adds one).
 fn refusal_detail(
     old: &str,
     principal: &str,
@@ -168,18 +167,16 @@ fn refusal_detail(
     sender_principal: &str,
     owners: &[String],
 ) -> String {
-    if sender_principal == principal {
-        format!(
-            "{old} was this T3 thread's earlier session; the thread now runs as {new}. Send to {new}."
-        )
-    } else if sender_principal == MAINTAINER_PRINCIPAL && owners.iter().any(|o| o == principal) {
+    let named = sender_principal == principal
+        || (sender_principal == MAINTAINER_PRINCIPAL && owners.iter().any(|o| o == principal));
+    if named {
         format!(
             "{old} was this T3 thread's earlier session; the thread now runs as {new}, so send to {new}"
         )
     } else {
         format!(
             "{old} was a T3 thread's earlier session and no longer reads mail; a newer session \
-             of its owner runs that thread now. Its owner's sessions can give you its address."
+             of its owner runs that thread now, and its owner's sessions can give you its address"
         )
     }
 }

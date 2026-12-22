@@ -10042,7 +10042,7 @@ Pseudolife settings, and a T3 release can change them.
     - a send to the earlier address is refused with `recipient_superseded`
       and nothing is stored. A sender of the same principal is told the
       address to use ("`<old>` was this T3 thread's earlier session; the
-      thread now runs as `<new>`. Send to `<new>`."); a sender of another
+      thread now runs as `<new>`, so send to `<new>`"); a sender of another
       principal is told only the cause, because the link between the two
       rows is not on its board list. The maintainer is told the address to
       use when the Console lists the row's principal (an owner principal).
