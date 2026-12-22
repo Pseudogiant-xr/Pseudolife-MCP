@@ -3231,10 +3231,10 @@ def _timer_excess(cell: int, clean: tuple[int, int], pick: Callable, *operations
                           for op in operations)
 
 
-def _traced(operation: str, figure: str, like: str = "") -> Callable[[dict], float]:
-    """Per call, in the reranking-off trace of eight calls."""
+def _traced(operation: str, figure: str, like: str = "", own: bool = False) -> Callable[[dict], float]:
+    """Per call, in the reranking-off trace of eight calls. `own` leaves out what the idle daemon sends too."""
     return lambda d: sum(s[figure] for s in d["cells"][15]["result"]["trace"][operation]["statements"]
-                         if like in s["query"]) / 8
+                         if like in s["query"] and not (own and s["unresolved"])) / 8
 
 
 def _disk_commits(pick: Callable, slow: bool) -> Callable[[dict], float]:
@@ -3288,9 +3288,14 @@ _PROFILE_CLAIMS += [
     ("hook-few-requests", "was 218 requests in 44 transactions", _stage(15, "hook", "pg", "count"), 218, 0),
     ("hook-few-transactions", "was 218 requests in 44 transactions", _stage(15, "hook", "txheld", "count"), 44, 0),
     ("hook-server-time", "PostgreSQL spent 20 ms executing", _traced("hook", "ms"), 20, 0),
+    ("hook-server-time-own", "Without them it was 18.7 ms", _traced("hook", "ms", own=True), 18.7, 1),
     ("recall-server-time", "PostgreSQL spent 44 ms executing", _traced("recall", "ms"), 44, 0),
     ("recall-loads", "it was three loads each of all 17,000 entities",
      _traced("recall", "calls", "FROM entities ORDER"), 3, 0),
+    ("recall-loads-aliases", "all 820 aliases and all\n11,000 links",
+     _traced("recall", "calls", "FROM entity_aliases ORDER"), 3, 0),
+    ("recall-loads-links", "all 820 aliases and all\n11,000 links",
+     _traced("recall", "calls", "FROM edges WHERE"), 3, 0),
     ("recall-searches", "A recall ran about seven searches", _stage(11, "recall", "rank", "count"), 7, 0),
     ("commit-before-off", "took 2.81 ms before the reranking-off run", lambda d: d["cells"][6]["commit_ms"], 2.81, 2),
     ("commit-before-on", "0.43 ms\n  before the reranking-on run", lambda d: d["cells"][7]["commit_ms"], 0.43, 2),

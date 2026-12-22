@@ -391,8 +391,9 @@ embeddings are kept. New questions are the normal case.
    | Embedding | 19% | 3% |
    | Neighbourhood lookups | 16% | 10% |
 
-   Database time is spread over several parts and was not isolated. Each
-   recall loads all entities, aliases and links three times.
+   Database time is spread over several parts and was not isolated. The
+   one traced question, a repeated one, loaded all entities, aliases and
+   links three times per recall.
 4. **Reranking makes a search 3.3 times as long for a new question and
    4.4 times for a cached one**, at the median with one client. It adds
    2.9 s and 2.7 s to a median recall.
@@ -492,7 +493,8 @@ milliseconds, 40 calls each:
   was 218 requests in 44 transactions, for the sessions the run itself had
   opened.
 - The episode statements themselves need little time. In the trace run
-  PostgreSQL spent 20 ms executing all statements of one session start.
+  PostgreSQL spent 20 ms executing the statements of one session start,
+  including those the idle daemon sends too. Without them it was 18.7 ms.
   Its counters leave out the wait for the disk at each commit.
 - The disk had two speeds. The 500 small commits before a run averaged
   0.39 to 0.56 ms each before twelve runs and 2.56 to 2.81 ms before the
@@ -529,10 +531,11 @@ The last row overlaps the others and is not all database time, because the
 timer stops at the first reply. In the trace of one repeated question
 PostgreSQL spent 44 ms executing the statements of a recall. Nearly all of
 it was three loads each of all 17,000 entities, all 820 aliases and all
-11,000 links. The time to transfer and decode those rows was not measured
-on its own. A recall ran about seven searches and two to three
-neighbourhood lookups. Half of the new questions name an entity, which
-skips the match against the hits and explains its lower mean.
+11,000 links. Recalls of new questions were not traced. The time to
+transfer and decode those rows was not measured on its own.
+A recall ran about seven searches and two to three neighbourhood lookups.
+Half of the new questions name an entity, which skips the match against the hits and
+explains its lower mean.
 
 #### Other operations
 
@@ -700,28 +703,22 @@ the synthetic workload", up to and including the image and release build.
 Commit first, because the summary refuses an uncommitted checkout. Then
 hold the registered lease for the whole run, on the machine that has the
 lease CLI and the board. `lease run` waits for the lease, holds it and
-releases it when the command ends. When the board does not answer, it goes
-on with a lock on its own machine. So look at `pseudolife-mcp lease list`
-once the run has started. The command below looks again after the run,
-while the lease is still held. Discard the run unless the board shows your
-hold both times with the same `acquired_at`, or if `lease run` reported a
-problem with the board in between. `summarize` asks you to confirm this and
-records it. Do not add `check_step` here, because it
+releases it when the command ends. Do not add `check_step` here, because it
 would find the lease held. On the guest itself:
 
 ```bash
-pseudolife-mcp lease run "$GUEST_LEASE" --expect 100m -- bash -c '
+pseudolife-mcp lease run "$GUEST_LEASE" --expect 100m -- \
     python3 rust/daemon/harness/profile_seeded.py run \
-        --rerankers off,on,on,off --models "$MODELS" --runtime "$ORT_DYLIB_PATH"
-    code=$?
-    pseudolife-mcp lease list "$GUEST_LEASE" --json
-    exit $code'
+    --rerankers off,on,on,off --models "$MODELS" --runtime "$ORT_DYLIB_PATH"
 ```
 
 From a coordinating machine, put the guest's command after `--` as an
-`ssh -tt` command. Without a terminal a stop would not reach the guest. The driver also takes the guest's own full-suite lock until
-its cleanup ends. It refuses to start while a suite is running or queued
-there, and a suite that starts later waits.
+`ssh -tt` command. Without a terminal a stop would not reach the guest.
+Holding the lease for the whole run is the operator's job, and the
+summary's lease line is the operator's own statement. The driver also
+takes the guest's own full-suite lock until its cleanup ends. It refuses
+to start while a suite is running or queued there, and a suite that starts
+later waits.
 
 The first line names the results directory. Add `--probe-bin DIR` for the
 stage timers. `--quick` checks the wiring on a small bank in a few minutes
