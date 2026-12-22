@@ -22,8 +22,8 @@
 use super::db::{AgentRow, MessageRow};
 use super::error::{BoardError, Result};
 use super::host;
-use super::mail::{MAINTAINER_ORIGIN, MAX_PENDING};
-use super::store::{DAEMON_PRINCIPAL, Event};
+use super::mail::MAX_PENDING;
+use super::store::{DAEMON_PRINCIPAL, Event, MAINTAINER_PRINCIPAL};
 use serde_json::{Value, json};
 use tokio_postgres::GenericClient;
 
@@ -32,6 +32,21 @@ pub const RECIPIENT_SUPERSEDED: &str = "recipient_superseded";
 /// wrote (`addressed_to`).
 pub const MOVED: &str = "moved_to_successor";
 pub const MOVE_EVENT: &str = "mail_moved";
+/// The one condition, on a `coordination_messages` row, that keeps a
+/// message on the earlier address: the maintainer's mail, whose passkey
+/// signature names that address (pending the maintainer's ruling of 22
+/// December 2026 on whether it moves). [`adopt`] moves what it does not
+/// match and [`earlier_mail`] reports what it does; were it `false`, all of
+/// it would move and nothing would be reported.
+pub const STAYS: &str = "origin='maintainer'";
+
+/// What [`adopt`] did: how many messages moved, and from which lapsed
+/// earlier rows.
+#[derive(Debug, Default)]
+pub struct Adopted {
+    pub moved: usize,
+    pub from: Vec<String>,
+}
 
 /// The row was taken over on its T3 thread and still names that thread.
 pub fn superseded(row: &AgentRow) -> bool {
@@ -118,28 +133,55 @@ pub async fn succeeds(c: &impl GenericClient, sender: &AgentRow, named: &str) ->
 }
 
 /// The refusal of a send to `old`, superseded by `new`. A sender of `old`'s
-/// own principal learns the new address; any other sender learns only the
-/// cause, because the link between the two rows is not on its board list.
-pub fn refusal(old: &AgentRow, new: &AgentRow, sender_principal: &str) -> BoardError {
-    let detail = if sender_principal == old.principal {
-        format!(
-            "{} was this T3 thread's earlier session; the thread now runs as {}. Send to {}.",
-            old.agent_id, new.agent_id, new.agent_id
-        )
-    } else {
-        format!(
-            "{} was a T3 thread's earlier session and no longer reads mail; a newer session \
-             of its owner runs that thread now. Its owner's sessions can give you its address.",
-            old.agent_id
-        )
-    };
+/// own principal learns the new address, and so does the maintainer when
+/// `old`'s principal is one of the owner principals (`owners`), whose rows
+/// the maintainer's Console lists; any other sender learns only the cause,
+/// because the link between the two rows is not on its board list. The
+/// maintainer's sentence has no closing period, because the Console ends a
+/// refusal's detail with one.
+pub fn refusal(
+    old: &AgentRow,
+    new: &AgentRow,
+    sender_principal: &str,
+    owners: &[String],
+) -> BoardError {
     BoardError::full(
         RECIPIENT_SUPERSEDED,
-        Some(detail),
+        Some(refusal_detail(
+            &old.agent_id,
+            &old.principal,
+            &new.agent_id,
+            sender_principal,
+            owners,
+        )),
         Some("to"),
         None,
         Some("send"),
     )
+}
+
+/// [`refusal`]'s sentence for this sender.
+fn refusal_detail(
+    old: &str,
+    principal: &str,
+    new: &str,
+    sender_principal: &str,
+    owners: &[String],
+) -> String {
+    if sender_principal == principal {
+        format!(
+            "{old} was this T3 thread's earlier session; the thread now runs as {new}. Send to {new}."
+        )
+    } else if sender_principal == MAINTAINER_PRINCIPAL && owners.iter().any(|o| o == principal) {
+        format!(
+            "{old} was this T3 thread's earlier session; the thread now runs as {new}, so send to {new}"
+        )
+    } else {
+        format!(
+            "{old} was a T3 thread's earlier session and no longer reads mail; a newer session \
+             of its owner runs that thread now. Its owner's sessions can give you its address."
+        )
+    }
 }
 
 /// Move the unread mail of every row `holder` succeeds whose attachment has
@@ -150,15 +192,18 @@ pub fn refusal(old: &AgentRow, new: &AgentRow, sender_principal: &str) -> BoardE
 /// reached both rows) stays too, because one request reaches a mailbox
 /// once. `holder`'s queue limit is kept; what does not fit moves at a later
 /// call. The send event is left as written, so the sender's history keeps
-/// the address it wrote. Returns how many messages moved.
+/// the address it wrote. Cost: for an admitted T3 row, one read of
+/// `coordination_agents` for its principal's superseded rows on its thread;
+/// only when one has lapsed, one read of their unread mail and one update
+/// per message moved.
 pub async fn adopt(
     c: &impl GenericClient,
     holder: &AgentRow,
     now: f64,
     events: &mut Vec<Event>,
-) -> Result<usize> {
+) -> Result<Adopted> {
     if !holder.t3_admitted() {
-        return Ok(0);
+        return Ok(Adopted::default());
     }
     let from: Vec<String> = c
         .query(
@@ -180,22 +225,24 @@ pub async fn adopt(
         .map(|r| r.get(0))
         .collect();
     if from.is_empty() {
-        return Ok(0);
+        return Ok(Adopted::default());
     }
     let waiting: Vec<MessageRow> = c
         .query(
-            "SELECT * FROM coordination_messages WHERE recipient_agent_id=ANY($1) \
-             AND acknowledged_at IS NULL AND expires_at>$2 AND sender_principal<>$3 \
-             AND origin<>$4 ORDER BY created_at,recipient_agent_id,recipient_sequence \
-             FOR UPDATE",
-            &[&from, &now, &DAEMON_PRINCIPAL, &MAINTAINER_ORIGIN],
+            &format!(
+                "SELECT * FROM coordination_messages WHERE recipient_agent_id=ANY($1) \
+                 AND acknowledged_at IS NULL AND expires_at>$2 AND sender_principal<>$3 \
+                 AND NOT ({STAYS}) ORDER BY created_at,recipient_agent_id,recipient_sequence \
+                 FOR UPDATE"
+            ),
+            &[&from, &now, &DAEMON_PRINCIPAL],
         )
         .await?
         .iter()
         .map(MessageRow::from_row)
         .collect();
     if waiting.is_empty() {
-        return Ok(0);
+        return Ok(Adopted { moved: 0, from });
     }
     let row = c
         .query_one(
@@ -259,7 +306,52 @@ pub async fn adopt(
         )
         .await?;
     }
-    Ok(moved)
+    Ok(Adopted { moved, from })
+}
+
+/// The mail [`STAYS`] keeps on the lapsed earlier rows `from` (what
+/// [`adopt`] returned), for the current session's attach, heartbeat and
+/// receive results: `earlier_address_mail`, one entry per address, or
+/// `None`. Reads nothing when `from` is empty.
+pub async fn earlier_mail(
+    c: &impl GenericClient,
+    from: &[String],
+    now: f64,
+) -> Result<Option<Value>> {
+    if from.is_empty() {
+        return Ok(None);
+    }
+    let rows = c
+        .query(
+            &format!(
+                "SELECT recipient_agent_id,count(*) FROM coordination_messages \
+                 WHERE recipient_agent_id=ANY($1) AND acknowledged_at IS NULL \
+                 AND expires_at>$2 AND ({STAYS}) GROUP BY recipient_agent_id \
+                 ORDER BY recipient_agent_id"
+            ),
+            &[&from, &now],
+        )
+        .await?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Value::Array(
+        rows.iter()
+            .map(|r| {
+                let address: String = r.get(0);
+                let count: i64 = r.get(1);
+                json!({
+                    "agent_id": address,
+                    "maintainer_pending": count,
+                    "note": format!(
+                        "Maintainer mail signed for this thread's earlier address {address} \
+                         waits there; it cannot move because the signature names that \
+                         address. Ask the maintainer to resend it to you."
+                    ),
+                })
+            })
+            .collect(),
+    )))
 }
 
 /// The address the sender wrote: the recipient, or for a moved message the
@@ -271,4 +363,42 @@ pub fn addressed_to(m: &MessageRow) -> &str {
         .and_then(|w| w.get("addressed_to"))
         .and_then(Value::as_str)
         .unwrap_or(&m.recipient_agent_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD: &str = "0123456789abcdef0123456789abcdef";
+    const NEW: &str = "fedcba9876543210fedcba9876543210";
+
+    #[test]
+    fn the_refusal_names_the_new_address_only_to_who_can_see_it() {
+        let owners = vec!["alice".to_string()];
+        // The row's own principal is told the address to use.
+        let own = refusal_detail(OLD, "alice", NEW, "alice", &owners);
+        assert!(own.contains(NEW) && own.ends_with('.'), "{own}");
+        // The maintainer, whose Console lists the owner principals' rows,
+        // too, without a closing period the Console adds itself.
+        let maintainer = refusal_detail(OLD, "alice", NEW, MAINTAINER_PRINCIPAL, &owners);
+        assert!(
+            maintainer.contains(NEW) && !maintainer.ends_with('.'),
+            "{maintainer}"
+        );
+        // Near misses: the maintainer and a row it does not list; another
+        // principal; each learns only the cause.
+        let unlisted = refusal_detail(OLD, "carol", NEW, MAINTAINER_PRINCIPAL, &owners);
+        let other = refusal_detail(OLD, "alice", NEW, "bob", &owners);
+        for detail in [unlisted, other] {
+            assert!(!detail.contains(NEW) && detail.contains(OLD), "{detail}");
+        }
+    }
+
+    #[test]
+    fn one_condition_decides_what_stays() {
+        // If the maintainer rules that his mail moves too, this is the one
+        // line that changes (adopt moves NOT STAYS, earlier_mail reports
+        // STAYS).
+        assert_eq!(STAYS, "origin='maintainer'");
+    }
 }

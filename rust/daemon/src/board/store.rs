@@ -2042,7 +2042,8 @@ impl Store {
         // #2478: the mail of the rows this attach succeeds, once theirs
         // have lapsed, before the mailbox this reply reports.
         let mut moved_events = Vec::new();
-        succession::adopt(&tx, &after, now, &mut moved_events).await?;
+        let adopted = succession::adopt(&tx, &after, now, &mut moved_events).await?;
+        let earlier = succession::earlier_mail(&tx, &adopted.from, now).await?;
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
         let mut payload = json!({"generation": generation, "lease_until": float_value(lease_until),
@@ -2072,6 +2073,9 @@ impl Store {
         out["wake"] = offer;
         if let Some(reply) = admission.reply() {
             out["host"] = reply;
+        }
+        if let Some(earlier) = earlier {
+            out["earlier_address_mail"] = earlier;
         }
         t3::reply_fields(&after, &mut out);
         Ok(out)
@@ -2189,9 +2193,11 @@ impl Store {
         // #2478: mail of a row this one succeeds whose attachment lapsed
         // since this row attached, before the mailbox this reply reports.
         let mut moved_events = Vec::new();
-        if succession::adopt(&tx, &after, now, &mut moved_events).await? > 0 {
+        let adopted = succession::adopt(&tx, &after, now, &mut moved_events).await?;
+        if adopted.moved > 0 {
             append(&tx, moved_events, now, None).await?;
         }
+        let earlier = succession::earlier_mail(&tx, &adopted.from, now).await?;
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
         super::db::commit(tx).await?;
@@ -2200,6 +2206,9 @@ impl Store {
                              "ring_armed_until": Self::deadline_or_zero(&armed_until)});
         merge(&mut out, mailbox);
         out["wake"] = offer;
+        if let Some(earlier) = earlier {
+            out["earlier_address_mail"] = earlier;
+        }
         t3::reply_fields(&after, &mut out);
         Ok(out)
     }

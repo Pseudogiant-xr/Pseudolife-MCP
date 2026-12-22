@@ -6,12 +6,14 @@ use tokio_postgres::Transaction;
 
 fn board_error(e: BoardError) -> Refusal {
     match e {
+        BoardError::Refused(r) if r.code == "recipient_superseded" => {
+            Refusal::Detail("recipient_superseded", r.detail.unwrap_or_default())
+        }
         BoardError::Refused(r) => refuse(
             match r.code.as_str() {
                 "instance_not_found" | "invalid_credential" => "_identity",
                 "recipient_not_found" | "agent_revoked" => "recipient_unknown",
                 "recipient_reserved" => "recipient_reserved",
-                "recipient_superseded" => "recipient_superseded",
                 "rate_limited" | "queue_full" => "rate_capped",
                 _ => "invalid_request",
             },

@@ -707,11 +707,37 @@ async fn rows_without_a_takeover_are_never_linked() {
     .await;
     f.detach(&m, &attached, 'm').await;
     let n = f.register("alice", "successor", claude()).await;
-    f.attach(&n, 'n', Some(route(110))).await;
+    let joined = f.attach(&n, 'n', Some(route(110))).await;
+    // The current session is told that maintainer mail waits at the
+    // earlier address, at attach, heartbeat and receive.
+    let expected = json!([{"agent_id": m.id, "maintainer_pending": 1}]);
+    let summary = |v: &Value| {
+        json!(
+            v["earlier_address_mail"]
+                .as_array()
+                .unwrap_or_else(|| panic!("no earlier_address_mail: {v}"))
+                .iter()
+                .map(|e| json!({"agent_id": e["agent_id"], "maintainer_pending": e["maintainer_pending"]}))
+                .collect::<Vec<_>>()
+        )
+    };
+    assert_eq!(summary(&joined), expected);
+    assert!(
+        joined["earlier_address_mail"][0]["note"]
+            .as_str()
+            .is_some_and(|n| n.contains(&m.id) && n.contains("resend")),
+        "{joined}"
+    );
+    assert_eq!(summary(&f.heartbeat(&n, &joined, 'n').await), expected);
+    let received = f.call("receive", json!({}), &n.h, "alice").await;
+    assert_eq!(summary(&received), expected);
     assert_eq!(
-        texts(&f.receive(&n).await),
+        texts(received["messages"].as_array().unwrap()),
         vec!["succession proof plain".to_string()]
     );
+    // A session that succeeds no row with such mail gets no field.
+    let plain = f.call("receive", json!({}), &peer.h, "alice").await;
+    assert!(plain.get("earlier_address_mail").is_none(), "{plain}");
     assert_eq!(
         f.count(
             "SELECT count(*) FROM coordination_messages WHERE recipient_agent_id=$1 \

@@ -855,7 +855,12 @@ impl Store {
                 && succession::lapsed(recipient, now)
                 && let Some(current) = succession::holder(tx, recipient).await?
             {
-                return Err(succession::refusal(recipient, &current, principal));
+                return Err(succession::refusal(
+                    recipient,
+                    &current,
+                    principal,
+                    &self.owners.list(),
+                ));
             }
         }
         let expiry = now + MESSAGE_TTL;
@@ -1178,6 +1183,7 @@ impl Store {
             .auth(&*client, principal, agent_id, credential, false)
             .await?;
         let limit = check_limit(limit.unwrap_or(&json!(50)))?;
+        let mut earlier = None;
         if row.t3_admitted() {
             // #2478: mail of a row this one succeeds whose attachment has
             // lapsed moves here before it is read.
@@ -1186,12 +1192,15 @@ impl Store {
                 .auth(&tx, principal, agent_id, credential, true)
                 .await?;
             let mut events = Vec::new();
-            if succession::adopt(&tx, &row, now(), &mut events).await? > 0 {
-                append(&tx, events, now(), None).await?;
+            let at = now();
+            let adopted = succession::adopt(&tx, &row, at, &mut events).await?;
+            if adopted.moved > 0 {
+                append(&tx, events, at, None).await?;
                 row = self
                     .auth(&tx, principal, agent_id, credential, false)
                     .await?;
             }
+            earlier = succession::earlier_mail(&tx, &adopted.from, at).await?;
             super::db::commit(tx).await?;
         }
         let mut seq: i64 = 0;
@@ -1343,13 +1352,17 @@ impl Store {
             })
             .collect();
         let last = rows.last().map_or(seq, |r| r.recipient_sequence);
-        Ok(json!({
+        let mut out = json!({
             "messages": messages,
             "after": format!("{agent_id}:{last}"),
             "continuity": {"status": status, "expired_unacknowledged": expired,
                            "metadata_gap": gap, "high_water": high_water,
                            "metadata_retention_seconds": DEDUPE_RETENTION as i64},
-        }))
+        });
+        if let Some(earlier) = earlier {
+            out["earlier_address_mail"] = earlier;
+        }
+        Ok(out)
     }
 
     /// `ack`.

@@ -3216,17 +3216,24 @@ Pseudolife settings, and a T3 release can change them.
       address to use ("`<old>` was this T3 thread's earlier session; the
       thread now runs as `<new>`. Send to `<new>`."); a sender of another
       principal is told only the cause, because the link between the two
-      rows is not on its board list. A retry of a send made before the
-      refusal (the same `request_id`) still answers with its receipt;
+      rows is not on its board list. The maintainer is told the address to
+      use when the Console lists the row's principal (an owner principal).
+      A retry of a send made before the refusal (the same `request_id`)
+      still answers with its receipt;
     - unread mail waiting on the earlier address moves to the current
       session at its next attach, heartbeat (every 20 seconds while it is
       attached) or receive, in the order it was sent. `receive` shows it
       with `addressed_to` set to the address the sender wrote, the
       sender's `history` keeps that address, one acknowledgement settles
       it, and a retry of the same send answers with a receipt naming where
-      it is now. Mail from the maintainer and the daemon's own notices
-      stay on the earlier address, and a copy of a fan-out that already
-      reached the current session is not moved again;
+      it is now. Mail from the maintainer (its passkey signature names the
+      earlier address) and the daemon's own notices stay on the earlier
+      address, and a copy of a fan-out that already reached the current
+      session is not moved again. While maintainer mail waits there, the
+      current session's attach, heartbeat and `receive` results carry
+      `earlier_address_mail`: for each such address, `agent_id`,
+      `maintainer_pending` and a `note` asking it to have the maintainer
+      resend that mail;
     - a reply (`reply_to`) to mail from the earlier address may be sent to
       the current session;
     - a park whose `park_clear_by` names the earlier address may be cleared
