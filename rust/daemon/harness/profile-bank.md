@@ -371,21 +371,36 @@ before the measured runs started.
 
 ### Answers, 23 December 2026
 
-1. **Searches queue at the default.** One client gets 6.2 to 6.3 searches/s, and
-   so do eight clients together. The wait is on the outer search lock.
+"Cached" and "repeated" questions are the eight the driver repeats, whose
+embeddings are kept. New questions are the normal case.
+
+1. **Searches queue at the default.** One client gets 3.8 to 3.9 searches/s
+   with new questions and 6.2 to 6.3 with cached ones. Eight clients
+   together get no more. The wait is on the outer search lock.
 2. **The board does not affect a session start. The number of episodes
    does.** Every new session writes every episode row again, each in its
    own transaction. That took 0.74 s here while the disk was fast and
    3.3 s once it had slowed down.
-3. **A default recall takes 3.4 s at the median.** Matching entity names
-   against the hits takes 53% of the mean, ranking 28%, neighbourhood
-   lookups 10% and waiting for the database under 1%.
-4. **Reranking makes a search about 4.4 times as long** (0.16 to 0.71 s
-   at the median) and adds about 2.7 s to a median recall.
+3. **A default recall takes 4.0 s at the median for a new question and
+   3.4 s for a repeated one.** The parts of the mean differ:
+
+   | Part of a default recall | New question | Repeated question |
+   | --- | ---: | ---: |
+   | Matching entity names against the hits | 29% | 53% |
+   | Ranking | 29% | 28% |
+   | Embedding | 19% | 3% |
+   | Neighbourhood lookups | 16% | 10% |
+
+   Database time is spread over several parts and was not isolated. Each
+   recall loads all entities, aliases and links three times.
+4. **Reranking makes a search 3.3 times as long for a new question and
+   4.4 times for a cached one**, at the median with one client. It adds
+   2.9 s and 2.7 s to a median recall.
 
 The [summary](../../../evals/results/daemon-profile-seeded-20261223.json)
-holds every figure below. Its raw samples have the SHA-256
-`1ccf2b2ca41544ac78d4a0691627c6a2904f373d261a2aae35fa3c7794fe3afe`.
+holds the measured figures below. Its raw samples have the SHA-256
+`1ccf2b2ca41544ac78d4a0691627c6a2904f373d261a2aae35fa3c7794fe3afe`. The
+lease checks and the backup are from the private log of the run.
 
 **Conditions.** A Linux dev box with 8 virtual CPUs and 20 GiB of memory,
 CPU inference with ONNX Runtime 1.32.0, and release builds. The driver was
@@ -394,14 +409,36 @@ entries, 16,000 facts, 1,100 episodes and 150,000 board events in 334 MB.
 The driver has changed since in how it records a failed run, names its
 container and asks about the lease. Nothing that is timed has changed.
 
-All runs took place from 00:55 to 02:30 AEDT on 23 December 2026 under the
-machine's suite lease. The other two dev machines were idle. The board
+All runs took place in one window of 95 minutes on 23 December 2026 under
+the machine's suite lease. The other two dev machines were idle. The board
 showed the same hold at 49 checks two minutes apart. All 17 runs were
 valid. The one-minute load average, which counts the whole host, was
 between 2.6 and 7.0 at the start or end of a run. The runs without timers
-ended at 01:52. The host's nightly backup of other guests starts at 02:00,
-so it overlapped the reranking-on run with timers, the session starts with
-timers and the traces.
+had all ended before a nightly backup of other guests on the same host
+began. The backup overlapped the reranking-on run with timers, the session
+starts with timers and the traces.
+
+**Figures from the overlapped reranking-on run** are the reranking-on lock
+waits, the reranking-on parts of a recall and the reranker's own time. The
+maintainer accepted them with this label. That run's means were above
+those of the two reranking-on runs without timers by this much, which
+includes the cost of the timers:
+
+| Operation | Above the runs without timers |
+| --- | ---: |
+| Search with cached questions, and recall | 3 to 5% |
+| Search with new questions | 3 to 10% |
+| Fact set, store | 10%, 11% |
+| Session start | 27% |
+
+No store, fact or session-start figure below comes from that run. The
+reranking-off run with timers ended before the backup. Its means were
+within 2% of its runs without timers for searches, recalls, stores and
+fact sets, and 6% above them for session starts. Fact gets take about 2 ms
+and were 25% above. No fact get figure comes from a run with timers.
+
+The summary also holds start-up times and memory. They are not results:
+the daemon reads its counters table at start-up, and that table was empty.
 
 "Pooled" figures cover both runs of a setting, 80 calls. p95 is the 76th
 of them in order.
@@ -420,7 +457,8 @@ of them in order.
 | 8 | new | 3.74, 3.86 | 2,074, 2,305 | 1,640 | 1.17, 1.20 | 6,726, 6,944 | 5,831 |
 
 Searches/s are the two runs. p50 and p95 are pooled. The wait is the mean
-wait for the outer search lock in the run with timers.
+wait for the outer search lock in the run with timers, which for reranking
+on overlapped the backup.
 
 With eight clients at the default, p95 is 7.6 times that of one client for
 a cached question and 8.3 times for a new one. The wait for the writer
@@ -441,6 +479,9 @@ milliseconds, 40 calls each:
 | Without board rows | 3,168, 3,484 | 3,272, 3,911 |
 | Without episode history | 88, 180 | 36, 60 |
 
+- Without episode history the difference between the settings is the disk.
+  A small commit took 2.81 ms before the reranking-off run and 0.43 ms
+  before the reranking-on run. The hook does not use the reranker.
 - The trace of a session start shows no board table. It names
   `client_sessions`, `edge_proposals`, `entities`, `entity_aliases`,
   `entity_proposals`, `episodes` and `meta`. No statement in either trace
@@ -456,10 +497,9 @@ milliseconds, 40 calls each:
 - The disk had two speeds. The 500 small commits before a run averaged
   0.39 to 0.56 ms each before twelve runs and 2.56 to 2.81 ms before the
   other five. At those speeds the 1,124 commits of one session start are
-  about 0.5 s and 3 s. The change also shows inside a run. With the whole
-  bank and reranking off, the first nine of the 40 calls took 717 to
-  741 ms, and the last six took 3,247 to 3,454 ms. What makes this disk
-  slow down was not investigated.
+  about 0.5 s and 3 s. Both speeds also show inside one run. With the whole
+  bank and reranking off the fastest of the 40 calls took 717 ms and the
+  median 3,272 ms. What makes this disk slow down was not investigated.
 - The project name that the plugin sends made no clear difference with the
   whole bank (p50 3,273 ms against 3,272 ms at the default).
 
@@ -471,7 +511,7 @@ milliseconds, 40 calls each:
 | New questions | 3,998, 5,681 | 6,912, 11,843 |
 
 No recall reached its time budget. Mean milliseconds per recall in the runs
-with timers:
+with timers, where the reranking-on run overlapped the backup:
 
 | Part | Off, repeated | Off, new | On, repeated | On, new |
 | --- | ---: | ---: | ---: | ---: |
@@ -483,11 +523,16 @@ with timers:
 | Embedding | 105 | 639 | 98 | 688 |
 | Loading all names | 103 | 103 | 111 | 110 |
 | Checking facts at the end | 110 | 109 | 116 | 116 |
-| Waiting for database replies | 29 | 26 | 24 | 28 |
+| Waiting for the first reply to each database request | 29 | 26 | 24 | 28 |
 
-The database row overlaps the others. A recall ran about seven searches
-and two to three neighbourhood lookups. Half of the new questions name an
-entity, which skips the match against the hits and explains its lower mean.
+The last row overlaps the others and is not all database time, because the
+timer stops at the first reply. In the trace of one repeated question
+PostgreSQL spent 44 ms executing the statements of a recall. Nearly all of
+it was three loads each of all 17,000 entities, all 820 aliases and all
+11,000 links. The time to transfer and decode those rows was not measured
+on its own. A recall ran about seven searches and two to three
+neighbourhood lookups. Half of the new questions name an entity, which
+skips the match against the hits and explains its lower mean.
 
 #### Other operations
 
@@ -497,7 +542,11 @@ they were 100 and 120 ms, 76 and 91 ms, and 1.9 and 2.2 ms.
 
 #### Against the 19 December profile
 
-Both had reranking on. The synthetic bank has the same rounded row counts.
+Both had reranking on. The synthetic bank has the rounded row counts of the
+private bank before its clean-up. The 19 December runs then had no board
+rows and no client sessions, and these had 150,000 and 21,000. The older
+figures are from [profile-bank.json](profile-bank.json). The reranker's
+mean time in this run overlapped the backup.
 
 | Figure | 19 December | 23 December |
 | --- | ---: | ---: |
@@ -653,15 +702,20 @@ hold the registered lease for the whole run, on the machine that has the
 lease CLI and the board. `lease run` waits for the lease, holds it and
 releases it when the command ends. When the board does not answer, it goes
 on with a lock on its own machine. So look at `pseudolife-mcp lease list`
-once the run has started and again before it ends. Discard the run unless
-the board shows your hold both times with the same start. `summarize` asks
-you to confirm this and records it. Do not add `check_step` here, because it
+once the run has started. The command below looks again after the run,
+while the lease is still held. Discard the run unless the board shows your
+hold both times with the same `acquired_at`, or if `lease run` reported a
+problem with the board in between. `summarize` asks you to confirm this and
+records it. Do not add `check_step` here, because it
 would find the lease held. On the guest itself:
 
 ```bash
-pseudolife-mcp lease run "$GUEST_LEASE" --expect 100m -- \
+pseudolife-mcp lease run "$GUEST_LEASE" --expect 100m -- bash -c '
     python3 rust/daemon/harness/profile_seeded.py run \
-    --rerankers off,on,on,off --models "$MODELS" --runtime "$ORT_DYLIB_PATH"
+        --rerankers off,on,on,off --models "$MODELS" --runtime "$ORT_DYLIB_PATH"
+    code=$?
+    pseudolife-mcp lease list "$GUEST_LEASE" --json
+    exit $code'
 ```
 
 From a coordinating machine, put the guest's command after `--` as an
@@ -677,8 +731,11 @@ and needs no quiet window. The short vectors are kept under
 Stopping the command stops the daemon and removes the container and its
 volume, without waiting for calls in flight. If removal cannot be
 confirmed, it says so with the container's name. That name is also printed
-before the container starts, for a run that was killed outright. A run
-that fails is recorded with its reason, and the command ends there. After a lost host session, list leftovers with
+before the container starts, for a run that was killed outright. A failed
+run is recorded with its reason. When only an operation in it failed, the
+command goes on with the next run and exits with an error at the end. When
+the run's driver itself ended with an error, as it does for a failed
+session start in a run of session starts alone, the command stops there. After a lost host session, list leftovers with
 `sudo docker ps -a --filter label=pseudolife-profile`.
 
 `profile_seeded.py summarize RESULTS --machine "Linux dev box"

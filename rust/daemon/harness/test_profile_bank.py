@@ -356,14 +356,18 @@ class SeededRunTests(unittest.TestCase):
             work.assert_not_called()
 
     def test_a_failed_cell_is_recorded_with_its_reason(self):
-        failing = [sys.executable, "-c", "raise ValueError('hook failed')"]
         real = profile_seeded.run_cell
+
+        def failing(command, cwd, stdout, stderr):
+            stderr.write(b"Traceback\nValueError: hook failed\n")
+            return unittest.mock.Mock(**{"wait.return_value": 1})
 
         def run_cell(cell, args, server, root, binaries):
             if cell["mode"] != "hook":
                 (root / cell["name"]).mkdir()
                 return {}, ""
-            with patch.object(profile_seeded, "cell_command", return_value=failing):
+            with (patch.object(profile_seeded, "cell_command", return_value=[]),
+                  patch.object(profile_seeded.subprocess, "Popen", side_effect=failing)):
                 return real(cell, args, server, root, binaries)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -545,6 +549,14 @@ class ProfileEvidenceTests(unittest.TestCase):
             f"Reranking took {stages['search']['rerank']/data['probe']['search']['mean']:.0%} of mean",
             f"**{main['fresh']['p50'] - main['fact_get']['p50']:.2f} ms** between medians",
             f"**{keys['prefix'] + keys['restore']:.3f} ms** of",
+            # The older column of the later comparison.
+            f"| Search p50 (ms) | {main['search']['p50']:,.0f} |",
+            f"| Searches/s, one client | {main['search_1']['qps']:.2f} |",
+            f"| p95 with eight clients (ms) | {main['search_8']['p95']:,.0f} |",
+            f"| Mean reranker time in a search (ms) | {stages['search']['rerank']:,.0f} |",
+            f"| Recall p50, p95 (ms) | {main['recall']['p50']:,.0f}, {main['recall']['p95']:,.0f} |",
+            f"| Session start p50 (ms) | {main['hook']['p50']:.0f} |",
+            f"| Store p50 (ms) | {main['store']['p50']:.0f} |",
         ):
             self.assertIn(phrase, doc)
 
