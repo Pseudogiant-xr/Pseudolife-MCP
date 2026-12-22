@@ -374,14 +374,11 @@ mod tests {
         let owners = vec!["alice".to_string()];
         // The row's own principal is told the address to use.
         let own = refusal_detail(OLD, "alice", NEW, "alice", &owners);
-        assert!(own.contains(NEW) && own.ends_with('.'), "{own}");
+        assert!(own.contains(NEW) && !own.ends_with('.'), "{own}");
         // The maintainer, whose Console lists the owner principals' rows,
-        // too, without a closing period the Console adds itself.
+        // too (the Console ends a detail with its own period).
         let maintainer = refusal_detail(OLD, "alice", NEW, MAINTAINER_PRINCIPAL, &owners);
-        assert!(
-            maintainer.contains(NEW) && !maintainer.ends_with('.'),
-            "{maintainer}"
-        );
+        assert_eq!(maintainer, own);
         // Near misses: the maintainer and a row it does not list; another
         // principal; each learns only the cause.
         let unlisted = refusal_detail(OLD, "carol", NEW, MAINTAINER_PRINCIPAL, &owners);
