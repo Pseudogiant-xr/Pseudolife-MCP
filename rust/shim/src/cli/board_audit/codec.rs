@@ -295,19 +295,19 @@ pub(super) fn ascii_compact(value: &Value, out: &mut String) -> Option<()> {
 mod tests {
     use super::*;
 
-    /// Random and boundary binary64 values against CPython's own repr,
-    /// recorded once from the oracle interpreter.
+    /// The recorded CPython reprs, through each path that writes a number
+    /// into hashed text: the row's own columns and a payload read back.
     #[test]
-    fn finite_float_matches_cpython_repr_table() {
-        let table = include_str!("../../../tests/cli_audit_float_repr.tsv");
-        let mut checked = 0;
-        for line in table.lines().filter(|line| !line.starts_with('#')) {
-            let (bits, expected) = line.split_once('\t').expect("bits TAB repr");
-            let value = f64::from_bits(u64::from_str_radix(bits, 16).expect("hex bits"));
-            assert_eq!(finite_float(value).unwrap(), expected, "bits {bits}");
-            checked += 1;
+    fn audit_numbers_match_the_recorded_cpython_reprs() {
+        for (value, want) in crate::float_repr_cases::cpython_reprs() {
+            assert_eq!(finite_float(value).unwrap(), want);
+            let column = Value::Number(serde_json::Number::from_f64(value).unwrap());
+            assert_eq!(canonical(&column).unwrap(), want);
+            let read = python_loads(&want).expect("a JSON number");
+            let mut text = String::new();
+            python_compact(&read, false, true, &mut text).unwrap();
+            assert_eq!(text, want);
         }
-        assert!(checked > 5000, "{checked}");
     }
 
     #[test]
