@@ -22,9 +22,10 @@
 # folder on ANOTHER disk / synced share. Mirror failure warns, never throws —
 # the primary backup already succeeded and deploys must not abort because a
 # mirror drive is unplugged. --mirror-keep (or PSEUDOLIFE_BACKUP_MIRROR_KEEP)
-# caps the mirror at the newest N files by filename stamp (this run's copy
-# stays even beside N whose names sort above it) — cloud-synced folders have
-# untrustworthy mtimes and metered space; 0 = age-based.
+# caps the mirror at the newest N files by filename stamp — cloud-synced
+# folders have untrustworthy mtimes and metered space; 0 = age-based. This
+# run's copy always stays: beside N dumps with a tag in their name, which sort
+# above it, the mirror holds one more than N.
 set -euo pipefail
 
 CONTAINER="pseudolife-mcp-postgres"
@@ -309,7 +310,10 @@ if [ -n "$MIRROR_DIR" ]; then
                     ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r \
                         | tail -n +$((MIRROR_KEEP + 1)) | while IFS= read -r f; do
                             # shellcheck disable=SC2254  # $own is a pattern
-                            case "$f" in $own) continue ;; esac
+                            case "$f" in $own)
+                                echo "Mirror keeps one more than $MIRROR_KEEP: this run's copy, beside $(ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r | head -n "$MIRROR_KEEP" | paste -sd ' ' -) (sorted above it by name; move or delete by hand if not needed)"
+                                continue ;;
+                            esac
                             rm -f "$MIRROR_DIR/$f"
                         done || true
                 fi

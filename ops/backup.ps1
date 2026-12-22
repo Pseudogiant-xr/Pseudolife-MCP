@@ -28,7 +28,8 @@ param(
     # because a mirror drive is unplugged.
     [string]$MirrorDir = $env:PSEUDOLIFE_BACKUP_MIRROR,
     # Keep the newest N files per kind on the MIRROR, by filename stamp, and
-    # this run's copy even beside N whose names sort above it — the
+    # this run's copy even beside N dumps with a tag in their name, which
+    # sort above it (the mirror then holds one more than N) — the
     # mirror is typically a cloud-synced folder (Google Drive etc.) where
     # mtimes are untrustworthy and space is metered. 0 = the primary's
     # age-based KeepDays rotation (the pre-knob behavior).
@@ -318,10 +319,14 @@ if ($MirrorDir) {
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
                 if ($MirrorKeep -gt 0) {
-                    Get-ChildItem $MirrorDir -Filter $pat |
-                        Sort-Object Name -Descending | Select-Object -Skip $MirrorKeep |
-                        Where-Object { $_.Name -notlike $own } |
-                        Remove-Item -Force
+                    $names = @(Get-ChildItem $MirrorDir -Filter $pat | Sort-Object Name -Descending)
+                    $rest = @($names | Select-Object -Skip $MirrorKeep)
+                    if ($rest.Name -like $own) {
+                        Write-Host ("Mirror keeps one more than ${MirrorKeep}: this run's copy, beside " +
+                            (($names | Select-Object -First $MirrorKeep).Name -join ", ") +
+                            " (sorted above it by name; move or delete by hand if not needed)")
+                    }
+                    $rest | Where-Object { $_.Name -notlike $own } | Remove-Item -Force
                 } else {
                     Get-ChildItem $MirrorDir -Filter $pat |
                         Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |

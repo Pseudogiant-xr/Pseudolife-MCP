@@ -773,6 +773,14 @@ def test_a_tagged_mirror_dump_does_not_displace_the_new_copy(backup):
     res, _, mirror = backup("own_mirror_keep_1_tagged")
     earlier, _ = _earlier_and_own(mirror)
     assert earlier == {TAGGED_DUMP}, res.detail()
+    said = [line for line in res.stdout.splitlines()
+            if line.startswith("Mirror keeps one more than 1")]
+    assert len(said) == 1 and TAGGED_DUMP in said[0], res.detail()
+
+
+def test_an_ordinary_mirror_count_says_nothing_about_an_extra_copy(backup):
+    res, _, _ = backup("mirror_keep_2")
+    assert "one more than" not in res.stdout + res.stderr, res.detail()
 
 
 # ----------------------------------------------------------------------
