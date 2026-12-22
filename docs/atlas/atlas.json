@@ -989,7 +989,7 @@
    "d": [
     "Wraps the ChatGPT-plan codex CLI as an OpenAI-compatible endpoint",
     "Autostart via install-codex-shim-autostart (openai-* installer modes)",
-    "Serves gpt-5.6-terra by default; gpt-*/codex-* honoured per request"
+    "Serves gpt-6.1-terra by default; gpt-*/codex-* honoured per request"
    ]
   },
   {

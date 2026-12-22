@@ -264,6 +264,39 @@ fn a_python_runner_is_reported_with_the_command_that_moves_it() {
     assert!(command.contains("my shim.log"), "{command}");
 }
 
+/// A checkout older than the retired-model table asks OpenAI for the model
+/// its settings name, so the note says when its dreams stop. One that has
+/// the table, or names a live model, gets the plain note.
+#[test]
+fn a_python_runner_that_asks_for_a_retired_model_says_its_dreams_stop() {
+    let detail = |settings: &str, shim: &str| {
+        let repo = Checkout::new(None);
+        fs::create_dir_all(repo.0.join("ops")).unwrap();
+        fs::create_dir_all(repo.0.join("evals")).unwrap();
+        fs::write(repo.0.join("ops/.env"), settings).unwrap();
+        fs::write(repo.0.join("evals/codex_shim.py"), shim).unwrap();
+        let text = python_unit("codex", &repo.0.display().to_string()).into_bytes();
+        let query = |kind: &str, _task: &str, _unit: &str| found(kind == "codex", &text);
+        let launcher = Path::new("/fixture/bin/pseudolife-mcp");
+        let report = check_autostart(&query, Some(launcher), launcher, None);
+        report["detail"].as_str().unwrap().to_owned()
+    };
+    if cfg!(windows) {
+        return; // the unit text is Linux's; the task form shares the code
+    }
+    let stops = "it still asks OpenAI for gpt-5.6-terra, whose retirement date in Codex is 23 December 2026, so its dreams stop then";
+    let old = "import argparse\n";
+    for settings in ["PSEUDOLIFE_CODEX_SHIM_MODEL=gpt-5.6-terra\n", ""] {
+        let detail = detail(settings, old);
+        assert!(detail.contains(stops), "{detail}");
+        assert!(detail.contains("install-autostart"), "{detail}");
+    }
+    let live = detail("PSEUDOLIFE_CODEX_SHIM_MODEL=gpt-6-sol\n", old);
+    assert!(!live.contains("dreams stop"), "{live}");
+    let current = detail("", "import argparse\nRETIRED = {\n}\n");
+    assert!(!current.contains("dreams stop"), "{current}");
+}
+
 #[test]
 fn without_the_native_client_the_report_says_to_move_the_machine_first() {
     let repo = Checkout::new(None);

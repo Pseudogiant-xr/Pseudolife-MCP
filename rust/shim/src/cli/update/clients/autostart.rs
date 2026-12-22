@@ -409,6 +409,14 @@ pub(super) fn move_settings_line(
     outcome
 }
 
+/// " and it still asks for ..." for a registration whose action names a
+/// retired model, else nothing.
+fn retired_words(text: &str) -> String {
+    crate::extractor_shim::retired_in(&action_text(text))
+        .map(|gone| format!(" and {gone}"))
+        .unwrap_or_default()
+}
+
 /// The step: reports each default registration, and with `restarts`
 /// restarts each native one that runs an older runtime than the launcher
 /// now starts. `launcher` is the stable launcher when it is the native
@@ -446,21 +454,26 @@ pub fn check_autostart(
             Registered::Disabled => notes.push(format!("{kind}: the extractor autostart task is disabled; rerun native extractor setup if it should start at logon")),
             Registered::PythonRunner { repo } => {
                 let runner = repo.join("ops/shim_autostart.py");
+                let retired = (kind == "codex")
+                    .then(|| crate::extractor_shim::retired_python_runner(&repo))
+                    .flatten()
+                    .map(|gone| format!(" and {gone}"))
+                    .unwrap_or_default();
                 notes.push(match launcher {
                     Some(native) => format!(
-                        "{kind}: extractor autostart still runs the legacy Python runner ({}); to move it to the native shim with the same settings, run {}",
+                        "{kind}: extractor autostart still runs the legacy Python runner ({}){retired}; to move it to the native shim with the same settings, run {}",
                         runner.display(),
                         move_command(native, kind, &repo)
                     ),
                     None => format!(
-                        "{kind}: extractor autostart still runs the legacy Python runner ({}); once this machine runs the native client (pseudolife-mcp update --clients-only), move it to the native shim with {}",
+                        "{kind}: extractor autostart still runs the legacy Python runner ({}){retired}; once this machine runs the native client (pseudolife-mcp update --clients-only), move it to the native shim with {}",
                         runner.display(),
                         move_command(launcher_path, kind, &repo)
                     ),
                 });
             }
-            Registered::PythonOther => notes.push(format!("{kind}: extractor autostart still names the legacy Python runner; rerun native extractor setup to migrate it")),
-            Registered::ModelFlags => notes.push(format!("{kind}: extractor autostart carries model values on its command line; rerun native extractor setup to read current configuration at logon")),
+            Registered::PythonOther => notes.push(format!("{kind}: extractor autostart still names the legacy Python runner{}; rerun native extractor setup to migrate it", retired_words(&text))),
+            Registered::ModelFlags => notes.push(format!("{kind}: extractor autostart carries model values on its command line{}; rerun native extractor setup to read current configuration at logon", retired_words(&text))),
             Registered::Native(native) => {
                 let Some(restarts) = restarts else { continue };
                 let mut native = native;

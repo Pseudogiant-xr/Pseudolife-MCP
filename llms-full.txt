@@ -931,18 +931,21 @@ The **dream extractor** consolidates memories into facts. The modes:
   given the sidecar
   ([memory](docs/guide/install-and-move.md#daemon-engine)).
 - **claude-only**: the lightest install. A Claude model runs through a CLI
-  shim: `claude-opus-5-5` by default since 2026-09-29, when it cleared the
-  extraction-ladder gate against `claude-opus-5`. It needs a logged-in
-  Max-plan `claude` CLI. The sidecar image is **never built or pulled**
+  shim: `claude-opus-5-6` at high effort by default since 2026-12-23, not
+  yet measured on the extraction ladder. The default before it,
+  `claude-opus-5-5`, cleared that gate against `claude-opus-5`. It needs a
+  logged-in Max-plan `claude` CLI. The sidecar image is **never built or pulled**
   (~11.8 GB lighter), and dreams pause while the shim is down.
 - **claude-fallback**: the Claude shim primary, the bundled sidecar as
   automatic fallback (Max-plan CLI plus the ~11.8 GB image).
 - **openai-only / openai-fallback**: the same two shapes with an OpenAI
-  model via the Codex CLI shim on a signed-in ChatGPT plan: GPT-5.6, GPT-6
-  or GPT-6.1 (`gpt-5.6-terra` by default). Historical single-run ceiling
-  probes (2026-09-01) scored GPT-5.6 Terra and Luna level with the Claude
-  ceiling rungs on the extraction bench, but no paired ladder run, the gate
-  a Claude default passes, has measured any of them; see the
+  model via the Codex CLI shim on a signed-in ChatGPT plan: GPT-5.6, GPT-6,
+  GPT-6.1, GPT-6.2 or GPT-6.3 (`gpt-6.1-terra` by default). It replaced
+  `gpt-5.6-terra` on 2026-12-23, when OpenAI retires that model from Codex; a
+  host still set to it is served by its successor. Historical single-run ceiling probes
+  (2026-09-01) scored GPT-5.6 Terra and Luna level with the Claude ceiling
+  rungs on the extraction bench, but no paired ladder run, the gate
+  `claude-opus-5-5` passed, has measured any of them; see the
   [dreaming guide](docs/guide/dreaming.md).
 - **endpoint / endpoint-fallback**: any OpenAI-compatible server you name
   (`--extractor-url`, `--model`: LM Studio, Ollama, vLLM, a hosted API),
@@ -4474,7 +4477,7 @@ extractor to be configured).
 
 The dream pass, its extractor tiers (none / agent-driven / headless
 auto-sweep), the bundled CPU sidecar, upgrading to a bigger model, the
-Claude-primary fallback setup (default dreamer model `claude-opus-5-5`), an
+Claude-primary fallback setup (default dreamer model `claude-opus-5-6`), an
 OpenAI model via the Codex CLI, cadence, deep dream, and the deliberate consolidation workflow. Part of the
 [user guide](../../README.md#documentation).
 
@@ -4891,34 +4894,58 @@ menu):
 
 <!-- >>> extractor catalogue: models >>> -->
 - Claude:
-  - `claude-opus-5-5`: the default. It clears the extraction-ladder gate with
-    no regression against Opus 5
+  - `claude-opus-5-6`: the default since 2026-12-23, run at high reasoning effort.
+    Not yet measured on the extraction ladder.
+  - `claude-opus-5-5`: the previous default, from 2026-09-29 until 2026-12-23.
+    It clears the extraction-ladder gate with no regression against Opus 5
     (`evals/results/ladder-opus55-paired-verdict-threshold.json`,
     2026-09-28).
-  - `claude-opus-5`: the previous default, until 2026-09-29. The 2026-08-02 judged
+  - `claude-opus-5`: an earlier default, until 2026-09-29. The 2026-08-02 judged
     comparison that chose Opus over Sonnet (best measured extraction quality) ran on it
     (`evals/results/dreamer-choice-verdict.json`).
-  - `claude-sonnet-5-5`: balanced.
-  - `claude-sonnet-5`: the earlier Sonnet.
+  - `claude-sonnet-5-5`: the previous Sonnet.
+  - `claude-sonnet-5`: an earlier Sonnet.
   - `claude-haiku-5-5`: fastest, lightest on plan usage.
   - `claude-haiku-4-5`: the earlier Haiku.
-  - `claude-fable-5-1`: the most capable tier.
-  - `claude-fable-5`: the earlier Fable.
+  - `claude-fable-5-1`: the previous Fable.
+  - `claude-fable-5`: an earlier Fable.
+  - `claude-sonnet-5-6`: balanced, extraction unmeasured.
+  - `claude-fable-5-2`: the most capable tier, extraction unmeasured.
 - OpenAI:
-  - `gpt-5.6-terra`: the default, balanced.
-  - `gpt-5.6-sol`: flagship.
-  - `gpt-5.6-luna`: fastest, lightest on plan usage.
-  - `gpt-6-sol`: GPT-6 flagship.
+  - `gpt-6.1-terra`: the default since 2026-12-23, GPT-6.1 fast and efficient.
+  - `gpt-5.6-luna`: GPT-5.6 fastest, lightest on plan usage.
+  - `gpt-6-sol`: GPT-6 for everyday work.
   - `gpt-6-luna`: GPT-6 fastest, lightest.
-  - `gpt-6.1-sol`: GPT-6.1 flagship.
+  - `gpt-6.1-sol`: GPT-6.1 for everyday work.
+  - `gpt-6.2-sol`: GPT-6.2 for everyday work.
+  - `gpt-6.3-astra`: GPT-6.3 most capable tier.
 <!-- <<< extractor catalogue: models <<< -->
 
-No paired ladder run, the gate a Claude default passed, has measured the
+Both defaults moved on 2026-12-23 without a paired ladder run, the gate
+`claude-opus-5-5` passed before it became the default: `claude-opus-5-6`
+by the maintainer's choice, `gpt-6.1-terra` because OpenAI retires
+`gpt-5.6-terra` from Codex that day and names it as the replacement. Their
+ladder runs are pending. No paired ladder run has measured any of the
 OpenAI models' extraction: GPT-5.6 Terra and Luna have only historical
 single-run ceiling probes (see
 [OpenAI primary](#openai-primary--the-codex-cli-shim)), and the other ids
 no extraction run at all. The GPT-6 ids were accepted by the Codex CLI on
-2026-09-29, and `gpt-6.1-sol` on 2026-11-08 (Codex CLI 0.165.0).
+2026-09-29, `gpt-6.1-sol` on 2026-11-08 (Codex CLI 0.165.0), and
+`gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6.3-astra` on 2026-12-23 (Codex CLI
+0.179.0). No ladder run has measured `claude-opus-5-6`, `claude-sonnet-5-6`
+or `claude-fable-5-2` either; the Claude CLI accepted them on 2026-12-23
+(Claude Code 2.1.355).
+
+**Retired models.** OpenAI retires `gpt-5.6-terra` and `gpt-5.6-sol` from
+Codex on 23 December 2026 at 20:00 UTC. The Codex CLI shim serves
+`gpt-6.1-terra` and `gpt-6.2-sol` in their place wherever one is still set
+(`--model`, `ops/.env`, the systemd unit or scheduled task that reads it,
+the Console's override, a judge's model), so a host set to one keeps
+dreaming after `pseudolife-mcp update` with no edit. The shim's log at
+start, its `/health` (`note`) and the dream status (`primary_model_note`,
+shown on the Console's **Dreamer** card) name both models and the date. A
+shim from 0.31.0 or earlier still asks for the retired model. A model of the
+same name on an `endpoint` server is that server's own and is left alone.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so
@@ -4984,9 +5011,11 @@ ignores it and caches as before.
        terminal inside Claude Desktop or another Store-packaged app, or that
        app's next update fails to launch until a reboot — see
        [anthropics/claude-code#61635](https://github.com/anthropics/claude-code/issues/61635).
-     - `-Model` picks the served default: `claude-opus-5-5` since
-       2026-09-29, when it cleared the paired extraction-ladder gate against
-       `claude-opus-5`, the default the 2026-08-02 dreamer comparison chose.
+     - `-Model` picks the served default: `claude-opus-5-6`, run at high
+       effort, since 2026-12-23 (not yet measured on the extraction ladder).
+       `claude-opus-5-5` was the default from 2026-09-29, when it cleared the
+       paired extraction-ladder gate against `claude-opus-5`, the default the
+       2026-08-02 dreamer comparison chose.
        The one-shot installer prompts for this choice on Claude-shim
        installs.
      - Re-running the installer replaces a shim already serving the port:
@@ -5002,9 +5031,10 @@ ignores it and caches as before.
 
    The shim also honors a concrete `claude-*` model named per request, so
    the Console's **Dreamer** card switches the dreamer live — one click
-   between `claude-opus-5-5` / `claude-opus-5` / `claude-sonnet-5-5` /
-   `claude-sonnet-5` / `claude-haiku-5-5` / `claude-haiku-4-5` /
-   `claude-fable-5-1` / `claude-fable-5` (or any `claude-*` name typed in),
+   between `claude-opus-5-6` / `claude-opus-5-5` / `claude-opus-5` /
+   `claude-sonnet-5-5` / `claude-sonnet-5` / `claude-haiku-5-5` /
+   `claude-haiku-4-5` / `claude-fable-5-1` / `claude-fable-5` /
+   `claude-sonnet-5-6` / `claude-fable-5-2` (or any `claude-*` name typed in),
    no shim restart and no settings-source flip; alias names like the compose
    default `extractor` keep the launch model.
 
@@ -5115,7 +5145,7 @@ The same pattern works on an OpenAI subscription: the Codex CLI shim
 `evals/codex_shim.py` is its Python runner in a checkout) is the
 ChatGPT-plan twin of the Claude shim. It wraps headless `codex exec`
 (the signed-in Codex CLI's included usage — no API key) as an
-OpenAI-compatible endpoint on `127.0.0.1:8086`, serving `gpt-5.6-terra` by
+OpenAI-compatible endpoint on `127.0.0.1:8086`, serving `gpt-6.1-terra` by
 default. The one-shot installer wires the whole mode:
 
 ```bash
@@ -5124,8 +5154,8 @@ ops/install.sh --extractor openai-fallback     # or openai-only; Windows: ops\in
 
 The installer does three things:
 
-1. It prompts for the GPT dreamer (GPT-5.6 Terra / Sol / Luna, GPT-6 Sol /
-   Luna, GPT-6.1 Sol).
+1. It prompts for the GPT dreamer (GPT-6.1 Terra / Sol, GPT-5.6 Luna,
+   GPT-6 Sol / Luna, GPT-6.2 Sol, GPT-6.3 Astra).
 2. It registers the shim to start automatically:
    - Windows: `ops/install-codex-shim-autostart.ps1` — Task Scheduler, a
      normal pwsh window, a task for your user only, and the same note as the
@@ -5152,7 +5182,7 @@ failed primary attempt before the dream falls back. To run it by hand
 instead:
 
 ```bash
-pseudolife-mcp extractor-shim codex --repo .    # --model gpt-5.6-sol / gpt-5.6-luna / gpt-6-sol / gpt-6-luna / gpt-6.1-sol to change the default
+pseudolife-mcp extractor-shim codex --repo .    # --model gpt-5.6-luna / gpt-6-sol / gpt-6-luna / gpt-6.1-sol / gpt-6.2-sol / gpt-6.3-astra to change the default
 ```
 
 Then point the env triple at it exactly as in step 2 above, with
@@ -5161,9 +5191,10 @@ Linux, the same docker-bridge bind note as the Claude shim — pass `--host`
 accordingly).
 
 Either way the shim honours a concrete `gpt-*` or `codex-*` name per
-request, so the Console's **Dreamer** card switches between `gpt-5.6-sol` /
-`gpt-5.6-terra` / `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` /
-`gpt-6.1-sol` live, exactly like the Claude presets. On Windows the shim
+request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
+`gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
+`gpt-6.2-sol` / `gpt-6.3-astra` live,
+exactly like the Claude presets. On Windows the shim
 finds the official installer's `codex.exe` on its own (the
 `%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\` layout is off PATH and rotates
 on auto-update — the shim re-resolves the newest at every start).
@@ -5174,8 +5205,8 @@ Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra
 and Luna at parity with the Claude ceiling rungs on the extraction bench —
 see the ceiling-probe table in `evals/README.md` for the numbers and the
 single-run caveats. Those are single-run probes, not the paired gate that
-chose the Claude default, and no other OpenAI model's extraction has been
-measured. (The shim is also live-verified — smoke-tested
+chose `claude-opus-5-5`, and no other OpenAI model's extraction has been
+measured, the default `gpt-6.1-terra` included. (The shim is also live-verified — smoke-tested
 2026-08-31 against codex-cli 0.151.0-alpha on a free ChatGPT tier: health
 warm-up, a production-prompt extraction, and a per-request model switch all
 pass.)
@@ -5186,12 +5217,14 @@ directly via the env triple in the previous sections.
 
 ## Reasoning effort — the dreamer's thinking budget
 
-By default neither CLI shim sets a reasoning effort: the Claude shim runs
+The Claude CLI shim runs its default model, `claude-opus-5-6`, at `high`
+effort when nothing else was chosen (since 2026-12-23). For every other
+model neither CLI shim sets a reasoning effort: the Claude shim runs
 at the `claude` CLI's per-model default, and the Codex shim runs each call
 with `--ignore-user-config` (so a `model_reasoning_effort` in the host's
 `~/.codex/config.toml` does not apply) at the `codex` CLI's per-model
-default. What the dreamer actually spends is therefore decided outside
-this repo. To pin it, set
+default, so what the dreamer spends there is decided outside this repo. To
+pin the effort for whichever model serves, set
 `memory.dream.extractor_reasoning_effort` (Console → Extractor panel, or
 the **Effort** row on the Dreamer card). A set value rides every primary
 extractor request as `reasoning_effort`:
@@ -5204,11 +5237,13 @@ extractor request as `reasoning_effort`:
   ignore the unknown field, though a hosted API may reject an unsupported
   value with a clear 400 — the failure is loud, never silent.
 
-Empty (the default) means the field is never sent — exactly the pre-knob
-behavior. The fallback sidecar never receives it, same rule as the
+Empty (the default) means the field is never sent, and the shim decides as
+above. The fallback sidecar never receives it, same rule as the
 model-only override. Both shims also take a `--reasoning-effort` launch
-flag for a pinned default without touching daemon config; a request's
-value wins over the launch flag either way.
+flag (`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
+`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT` in `ops/.env`) for a pinned default
+without touching daemon config. A request's value wins over the launch flag,
+and the launch flag over the default model's `high`.
 
 ## Cadence — quiescence-gated, daemon-only
 

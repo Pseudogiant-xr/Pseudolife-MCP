@@ -79,7 +79,7 @@ NOTE = ("is not in this installer's known list; passing it to the shim unchanged
 
 @pytest.mark.parametrize("mode,model", [
     ("claude-only", "claude-opus-5"), ("claude-fallback", "claude-opus-5-5"),
-    ("claude-only", "claude-fable-5"), ("openai-only", "gpt-5.6-terra"),
+    ("claude-only", "claude-fable-5"), ("openai-only", "gpt-6.1-terra"), ("claude-only", "claude-opus-5-6"),
     ("openai-fallback", "gpt-6-sol"), ("openai-only", "gpt-6-luna")])
 def test_a_listed_model_resolves_silently(tmp_path, mode, model):
     proc = _modes(_PowerShell(tmp_path), extractor=mode, model=model)
@@ -97,6 +97,19 @@ def test_an_unlisted_model_passes_through_to_the_shim_with_a_note(tmp_path, mode
     assert f"MODEL={model}" in _lines(proc)
     [note] = [line for line in _output(proc).splitlines() if "known list" in line]
     assert note == f"model {model} {NOTE}"
+
+
+@pytest.mark.parametrize("model,successor", [("gpt-5.6-terra", "gpt-6.1-terra"), ("gpt-5.6-sol", "gpt-6.2-sol")])
+def test_a_retired_model_installs_its_successor_and_says_so(tmp_path, model, successor):
+    shell = _PowerShell(tmp_path)
+    proc = _modes(shell, extractor="openai-only", model=model)
+    assert proc.returncode == 0, _output(proc)
+    assert f"MODEL={successor}" in _lines(proc)
+    [note] = [line for line in _output(proc).splitlines() if "retirement" in line]
+    assert model in note and successor in note and "23 December 2026" in note
+    assert "known list" not in _output(proc)
+    kept = _modes(shell, extractor="endpoint", model=model, url="http://pl.example.invalid:1/v1")
+    assert f"MODEL={model}" in _lines(kept) and "retirement" not in _output(kept)
 
 
 @pytest.mark.parametrize("model", ["   ", "\t"])

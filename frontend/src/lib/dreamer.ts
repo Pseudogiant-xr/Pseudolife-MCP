@@ -12,20 +12,24 @@ import type { DreamerStatus } from "./api/config";
 // Claude models and the local sidecars.
 export const DREAMER_MODELS = [
   // >>> extractor catalogue: dreamer models >>>
-  { id: "claude-opus-5-5", label: "Opus 5.5", note: "recommended — clears the extraction-ladder gate with no regression against Opus 5" },
-  { id: "claude-opus-5", label: "Opus 5", note: "the earlier default — chosen over Sonnet on 2026-08-02 (best measured)" },
-  { id: "claude-sonnet-5-5", label: "Sonnet 5.5", note: "balanced" },
-  { id: "claude-sonnet-5", label: "Sonnet 5", note: "the earlier Sonnet" },
+  { id: "claude-opus-5-6", label: "Opus 5.6", note: "the default since 23 December 2026, run at high effort — not yet measured on the extraction ladder" },
+  { id: "claude-opus-5-5", label: "Opus 5.5", note: "the previous default — clears the extraction-ladder gate with no regression against Opus 5" },
+  { id: "claude-opus-5", label: "Opus 5", note: "an earlier default — chosen over Sonnet on 2026-08-02 (best measured)" },
+  { id: "claude-sonnet-5-5", label: "Sonnet 5.5", note: "the previous Sonnet" },
+  { id: "claude-sonnet-5", label: "Sonnet 5", note: "an earlier Sonnet" },
   { id: "claude-haiku-5-5", label: "Haiku 5.5", note: "fastest / lightest on plan usage" },
   { id: "claude-haiku-4-5", label: "Haiku 4.5", note: "the earlier Haiku" },
-  { id: "claude-fable-5-1", label: "Fable 5.1", note: "most capable tier" },
-  { id: "claude-fable-5", label: "Fable 5", note: "the earlier Fable" },
-  { id: "gpt-5.6-sol", label: "Sol", note: "OpenAI flagship — unmeasured here" },
-  { id: "gpt-5.6-terra", label: "Terra", note: "OpenAI balanced — unmeasured here" },
-  { id: "gpt-5.6-luna", label: "Luna", note: "OpenAI fastest — unmeasured here" },
-  { id: "gpt-6-sol", label: "GPT-6 Sol", note: "OpenAI GPT-6 flagship — unmeasured here" },
+  { id: "claude-fable-5-1", label: "Fable 5.1", note: "the previous Fable" },
+  { id: "claude-fable-5", label: "Fable 5", note: "an earlier Fable" },
+  { id: "claude-sonnet-5-6", label: "Sonnet 5.6", note: "balanced — extraction unmeasured here" },
+  { id: "claude-fable-5-2", label: "Fable 5.2", note: "most capable tier — extraction unmeasured here" },
+  { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", note: "OpenAI GPT-6.1 fast and efficient, the default since 23 December 2026 — unmeasured here" },
+  { id: "gpt-5.6-luna", label: "Luna", note: "OpenAI GPT-5.6 fastest — unmeasured here" },
+  { id: "gpt-6-sol", label: "GPT-6 Sol", note: "OpenAI GPT-6 for everyday work — unmeasured here" },
   { id: "gpt-6-luna", label: "GPT-6 Luna", note: "OpenAI GPT-6 fastest — unmeasured here" },
-  { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", note: "OpenAI GPT-6.1 flagship — unmeasured here" },
+  { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", note: "OpenAI GPT-6.1 for everyday work — unmeasured here" },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", note: "OpenAI GPT-6.2 for everyday work — unmeasured here" },
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", note: "OpenAI GPT-6.3 most capable tier — unmeasured here" },
   // <<< extractor catalogue: dreamer models <<<
 ];
 

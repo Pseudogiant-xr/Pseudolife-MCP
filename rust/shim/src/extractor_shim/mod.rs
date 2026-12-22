@@ -7,7 +7,7 @@ pub(crate) mod restart;
 mod tools;
 
 use bytes::Bytes;
-use config::{Config, Kind};
+use config::{Config, Kind, Retired};
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
@@ -71,6 +71,13 @@ fn sign_in_fix(kind: Kind, who: &str, ttl: std::time::Duration) -> String {
 const IGNORED_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Shim {
+    /// The effort a call runs at: the request's, then the shim's own, then
+    /// the default of the model it asks for. `None` leaves it to the CLI.
+    fn effort<'a>(&'a self, model: &str, requested: Option<&'a str>) -> Option<&'a str> {
+        requested
+            .or(self.config.effort.as_deref().filter(|e| !e.is_empty()))
+            .or_else(|| self.config.kind.default_effort(model))
+    }
     async fn chat(
         &self,
         system: &str,
@@ -79,7 +86,8 @@ impl Shim {
         effort: Option<&str>,
     ) -> Result<String, cli::Failure> {
         config::validate_cli_token("model", model)?;
-        if let Some(effort) = effort.or(self.config.effort.as_deref()) {
+        let effort = self.effort(model, effort);
+        if let Some(effort) = effort {
             config::validate_cli_token("reasoning-effort", effort)?;
         }
         if !self.config.kind.models().contains(&model)
@@ -155,6 +163,7 @@ impl Shim {
                 (false, body)
             }
         };
+        let body = noted(body, c.retired);
         *self.health.lock().expect("health mutex") = Some(Health {
             ok,
             body: body.clone(),
@@ -352,10 +361,11 @@ impl Shim {
                         models.push(m);
                     }
                 }
-                (
-                    200,
-                    json!({"object":"list","data":models.into_iter().map(|m|json!({"id":m,"object":"model"})).collect::<Vec<_>>()}),
-                )
+                let mut body = json!({"object":"list","data":models.into_iter().map(|m|json!({"id":m,"object":"model"})).collect::<Vec<_>>()});
+                if self.config.kind == Kind::Codex {
+                    body["model_notes"] = model_notes(self.config.retired);
+                }
+                (200, body)
             }
             ("POST", "/chat/completions" | "/v1/chat/completions") => {
                 let result =
@@ -426,6 +436,31 @@ where
         Err(e) if e.is::<http_body_util::LengthLimitError>() => BodyRead::TooLarge,
         Err(e) => BodyRead::Failed(e.to_string()),
     }
+}
+
+/// A `/health` answer naming the retired model the settings still hold.
+fn noted(mut body: Value, retired: Option<Retired>) -> Value {
+    if let Some(gone) = retired {
+        body["note"] = json!(gone.note());
+    }
+    body
+}
+
+/// `/models`' `model_notes`: what a request for each of these names gets
+/// instead of what it says. Every retired id, and the launch-model aliases
+/// when the settings still name a retired model. The daemon's dream status
+/// shows the note of the model it is set to ask for.
+fn model_notes(launch: Option<Retired>) -> Value {
+    let mut notes = serde_json::Map::new();
+    for gone in Retired::all() {
+        notes.insert(gone.id.into(), json!(gone.note()));
+    }
+    if let Some(gone) = launch {
+        for alias in ["extractor", "bench"] {
+            notes.insert(alias.into(), json!(gone.note()));
+        }
+    }
+    Value::Object(notes)
 }
 
 fn plain_messages(msgs: &[Value]) -> Result<(String, String), String> {
@@ -503,6 +538,30 @@ pub fn configured_setting(env_file: &std::path::Path, provider: &str, key: &str)
     config::env_file(env_file)
         .remove(&name)
         .filter(|v| !v.is_empty())
+}
+
+/// What happens to a Codex shim still run by the Python runner of the
+/// checkout `repo`: a checkout older than the retired-model table asks
+/// OpenAI for the retired model its settings (or its old default) name, so
+/// its dreams stop on that date. `None` when nothing retired is asked for.
+pub fn retired_python_runner(repo: &std::path::Path) -> Option<String> {
+    let set = configured_setting(&repo.join("ops/.env"), "codex", "MODEL");
+    // The default every release up to 0.31.0 ran when none was set.
+    let gone = Retired::find(set.as_deref().unwrap_or("gpt-5.6-terra"))?;
+    let current = std::fs::read_to_string(repo.join("evals/codex_shim.py"))
+        .is_ok_and(|text| text.contains("\nRETIRED = {"));
+    (!current).then(|| gone.unserved())
+}
+
+/// The same for a registration that names its model in `action`.
+pub fn retired_in(action: &str) -> Option<String> {
+    Retired::all()
+        .find(|gone| {
+            action
+                .split(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)))
+                .any(|word| word == gone.id)
+        })
+        .map(|gone| gone.unserved())
 }
 
 /// Synchronous dispatch keeps this mode outside the MCP runtime and its bank.
@@ -601,6 +660,12 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             }
         ),
     );
+    if let Some(gone) = shim.config.retired {
+        cli::log(
+            &shim.config,
+            &format!("{}_shim: {}", shim.config.kind.name(), gone.note()),
+        );
+    }
     // Tokio does not enable SO_REUSEADDR on Windows; an existing listener
     // must fail this bind, as ShimHTTPServer does in the Python oracle.
     let listener =
@@ -747,15 +812,16 @@ mod tests {
     }
 
     fn fixture_shim() -> Arc<Shim> {
-        let config = config::parse(vec![
-            "claude".into(),
+        shim_with(&["claude", "--model", "fixture"])
+    }
+
+    fn shim_with(args: &[&str]) -> Arc<Shim> {
+        let mut args: Vec<OsString> = args.iter().map(Into::into).collect();
+        args.extend([
             "--cli".into(),
             std::env::current_exe().unwrap().into_os_string(),
-            "--model".into(),
-            "fixture".into(),
-        ])
-        .unwrap()
-        .unwrap();
+        ]);
+        let config = config::parse(args).unwrap().unwrap();
         Arc::new(Shim {
             config,
             calls: tokio::sync::Mutex::new(cli::Calls::default()),
@@ -768,6 +834,51 @@ mod tests {
             override_misses: Mutex::new(Default::default()),
             unlisted_models: Mutex::new(Default::default()),
         })
+    }
+
+    #[test]
+    fn the_default_model_runs_at_high_effort_unless_something_chose_another() {
+        let shim = shim_with(&["claude", "--model", "claude-opus-5-6"]);
+        assert_eq!(shim.effort("claude-opus-5-6", None), Some("high"));
+        assert_eq!(shim.effort("claude-opus-5-6", Some("low")), Some("low"));
+        // Any other model keeps the CLI's own default, as before.
+        for other in ["claude-opus-5-5", "claude-sonnet-5-6", "claude-haiku-5-5"] {
+            assert_eq!(shim.effort(other, None), None, "{other}");
+        }
+        // A flag or ops/.env value wins over the default, for every model.
+        let set = shim_with(&["claude", "--reasoning-effort", "medium"]);
+        assert_eq!(set.effort("claude-opus-5-6", None), Some("medium"));
+        assert_eq!(set.effort("claude-opus-5-5", None), Some("medium"));
+        assert_eq!(set.effort("claude-opus-5-6", Some("max")), Some("max"));
+        // The GPT default leaves the effort to the Codex CLI.
+        let codex = shim_with(&["codex"]);
+        assert_eq!(codex.effort("gpt-6.1-terra", None), None);
+    }
+
+    #[test]
+    fn a_retired_launch_model_is_named_in_health_and_for_the_aliases() {
+        let shim = shim_with(&["codex", "--model", "gpt-5.6-terra"]);
+        assert_eq!(shim.config.model, "gpt-6.1-terra");
+        let note = "OpenAI's retirement date for gpt-5.6-terra in Codex is 23 December 2026, so this shim serves gpt-6.1-terra in its place.";
+        let health = noted(json!({"status": "ok"}), shim.config.retired);
+        assert_eq!(health, json!({"status": "ok", "note": note}));
+        let notes = model_notes(shim.config.retired);
+        assert_eq!(notes["extractor"], note);
+        assert_eq!(notes["gpt-5.6-terra"], note);
+        assert!(
+            notes["gpt-5.6-sol"]
+                .as_str()
+                .unwrap()
+                .contains("gpt-6.2-sol")
+        );
+        // A live launch model has no note of its own.
+        let live = shim_with(&["codex"]).config.retired;
+        assert_eq!(
+            noted(json!({"status": "ok"}), live),
+            json!({"status": "ok"})
+        );
+        assert!(model_notes(live).get("extractor").is_none());
+        assert!(model_notes(live).get("gpt-5.6-terra").is_some());
     }
 
     #[tokio::test]

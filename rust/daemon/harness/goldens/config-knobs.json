@@ -826,6 +826,7 @@
     "restart": false,
     "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
     "suggestions": [
+     "claude-opus-5-6",
      "claude-opus-5-5",
      "claude-opus-5",
      "claude-sonnet-5-5",
@@ -834,12 +835,15 @@
      "claude-haiku-4-5",
      "claude-fable-5-1",
      "claude-fable-5",
-     "gpt-5.6-sol",
-     "gpt-5.6-terra",
+     "claude-sonnet-5-6",
+     "claude-fable-5-2",
+     "gpt-6.1-terra",
      "gpt-5.6-luna",
      "gpt-6-sol",
      "gpt-6-luna",
-     "gpt-6.1-sol"
+     "gpt-6.1-sol",
+     "gpt-6.2-sol",
+     "gpt-6.3-astra"
     ]
    }
   },
@@ -850,7 +854,7 @@
     "label": "Dreamer reasoning effort",
     "type": "string",
     "restart": false,
-    "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (for the CLI shims that is the host CLI config). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
+    "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (the Claude CLI shim runs its default model at high; otherwise a CLI shim leaves it to the CLI's own default for the model). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
     "suggestions": [
      "low",
      "medium",
@@ -2509,6 +2513,7 @@
         "restart": false,
         "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
         "suggestions": [
+         "claude-opus-5-6",
          "claude-opus-5-5",
          "claude-opus-5",
          "claude-sonnet-5-5",
@@ -2517,12 +2522,15 @@
          "claude-haiku-4-5",
          "claude-fable-5-1",
          "claude-fable-5",
-         "gpt-5.6-sol",
-         "gpt-5.6-terra",
+         "claude-sonnet-5-6",
+         "claude-fable-5-2",
+         "gpt-6.1-terra",
          "gpt-5.6-luna",
          "gpt-6-sol",
          "gpt-6-luna",
-         "gpt-6.1-sol"
+         "gpt-6.1-sol",
+         "gpt-6.2-sol",
+         "gpt-6.3-astra"
         ],
         "value": null
        },
@@ -2531,7 +2539,7 @@
         "label": "Dreamer reasoning effort",
         "type": "string",
         "restart": false,
-        "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (for the CLI shims that is the host CLI config). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
+        "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (the Claude CLI shim runs its default model at high; otherwise a CLI shim leaves it to the CLI's own default for the model). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
         "suggestions": [
          "low",
          "medium",
@@ -3621,6 +3629,7 @@
         "restart": false,
         "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
         "suggestions": [
+         "claude-opus-5-6",
          "claude-opus-5-5",
          "claude-opus-5",
          "claude-sonnet-5-5",
@@ -3629,12 +3638,15 @@
          "claude-haiku-4-5",
          "claude-fable-5-1",
          "claude-fable-5",
-         "gpt-5.6-sol",
-         "gpt-5.6-terra",
+         "claude-sonnet-5-6",
+         "claude-fable-5-2",
+         "gpt-6.1-terra",
          "gpt-5.6-luna",
          "gpt-6-sol",
          "gpt-6-luna",
-         "gpt-6.1-sol"
+         "gpt-6.1-sol",
+         "gpt-6.2-sol",
+         "gpt-6.3-astra"
         ],
         "value": null
        },
@@ -3643,7 +3655,7 @@
         "label": "Dreamer reasoning effort",
         "type": "string",
         "restart": false,
-        "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (for the CLI shims that is the host CLI config). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
+        "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (the Claude CLI shim runs its default model at high; otherwise a CLI shim leaves it to the CLI's own default for the model). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
         "suggestions": [
          "low",
          "medium",
@@ -4731,6 +4743,7 @@
         "restart": false,
         "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
         "suggestions": [
+         "claude-opus-5-6",
          "claude-opus-5-5",
          "claude-opus-5",
          "claude-sonnet-5-5",
@@ -4739,12 +4752,15 @@
          "claude-haiku-4-5",
          "claude-fable-5-1",
          "claude-fable-5",
-         "gpt-5.6-sol",
-         "gpt-5.6-terra",
+         "claude-sonnet-5-6",
+         "claude-fable-5-2",
+         "gpt-6.1-terra",
          "gpt-5.6-luna",
          "gpt-6-sol",
          "gpt-6-luna",
-         "gpt-6.1-sol"
+         "gpt-6.1-sol",
+         "gpt-6.2-sol",
+         "gpt-6.3-astra"
         ],
         "value": null
        },
@@ -4753,7 +4769,7 @@
         "label": "Dreamer reasoning effort",
         "type": "string",
         "restart": false,
-        "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (for the CLI shims that is the host CLI config). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
+        "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (the Claude CLI shim runs its default model at high; otherwise a CLI shim leaves it to the CLI's own default for the model). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
         "suggestions": [
          "low",
          "medium",
@@ -5841,6 +5857,7 @@
         "restart": false,
         "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
         "suggestions": [
+         "claude-opus-5-6",
          "claude-opus-5-5",
          "claude-opus-5",
          "claude-sonnet-5-5",
@@ -5849,12 +5866,15 @@
          "claude-haiku-4-5",
          "claude-fable-5-1",
          "claude-fable-5",
-         "gpt-5.6-sol",
-         "gpt-5.6-terra",
+         "claude-sonnet-5-6",
+         "claude-fable-5-2",
+         "gpt-6.1-terra",
          "gpt-5.6-luna",
          "gpt-6-sol",
          "gpt-6-luna",
-         "gpt-6.1-sol"
+         "gpt-6.1-sol",
+         "gpt-6.2-sol",
+         "gpt-6.3-astra"
         ],
         "value": null
        },
@@ -5863,7 +5883,7 @@
         "label": "Dreamer reasoning effort",
         "type": "string",
         "restart": false,
-        "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (for the CLI shims that is the host CLI config). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
+        "help": "Reasoning effort for the primary extractor, sent per request as reasoning_effort. Empty = never sent — the endpoint's own default serves (the Claude CLI shim runs its default model at high; otherwise a CLI shim leaves it to the CLI's own default for the model). The Claude CLI shim maps it to claude --effort (low/medium/high/xhigh/max), the Codex CLI shim to model_reasoning_effort (minimal/low/medium/high/xhigh); OpenAI-compatible servers read the field natively; most local runtimes ignore the unknown field, though a hosted API may reject an unsupported value with a clear 400. The fallback sidecar is never affected.",
         "suggestions": [
          "low",
          "medium",

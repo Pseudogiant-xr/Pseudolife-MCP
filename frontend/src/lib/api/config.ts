@@ -57,6 +57,8 @@ export interface DreamerStatus {
   primary_model?: string | null;
   /** The concrete model behind a launch-default alias, else null. */
   primary_model_served?: string | null;
+  /** Why the endpoint serves another model than the one set (a retired id); absent otherwise. */
+  primary_model_note?: string | null;
   fallback_url?: string | null;
   fallback_model?: string | null;
   extractor_source?: string | null;

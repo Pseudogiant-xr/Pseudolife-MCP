@@ -15,7 +15,7 @@
 # reboot (anthropics/claude-code#61635).
 #
 #   ops\install-codex-shim-autostart.ps1                      # port 8086, terra
-#   ops\install-codex-shim-autostart.ps1 -Model gpt-5.6-sol   # pick the served model
+#   ops\install-codex-shim-autostart.ps1 -Model gpt-6.2-sol   # pick the served model
 #
 # The task runs `ops\shim_autostart.py run codex`, which starts
 # evals/codex_shim.py with the model, port, health TTL (--health-ttl), host,
@@ -26,10 +26,14 @@
 # edit the file and run `python ops\shim_autostart.py restart codex`, which
 # stops every codex_shim.py on that port this account may stop.
 # >>> extractor catalogue: help >>>
-#   OpenAI models: gpt-5.6-terra (default), gpt-5.6-sol, gpt-5.6-luna, gpt-6-sol,
-#   gpt-6-luna, gpt-6.1-sol (the list ops\install.ps1 offers; the GPT-6 ids were
+#   OpenAI models: gpt-6.1-terra (default), gpt-5.6-luna, gpt-6-sol, gpt-6-luna,
+#   gpt-6.1-sol, gpt-6.2-sol, gpt-6.3-astra (the list ops\install.ps1 offers; the
+#   GPT-6 ids were
 #   accepted by the Codex CLI on 2026-09-29, gpt-6.1-sol on 2026-11-08 by
-#   Codex CLI 0.165.0; any other id passes to the shim unchanged)
+#   Codex CLI 0.165.0, and gpt-6.2-sol, gpt-6.1-terra and gpt-6.3-astra on
+#   2026-12-23 by Codex CLI 0.179.0; the shim serves gpt-6.1-terra and
+#   gpt-6.2-sol for gpt-5.6-terra and gpt-5.6-sol, which OpenAI retires from
+#   Codex on 2026-12-23; any other id passes to the shim unchanged)
 # <<< extractor catalogue: help <<<
 #
 # The shim wraps the ChatGPT-plan `codex` CLI as an OpenAI-compatible endpoint
@@ -52,7 +56,7 @@ param(
     [string]$NativeTaskName = "",
     [int]$Port = 8086,
     # >>> extractor catalogue: default >>>
-    [string]$Model = "gpt-5.6-terra",
+    [string]$Model = "gpt-6.1-terra",
     # <<< extractor catalogue: default <<<
     [int]$HealthTtl = 1800,
     [string]$CodexCli = "",

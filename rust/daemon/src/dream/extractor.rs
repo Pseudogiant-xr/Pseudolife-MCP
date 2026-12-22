@@ -3210,7 +3210,15 @@ fn fallback_warning_text(mode: &str, primary_usable: bool) -> &'static str {
     }
 }
 
-type ServedCache = Mutex<HashMap<String, (Option<String>, Instant)>>;
+/// What `GET {base_url}/models` says: the first model id, and the notes a
+/// CLI shim gives for names it answers with another model (`model_notes`).
+#[derive(Clone, Default)]
+struct Served {
+    first: Option<String>,
+    notes: Map<String, Value>,
+}
+
+type ServedCache = Mutex<HashMap<String, (Served, Instant)>>;
 
 fn served_cache() -> &'static ServedCache {
     static CACHE: std::sync::OnceLock<ServedCache> = std::sync::OnceLock::new();
@@ -3221,6 +3229,10 @@ fn served_cache() -> &'static ServedCache {
 /// of `GET {base_url}/models`, cached per URL for five minutes, failures
 /// included.
 pub async fn fetch_served_model(base_url: &str) -> Option<String> {
+    fetch_served(base_url).await.first
+}
+
+async fn fetch_served(base_url: &str) -> Served {
     if let Some((served, at)) = served_cache().lock().expect("served cache").get(base_url)
         && at.elapsed().as_secs_f64() < SERVED_MODEL_TTL
     {
@@ -3229,8 +3241,11 @@ pub async fn fetch_served_model(base_url: &str) -> Option<String> {
     let started = Instant::now();
     let url = format!("{}/models", base_url.trim_end_matches('/'));
     let served = match get(&url, 1.5).await {
-        Ok((status, body)) if (200..300).contains(&status) => served_id(&body),
-        _ => None,
+        Ok((status, body)) if (200..300).contains(&status) => Served {
+            first: served_id(&body),
+            notes: served_notes(&body),
+        },
+        _ => Served::default(),
     };
     served_cache()
         .lock()
@@ -3251,6 +3266,17 @@ fn served_id(body: &[u8]) -> Option<String> {
     Some(py_str(id))
 }
 
+/// The answer's `model_notes` object, `{model name: sentence}`.
+fn served_notes(body: &[u8]) -> Map<String, Value> {
+    match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Object(mut answer)) => match answer.remove("model_notes") {
+            Some(Value::Object(notes)) => notes,
+            _ => Map::new(),
+        },
+        _ => Map::new(),
+    }
+}
+
 /// `_status_extractor_fields` (`memory/dream.py:2250-2275`), in its key order.
 pub async fn status_extractor_fields(
     cfg: &DreamConfig,
@@ -3258,19 +3284,31 @@ pub async fn status_extractor_fields(
 ) -> Map<String, Value> {
     let r = resolve_endpoints(cfg);
     let has_fallback = r.has_fallback();
-    let served = match (&r.primary_url, &r.primary_model) {
+    let (served, note) = match (&r.primary_url, &r.primary_model) {
         (Some(url), Some(model))
             if !url.is_empty() && ALIAS_MODEL_NAMES.contains(&model.as_str()) =>
         {
-            fetch_served_model(url).await
+            let served = fetch_served(url).await;
+            (served.first, served.notes.get(model).cloned())
         }
-        _ => None,
+        // A concrete GPT id: only the Codex CLI shim answers one with another
+        // model, and it says so in the same list.
+        (Some(url), Some(model))
+            if !url.is_empty() && (model.starts_with("gpt-") || model.starts_with("codex-")) =>
+        {
+            (None, fetch_served(url).await.notes.get(model).cloned())
+        }
+        _ => (None, None),
     };
     let mut m = Map::new();
     m.insert("extractor_mode".into(), json!(r.mode));
     m.insert("primary_url".into(), json!(r.primary_url));
     m.insert("primary_model".into(), json!(r.primary_model));
     m.insert("primary_model_served".into(), json!(served));
+    // Only when the endpoint serves another model than the one set.
+    if let Some(note) = note.filter(Value::is_string) {
+        m.insert("primary_model_note".into(), note);
+    }
     m.insert(
         "fallback_url".into(),
         json!(if has_fallback {
@@ -3314,6 +3352,50 @@ pub async fn status_extractor_fields(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    /// The dream status passes on the endpoint's own sentence about the
+    /// model it is set to ask for, and has no such field otherwise.
+    #[tokio::test]
+    async fn the_status_says_when_the_endpoint_serves_another_model() {
+        let body = br#"{"object": "list", "data": [{"id": "gpt-6.1-terra"}],
+            "model_notes": {"gpt-5.6-terra": "served by gpt-6.1-terra", "extractor": "moved"}}"#;
+        let url = "http://127.0.0.1:9/w266-notes/v1";
+        served_cache().lock().unwrap().insert(
+            url.into(),
+            (
+                Served {
+                    first: served_id(body),
+                    notes: served_notes(body),
+                },
+                Instant::now(),
+            ),
+        );
+        let status = async |model: &str| {
+            let cfg = DreamConfig {
+                extractor_source: "config".into(),
+                extractor_base_url: Some(url.into()),
+                extractor_model: Some("extractor".into()),
+                extractor_model_override: Some(model.into()),
+                extractor_mode: "primary".into(),
+                ..Default::default()
+            };
+            status_extractor_fields(&cfg, None).await
+        };
+        let retired = status("gpt-5.6-terra").await;
+        assert_eq!(retired["primary_model_note"], "served by gpt-6.1-terra");
+        assert_eq!(retired["primary_model_served"], Value::Null);
+        let alias = status("extractor").await;
+        assert_eq!(alias["primary_model_note"], "moved");
+        assert_eq!(alias["primary_model_served"], "gpt-6.1-terra");
+        assert!(
+            !status("gpt-6.1-terra")
+                .await
+                .contains_key("primary_model_note")
+        );
+        // An endpoint without notes, and an answer that is not JSON.
+        assert!(served_notes(br#"{"data": []}"#).is_empty());
+        assert!(served_notes(b"<html>").is_empty());
+    }
 
     #[tokio::test]
     async fn answers_are_read_whole_up_to_the_cap_and_refused_past_it() {

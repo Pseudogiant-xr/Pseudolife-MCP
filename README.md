@@ -185,18 +185,21 @@ The **dream extractor** consolidates memories into facts. The modes:
   given the sidecar
   ([memory](docs/guide/install-and-move.md#daemon-engine)).
 - **claude-only**: the lightest install. A Claude model runs through a CLI
-  shim: `claude-opus-5-5` by default since 2026-09-29, when it cleared the
-  extraction-ladder gate against `claude-opus-5`. It needs a logged-in
-  Max-plan `claude` CLI. The sidecar image is **never built or pulled**
+  shim: `claude-opus-5-6` at high effort by default since 2026-12-23, not
+  yet measured on the extraction ladder. The default before it,
+  `claude-opus-5-5`, cleared that gate against `claude-opus-5`. It needs a
+  logged-in Max-plan `claude` CLI. The sidecar image is **never built or pulled**
   (~11.8 GB lighter), and dreams pause while the shim is down.
 - **claude-fallback**: the Claude shim primary, the bundled sidecar as
   automatic fallback (Max-plan CLI plus the ~11.8 GB image).
 - **openai-only / openai-fallback**: the same two shapes with an OpenAI
-  model via the Codex CLI shim on a signed-in ChatGPT plan: GPT-5.6, GPT-6
-  or GPT-6.1 (`gpt-5.6-terra` by default). Historical single-run ceiling
-  probes (2026-09-01) scored GPT-5.6 Terra and Luna level with the Claude
-  ceiling rungs on the extraction bench, but no paired ladder run, the gate
-  a Claude default passes, has measured any of them; see the
+  model via the Codex CLI shim on a signed-in ChatGPT plan: GPT-5.6, GPT-6,
+  GPT-6.1, GPT-6.2 or GPT-6.3 (`gpt-6.1-terra` by default). It replaced
+  `gpt-5.6-terra` on 2026-12-23, when OpenAI retires that model from Codex; a
+  host still set to it is served by its successor. Historical single-run ceiling probes
+  (2026-09-01) scored GPT-5.6 Terra and Luna level with the Claude ceiling
+  rungs on the extraction bench, but no paired ladder run, the gate
+  `claude-opus-5-5` passed, has measured any of them; see the
   [dreaming guide](docs/guide/dreaming.md).
 - **endpoint / endpoint-fallback**: any OpenAI-compatible server you name
   (`--extractor-url`, `--model`: LM Studio, Ollama, vLLM, a hosted API),
