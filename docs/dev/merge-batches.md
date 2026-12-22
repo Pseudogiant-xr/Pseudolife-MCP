@@ -91,7 +91,20 @@ Each change waits for hosted CI once, on its batch:
   them under the account's 20-job hosted limit.
 - **A batch pull request** (from `integrate/*`) runs everything its diff
   needs, exactly as every pull request did before 2026-10-21 (the
-  Rust-only and documentation-only scope skips still apply).
+  Rust-only, documentation-only and Rust and documentation scope skips
+  still apply).
+- **A batch that changes only Rust and documentation** (maintainer ruling,
+  22 December 2026) skips the Python suite lanes as a Rust-only batch does,
+  and its `guards` job runs three sets of tests instead: the tree-wide
+  guards, every test that reads a `rust/` file, and the doc guards and
+  reader tests a docs-only change of the same documents would run.
+  `rust_docs_paths` in `rust/ci/docs_scope.py` decides, and must recognise
+  every changed path: as one a Rust-only batch may change, or as one
+  `is_documentation_path` accepts, with at least one under `rust/`.
+  Markdown that is served or installed (`plugin/`, `ops/`,
+  `evals/prompts/`, `examples/CLAUDE.memory.md`), a symlink, an edit to the
+  classifier itself, and a diff or a test selection it cannot read all run
+  everything. The Rust lanes run as for any Rust change.
 - **A docs-only change runs only the documentation checks in CI and Rust shim**, as a pull request and as a push to master: the `scope` decision, the doc guards, and the tests selected for the touched paths (tests under `tests/` whose code mentions a touched file's name, and the readers listed for its file or directory). No suite, lite lane, Rust job or frontend job runs, and the required checks report as skipped. Both workflows decide with the Rust documentation predicate; when they cannot prove a change is docs-only (a missing, empty or unreadable range, a force push, an ambiguous API result) it runs the lanes it had before this shortcut. The generated producer census is eligible alongside docs on pull requests and merge groups only; documentation can stale it until the next batch regenerates it, and Rust shim reports that drift in the push's Scope job summary. The nightly still runs the lanes a docs push skipped.
 - **A master push from an integration batch** skips what that batch already passed on the same code.
   `ops/integrate.py merge` merges a batch with a merge commit only while
@@ -107,7 +120,11 @@ Each change waits for hosted CI once, on its batch:
   --not-if-job-passed guards` does
   not reuse a push whose `guards` job ran (which it does exactly when scope
   skipped the Python lanes); a push whose lanes its batch had passed stays
-  reusable. Meanwhile `guards`, which runs exactly on such a push, runs
+  reusable. The push of a Rust and documentation batch skips the lanes
+  only when its own diff is one and the batch passed `guards` on the same
+  tree with all three of its test steps run; otherwise, an API error
+  included, it runs everything. Meanwhile `guards`, which runs exactly on
+  such a push, runs
   every test that reads a `rust/` file, with a throwaway PostgreSQL
   (`tests/test_suite_classes.py` keeps that list complete); when the batch
   passed `guards` on the same tree, with its tree-wide and Rust-reader steps
@@ -439,8 +456,9 @@ python ops/integrate.py open --suite <suite.json> --harness <harness.json>
 python ops/integrate.py merge   # once its CI is green and it has its review
 ```
 
-A Rust-only batch's `suite` runs only its real-client tests, and `open`
-takes that run's result ("Validating it").
+A Rust-only batch's `suite` runs only its real-client tests, a Rust and
+documentation batch's those and its documents' tests, and `open` takes
+that run's result ("Validating it").
 
 A conductor passes the members it intends to `build` (`build --expect
 <PR,PR...>`), because without it a build that leaves one out or takes in
@@ -518,8 +536,9 @@ another still succeeds and gates the wrong set.
   would run the Rust compile check.
 - **`open`** publishes a built batch once its full suite passed on it
   (a batch built `--after-drop` needs no suite result: "After a drop";
-  a Rust-only batch may give the result of its real-client tests alone:
-  "Validating it").
+  a Rust-only batch may give the result of its real-client tests alone,
+  and a Rust and documentation batch that of those and its documents'
+  tests: "Validating it").
   `--suite` takes the result JSON `ops/remote-suite.ps1` writes (the one
   `suite` names) and refuses unless it tested exactly the batch head,
   exited 0 and ran the real native client built from that head
@@ -803,7 +822,8 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      `real client: yes`. There is no escape for a batch that "touches
      nothing the real-client tests cover", because no tool can judge that
      (conductor ruling, 16 November 2026). A Rust-only batch runs these
-     tests alone instead (below).
+     tests alone instead, and a Rust and documentation batch these and its
+     documents' tests (below).
    - **A gate that cannot build stops, and the batch does not open.** Under
      8 GB free where the cache lives, the run refuses before building and
      names the space. Without cargo it refuses and names the need. A failed
@@ -854,6 +874,17 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      `suite` says why. A stacked batch decides on its diff from the open
      parent, and its rebuild decides again. The Rust compile check, the
      harness and the hosted batch run stay.
+   - **A Rust and documentation batch runs its real-client tests and its
+     documents' tests** (maintainer ruling, 22 December 2026), in one run
+     on four workers. When the `scope` step above says the lanes run,
+     `build`, `suite` and `open` ask master's copy of `rust_docs_paths`
+     ("What CI runs where"), never the batch head's, about the batch's
+     diff, and take the documents' tests from master's copy of the selector
+     hosted CI uses. `open` accepts that run only when its pytest arguments
+     are exactly the selection recomputed at the head, and records "Local
+     full suite: not required, Rust and documentation batch"; a full-suite
+     result still counts. A classifier that cannot run, or either set of
+     tests that cannot be selected, means the full suite runs.
 2. `python ops/integrate.py harness` runs the Rust harness Python tests on
    the Windows dev VM at that same head. The full suite collects only
    `tests/`, never these tests under `rust/`. Before any compile or suite,
@@ -1031,7 +1062,8 @@ If the source worktree has already been pruned, build normally and run fresh gat
 ## After a drop
 
 A batch that opened, went red in hosted CI and was closed already paid for
-a full local gate (only its real-client tests, if it was Rust-only) and
+a full local gate (only its real-client tests, if it was Rust-only, or
+those and its documents' tests, if it was Rust and documentation) and
 most of a hosted run. When its culprit is dropped
 and that pull request touched nothing the rest share, the batch built again
 does not pay for them twice (the maintainer's ruling, 17 November 2026):
@@ -1053,8 +1085,8 @@ compile check still runs, and `open` still refuses a head that did not
 pass it.
 
 **What it carries.** `merge` still waits for `test` to pass on the new head
-itself (or, on a Rust-only head, to be skipped by a successful `scope`,
-below). A job still running on the new head is not waited for when it
+itself (or, on a Rust-only or Rust and documentation head, to be skipped
+by a successful `scope`, below). A job still running on the new head is not waited for when it
 concluded `SUCCESS` on the closed batch's head, except CodeQL's checks
 (its workflow's `Analyze (<language>)` jobs and the `CodeQL` result code
 scanning posts): the analysis reads the whole tree, which lost the dropped
@@ -1141,6 +1173,14 @@ run fresh on the new head. A `test` skipped while `scope` is still running
 waits for `scope`; one skipped while `scope` failed, was skipped or never
 reported, and a neutral `test`, refuse the fast path: rerun the job, or
 close the batch and build it again without `--after-drop`.
+
+**A Rust and documentation rebuilt batch** is accepted with `test` skipped
+in the same way, but `guards` must succeed on the new head itself and is
+never carried from the closed one: it is the only job that runs the
+documents' tests there, and dropping a member can break one of them
+(`llms-full.txt` against a guide). `merge` asks master's classifier which
+kind of head it is, and when that cannot say, treats a head CI does not
+call Rust-only as this one.
 
 A batch that went red in the local gate and never opened has no hosted
 results to carry, so it is built again the ordinary way.

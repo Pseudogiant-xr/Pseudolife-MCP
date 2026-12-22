@@ -52,9 +52,11 @@ each exists because it was violated at least once.
    - Exceptions: the `merge-forward` skill and independent docs-only PRs.
    - Read `docs/dev/merge-batches.md` before building, opening or merging a
      batch, or merging docs directly.
-5. **Rust-only batches skip the Python suite lanes**, on their master push
+5. **Rust-only batches skip the Python suite lanes**, as do batches of only
+   Rust and documentation, on their master push
    too, and the next nightly (on master's tip) runs them, while `guards`
-   runs the tests that read `rust/` on the batch, and its master push skips
+   runs the tests that read `rust/` or a changed document on the batch, and
+   its master push skips
    them when that batch passed on the same tree, because the workflows
    decide lanes from the diff
    (`docs/dev/merge-batches.md` "What CI runs where", read when a batch's
@@ -233,7 +235,8 @@ touched, with no retrofit sweep.
 - **An integration batch** runs `python ops/integrate.py suite` and
   `harness` on its head before `open` pushes it (`build` prints each and
   handles `cargo check`; a Rust-only batch's `suite` runs only its
-  real-client tests), because that costs less than one CI run and the suite never
+  real-client tests, and a Rust and documentation batch's adds its
+  documents' tests), because that costs less than one CI run and the suite never
   collects `rust/`.
 - Nothing is fixed inside a batch except the generated census commit (a
   conflicting member or a red batch's culprit is dropped with a comment,
