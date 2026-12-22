@@ -559,6 +559,15 @@ class ProfileEvidenceTests(unittest.TestCase):
             f"| Store p50 (ms) | {main['store']['p50']:.0f} |",
         ):
             self.assertIn(phrase, doc)
+        # Reranking dominates search and recall, so the opening must state the
+        # setting before any figure, and the synthetic check must repeat it.
+        setting = "`memory.reranker.enabled: {}`".format
+        conditions = data["conditions"]
+        opening = doc.split("searches/s")[0]
+        self.assertIn(setting(json.dumps(conditions["reranker_enabled"])), opening)
+        self.assertIn(f"the default is `{json.dumps(conditions['reranker_default'])}`", opening)
+        memory = doc.split("### Synthetic memory check")[1].split("\n## ")[0]
+        self.assertIn(setting(json.dumps(synthetic["reranker_enabled"])), memory)
 
     def test_raw_samples_are_numeric_and_retain_parallel_iterations(self):
         output = io.StringIO()

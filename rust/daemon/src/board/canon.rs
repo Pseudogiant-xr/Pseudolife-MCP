@@ -1,7 +1,9 @@
 //! Python's `json.dumps` spellings the board hashes and stores (spec BA1-BA3):
 //! `_canonical` (sorted keys, raw non-ASCII, compact), the audit row
-//! material, the body commitment and the send fingerprint.
+//! material, the body commitment and the send fingerprint. Numbers are
+//! spelled by `rust/shared/float_repr.rs`, the code the audit check uses.
 
+use crate::pyjson::float_repr;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -14,65 +16,6 @@ pub const GENESIS_HASH: &str = "000000000000000000000000000000000000000000000000
 /// fraction or an exponent); anything else is a Python int.
 pub fn is_float_text(text: &str) -> bool {
     text.bytes().any(|b| matches!(b, b'.' | b'e' | b'E'))
-}
-
-/// `float.__repr__` as `json.dumps` writes a finite float: the shortest
-/// round-trip digits, fixed notation for decimal exponents -4..=15, else
-/// `d[.ddd]e+XX` with at least two exponent digits. Non-finite values are
-/// `json.dumps`'s `NaN`, `Infinity` and `-Infinity`.
-pub fn py_float(x: f64) -> String {
-    if x.is_nan() {
-        return "NaN".into();
-    }
-    if x.is_infinite() {
-        return if x > 0.0 { "Infinity" } else { "-Infinity" }.into();
-    }
-    // Python's repr is the shortest correctly rounded spelling that reads
-    // back as `x` (ties broken on the exact binary value). Rust's bare
-    // LowerExp picks a different one of two equally short candidates on a
-    // tie (1790000000.00390625), so take the first precision whose
-    // correctly rounded form round-trips.
-    let sci = (0..17)
-        .map(|p| format!("{x:.p$e}"))
-        .find(|s| s.parse::<f64>().ok() == Some(x))
-        .unwrap_or_else(|| format!("{x:e}"));
-    let sci = trim_mantissa(&sci);
-    let (mantissa, exp) = sci.split_once('e').expect("LowerExp has an exponent");
-    let exp: i32 = exp.parse().expect("integer exponent");
-    let negative = mantissa.starts_with('-');
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let sign = if negative { "-" } else { "" };
-    if (-4..=15).contains(&exp) {
-        let point = exp + 1;
-        let body = if point <= 0 {
-            format!("0.{}{}", "0".repeat((-point) as usize), digits)
-        } else if point as usize >= digits.len() {
-            format!("{}{}.0", digits, "0".repeat(point as usize - digits.len()))
-        } else {
-            let (whole, frac) = digits.split_at(point as usize);
-            format!("{whole}.{frac}")
-        };
-        return format!("{sign}{body}");
-    }
-    let (first, rest) = digits.split_at(1);
-    let frac = if rest.is_empty() {
-        String::new()
-    } else {
-        format!(".{rest}")
-    };
-    let esign = if exp < 0 { '-' } else { '+' };
-    format!("{sign}{first}{frac}e{esign}{:02}", exp.abs())
-}
-
-/// "1.500e3" -> "1.5e3": a fixed precision may end in zeros.
-fn trim_mantissa(sci: &str) -> String {
-    let (m, e) = sci.split_once('e').expect("LowerExp has an exponent");
-    let m = if m.contains('.') {
-        m.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        m
-    };
-    format!("{m}e{e}")
 }
 
 /// `json.dumps(s, ensure_ascii=False)` for one string.
@@ -96,7 +39,7 @@ pub fn py_str(s: &str, out: &mut String) {
 
 fn number(text: &str, out: &mut String) {
     if is_float_text(text) {
-        out.push_str(&py_float(text.parse::<f64>().unwrap_or(f64::NAN)));
+        out.push_str(&float_repr(text.parse::<f64>().unwrap_or(f64::NAN)));
     } else if text == "-0" {
         out.push('0');
     } else {
@@ -206,7 +149,7 @@ pub fn audit_hash(prev_hash: &str, row: &AuditRow<'_>) -> String {
         None => m.push_str("null"),
     }
     m.push(',');
-    m.push_str(&py_float(row.created_at));
+    m.push_str(&float_repr(row.created_at));
     m.push(',');
     py_str(row.hlc, &mut m);
     m.push(',');
@@ -300,9 +243,12 @@ mod tests {
             (1e100, "1e+100"),
             (-2.5e-300, "-2.5e-300"),
             (0.1 + 0.2, "0.30000000000000004"),
+            (f64::INFINITY, "Infinity"),
+            (f64::NEG_INFINITY, "-Infinity"),
+            (f64::NAN, "NaN"),
         ];
         for (x, want) in cases {
-            assert_eq!(py_float(*x), *want, "{x}");
+            assert_eq!(float_repr(*x), *want, "{x}");
         }
     }
 
@@ -318,8 +264,8 @@ mod tests {
             let bits: u64 = v[0].to_string().parse().expect("bits");
             let x = f64::from_bits(bits);
             let want = v[1].as_str().expect("repr");
-            if py_float(x) != want {
-                bad.push(format!("{want} -> {}", py_float(x)));
+            if float_repr(x) != want {
+                bad.push(format!("{want} -> {}", float_repr(x)));
             }
         }
         assert!(
@@ -327,6 +273,47 @@ mod tests {
             "{} mismatches, e.g. {:?}",
             bad.len(),
             &bad[..bad.len().min(5)]
+        );
+    }
+
+    #[test]
+    fn audit_numbers_match_the_recorded_cpython_reprs() {
+        // Both places a number enters a row: the payload text and the time.
+        let mut row = AuditRow {
+            seq: 1,
+            event: "bank_identity",
+            actor: "agent",
+            principal: "default",
+            agent_id: "",
+            recipient_agent_id: None,
+            project: "",
+            task: "",
+            message_id: None,
+            created_at: 0.0,
+            hlc: "",
+            payload: "{}",
+        };
+        let mut wrong = Vec::new();
+        let cases = crate::float_repr_cases::cpython_reprs();
+        for (value, want) in &cases {
+            let payload = canonical(&json!({"n": float_value(*value)}));
+            if payload != format!("{{\"n\":{want}}}") {
+                wrong.push(format!("payload {payload}, not {want}"));
+            }
+            row.created_at = *value;
+            let material = format!(
+                "{GENESIS_HASH}[\"{AUDIT_FORMAT}\",1,\"bank_identity\",\"agent\",\"default\",\"\",null,\"\",\"\",null,{want},\"\",\"{{}}\"]"
+            );
+            if audit_hash(GENESIS_HASH, &row) != hash_text(&material) {
+                wrong.push(format!("time {want}"));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "{} of {} values, e.g. {:?}",
+            wrong.len(),
+            2 * cases.len(),
+            &wrong[..wrong.len().min(5)]
         );
     }
 

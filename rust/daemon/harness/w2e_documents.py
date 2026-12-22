@@ -4,7 +4,8 @@ each daemon reading the same fixture files.
 
 The fixtures are written once per run to ``docs_dir()``; ``@DOCS@`` in an
 argument names that directory, and in every answer the directory is
-replaced by ``@DOCS@`` again, so a recorded golden carries no machine path.
+replaced by ``@DOCS@`` again, so no compared answer carries the fixture
+directory path.
 
 Normalizers (declared, added to ``w2e.py``'s list):
 
@@ -17,11 +18,12 @@ Normalizers (declared, added to ``w2e.py``'s list):
 * in a ``document_search`` answer, an entry's ``timestamp`` equal to a
   chunk's ``ingested_at`` on the same side becomes that clock's rank token.
 
-These scenarios are live only (golden replay skips them): they compared
-the Rust daemon with the frozen Python daemon as its image ran it, without
-BeautifulSoup and with the image's pypdfium2, and recorded from it. With the
-Python oracle retired, w2e refuses those modes at parse time. The Rust document
-tests (``rust/daemon/src/documents_tests.rs``) cover the daemon's side.
+These scenarios were live only: they compared the Rust daemon with the
+frozen Python daemon as its image ran it, without BeautifulSoup and with
+the image's pypdfium2. With the Python oracle and w2e golden replay
+retired, w2e refuses these scenarios in every mode at parse time. The Rust
+document tests (``rust/daemon/src/documents_tests.rs``) cover the daemon's
+side.
 """
 from __future__ import annotations
 
@@ -204,13 +206,15 @@ def metadata_clocks(t: dict, ranks: dict[float, str], ordered) -> None:
             row[mi] = {**m, "timestamp": ordered(m["timestamp"], ranks, False)}
 
 
-# Golden replay skips these scenarios (``live_only``): a replay boots one
-# Rust bank and compares its whole state with the recorded oracle bank, and
-# every w2e recording on master already differs there in boot-time rows (the
+# Golden replay skipped these scenarios (``live_only``) until it was retired
+# in December 2026 (#1378): a replay booted one Rust bank and compared its
+# whole state with the recorded bank state, and when these scenarios were
+# added every w2e recording on master differed there in boot-time rows (the
 # schema version, Python's startup meta keys, the warmup's retrieval event),
-# so a recording would add no check. The live comparison is retired.
-LIVE_ONLY = ("live mode only: golden replay compares boot-time bank rows that "
-             "differ for every w2e recording on master")
+# so a recording would have added no check. The live comparison is retired too.
+LIVE_ONLY = ("live mode only: golden replay, retired in December 2026 (#1378), "
+             "compared boot-time bank rows that differed across the w2e "
+             "recordings when these scenarios were added")
 
 # The document breaks (``documents.rs``), each caught by the documents-*
 # scenarios.

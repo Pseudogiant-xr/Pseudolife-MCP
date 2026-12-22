@@ -16,6 +16,9 @@ mod errors;
 pub mod extractor_shim;
 #[path = "../../shared/float_repr.rs"]
 mod float_repr;
+#[cfg(test)]
+#[path = "../../shared/float_repr_cases.rs"]
+mod float_repr_cases;
 pub mod lifecycle;
 pub mod maintainer_sent;
 mod owned_transport;

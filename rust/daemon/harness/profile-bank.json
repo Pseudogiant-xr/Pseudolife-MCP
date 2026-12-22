@@ -612,6 +612,8 @@
     "machine": "Linux dev guest, 8 vCPU, 20 GiB",
     "product": "555d57079",
     "driver": "18950b66d",
+    "reranker_enabled": true,
+    "reranker_default": false,
     "profile": "release",
     "latency": "ms",
     "load": "one-minute averages at start and finish",
@@ -619,6 +621,7 @@
   },
   "synthetic": {
     "driver": "e9fbd4be8",
+    "reranker_enabled": true,
     "runs": 8,
     "workload": "main",
     "bytes": 10598079,
