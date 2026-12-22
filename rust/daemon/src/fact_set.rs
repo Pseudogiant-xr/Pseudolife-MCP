@@ -570,13 +570,20 @@ pub(crate) async fn save_slots(
     if slots.is_empty() {
         return Ok(());
     }
-    let rows = crate::stores::cortex_sync::sync_slots(ready.storage.client(), &snap, slots).await;
+    let mut inserted = Vec::new();
+    let rows =
+        crate::stores::cortex_sync::sync_slots(ready.storage.client(), &snap, slots, &mut inserted)
+            .await;
     drop(snap);
-    let synced = rows?;
-    ready.cortex.write(|s| {
-        for key in &synced.slots {
-            s.dirty_slots.remove(key);
+    let synced = match rows {
+        Ok(synced) => synced,
+        Err(e) => {
+            ready.cortex.write(|s| s.rows.unanswered(&inserted));
+            return Err(e);
         }
+    };
+    ready.cortex.write(|s| {
+        s.mark_saved(&synced.saved);
         for &(i, id) in &synced.ids {
             s.records[i].id = id;
         }

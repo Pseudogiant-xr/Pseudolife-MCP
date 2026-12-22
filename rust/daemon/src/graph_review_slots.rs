@@ -46,6 +46,7 @@ use crate::pyjson::py_str;
 use crate::service::{Ready, Service};
 use crate::stores::cortex::{SlotKey, norm_key, slot_key, unit_f32};
 use crate::stores::lessons::{LessonRecord, LessonStore};
+use crate::stores::stored_rows::Saved;
 use crate::stores::world::{WorldRecord, WorldStore};
 
 /// `service._SLOT_KEY_PIPE`: a literal `|` inside a slot-key component.
@@ -569,7 +570,7 @@ async fn commit_world_restore(
         .await
     };
     drop(snap);
-    let slots = outcome.inspect_err(|e| {
+    let saved = outcome.inspect_err(|e| {
         ready.world.write(|s| s.undo_restore(marks));
         if saving.load(Ordering::SeqCst) {
             svc.persist_errors.fetch_add(1, Ordering::Relaxed);
@@ -579,11 +580,7 @@ async fn commit_world_restore(
             );
         }
     })?;
-    ready.world.write(|s| {
-        for key in &slots {
-            s.dirty_slots.remove(key);
-        }
-    });
+    ready.world.write(|s| s.mark_saved(&saved));
     Ok(())
 }
 
@@ -636,7 +633,7 @@ async fn commit_lesson_restore(
         .await
     };
     drop(snap);
-    let slots = outcome.inspect_err(|e| {
+    let saved = outcome.inspect_err(|e| {
         ready.lessons.write(|l| l.undo_restore(marks));
         if saving.load(Ordering::SeqCst) {
             svc.persist_errors.fetch_add(1, Ordering::Relaxed);
@@ -646,11 +643,7 @@ async fn commit_lesson_restore(
             );
         }
     })?;
-    ready.lessons.write(|s| {
-        for key in &slots {
-            s.dirty_slots.remove(key);
-        }
-    });
+    ready.lessons.write(|s| s.mark_saved(&saved));
     Ok(())
 }
 
@@ -1651,29 +1644,49 @@ impl Staged {
     }
 
     /// `sync_lesson_slots` / `sync_world_slots` inside the caller's
-    /// transaction.
-    pub(crate) async fn sync_in(&self, c: &Client) -> anyhow::Result<()> {
+    /// transaction, this copy's slots then clean. A copy whose transaction
+    /// fails is dropped, never published. Returns what it wrote.
+    pub(crate) async fn sync_in(&mut self, c: &Client) -> anyhow::Result<Saved> {
         match self {
-            Staged::Lesson(s) => crate::stores::lessons::sync_slot_rows_in(c, s)
-                .await
-                .map(|_| ()),
-            Staged::World(s) => crate::stores::world::sync_slot_rows_in(c, s)
-                .await
-                .map(|_| ()),
+            Staged::Lesson(s) => {
+                let saved = crate::stores::lessons::sync_slot_rows_in(c, s).await?;
+                s.mark_saved(&saved);
+                Ok(saved)
+            }
+            Staged::World(s) => {
+                let saved = crate::stores::world::sync_slot_rows_in(c, s).await?;
+                s.mark_saved(&saved);
+                Ok(saved)
+            }
         }
     }
 
-    /// `staged.dirty_slots.clear()`, then `_publish_store`.
+    /// Save `first`, then this copy, made of it before that save and
+    /// changed since at `slot` alone, in one transaction. This copy takes
+    /// over the rows the first save wrote, so once published it still knows
+    /// every row of the store.
+    pub(crate) async fn sync_over(
+        &mut self,
+        first: &mut Staged,
+        slot: &SlotKey,
+        c: &Client,
+    ) -> anyhow::Result<()> {
+        let saved = first.sync_in(c).await?;
+        match self {
+            Staged::Lesson(s) => s.mark_saved(&saved),
+            Staged::World(s) => s.mark_saved(&saved),
+        }
+        self.only_dirty(slot);
+        self.sync_in(c).await.map(|_| ())
+    }
+
+    /// `_publish_store`. A saved copy is clean already ([`Self::sync_in`]);
+    /// one read from the bank keeps the marks its load made, so the next
+    /// save writes what the load put right.
     pub(crate) fn publish(self, ready: &Ready) {
         match self {
-            Staged::Lesson(mut s) => {
-                s.dirty_slots.clear();
-                ready.lessons.write(|l| *l = s);
-            }
-            Staged::World(mut s) => {
-                s.dirty_slots.clear();
-                ready.world.write(|w| *w = s);
-            }
+            Staged::Lesson(s) => ready.lessons.write(|l| *l = s),
+            Staged::World(s) => ready.world.write(|w| *w = s),
         }
     }
 }
@@ -2135,7 +2148,7 @@ async fn restore_curated(
     let stamp = crate::episodes::now();
     let undo = restore_decision_snapshot(store, staged.snapshot(idx)?, decision.id);
     let outcome = {
-        let (staged, cur, undo, ne, na) = (&staged, &cur, &undo, &ne, &na);
+        let (staged, cur, undo, ne, na) = (&mut staged, &cur, &undo, &ne, &na);
         in_txn(client, |c| async move {
             if !validate_restore_locked(c, store, cur, decision).await? {
                 return Ok(false);

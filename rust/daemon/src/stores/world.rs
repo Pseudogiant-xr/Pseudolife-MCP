@@ -18,6 +18,9 @@ use tokio_postgres::Client;
 use crate::read::cortex_search::{decay_factor, normalize_class, ttl};
 use crate::stores::cortex::{SlotKey, dot_f32, norm_key, slot_key, unit_f32};
 use crate::stores::cortex_write::norm_value;
+use crate::stores::stored_rows::{
+    Live, Loaded, Saved, StoredRows, Table, clear, leftovers, older_copies, without,
+};
 
 /// `world_cortex.ORIGIN`.
 pub const ORIGIN: &str = "source";
@@ -111,6 +114,8 @@ pub struct WorldStore {
     pub records: Vec<WorldRecord>,
     current: HashMap<SlotKey, usize>,
     pub dirty_slots: BTreeSet<SlotKey>,
+    /// The `world_facts` rows of each slot.
+    pub(crate) rows: StoredRows,
 }
 
 impl WorldStore {
@@ -121,6 +126,14 @@ impl WorldStore {
         };
         s.reindex();
         s
+    }
+
+    /// A committed save: its slots are clean and hold the rows it wrote.
+    pub(crate) fn mark_saved(&mut self, saved: &Saved) {
+        for slot in &saved.slots {
+            self.dirty_slots.remove(slot);
+        }
+        self.rows.saved(saved);
     }
 
     /// `compact_store` over the world cortex (`memory/compaction.py`):
@@ -440,7 +453,10 @@ impl SharedWorld {
 
 /// `hydrate_world_cortex` over `load_world_facts`: every `world_facts` row in
 /// id order (`retrieved_at or 0.0`, `source_url or ""`, `freshness_class or
-/// "volatile"`), then the current index.
+/// "volatile"`), then the current index. What an earlier
+/// version left beside rows it did not find (#2485) is put right here: an
+/// older copy of a row is left out, and of two current rows the older becomes
+/// history. Those slots are dirty, so the next save writes them.
 pub async fn hydrate(client: &Client) -> Result<WorldStore> {
     let rows = crate::txn::with_client(client, |client| async move {
         client
@@ -449,14 +465,16 @@ pub async fn hydrate(client: &Client) -> Result<WorldStore> {
                  source_url, source_quote, freshness_class, retrieved_at, content_hash, \
                  source_doc_id, asserted_at, last_confirmed, supersedes_value, \
                  superseded_by_value, superseded_at, embedding::real[], tx_time, valid_time, \
-                 hlc_phys, hlc_logical, writer_id, session_id, version \
-                 FROM world_facts ORDER BY id",
+                 hlc_phys, hlc_logical, writer_id, session_id, version, id, \
+                 entity_norm, attribute_norm FROM world_facts ORDER BY id",
                 &[],
             )
             .await
     })
     .await?;
-    let mut records = Vec::with_capacity(rows.len());
+    let mut records: Vec<WorldRecord> = Vec::with_capacity(rows.len());
+    let mut stored = StoredRows::default();
+    let mut at_home = Vec::with_capacity(rows.len());
     for r in rows {
         let embedding: Option<Vec<f32>> = r.get(17);
         let version: Option<i32> = r.get(24);
@@ -493,58 +511,102 @@ pub async fn hydrate(client: &Client) -> Result<WorldStore> {
             unit: None,
         };
         rec.refresh_derived();
+        stored.loaded(&rec.key, r.get(25));
+        at_home.push(rec.key.0 == r.get::<_, String>(26) && rec.key.1 == r.get::<_, String>(27));
         records.push(rec);
     }
-    Ok(WorldStore::from_records(records))
+    let (copies, mut dirty) = older_copies(
+        &records
+            .iter()
+            .zip(&at_home)
+            .map(|(r, &at_home)| Loaded {
+                slot: &r.key,
+                at_home,
+                entity: &r.entity,
+                attribute: &r.attribute,
+                value: &r.value,
+                kind: "",
+                asserted_at: r.asserted_at,
+                last_confirmed: r.last_confirmed,
+                superseded_at: r.superseded_at,
+            })
+            .collect::<Vec<_>>(),
+    );
+    without(&mut records, &copies);
+    let left = leftovers(
+        records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.status == "current")
+            .map(|(i, r)| (i, &r.key, r.last_confirmed)),
+    );
+    for (i, kept) in left {
+        let (at, value) = (records[kept].last_confirmed, records[kept].value.clone());
+        let r = &mut records[i];
+        r.status = "superseded".into();
+        r.superseded_at.get_or_insert(at);
+        r.superseded_by_value = Some(value);
+        dirty.insert(r.key.clone());
+    }
+    let mut store = WorldStore::from_records(records);
+    store.dirty_slots = dirty;
+    store.rows = stored;
+    Ok(store)
 }
 
 /// `sync_world_slots`: the dirty slots' rows (in record order) rewritten in
-/// one transaction (`_replace_slot_rows`: DELETE the sorted slots, then one
-/// INSERT per row). Returns the slots written, for the caller to clear.
-pub async fn sync_slot_rows(db: &Client, store: &WorldStore) -> Result<BTreeSet<SlotKey>> {
+/// one transaction (`_replace_slot_rows`: DELETE the slots' rows, then one
+/// INSERT per row). Returns what it wrote, for [`WorldStore::mark_saved`];
+/// `inserted` as in `cortex_sync::sync_slots`.
+pub async fn sync_slot_rows(
+    db: &Client,
+    store: &WorldStore,
+    inserted: &mut Vec<(SlotKey, i64)>,
+) -> Result<Saved> {
     let slots = store.dirty_slots.clone();
     if slots.is_empty() {
-        return Ok(slots);
+        return Ok(Saved::default());
     }
-    crate::txn::run(db, |c| {
-        let slots = &slots;
-        async move { write_slot_rows(c, store, slots).await }
+    crate::txn::run(db, |c| async move {
+        write_slot_rows(c, store, slots, inserted).await
     })
-    .await?;
-    Ok(slots)
+    .await
 }
 
 /// `sync_world_slots` inside a transaction the caller holds (the curation
-/// restore's `slot_curation_transaction`). Returns the slots written.
-pub async fn sync_slot_rows_in(c: &Client, store: &WorldStore) -> Result<BTreeSet<SlotKey>> {
+/// restore's `slot_curation_transaction`). Returns what it wrote.
+pub async fn sync_slot_rows_in(c: &Client, store: &WorldStore) -> Result<Saved> {
     let slots = store.dirty_slots.clone();
-    if !slots.is_empty() {
-        write_slot_rows(c, store, &slots).await?;
+    if slots.is_empty() {
+        return Ok(Saved::default());
     }
-    Ok(slots)
+    write_slot_rows(c, store, slots, &mut Vec::new()).await
 }
 
 /// `_replace_slot_rows` for `world_facts`, on a client inside a transaction:
-/// the slots' records in record order.
+/// the slots' rows deleted by id (`stored_rows::clear`), their records
+/// inserted in record order.
 async fn write_slot_rows(
     c: &Client,
     store: &WorldStore,
-    slots: &BTreeSet<SlotKey>,
-) -> Result<(), tokio_postgres::Error> {
-    let rows: Vec<&WorldRecord> = store
-        .records
-        .iter()
-        .filter(|r| slots.contains(&r.key))
-        .collect();
-    let ents: Vec<&str> = slots.iter().map(|s| s.0.as_str()).collect();
-    let attrs: Vec<&str> = slots.iter().map(|s| s.1.as_str()).collect();
-    c.execute(
-        "DELETE FROM world_facts WHERE (entity_norm, attribute_norm) IN \
-                 (SELECT * FROM unnest($1::text[], $2::text[]))",
-        &[&ents, &attrs],
-    )
+    mut slots: BTreeSet<SlotKey>,
+    inserted: &mut Vec<(SlotKey, i64)>,
+) -> Result<Saved> {
+    clear(c, Table::WorldFacts, &store.rows, &mut slots, |s| {
+        store
+            .records
+            .iter()
+            .filter(|r| r.status == "current" && s.contains(&r.key))
+            .map(|r| Live {
+                slot: r.key.clone(),
+                status: r.status.clone(),
+                kind: String::new(),
+                value_norm: None,
+            })
+            .collect()
+    })
     .await?;
-    for r in &rows {
+    for r in store.records.iter().filter(|r| slots.contains(&r.key)) {
         let embedding: Option<Vec<f32>> = r.embedding.as_deref().map(<[f32]>::to_vec);
         let freshness = if r.freshness_class.is_empty() {
             "volatile"
@@ -552,8 +614,9 @@ async fn write_slot_rows(
             r.freshness_class.as_str()
         };
         let version = if r.version == 0 { 1 } else { r.version };
-        c.execute(
-            "INSERT INTO world_facts (entity, attribute, entity_norm, attribute_norm, \
+        let row = c
+            .query_one(
+                "INSERT INTO world_facts (entity, attribute, entity_norm, attribute_norm, \
                      value, polarity, status, confidence, origin, support, provenance, \
                      asserted_at, last_confirmed, supersedes_value, superseded_by_value, \
                      superseded_at, embedding, source_url, source_quote, retrieved_at, \
@@ -561,43 +624,47 @@ async fn write_slot_rows(
                      hlc_phys, hlc_logical, writer_id, session_id, version) VALUES ($1, $2, \
                      $3, $4, $5, $6, $7, $8::float8, $9, $10, $11, $12, $13, $14, $15, $16, \
                      $17::real[]::vector, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, \
-                     $28, $29, $30)",
-            &[
-                &r.entity,
-                &r.attribute,
-                &norm_key(&r.entity),
-                &norm_key(&r.attribute),
-                &r.value,
-                &r.polarity,
-                &r.status,
-                &r.confidence,
-                &ORIGIN,
-                &json!([ORIGIN]),
-                &json!([]),
-                &r.asserted_at,
-                &r.last_confirmed,
-                &r.supersedes_value,
-                &r.superseded_by_value,
-                &r.superseded_at,
-                &embedding,
-                &r.source_url,
-                &r.source_quote,
-                &r.retrieved_at,
-                &freshness,
-                &r.content_hash,
-                &r.source_doc_id,
-                &r.tx_time,
-                &r.valid_time,
-                &r.hlc_phys,
-                &r.hlc_logical,
-                &r.writer_id,
-                &r.session_id,
-                &version,
-            ],
-        )
-        .await?;
+                     $28, $29, $30) RETURNING id",
+                &[
+                    &r.entity,
+                    &r.attribute,
+                    &norm_key(&r.entity),
+                    &norm_key(&r.attribute),
+                    &r.value,
+                    &r.polarity,
+                    &r.status,
+                    &r.confidence,
+                    &ORIGIN,
+                    &json!([ORIGIN]),
+                    &json!([]),
+                    &r.asserted_at,
+                    &r.last_confirmed,
+                    &r.supersedes_value,
+                    &r.superseded_by_value,
+                    &r.superseded_at,
+                    &embedding,
+                    &r.source_url,
+                    &r.source_quote,
+                    &r.retrieved_at,
+                    &freshness,
+                    &r.content_hash,
+                    &r.source_doc_id,
+                    &r.tx_time,
+                    &r.valid_time,
+                    &r.hlc_phys,
+                    &r.hlc_logical,
+                    &r.writer_id,
+                    &r.session_id,
+                    &version,
+                ],
+            )
+            .await?;
+        inserted.push((r.key.clone(), row.get(0)));
     }
-    Ok(())
+    Ok(Saved {
+        slots,
+        rows: inserted.clone(),
+    })
 }
 
 #[cfg(test)]

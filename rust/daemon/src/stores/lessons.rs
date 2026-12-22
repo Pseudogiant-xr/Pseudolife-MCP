@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 use tokio_postgres::Client;
 
 use crate::stores::cortex::{SlotKey, dot_f32, norm_key, slot_key, unit_f32};
+use crate::stores::stored_rows::{
+    Live, Loaded, Saved, StoredRows, Table, clear, leftovers, older_copies, without,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LessonRecord {
@@ -90,9 +93,19 @@ pub struct LessonStore {
     pub records: Vec<LessonRecord>,
     /// Slots mutated since the last storage sync (`dirty_slots`).
     pub dirty_slots: BTreeSet<SlotKey>,
+    /// The `lessons` rows of each slot.
+    pub(crate) rows: StoredRows,
 }
 
 impl LessonStore {
+    /// A committed save: its slots are clean and hold the rows it wrote.
+    pub(crate) fn mark_saved(&mut self, saved: &Saved) {
+        for slot in &saved.slots {
+            self.dirty_slots.remove(slot);
+        }
+        self.rows.saved(saved);
+    }
+
     /// `compact_store` over the lesson store (`memory/compaction.py`):
     /// purge old non-live lessons, their slots dirty. The store keeps no
     /// index to rebuild. Returns the purge count.
@@ -449,8 +462,10 @@ impl LessonStore {
 
     /// `_refresh_source_retired_lessons_locked` (`service.py:5173-5203`):
     /// mirror the cascade's committed retirements, matched by stable record
-    /// identity `(entity_norm, attribute_norm, value, asserted_at)`, onto
-    /// still-current records. Dirty slots are kept.
+    /// identity `(slot, value, asserted_at)`, onto still-current records.
+    /// The slot is the one this build computes from the row's task and
+    /// aspect, as each record's is: a stored name may differ (#2485). Dirty
+    /// slots are kept.
     pub fn mirror_source_retired(
         &mut self,
         retired: &[(String, String, String, f64, Option<f64>)],
@@ -559,6 +574,10 @@ fn json_strings(v: Option<Value>) -> Vec<String> {
 }
 
 /// `hydrate_lessons` over `load_lessons`: every `lessons` row in id order.
+/// What an earlier version left beside rows it did not find (#2485) is put
+/// right here: an older copy of a row is left out, and of two current rows
+/// the older becomes history. Those slots are dirty, so the next save
+/// writes them.
 pub async fn hydrate(client: &Client) -> Result<LessonStore> {
     let rows = crate::txn::with_client(client, |client| async move {
         client
@@ -566,20 +585,25 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
                 "SELECT entity, attribute, value, about, polarity, outcome, confidence::text, \
                  status, origin, support, provenance, asserted_at, last_confirmed, \
                  supersedes_value, superseded_by_value, superseded_at, embedding::real[], \
-                 tx_time, valid_time, hlc_phys, hlc_logical, writer_id, session_id, version \
-                 FROM lessons ORDER BY id",
+                 tx_time, valid_time, hlc_phys, hlc_logical, writer_id, session_id, version, \
+                 id, entity_norm, attribute_norm FROM lessons ORDER BY id",
                 &[],
             )
             .await
     })
     .await?;
-    let mut records = Vec::with_capacity(rows.len());
+    let mut records: Vec<LessonRecord> = Vec::with_capacity(rows.len());
+    let mut stored = StoredRows::default();
+    let mut at_home = Vec::with_capacity(rows.len());
     for r in rows {
         let entity: String = r.get(0);
         let attribute: String = r.get(1);
         let embedding: Option<Vec<f32>> = r.get(16);
+        let key = slot_key(&entity, &attribute);
+        stored.loaded(&key, r.get(24));
+        at_home.push(key.0 == r.get::<_, String>(25) && key.1 == r.get::<_, String>(26));
         records.push(LessonRecord {
-            key: slot_key(&entity, &attribute),
+            key,
             entity,
             attribute,
             value: r.get(2),
@@ -607,21 +631,60 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
             version: r.get(23),
         });
     }
+    let (copies, mut dirty_slots) = older_copies(
+        &records
+            .iter()
+            .zip(&at_home)
+            .map(|(r, &at_home)| Loaded {
+                slot: &r.key,
+                at_home,
+                entity: &r.entity,
+                attribute: &r.attribute,
+                value: &r.value,
+                kind: "",
+                asserted_at: r.asserted_at,
+                last_confirmed: r.last_confirmed,
+                superseded_at: r.superseded_at,
+            })
+            .collect::<Vec<_>>(),
+    );
+    without(&mut records, &copies);
+    let left = leftovers(
+        records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.status == "current")
+            .map(|(i, r)| (i, &r.key, r.last_confirmed)),
+    );
+    for (i, kept) in left {
+        let (at, value) = (records[kept].last_confirmed, records[kept].value.clone());
+        let r = &mut records[i];
+        r.status = "superseded".into();
+        r.superseded_at.get_or_insert(at);
+        r.superseded_by_value = Some(value);
+        dirty_slots.insert(r.key.clone());
+    }
     Ok(LessonStore {
         records,
-        dirty_slots: BTreeSet::new(),
+        dirty_slots,
+        rows: stored,
     })
 }
 
 /// `sync_lesson_slots` (`storage/sync.py:438-450`): the dirty slots' records
 /// (in record order) rewritten in one transaction (`_replace_slot_rows`:
-/// DELETE the sorted slots, then one INSERT per row), each row's subject and
+/// DELETE the slots' rows, then one INSERT per row), each row's subject and
 /// `about` object linked to their graph entities (`_link_entity_ids`).
-/// Returns the slots written, for the caller to clear.
-pub async fn sync_slot_rows(db: &Client, store: &LessonStore) -> Result<BTreeSet<SlotKey>> {
+/// Returns what it wrote, for [`LessonStore::mark_saved`]; `inserted` as in
+/// `cortex_sync::sync_slots`.
+pub async fn sync_slot_rows(
+    db: &Client,
+    store: &LessonStore,
+    inserted: &mut Vec<(SlotKey, i64)>,
+) -> Result<Saved> {
     let slots = store.dirty_slots.clone();
     if slots.is_empty() {
-        return Ok(slots);
+        return Ok(Saved::default());
     }
     let rows = slot_records(store, &slots);
     // `_link_entity_ids` runs before the transaction, a lookup per row.
@@ -634,34 +697,36 @@ pub async fn sync_slot_rows(db: &Client, store: &LessonStore) -> Result<BTreeSet
         };
         links.push((subject, object));
     }
-    crate::txn::run(db, |c| {
-        let (slots, rows, links) = (&slots, &rows, &links);
-        async move { write_slot_rows(c, slots, rows, links).await }
+    crate::txn::run(db, |c| async move {
+        write_slot_rows(c, store, slots, rows, links, inserted).await
     })
-    .await?;
-    Ok(slots)
+    .await
 }
 
 /// `sync_lesson_slots` inside a transaction the caller holds (the curation
 /// restore's `slot_curation_transaction`): the same entity lookups and the
-/// same rewrite, on the borrowed client. Returns the slots written.
-pub async fn sync_slot_rows_in(c: &Client, store: &LessonStore) -> Result<BTreeSet<SlotKey>> {
+/// same rewrite, on the borrowed client. Returns what it wrote.
+pub async fn sync_slot_rows_in(c: &Client, store: &LessonStore) -> Result<Saved> {
     let slots = store.dirty_slots.clone();
     if slots.is_empty() {
-        return Ok(slots);
+        return Ok(Saved::default());
     }
     let rows = slot_records(store, &slots);
     let mut links = Vec::with_capacity(rows.len());
     for r in &rows {
-        let subject = entity_id_in(c, &r.entity).await?;
-        let object = match r.about.as_deref() {
-            Some(about) if !about.is_empty() => entity_id_in(c, about).await?,
-            _ => None,
-        };
-        links.push((subject, object));
+        links.push(links_in(c, r).await?);
     }
-    write_slot_rows(c, &slots, &rows, &links).await?;
-    Ok(slots)
+    write_slot_rows(c, store, slots, rows, links, &mut Vec::new()).await
+}
+
+/// A record's subject and `about` nodes, inside a transaction.
+async fn links_in(c: &Client, r: &LessonRecord) -> Result<(Option<i64>, Option<i64>)> {
+    let subject = entity_id_in(c, &r.entity).await?;
+    let object = match r.about.as_deref() {
+        Some(about) if !about.is_empty() => entity_id_in(c, about).await?,
+        _ => None,
+    };
+    Ok((subject, object))
 }
 
 /// The dirty slots' records, in record order.
@@ -673,68 +738,89 @@ fn slot_records<'s>(store: &'s LessonStore, slots: &BTreeSet<SlotKey>) -> Vec<&'
         .collect()
 }
 
-/// `_replace_slot_rows` for `lessons`, on a client inside a transaction.
-async fn write_slot_rows(
+/// `_replace_slot_rows` for `lessons`, on a client inside a transaction:
+/// the slots' rows deleted by id (`stored_rows::clear`), then `rows` and the
+/// records of any slot that had to move inserted.
+async fn write_slot_rows<'s>(
     c: &Client,
-    slots: &BTreeSet<SlotKey>,
-    rows: &[&LessonRecord],
-    links: &[(Option<i64>, Option<i64>)],
-) -> Result<(), tokio_postgres::Error> {
-    let ents: Vec<&str> = slots.iter().map(|s| s.0.as_str()).collect();
-    let attrs: Vec<&str> = slots.iter().map(|s| s.1.as_str()).collect();
-    c.execute(
-        "DELETE FROM lessons WHERE (entity_norm, attribute_norm) IN \
-                 (SELECT * FROM unnest($1::text[], $2::text[]))",
-        &[&ents, &attrs],
-    )
+    store: &'s LessonStore,
+    mut slots: BTreeSet<SlotKey>,
+    mut rows: Vec<&'s LessonRecord>,
+    mut links: Vec<(Option<i64>, Option<i64>)>,
+    inserted: &mut Vec<(SlotKey, i64)>,
+) -> Result<Saved> {
+    let asked = slots.clone();
+    clear(c, Table::Lessons, &store.rows, &mut slots, |s| {
+        store
+            .current_records()
+            .filter(|r| s.contains(&r.key))
+            .map(|r| Live {
+                slot: r.key.clone(),
+                status: r.status.clone(),
+                kind: String::new(),
+                value_norm: None,
+            })
+            .collect()
+    })
     .await?;
+    for r in &store.records {
+        if slots.contains(&r.key) && !asked.contains(&r.key) {
+            links.push(links_in(c, r).await?);
+            rows.push(r);
+        }
+    }
     for (r, (subject, object)) in rows.iter().zip(links.iter()) {
         let embedding: Option<Vec<f32>> = r.embedding.as_deref().map(<[f32]>::to_vec);
         let version = if r.version == 0 { 1 } else { r.version };
         let origin = r.origin.as_deref().filter(|o| !o.is_empty());
-        c.execute(
-            "INSERT INTO lessons (entity, attribute, entity_norm, attribute_norm, value, \
+        let row = c
+            .query_one(
+                "INSERT INTO lessons (entity, attribute, entity_norm, attribute_norm, value, \
                      about, polarity, outcome, status, confidence, origin, support, provenance, \
                      asserted_at, last_confirmed, supersedes_value, superseded_by_value, \
                      superseded_at, embedding, entity_id, object_entity_id, tx_time, \
                      valid_time, hlc_phys, hlc_logical, writer_id, session_id, version) \
                      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::float8, $11, $12, $13, \
                      $14, $15, $16, $17, $18, $19::real[]::vector, $20, $21, $22, $23, $24, \
-                     $25, $26, $27, $28)",
-            &[
-                &r.entity,
-                &r.attribute,
-                &norm_key(&r.entity),
-                &norm_key(&r.attribute),
-                &r.value,
-                &r.about,
-                &r.polarity,
-                &r.outcome,
-                &r.status,
-                &r.confidence,
-                &origin,
-                &json!(sorted_set(&r.support)),
-                &json!(sorted_set(&r.provenance)),
-                &r.asserted_at,
-                &r.last_confirmed,
-                &r.supersedes_value,
-                &r.superseded_by_value,
-                &r.superseded_at,
-                &embedding,
-                subject,
-                object,
-                &r.tx_time,
-                &r.valid_time,
-                &r.hlc_phys,
-                &r.hlc_logical,
-                &r.writer_id,
-                &r.session_id,
-                &version,
-            ],
-        )
-        .await?;
+                     $25, $26, $27, $28) RETURNING id",
+                &[
+                    &r.entity,
+                    &r.attribute,
+                    &norm_key(&r.entity),
+                    &norm_key(&r.attribute),
+                    &r.value,
+                    &r.about,
+                    &r.polarity,
+                    &r.outcome,
+                    &r.status,
+                    &r.confidence,
+                    &origin,
+                    &json!(sorted_set(&r.support)),
+                    &json!(sorted_set(&r.provenance)),
+                    &r.asserted_at,
+                    &r.last_confirmed,
+                    &r.supersedes_value,
+                    &r.superseded_by_value,
+                    &r.superseded_at,
+                    &embedding,
+                    subject,
+                    object,
+                    &r.tx_time,
+                    &r.valid_time,
+                    &r.hlc_phys,
+                    &r.hlc_logical,
+                    &r.writer_id,
+                    &r.session_id,
+                    &version,
+                ],
+            )
+            .await?;
+        inserted.push((r.key.clone(), row.get(0)));
     }
-    Ok(())
+    Ok(Saved {
+        slots,
+        rows: inserted.clone(),
+    })
 }
 
 /// `norm_name(name)` as `find_entity` sends it. psycopg refuses a

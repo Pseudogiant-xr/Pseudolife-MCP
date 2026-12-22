@@ -57,6 +57,12 @@ pub fn restore_commit_outcome_unknown() {
     COMMIT_OUTCOME_UNKNOWN.store(true, Ordering::SeqCst);
 }
 
+/// The bank holds a row the resident stores do not know: read it again
+/// before serving, as after a `COMMIT` whose outcome is unknown.
+pub fn reread_the_bank() {
+    note_commit_outcome_unknown();
+}
+
 #[cfg(test)]
 pub(crate) fn set_commit_outcome_unknown_for_test(unknown: bool) {
     COMMIT_OUTCOME_UNKNOWN.store(unknown, Ordering::SeqCst);
