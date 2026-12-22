@@ -355,8 +355,8 @@ predict the result of switching off a serde feature.
 This profile answers what a default install costs at the size of the bank
 measured on 19 December 2026. Reranking is off by default, and that
 profile had it on. Everything here is synthetic, so anyone can repeat it
-before and after a change. The method below was committed before the
-measured runs started.
+before and after a change. The method, from "The bank" on, was committed
+before the measured runs started.
 
 ### Questions
 
@@ -368,6 +368,157 @@ measured runs started.
 3. What does recall cost at the default, and how much of it is ranking,
    neighbourhood lookup and database time?
 4. What do the same three cost with reranking on?
+
+### Answers, 23 December 2026
+
+1. **Searches queue at the default.** One client gets 6.2 to 6.3 searches/s, and
+   so do eight clients together. The wait is on the outer search lock.
+2. **The board does not affect a session start. The number of episodes
+   does.** Every new session writes every episode row again, each in its
+   own transaction. That took 0.74 s here while the disk was fast and
+   3.3 s once it had slowed down.
+3. **A default recall takes 3.4 s at the median.** Matching entity names
+   against the hits takes 53% of the mean, ranking 28%, neighbourhood
+   lookups 10% and waiting for the database under 1%.
+4. **Reranking makes a search about 4.4 times as long** (0.16 to 0.71 s
+   at the median) and adds about 2.7 s to a median recall.
+
+The [summary](../../../evals/results/daemon-profile-seeded-20261223.json)
+holds every figure below. Its raw samples have the SHA-256
+`1ccf2b2ca41544ac78d4a0691627c6a2904f373d261a2aae35fa3c7794fe3afe`.
+
+**Conditions.** A Linux dev box with 8 virtual CPUs and 20 GiB of memory,
+CPU inference with ONNX Runtime 1.32.0, and release builds. The driver was
+`99d930fc6`, and the product code was that of `3c68a411d`. The bank held 7,000
+entries, 16,000 facts, 1,100 episodes and 150,000 board events in 334 MB.
+The driver has changed since in how it records a failed run, names its
+container and asks about the lease. Nothing that is timed has changed.
+
+All runs took place from 00:55 to 02:30 AEDT on 23 December 2026 under the
+machine's suite lease. The other two dev machines were idle. The board
+showed the same hold at 49 checks two minutes apart. All 17 runs were
+valid. The one-minute load average, which counts the whole host, was
+between 2.6 and 7.0 at the start or end of a run. The runs without timers
+ended at 01:52. The host's nightly backup of other guests starts at 02:00,
+so it overlapped the reranking-on run with timers, the session starts with
+timers and the traces.
+
+"Pooled" figures cover both runs of a setting, 80 calls. p95 is the 76th
+of them in order.
+
+#### Search
+
+| Clients | Question | Off: searches/s | Off: p50, p95 (ms) | Off: wait (ms) | On: searches/s | On: p50, p95 (ms) | On: wait (ms) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | cached | 6.26, 6.19 | 160, 175 | 0 | 1.41, 1.43 | 709, 740 | 0 |
+| 2 | cached | 6.37, 6.27 | 314, 333 | 156 | 1.42, 1.42 | 1,409, 1,461 | 716 |
+| 4 | cached | 6.23, 6.11 | 645, 676 | 456 | 1.41, 1.43 | 2,806, 2,897 | 2,102 |
+| 8 | cached | 6.29, 6.21 | 1,270, 1,320 | 1,011 | 1.42, 1.41 | 5,630, 5,765 | 4,681 |
+| 1 | new | 3.83, 3.86 | 258, 276 | 0 | 1.21, 1.17 | 838, 899 | 0 |
+| 2 | new | 3.76, 3.89 | 516, 601 | 250 | 1.19, 1.19 | 1,681, 1,758 | 865 |
+| 4 | new | 3.85, 3.86 | 1,036, 1,060 | 744 | 1.19, 1.19 | 3,359, 3,441 | 2,627 |
+| 8 | new | 3.74, 3.86 | 2,074, 2,305 | 1,640 | 1.17, 1.20 | 6,726, 6,944 | 5,831 |
+
+Searches/s are the two runs. p50 and p95 are pooled. The wait is the mean
+wait for the outer search lock in the run with timers.
+
+With eight clients at the default, p95 is 7.6 times that of one client for
+a cached question and 8.3 times for a new one. The wait for the writer
+lock behind the search lock was under 0.1 ms at every width. A default
+search held the search lock for 159 ms, of which ranking took 143 ms. A
+new question held it for 261 ms, because its embedding (97 ms) runs inside
+the lock. The wait for the embedder's own lock was under 0.1 ms.
+
+#### Session start
+
+Pooled p50 in the mixed workload was 745 ms at both settings (p95 779 ms
+off, 774 ms on). Session starts run on their own took this long, in
+milliseconds, 40 calls each:
+
+| Bank | Off: p50, p95 | On: p50, p95 |
+| --- | ---: | ---: |
+| Whole bank | 3,272, 3,425 | 3,282, 3,492 |
+| Without board rows | 3,168, 3,484 | 3,272, 3,911 |
+| Without episode history | 88, 180 | 36, 60 |
+
+- The trace of a session start shows no board table. It names
+  `client_sessions`, `edge_proposals`, `entities`, `entity_aliases`,
+  `entity_proposals`, `episodes` and `meta`. No statement in either trace
+  names a board table, for any operation or for the idle daemon.
+- In the mixed workload with timers, the episode write took 98.6% of the
+  mean at the default. One session start sent 5,622 database requests in
+  1,124 transactions, five requests for each. Without episode history it
+  was 218 requests in 44 transactions, for the sessions the run itself had
+  opened.
+- The episode statements themselves need little time. In the trace run
+  PostgreSQL spent 20 ms executing all statements of one session start.
+  Its counters leave out the wait for the disk at each commit.
+- The disk had two speeds. The 500 small commits before a run averaged
+  0.39 to 0.56 ms each before twelve runs and 2.56 to 2.81 ms before the
+  other five. At those speeds the 1,124 commits of one session start are
+  about 0.5 s and 3 s. The change also shows inside a run. With the whole
+  bank and reranking off, the first nine of the 40 calls took 717 to
+  741 ms, and the last six took 3,247 to 3,454 ms. What makes this disk
+  slow down was not investigated.
+- The project name that the plugin sends made no clear difference with the
+  whole bank (p50 3,273 ms against 3,272 ms at the default).
+
+#### Recall
+
+| Question | Off: p50, p95 (ms) | On: p50, p95 (ms) |
+| --- | ---: | ---: |
+| Eight repeated questions | 3,406, 4,375 | 6,146, 7,084 |
+| New questions | 3,998, 5,681 | 6,912, 11,843 |
+
+No recall reached its time budget. Mean milliseconds per recall in the runs
+with timers:
+
+| Part | Off, repeated | Off, new | On, repeated | On, new |
+| --- | ---: | ---: | ---: | ---: |
+| Whole recall | 3,603 | 3,383 | 6,446 | 6,327 |
+| Matching names against hits | 1,908 | 983 | 1,984 | 1,005 |
+| Ranking, reranker included | 994 | 977 | 3,723 | 3,797 |
+| Reranker | 0 | 0 | 2,624 | 2,733 |
+| Neighbourhood lookups | 350 | 529 | 370 | 567 |
+| Embedding | 105 | 639 | 98 | 688 |
+| Loading all names | 103 | 103 | 111 | 110 |
+| Checking facts at the end | 110 | 109 | 116 | 116 |
+| Waiting for database replies | 29 | 26 | 24 | 28 |
+
+The database row overlaps the others. A recall ran about seven searches
+and two to three neighbourhood lookups. Half of the new questions name an
+entity, which skips the match against the hits and explains its lower mean.
+
+#### Other operations
+
+Pooled p50 and p95 at the default were 99 and 129 ms for a store, 75 and
+91 ms for a fact set, and 1.9 and 2.1 ms for a fact get. With reranking on
+they were 100 and 120 ms, 76 and 91 ms, and 1.9 and 2.2 ms.
+
+#### Against the 19 December profile
+
+Both had reranking on. The synthetic bank has the same rounded row counts.
+
+| Figure | 19 December | 23 December |
+| --- | ---: | ---: |
+| Search p50 (ms) | 1,498 | 711 |
+| Searches/s, one client | 0.73 | 1.41, 1.43 |
+| p95 with eight clients (ms) | 11,086 | 5,765 |
+| Mean reranker time in a search (ms) | 1,145 | 553 |
+| Recall p50, p95 (ms) | 5,695, 20,696 | 6,146, 7,084 |
+| Session start p50 (ms) | 773 | 745 |
+| Store p50 (ms) | 100 | 100 |
+
+The synthetic bank is cheaper to rerank, and its recall tail is far
+shorter. The reason was not tested. The content differs, and so do the
+day and the build. Do not read these figures as
+the cost on a real bank. Use them to compare a change on the same
+synthetic bank.
+
+#### Not measured
+
+Store and fact writes under parallel load, searches during dreams, a real
+extractor, client start-up, the CLI and anything on a GPU.
 
 ### The bank
 
@@ -500,7 +651,11 @@ the synthetic workload", up to and including the image and release build.
 Commit first, because the summary refuses an uncommitted checkout. Then
 hold the registered lease for the whole run, on the machine that has the
 lease CLI and the board. `lease run` waits for the lease, holds it and
-releases it when the command ends. Do not add `check_step` here, because it
+releases it when the command ends. When the board does not answer, it goes
+on with a lock on its own machine. So look at `pseudolife-mcp lease list`
+once the run has started and again before it ends. Discard the run unless
+the board shows your hold both times with the same start. `summarize` asks
+you to confirm this and records it. Do not add `check_step` here, because it
 would find the lease held. On the guest itself:
 
 ```bash
@@ -521,11 +676,13 @@ and needs no quiet window. The short vectors are kept under
 
 Stopping the command stops the daemon and removes the container and its
 volume, without waiting for calls in flight. If removal cannot be
-confirmed, it prints the container's name. After a lost host session, list leftovers with
+confirmed, it says so with the container's name. That name is also printed
+before the container starts, for a run that was killed outright. A run
+that fails is recorded with its reason, and the command ends there. After a lost host session, list leftovers with
 `sudo docker ps -a --filter label=pseudolife-profile`.
 
-`profile_seeded.py summarize RESULTS --machine "Linux dev box" --out FILE`
-writes the summary and one numeric JSONL file, named by its SHA-256. The
+`profile_seeded.py summarize RESULTS --machine "Linux dev box"
+--board-lease-confirmed --out FILE` writes the summary and one numeric JSONL file, named by its SHA-256. The
 file holds every timed call, and for the instrumented runs the count and
 nanoseconds of each timer per call. Calls in parallel share one row per
 timer. `operation` and `timer` are one-based positions in

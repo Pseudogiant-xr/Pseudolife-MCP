@@ -3112,6 +3112,116 @@ for _cid, _doc, _needle, _art, _val, _stated, _places in [
         value=_val, stated=_stated, places=_places))
 
 
+# ── the daemon profile on a synthetic bank at default settings (#1533) ─────
+# Added 2026-12-23. One quiet window on a Linux dev box, two runs per setting.
+PROFILE_DOC = "rust/daemon/harness/profile-bank.md"
+DAEMON_PROFILE = RESULTS + "daemon-profile-seeded-20261223.json"
+_PROFILE_RAW = "1ccf2b2ca41544ac78d4a0691627c6a2904f373d261a2aae35fa3c7794fe3afe"
+
+
+def _run(cell: int, operation: str, figure: str) -> Callable[[dict], float]:
+    return lambda d: d["cells"][cell - 1]["result"][operation][figure]
+
+
+def _pooled(setting: str, operation: str, figure: str) -> Callable[[dict], float]:
+    return lambda d: d["pooled"][setting][operation][figure]
+
+
+def _stage(cell: int, operation: str, timer: str, figure: str = "ms") -> Callable[[dict], float]:
+    return lambda d: d["cells"][cell - 1]["stage"][operation][timer][figure]
+
+
+def _stage_share(cell: int, operation: str, timer: str) -> Callable[[dict], float]:
+    return lambda d: 100 * _stage(cell, operation, timer)(d) / _run(cell, operation, "mean")(d)
+
+
+# Each table row is one needle. Runs 1 and 4 had reranking off, 2 and 3 on;
+# runs 11 and 12 are the instrumented ones.
+_PROFILE_SEARCH = {
+    "search_1": "| 1 | cached | 6.26, 6.19 | 160, 175 | 0 | 1.41, 1.43 | 709, 740 | 0 |",
+    "search_2": "| 2 | cached | 6.37, 6.27 | 314, 333 | 156 | 1.42, 1.42 | 1,409, 1,461 | 716 |",
+    "search_4": "| 4 | cached | 6.23, 6.11 | 645, 676 | 456 | 1.41, 1.43 | 2,806, 2,897 | 2,102 |",
+    "search_8": "| 8 | cached | 6.29, 6.21 | 1,270, 1,320 | 1,011 | 1.42, 1.41 | 5,630, 5,765 | 4,681 |",
+    "search_new_1": "| 1 | new | 3.83, 3.86 | 258, 276 | 0 | 1.21, 1.17 | 838, 899 | 0 |",
+    "search_new_2": "| 2 | new | 3.76, 3.89 | 516, 601 | 250 | 1.19, 1.19 | 1,681, 1,758 | 865 |",
+    "search_new_4": "| 4 | new | 3.85, 3.86 | 1,036, 1,060 | 744 | 1.19, 1.19 | 3,359, 3,441 | 2,627 |",
+    "search_new_8": "| 8 | new | 3.74, 3.86 | 2,074, 2,305 | 1,640 | 1.17, 1.20 | 6,726, 6,944 | 5,831 |",
+}
+_PROFILE_CLAIMS: list[tuple[str, str, Callable[[dict], float], float, int]] = []
+for _op, _row in _PROFILE_SEARCH.items():
+    # Thousands separators have no space after them, cell separators do.
+    _cells = [[float(v.replace(",", "")) for v in part.strip().split(", ")]
+              for part in _row.strip("| ").split("|")[2:]]
+    for _setting, _runs, _timed, _at in (("off", (1, 4), 11, 0), ("on", (2, 3), 12, 3)):
+        for _cell, _stated in zip(_runs, _cells[_at]):
+            _PROFILE_CLAIMS.append((f"{_op}-qps-{_cell}", _row, _run(_cell, _op, "qps"), _stated, 2))
+        for _figure, _stated in zip(("p50", "p95"), _cells[_at + 1]):
+            _PROFILE_CLAIMS.append((f"{_op}-{_setting}-{_figure}", _row, _pooled(_setting, _op, _figure), _stated, 0))
+        _PROFILE_CLAIMS.append((f"{_op}-{_setting}-wait", _row, _stage(_timed, _op, "searchwait"),
+                                _cells[_at + 2][0], 0))
+for _label, _timer, _row in (
+    ("whole", None, "| Whole recall | 3,603 | 3,383 | 6,446 | 6,327 |"),
+    ("names", "seeds", "| Matching names against hits | 1,908 | 983 | 1,984 | 1,005 |"),
+    ("rank", "rank", "| Ranking, reranker included | 994 | 977 | 3,723 | 3,797 |"),
+    ("neighbour", "neighbour", "| Neighbourhood lookups | 350 | 529 | 370 | 567 |"),
+    ("embed", "embed", "| Embedding | 105 | 639 | 98 | 688 |"),
+    ("vocabulary", "vocabulary", "| Loading all names | 103 | 103 | 111 | 110 |"),
+    ("annotate", "annotate", "| Checking facts at the end | 110 | 109 | 116 | 116 |"),
+    ("database", "pg", "| Waiting for database replies | 29 | 26 | 24 | 28 |"),
+):
+    for (_cell, _op), _stated in zip(((11, "recall"), (11, "recall_new"), (12, "recall"), (12, "recall_new")),
+                                     _row.strip("| ").split("|")[1:]):
+        _PROFILE_CLAIMS.append((
+            f"recall-{_label}-{_cell}-{_op}", _row,
+            _stage(_cell, _op, _timer) if _timer else _run(_cell, _op, "mean"), float(_stated.replace(",", "")), 0))
+for _bank, _row, _off, _on in (
+    ("whole", "| Whole bank | 3,272, 3,425 | 3,282, 3,492 |", 5, 10),
+    ("no-board", "| Without board rows | 3,168, 3,484 | 3,272, 3,911 |", 6, 9),
+    ("no-episodes", "| Without episode history | 88, 180 | 36, 60 |", 7, 8),
+):
+    for _cell, _part in zip((_off, _on), _row.strip("| ").split("|")[1:]):
+        for _figure, _stated in zip(("p50", "p95"), _part.strip().split(", ")):
+            _PROFILE_CLAIMS.append((f"hook-{_bank}-{_cell}-{_figure}", _row, _run(_cell, "hook", _figure),
+                                    float(_stated.replace(",", "")), 0))
+for _op, _row in (("recall", "| Eight repeated questions | 3,406, 4,375 | 6,146, 7,084 |"),
+                  ("recall_new", "| New questions | 3,998, 5,681 | 6,912, 11,843 |")):
+    for _setting, _part in zip(("off", "on"), _row.strip("| ").split("|")[1:]):
+        for _figure, _stated in zip(("p50", "p95"), _part.strip().split(", ")):
+            _PROFILE_CLAIMS.append((f"{_op}-{_setting}-{_figure}", _row, _pooled(_setting, _op, _figure),
+                                    float(_stated.replace(",", "")), 0))
+_PROFILE_CLAIMS += [
+    ("hook-mixed-off-p50", "workload was 745 ms at both settings", _pooled("off", "hook", "p50"), 745, 0),
+    ("hook-mixed-on-p50", "workload was 745 ms at both settings", _pooled("on", "hook", "p50"), 745, 0),
+    ("hook-mixed-off-p95", "(p95 779 ms\noff, 774 ms on)", _pooled("off", "hook", "p95"), 779, 0),
+    ("hook-mixed-on-p95", "(p95 779 ms\noff, 774 ms on)", _pooled("on", "hook", "p95"), 774, 0),
+    ("hook-episode-share", "the episode write took 98.6% of the", _stage_share(11, "hook", "episodes"), 98.6, 1),
+    ("hook-requests", "sent 5,622 database requests in", _stage(11, "hook", "pg", "count"), 5622, 0),
+    ("hook-transactions", "1,124 transactions, five requests", _stage(11, "hook", "txheld", "count"), 1124, 0),
+    ("search-held", "held the search lock for 159 ms", _stage(11, "search_1", "searchheld"), 159, 0),
+    ("search-rank", "of which ranking took 143 ms", _stage(11, "search_1", "rank"), 143, 0),
+    ("search-new-held", "held it for 261 ms", _stage(11, "search_new_1", "searchheld"), 261, 0),
+    ("search-new-embed", "its embedding (97 ms)", _stage(11, "search_new_1", "embed"), 97, 0),
+    ("search-tail-cached", "p95 is 7.6 times that of one client for",
+     lambda d: d["pooled"]["off"]["search_8"]["p95"] / d["pooled"]["off"]["search_1"]["p95"], 7.6, 1),
+    ("search-tail-new", "a cached question and 8.3 times for a new one",
+     lambda d: d["pooled"]["off"]["search_new_8"]["p95"] / d["pooled"]["off"]["search_new_1"]["p95"], 8.3, 1),
+    ("recall-share-names", "takes 53% of the mean", _stage_share(11, "recall", "seeds"), 53, 0),
+    ("recall-share-rank", "ranking 28%", _stage_share(11, "recall", "rank"), 28, 0),
+    ("recall-share-neighbour", "neighbourhood\n   lookups 10%", _stage_share(11, "recall", "neighbour"), 10, 0),
+    ("search-rerank-ratio", "makes a search about 4.4 times as long",
+     lambda d: d["pooled"]["on"]["search_1"]["p50"] / d["pooled"]["off"]["search_1"]["p50"], 4.4, 1),
+    ("rerank-mean", "| Mean reranker time in a search (ms) | 1,145 | 553 |", _stage(12, "search", "rerank"), 553, 0),
+    ("search-on-tail", "| p95 with eight clients (ms) | 11,086 | 5,765 |", _pooled("on", "search_8", "p95"), 5765, 0),
+    ("store-off-p50", "at the default were 99 and 129 ms for a store", _pooled("off", "store", "p50"), 99, 0),
+    ("store-off-p95", "at the default were 99 and 129 ms for a store", _pooled("off", "store", "p95"), 129, 0),
+    ("search-on-p50", "| Search p50 (ms) | 1,498 | 711 |", _pooled("on", "search", "p50"), 711, 0),
+]
+for _id, _needle, _value, _stated, _places in _PROFILE_CLAIMS:
+    CLAIMS.append(Claim(
+        id=f"daemon-profile-{_id}", doc=PROFILE_DOC, needle=_needle, artifacts=(DAEMON_PROFILE,),
+        value=_value, stated=_stated, places=_places, raw_rows_sha256=_PROFILE_RAW))
+
+
 def test_beam_range_quotes_match_the_committed_verdict():
     """The evals README quotes three sweep ranges; they must be the
     verdict file's, not a recollection of it."""
