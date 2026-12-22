@@ -110,6 +110,20 @@ impl Saved {
     }
 }
 
+/// How often this process replaced its writer session over the same resident
+/// state ([`writer_session_replaced`]).
+static REPLACED_SESSIONS: AtomicU64 = AtomicU64::new(0);
+
+/// The writer session was lost and replaced, and the resident log stays. No
+/// other daemon held the bank meanwhile, but the server may have come back
+/// without rows it had confirmed (a crash with asynchronous commit, a standby
+/// a moment behind), so no record made before counts any more: the next save
+/// writes every episode once. Called without the log's lock, since a write
+/// waiting on the lost session may hold it.
+pub(crate) fn writer_session_replaced() {
+    REPLACED_SESSIONS.fetch_add(1, Ordering::SeqCst);
+}
+
 /// How [`EpisodeLog::save`] sends a row.
 #[derive(Clone, Copy)]
 pub(crate) enum SaveIn {
@@ -164,6 +178,13 @@ impl EpisodeLog {
     pub(crate) async fn save(&mut self, client: &Client, how: SaveIn) {
         #[cfg(test)]
         save_tests::note_save(&self.episodes);
+        let sessions = REPLACED_SESSIONS.load(Ordering::SeqCst);
+        if self.recorded_in != sessions {
+            for ep in &mut self.episodes {
+                ep.saved = Saved::default();
+            }
+            self.recorded_in = sessions;
+        }
         for ep in &mut self.episodes {
             if ep.saved.holds(ep) {
                 continue;
@@ -463,6 +484,7 @@ fn py_float(v: Option<&Value>) -> f64 {
 /// Ready: at a cold start, a re-read after an unknown COMMIT outcome, and a
 /// read-only shadow's reload. Each episode is recorded as the row just read.
 pub fn from_startup(startup: &crate::startup::StartupState) -> anyhow::Result<WriteState> {
+    let sessions = REPLACED_SESSIONS.load(Ordering::SeqCst);
     let mut ws = WriteState {
         log: EpisodeLog {
             episodes: startup
@@ -476,6 +498,7 @@ pub fn from_startup(startup: &crate::startup::StartupState) -> anyhow::Result<Wr
                 })
                 .collect::<Result<_, serde_json::Error>>()?,
             current_id: startup.current_episode.clone(),
+            recorded_in: sessions,
             ..Default::default()
         },
         ..Default::default()

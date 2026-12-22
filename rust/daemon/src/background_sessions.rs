@@ -27,6 +27,9 @@ pub struct Sessions {
     pub touches: HashMap<String, f64>,
     pub deferred: IndexMap<String, f64>,
     pub tombstones: IndexMap<String, (String, f64, String)>,
+    /// Which writer session the episodes' records were made in
+    /// (`episodes::writer_session_replaced`).
+    pub recorded_in: u64,
 }
 
 #[derive(Default, Debug)]

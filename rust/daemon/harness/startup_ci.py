@@ -165,6 +165,8 @@ BANK_IDENTITY_CHECKS = (
     "episodes::save_tests::a_start_that_was_not_saved_is_saved_by_the_next_change",
     "episodes::save_tests::a_start_whose_commit_went_unanswered_is_neither_lost_nor_repeated",
     "episodes::save_tests::an_idle_close_whose_answer_was_lost_is_saved_by_the_next_change",
+    "episodes::save_tests::rows_lost_while_disconnected_come_back_with_the_next_change",
+    "episodes::save_tests::a_shadow_reloads_what_a_save_wrote",
     "episodes::save_tests::a_dropped_write_is_made_again_even_when_the_change_was_undone",
     "episodes::save_tests::any_sequence_leaves_the_bank_as_rewriting_every_row_did",
 )

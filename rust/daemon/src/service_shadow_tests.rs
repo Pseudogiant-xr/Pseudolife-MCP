@@ -12,7 +12,7 @@ use crate::shadow::tests::{CLEAR, DB, required, test_dsn, vector};
 
 /// The fixture model and the runtime, or `None` to skip (a panic when the
 /// database tests are required).
-fn fixture_model() -> Option<PathBuf> {
+pub(crate) fn fixture_model() -> Option<PathBuf> {
     let model = std::env::var_os("PL_SHADOW_EMBED_FIXTURE").filter(|v| !v.is_empty());
     let runtime = std::env::var_os("ORT_DYLIB_PATH").filter(|v| !v.is_empty());
     match (model, runtime) {
@@ -27,15 +27,15 @@ fn fixture_model() -> Option<PathBuf> {
     }
 }
 
-struct Shadow {
-    service: Arc<Service>,
+pub(crate) struct Shadow {
+    pub service: Arc<Service>,
     side: tokio_postgres::Client,
     side_task: tokio::task::JoinHandle<()>,
     dir: PathBuf,
 }
 
 impl Shadow {
-    async fn open(dsn: &str, model: &std::path::Path) -> Shadow {
+    pub(crate) async fn open(dsn: &str, model: &std::path::Path) -> Shadow {
         Shadow::open_with(dsn, model, true).await
     }
 
@@ -136,7 +136,7 @@ impl Shadow {
         assert_eq!(bank.matrix, fresh.matrix);
     }
 
-    async fn close(self) {
+    pub(crate) async fn close(self) {
         let storage = self.service.inner.lock().await.storage.take();
         self.service.update(|s| {
             s.storage = None;

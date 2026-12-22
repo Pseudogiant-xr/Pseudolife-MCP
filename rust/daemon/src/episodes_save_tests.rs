@@ -164,21 +164,40 @@ async fn over(side: &Side, sql: &str, episodes: &[Episode]) -> Vec<tokio_postgre
         .unwrap()
 }
 
-/// The resident log, printed by PostgreSQL as [`Side::rows_of`] prints a row.
 async fn resident(side: &Side, ready: &Ready) -> BTreeMap<String, String> {
     let log = ready.write.lock().await.log.episodes.clone();
+    printed(side, &log).await
+}
+
+/// Episodes as PostgreSQL prints them for [`Side::rows_of`].
+async fn printed(side: &Side, log: &[Episode]) -> BTreeMap<String, String> {
     let rows = over(
         side,
         "SELECT id, ROW(id, title, hint, started_at, ended_at, closed, session_key, \
          parent_id)::text FROM unnest($1::text[], $2::text[], $3::text[], $4::float8[], \
          $5::float8[], $6::bool[], $7::text[], $8::text[]) \
          AS e(id, title, hint, started_at, ended_at, closed, session_key, parent_id)",
-        &log,
+        log,
     )
     .await;
     let out: BTreeMap<_, _> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
     assert_eq!(out.len(), log.len(), "an id twice");
     out
+}
+
+/// The log a start-up, a re-read or a read-only shadow's reload builds from
+/// the bank.
+async fn loaded(side: &Side) -> super::EpisodeLog {
+    let (rows, current) = crate::startup::episode_rows(&side.client).await.unwrap();
+    let startup = crate::startup::StartupState::from_parts(
+        Arc::new(rows),
+        current,
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
+    super::from_startup(&startup).unwrap().log
 }
 
 async fn assert_bank_is_resident(side: &Side, ready: &Ready, when: &str) {
@@ -571,6 +590,82 @@ async fn an_idle_close_whose_answer_was_lost_is_saved_by_the_next_change() {
     assert_eq!(open_rows(&side.rows().await), 1);
 }
 
+/// The server came back without rows it had confirmed (a crash with
+/// asynchronous commit, a standby a moment behind) and no other daemon held
+/// the bank, so the resident log stays: the next change to any episode
+/// brings them back, as rewriting every row did, and the one after that
+/// writes its own row only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn rows_lost_while_disconnected_come_back_with_the_next_change() {
+    let side = Side::open().await;
+    let f = open("episode-reconnect", YAML).await;
+    for key in ["lost", "stale", "other"] {
+        start(&f, key).await;
+    }
+    let ended = side
+        .client
+        .execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = current_database() AND pid <> pg_backend_pid()",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(ended > 0, "the daemon had a session to lose");
+    side.exec(
+        "DELETE FROM episodes WHERE session_key = 'lost'; \
+         UPDATE episodes SET title = 'before' WHERE session_key = 'stale'",
+    )
+    .await;
+    let title = |title: &str| json!({"title": title});
+    tool(&f, "memory_session_title", title("One"), Some("other")).await;
+    let ready = f.svc.ensure_init().await.unwrap();
+    assert_bank_is_resident(&side, &ready, "after the next change").await;
+    let before = side.rows().await;
+    assert_eq!(before.len(), 3);
+    let named = tool(&f, "memory_session_title", title("Two"), Some("other")).await;
+    let other = named["id"].as_str().expect("named").to_string();
+    assert_eq!(
+        written(&before, &side.rows().await),
+        BTreeSet::from([other]),
+        "once is enough"
+    );
+}
+
+/// A read-only shadow sees what a writer saved row by row: a new session,
+/// then a change to one stored episode.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_shadow_reloads_what_a_save_wrote() {
+    use crate::service::shadow_refresh_tests::{Shadow, fixture_model};
+    let shadow = Shadow::open(&fixture_dsn(), &fixture_model().unwrap()).await;
+    let side = Side::open().await;
+    side.seed(0, 5).await;
+    let ready = shadow.service.ensure_init().await.unwrap();
+    assert_bank_is_resident(&side, &ready, "the shadow's start").await;
+    drop(ready);
+    let mut writer = loaded(&side).await;
+    for change in ["a new session", "an old one renamed"] {
+        let i = match change {
+            "a new session" => writer.start_session("New".into(), Some("new".into())),
+            _ => 2,
+        };
+        writer.episodes[i].title = change.into();
+        let before = side.rows().await;
+        writer.save(&side.client, SaveIn::BorrowedClient).await;
+        assert_eq!(
+            written(&before, &side.rows().await),
+            BTreeSet::from([writer.episodes[i].id.clone()]),
+            "{change}"
+        );
+        // Asks the bank now, not at the shadow's next look.
+        let ready = shadow.service.refresh_writer_session().await.unwrap();
+        assert_bank_is_resident(&side, &ready, change).await;
+    }
+    shadow.close().await;
+}
+
 /// A call dropped while its write is on the wire, at each point and for both
 /// writers: the change is saved by the next one, also when it was undone in
 /// between and the episode reads again as it did when it was last confirmed.
@@ -651,7 +746,7 @@ async fn a_dropped_write_is_made_again_even_when_the_change_was_undone() {
 /// from a tombstone, nested, titled, renamed, merged, pruned, closed empty
 /// and filled, reaped, edited without a save, refused by PostgreSQL, and read
 /// back by a restart. The old rule runs beside it on the same log, into a
-/// table of its own.
+/// table of its own, and each step's rows load as the log they came from.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
@@ -866,6 +961,15 @@ async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
             let bank = side.rows().await;
             let oracle = side.rows_of("before.episodes").await;
             assert_eq!(contents(&bank), contents(&oracle), "{when}");
+            // What a restart now would load, and whether that is all of it.
+            let start_up = printed(&side, &loaded(&side).await.episodes).await;
+            assert!(
+                contents(&bank)
+                    .into_iter()
+                    .eq(start_up.iter().map(|(id, row)| (id.as_str(), row.as_str()))),
+                "{when}"
+            );
+            let all_saved = start_up == resident(&side, &f.ready).await;
             if refused {
                 side.exec(
                     "ALTER TABLE public.episodes DROP CONSTRAINT refuse; \
@@ -873,9 +977,11 @@ async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
                 )
                 .await;
             }
-            // Which of the class this step really was.
+            // Which of the class this step really was. It counts when a
+            // restart right after it would load the log as it stands; a
+            // refusal, when it would not.
             let mut note = |what: &'static str, yes: bool| {
-                if yes {
+                if yes && all_saved != (what == "held back by a refusal") {
                     *seen.entry(what).or_default() += 1;
                 }
             };
@@ -923,16 +1029,7 @@ async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
                 op == "reap" && closed(&after).difference(&closed(&before)).count() > 1,
             );
             note("swept by the reaper", op == "reap" && old.len() > new.len());
-            note(
-                "held back by a refusal",
-                refused && {
-                    let resident = resident(&side, &f.ready).await;
-                    bank.len() < resident.len()
-                        || bank
-                            .iter()
-                            .any(|(id, (row, _))| resident.get(id) != Some(row))
-                },
-            );
+            note("held back by a refusal", refused);
             gone.retain(|id| !new.contains(id));
             let left = before.iter().filter(|e| !new.contains(&e.id));
             gone.extend(left.map(|e| e.id.clone()));
