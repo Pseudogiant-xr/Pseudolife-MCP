@@ -731,6 +731,18 @@ jobs:
           $name = if ($IsWindows) { 'pseudolife-daemon-storage-test.exe' } else { 'pseudolife-daemon-storage-test' }
           New-Item -ItemType Directory -Force -Path 'rust/target/storage-test' | Out-Null
           Copy-Item -LiteralPath (Get-Content -LiteralPath $handoff -Raw).Trim() -Destination (Join-Path 'rust/target/storage-test' $name)
+      # The client's two database tests (invites and their Console sessions)
+      # run in the Linux cli-startup shard, beside the daemon's
+      # (rust/daemon/harness/database_tests.py, #2504), so this travels in
+      # the same artifact.
+      - name: Build the client library test executable
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          $handoff = Join-Path $env:RUNNER_TEMP 'client-lib-test-path.txt'
+          python rust/daemon/harness/schema_ci.py --build-only --client --test-bin-out $handoff
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath (Get-Content -LiteralPath $handoff -Raw).Trim() -Destination 'rust/target/storage-test/pseudolife-stdio-lib-test'
       - name: Retain daemon storage test executable
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -738,6 +750,7 @@ jobs:
           path: |
             rust/target/storage-test/pseudolife-daemon-storage-test
             rust/target/storage-test/pseudolife-daemon-storage-test.exe
+            rust/target/storage-test/pseudolife-stdio-lib-test
           if-no-files-found: error
 
   candidate:

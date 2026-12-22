@@ -4,7 +4,9 @@ The caller supplies the test-login environment from ``lease_ci.py`` and may
 set ``CARGO_TARGET_DIR``. No PostgreSQL service is provisioned here.
 ``--build-only`` builds the daemon test executable and writes its path to
 ``--test-bin-out`` without running anything: CI builds it once per OS in the
-fixtures job, and the parity shards run it with ``--no-build``.
+fixtures job, and the parity shards run it with ``--no-build``. With
+``--client`` it builds the client's library test executable instead, for the
+client's database tests (``database_tests.py``).
 """
 from __future__ import annotations
 
@@ -20,9 +22,10 @@ import sys
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 PACKAGE = "pseudolife-daemon"
+CLIENT = "pseudolife-stdio"
 
 
-def test_artifact(output: str) -> Path:
+def test_artifact(output: str, package: str = PACKAGE) -> Path:
     artifacts = []
     for line in output.splitlines():
         if not line.strip():
@@ -38,14 +41,21 @@ def test_artifact(output: str) -> Path:
         # Cargo emits a package-id URL; older Cargo uses "name version (url)".
         package_name = (package_id.rsplit("#", 1)[1].split("@", 1)[0]
                         if "#" in package_id else package_id.split(" ", 1)[0])
-        if package_name != PACKAGE or message.get("profile", {}).get("test") is not True:
+        if package_name != package or message.get("profile", {}).get("test") is not True:
             continue
         executable = message.get("executable")
         if executable:
             artifacts.append(Path(executable))
     if len(artifacts) != 1:
-        raise ValueError(f"expected one {PACKAGE} test executable, found {len(artifacts)}")
+        raise ValueError(f"expected one {package} test executable, found {len(artifacts)}")
     return artifacts[0].resolve()
+
+
+def build_command(package: str = PACKAGE) -> list[str]:
+    """The Cargo command for ``package``'s test executable."""
+    target = ["--lib"] if package == CLIENT else ["--bin", PACKAGE, "--features", "mutants"]
+    return ["cargo", "test", "--locked", "--manifest-path", "Cargo.toml", "-p", package, *target,
+            "--no-run", "--message-format=json", "-j", "3"]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, help="schema evidence JSON path (required unless --build-only)")
     parser.add_argument("--build-only", action="store_true",
                         help="build the daemon test executable and write its path to --test-bin-out")
+    parser.add_argument("--client", action="store_true",
+                        help="with --build-only: the client's library test executable, not the daemon's")
     parser.add_argument("--no-build", action="store_true", help="use an existing daemon test executable")
     parser.add_argument("--rust-test-bin", type=Path, help="test executable required with --no-build")
     parser.add_argument("--test-bin-out", type=Path, help="write the selected executable path for another parity step")
@@ -89,7 +101,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--no-build and --rust-test-bin must be supplied together")
     if args.build_only and (args.no_build or args.out or args.record_candidate
                             or not args.test_bin_out):
-        parser.error("--build-only takes only --test-bin-out")
+        parser.error("--build-only takes only --test-bin-out and --client")
+    if args.client and not args.build_only:
+        parser.error("--client needs --build-only")
     if not args.build_only and args.out is None:
         parser.error("--out is required")
 
@@ -109,9 +123,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.no_build:
             binary = args.rust_test_bin.resolve()
         else:
+            package = CLIENT if args.client else PACKAGE
             build = subprocess.run(
-                ["cargo", "test", "--locked", "--manifest-path", "Cargo.toml", "-p", PACKAGE, "--bin", PACKAGE,
-                 "--no-run", "--message-format=json", "--features", "mutants", "-j", "3"],
+                build_command(package),
                 cwd=REPO / "rust", env=env, stdout=subprocess.PIPE, text=True, encoding="utf-8",
             )
             if build.returncode:
@@ -125,9 +139,9 @@ def main(argv: list[str] | None = None) -> int:
                     if rendered:
                         print(rendered, end="", file=sys.stderr)
                 return build.returncode
-            binary = test_artifact(build.stdout)
+            binary = test_artifact(build.stdout, package)
         if not binary.is_file():
-            raise ValueError("daemon test executable does not exist")
+            raise ValueError("the test executable does not exist")
         if args.test_bin_out:
             handoff = args.test_bin_out.resolve()
             handoff.parent.mkdir(parents=True, exist_ok=True)

@@ -376,6 +376,13 @@ class SchemaBuildOnly(unittest.TestCase):
         self.assertIn(["--bin", schema_ci.PACKAGE],
                       [commands[0][i:i + 2] for i in range(len(commands[0]) - 1)])
 
+    def test_the_client_build_hands_off_its_library_tests(self):
+        self.assertEqual(schema_ci.build_command(schema_ci.CLIENT)[:9],
+                         ["cargo", "test", "--locked", "--manifest-path", "Cargo.toml",
+                          "-p", "pseudolife-stdio", "--lib", "--no-run"])
+        with self.assertRaises(SystemExit), patch("sys.stderr"):
+            schema_ci.main(["--client", "--no-build", "--rust-test-bin", "x", "--out", "schema.json"])
+
     def test_build_only_refuses_run_options(self):
         for extra in (["--out", "schema.json"], ["--record-goldens"], []):
             arguments = ["--build-only", *extra] + ([] if extra == [] else ["--test-bin-out", "path.txt"])

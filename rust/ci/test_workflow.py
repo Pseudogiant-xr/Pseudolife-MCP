@@ -791,6 +791,17 @@ def test_shards_cover_both_systems_and_build_once():
     fixture_steps = {step.get("name"): step for step in fixtures["steps"]}
     require_command(commands(fixture_steps["Build the daemon storage test executable"]["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--test-bin-out",))
+    # The client's executable, for its database tests (#2504), travels in the
+    # same artifact under the name startup_ci.py part 2 looks for.
+    client = fixture_steps["Build the client library test executable"]
+    assert client["if"] == "runner.os == 'Linux'"
+    require_command(commands(client["run"]),
+                    ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--client", "--test-bin-out"))
+    source = (ROOT / "rust/daemon/harness/database_tests.py").read_text(encoding="utf-8")
+    name = re.search(r'^CLIENT_TEST_BIN = "([\w-]+)"$', source, re.M)[1]
+    assert f"-Destination 'rust/target/storage-test/{name}'" in client["run"]
+    assert f"rust/target/storage-test/{name}" in fixture_steps[
+        "Retain daemon storage test executable"]["with"]["path"].split()
     # No job builds, keeps or fetches the debug bind fixture any more: no
     # step names its artifact, and outside the Rust job (whose PR precheck
     # runs its own debug build) none reads or writes rust/target/debug.
