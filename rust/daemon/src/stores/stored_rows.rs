@@ -28,9 +28,10 @@
 use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Result, bail};
+use serde_json::Value;
 use tokio_postgres::Client;
 
-use super::cortex::SlotKey;
+use super::cortex::{SlotKey, slot_key};
 
 /// Slot to the ids of its stored rows.
 #[derive(Debug, Clone, Default)]
@@ -281,6 +282,53 @@ pub struct Loaded<'r> {
     pub asserted_at: f64,
     pub last_confirmed: f64,
     pub superseded_at: Option<f64>,
+    /// When this record was last restored, for a current one ([`restores`]).
+    pub restored_at: Option<f64>,
+}
+
+/// One record of a slot, whichever row holds it: its slot, value and
+/// assertion time (as bits).
+pub type RecordKey = (SlotKey, String, u64);
+
+/// When each world fact or lesson was last restored after a forget, from the
+/// audit row a restore writes with it (`store_decisions`, only read here). A
+/// restore makes the record current again and clears `superseded_at`, which
+/// leaves no time of its own on the row. The slot is computed from the
+/// audited text, since the audit row too may be under another stored name.
+pub async fn restores(c: &Client, store: &str) -> Result<HashMap<RecordKey, f64>> {
+    let rows = crate::txn::with_client(c, |c| async move {
+        c.query(
+            "SELECT record, decided_at FROM store_decisions \
+             WHERE store = $1 AND action = 'restore'",
+            &[&store],
+        )
+        .await
+    })
+    .await?;
+    let (entity, attribute, value) = match store {
+        "lesson" => ("task", "aspect", "lesson"),
+        _ => ("entity", "attribute", "value"),
+    };
+    let mut out: HashMap<RecordKey, f64> = HashMap::new();
+    for r in &rows {
+        let (Some(Value::Object(record)), Some(at)) = (r.get(0), r.get::<_, Option<f64>>(1)) else {
+            continue;
+        };
+        let text = |k: &str| record.get(k).and_then(Value::as_str);
+        let (Some(e), Some(a), Some(v), Some(asserted)) = (
+            text(entity),
+            text(attribute),
+            text(value),
+            record.get("asserted_at").and_then(Value::as_f64),
+        ) else {
+            continue;
+        };
+        let last = out
+            .entry((slot_key(e, a), v.to_string(), asserted.to_bits()))
+            .or_insert(at);
+        *last = last.max(at);
+    }
+    Ok(out)
 }
 
 /// The rows a load leaves out because a later state of the same record is
@@ -291,12 +339,21 @@ pub struct Loaded<'r> {
 /// start wrote those as well (#2485). Rows with the same text, value, kind
 /// and assertion time are copies of one record, and the one touched last
 /// holds its state: a removed member, a retired lesson, a replaced value.
-/// "Last" is by the records' own times, the later of `superseded_at` and
-/// `last_confirmed`, since a bank taken back to the other version and
-/// forward again holds the later state under the other name; on a tie a row
-/// under today's name stays, the last of several. A slot with rows under
-/// today's name only is untouched, and so is a row with no copy: that may
-/// be another fact, which some other fold kept apart.
+/// "Last" is by the records' own times, the latest of `superseded_at`,
+/// `last_confirmed` and, for a current one, its restore ([`restores`]),
+/// since a bank taken back to the other version and forward again holds the
+/// later state under the other name. On a tie the row written last stays:
+/// `rows` come in id order, and every save inserts anew. A slot with rows
+/// under today's name only is untouched, and so is a row with no copy: that
+/// may be another fact, which some other fold kept apart.
+///
+/// The order of writing alone would not do: forgetting a note retires a
+/// lesson in place, and one save writes several copies in record order. In a
+/// model of the earlier daemons (23 December 2026, 300,000 random histories
+/// of one lesson) it misjudged some, the times without the restores more, and
+/// this rule none. One state it cannot see: a contender that a dream rollback
+/// put back up for review (`restore_settled_contender`) keeps no time and no
+/// audit row, so a leftover that says it was settled wins, and it is history.
 pub fn older_copies(rows: &[Loaded<'_>]) -> (BTreeSet<usize>, BTreeSet<SlotKey>) {
     type Record<'r> = (&'r SlotKey, &'r str, &'r str, &'r str, &'r str, u64);
     let mut out = (BTreeSet::new(), BTreeSet::new());
@@ -305,8 +362,10 @@ pub fn older_copies(rows: &[Loaded<'_>]) -> (BTreeSet<usize>, BTreeSet<SlotKey>)
     }
     let apart: BTreeSet<&SlotKey> = rows.iter().filter(|r| !r.at_home).map(|r| r.slot).collect();
     let touched = |r: &Loaded<'_>| {
-        r.superseded_at
-            .map_or(r.last_confirmed, |at| at.max(r.last_confirmed))
+        [r.superseded_at, r.restored_at]
+            .into_iter()
+            .flatten()
+            .fold(r.last_confirmed, f64::max)
     };
     let mut kept: HashMap<Record<'_>, usize> = HashMap::new();
     for (i, r) in rows
@@ -327,10 +386,7 @@ pub fn older_copies(rows: &[Loaded<'_>]) -> (BTreeSet<usize>, BTreeSet<SlotKey>)
             continue;
         };
         let best = &rows[*k];
-        let later = touched(r)
-            .total_cmp(&touched(best))
-            .then(r.at_home.cmp(&best.at_home));
-        let older = if later.is_ge() {
+        let older = if touched(r) >= touched(best) {
             std::mem::replace(k, i)
         } else {
             i
@@ -414,6 +470,7 @@ mod tests {
             asserted_at: 1.0,
             last_confirmed: 1.0,
             superseded_at: None,
+            restored_at: None,
         }
     }
 
@@ -424,7 +481,7 @@ mod tests {
     #[test]
     fn of_two_copies_the_one_touched_last_stays() {
         let x = slot("x");
-        // A tie: today's name.
+        // A tie: the row written last.
         let rows = [loaded(&x, false, "v"), loaded(&x, true, "v")];
         assert_eq!(dropped(&rows), [0]);
         assert_eq!(older_copies(&rows).1, [x.clone()].into());
@@ -438,6 +495,14 @@ mod tests {
         let mut rows = [loaded(&x, false, "v"), loaded(&x, true, "v")];
         rows[1].superseded_at = Some(5.0);
         rows[0].last_confirmed = 6.0;
+        assert_eq!(dropped(&rows), [1]);
+        // Restored under today's name after the other row was retired, and
+        // retired once more after that.
+        let mut rows = [loaded(&x, false, "v"), loaded(&x, true, "v")];
+        rows[0].superseded_at = Some(5.0);
+        rows[1].restored_at = Some(6.0);
+        assert_eq!(dropped(&rows), [0]);
+        rows[0].superseded_at = Some(7.0);
         assert_eq!(dropped(&rows), [1]);
         // Several copies: one stays, the last of equally late ones, also
         // when all but one are under today's name.

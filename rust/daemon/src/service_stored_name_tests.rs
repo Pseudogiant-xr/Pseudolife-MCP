@@ -257,6 +257,24 @@ impl Bank {
         self.try_forget(scope, entity).await.unwrap()
     }
 
+    /// `memory_graph_review(action="restore_slot")` at one slot.
+    async fn restore(
+        &self,
+        store: crate::graph_review_tools::slots::Store,
+        entity: &str,
+        attribute: &str,
+    ) -> Value {
+        crate::graph_review_tools::slots::restore_for_test(
+            &self.shadow.service,
+            &self.ready,
+            store,
+            entity,
+            attribute,
+        )
+        .await
+        .unwrap()
+    }
+
     /// `memory_forget(scope="memory", text=note)`.
     async fn forget_note(&self, note: &str) -> Result<Value, String> {
         let args = json!({"text": note});
@@ -1469,8 +1487,14 @@ async fn db_a_row_never_loaded_is_not_deleted() {
     assert!(crate::txn::commit_outcome_unknown());
     bank.shadow.service.ensure_init_inner().await.unwrap();
     assert!(!crate::txn::commit_outcome_unknown());
+    // The refusal does not repeat: an unrelated fact saves, and so does the
+    // refused one.
+    bank.set("unrelated", "saved").await;
+    assert!(bank.clean());
     bank.set(GREEK, "greek").await;
+    assert!(bank.clean() && !crate::txn::commit_outcome_unknown());
     bank.restart().await;
+    assert_eq!(bank.value("unrelated").as_deref(), Some("saved"));
     assert_eq!(bank.value(MICRO).as_deref(), Some("unseen"));
     assert_eq!(bank.value(GREEK).as_deref(), Some("greek"));
     bank.close().await;
@@ -1638,5 +1662,116 @@ async fn db_a_partial_save_takes_a_waiting_neighbour_along() {
         bank.rows("facts", MICRO).await,
         vec![row("new", "current"), row("old", "superseded")]
     );
+    bank.close().await;
+}
+
+/// The same when both copies come from one save: the earlier version read
+/// the leftover back, the user forgot the lesson again and then restored it,
+/// so a retired and a current copy were written together.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_restore_stands_among_copies_of_one_save() {
+    use crate::graph_review_tools::slots::Store;
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    bank.world(MICRO, "1", 1000.0).await;
+    bank.lesson(MICRO, "measure", 1000.0).await;
+    for table in ["world_facts", "lessons"] {
+        bank.copy_rows(table, OTHER_NAME).await;
+    }
+    bank.forget("world", MICRO).await;
+    bank.forget("lesson", MICRO).await;
+    // The retired copy the second forget left beside the restored one.
+    let home = crate::stores::cortex::norm_key(MICRO);
+    for (store, table, attribute) in [
+        (Store::World, "world_facts", "speed"),
+        (Store::Lesson, "lessons", "approach"),
+    ] {
+        let columns = bank.copied_columns(table).await;
+        let retired = format!("retired {table}");
+        bank.shadow
+            .exec(&format!(
+                "INSERT INTO {table} (entity_norm, value, {columns}) SELECT '{retired}', value, \
+                 {columns} FROM {table} WHERE entity_norm = '{home}'"
+            ))
+            .await;
+        let out = bank.restore(store, MICRO, attribute).await;
+        assert_eq!(out["restored"], json!(1), "{out}");
+        bank.shadow
+            .exec(&format!(
+                "UPDATE {table} SET entity_norm = '{home}' WHERE entity_norm = '{retired}'"
+            ))
+            .await;
+    }
+    bank.restart().await;
+    assert_eq!(bank.world_current(MICRO), ["1"]);
+    assert_eq!(bank.lesson_current(MICRO), ["measure"]);
+    bank.autosave().await;
+    bank.restart().await;
+    assert!(bank.clean());
+    for (table, value) in [("world_facts", "1"), ("lessons", "measure")] {
+        assert_eq!(
+            bank.rows(table, MICRO).await,
+            vec![row(value, "current")],
+            "{table}"
+        );
+    }
+    bank.shadow.exec("DELETE FROM store_decisions").await;
+    bank.close().await;
+}
+
+/// A restore gives a retired world fact or lesson back without a time of its
+/// own on the row. The row an earlier version left behind may say it was
+/// retired after that record was last confirmed: the restore was later, so
+/// the record stays current. Retired once more, it stays retired.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_leftover_does_not_undo_a_restore() {
+    use crate::graph_review_tools::slots::Store;
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    for retired_again in [false, true] {
+        bank.world(MICRO, "1", 1000.0).await;
+        bank.lesson(MICRO, "measure", 1000.0).await;
+        bank.forget("world", MICRO).await;
+        bank.forget("lesson", MICRO).await;
+        // Retired under the other name; that version then wrote the
+        // restored copy beside it.
+        for table in ["world_facts", "lessons"] {
+            bank.copy_rows(table, OTHER_NAME).await;
+        }
+        for (store, attribute) in [(Store::World, "speed"), (Store::Lesson, "approach")] {
+            let out = bank.restore(store, MICRO, attribute).await;
+            assert_eq!(out["restored"], json!(1), "{out}");
+        }
+        if retired_again {
+            bank.forget("world", MICRO).await;
+            bank.forget("lesson", MICRO).await;
+        }
+        bank.restart().await;
+        let (status, served) = match retired_again {
+            true => ("retired", 0),
+            false => ("current", 1),
+        };
+        assert_eq!(bank.world_current(MICRO).len(), served);
+        assert_eq!(bank.lesson_current(MICRO).len(), served);
+        bank.autosave().await;
+        bank.restart().await;
+        assert!(bank.clean());
+        assert_eq!(
+            bank.rows("world_facts", MICRO).await,
+            vec![row("1", status)]
+        );
+        assert_eq!(
+            bank.rows("lessons", MICRO).await,
+            vec![row("measure", status)]
+        );
+        bank.shadow
+            .exec("DELETE FROM world_facts; DELETE FROM lessons; DELETE FROM store_decisions")
+            .await;
+        bank.restart().await;
+    }
     bank.close().await;
 }

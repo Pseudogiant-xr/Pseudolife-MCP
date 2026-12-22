@@ -17,7 +17,7 @@ use tokio_postgres::Client;
 
 use crate::stores::cortex::{SlotKey, dot_f32, norm_key, slot_key, unit_f32};
 use crate::stores::stored_rows::{
-    Live, Loaded, Saved, StoredRows, Table, clear, leftovers, older_copies, without,
+    Live, Loaded, Saved, StoredRows, Table, clear, leftovers, older_copies, restores, without,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -631,6 +631,14 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
             version: r.get(23),
         });
     }
+    let restored = match at_home.iter().all(|home| *home) {
+        true => Default::default(),
+        false => restores(client, "lesson").await?,
+    };
+    let restored_at = |r: &LessonRecord| {
+        let record = (r.key.clone(), r.value.clone(), r.asserted_at.to_bits());
+        (r.status == "current").then(|| restored.get(&record).copied())?
+    };
     let (copies, mut dirty_slots) = older_copies(
         &records
             .iter()
@@ -645,6 +653,7 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
                 asserted_at: r.asserted_at,
                 last_confirmed: r.last_confirmed,
                 superseded_at: r.superseded_at,
+                restored_at: restored_at(r),
             })
             .collect::<Vec<_>>(),
     );

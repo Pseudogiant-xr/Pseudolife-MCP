@@ -488,6 +488,28 @@ async fn write_restore_decision(
     .map_err(internal)
 }
 
+/// [`restore`] as a test calls it.
+#[cfg(test)]
+pub(crate) async fn restore_for_test(
+    svc: &Service,
+    ready: &Ready,
+    store: Store,
+    entity: &str,
+    attribute: &str,
+) -> Result<Value, ToolError> {
+    let ws = ready.write.lock().await;
+    let caller = Caller {
+        header_session: None,
+        transport_session: None,
+    };
+    let w = Writer {
+        ws: &ws,
+        caller: &caller,
+        writer: "fixture",
+    };
+    restore(svc, ready, &w, store, entity, Some(attribute)).await
+}
+
 /// `service.lesson_restore` / `world_restore` with `decided_by="agent"`.
 async fn restore(
     svc: &Service,

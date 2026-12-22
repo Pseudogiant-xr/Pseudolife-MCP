@@ -704,6 +704,7 @@ async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
                 asserted_at: r.asserted_at,
                 last_confirmed: r.last_confirmed,
                 superseded_at: r.superseded_at,
+                restored_at: None,
             })
             .collect::<Vec<_>>(),
     );

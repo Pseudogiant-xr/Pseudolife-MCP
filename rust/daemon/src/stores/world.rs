@@ -19,7 +19,7 @@ use crate::read::cortex_search::{decay_factor, normalize_class, ttl};
 use crate::stores::cortex::{SlotKey, dot_f32, norm_key, slot_key, unit_f32};
 use crate::stores::cortex_write::norm_value;
 use crate::stores::stored_rows::{
-    Live, Loaded, Saved, StoredRows, Table, clear, leftovers, older_copies, without,
+    Live, Loaded, Saved, StoredRows, Table, clear, leftovers, older_copies, restores, without,
 };
 
 /// `world_cortex.ORIGIN`.
@@ -515,6 +515,14 @@ pub async fn hydrate(client: &Client) -> Result<WorldStore> {
         at_home.push(rec.key.0 == r.get::<_, String>(26) && rec.key.1 == r.get::<_, String>(27));
         records.push(rec);
     }
+    let restored = match at_home.iter().all(|home| *home) {
+        true => Default::default(),
+        false => restores(client, "world").await?,
+    };
+    let restored_at = |r: &WorldRecord| {
+        let record = (r.key.clone(), r.value.clone(), r.asserted_at.to_bits());
+        (r.status == "current").then(|| restored.get(&record).copied())?
+    };
     let (copies, mut dirty) = older_copies(
         &records
             .iter()
@@ -529,6 +537,7 @@ pub async fn hydrate(client: &Client) -> Result<WorldStore> {
                 asserted_at: r.asserted_at,
                 last_confirmed: r.last_confirmed,
                 superseded_at: r.superseded_at,
+                restored_at: restored_at(r),
             })
             .collect::<Vec<_>>(),
     );
