@@ -121,10 +121,12 @@ activation and authenticated bank access before accepting the change.
 Use Docker Compose with support for `!override`. Save the printed
 `update --rollback-return <id>` command and keep that updater. Rollback
 checks the original configuration under the update lock and verifies
-bank access after recreation. If interrupted, run the same updater with
-`update` to recover the instructions. Restore the original checkout
-daemon before retrying an unfinished switch. After success, ordinary
-updates use releases and can apply PostgreSQL maintenance separately.
+bank access after recreation. If the switch stops partway, run the same
+updater with `update --check`. It finishes a switch whose daemon passes
+every check, and otherwise says what stopped it and prints the exact
+rollback command. Restore the original checkout daemon with it before
+retrying an unfinished switch. After success, ordinary updates use
+releases and can apply PostgreSQL maintenance separately.
 
 **Updating a host still on the Python daemon.** A release-mode
 `pseudolife-mcp update` moves a Docker host still on the Python daemon to

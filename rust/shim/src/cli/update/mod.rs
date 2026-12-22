@@ -514,21 +514,39 @@ pub(crate) fn version_key(v: &str) -> Option<Vec<u64>> {
 pub(crate) struct UpdateLock {
     held: Option<(os_lock::Lock, PathBuf)>,
 }
+/// Why the lock was not taken.
+pub(crate) enum LockRefusal {
+    /// Its holder's pid, or `unknown`.
+    Held(String),
+    Denied,
+}
+impl From<LockRefusal> for UpdateError {
+    fn from(refusal: LockRefusal) -> Self {
+        Self::usage(match refusal {
+            LockRefusal::Held(holder) => format!(
+                "another pseudolife-mcp update is running (pid {holder}); nothing was changed. Run this again when it has finished"
+            ),
+            LockRefusal::Denied => {
+                "cannot take the update lock; check the data directory's access and retry".into()
+            }
+        })
+    }
+}
 impl UpdateLock {
     pub fn acquire() -> Result<Self> {
-        Self::acquire_in(&data_dir(), None)
+        Self::acquire_borrowing(None)
     }
     pub fn acquire_borrowing(from: Option<&str>) -> Result<Self> {
-        Self::acquire_in(&data_dir(), from)
+        Self::take(&data_dir(), from).map_err(release::lock_refused)
     }
+    #[cfg(test)]
     pub(crate) fn acquire_in(directory: &Path, borrow_from: Option<&str>) -> Result<Self> {
+        Self::take(directory, borrow_from).map_err(UpdateError::from)
+    }
+    fn take(directory: &Path, borrow_from: Option<&str>) -> std::result::Result<Self, LockRefusal> {
         let mut lock = os_lock::Lock::new(directory.join("update.lock"));
         let pid = directory.join("update.lock.pid");
-        if !lock.acquire().map_err(|_| {
-            UpdateError::usage(
-                "cannot take the update lock; check the data directory's access and retry",
-            )
-        })? {
+        if !lock.acquire().map_err(|_| LockRefusal::Denied)? {
             let holder = fs::read_to_string(&pid).unwrap_or_default();
             let holder =
                 if !holder.trim().is_empty() && holder.trim().bytes().all(|b| b.is_ascii_digit()) {
@@ -541,9 +559,7 @@ impl UpdateLock {
                 // its pid file stays as it is.
                 return Ok(Self { held: None });
             }
-            return Err(UpdateError::usage(format!(
-                "another pseudolife-mcp update is running (pid {holder}); nothing was changed. Run this again when it has finished"
-            )));
+            return Err(LockRefusal::Held(holder.to_owned()));
         }
         let _ = fs::write(&pid, format!("{}\n", std::process::id()));
         Ok(Self {
@@ -1016,12 +1032,11 @@ impl Update {
     }
     // Entry and full handoff run before run_unattended opens its step log.
     fn check_early_return_recovery(&mut self) -> Result<()> {
-        let result = self.check_return_recovery();
-        if self.o.unattended {
-            result.map_err(unattended::log_early_failure)
+        self.recover_return(if self.o.unattended {
+            unattended::log_failure
         } else {
-            result
-        }
+            |_| None
+        })
     }
 
     pub fn execute(&mut self) -> Result<()> {
@@ -1032,8 +1047,7 @@ impl Update {
         }
         if let Some(id) = self.o.rollback_return.clone() {
             let lock = UpdateLock::acquire()?;
-            lock.inherit_by_children()?;
-            return self.rollback_return(&id);
+            return self.rollback_return(&id, &lock);
         }
         if self.o.return_to_release || release::return_pending() {
             let lock = if self.o.unattended {

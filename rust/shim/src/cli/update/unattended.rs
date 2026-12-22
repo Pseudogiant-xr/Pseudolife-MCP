@@ -44,12 +44,20 @@ pub(crate) fn log_line(text: &str) {
 /// Before the step log opens, keep the original cause and exit status even
 /// if the same access problem prevents recording the failure.
 pub(super) fn log_early_failure(mut error: UpdateError) -> UpdateError {
-    if append_line(&format!("stopped: {error}")).is_err() {
-        error.message.push_str(&format!(
-            "\nCould not record the failure in {LOG_NAME}. Check file access and free disk space."
-        ));
+    if let Some(note) = log_failure(&error.message) {
+        error.message.push('\n');
+        error.message.push_str(&note);
     }
     error
+}
+
+/// Records why a run stopped, or answers that it could not.
+pub(super) fn log_failure(text: &str) -> Option<String> {
+    append_line(&format!("stopped: {text}")).err().map(|_| {
+        format!(
+            "Could not record the failure in {LOG_NAME}. Check file access and free disk space."
+        )
+    })
 }
 
 fn append_line(text: &str) -> std::io::Result<()> {

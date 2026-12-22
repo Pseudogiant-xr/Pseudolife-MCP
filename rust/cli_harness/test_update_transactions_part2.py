@@ -13,15 +13,15 @@ stopped line. An unavailable log records nothing. The final column counts
 notice attempts, even if the daemon refuses delivery.
 
 Lock           Log        Opt-in    Journal      Exit  Text                         Notices
-cannot open    writable   -         any             2  lock access and retry              0
+cannot open    writable   -         any             2  lock access (retry, no journal)    0
 cannot open    failed     -         any             2  same plus log failure              0
 held           failed     -         pending         1  holder and log failure             0
 held           failed     probed    none            1  holder and log failure             0
 held           writable   -         pending         4  holder and retry                   0
 held           writable   true      none            4  holder and retry                   1*
 held           writable   false/down none           4  holder and retry                   0
-free           any        -         invalid         2  restore record (+ log failure)     0
-free           any        -         interrupted   1/2  rollback command or conflict       0
+free           any        -         invalid         2  names the record (+ log failure)   0
+free           any        -         interrupted   1/2  cause, then rollback command       0
 owned          failed     -         clear           1  file access and disk space         0
 owned          writable   down      clear           2  did not answer /health            0
 owned          writable   false     clear,newer     4  unattended_daemon is off           0
@@ -99,6 +99,7 @@ from .update_transactions_support import (
     SERVICE,
     CHECKOUT_SCHEMA_PLAN,
     ARCHIVED_PYTHON,
+    DOCKER,
     _native_binary,
     _await_file,
     _program,
@@ -3039,7 +3040,9 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
             else:
                 _edit(path, lambda s: s.update(failure="ambiguous_project_daemon"))
             refused = _return_arm(repo, env, binary, ["--json"])
-            assert refused.returncode != 0 and "to roll back" not in refused.stdout
+            # The rollback refuses the same state, which the message says beside its command.
+            assert refused.returncode != 0 and "--rollback-return" in refused.stdout
+            assert "The rollback makes the same check, so resolve this first." in refused.stdout
             assert pending.exists()
             return
         for retry in ([], ["--unattended"], args[:-1]):
@@ -3059,7 +3062,8 @@ def test_return_to_release_recovers_checkout(tmp_path, cut):
             content = overlay.read_text(encoding="utf-8")
             overlay.write_text(content.replace(record["rollback"]["tag"], "foreign"), encoding="utf-8")
             refused = _return_arm(repo, env, binary, ["--json"])
-            assert refused.returncode != 0 and "to roll back" not in refused.stdout
+            assert refused.returncode != 0 and "--rollback-return" in refused.stdout
+            assert "The rollback makes the same check, so resolve this first." in refused.stdout
             assert pending.exists()
             return
         commands = record["commands"]
@@ -3161,7 +3165,7 @@ def test_return_to_release_partial_rollback_names_checkout_replacement(tmp_path)
     ("held", "down", False, 4, "pid {pid}", 0),
     ("held", "on", True, 4, "pid {pid}", 0),
     ("held", "current", False, 4, "pid {pid}", 0),
-    ("free", "on", True, 2, "cannot read the return record", 0),
+    ("free", "on", True, 2, "Cannot read the return record", 0),
     *[(owner, health, False, code, message, count)
       for owner in ("free", "borrowed")
       for health, code, message, count in (
@@ -3249,9 +3253,11 @@ def test_scheduled_exit(tmp_path, lock, health, journal, code, diagnostic, posts
             assert recorded.count(diagnostic) == 1
         assert result.returncode == code and diagnostic in result.stdout
         if lock == "denied":
-            assert "check the data directory's access and retry" in result.stdout
+            # With a journal the words are the return's: nothing else can go on either.
+            advice = "nothing can finish or undo it" if journal else "check the data directory's access and retry"
+            assert advice in result.stdout
             if recorded:
-                assert "check the data directory's access and retry" in recorded
+                assert advice in recorded
         notices = path.with_name("notices.jsonl")
         sent = notices.read_text(encoding="utf-8") if notices.exists() else ""
         assert len(sent.splitlines()) == posts
@@ -3326,6 +3332,7 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             # Negotiate a newer version, then execute the actual client under the parent's lock.
             _newer_release(env, path, version=target, exec_client=binary,
                            archive="missing" if route == "fallback" else "ok")
+        several = "lists more than one daemon container"
         retry = ["--rollback-return", activation]
         cmd = [binary, "update", "--json"]
         log = Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "unattended-update.log"
@@ -3491,10 +3498,10 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
         if contended or ambiguous:
             assert not _native_requests(env)
             if ambiguous:
-                assert scheduled.returncode == 2 and "Recovery is pending" in output
+                assert scheduled.returncode == 2 and several in output
                 assert f"--rollback-return {activation}" in output
                 cause, = [step.removeprefix("WARNING: ") for step in json.loads(output)["steps"]
-                          if "Recovery is pending" in step]
+                          if several in step]
                 if route == "child":
                     assert "Áé" in cause
                 command, = [line for line in cause.splitlines() if "--rollback-return" in line]
@@ -3512,7 +3519,7 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             assert _labels(path)["org.pseudolife.activation"] == activation
             if ambiguous:
                 for args in ([], retry):
-                    assert "Recovery is pending" in run(*args).stdout
+                    assert several in run(*args).stdout
                     assert pending.exists()
                     assert logged() == both
                 _edit(path, lambda s: s.update(failure=""))
@@ -3550,7 +3557,6 @@ def _return_refusal(run, args, path, selection, accepted, *messages):
     refused = run(*args)
     assert refused.returncode == 2, refused.stdout
     assert snapshot() == before
-    assert "Recovery is pending" not in refused.stdout
     for text in messages:
         assert text in refused.stdout, refused.stdout
 
@@ -3566,14 +3572,14 @@ def _return_refusal(run, args, path, selection, accepted, *messages):
     ("env", "Compose environment: expected only checkout ops/.env, found different file list"),
     ("marker", "release digest: expected a string, found missing or unreadable"),
     ("future", "client version: expected support for the target, found newer target"),
-    ("receipt", "receipt activation: expected requested ID, found mismatch"),
-    ("image", "rollback image: expected readable ID, found inspection failure"),
+    ("receipt", "The receipt records a different activation from the one requested."),
+    ("image", "Stopped while looking up the rollback image."),
     ("removed", "return container: expected present, found absent"),
-    ("missing-source", "rollback container: expected present, found absent"),
-    ("inspection", "rollback inspection: expected container details, found unreadable response"),
-    ("moved", "receipt: expected matching release, found different daemon and no journal"),
-    ("stale", "receipt: expected matching release, found different daemon and no journal"),
-    ("repeated", "receipt: expected matching release, found different daemon and no journal"),
+    ("missing-source", "There is no daemon container."),
+    ("inspection", "Stopped while reading the daemon container's details from Docker."),
+    ("moved", "There is nothing here to roll back with this receipt."),
+    ("stale", "There is nothing here to roll back with this receipt."),
+    ("repeated", "There is nothing here to roll back with this receipt."),
     ("matching", None),
 ])
 def test_return_to_release_refusal_guidance(tmp_path, case, message):
@@ -3653,7 +3659,11 @@ raise SystemExit(subprocess.call([{env["PSEUDOLIFE_DOCKER"]!r}, *sys.argv[1:]]))
                     state["config"]["services"][SERVICE]["environment"]["LATER"] = secret
         path.write_text(json.dumps(state))
         assert not (accepted.parent / "pending-return").exists()
-        _return_refusal(run, args, path, selection, accepted, message, "No daemon replacement")
+        switching = args[0] == "--return-to-release"
+        _return_refusal(run, args, path, selection, accepted, message, "The switch did not start. It did not replace the "
+                        "daemon" if switching else "This command changed nothing.")
+        # Without a journal there is nothing to finish and nothing to undo.
+        assert "to roll back:" not in run(*args).stdout
 
 
 @pytest.mark.parametrize("case", ["rollback", "reconcile", "rerun", "endpoint", "offline", "changed", "retired"])
@@ -3691,7 +3701,7 @@ raise SystemExit(1)
 """))
             failed = run("--check")
             assert (repo / "docker-offline").exists() and pending.read_bytes() == journal
-            assert failed.returncode == 2 and "start Docker" in failed.stdout
+            assert failed.returncode == 2 and "Docker did not answer. Start Docker" in failed.stdout
             env["PSEUDOLIFE_DOCKER"] = docker
             assert "--rollback-return" in run("--check").stdout
             assert pending.read_bytes() == journal
@@ -3723,8 +3733,8 @@ raise SystemExit(1)
                 changed = json.dumps(other).encode()
                 accepted.write_bytes(changed)
                 _return_refusal(run, ["--check", "--tag", "0.31.0"], path, selection, accepted,
-                                "docker-compose.release-accepted.json conflicts", "Neither selection was overwritten",
-                                "Recovery journal retained")
+                                "docker-compose.release-accepted.json holds a selection", "This command changed nothing.",
+                                "--rollback-return")
                 assert pending.read_bytes() == journal and accepted.read_bytes() == changed
                 accepted.write_bytes(original_release)
             if case == "retired":
@@ -3775,3 +3785,542 @@ def test_return_to_release_unschedule(tmp_path):
         assert not timer.exists() and not token.exists() and pending.read_bytes() == journal
         assert "--rollback-return" in run("--check").stdout
         assert run("--unschedule").returncode == 0
+
+
+# What a failing return says (#2110). Once its journal exists the daemon may
+# have been replaced, so no shared helper's words may be shown, what was done
+# is stated and the recorded way back comes last. FAULT stands for a helper's
+# or Docker's own output. A fault picks one Docker call by its arguments, on
+# one side of the journal, and replies, or first changes the fixture.
+FAULT = "SENTINEL-shared-output"
+SHARED_WORDS = (FAULT, "othing was changed", "othing was deployed", "restore that service", "before updating",
+                "health gate", "running daemon is unaffected", "restore the original", "cannot inspect")
+FAULTY_DOCKER = '''
+import json,os,pathlib,shutil,sys
+_state=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"]);_rule=_state.with_name("fault.json");_hit=None
+engine=pathlib.Path(os.environ["PSEUDOLIFE_MCP_DATA_DIR"])/"update-engine";journal=engine/"pending-return"
+accepted=engine/"docker-compose.release-accepted.json"
+if _rule.exists():
+ _f=json.loads(_rule.read_text())
+ if _f["past"]==journal.exists() and set(_f["match"])<=set(sys.argv) and not set(_f["without"])&set(sys.argv):
+  _f["nth"]-=1;_rule.write_text(json.dumps(_f))
+  if _f["nth"]==-1:_hit=_f
+if _hit:
+ if _hit["change"]:
+  s=json.loads(_state.read_text());exec(_hit["change"]);_state.write_text(json.dumps(s))
+ if _hit["reply"] is not None:
+  sys.stdout.write(_hit["reply"]);sys.stderr.write("%s");raise SystemExit(_hit["code"])
+try:exec(compile(%r,"docker","exec"))
+except SystemExit:
+ if not (_hit and _hit["late"]):raise
+ sys.stderr.write("%s");raise SystemExit(1)
+'''
+
+
+def _faulty(tmp_path, env):
+    env["PSEUDOLIFE_DOCKER"] = str(_program(tmp_path / "faulty-docker", FAULTY_DOCKER % (FAULT, DOCKER, FAULT)))
+
+
+def _fault(path, *match, past=True, nth=0, without=(), reply=FAULT, code=1, change=None, late=False):
+    if change or late:
+        reply = None
+    path.with_name("fault.json").write_text(json.dumps({
+        "past": past, "match": match, "nth": nth, "without": without, "reply": reply, "code": code,
+        "change": change, "late": late}), encoding="utf-8")
+
+
+DAEMON = "pseudolife-mcp-daemon"
+LOOKED_AT = {"match": ("inspect", DAEMON), "without": ("-f",)}
+LISTED = {"match": ("ps", "pseudolife-daemon")}
+MAY = "the daemon may have been replaced"
+RELEASED = "The release daemon is in place."
+RESTORED = "The checkout daemon is back in place."
+STOPPED = 's["running"]["State"]["Running"]=False'
+UNKNOWN = 's["running"]["State"]["Running"]="unknown"'
+MOUNTED = 's["running"]["Mounts"].append({"Type":"bind","Source":"/x","Destination":"/x","RW":True})'
+KEPT = 'journal.rename(engine/"kept-journal");journal.mkdir();(journal/"x").touch()'
+OTHER = ('accepted.write_text(json.dumps({"services":{"pseudolife-daemon":{"labels":'
+         '{"org.pseudolife.engine":"rust","org.pseudolife.activation":"c"*32}}}}))')
+
+
+def _quoted(value):
+    return "'" + str(value).replace("'", "''" if os.name == "nt" else "'\"'\"'") + "'"
+
+
+def _command(binary, arguments, url):
+    call = "& " if os.name == "nt" else ""
+    return f"{call}{_quoted(binary)} update {arguments} --daemon-url {_quoted(url)}"
+
+
+def _shell(command, repo, env, check=True):
+    shell = ([shutil.which("pwsh") or "pwsh", "-NoProfile", "-NonInteractive", "-Command"]
+             if os.name == "nt" else ["/bin/sh", "-ec"])
+    return subprocess.run([*shell, command], cwd=repo, env=env, check=check, timeout=60, capture_output=True,
+                          encoding="utf-8")
+
+
+def _everything(result, env, path):
+    """All a run can show: its streams, its report, the unattended log and the desktop notices."""
+    shown = [result.stdout, result.stderr]
+    for record in (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "unattended-update.log", path.with_name("notices.jsonl")):
+        if record.exists():
+            shown.append(record.read_text(encoding="utf-8"))
+    return "\n".join(shown)
+
+
+def _halted(result, env, path, said, back, code=1):
+    """The failure of a run whose journal exists: its own words, what was done, the way back last."""
+    assert result.returncode == code, result.stdout + result.stderr
+    shown = _everything(result, env, path)
+    for words in SHARED_WORDS:
+        assert words not in shown, shown
+    report = json.loads(result.stdout)
+    assert report["exit_code"] == code and not report["ok"]
+    message = report["steps"][-1]
+    assert message.startswith("WARNING: "), message
+    for text in said:
+        assert text in message, message
+    head, _, command = message.rpartition("\nto roll back:\n")
+    assert head and command == back, message
+    assert sum("to roll back" in step for step in report["steps"]) == 1
+    return message
+
+
+def _undo(state):
+    """What Docker itself no longer shows once the injected change is over."""
+    state["running"]["State"]["Running"] = True
+    state["running"]["Mounts"] = [m for m in state["running"]["Mounts"] if m["Destination"] != "/x"]
+
+
+def _return_switched(run, path, env, tag="0.31.0"):
+    assert run("--return-to-release", "--tag", tag).returncode == 0
+    return _labels(path)["org.pseudolife.activation"]
+
+
+SWITCH_FAULTS = {
+    "frozen config": ({"match": ("config",)}, "Stopped while checking the temporary Compose file", None),
+    "up": ({"match": ("up",)}, "Stopped while running Docker Compose", MAY),
+    "up after replacing": ({"match": ("up",), "late": True}, "Stopped while running Docker Compose", MAY),
+    "up without replacing": ({"match": ("up",), "reply": "", "code": 0},
+                             "The daemon is not the release daemon of this switch.", MAY),
+    "health": ("health", "Stopped while waiting for the daemon to pass its health check.", MAY),
+    "bank read": ("read", "Stopped while waiting for the daemon to pass its health check.", MAY),
+    "postgres ps": ({"match": ("ps", "pseudolife-pg")}, "asking Docker Compose for the PostgreSQL container", MAY),
+    "postgres changed": ({"match": ("ps", "pseudolife-pg"), "reply": "another-pg", "code": 0},
+                         "The PostgreSQL container changed.", MAY),
+    "image": ({"match": ("image", "inspect")}, "Stopped while looking up the rollback image.", MAY),
+    "acceptance unreadable": ({"match": ("image", "inspect"), "change": 'accepted.write_text("{")'},
+                              "Stopped while reading the accepted release selection.", MAY),
+    "overlay unreadable": ({"match": ("image", "inspect"), "change":
+                            '[f.write_text("{") for f in engine.glob("docker-compose.rollback-*")]'},
+                           "Stopped while reading the rollback overlay.", MAY),
+    "checkout selection": ({"match": ("image", "inspect"), "change":
+                            'f=pathlib.Path(s["config"]["selection"]);f.rename(f.with_name("kept-selection"))'},
+                           "Stopped while checking the checkout's accepted selection.", MAY),
+    "checkout config": ({"match": ("config",), "nth": 1}, "reading the checkout's Compose configuration", MAY),
+    "release config": ({"match": ("config",), "nth": 2}, "reading the release's Compose configuration", MAY),
+    "inspect": (LOOKED_AT, "Stopped while reading the daemon container's details from Docker.", MAY),
+    "stopped": ({**LOOKED_AT, "change": STOPPED}, "The daemon is stopped.", MAY),
+    "state unreadable": ({**LOOKED_AT, "change": UNKNOWN}, "Docker did not say whether the daemon is running.", MAY),
+    "daemon ps": (LISTED, "Stopped while asking Docker Compose for the daemon container.", RELEASED),
+    "none listed": ({**LISTED, "reply": "", "code": 0}, "lists no daemon container", RELEASED),
+    "several listed": ({**LISTED, "reply": "one\ntwo", "code": 0}, "lists more than one daemon container", RELEASED),
+    "mounts": ({**LOOKED_AT, "change": MOUNTED}, "comparing the daemon with its Compose project", RELEASED),
+    "accept": ({**LISTED, "change": "accepted.mkdir()"},
+               "Stopped while recording the release as accepted.", "The release may have been recorded as accepted."),
+    "clear": ({**LISTED, "change": KEPT},
+              "Stopped while removing the record of this switch.", "The release is recorded as accepted."),
+}
+
+
+@pytest.mark.parametrize("case", SWITCH_FAULTS)
+def test_return_to_release_failure_after_its_journal(tmp_path, case):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    fault, cause, changed = SWITCH_FAULTS[case]
+    with _return_host(tmp_path, fault if isinstance(fault, str) else "") as (repo, env, path, selection):
+        def run(*args):
+            return _return_arm(repo, env, binary, [*args, "--json", "--health-retries", "1"])
+
+        _edit(path, lambda s: s["config"].update(selection=str(selection)))
+        original, checkout = selection.read_bytes(), _labels(path)["org.pseudolife.activation"]
+        _faulty(tmp_path, env)
+        if isinstance(fault, dict):
+            _fault(path, *fault["match"], **{k: v for k, v in fault.items() if k != "match"})
+        # The command names the recorded address, which the default is not.
+        url = env.pop("PSEUDOLIFE_MCP_DAEMON_URL")
+        failed = run("--return-to-release", "--tag", "0.31.0", "--daemon-url", url)
+        engine = _accepted(env).parent
+        pending = engine / "pending-return"
+        kept = engine / "kept-journal"
+        record = json.loads((kept if kept.exists() else pending).read_text(encoding="utf-8"))
+        activation = record["candidate"]["labels"]["org.pseudolife.activation"]
+        back = _command(binary, f"--rollback-return {activation}", url)
+        message = _halted(failed, env, path, [cause, changed or "recorded as unfinished"], back)
+        assert pending.exists() and selection.exists() == (case != "checkout selection")
+        if changed is None:
+            assert "replaced" not in message and "in place" not in message
+        assert (RELEASED in message) == (changed not in (None, MAY)), message
+        assert ("to finish" in message) == (case == "clear")
+        # Undo only what the fault itself put in the way, then run what was printed.
+        path.with_name("fault.json").unlink(missing_ok=True)
+        _edit(path, _undo)
+        if case == "accept":
+            _accepted(env).rmdir()
+        elif case == "acceptance unreadable":
+            _accepted(env).unlink()
+        elif case == "overlay unreadable":
+            overlay, = engine.glob("docker-compose.rollback-*")
+            overlay.write_text(json.dumps({"services": {SERVICE: record["restore_service"]}}), encoding="utf-8")
+        elif case == "checkout selection":
+            selection.with_name("kept-selection").rename(selection)
+        elif case == "clear":
+            shutil.rmtree(pending)
+            kept.rename(pending)
+            finish, = [line for line in message.splitlines() if "--check" in line]
+            assert finish == _command(binary, "--check", url)
+            # Discovery is offline, so the check itself fails after finishing.
+            _shell(finish, repo, env, check=False)
+            assert not pending.exists() and _labels(path)["org.pseudolife.release"] == "0.31.0"
+        _shell(back, repo, env)
+        assert _labels(path)["org.pseudolife.activation"] == checkout
+        assert json.loads(path.read_text())["running"]["Image"] == "sha256:validated"
+        assert selection.read_bytes() == original and not pending.exists()
+
+
+ROLLBACK_FAULTS = {
+    "frozen config": ({"match": ("config",)}, "Stopped while checking the temporary Compose file", None, 2),
+    "up": ({"match": ("up",)}, "Stopped while running Docker Compose", MAY, 1),
+    "up after replacing": ({"match": ("up",), "late": True}, "Stopped while running Docker Compose", MAY, 1),
+    "up without replacing": ({"match": ("up",), "reply": "", "code": 0},
+                             "The daemon is not the recorded checkout daemon.", MAY, 2),
+    "inspect": (LOOKED_AT, "Stopped while reading the daemon container's details from Docker.", MAY, 2),
+    "daemon ps": (LISTED, "Stopped while asking Docker Compose for the daemon container.", MAY, 2),
+    "none listed": ({**LISTED, "reply": "", "code": 0}, "lists no daemon container", MAY, 2),
+    "several listed": ({**LISTED, "reply": "one\ntwo", "code": 0}, "Keep the source daemon release-container.", MAY, 2),
+    "stopped": ({**LOOKED_AT, "change": STOPPED}, "The daemon is stopped.", RESTORED, 2),
+    "mounts": ({**LOOKED_AT, "change": MOUNTED}, "comparing the daemon with its Compose project", RESTORED, 2),
+    "health": ({"match": ("up",), "change": 's["daemon_down"]=True'},
+               "Stopped while waiting for the daemon to pass its health check.", RESTORED, 1),
+    "docker silent": ({"match": ("inspect", "{{.Id}}", DAEMON)}, "Docker did not answer.", RESTORED, 2),
+    "final config": ({"match": ("config",), "nth": 1},
+                     "Stopped while reading the checkout's Compose configuration.", RESTORED, 2),
+    "final ps": ({**LISTED, "nth": 1}, "Stopped while asking Docker Compose for the daemon container.", RESTORED, 2),
+    "other acceptance": ({**LISTED, "nth": 1, "change": OTHER},
+                         "holds a selection that this switch neither wrote nor replaced", RESTORED, 2),
+    "clear": ({**LISTED, "nth": 1, "change": KEPT},
+              "Stopped while removing the record of this switch.", "The accepted release selection was moved aside.", 1),
+}
+
+
+@pytest.mark.parametrize("case", ROLLBACK_FAULTS)
+def test_return_to_release_failure_of_its_rollback(tmp_path, case):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    fault, cause, changed, code = ROLLBACK_FAULTS[case]
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        def run(*args):
+            return _return_arm(repo, env, binary, [*args, "--json", "--health-retries", "1"])
+
+        checkout = _labels(path)["org.pseudolife.activation"]
+        url = env["PSEUDOLIFE_MCP_DAEMON_URL"]
+        activation = _return_switched(run, path, env)
+        accepted = _accepted(env)
+        release = accepted.read_bytes()
+        _faulty(tmp_path, env)
+        _fault(path, *fault["match"], **{k: v for k, v in fault.items() if k != "match"})
+        failed = run("--rollback-return", activation)
+        back = _command(binary, f"--rollback-return {activation}", url)
+        message = _halted(failed, env, path, [cause, changed or "recorded as unfinished"], back, code)
+        assert (RESTORED in message) == (changed not in (None, MAY)), message
+        assert ("to finish" in message) == (case == "clear")
+        assert "An earlier switch" not in message
+        pending = accepted.parent / "pending-return"
+        assert pending.exists()
+        path.with_name("fault.json").unlink()
+        _edit(path, _undo)
+        if case == "health":
+            _edit(path, lambda s: s.update(daemon_down=False))
+        elif case == "other acceptance":
+            accepted.write_bytes(release)
+        elif case == "clear":
+            shutil.rmtree(pending)
+            pending.with_name("kept-journal").rename(pending)
+        _shell(back, repo, env)
+        assert _labels(path)["org.pseudolife.activation"] == checkout
+        assert not pending.exists() and not accepted.exists()
+
+
+RECOVERY_FAULTS = {
+    # The release daemon runs but was never accepted, so only a rollback is left.
+    "unfinished": (None, "This command cannot finish the recorded switch.", 1),
+    "docker silent": ({"match": ("inspect", "{{.Id}}", DAEMON)}, "Docker did not answer.", 2),
+    "config": ({"match": ("config",)}, "Stopped while reading the checkout's Compose configuration.", 2),
+    "daemon ps": (LISTED, "Stopped while asking Docker Compose for the daemon container.", 2),
+    "several listed": ({**LISTED, "reply": "one\ntwo", "code": 0}, "Keep the source daemon fixture-daemon.", 2),
+    "image": ({"match": ("image", "inspect")}, "Stopped while looking up the rollback image.", 2),
+    "address": ("address", "This switch was recorded for the daemon at ", 2),
+    "moved": ("moved", "The daemon is neither the recorded checkout daemon nor the recorded release daemon.", 2),
+    # The release was accepted and only the journal was left behind.
+    "accepted, unhealthy": ("unhealthy", "The daemon does not report that it is healthy.", 2),
+    "accepted, mounts": ({**LOOKED_AT, "change": MOUNTED}, "comparing the daemon with its Compose project", 2),
+    "accepted, clear": ({**LISTED, "change": KEPT}, "Stopped while removing the record of this switch.", 1),
+}
+
+
+@pytest.mark.parametrize("case", RECOVERY_FAULTS)
+def test_return_to_release_failure_of_its_recovery(tmp_path, case):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    fault, cause, code = RECOVERY_FAULTS[case]
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        def run(*args):
+            return _return_arm(repo, env, binary, [*args, "--json", "--health-retries", "1"])
+
+        checkout, url = _labels(path)["org.pseudolife.activation"], env["PSEUDOLIFE_MCP_DAEMON_URL"]
+        engine = _accepted(env).parent
+        pending = engine / "pending-return"
+        _faulty(tmp_path, env)
+        if case.startswith("accepted"):
+            _fault(path, *LISTED["match"], change=KEPT)
+        else:
+            _edit(path, lambda s: s.update(failure="health"))
+        assert run("--return-to-release", "--tag", "0.31.0").returncode == 1
+        activation = _labels(path)["org.pseudolife.activation"]
+        path.with_name("fault.json").unlink(missing_ok=True)
+        if case.startswith("accepted"):
+            assert _accepted(env).exists()
+            shutil.rmtree(pending)
+            (engine / "kept-journal").rename(pending)
+        _edit(path, lambda s: s.update(failure="health" if fault == "unhealthy" else ""))
+        if fault == "address":
+            del env["PSEUDOLIFE_MCP_DAEMON_URL"]
+        elif fault == "moved":
+            _edit(path, lambda s: s["running"]["Config"]["Labels"].update({"org.pseudolife.activation": "c" * 32}))
+        journal, before = pending.read_bytes(), json.loads(path.read_text())["running"]
+        back = _command(binary, f"--rollback-return {activation}", url)
+        # Every entry says the same: a plain update, a check and a scheduled run.
+        for args in ([], ["--check"], ["--unattended", "--tag", "0.31.0"]):
+            if isinstance(fault, dict):
+                _fault(path, *fault["match"], **{k: v for k, v in fault.items() if k != "match"})
+            result = run(*args)
+            message = _halted(result, env, path, [cause], back, code)
+            path.with_name("fault.json").unlink(missing_ok=True)
+            if case == "accepted, clear":
+                assert "may still be there" in message
+                shutil.rmtree(pending)
+                (engine / "kept-journal").rename(pending)
+            else:
+                assert "This command changed nothing. An earlier switch to release 0.31.0" in message
+            _edit(path, _undo)
+            finish = _command(binary, "--check", url)
+            assert (finish in message) == (case in ("accepted, clear", "address")), message
+            assert pending.read_bytes() == journal
+            state = json.loads(path.read_text())
+            assert state["running"] == before and stages(state) == ["pull", "backup", "tag", "up"]
+        log = (Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "unattended-update.log").read_text(encoding="utf-8")
+        assert log.count("stopped: ") == 1 and log.rstrip().endswith(back)
+        if fault == "moved":
+            _edit(path, lambda s: s["running"]["Config"]["Labels"].update({"org.pseudolife.activation": activation}))
+        _edit(path, lambda s: s.update(failure=""))
+        _shell(back, repo, env)
+        assert _labels(path)["org.pseudolife.activation"] == checkout and not pending.exists()
+
+
+PREPARATION_FAULTS = {
+    # The decisive control: the same lookup may keep the shared words here.
+    "daemon ps": (LISTED, "restore that service in this Compose project before updating", 2),
+    "postgres ps": ({"match": ("ps", "pseudolife-pg")}, "restore that service in this Compose project", 2),
+    "docker silent": ({"match": ("inspect", "{{.Id}}", DAEMON)}, "start Docker", 2),
+    "inspect": (LOOKED_AT, "return inspection: ", 2),
+    "project config": ({"match": ("config",)}, "cannot resolve the Compose project", 2),
+    "checkout config": ({"match": ("config",), "nth": 1}, "cannot resolve the original checkout", 2),
+    "pull": ({"match": ("pull",)}, "docker pull", 1),
+    "published image": ({"match": ("image", "inspect")}, "published image: ", 2),
+    "image schema": ({"match": ("run", "--schema-version")}, "schema version", 2),
+    "backup": ("backup", "", None),
+    "check-config": ({"match": ("run", "check-config")}, "could not check this bank's configuration", 1),
+    "provision": ({"match": ("run", "provision")}, "", 1),
+    "tag": ({"match": ("tag",)}, "could not tag the running image for rollback", 1),
+    "recheck postgres": ({"match": ("ps", "pseudolife-pg"), "nth": 2},
+                         "Stopped while asking Docker Compose for the PostgreSQL container.", 2),
+    "recheck config": ({"match": ("config",), "nth": 2}, "reading the checkout's Compose configuration", 2),
+    "recheck stopped": ({**LOOKED_AT, "nth": 2, "change": STOPPED}, "found stopped. Start the daemon and retry", 2),
+    "recheck replaced": ({**LOOKED_AT, "nth": 2, "change": STOPPED + ';s["running"]["Id"]="other"'},
+                         "found a stopped container.", 2),
+}
+
+
+@pytest.mark.parametrize("case", PREPARATION_FAULTS)
+def test_return_to_release_failure_before_its_journal(tmp_path, case):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    fault, words, code = PREPARATION_FAULTS[case]
+    with _return_host(tmp_path, fault if isinstance(fault, str) else "") as (repo, env, path, selection):
+        accepted = _accepted(env)
+        accepted.parent.mkdir(parents=True, exist_ok=True)
+        previous = {"services": {SERVICE: {"image": "x", "labels": {
+            "org.pseudolife.engine": "rust", "org.pseudolife.activation": "b" * 32}}}}
+        accepted.write_text(json.dumps(previous), encoding="utf-8")
+        _faulty(tmp_path, env)
+        if isinstance(fault, dict):
+            _fault(path, *fault["match"], past=False, **{k: v for k, v in fault.items() if k != "match"})
+        before = json.loads(path.read_text())["running"]
+        kept = [selection.read_bytes(), accepted.read_bytes()]
+        failed = _return_arm(repo, env, binary, ["--return-to-release", "--tag", "0.31.0", "--json"])
+        assert failed.returncode == (code or failed.returncode) != 0, failed.stdout
+        message = json.loads(failed.stdout)["steps"][-1]
+        assert words in message, message
+        assert message.endswith("The switch did not start. It did not replace the daemon or change its selection "
+                                "files or the bank's contents."), message
+        assert "to roll back" not in message
+        assert not (accepted.parent / "pending-return").exists()
+        assert [selection.read_bytes(), accepted.read_bytes()] == kept
+        state = json.loads(path.read_text())
+        assert "up" not in stages(state) and not state.get("pg_ups")
+        if "change" not in (fault if isinstance(fault, dict) else {}):
+            assert state["running"] == before
+        assert ("Start the daemon" in message) == (case == "recheck stopped")
+
+
+def test_return_to_release_names_a_program_that_exists(tmp_path):
+    """The journal records the client that made the switch. A later update prunes its runtime, and a
+    build of a checkout is cleaned: the running client then stands in, the rest as recorded."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    with _return_host(tmp_path, "health") as (repo, env, path, selection):
+        checkout, url = _labels(path)["org.pseudolife.activation"], env["PSEUDOLIFE_MCP_DAEMON_URL"]
+        old = tmp_path / "it's an old runtime" / Path(binary).name
+        old.parent.mkdir()
+        shutil.copy2(binary, old)
+        args = ["--return-to-release", "--tag", "0.31.0", "--json", "--health-retries", "1"]
+        failed = _return_arm(repo, env, str(old), args)
+        activation = _labels(path)["org.pseudolife.activation"]
+        for program in (old, binary):
+            back = _command(program, f"--rollback-return {activation}", url)
+            if program == binary:
+                old.unlink()
+            message = json.loads(_return_arm(repo, env, binary, ["--check", "--json"]).stdout)["steps"][-1]
+            assert message.endswith("\nto roll back:\n" + back), message
+        assert _command(old, f"--rollback-return {activation}", url) in failed.stdout.replace("\\\"", "\"").replace(
+            "\\\\", "\\")
+        _shell(back, repo, env)
+        assert _labels(path)["org.pseudolife.activation"] == checkout
+
+
+def test_return_to_release_lock_and_unreadable_record(tmp_path):
+    """No command helps here: the rollback takes the same lock and reads the same record."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    with _return_host(tmp_path, "health") as (repo, env, path, selection):
+        def run(*args):
+            return _return_arm(repo, env, binary, [*args, "--json", "--health-retries", "1"])
+
+        assert run("--return-to-release", "--tag", "0.31.0").returncode == 1
+        activation = _labels(path)["org.pseudolife.activation"]
+        pending = _accepted(env).parent / "pending-return"
+        journal = pending.read_bytes()
+        rollback = ["--rollback-return", activation]
+        with _held_update_lock(env) as holder:
+            for args in ([], ["--check"], rollback):
+                held = run(*args)
+                message = json.loads(held.stdout)["steps"][-1]
+                assert held.returncode == 2 and f"is running (pid {holder})" in message
+                assert "this command changed nothing. Run it again when that one has ended" in message
+                assert not any(words in _everything(held, env, path) for words in SHARED_WORDS)
+                assert "to roll back" not in message
+        pending.write_bytes(b"{")
+        for args in ([], ["--check"], rollback):
+            refused = run(*args)
+            message = json.loads(refused.stdout)["steps"][-1]
+            assert refused.returncode == 2 and str(pending) in message and "its contents are not valid" in message
+            assert "Nothing can finish or undo that switch until this file can be read. Keep it" in message
+            assert "to roll back" not in message and pending.read_bytes() == b"{"
+            assert not any(words in _everything(refused, env, path) for words in SHARED_WORDS)
+        installer = [binary, "installer", "engine", "prepare", "--repo", str(repo), "--engine", "rust"]
+        refused = subprocess.run(installer, cwd=repo, env=env, capture_output=True, encoding="utf-8", timeout=30)
+        assert refused.returncode != 0 and str(pending) in refused.stderr and "Keep the file" in refused.stderr
+        pending.write_bytes(journal)
+        refused = subprocess.run(installer, cwd=repo, env=env, capture_output=True, encoding="utf-8", timeout=30)
+        assert refused.returncode != 0
+        assert _command(binary, "--check", env["PSEUDOLIFE_MCP_DAEMON_URL"]) in refused.stderr
+
+
+@pytest.mark.parametrize("fault", ["", "up", "tag"])
+def test_return_to_release_shows_no_secret(tmp_path, fault):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        secrets = ["planted-in-config", "planted-in-env-file", "planted-in-address", "fixture-bearer"]
+        _edit(path, lambda s: s["config"].update({"x-private": secrets[0]}))
+        with (repo / "ops/.env").open("a", encoding="utf-8") as file:
+            file.write(f"OTHER_SECRET={secrets[1]}\n")
+        url = env["PSEUDOLIFE_MCP_DAEMON_URL"]
+        env["PSEUDOLIFE_MCP_DAEMON_URL"] = url.replace("://", f"://user:{secrets[2]}@")
+        _faulty(tmp_path, env)
+        if fault:
+            _fault(path, fault, past=fault == "up")
+        shown = []
+
+        def run(*args):
+            # Text and JSON output, both with the user part still in the address.
+            result = _return_arm(repo, env, binary, args)
+            shown.append(_everything(result, env, path))
+            return result
+
+        result = run("--return-to-release", "--tag", "0.31.0")
+        assert (result.returncode == 0) == (not fault), shown[-1]
+        path.with_name("fault.json").unlink(missing_ok=True)
+        activation = _labels(path)["org.pseudolife.activation"]
+        if fault != "tag":
+            receipt, = _accepted(env).parent.glob("return-*.json")
+            activation = json.loads(receipt.read_text(encoding="utf-8"))["candidate"]["labels"][
+                "org.pseudolife.activation"]
+            assert f"--daemon-url {_quoted(url)}" in shown[-1]
+            run("--check", "--tag", "0.31.0", "--json")
+            # An address that differs only in its user part is the recorded one.
+            assert run("--rollback-return", activation, "--json").returncode == (0 if not fault else 2)
+        for text in shown:
+            assert not [secret for secret in secrets if secret in text], text
+
+
+def test_return_to_release_after_an_ownership_repair(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    unaffected = "only owners changed, and the running daemon is unaffected"
+    for fault, past in (("tag", False), ("up", True)):
+        with _return_host(tmp_path / fault) as (repo, env, path, selection):
+            _edit(path, lambda s: s.update(ownership={"unusable": [["0", "/data/config.yaml"]]}))
+            _faulty(tmp_path / fault, env)
+            _fault(path, fault, past=past)
+            failed = _return_arm(repo, env, binary, ["--return-to-release", "--tag", "0.31.0", "--json"])
+            assert failed.returncode == 1, failed.stdout
+            steps = json.loads(failed.stdout)["steps"]
+            assert "repair /data" in ownership_stages(json.loads(path.read_text()))
+            assert sum("gave 1 root-owned entry" in step for step in steps) == (1 if past else 2)
+            assert any(unaffected in step for step in steps) != past
+            assert ("--rollback-return" in steps[-1]) == past
+
+
+def test_an_ordinary_update_keeps_its_own_ownership_note(tmp_path):
+    """The note a failed return leaves out, on the update it was written for."""
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    context, repo, env, path = ownership_host(tmp_path, "release", unusable=[("0", "/data/config.yaml")], failure="up")
+    try:
+        failed = run_arm(repo, env, binary, ownership_args("release", repo))
+        assert failed.returncode == 1, failed.stdout
+        last = json.loads(failed.stdout)["steps"][-1]
+        assert last.startswith("WARNING: before that, this update gave 1 root-owned entry in the daemon's state volume")
+        assert last.endswith("; only owners changed, and the running daemon is unaffected")
+    finally:
+        context.__exit__(None, None, None)

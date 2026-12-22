@@ -219,12 +219,10 @@ fn mtime_ns(path: &Path) -> Option<i128> {
 }
 
 fn refuse_pending_return() -> Result<()> {
-    if crate::cli::update::release::return_pending() {
-        return Err(refusal(
-            "A return to release management is unfinished. Run pseudolife-mcp update for recovery instructions before installing.",
-        ));
+    match crate::cli::update::release::refuse_install() {
+        Some(message) => Err(refusal(message)),
+        None => Ok(()),
     }
-    Ok(())
 }
 fn detect(repo: Option<&Path>) -> Result<&'static str> {
     refuse_pending_return()?;

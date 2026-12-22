@@ -1,6 +1,7 @@
 use super::*;
 mod return_to_release;
-pub(crate) use return_to_release::return_pending;
+pub(super) use return_to_release::lock_refused;
+pub(crate) use return_to_release::{refuse_install, return_pending};
 use sha2::{Digest, Sha256};
 use std::{
     cell::{Cell, RefCell},

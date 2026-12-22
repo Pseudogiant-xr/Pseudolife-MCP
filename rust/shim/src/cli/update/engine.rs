@@ -838,23 +838,30 @@ fn sql_args(u: &Update, pg: &str, user: &str, db: &str, query: &str) -> Vec<Stri
     args.extend(["-U", user, "-d", &database, "-Atc", query]);
     args.into_iter().map(str::to_owned).collect()
 }
+/// The project's containers of `service`, or `None` when Compose failed.
+pub(super) fn containers(
+    u: &Update,
+    base: &[String],
+    env: Option<&Environment>,
+    service: &str,
+) -> Option<Vec<String>> {
+    let mut args = vec!["compose".into()];
+    args.extend_from_slice(base);
+    args.extend(["ps".into(), "-a".into(), "-q".into(), service.into()]);
+    let (code, out) = u.command(&args, env, 60, false);
+    (code == 0).then(|| out.split_whitespace().map(str::to_owned).collect())
+}
 pub(super) fn container(
     u: &Update,
     base: &[String],
     env: Option<&Environment>,
     service: &str,
 ) -> Result<String> {
-    let mut args = vec!["compose".into()];
-    args.extend_from_slice(base);
-    args.extend(["ps".into(), "-a".into(), "-q".into(), service.into()]);
-    let (code, out) = u.command(&args, env, 60, false);
-    let ids: Vec<_> = out.split_whitespace().collect();
-    if code == 0 && ids.len() == 1 {
-        Ok(ids[0].into())
-    } else {
-        Err(UpdateError::usage(format!(
+    match containers(u, base, env, service).as_deref() {
+        Some([id]) => Ok(id.clone()),
+        _ => Err(UpdateError::usage(format!(
             "the project needs one existing {service} container; restore that service in this Compose project before updating; nothing was changed"
-        )))
+        ))),
     }
 }
 pub(crate) fn inspect(u: &Update, container: &str) -> Result<Value> {
