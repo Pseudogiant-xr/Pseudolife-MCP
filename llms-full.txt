@@ -4940,11 +4940,15 @@ or `claude-fable-5-2` either; the Claude CLI accepted them on 2026-12-23
 Codex on 23 December 2026 at 20:00 UTC. The Codex CLI shim serves
 `gpt-6.1-terra` and `gpt-6.2-sol` in their place wherever one is still set
 (`--model`, `ops/.env`, the systemd unit or scheduled task that reads it,
-the Console's override, a judge's model), so a host set to one keeps
-dreaming after `pseudolife-mcp update` with no edit. The shim's log at
-start, its `/health` (`note`) and the dream status (`primary_model_note`,
-shown on the Console's **Dreamer** card) name both models and the date. A
-shim from 0.31.0 or earlier still asks for the retired model. A model of the
+the Console's override, a judge's model). `pseudolife-mcp update` restarts
+the shim the installer registered, so that host keeps dreaming with no edit.
+A shim from 0.31.0 or earlier that is still running asks for the retired
+model until it is replaced: one you start by hand (on macOS, every one) or
+registered with your own `--name` must be stopped and started again after
+the update. The shim's log and its `/health` (`note`) name both models and
+the date, and so does the dream status when it is the primary extractor's
+model (`primary_model_note`, shown on the Console's **Dreamer** card). A
+model of the
 same name on an `endpoint` server is that server's own and is left alone.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it

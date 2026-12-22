@@ -32,6 +32,8 @@ struct Shim {
     health: Mutex<Option<Health>>,
     override_misses: Mutex<std::collections::HashSet<String>>,
     unlisted_models: Mutex<std::collections::HashSet<String>>,
+    /// The retired models requests have named since the shim started.
+    retired_requests: Mutex<std::collections::BTreeSet<&'static str>>,
 }
 
 /// How long a signed-out `/health` answer is served before a read starts a
@@ -71,6 +73,39 @@ fn sign_in_fix(kind: Kind, who: &str, ttl: std::time::Duration) -> String {
 const IGNORED_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Shim {
+    /// A request can name a retired model the settings do not (the Console's
+    /// override, a judge's model): say so once in the log, and in `/health`
+    /// from then on.
+    fn note_retired_request(&self, requested: Option<&str>) {
+        let Some(gone) = requested
+            .filter(|_| self.config.kind == Kind::Codex)
+            .and_then(Retired::find)
+        else {
+            return;
+        };
+        let first = self
+            .retired_requests
+            .lock()
+            .expect("retired requests")
+            .insert(gone.id);
+        if first && self.config.retired != Some(gone) {
+            cli::log(
+                &self.config,
+                &format!("{}_shim: {}", self.config.kind.name(), gone.note()),
+            );
+        }
+    }
+    /// The retired models this shim was asked for: by its settings, then by
+    /// requests.
+    fn retired_in_use(&self) -> Vec<Retired> {
+        let asked = self.retired_requests.lock().expect("retired requests");
+        let mut used: Vec<Retired> = self.config.retired.into_iter().collect();
+        used.extend(
+            Retired::all()
+                .filter(|gone| asked.contains(gone.id) && Some(*gone) != self.config.retired),
+        );
+        used
+    }
     /// The effort a call runs at: the request's, then the shim's own, then
     /// the default of the model it asks for. `None` leaves it to the CLI.
     fn effort<'a>(&'a self, model: &str, requested: Option<&'a str>) -> Option<&'a str> {
@@ -163,7 +198,6 @@ impl Shim {
                 (false, body)
             }
         };
-        let body = noted(body, c.retired);
         *self.health.lock().expect("health mutex") = Some(Health {
             ok,
             body: body.clone(),
@@ -235,6 +269,7 @@ impl Shim {
                 ));
             }
         };
+        self.note_retired_request(requested);
         let model = c.kind.resolve_model(requested, &c.model);
         let effort = req["reasoning_effort"]
             .as_str()
@@ -345,7 +380,10 @@ impl Shim {
         let (status, body) = match (req.method().as_str(), path) {
             ("GET", "/health") => {
                 let (ok, body) = self.health().await;
-                (if ok { 200 } else { 503 }, body)
+                (
+                    if ok { 200 } else { 503 },
+                    noted(body, &self.retired_in_use()),
+                )
             }
             ("GET", "/models" | "/v1/models") => {
                 let mut models = vec![self.config.model.as_str()];
@@ -438,10 +476,11 @@ where
     }
 }
 
-/// A `/health` answer naming the retired model the settings still hold.
-fn noted(mut body: Value, retired: Option<Retired>) -> Value {
-    if let Some(gone) = retired {
-        body["note"] = json!(gone.note());
+/// A `/health` answer naming the retired models this shim was asked for.
+fn noted(mut body: Value, retired: &[Retired]) -> Value {
+    if !retired.is_empty() {
+        let notes: Vec<String> = retired.iter().map(Retired::note).collect();
+        body["note"] = json!(notes.join(" "));
     }
     body
 }
@@ -543,14 +582,20 @@ pub fn configured_setting(env_file: &std::path::Path, provider: &str, key: &str)
 /// What happens to a Codex shim still run by the Python runner of the
 /// checkout `repo`: a checkout older than the retired-model table asks
 /// OpenAI for the retired model its settings (or its old default) name, so
-/// its dreams stop on that date. `None` when nothing retired is asked for.
+/// its dreams stop on that date. A checkout that has the table serves the
+/// successor, but not from a shim started before it was updated, which its
+/// files cannot show. `None` when nothing retired is asked for.
 pub fn retired_python_runner(repo: &std::path::Path) -> Option<String> {
     let set = configured_setting(&repo.join("ops/.env"), "codex", "MODEL");
     // The default every release up to 0.31.0 ran when none was set.
     let gone = Retired::find(set.as_deref().unwrap_or("gpt-5.6-terra"))?;
     let current = std::fs::read_to_string(repo.join("evals/codex_shim.py"))
         .is_ok_and(|text| text.contains("\nRETIRED = {"));
-    (!current).then(|| gone.unserved())
+    Some(if current {
+        gone.unserved_until_restarted()
+    } else {
+        gone.unserved()
+    })
 }
 
 /// The same for a registration that names its model in `action`.
@@ -646,6 +691,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         health: Mutex::new(None),
         override_misses: Mutex::new(std::collections::HashSet::new()),
         unlisted_models: Mutex::new(std::collections::HashSet::new()),
+        retired_requests: Mutex::new(std::collections::BTreeSet::new()),
     });
     let (ok, body) = shim.refresh().await;
     cli::log(
@@ -833,6 +879,7 @@ mod tests {
             })),
             override_misses: Mutex::new(Default::default()),
             unlisted_models: Mutex::new(Default::default()),
+            retired_requests: Mutex::new(Default::default()),
         })
     }
 
@@ -860,7 +907,7 @@ mod tests {
         let shim = shim_with(&["codex", "--model", "gpt-5.6-terra"]);
         assert_eq!(shim.config.model, "gpt-6.1-terra");
         let note = "OpenAI's retirement date for gpt-5.6-terra in Codex is 23 December 2026, so this shim serves gpt-6.1-terra in its place.";
-        let health = noted(json!({"status": "ok"}), shim.config.retired);
+        let health = noted(json!({"status": "ok"}), &shim.retired_in_use());
         assert_eq!(health, json!({"status": "ok", "note": note}));
         let notes = model_notes(shim.config.retired);
         assert_eq!(notes["extractor"], note);
@@ -872,13 +919,42 @@ mod tests {
                 .contains("gpt-6.2-sol")
         );
         // A live launch model has no note of its own.
-        let live = shim_with(&["codex"]).config.retired;
+        let live = shim_with(&["codex"]);
         assert_eq!(
-            noted(json!({"status": "ok"}), live),
+            noted(json!({"status": "ok"}), &live.retired_in_use()),
             json!({"status": "ok"})
         );
+        let live = live.config.retired;
         assert!(model_notes(live).get("extractor").is_none());
         assert!(model_notes(live).get("gpt-5.6-terra").is_some());
+    }
+
+    /// A judge's model or the Console's override can be the only place a
+    /// retired model is named: `/health` says so from that request on.
+    #[test]
+    fn a_retired_model_named_only_by_a_request_is_said_too() {
+        let shim = shim_with(&["codex"]);
+        for live in [None, Some("extractor"), Some("gpt-6.2-sol")] {
+            shim.note_retired_request(live);
+        }
+        assert!(shim.retired_in_use().is_empty());
+        shim.note_retired_request(Some("gpt-5.6-sol"));
+        shim.note_retired_request(Some("gpt-5.6-sol"));
+        let health = noted(json!({"status": "ok"}), &shim.retired_in_use());
+        assert_eq!(
+            health["note"],
+            "OpenAI's retirement date for gpt-5.6-sol in Codex is 23 December 2026, so this shim serves gpt-6.2-sol in its place."
+        );
+        // The settings' own retired model comes first, each said once.
+        let both = shim_with(&["codex", "--model", "gpt-5.6-terra"]);
+        both.note_retired_request(Some("gpt-5.6-terra"));
+        both.note_retired_request(Some("gpt-5.6-sol"));
+        let ids: Vec<_> = both.retired_in_use().iter().map(|gone| gone.id).collect();
+        assert_eq!(ids, ["gpt-5.6-terra", "gpt-5.6-sol"]);
+        // The Claude shim answers a GPT name with its own model: no note.
+        let claude = shim_with(&["claude"]);
+        claude.note_retired_request(Some("gpt-5.6-sol"));
+        assert!(claude.retired_in_use().is_empty());
     }
 
     #[tokio::test]

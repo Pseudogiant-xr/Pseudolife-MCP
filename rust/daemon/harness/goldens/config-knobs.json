@@ -602,7 +602,7 @@
      "claude-fable-5",
      "claude-opus-5",
      "claude-sonnet-5",
-     "gpt-5.6-terra",
+     "gpt-6.1-terra",
      "gpt-5.6-luna"
     ]
    }
@@ -633,7 +633,7 @@
     "suggestions": [
      "claude-opus-5-5",
      "claude-opus-5",
-     "gpt-5.6-terra"
+     "gpt-6.1-terra"
     ]
    }
   },
@@ -726,7 +726,7 @@
      "claude-fable-5",
      "claude-opus-5",
      "claude-sonnet-5",
-     "gpt-5.6-terra",
+     "gpt-6.1-terra",
      "gpt-5.6-luna"
     ]
    }
@@ -911,7 +911,7 @@
      "claude-opus-5",
      "claude-sonnet-5",
      "claude-haiku-4-5",
-     "gpt-5.6-terra"
+     "gpt-6.1-terra"
     ]
    }
   },
@@ -2314,7 +2314,7 @@
          "claude-fable-5",
          "claude-opus-5",
          "claude-sonnet-5",
-         "gpt-5.6-terra",
+         "gpt-6.1-terra",
          "gpt-5.6-luna"
         ],
         "value": ""
@@ -2341,7 +2341,7 @@
         "suggestions": [
          "claude-opus-5-5",
          "claude-opus-5",
-         "gpt-5.6-terra"
+         "gpt-6.1-terra"
         ],
         "value": ""
        },
@@ -2422,7 +2422,7 @@
          "claude-fable-5",
          "claude-opus-5",
          "claude-sonnet-5",
-         "gpt-5.6-terra",
+         "gpt-6.1-terra",
          "gpt-5.6-luna"
         ],
         "value": ""
@@ -2590,7 +2590,7 @@
          "claude-opus-5",
          "claude-sonnet-5",
          "claude-haiku-4-5",
-         "gpt-5.6-terra"
+         "gpt-6.1-terra"
         ],
         "value": "some-model"
        },
@@ -3430,7 +3430,7 @@
          "claude-fable-5",
          "claude-opus-5",
          "claude-sonnet-5",
-         "gpt-5.6-terra",
+         "gpt-6.1-terra",
          "gpt-5.6-luna"
         ],
         "value": ""
@@ -3457,7 +3457,7 @@
         "suggestions": [
          "claude-opus-5-5",
          "claude-opus-5",
-         "gpt-5.6-terra"
+         "gpt-6.1-terra"
         ],
         "value": ""
        },
@@ -3538,7 +3538,7 @@
          "claude-fable-5",
          "claude-opus-5",
          "claude-sonnet-5",
-         "gpt-5.6-terra",
+         "gpt-6.1-terra",
          "gpt-5.6-luna"
         ],
         "value": ""
@@ -3706,7 +3706,7 @@
          "claude-opus-5",
          "claude-sonnet-5",
          "claude-haiku-4-5",
-         "gpt-5.6-terra"
+         "gpt-6.1-terra"
         ],
         "value": "some-model"
        },
@@ -4544,7 +4544,7 @@
          "claude-fable-5",
          "claude-opus-5",
          "claude-sonnet-5",
-         "gpt-5.6-terra",
+         "gpt-6.1-terra",
          "gpt-5.6-luna"
         ],
         "value": ""
@@ -4571,7 +4571,7 @@
         "suggestions": [
          "claude-opus-5-5",
          "claude-opus-5",
-         "gpt-5.6-terra"
+         "gpt-6.1-terra"
         ],
         "value": ""
        },
@@ -4652,7 +4652,7 @@
          "claude-fable-5",
          "claude-opus-5",
          "claude-sonnet-5",
-         "gpt-5.6-terra",
+         "gpt-6.1-terra",
          "gpt-5.6-luna"
         ],
         "value": ""
@@ -4820,7 +4820,7 @@
          "claude-opus-5",
          "claude-sonnet-5",
          "claude-haiku-4-5",
-         "gpt-5.6-terra"
+         "gpt-6.1-terra"
         ],
         "value": "some-model"
        },
@@ -5658,7 +5658,7 @@
          "claude-fable-5",
          "claude-opus-5",
          "claude-sonnet-5",
-         "gpt-5.6-terra",
+         "gpt-6.1-terra",
          "gpt-5.6-luna"
         ],
         "value": ""
@@ -5685,7 +5685,7 @@
         "suggestions": [
          "claude-opus-5-5",
          "claude-opus-5",
-         "gpt-5.6-terra"
+         "gpt-6.1-terra"
         ],
         "value": ""
        },
@@ -5766,7 +5766,7 @@
          "claude-fable-5",
          "claude-opus-5",
          "claude-sonnet-5",
-         "gpt-5.6-terra",
+         "gpt-6.1-terra",
          "gpt-5.6-luna"
         ],
         "value": ""
@@ -5934,7 +5934,7 @@
          "claude-opus-5",
          "claude-sonnet-5",
          "claude-haiku-4-5",
-         "gpt-5.6-terra"
+         "gpt-6.1-terra"
         ],
         "value": "some-model"
        },

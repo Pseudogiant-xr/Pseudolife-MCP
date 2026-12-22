@@ -110,6 +110,8 @@ def test_a_retired_model_installs_its_successor_and_says_so(tmp_path, model, suc
     assert "known list" not in _output(proc)
     kept = _modes(shell, extractor="endpoint", model=model, url="http://pl.example.invalid:1/v1")
     assert f"MODEL={model}" in _lines(kept) and "retirement" not in _output(kept)
+    sidecar = _modes(shell, extractor="sidecar", model=model)
+    assert sidecar.returncode == 0 and "retirement" not in _output(sidecar), _output(sidecar)
 
 
 @pytest.mark.parametrize("model", ["   ", "\t"])

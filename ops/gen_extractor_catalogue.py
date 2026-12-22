@@ -372,7 +372,7 @@ def ps_aliases(cat: Catalogue) -> list[str]:
 
 
 def sh_retired(cat: Catalogue) -> list[str]:
-    return [f'                {mode.split("-")[0]}-*:{gone["id"]}) retired_model {gone["successor"]} "{retired_on(gone)}" ;;'
+    return [f'                {mode.split("-")[0]}-*:{gone["id"]}|sidecar:{gone["id"]}) retired_model {gone["successor"]} "{retired_on(gone)}" ;;'
             for mode, family in (("claude-*", cat.claude), ("openai-*", cat.openai)) for gone in family.retired]
 
 

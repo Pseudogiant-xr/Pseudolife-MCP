@@ -132,6 +132,9 @@ def test_a_retired_model_installs_its_successor_and_says_so(bash, tmp_path, mode
     assert successor in note and "23 December 2026" in note and "known list" not in proc.stderr
     kept = _modes(shell, extractor="endpoint", model=model, url="http://pl.example.invalid:1/v1")
     assert f"MODEL={model}\n" in kept.stdout and "retirement" not in kept.stderr
+    # A sidecar install that once recorded the id still repairs, without a word.
+    sidecar = _modes(shell, extractor="sidecar", model=model)
+    assert sidecar.returncode == 0 and sidecar.stderr == "", sidecar.stderr
 
 
 @pytest.mark.parametrize("model", ["   ", "\t"])

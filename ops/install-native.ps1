@@ -304,9 +304,10 @@ function Assert-ExtractorArgs {
             Write-Host "-Model '$Model' does not match extractor mode $($Extractor): a claude-* mode takes a claude-* id, an openai-* mode a gpt-* or codex-* id"
             exit 2
         }
-        if ($Model -and $Extractor -ne "sidecar" -and $retiredModels.ContainsKey($Model)) {
+        if ($Model -and $retiredModels.ContainsKey($Model)) {
             $successor, $retiredOn = $retiredModels[$Model]
-            Write-Host "note: OpenAI's retirement date for $Model in Codex is $retiredOn, so this install uses $successor in its place."
+            # The sidecar serves only its bundled model: a recorded id says nothing there.
+            if ($Extractor -ne "sidecar") { Write-Host "note: OpenAI's retirement date for $Model in Codex is $retiredOn, so this install uses $successor in its place." }
             $script:Model = $successor
         }
         if ($Model -and ($Model -notin ($claudeModels + $openaiModels))) {

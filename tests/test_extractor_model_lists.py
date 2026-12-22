@@ -298,7 +298,7 @@ MARKED: dict[tuple[str, str], tuple[Callable, Callable]] = {
     (SH, "claude menu"): (_menu("Which Claude model"), _menu_want(claude)),
     (SH, "openai menu"): (_menu("Which GPT model"), _menu_want(openai)),
     (SH, "retired models"): (lambda only: re.findall(
-        rf'openai-\*:({MODEL})\) retired_model ({MODEL}) "([^"]+)" ;;',
+        rf'openai-\*:({MODEL})\|sidecar:\1\) retired_model ({MODEL}) "([^"]+)" ;;',
         only(r'case "\$EXTRACTOR:\$MODEL" in\n((?: +(?:#|openai-).*\n)+) +esac')), _retired_want),
     (PS, "retired models"): (lambda only: re.findall(
         rf'"({MODEL})" = @\("({MODEL})", "([^"]+)"\)', only(r"\$retiredModels = @\{([^}]*)\}")), _retired_want),
@@ -904,6 +904,15 @@ def test_no_text_says_an_unmeasured_default_was_measured():
             assert "recommend" not in model["console"] + model["menu"] + model["guide"], model["id"]
     for mode in CAT.modes:
         assert "ladder-measured" not in mode["menu"], mode["id"]
+
+
+def test_no_console_knob_suggests_a_retired_model():
+    """The Extractor panel's override is not the only knob with model names:
+    the judges and the config-owned extractor model have their own lists."""
+    retired = {gone["id"] for family in (CAT.claude, CAT.openai) for gone in family.retired}
+    offered = {k["item"]["path"]: retired & set(k["item"].get("suggestions") or [])
+               for k in json.loads(_read(KNOBS))["knobs"]}
+    assert retired and not {path: ids for path, ids in offered.items() if ids}
 
 
 def test_a_retired_model_is_offered_nowhere_and_has_a_live_successor():

@@ -96,7 +96,7 @@ def test_resolve_model_per_request_override_mirrors_claude_shim():
         assert shim.resolve_model(alias, "gpt-6.1-terra") == "gpt-6.1-terra"
 
 
-def test_a_retired_model_is_served_by_its_successor_and_said():
+def test_a_retired_model_is_served_by_its_successor_and_said(capsys):
     # OpenAI's retirement date for both is 23 December 2026: a request, the
     # Console's override or a stored launch model that still names one gets
     # its successor, and the log, /health and /models say so in one sentence.
@@ -108,11 +108,18 @@ def test_a_retired_model_is_served_by_its_successor_and_said():
         assert (cli.model, cli.retired) == (successor, gone)
         note = shim.retired_note(gone)
         assert gone in note and successor in note and "23 December 2026" in note
-        _stub_run(cli, stdout=b'{"type":"item.completed","item":'
-                              b'{"type":"agent_message","text":"ok"}}')
-        assert cli.health_answer() == (True, {"status": "ok", "note": note})
+        assert cli.noted({"status": "ok"}) == {"status": "ok", "note": note}
+    # Named by a request alone (a judge's model): said once, then in /health.
     live = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)
-    assert live.retired is None
+    for model in (None, "extractor", "gpt-6.2-sol"):
+        live.note_retired_request(model)
+    assert live.retired is None and live.noted({"status": "ok"}) == {"status": "ok"}
+    capsys.readouterr()
+    live.note_retired_request("gpt-5.6-sol")
+    live.note_retired_request("gpt-5.6-sol")
+    note = shim.retired_note("gpt-5.6-sol")
+    assert capsys.readouterr().out == f"codex_shim: {note}\n"
+    assert live.noted({"status": "ok"}) == {"status": "ok", "note": note}
 
 
 def test_chat_threads_the_per_request_model_into_argv():

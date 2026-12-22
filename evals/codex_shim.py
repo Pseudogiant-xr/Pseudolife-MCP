@@ -334,6 +334,8 @@ class CodexCli:
         # set to is kept for the note.
         self.model = successor(model)
         self.retired = model if model in RETIRED else None
+        # The retired models requests have named since the shim started.
+        self.retired_requests: set[str] = set()
         self.call_timeout = call_timeout
         self.system_override = system_override
         # Launch-default reasoning effort; a per-request value wins (mirrors
@@ -478,6 +480,24 @@ class CodexCli:
             threading.Thread(target=self._health_refresh, daemon=True).start()
         return ok, body
 
+    def note_retired_request(self, requested: str | None) -> None:
+        """A request can name a retired model the settings do not (the
+        Console's override, a judge's model): say so once in the log, and in
+        ``/health`` from then on."""
+        if requested not in RETIRED or requested in self.retired_requests:
+            return
+        self.retired_requests.add(requested)
+        if requested != self.retired:
+            print(f"codex_shim: {retired_note(requested)}", flush=True)
+
+    def noted(self, body: dict) -> dict:
+        """A ``/health`` body naming the retired models this shim was asked
+        for: by its settings, then by requests."""
+        used = [m for m in RETIRED if m in self.retired_requests and m != self.retired]
+        if self.retired:
+            used.insert(0, self.retired)
+        return {**body, "note": " ".join(map(retired_note, used))} if used else body
+
     def _health_refresh(self) -> tuple[bool, dict]:
         try:
             try:
@@ -493,8 +513,6 @@ class CodexCli:
                 ok, body = False, health_status(
                     str(e)[:600], getattr(e, "sign_in", None),
                     min(self._health_ttl, HEALTH_FAILURE_TTL))
-            if self.retired:
-                body["note"] = retired_note(self.retired)
             self._health_snapshot = (ok, body)
             self._health_at = time.monotonic()
             return ok, body
@@ -518,7 +536,7 @@ def make_handler(cli: CodexCli):
         def do_GET(self):
             if self.path == "/health":
                 ok, body = cli.health_answer()
-                self._json(200 if ok else 503, body)
+                self._json(200 if ok else 503, cli.noted(body))
             elif self.path in ("/v1/models", "/models"):
                 notes = {m: retired_note(m) for m in RETIRED}
                 if cli.retired:
@@ -548,6 +566,7 @@ def make_handler(cli: CodexCli):
                 user = "\n\n".join(m.get("content", "") for m in msgs
                                    if m.get("role") != "system"
                                    and m.get("content"))
+                cli.note_retired_request(req.get("model"))
                 model = resolve_model(req.get("model"), cli.model)
                 # Per-request effort (the daemon's effort knob rides the
                 # request body); non-string/blank means unset.

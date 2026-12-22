@@ -288,7 +288,9 @@ model_is_blank() {  # status 0 for a --model given empty or all whitespace
 SAFE_ID_PATTERN='^[A-Za-z0-9._:/@+-]+$'
 SAFE_URL_PATTERN='^[][A-Za-z0-9._:/@+-]+$'
 retired_model() {  # $1 = the successor, $2 = the provider's retirement date
-    echo "note: OpenAI's retirement date for $MODEL in Codex is $2, so this install uses $1 in its place." >&2
+    # The sidecar serves only its bundled model: a recorded id says nothing there.
+    [ "$EXTRACTOR" = sidecar ] ||
+        echo "note: OpenAI's retirement date for $MODEL in Codex is $2, so this install uses $1 in its place." >&2
     MODEL="$1"
 }
 check_extractor_args() {  # the mode, its model and its URL, together
@@ -344,8 +346,8 @@ check_extractor_args() {  # the mode, its model and its URL, together
             fi
             case "$EXTRACTOR:$MODEL" in
                 # >>> extractor catalogue: retired models >>>
-                openai-*:gpt-5.6-terra) retired_model gpt-6.1-terra "23 December 2026" ;;
-                openai-*:gpt-5.6-sol) retired_model gpt-6.2-sol "23 December 2026" ;;
+                openai-*:gpt-5.6-terra|sidecar:gpt-5.6-terra) retired_model gpt-6.1-terra "23 December 2026" ;;
+                openai-*:gpt-5.6-sol|sidecar:gpt-5.6-sol) retired_model gpt-6.2-sol "23 December 2026" ;;
                 # <<< extractor catalogue: retired models <<<
             esac
             case " $CLAUDE_MODELS $OPENAI_MODELS " in *" $MODEL "*) ;; *)

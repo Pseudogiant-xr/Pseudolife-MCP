@@ -266,7 +266,8 @@ fn a_python_runner_is_reported_with_the_command_that_moves_it() {
 
 /// A checkout older than the retired-model table asks OpenAI for the model
 /// its settings name, so the note says when its dreams stop. One that has
-/// the table, or names a live model, gets the plain note.
+/// the table needs its running shim restarted; one that names a live model
+/// gets the plain note.
 #[test]
 fn a_python_runner_that_asks_for_a_retired_model_says_its_dreams_stop() {
     let detail = |settings: &str, shim: &str| {
@@ -293,8 +294,14 @@ fn a_python_runner_that_asks_for_a_retired_model_says_its_dreams_stop() {
     }
     let live = detail("PSEUDOLIFE_CODEX_SHIM_MODEL=gpt-6-sol\n", old);
     assert!(!live.contains("dreams stop"), "{live}");
+    assert!(!live.contains("gpt-5.6-terra"), "{live}");
     let current = detail("", "import argparse\nRETIRED = {\n}\n");
     assert!(!current.contains("dreams stop"), "{current}");
+    assert!(
+        current.contains("still asks OpenAI for gpt-5.6-terra")
+            && current.contains("restart codex"),
+        "{current}"
+    );
 }
 
 #[test]

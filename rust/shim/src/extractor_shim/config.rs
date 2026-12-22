@@ -122,6 +122,13 @@ impl Retired {
             self.id, self.on
         )
     }
+    /// The same for a shim that may have started before its checkout knew.
+    pub fn unserved_until_restarted(&self) -> String {
+        format!(
+            "a shim it started before this checkout was updated still asks OpenAI for {}, whose retirement date in Codex is {}, until it is restarted (python ops/shim_autostart.py restart codex in the checkout)",
+            self.id, self.on
+        )
+    }
     /// The one sentence the shim's log, `/health` and `/models` say.
     pub fn note(&self) -> String {
         format!(
@@ -167,7 +174,7 @@ impl Config {
     // Serialize only values the shim actually uses, after defaults, overrides
     // and path resolution. Unrelated ops/.env values must never enter this hash.
     pub fn fingerprint(&self) -> String {
-        let values = serde_json::json!([
+        let mut values = serde_json::json!([
             self.kind.name(),
             self.cli,
             self.cwd,
@@ -182,6 +189,11 @@ impl Config {
             self.managed,
             self.log
         ]);
+        // The model alone cannot tell a retired setting from its successor,
+        // and a shim kept running across that edit would keep the old note.
+        if let (Some(gone), Some(list)) = (self.retired, values.as_array_mut()) {
+            list.push(gone.id.into());
+        }
         format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(&values).expect("settings JSON"))
@@ -1936,5 +1948,20 @@ mod retired_model_tests {
         }
         let live = codex(&[]);
         assert_eq!((live.model.as_str(), live.retired), ("gpt-6.1-terra", None));
+    }
+
+    /// An installer keeps a running shim whose settings match. A retired
+    /// setting and its successor serve the same model but not the same note,
+    /// so they must not match; the same setting twice must.
+    #[test]
+    fn a_retired_setting_and_its_successor_are_different_settings() {
+        let retired = codex(&["--model", "gpt-5.6-terra"]);
+        let successor = codex(&["--model", "gpt-6.1-terra"]);
+        assert_eq!(retired.model, successor.model);
+        assert_ne!(retired.fingerprint(), successor.fingerprint());
+        assert_eq!(
+            retired.fingerprint(),
+            codex(&["--model", "gpt-5.6-terra"]).fingerprint()
+        );
     }
 }
