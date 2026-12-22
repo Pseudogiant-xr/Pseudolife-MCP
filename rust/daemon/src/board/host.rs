@@ -35,7 +35,7 @@ pub const DUPLICATE_ROUTE_DETAIL: &str = "Another session holds this T3 thread's
 /// holds no route.
 pub const SUPERSEDED: &str = "superseded";
 /// What the owner's view says beside `superseded`.
-pub const SUPERSEDED_DETAIL: &str = "A newer session of this principal took over this session's T3 thread, so this address no longer reads mail once its attachment has lapsed: a send to it is refused with the newer session's address, and unread mail waiting here moves to that session, except mail from the maintainer, which stays here. This session takes the thread back at its next attach in that thread.";
+pub const SUPERSEDED_DETAIL: &str = "A newer session of this principal took over this session's T3 thread, so this address no longer reads mail once its attachment has lapsed: a send to it is refused with the newer session's address, and unread mail waiting here moves to that session, except mail from the maintainer, which stays here. This session takes the thread back when it attaches in that thread after the newer session's attachment lapses.";
 pub const NO_MARKER: &str = "no_marker";
 pub const NESTED_SESSION: &str = "nested_session";
 pub const MAX_ROUTE_ID: usize = 256;

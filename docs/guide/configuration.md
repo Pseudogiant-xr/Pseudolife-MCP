@@ -3232,6 +3232,8 @@ Pseudolife settings, and a T3 release can change them.
       sender's `history` keeps that address, one acknowledgement settles
       it, and a retry of the same send answers with a receipt naming where
       it is now (a sender of another principal sees the address it wrote).
+      The current session's own `history` does not list moved mail, because
+      `history` goes by the address a message was sent to (#2499).
       Mail from the maintainer (its passkey signature names the earlier
       address) and the daemon's own notices stay on the earlier address,
       and a copy of a request the thread already received (a fan-out that
@@ -3252,12 +3254,18 @@ Pseudolife settings, and a T3 release can change them.
     A row still inside its attachment keeps its mail and its sends until
     its attachment lapses. A session that starts while the earlier one
     still looks attached gets `duplicate_route` and takes the thread, and
-    the mail, at its next attach. A takeover is never inferred for a Codex
-    session, which holds no route, or across principals, threads or
-    environments. The earlier row returns to its own address when it
-    attaches on the thread again, and is pruned after seven days like any
-    row (sooner neither while unmoved mail names it); after that a send to
-    it reads `recipient_not_found`.
+    the mail, at its next attach after the earlier attachment lapses. The
+    earlier session takes the thread back the same way: when it attaches on
+    the thread again and the newer session is no longer live, it is admitted
+    and reads its own address, and the newer row becomes the earlier one.
+    While the newer session is live, that attach gets `duplicate_route`
+    instead, and the board then no longer links the two addresses: the
+    session reads mail at its own address while it runs, and mail sent there
+    after it ends is accepted and waits there (#2499). A takeover is never
+    inferred for a Codex session, which holds no route, or across
+    principals, threads or environments. The earlier row is pruned after
+    seven days like any row, and not while unmoved mail names it; after that
+    a send to it reads `recipient_not_found`.
   - Parking such a session returns a `warning` saying when its mail will
     wait for its next turn (see [Park records](#park-records-and-the-wake-decision)).
   - The shim keeps the admitted route in a private file under

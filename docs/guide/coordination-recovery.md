@@ -73,10 +73,16 @@ nothing.
 The exemption has a limit: it keeps the mailboxes, not the sessions'
 addresses. A shim discards its saved adapter state when the bank URL changes,
 so every re-pointed session starts with a new address. Mail sent to an old
-address stays in the bank, undelivered. The move's report counts it per old
-address; to give an address back, follow `rebind` (step 5 of the restore
-procedure above). If you ever bring a moved bank's old host back alongside the
-new one, it is a second copy, and this procedure applies to it in full.
+address stays in the bank, undelivered, with one exception: when a Claude Code
+session that T3 Code runs comes back in the same T3 thread under the same
+principal, unread mail from other sessions moves to its new address, and a new
+send to the old one is refused, naming the new address to a sender of the same
+principal (see "A thread's earlier address" under [Sessions run in T3
+Code](configuration.md#sessions-run-in-t3-code)). The move's report counts what
+waited per old address at the move; to give an address back, follow `rebind`
+(step 5 of the restore procedure above). If you ever bring a moved bank's old
+host back alongside the new one, it is a second copy, and this procedure applies
+to it in full.
 
 ## The audit log across a restore
 
