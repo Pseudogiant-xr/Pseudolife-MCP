@@ -36,6 +36,9 @@ On 2026-12-22 the maintainer closed the two W2-E replay-acceptance rows
 as no longer applicable, because #1378 retired the 42 recordings and the
 `w2e.py` golden replay that consumed them.
 
+On S22RULING the maintainer closed `Hosted write-path execution` as no longer
+applicable, because no Python daemon is left to compare a hosted run with.
+
 Many rows cite a `w2e.py`, `w2d_console.py` or `w2d_search.py` scenario, or
 another live comparison with the Python daemon. Such a citation is a record of
 a comparison that passed when the row was written. It cannot be run again: the
@@ -106,7 +109,6 @@ whose remaining item is a proof keeps that boundary visible in its entry.
 | [Per-call `_ensure_init` passes: correction / reinstatement / curation / lesson-synthesis recovery](write-path-w2-e/per-call-ensure-init-passes-correction.md) | Every MCP/Console service call after a write leaves recovery pending, including `store::mcp_memory_store` | B4 lifecycle / B14b cross-tool recovery barriers |
 | [File mode (`graph_requires_postgres`)](write-path-w2-e/the-graph-store-s-write-tools/file-mode-graph-requires-postgres.md) | Python CLI `serve` file-mode fallback followed by MCP graph write tools | B9 / D1 file-mode retirement, with R7 / B12 deprecation documentation |
 | [Autosave and clean-exit flush](write-path-w2-e/w2-e-first-increment-boundaries/autosave-and-clean-exit-flush.md) | Opt-in engine update on a pre-v57 bank through `pseudolife_memory/update_engine.py::require_imported_bank` | R4 / B11 installed legacy migration; D2 remains the documented Python exception |
-| [Hosted write-path execution](write-path-w2-e/w2-e-first-increment-boundaries/hosted-write-path-execution.md) | `.github/workflows/rust.yml` `body-evidence` invokes `rust/ci/body_evidence.py::run` for D6/D11 acceptance | B13 scheduled-master evidence and Windows-specific comparisons |
 
 ## Keeping the index current
 
