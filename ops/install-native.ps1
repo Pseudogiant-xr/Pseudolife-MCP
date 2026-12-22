@@ -110,9 +110,11 @@
 #   URL (where /models and /chat/completions live, usually /v1).
 param(
     # The modes, and the deprecated spellings the extractor modes block maps.
+    # >>> extractor catalogue: validate set >>>
     [ValidateSet("", "sidecar", "claude-only", "claude-fallback", "openai-only",
                  "openai-fallback", "endpoint", "endpoint-fallback",
                  "sonnet-only", "sonnet-fallback", "codex-only", "codex-fallback")]
+    # <<< extractor catalogue: validate set <<<
     [string]$Extractor = "",
     # Checked by the extractor modes block: an endpoint mode takes any name.
     [string]$Model = "",
@@ -198,12 +200,14 @@ if ("$ClientUpdateSchedule" -notmatch '^(ask|yes|no|([01]?[0-9]|2[0-3]):[0-5][0-
 
 # >>> extractor modes >>>
 # The dream extractor modes, named for the extractor family, and the models
-# the CLI shim modes offer. tests/test_extractor_model_lists.py keeps these
-# lists identical to install.sh's, the Claude shim autostart scripts',
-# docs/guide/dreaming.md's and the Console's. The model lists are the menu,
-# not a gate: a CLI shim mode passes an id it does not list to the shim
-# unchanged, so a model release is usable the day it ships. (-Model has no
-# ValidateSet for that reason.)
+# the CLI shim modes offer, the default first. The blocks marked "extractor
+# catalogue" in this file are written from ops/extractor_catalogue.toml by
+# ops/gen_extractor_catalogue.py: edit the catalogue, not them. The mode list
+# in the header is kept by hand. The model lists are the menu, not a gate: a
+# CLI shim mode passes an id it does not list to the shim unchanged, so a
+# model release is usable the day it ships. (-Model has no ValidateSet for
+# that reason.)
+# >>> extractor catalogue: lists >>>
 $extractorModes = @("sidecar", "claude-only", "claude-fallback", "openai-only",
     "openai-fallback", "endpoint", "endpoint-fallback")
 $claudeModels = @("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
@@ -211,14 +215,17 @@ $claudeModels = @("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
     "claude-fable-5")
 $openaiModels = @("gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-6-sol",
     "gpt-6-luna", "gpt-6.1-sol")
+# <<< extractor catalogue: lists <<<
 # An explicit -Model "" is refused like a whitespace one; an absent -Model
 # picks the menu's default.
 $modelGiven = $PSBoundParameters.ContainsKey("Model")
 # The model-era names (2026-07-14 to 2026-09-28) stay accepted.
+# >>> extractor catalogue: aliases >>>
 $extractorAliases = @{
     "sonnet-only" = "claude-only"; "sonnet-fallback" = "claude-fallback"
     "codex-only" = "openai-only"; "codex-fallback" = "openai-fallback"
 }
+# <<< extractor catalogue: aliases <<<
 if ($Extractor -and $extractorAliases.ContainsKey($Extractor)) {
     Write-Host "note: -Extractor $Extractor is a deprecated spelling of -Extractor $($extractorAliases[$Extractor]), which this run uses."
     $Extractor = $extractorAliases[$Extractor]
@@ -1781,6 +1788,7 @@ if (-not $Extractor -and -not $ClientOnly) {
     } else {
         Write-Host ""
         Write-Host "Which dream extractor should consolidate memories?"
+        # >>> extractor catalogue: mode menu >>>
         Write-Host "  1) claude-only       - lightest: Claude CLI shim only; sidecar never built (~11.8 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
         Write-Host "  2) claude-fallback   - Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus the ~11.8 GB image)"
         Write-Host "  3) sidecar           - bundled local CPU model (no Claude plan needed, works for everyone; ~11.8 GB image)"
@@ -1801,6 +1809,7 @@ if (-not $Extractor -and -not $ClientOnly) {
                 "7" { $Extractor = "endpoint-fallback" }
                 default { Write-Host "  please answer 1-7" }
             }
+        # <<< extractor catalogue: mode menu <<<
             if ($Extractor -and $choice) { $extractorRequested = $true }
         }
         if ($Extractor -in "endpoint", "endpoint-fallback") {
@@ -1924,6 +1933,7 @@ if ($claudeShimMode -and -not $Model) {
     if ($interactive -and -not $script:installerRerun) {
         Write-Host ""
         Write-Host "Which Claude model should extract memories (the 'dreamer')?"
+        # >>> extractor catalogue: claude menu >>>
         Write-Host "  1) claude-opus-5-5   - recommended: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
         Write-Host "  2) claude-opus-5     - the earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
         Write-Host "  3) claude-sonnet-5-5 - balanced"
@@ -1947,6 +1957,7 @@ if ($claudeShimMode -and -not $Model) {
         }
     } else {
         $Model = "claude-opus-5-5"
+        # <<< extractor catalogue: claude menu <<<
     }
     Step "Dreamer model: $Model$(if (-not $interactive -or $script:installerRerun) { ' (unattended default)' })"
 }
@@ -1958,6 +1969,7 @@ if ($codexShimMode -and -not $Model) {
     if ($interactive -and -not $script:installerRerun) {
         Write-Host ""
         Write-Host "Which GPT model should extract memories (the 'dreamer')?"
+        # >>> extractor catalogue: openai menu >>>
         Write-Host "  1) gpt-5.6-terra - balanced default (extraction quality unmeasured)"
         Write-Host "  2) gpt-5.6-sol   - flagship (unmeasured)"
         Write-Host "  3) gpt-5.6-luna  - fastest / lightest on plan usage (unmeasured)"
@@ -1977,6 +1989,7 @@ if ($codexShimMode -and -not $Model) {
         }
     } else {
         $Model = "gpt-5.6-terra"
+        # <<< extractor catalogue: openai menu <<<
     }
     Step "Dreamer model: $Model$(if (-not $interactive -or $script:installerRerun) { ' (unattended default)' })"
 }

@@ -1,7 +1,8 @@
 // The Dreamer card's model and effort pickers. These two lists are the only
-// knob values the console hard-codes; tests/test_extractor_model_lists.py
-// parses DREAMER_MODELS below to keep it in step with the installers, the
-// shims and the dreaming guide, so keep its one-object-per-line shape.
+// knob values the console hard-codes. DREAMER_MODELS's entries are written
+// from ops/extractor_catalogue.toml by ops/gen_extractor_catalogue.py, which
+// keeps them in step with the installers, the shims and the dreaming guide:
+// edit the catalogue, not them.
 
 import type { DreamerStatus } from "./api/config";
 
@@ -10,6 +11,7 @@ import type { DreamerStatus } from "./api/config";
 // ids. Extraction quality is unmeasured: the ladder has only measured the
 // Claude models and the local sidecars.
 export const DREAMER_MODELS = [
+  // >>> extractor catalogue: dreamer models >>>
   { id: "claude-opus-5-5", label: "Opus 5.5", note: "recommended — clears the extraction-ladder gate with no regression against Opus 5" },
   { id: "claude-opus-5", label: "Opus 5", note: "the earlier default — chosen over Sonnet on 2026-08-02 (best measured)" },
   { id: "claude-sonnet-5-5", label: "Sonnet 5.5", note: "balanced" },
@@ -24,6 +26,7 @@ export const DREAMER_MODELS = [
   { id: "gpt-6-sol", label: "GPT-6 Sol", note: "OpenAI GPT-6 flagship — unmeasured here" },
   { id: "gpt-6-luna", label: "GPT-6 Luna", note: "OpenAI GPT-6 fastest — unmeasured here" },
   { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", note: "OpenAI GPT-6.1 flagship — unmeasured here" },
+  // <<< extractor catalogue: dreamer models <<<
 ];
 
 // Common levels every provider understands; the Extractor group's knob takes
