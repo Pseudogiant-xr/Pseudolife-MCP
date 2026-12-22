@@ -3475,7 +3475,7 @@ impl Adapter {
                         && let Err(error) = std::fs::remove_file(target.with_extension("ring"))
                         && error.kind() != std::io::ErrorKind::NotFound
                     {
-                        return Err(error);
+                        return Err("invalid_state");
                     }
                     state::atomic_write(&target, body.as_bytes(), None)?;
                     for (marker, hook_written) in [
@@ -3619,13 +3619,14 @@ impl Adapter {
         // job; one past the bound counts as not written and is written again
         // on the next update, as a failed write is.
         let digest = self.config.digest.clone().unwrap_or_default();
-        if let Some(written) = digest_write
-            && matches!(
+        if let Some(written) = digest_write {
+            // Not written (refused, or past the bound): forgotten, so the
+            // next update writes it again though its text has not changed.
+            let landed = matches!(
                 bounded(&bound, &digest, "writing", &digest, written).await,
                 Some(Ok(()))
-            )
-        {
-            self.mailbox.lock().await.digest_written = Some(tokio::time::Instant::now());
+            );
+            self.mailbox.lock().await.digest_written = landed.then(tokio::time::Instant::now);
         }
         if let Some((agent, written)) = agent_write
             && matches!(
