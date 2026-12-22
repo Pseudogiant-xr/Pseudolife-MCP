@@ -3240,8 +3240,11 @@ Pseudolife settings, and a T3 release can change them.
       there, the current session's attach, heartbeat and `receive` results
       carry `earlier_address_mail`: for each such address, `agent_id`,
       `maintainer_pending` and a `note` asking it to have the maintainer
-      resend that mail; the board also posts that note once into the
-      session's own mailbox as a daemon notice, so its hooks show it;
+      resend that mail. The shim shows it to the session's hooks as one line
+      naming the address and the count, once per change; the line goes when
+      that mail is read, expires or is withdrawn, and it never counts as
+      pending mail or rings the session. A native client from before this
+      release shows no such line, and `receive` still carries the field;
     - a reply (`reply_to`) to mail from the earlier address may be sent to
       the current session;
     - a park whose `park_clear_by` names the earlier address may be cleared

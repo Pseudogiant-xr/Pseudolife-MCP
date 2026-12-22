@@ -196,46 +196,6 @@ impl Board {
     /// `coordination.daemon_notice`: the number reached, or None when the
     /// board cannot carry it. Never fails its caller.
     pub async fn daemon_notice(&self, text: &str) -> Option<i64> {
-        match self
-            .daemon_send(&json!("all"), text, &json!(uuid_hex()))
-            .await?
-        {
-            Ok(result) => result["recipients"].as_i64(),
-            Err(e) if e_code(&e) == Some("no_recipients") => Some(0),
-            Err(_) => None,
-        }
-    }
-
-    /// Tell `recipient`, a T3 thread's current session, that maintainer
-    /// mail waits at an earlier address of its thread (#2478, the
-    /// maintainer's ruling of 22 December 2026 that it stays and is
-    /// flagged), through its own mailbox, which its hooks already show. One
-    /// notice per earlier address, recipient and newest such message
-    /// (`request_id`), so a later heartbeat replays it instead of repeating
-    /// it. Best effort: never fails its caller.
-    pub async fn earlier_mail_notice(&self, recipient: &str, entries: &Value) {
-        for entry in entries.as_array().into_iter().flatten() {
-            let (Some(note), Some(newest)) =
-                (entry["note"].as_str(), entry["newest_message_id"].as_str())
-            else {
-                continue;
-            };
-            let request_id = json!(format!("earlier-address:{newest}:{recipient}"));
-            if let Some(Err(e)) = self.daemon_send(&json!(recipient), note, &request_id).await {
-                eprintln!("earlier-address notice not sent: {:?}", e_code(&e));
-            }
-        }
-    }
-
-    /// One send from the daemon's own reserved sender, registering it on
-    /// first use and once again when its row is gone. `None` when the board
-    /// cannot carry it.
-    async fn daemon_send(
-        &self,
-        to: &Value,
-        text: &str,
-        request_id: &Value,
-    ) -> Option<std::result::Result<Value, BoardError>> {
         if !self.config.enabled {
             return None;
         }
@@ -265,7 +225,9 @@ impl Board {
                 }
             };
             let (hlc, epoch) = super::dispatch::stamp(&ready);
+            let to = json!("all");
             let body = json!(text);
+            let request_id = json!(uuid_hex());
             let sent = self
                 .store
                 .send(
@@ -274,9 +236,9 @@ impl Board {
                     &identity.0,
                     &identity.1,
                     SendArgs {
-                        to: Some(to),
+                        to: Some(&to),
                         text: &body,
-                        request_id,
+                        request_id: &request_id,
                         reply_to: None,
                         clears: None,
                         urgent: None,
@@ -294,6 +256,8 @@ impl Board {
                 )
                 .await;
             match sent {
+                Ok(result) => return result["recipients"].as_i64(),
+                Err(e) if e_code(&e) == Some("no_recipients") => return Some(0),
                 Err(e)
                     if attempt == 0
                         && matches!(
@@ -304,7 +268,7 @@ impl Board {
                     *self.daemon_identity.lock().expect("identity lock") = None;
                     continue;
                 }
-                other => return Some(other),
+                Err(_) => return None,
             }
         }
         None

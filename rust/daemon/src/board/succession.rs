@@ -190,8 +190,9 @@ fn refusal_detail(old: &str, named: Option<&str>, held: bool) -> String {
 /// maintainer's), the daemon's own notices (they concern that row's own
 /// leases), and a copy of a request the thread already settled (another
 /// copy of the same sender and request id is on `holder`, or was
-/// acknowledged on any of the thread's rows), so one request reaches the
-/// thread once. `holder`'s queue limit is kept; what does not fit moves at a
+/// acknowledged on any of the thread's rows), which is not moved again. (A
+/// row that takes its thread back still reads its own unread copy, as it
+/// did before: nothing moves there.) `holder`'s queue limit is kept; what does not fit moves at a
 /// later call. The send event is left as written, so the sender's history
 /// keeps the address it wrote.
 ///
@@ -356,7 +357,9 @@ async fn movable(
 /// The mail [`STAYS`] keeps on the lapsed earlier rows `from` (what
 /// [`adopt`] returned), for the current session's attach, heartbeat and
 /// receive results: `earlier_address_mail`, one entry per address, or
-/// `None`. Reads nothing when `from` is empty.
+/// `None`. Computed from the messages at each call, on the storage tier, so
+/// it goes when they are read, expire or are withdrawn; the shim shows it to
+/// the session's hooks. Reads nothing when `from` is empty.
 pub async fn earlier_mail(
     c: &impl GenericClient,
     from: &[String],
@@ -368,10 +371,9 @@ pub async fn earlier_mail(
     let rows = c
         .query(
             &format!(
-                "SELECT recipient_agent_id,count(*),\
-                 (array_agg(message_id ORDER BY created_at DESC,message_id DESC))[1] \
-                 FROM coordination_messages WHERE recipient_agent_id=ANY($1) \
-                 AND acknowledged_at IS NULL AND expires_at>$2 AND ({STAYS}) \
+                "SELECT recipient_agent_id,count(*) FROM coordination_messages \
+                 WHERE recipient_agent_id=ANY($1) AND acknowledged_at IS NULL \
+                 AND expires_at>$2 AND repudiated_at IS NULL AND ({STAYS}) \
                  GROUP BY recipient_agent_id ORDER BY recipient_agent_id"
             ),
             &[&from, &now],
@@ -385,11 +387,9 @@ pub async fn earlier_mail(
             .map(|r| {
                 let address: String = r.get(0);
                 let count: i64 = r.get(1);
-                let newest: String = r.get(2);
                 json!({
                     "agent_id": address,
                     "maintainer_pending": count,
-                    "newest_message_id": newest,
                     "note": format!(
                         "Mail from the maintainer waits at this thread's earlier address \
                          {address}; it cannot move to you because the maintainer's \

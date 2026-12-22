@@ -829,23 +829,6 @@ impl Board {
             "attach" | "detach" => self.hub.notify(&agent_id),
             _ => {}
         }
-        // #2478: maintainer mail waiting at an earlier address of this
-        // session's T3 thread is flagged in its own mailbox, which its hooks
-        // show; the newest message's id keys the notice and is not shown.
-        if let Some(entries) = result
-            .get_mut("earlier_address_mail")
-            .and_then(Value::as_array_mut)
-        {
-            let flagged = Value::Array(entries.clone());
-            for entry in entries.iter_mut() {
-                if let Some(e) = entry.as_object_mut() {
-                    e.remove("newest_message_id");
-                }
-            }
-            if matches!(action, "attach" | "heartbeat") {
-                self.earlier_mail_notice(&agent_id, &flagged).await;
-            }
-        }
         Ok(result)
     }
 

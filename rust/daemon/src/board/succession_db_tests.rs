@@ -731,25 +731,15 @@ async fn rows_without_a_takeover_are_never_linked() {
     assert_eq!(summary(&f.heartbeat(&n, &joined, 'n').await), expected);
     let received = f.call("receive", json!({}), &n.h, "alice").await;
     assert_eq!(summary(&received), expected);
-    // The flag also reaches the session's own mailbox, which its hooks
-    // show: one daemon notice for that address and message, not one per
-    // heartbeat.
-    let got = texts(received["messages"].as_array().unwrap());
-    assert_eq!(got.len(), 2, "{got:?}");
-    assert_eq!(got[0], "succession proof plain");
-    assert!(
-        got[1].contains(&m.id) && got[1].contains("maintainer"),
-        "{got:?}"
+    // It is live state, not mail: nothing is queued on this address for it,
+    // however often the session calls.
+    assert_eq!(
+        texts(received["messages"].as_array().unwrap()),
+        vec!["succession proof plain".to_string()]
     );
-    assert!(
-        received["messages"][1]["sender_principal"] == json!("daemon"),
-        "{received}"
-    );
-    f.heartbeat(&n, &joined, 'n').await;
     assert_eq!(
         f.count(
-            "SELECT count(*) FROM coordination_messages WHERE recipient_agent_id=$1 \
-             AND sender_principal='daemon'",
+            "SELECT count(*) FROM coordination_messages WHERE recipient_agent_id=$1",
             &n.id
         )
         .await,
@@ -768,6 +758,15 @@ async fn rows_without_a_takeover_are_never_linked() {
         1,
         "the maintainer's mail stays where it was signed for"
     );
+    // Withdrawn (marked by SQL, as a withdrawal of unread mail does), it is
+    // no longer worth a resend: the flag goes with it.
+    f.sql(
+        "UPDATE coordination_messages SET repudiated_at=created_at WHERE message_id=$1",
+        &[&signed],
+    )
+    .await;
+    let after = f.heartbeat(&n, &joined, 'n').await;
+    assert!(after.get("earlier_address_mail").is_none(), "{after}");
 }
 
 /// A fan-out that reached both rows is not moved onto the successor a

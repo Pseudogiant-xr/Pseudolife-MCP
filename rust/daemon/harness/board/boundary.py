@@ -82,6 +82,9 @@ SELECTIONS: dict[str, Selection] = {
     "heartbeat": Selection(
         "service::tests::board_heartbeat_during_paused_initialization", True, False,
         "an attached agent heartbeats while full initialization holds the service mutex"),
+    "earlier-mail-init": Selection(
+        "service::tests::board_earlier_mail_flag_during_paused_initialization", True, False,
+        "attach and heartbeat with maintainer mail at an earlier address during paused initialization"),
     "json-keys": Selection(
         "service::tests::board_json_capabilities_roundtrip", True, False,
         "reserved JSON keys in capabilities, byte for byte through roster and Console"),
@@ -129,7 +132,7 @@ CI: tuple[str, ...] = (
     "conductor-authority",
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
     "host-identity", "episode-rows", "t3-rings", "conductor-reminder", "succession",
-    "succession-maintainer",
+    "succession-maintainer", "earlier-mail-init",
 )
 # Registered selections CI leaves out, each with the reason.
 NOT_IN_CI: dict[str, str] = {}

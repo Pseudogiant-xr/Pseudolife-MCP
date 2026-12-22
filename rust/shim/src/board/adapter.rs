@@ -3423,6 +3423,18 @@ impl Adapter {
                 let busy = value["wake"]["recipient_state"].as_str() == Some("busy");
                 digest.push_str(&format!("\nCoordination attention: no_steer_path; mail pending for hint/pull, recipient turn state {}.\n{}",if busy {"busy"} else {"unknown"},attention_text(count)));
             }
+            // Maintainer mail at an earlier address of this session's T3
+            // thread (#2478): live state, not mail this address holds, so it
+            // changes the text alone and never the count the wake, the
+            // in-band repeat and the doorbell go by.
+            let earlier = render_earlier_mail(value.get("earlier_address_mail"));
+            let flag_only = count == 0 && !earlier.is_empty();
+            if !earlier.is_empty() {
+                if !digest.is_empty() {
+                    digest.push('\n');
+                }
+                digest.push_str(&earlier);
+            }
             let changed = digest != mailbox.digest;
             if changed {
                 mailbox.watermark += 1;
@@ -3452,6 +3464,18 @@ impl Adapter {
                     // one another account can replace must not carry it.
                     if let Some(parent) = target.parent() {
                         state::private_dir(parent)?;
+                    }
+                    // The Stop hook and `wait-mail` fire on an unseen `.ring`
+                    // beside an unseen digest with a body. With no mail
+                    // pending the body used to be empty; the flag alone gives
+                    // it one, so a ring left for mail since read goes first.
+                    // One that cannot be removed leaves the digest unwritten,
+                    // and the next update tries both again.
+                    if flag_only
+                        && let Err(error) = std::fs::remove_file(target.with_extension("ring"))
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        return Err(error);
                     }
                     state::atomic_write(&target, body.as_bytes(), None)?;
                     for (marker, hook_written) in [
@@ -4237,6 +4261,34 @@ fn valid_preview(entry: &Value) -> bool {
         .iter()
         .all(|key| entry.get(key).and_then(Value::as_str).is_some())
         && entry.get("created_at").and_then(Value::as_f64).is_some()
+}
+/// One line per earlier address of this session's T3 thread at which mail
+/// from the maintainer waits (#2478), or nothing. Built from the address and
+/// the count alone: a daemon's free text is never shown, and an entry of any
+/// other shape is skipped. It asks for no `receive` and no `ack`, because
+/// this address holds none of that mail.
+pub fn render_earlier_mail(entries: Option<&Value>) -> String {
+    entries
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let address = entry["agent_id"].as_str().filter(|id| {
+                id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })?;
+            let count = entry["maintainer_pending"].as_u64().filter(|n| *n > 0)?;
+            let (messages, wait) = if count == 1 {
+                ("message", "waits")
+            } else {
+                ("messages", "wait")
+            };
+            Some(format!(
+                "Coordination: {count} {messages} from the maintainer {wait} at this thread's earlier board address {address} and cannot move here, because the maintainer's signature names that address. Ask the maintainer to send it to this session again."
+            ))
+        })
+        .take(5)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 pub fn render_digest(count: u64, preview: &[Value]) -> String {
     if count == 0 {
