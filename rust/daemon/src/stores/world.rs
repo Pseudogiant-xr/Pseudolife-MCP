@@ -607,6 +607,7 @@ async fn write_slot_rows(
             .iter()
             .filter(|r| r.status == "current" && s.contains(&r.key))
             .map(|r| Live {
+                id: 0,
                 slot: r.key.clone(),
                 status: r.status.clone(),
                 kind: String::new(),

@@ -1775,3 +1775,104 @@ async fn db_a_leftover_does_not_undo_a_restore() {
     }
     bank.close().await;
 }
+
+/// Two list members an older fold gave one key and this one tells apart,
+/// under two stored names: the list still moves out of another one's way,
+/// each member with the key it has today.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_list_moves_with_members_an_older_key_joined() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let (micro, greek) = ("10 \u{b5}s", "10 \u{3bc}s");
+    // Python's list, then what the earlier version added after forgetting
+    // it by a name that missed these rows.
+    bank.add(MICRO, micro).await;
+    bank.add(MICRO, greek).await;
+    bank.shadow
+        .exec(&format!(
+            "UPDATE facts SET entity_norm = '{GREEK_NAME}', value_norm = '{greek}' \
+             WHERE value = '{micro}'"
+        ))
+        .await;
+    bank.restart().await;
+    assert!(bank.clean());
+    let ids = bank.ids("facts", MICRO).await;
+    bank.add(GREEK, greek).await;
+    // It does not get in the way of anything else either.
+    bank.set("unrelated", "saved").await;
+    bank.restart().await;
+    assert!(bank.clean());
+    let mut both = vec![micro.to_string(), greek.to_string()];
+    both.sort();
+    assert_eq!(bank.members(MICRO), both);
+    assert_eq!(bank.members(GREEK), [greek]);
+    assert_eq!(bank.ids("facts", MICRO).await, ids, "moved in place");
+    assert_eq!(bank.value("unrelated").as_deref(), Some("saved"));
+    bank.close().await;
+}
+
+/// A forget that names a whole entity, or a note, chooses what to forget
+/// from the stores. While the bank holds a commit they have not read, it
+/// changes nothing and says to call again; the next call has read the bank
+/// and finds everything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_forget_waits_for_a_commit_it_has_not_read() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let id = bank.note("the note", 1).await;
+    bank.set(ASCII, "known").await;
+    bank.world(ASCII, "known", 1000.0).await;
+    bank.lesson(ASCII, "known", 1000.0).await;
+    // Another attribute of each, committed by a dream that was cancelled
+    // before it could publish it.
+    let late = |table: &str, extra: &str, values: &str| {
+        format!(
+            "INSERT INTO {table} (entity, attribute, entity_norm, attribute_norm, value, status, \
+             confidence, asserted_at, last_confirmed{extra}) VALUES ('{ASCII}', 'late', \
+             '{ASCII_NAME}', 'late', 'late', 'current', 1, 1, 1{values})"
+        )
+    };
+    bank.shadow
+        .exec(&late(
+            "facts",
+            ", provenance",
+            &format!(", '[\"entry:{id}\"]'"),
+        ))
+        .await;
+    bank.shadow.exec(&late("world_facts", "", "")).await;
+    bank.shadow.exec(&late("lessons", "", "")).await;
+    let count = async |table: &str| bank.ids(table, ASCII).await.len();
+    crate::txn::set_commit_outcome_unknown_for_test(true);
+    let e = bank.forget_note("the note").await.unwrap_err();
+    assert!(e.contains("bank_reread_pending"), "{e}");
+    for scope in ["fact", "world", "lesson"] {
+        let e = bank.try_forget(scope, ASCII).await.unwrap_err();
+        assert!(e.contains("bank_reread_pending"), "{scope}: {e}");
+    }
+    assert!(
+        bank.clean(),
+        "a refused forget changes nothing in memory either"
+    );
+    assert_eq!(bank.value(ASCII).as_deref(), Some("known"));
+    for table in TABLES {
+        assert_eq!(count(table).await, 2, "{table}");
+    }
+    bank.shadow.service.ensure_init_inner().await.unwrap();
+    let out = bank.forget_note("the note").await.unwrap();
+    assert_eq!(out["facts_retired_count"], json!(1), "{out}");
+    let out = bank.forget("fact", ASCII).await;
+    assert_eq!(out["removed"], json!(2), "{out}");
+    for (scope, table) in [("world", "world_facts"), ("lesson", "lessons")] {
+        let out = bank.forget(scope, ASCII).await;
+        assert_eq!(out["removed"], json!(2), "{scope}: {out}");
+        let live = bank.rows(table, ASCII).await;
+        assert!(live.iter().all(|r| r.1 == "retired"), "{live:?}");
+    }
+    assert_eq!(count("facts").await, 0);
+    bank.close().await;
+}

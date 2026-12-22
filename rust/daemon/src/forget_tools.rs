@@ -30,6 +30,25 @@ fn internal(e: impl std::fmt::Display) -> ToolError {
     ToolError::Internal(anyhow::anyhow!(e.to_string()))
 }
 
+/// Every forget, once it holds the write lock: it chooses what to forget
+/// from the resident stores, so it waits while the bank holds a commit they
+/// have not read. A save cancelled after its `COMMIT` landed leaves that
+/// state, and a forget already queued behind it would miss what it wrote.
+/// The next call reads the bank first (`Service::init`).
+#[allow(clippy::result_large_err)]
+fn refuse_until_reread() -> Result<(), ToolError> {
+    if crate::txn::commit_outcome_unknown() {
+        return Err(ToolError::refused(
+            "bank_reread_pending",
+            Some(
+                "an earlier save was interrupted, and the daemon has to read the bank again \
+                 before it can tell what to forget; nothing was forgotten. Call it again",
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The tools this module serves on `/mcp` (`mcp::dispatch::registry`).
 pub fn mcp_tools() -> Vec<(&'static str, crate::mcp::dispatch::ToolFn)> {
     vec![("memory_forget", mcp_memory_forget)]
@@ -146,6 +165,7 @@ pub(crate) async fn delete(
     let tag_norm = opt_str(a, "tag").map(|t| py_strip(t).to_lowercase());
 
     let mut ws = ready.write.lock().await;
+    refuse_until_reread()?;
     // Match first, mutate second, bands in configured order.
     let matches: Vec<Doomed> = {
         let bank = ready.bank.read().expect("bank lock");
@@ -1162,6 +1182,7 @@ pub(crate) async fn cortex_forget(
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
     let _ws = ready.write.lock().await;
+    refuse_until_reread()?;
     let removed = ready.cortex.write(|c| c.forget(entity, attribute));
     if removed > 0 {
         crate::fact_set::save_cortex(svc, ready).await?;
@@ -1205,6 +1226,7 @@ async fn world_forget(
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
     let _ws = ready.write.lock().await;
+    refuse_until_reread()?;
     let now = episodes::now();
     let snaps: Vec<(String, String, Value)> = ready.world.write(|w| {
         let retired = w.retire(entity, attribute, now);
@@ -1239,6 +1261,7 @@ async fn lesson_forget(
     aspect: Option<&str>,
 ) -> Result<Value, ToolError> {
     let _ws = ready.write.lock().await;
+    refuse_until_reread()?;
     let now = episodes::now();
     let snaps: Vec<(String, String, Value)> = ready.lessons.write(|l| {
         let retired = l.retire(task, aspect, now);

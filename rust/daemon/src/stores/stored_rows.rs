@@ -109,16 +109,12 @@ pub enum Table {
 /// `value_norm` in `facts`; one current row per name in the other two.
 #[derive(Debug, Clone)]
 pub struct Live {
+    /// The `facts` row, for a list member's key ([`clear`]); 0 elsewhere.
+    pub id: i64,
     pub slot: SlotKey,
     pub status: String,
     pub kind: String,
     pub value_norm: Option<String>,
-}
-
-/// A row another slot holds under a name a save is about to write.
-struct Left {
-    id: i64,
-    row: Live,
 }
 
 impl Live {
@@ -147,7 +143,7 @@ impl Table {
     }
 
     /// The rows under `names`, but for the rows `known` to be out of the way.
-    async fn left(self, c: &Client, names: &BTreeSet<SlotKey>, known: &[i64]) -> Result<Vec<Left>> {
+    async fn left(self, c: &Client, names: &BTreeSet<SlotKey>, known: &[i64]) -> Result<Vec<Live>> {
         let entities: Vec<&str> = names.iter().map(|s| s.0.as_str()).collect();
         let attributes: Vec<&str> = names.iter().map(|s| s.1.as_str()).collect();
         let member = match self {
@@ -167,14 +163,12 @@ impl Table {
             .await?;
         Ok(rows
             .iter()
-            .map(|r| Left {
+            .map(|r| Live {
                 id: r.get(0),
-                row: Live {
-                    slot: (r.get(1), r.get(2)),
-                    status: r.get(3),
-                    kind: r.get(4),
-                    value_norm: r.get(5),
-                },
+                slot: (r.get(1), r.get(2)),
+                status: r.get(3),
+                kind: r.get(4),
+                value_norm: r.get(5),
             })
             .collect())
     }
@@ -200,10 +194,11 @@ impl std::error::Error for UnsavedNeighbour {}
 ///
 /// Another slot's live row may be stored under the very name one of them is
 /// about to take, and the unique indexes allow one. That slot's rows then
-/// move to their own name: the stored name alone changes, in place, so the
-/// fact keeps its ids, history and links. What its own name holds may have
-/// to move first, and so on. `live` names the store's live rows of a set of
-/// slots, `dirty` its unsaved ones.
+/// move to their own name, in place, so the fact keeps its ids, history and
+/// links. A list member also takes the key it has today: an older fold may
+/// have given two of them one, and the indexes would refuse the move. What
+/// its own name holds may have to move first, and so on. `live` names the
+/// store's live rows of a set of slots, `dirty` its unsaved ones.
 ///
 /// Every row met under these names must be one the store loaded or wrote.
 /// Another may be this very fact's, committed by a save whose caller was
@@ -240,7 +235,7 @@ pub async fn clear(
                     left.id
                 );
             };
-            if incoming.iter().any(|l| l.excludes(&left.row)) {
+            if incoming.iter().any(|l| l.excludes(&left)) {
                 if dirty.contains(owner) {
                     bail!(UnsavedNeighbour);
                 }
@@ -260,6 +255,20 @@ pub async fn clear(
         &[&rows.of(&moving)],
     )
     .await?;
+    let members: Vec<Live> = live(&moving)
+        .into_iter()
+        .filter(|l| l.kind == "member")
+        .collect();
+    if !members.is_empty() {
+        let ids: Vec<i64> = members.iter().map(|m| m.id).collect();
+        let keys: Vec<Option<&str>> = members.iter().map(|m| m.value_norm.as_deref()).collect();
+        c.execute(
+            "UPDATE facts SET value_norm = m.key \
+             FROM unnest($1::bigint[], $2::text[]) AS m(id, key) WHERE facts.id = m.id",
+            &[&ids, &keys],
+        )
+        .await?;
+    }
     for slot in &moving {
         c.execute(
             &format!("UPDATE {name} SET entity_norm = $2, attribute_norm = $3 WHERE id = ANY($1)"),

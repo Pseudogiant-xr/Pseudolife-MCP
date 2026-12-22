@@ -110,6 +110,7 @@ fn live_rows(store: &CortexStore, slots: &BTreeSet<SlotKey>) -> Vec<Live> {
         .filter(|r| matches!(r.status.as_str(), "current" | "contested"))
         .filter(|r| slots.contains(&r.key))
         .map(|r| Live {
+            id: r.id,
             slot: r.key.clone(),
             status: r.status.clone(),
             kind: stored_kind(r).to_string(),
