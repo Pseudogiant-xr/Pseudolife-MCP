@@ -195,7 +195,9 @@ impl TemporaryRole {
                 .get::<_, bool>(0);
         if !can_set {
             guard.cleanup().expect("remove unusable temporary role");
-            panic!("the test login cannot SET the role it created: it needs createrole_self_grant = 'set'");
+            panic!(
+                "the test login cannot SET the role it created: it needs createrole_self_grant = 'set'"
+            );
         }
         guard
     }
