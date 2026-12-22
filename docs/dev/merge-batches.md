@@ -99,14 +99,16 @@ Each change waits for hosted CI once, on its batch:
   guards, every test that reads a `rust/` file, and the doc guards and
   reader tests a docs-only change of the same documents would run.
   `rust_docs_paths` in `rust/ci/docs_scope.py` decides, and must recognise
-  every changed path: as one a Rust-only batch may change, or as one
-  `is_documentation_path` accepts, with at least one under `rust/`.
-  Markdown that is served or installed (`plugin/`, `ops/`,
-  `evals/prompts/`, `examples/CLAUDE.memory.md`), a symlink, an edit to the
-  classifier itself, a file under `rust/` that the Python suite runs on
-  (its pip pins and the helpers its fixtures import: `SUITE_INPUTS`), and a
-  diff or a test selection it cannot read all run everything. The Rust
-  lanes run as for any Rust change.
+  every changed path, with at least one under `rust/`: as a document
+  (`is_documentation_path`), as one of the few paths outside `rust/` a
+  Rust-only batch may change, or, under `rust/`, as part of the crates,
+  their harnesses, or `rust/ci`'s tests and data (`RUST_TREES`). Anything
+  else runs everything: a pip pin, a `rust/ci` module or
+  `rust/harness_support`; a file in those trees that the Python suite's
+  fixtures load, such as the daemon's schema (`SUITE_LOADS`); Markdown that
+  is served or installed (`plugin/`, `ops/`, `evals/prompts/`,
+  `examples/CLAUDE.memory.md`); a symlink; and a diff or a test selection it
+  cannot read. The Rust lanes run as for any Rust change.
 - **A docs-only change runs only the documentation checks in CI and Rust shim**, as a pull request and as a push to master: the `scope` decision, the doc guards, and the tests selected for the touched paths (tests under `tests/` whose code mentions a touched file's name, and the readers listed for its file or directory). No suite, lite lane, Rust job or frontend job runs, and the required checks report as skipped. Both workflows decide with the Rust documentation predicate; when they cannot prove a change is docs-only (a missing, empty or unreadable range, a force push, an ambiguous API result) it runs the lanes it had before this shortcut. The generated producer census is eligible alongside docs on pull requests and merge groups only; documentation can stale it until the next batch regenerates it, and Rust shim reports that drift in the push's Scope job summary. The nightly still runs the lanes a docs push skipped.
 - **A master push from an integration batch** skips what that batch already passed on the same code.
   `ops/integrate.py merge` merges a batch with a merge commit only while
