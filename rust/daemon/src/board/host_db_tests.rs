@@ -351,11 +351,12 @@ async fn host_identity_through_dispatch() {
         .await[0]
         .get(0);
     assert_eq!(refused_as.as_deref(), Some("superseded"));
-    // The owner's retry of a send from before the takeover replays its
-    // decision without the ids, which would now reach r2's session.
+    // The owner's retry of a send from before the takeover replays without
+    // the ids, which would now reach r2's session: the unread message moved
+    // to r2 with the takeover (#2478), and the replay says so.
     let replayed = f.send(&sh, "alice", &r, "owner").await;
-    assert_eq!(replayed["wake"]["reason"], json!("host_unattended"));
-    assert_eq!(replayed["wake"]["fallback_paths"], json!([]));
+    assert_eq!(replayed["wake"]["reason"], json!("moved_to_successor"));
+    assert_eq!(replayed["recipient_agent_id"], json!(r2));
     no_ids(&replayed.to_string(), "a replay after the takeover");
     let event = f
         .sql(

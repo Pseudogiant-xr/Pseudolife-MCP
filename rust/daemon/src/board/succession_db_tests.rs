@@ -348,6 +348,17 @@ async fn a_send_to_a_succeeded_address_is_refused_with_the_successor() {
     for view in [mine.to_string(), theirs.to_string()] {
         assert!(!view.contains("mcp:00000000"), "{view}");
     }
+    // A park on the superseded row gets no T3 line: the board no longer
+    // rings it through T3 Code.
+    let parked = f
+        .call(
+            "update",
+            json!({"park_reason": "waiting_peer", "park_needs": "a reply"}),
+            &a.h,
+            "alice",
+        )
+        .await;
+    assert!(parked.get("warning").is_none(), "{parked}");
 }
 
 /// M2: mail waiting on the earlier address moves to the successor once, one
@@ -538,7 +549,10 @@ async fn mail_moves_only_once_the_earlier_attachment_has_lapsed() {
     let peer = f.register("alice", "peer", claude()).await;
 
     // Window 1: B admitted while A's lease has seconds left (simulated).
-    let a = f.register("alice", "earlier session", claude()).await;
+    // Its own project, so its fan-out reaches no other test's rows.
+    let a = f
+        .register_in("alice", "earlier session", claude(), "window")
+        .await;
     let attached = f.attach(&a, 'a', Some(route(105))).await;
     f.sql(
         "UPDATE coordination_agents SET lease_until=extract(epoch FROM now())+10 \
@@ -546,10 +560,36 @@ async fn mail_moves_only_once_the_earlier_attachment_has_lapsed() {
         &[&a.id],
     )
     .await;
-    let b = f.register("alice", "later session", claude()).await;
+    let b = f
+        .register_in("alice", "later session", claude(), "window")
+        .await;
     let taken = f.attach(&b, 'b', Some(route(105))).await;
     assert_eq!(taken["host"], json!({"kind": "t3", "generation": 1}));
     assert_eq!(f.host_refused(&a.id).await.as_deref(), Some("superseded"));
+    // A fan-out never counts the superseded row, even while its lease runs.
+    let burst = f
+        .call(
+            "send",
+            json!({"to": "project:window", "text": "to the window", "request_id": "window"}),
+            &peer.h,
+            "alice",
+        )
+        .await;
+    assert!(
+        burst.to_string().contains(&b.id) && !burst.to_string().contains(&a.id),
+        "{burst}"
+    );
+    assert_eq!(
+        texts(&f.receive(&b).await),
+        vec!["to the window".to_string()]
+    );
+    f.call(
+        "ack",
+        json!({"message_id": burst["receipts"][0]["message_id"]}),
+        &b.h,
+        "alice",
+    )
+    .await;
     let sent = f.send(&peer, &a.id, "still attached").await;
     assert_eq!(sent["recipient_agent_id"], json!(a.id));
     // A can still heartbeat, and reads its own mail.
