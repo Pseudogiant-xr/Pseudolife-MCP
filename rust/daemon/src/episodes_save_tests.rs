@@ -603,16 +603,19 @@ async fn rows_lost_while_disconnected_come_back_with_the_next_change() {
     for key in ["lost", "stale", "other"] {
         start(&f, key).await;
     }
-    let ended = side
-        .client
-        .execute(
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
-             WHERE datname = current_database() AND pid <> pg_backend_pid()",
-            &[],
-        )
-        .await
-        .unwrap();
-    assert!(ended > 0, "the daemon had a session to lose");
+    side.exec(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid()",
+    )
+    .await;
+    // Until the daemon's side has noticed, a call may still use the session.
+    for _ in 0..1000 {
+        if f.ready.storage.client().is_closed() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(f.ready.storage.client().is_closed(), "the session is lost");
     side.exec(
         "DELETE FROM episodes WHERE session_key = 'lost'; \
          UPDATE episodes SET title = 'before' WHERE session_key = 'stale'",
@@ -746,7 +749,8 @@ async fn a_dropped_write_is_made_again_even_when_the_change_was_undone() {
 /// from a tombstone, nested, titled, renamed, merged, pruned, closed empty
 /// and filled, reaped, edited without a save, refused by PostgreSQL, and read
 /// back by a restart. The old rule runs beside it on the same log, into a
-/// table of its own, and each step's rows load as the log they came from.
+/// table of its own. After every step the rows load as the log they came
+/// from, and after the first step of each kind a real restart loads it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
@@ -979,10 +983,14 @@ async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
             }
             // Which of the class this step really was. It counts when a
             // restart right after it would load the log as it stands; a
-            // refusal, when it would not.
+            // refusal, when it would not. The first of each is followed by
+            // a real restart.
+            let mut restart = false;
             let mut note = |what: &'static str, yes: bool| {
                 if yes && all_saved != (what == "held back by a refusal") {
-                    *seen.entry(what).or_default() += 1;
+                    let count = seen.entry(what).or_default();
+                    *count += 1;
+                    restart |= *count == 1 && all_saved;
                 }
             };
             let closed = |log: &[Episode]| -> HashSet<String> {
@@ -1030,6 +1038,23 @@ async fn any_sequence_leaves_the_bank_as_rewriting_every_row_did() {
             );
             note("swept by the reaper", op == "reap" && old.len() > new.len());
             note("held back by a refusal", refused);
+            if restart {
+                let state =
+                    |log: &super::EpisodeLog| (log.tombstones.clone(), log.deferred.clone());
+                let before = state(&f.ready.write.lock().await.log);
+                let kept = resident(&side, &f.ready).await;
+                f = f.reopen().await;
+                assert_eq!(
+                    resident(&side, &f.ready).await,
+                    kept,
+                    "restart after {when}"
+                );
+                let mut after = state(&f.ready.write.lock().await.log);
+                // Read back in another order.
+                after.0.sort_by_key(|id, _| before.0.get_index_of(id));
+                after.1.sort_by_key(|id, _| before.1.get_index_of(id));
+                assert_eq!(after, before, "restart after {when}");
+            }
             gone.retain(|id| !new.contains(id));
             let left = before.iter().filter(|e| !new.contains(&e.id));
             gone.extend(left.map(|e| e.id.clone()));
