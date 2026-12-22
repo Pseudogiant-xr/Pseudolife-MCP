@@ -2949,10 +2949,10 @@ async fn answered(resp: reqwest::Response) -> Result<(u16, Vec<u8>), Raised> {
 }
 
 /// [`get`] sending `key` as the extract call does, and whether the request
-/// that was answered carried it. The key goes to `url` alone: a redirect is
-/// followed as a keyless GET is, without the key, even back to the same
-/// server (reqwest's own policy would keep it there), and one whose target
-/// repeats the key is not followed at all.
+/// that was answered carried it. The key goes to `url` alone. A redirect
+/// answered to it is not followed: its address was written by a server that
+/// had seen the key. The GET is made again from the start without the key,
+/// redirects followed, as for an endpoint that has none.
 async fn get_keyed(
     url: &str,
     timeout: f64,
@@ -2964,7 +2964,6 @@ async fn get_keyed(
     if let Some(refused) = userinfo_refusal(url) {
         return Err(refused);
     }
-    let mut redirect = None;
     if let Some(key) = key.filter(|k| !k.is_empty()) {
         let resp = http_client(timeout, false)?
             .get(url)
@@ -2972,31 +2971,20 @@ async fn get_keyed(
             .send()
             .await
             .map_err(|e| transport_failure(&e, Phase::Send))?;
-        let status = resp.status().as_u16();
-        redirect = matches!(status, 301 | 302 | 303 | 307 | 308)
-            .then(|| resp.headers().get(reqwest::header::LOCATION))
-            .flatten()
-            .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
-            .and_then(|v| resp.url().join(v).ok())
-            .filter(|target| {
-                let decoded = percent_encoding::percent_decode_str(target.as_str());
-                !super::stall_text::carries_key(&decoded.decode_utf8_lossy(), &[key.to_string()])
-            });
-        if redirect.is_none() {
+        let redirected = matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+            && resp.headers().contains_key(reqwest::header::LOCATION);
+        if !redirected {
             let (status, body) = answered(resp).await?;
             return Ok((status, body, true));
         }
     }
-    // The redirect shares the one request's time limit, as when followed.
+    // Both requests share the one time limit.
     let left = timeout.saturating_sub(started.elapsed());
-    let client = http_client(left, true)?;
-    let resp = match redirect {
-        Some(target) => client.get(target),
-        None => client.get(url),
-    }
-    .send()
-    .await
-    .map_err(|e| transport_failure(&e, Phase::Send))?;
+    let resp = http_client(left, true)?
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| transport_failure(&e, Phase::Send))?;
     let (status, body) = answered(resp).await?;
     Ok((status, body, false))
 }
@@ -3396,9 +3384,11 @@ pub async fn status_extractor_fields(
         Some(_) if has_fallback && crate::mutants::active("mcp-dream-status-no-probe") => {
             Some(true)
         }
-        // Without a model it serves no dream, whatever its check answers.
+        // In auto mode a primary without a model serves no dream, whatever
+        // its check answers: the fallback does.
         Some(url) if has_fallback && !url.is_empty() => {
-            Some(r.has_primary() && primary_answers(cfg, url, 2.0).await)
+            let usable = r.mode != "auto" || r.has_primary();
+            Some(usable && primary_answers(cfg, url, 2.0).await)
         }
         _ => None,
     };
@@ -4763,11 +4753,11 @@ mod tests {
         }
     }
 
-    /// The key goes no further than the primary: a redirected check is
-    /// followed without it, to another server and back to the same one, and
-    /// the target's answer decides, as it does for a check without a key.
+    /// The key goes no further than the primary's own check: a redirect of
+    /// it is not followed, and the check is made again without the key from
+    /// the start, whose answer decides, on another server and the same one.
     #[tokio::test]
-    async fn a_redirected_check_leaves_the_key_behind() {
+    async fn a_redirected_check_is_made_again_without_the_key() {
         for code in [301, 302, 303, 307, 308] {
             for target_status in [200, 401] {
                 for same_server in [false, true] {
@@ -4783,52 +4773,47 @@ mod tests {
                     let cfg = beside_a_fallback(&primary, Some(OWN_KEY), &fallback);
                     let (_, which, probe) = chosen(&cfg, None).await;
                     let healthy = target_status == 200;
-                    assert_eq!(
-                        which,
-                        if healthy { "primary" } else { "fallback" },
-                        "{label}"
-                    );
+                    let want = if healthy { "primary" } else { "fallback" };
+                    assert_eq!(which, want, "{label}");
                     assert_eq!(
                         probe.map(|p| p.cause).as_deref(),
                         (!healthy).then_some("probe_refused"),
                         "{label}"
                     );
-                    let mut moved = sent(&asked);
-                    moved.extend(sent(&other_asked));
-                    moved.retain(|(path, auth)| {
-                        if path == "/health" {
-                            assert_eq!(*auth, bearer(OWN_KEY), "{label}");
-                        }
-                        path != "/health"
-                    });
-                    assert!(!moved.is_empty(), "{label}: the redirect was not followed");
+                    let mut requests = sent(&asked);
+                    requests.extend(sent(&other_asked));
+                    assert_eq!(requests.first(), Some(&("/health".into(), bearer(OWN_KEY))));
+                    let keyless = |path: &str| (path.to_string(), None);
+                    assert!(requests.contains(&keyless("/health")), "{label}");
+                    assert!(requests.contains(&keyless("/moved")), "{label}");
                     assert!(
-                        moved.iter().all(|(p, a)| p == "/moved" && a.is_none()),
-                        "{label}: {moved:?}"
+                        requests
+                            .iter()
+                            .all(|(path, auth)| path == "/health" || auth.is_none()),
+                        "{label}: {requests:?}"
                     );
                 }
             }
         }
     }
 
-    /// A redirect whose target repeats the key, plain or percent-encoded, is
-    /// not followed: the target would read it from the address.
+    /// An address the server wrote after seeing the key is never asked,
+    /// whatever it repeats and however short the key: here the redirect of
+    /// the keyed check names the key, and that of the keyless one does not.
     #[tokio::test]
-    async fn a_redirect_that_repeats_the_key_is_not_followed() {
-        for shown in ["plum-tree-walrus", "%70lum%2Dtree-walrus"] {
+    async fn an_address_answered_to_the_key_is_never_asked() {
+        for key in [OWN_KEY, "abc"] {
             let (other, other_asked) = open_server();
-            let (primary, _) = serve_by(move |_, _| {
+            let (primary, _) = serve_by(move |_, auth| {
+                let shown = auth.unwrap_or("nobody").replace("Bearer ", "");
                 let to = format!("Location: {other}/in?key={shown}\r\n");
                 (302, to, String::new())
             });
             let (fallback, _) = open_server();
-            let cfg = beside_a_fallback(&primary, Some(OWN_KEY), &fallback);
-            let (_, which, probe) = chosen(&cfg, None).await;
-            assert_eq!(which, "fallback", "{shown}");
-            let probe = probe.expect("a failed probe");
-            assert_eq!(probe.error, "/health HTTP 302", "{shown}");
-            assert!(!format!("{probe:?}").contains(shown));
-            assert_eq!(sent(&other_asked), [], "{shown}");
+            let cfg = beside_a_fallback(&primary, Some(key), &fallback);
+            let (_, which, _) = chosen(&cfg, None).await;
+            assert_eq!(which, "primary", "{key}");
+            assert_eq!(sent(&other_asked), [("/in?key=nobody".to_string(), None)]);
         }
     }
 
@@ -4845,8 +4830,12 @@ mod tests {
             assert_eq!(which, "fallback");
             assert!(extractor.as_compat().is_some_and(|c| c.model == "f"));
             assert_eq!(probe.expect("why").error, "no primary model");
-            let status = status_extractor_fields(&cfg, None).await;
-            assert_eq!(status["primary_healthy"], json!(false));
+            // Forced to the primary, the status keeps reporting the check.
+            for (mode, healthy) in [("auto", false), ("primary", true)] {
+                cfg.extractor_mode = mode.into();
+                let status = status_extractor_fields(&cfg, None).await;
+                assert_eq!(status["primary_healthy"], json!(healthy), "{mode}");
+            }
         }
     }
 

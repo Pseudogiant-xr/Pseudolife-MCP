@@ -5391,9 +5391,9 @@ stall record and reports it:
     stopped dreams. An incident that closes while its first notice is on
     the way still gets it.
   - The check sends the primary's own API key, as its extract calls do, and
-    only to the primary: never to the fallback, and never on to the target
-    of a redirect, which is asked without it (or not at all, when the
-    address repeats the key).
+    only to the primary, never to the fallback. A redirect of that request
+    is not followed: the check is made again without the key, as for a
+    server that has none.
 
   The record lives in the daemon process: a restart forgets it, and two
   failed sweeps open it again; a reopened stall is not announced again
@@ -5411,11 +5411,11 @@ stall record and reports it:
   naming the CLI or not), `auth_refused` (an extract call's 401/403 or a
   sign-in error in its answer, or the primary probe's 401/403 for the key it
   sent; a server that takes the key for its model and refuses it on `/health`
-  serves dreams with the extractor mode set to `primary`, which makes no
-  check), `probe_refused` (the primary probe's 401/403 when no key went with
+  serves dreams with the extractor mode set to `primary` and the daemon
+  recreated, since that mode makes no check before a dream), `probe_refused` (the primary probe's 401/403 when no key went with
   it: set the key the server expects in `PSEUDOLIFE_DREAM_API_KEY`; if one is
   set, the server redirected the check, and setting the extractor mode to
-  `primary` sends dreams to it without a check), `connection_refused`, `timeout`, `unresolved` (the host name does not
+  `primary` and recreating the daemon sends dreams to it without one), `connection_refused`, `timeout`, `unresolved` (the host name does not
   resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `model_not_served` (a
   400 or 404 whose answer names the requested model as not served; `model`

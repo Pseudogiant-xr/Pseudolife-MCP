@@ -262,10 +262,11 @@ fn every_recorded_cause_is_named_with_its_fix() {
              check (/health HTTP 401), which carried no API key, so the fallback is serving; set \
              the key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or \
              `memory.dream.extractor_api_key` in the daemon's config file) and recreate the \
-             daemon; if one is set already, the server redirected the check, and a key is never \
-             sent past a redirect: set the extractor mode to `primary` \
+             daemon; if one is set already, the server redirected the check, which is then made \
+             again without the key: set the extractor mode to `primary` \
              (`PSEUDOLIFE_DREAM_EXTRACTOR_MODE`, or the Console's Extractor panel when its \
-             settings source is `config`) so dreams go to it without the check.",
+             settings source is `config`) and recreate the daemon, so dreams go to it without \
+             a check first.",
         ),
         (
             base(
@@ -280,8 +281,8 @@ fn every_recorded_cause_is_named_with_its_fix() {
              `memory.dream.extractor_api_key` in the daemon's config file) and recreate the \
              daemon; if that key is right and only the health check refuses it, set the \
              extractor mode to `primary` (`PSEUDOLIFE_DREAM_EXTRACTOR_MODE`, or the Console's \
-             Extractor panel when its settings source is `config`) so dreams go to it without \
-             the check.",
+             Extractor panel when its settings source is `config`) and recreate the daemon, so \
+             dreams go to it without a check first.",
         ),
         (
             base("login_expired", "auth_refused", "HTTP 401"),
