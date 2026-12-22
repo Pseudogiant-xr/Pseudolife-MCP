@@ -7,8 +7,9 @@ with it off.** The driver set `memory.reranker.enabled: true`, and
 the default is `false`. The search, recall and search concurrency
 figures therefore do not describe a default install. Do not subtract
 the reranking time to estimate one, because the recorded intervals
-overlap. A measurement at the default setting is planned in
-[#1533](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/1533).
+overlap. The default setting was measured on 23 December 2026, on a
+synthetic bank. See [Default settings on a synthetic bank of realistic
+size](#default-settings-on-a-synthetic-bank-of-realistic-size).
 
 The maintainer accepted this engineering profile as an exception on
 20 December 2026. It is not a registered benchmark claim. The eight
@@ -167,9 +168,10 @@ with saves, including through cancellation. At eight clients the outer
 wait averaged 8.75 seconds while the writer wait was 0.23 ms. Removing
 the outer guard alone could move the queue to the writer.
 
-Searches take both locks at either setting. How long they hold them at
-the default, and so how much concurrent searches queue there, was not
-measured.
+Searches take both locks at either setting. This profile did not measure
+how long they hold them at the default. The run of 23 December did, on a
+synthetic bank, and searches queue on the outer lock there too. See
+[Search](#search).
 
 ### Preserving number text
 
@@ -181,14 +183,18 @@ the pair took **0.145 ms** of 3.629 ms (4.0%). Parsing itself took
 
 ### Next measurements
 
-1. Measure search, recall and search concurrency with reranking off, the
-   default ([#1533](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/1533)).
-   The search and recall figures above cannot show what to improve there.
+1. Done on 23 December 2026 on a synthetic bank: search, recall and
+   search concurrency with reranking off, the default. See
+   [Default settings on a synthetic bank of realistic
+   size](#default-settings-on-a-synthetic-bank-of-realistic-size). The
+   search and recall figures above cannot show what to improve there.
 2. With reranking on, profile recall's repeated ranking and search's
    serialized ranking together. Check whether scoring can run outside
    both locks while keeping counter commits and telemetry ordered.
-3. Trace the session-start hook's database requests. Compare a populated
-   board with an empty one and count round trips before changing queries.
+3. Done in the same run: the session-start hook's statements, requests
+   and transactions, with a populated board and without one. See
+   [Session start](#session-start). Still open is the wait for the disk
+   at each commit, which was not timed on its own.
 4. Repeat the fixed-claim tail and sample memory over time. Peak RSS
    alone cannot distinguish persistent allocations from startup peaks.
    Session reuse may help frequent small reads. The JSON share observed
