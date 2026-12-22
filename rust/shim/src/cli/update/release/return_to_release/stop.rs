@@ -393,6 +393,8 @@ enum Write {
 pub(super) struct Progress {
     /// The journal was there when the command started.
     found: bool,
+    /// The recovery check verified this daemon, its health and its bank.
+    passed: Option<Side>,
     writes: Vec<(Write, bool)>,
     back: Option<WayBack>,
 }
@@ -401,6 +403,7 @@ impl Progress {
     pub fn new() -> Self {
         Self {
             found: return_pending(),
+            passed: None,
             writes: vec![],
             back: None,
         }
@@ -452,6 +455,10 @@ impl Progress {
         }
     }
 
+    pub fn daemon_passed(&mut self, side: Side) {
+        self.passed = Some(side);
+    }
+
     pub fn accept(&mut self, candidate: &Value) -> std::result::Result<(), Stop> {
         self.attempt(Write::Acceptance);
         engine::write_overlay(&engine::release_accepted(), candidate).during(Cause::Accept)?;
@@ -494,9 +501,9 @@ impl Progress {
                 // Its removal speaks for the journal too.
                 (Write::Journal, _) if self.tried(Write::ClearJournal) => continue,
                 (Write::Journal, true) => {
-                    "This is recorded as unfinished, and other updates stop at that record until it is finished or rolled back."
+                    "The switch is recorded as unfinished, and other updates stop at that record until it is finished or rolled back."
                 }
-                (Write::Journal, false) => "It may have been recorded as unfinished.",
+                (Write::Journal, false) => "The switch may have been recorded as unfinished.",
                 (Write::Daemon(_), false) => {
                     "Docker Compose was asked to replace the daemon, so the daemon may have been replaced."
                 }
@@ -511,10 +518,10 @@ impl Progress {
                     "The accepted release selection was moved aside."
                 }
                 (Write::ClearJournal, false) => {
-                    "The record that marks this as unfinished may still be there."
+                    "The record that marks the switch as unfinished may still be there."
                 }
                 (Write::ClearJournal, true) => {
-                    "The record that marks this as unfinished was removed."
+                    "The record that marks the switch as unfinished was removed."
                 }
             });
         }
@@ -524,10 +531,13 @@ impl Progress {
             said.join(" ")
         };
         if self.found && !self.tried_daemon() {
-            said.push_str(&format!(
+            said.push_str(&match self.passed {
+                Some(Side::Release) => " The release daemon is in place and passed its checks.".to_owned(),
+                Some(Side::Checkout) => " The checkout daemon is in place and passed its checks.".to_owned(),
+                None => format!(
                 " An earlier switch{}, or its rollback, did not finish, so the daemon may be the old one or the new one.",
                 version.map(|v| format!(" to release {v}")).unwrap_or_default()
-            ));
+            )});
         }
         said
     }

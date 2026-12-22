@@ -3734,7 +3734,7 @@ raise SystemExit(1)
                 accepted.write_bytes(changed)
                 _return_refusal(run, ["--check", "--tag", "0.31.0"], path, selection, accepted,
                                 "docker-compose.release-accepted.json holds a selection", "This command changed nothing.",
-                                "--rollback-return")
+                                "The checkout daemon is in place and passed its checks.", "--rollback-return")
                 assert pending.read_bytes() == journal and accepted.read_bytes() == changed
                 accepted.write_bytes(original_release)
             if case == "retired":
@@ -3943,6 +3943,7 @@ def test_return_to_release_failure_after_its_journal(tmp_path, case):
         def run(*args):
             return _return_arm(repo, env, binary, [*args, "--json", "--health-retries", "1"])
 
+        # The fixture's configuration carries the path for the case that moves it.
         _edit(path, lambda s: s["config"].update(selection=str(selection)))
         original, checkout = selection.read_bytes(), _labels(path)["org.pseudolife.activation"]
         _faulty(tmp_path, env)
@@ -4110,7 +4111,8 @@ def test_return_to_release_failure_of_its_recovery(tmp_path, case):
             message = _halted(result, env, path, [cause], back, code)
             path.with_name("fault.json").unlink(missing_ok=True)
             if case == "accepted, clear":
-                assert "may still be there" in message
+                assert "may still be there. The release daemon is in place and passed its checks." in message
+                assert "An earlier switch" not in message
                 shutil.rmtree(pending)
                 (engine / "kept-journal").rename(pending)
             else:

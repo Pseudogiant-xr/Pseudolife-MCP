@@ -6,6 +6,7 @@ const URL: &str = "http://127.0.0.1:9876";
 fn progress(found: bool, writes: &[(Write, bool)]) -> Progress {
     Progress {
         found,
+        passed: None,
         writes: writes.to_vec(),
         back: Some(WayBack {
             program: None,
@@ -89,6 +90,12 @@ fn a_found_journal_is_told_until_this_command_asks_for_a_replacement() {
             .changed(Some("9.9.9"))
             .contains("earlier")
     );
+    // Once the recovery check has verified the daemon, it is known which one runs.
+    let mut verified = progress(true, &[(Write::ClearJournal, false)]);
+    verified.daemon_passed(Side::Release);
+    let said = verified.changed(Some("9.9.9"));
+    assert!(said.contains("The release daemon is in place and passed its checks."));
+    assert!(!said.contains("earlier"), "{said}");
 }
 
 #[test]

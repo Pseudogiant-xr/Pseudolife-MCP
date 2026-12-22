@@ -393,6 +393,11 @@ pub(super) fn recover(u: &mut Update, progress: &mut Progress) -> Result<Side> {
             if !seams::authenticated_read(&u.o.daemon_url, &token) {
                 return refuse(Cause::BankRead);
             }
+            progress.daemon_passed(if checkout {
+                Side::Checkout
+            } else {
+                Side::Release
+            });
             if checkout {
                 record.retire_release(progress)?;
             }
