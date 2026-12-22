@@ -195,9 +195,21 @@ if [ "$APPLY" -eq 0 ]; then
 else
     # ── REAL RESTORE ─────────────────────────────────────────────────────
     echo "WARNING: REAL RESTORE: this REPLACES the live bank '$DB' with $BACKUP_FILE" >&2
+    if [ -n "$STATE_ARCHIVE" ]; then
+        # Read to its end the way it is unpacked below, before anything
+        # changes: by then /data has been emptied.
+        img="$(docker inspect -f '{{.Config.Image}}' "$DAEMON_CONTAINER")"
+        dir="$(cd "$(dirname "$STATE_ARCHIVE")" && pwd)"
+        name="$(basename "$STATE_ARCHIVE")"
+        if ! docker run --rm --entrypoint sh -v "$dir:/pl_backup:ro" "$img" \
+            -c "tar tzf /pl_backup/$name > /dev/null"; then
+            echo "cannot read the state archive $STATE_ARCHIVE to its end in the daemon's image (see the line above); pass an intact archive the container may read, or leave out --state-archive to restore the database alone. Nothing was changed." >&2
+            exit 1
+        fi
+    fi
     echo "==> Safety-dumping the current bank first..."
     "$(dirname "$0")/backup.sh" --container "$CONTAINER" --db "$DB" --user "$DB_USER" \
-        --daemon-container "$DAEMON_CONTAINER"
+        --daemon-container "$DAEMON_CONTAINER" --no-rotate
 
     echo "==> Stopping the daemon..."
     docker stop "$DAEMON_CONTAINER" >/dev/null
@@ -238,9 +250,6 @@ else
         # --volumes-from, so no volume-name resolution or image pull is
         # needed. The safety backup above already tarred the current state.
         echo "==> Restoring the state volume from $STATE_ARCHIVE..."
-        img="$(docker inspect -f '{{.Config.Image}}' "$DAEMON_CONTAINER")"
-        dir="$(cd "$(dirname "$STATE_ARCHIVE")" && pwd)"
-        name="$(basename "$STATE_ARCHIVE")"
         if ! docker run --rm --entrypoint sh --volumes-from "$DAEMON_CONTAINER" \
             -v "$dir:/pl_backup:ro" "$img" \
             -c "find /data -mindepth 1 -delete && tar xzf /pl_backup/$name -C /data"; then

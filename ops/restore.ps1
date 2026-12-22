@@ -206,9 +206,21 @@ try {
     else {
         # ── REAL RESTORE ─────────────────────────────────────────────────
         Write-Warning "REAL RESTORE: this REPLACES the live bank '$Db' with $BackupFile"
+        if ($StateArchive) {
+            # Read to its end the way it is unpacked below, before anything
+            # changes: by then /data has been emptied.
+            $img = docker inspect -f '{{.Config.Image}}' $DaemonContainer
+            if ($LASTEXITCODE -ne 0) { throw "cannot inspect $DaemonContainer, whose image reads the state archive. Nothing was changed." }
+            $dir = (Get-Item $StateArchive).DirectoryName
+            $name = Split-Path $StateArchive -Leaf
+            docker run --rm --entrypoint sh -v "${dir}:/pl_backup:ro" $img -c "tar tzf /pl_backup/$name > /dev/null"
+            if ($LASTEXITCODE -ne 0) {
+                throw "cannot read the state archive $StateArchive to its end in the daemon's image; pass an intact archive the container may read, or leave out -StateArchive to restore the database alone. Nothing was changed."
+            }
+        }
         Write-Host "==> Safety-dumping the current bank first..."
         & (Join-Path $PSScriptRoot "backup.ps1") -Container $Container -Db $Db -User $User `
-            -DaemonContainer $DaemonContainer
+            -DaemonContainer $DaemonContainer -NoRotate
 
         Write-Host "==> Stopping the daemon..."
         docker stop $DaemonContainer | Out-Null
@@ -249,10 +261,6 @@ try {
             # --volumes-from, so no volume-name resolution or image pull is
             # needed. The safety backup above already tarred the current state.
             Write-Host "==> Restoring the state volume from $StateArchive..."
-            $img = docker inspect -f '{{.Config.Image}}' $DaemonContainer
-            if ($LASTEXITCODE -ne 0) { throw "cannot inspect $DaemonContainer; state volume NOT restored, daemon left stopped" }
-            $dir = (Get-Item $StateArchive).DirectoryName
-            $name = Split-Path $StateArchive -Leaf
             docker run --rm --entrypoint sh --volumes-from $DaemonContainer `
                 -v "${dir}:/pl_backup:ro" $img `
                 -c "find /data -mindepth 1 -delete && tar xzf /pl_backup/$name -C /data"
