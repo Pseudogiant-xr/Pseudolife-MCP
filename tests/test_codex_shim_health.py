@@ -109,7 +109,8 @@ def test_a_retired_model_is_served_by_its_successor_and_said(capsys):
         note = shim.retired_note(gone)
         assert gone in note and successor in note and "23 December 2026" in note
         assert cli.noted({"status": "ok"}) == {"status": "ok", "note": note}
-    # Named by a request alone (a judge's model): said once, then in /health.
+    # Named by a request alone (a judge's model): /health says so, and nothing
+    # is logged on the request's way to the successor.
     live = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)
     for model in (None, "extractor", "gpt-6.2-sol"):
         live.note_retired_request(model)
@@ -118,13 +119,13 @@ def test_a_retired_model_is_served_by_its_successor_and_said(capsys):
     live.note_retired_request("gpt-5.6-sol")
     live.note_retired_request("gpt-5.6-sol")
     note = shim.retired_note("gpt-5.6-sol")
-    assert capsys.readouterr().out == f"codex_shim: {note}\n"
+    assert capsys.readouterr().out == ""
     assert live.noted({"status": "ok"}) == {"status": "ok", "note": note}
 
 
 def test_a_log_nobody_reads_does_not_fail_the_request_it_describes(monkeypatch):
-    # The notice is written before the successor is called: with the shim's
-    # stdout gone, that first request answered HTTP 500 instead.
+    # The call's own log line comes before its reply is returned: with the
+    # shim's stdout gone, a good reply was lost to an HTTP 500.
     class Gone:
         def write(self, _text):
             raise BrokenPipeError

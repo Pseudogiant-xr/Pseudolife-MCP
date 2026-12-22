@@ -474,14 +474,19 @@ model until it is replaced. `update` does not replace one you start by hand
 1. After the update, `pseudolife-mcp version` must name the new release. If
    it does not, rerun the installer: `update` installs the client only where
    an MCP registration or a default autostart uses it.
-2. Stop the old shim. Start it again with that `pseudolife-mcp`, or for your
-   own `--name` rerun its `install-autostart` command with the same flags.
+2. A shim you start by hand: stop it, and start it again with that
+   `pseudolife-mcp`.
+3. A registration with your own `--name`: leave it running, and run
+   `pseudolife-mcp extractor-shim install-autostart codex` with its `--name`
+   and its `--env-file` or `--repo`, without a `--native-exe`. Its settings
+   stay in that file. The command replaces the running shim itself, and puts
+   the old one back if the new one does not answer.
 
-The shim's log and its `/health` (`note`) name both models and
-the date, and so does the dream status when it is the primary extractor's
-model (`primary_model_note`, shown on the Console's **Dreamer** card). A
-model of the
-same name on an `endpoint` server is that server's own and is left alone.
+The shim's `/health` (`note`) names both models and the date, and so does its
+log at start when its settings name a retired model. So does the dream status
+when it is the primary extractor's model (`primary_model_note`, shown on the
+Console's **Dreamer** card). A model of the same name on an `endpoint` server
+is that server's own and is left alone.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so

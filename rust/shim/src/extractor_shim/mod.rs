@@ -74,25 +74,17 @@ const IGNORED_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 
 impl Shim {
     /// A request can name a retired model the settings do not (the Console's
-    /// override, a judge's model): say so once in the log, and in `/health`
-    /// from then on.
+    /// override, a judge's model): `/health` says so from then on. Nothing is
+    /// logged here, so a stalled reader of the log cannot hold up the request.
     fn note_retired_request(&self, requested: Option<&str>) {
-        let Some(gone) = requested
+        if let Some(gone) = requested
             .filter(|_| self.config.kind == Kind::Codex)
             .and_then(Retired::find)
-        else {
-            return;
-        };
-        let first = self
-            .retired_requests
-            .lock()
-            .expect("retired requests")
-            .insert(gone.id);
-        if first && self.config.retired != Some(gone) {
-            cli::log(
-                &self.config,
-                &format!("{}_shim: {}", self.config.kind.name(), gone.note()),
-            );
+        {
+            self.retired_requests
+                .lock()
+                .expect("retired requests")
+                .insert(gone.id);
         }
     }
     /// The retired models this shim was asked for: by its settings, then by

@@ -490,13 +490,11 @@ class CodexCli:
 
     def note_retired_request(self, requested: str | None) -> None:
         """A request can name a retired model the settings do not (the
-        Console's override, a judge's model): say so once in the log, and in
-        ``/health`` from then on."""
-        if requested not in RETIRED or requested in self.retired_requests:
-            return
-        self.retired_requests.add(requested)
-        if requested != self.retired:
-            _say(f"codex_shim: {retired_note(requested)}")
+        Console's override, a judge's model): ``/health`` says so from then
+        on. Nothing is logged here, so a stalled reader of the log cannot
+        hold up the request."""
+        if requested in RETIRED:
+            self.retired_requests.add(requested)
 
     def noted(self, body: dict) -> dict:
         """A ``/health`` body naming the retired models this shim was asked
