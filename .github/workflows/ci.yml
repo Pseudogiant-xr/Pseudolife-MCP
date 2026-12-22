@@ -106,7 +106,7 @@ jobs:
     # At that pace the tests would take about 26 minutes, or 33 minutes
     # with setup and build. Round up from that projection plus 10% for
     # uneven test durations and job cleanup.
-    timeout-minutes: 50
+    timeout-minutes: 75
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -191,13 +191,27 @@ jobs:
           "PSEUDOLIFE_NATIVE_TEST_BINARY=$binary" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "PSEUDOLIFE_NATIVE_TEST_BINARY_REQUIRED=1" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Micro-measurements
-        run: bash diag_micro.sh
-      - name: Timed slow stretch
-        env:
-          PSEUDOLIFE_SUITE_LOCK: "off"
-          DIAG_LOG: ${{ github.workspace }}/diag.jsonl
-        run: python -m pytest -p tests.diag_w262 tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py -q -rs --durations=50
-      - name: Process timings
-        if: always()
-        run: cat diag.jsonl
+      - name: Keep the baseline client
+        if: ${{ !cancelled() }}
+        run: bash diag_ab.sh build baseline
+      - name: Build with sha2 optimised
+        if: ${{ !cancelled() }}
+        run: bash diag_ab.sh build sha2 --config 'profile.dev.package.sha2.opt-level=3'
+      - name: Build with sha2 and inflate optimised
+        if: ${{ !cancelled() }}
+        run: bash diag_ab.sh build sha2inflate --config 'profile.dev.package.sha2.opt-level=3' --config 'profile.dev.package.flate2.opt-level=3' --config 'profile.dev.package.miniz_oxide.opt-level=3' --config 'profile.dev.package.crc32fast.opt-level=3'
+      - name: Test sha2 and inflate over the slow stretch
+        if: ${{ !cancelled() }}
+        run: bash diag_ab.sh test sha2inflate tests/test_installer_native_client.py tests/test_installer_native_goldens.py tests/test_installer_sandbox.py
+      - name: Test sha2 alone
+        if: ${{ !cancelled() }}
+        run: bash diag_ab.sh test sha2 tests/test_installer_native_client.py -k antigravity
+      - name: Build the release client
+        if: ${{ !cancelled() }}
+        run: bash diag_ab.sh build release --release
+      - name: Test the release client
+        if: ${{ !cancelled() }}
+        run: bash diag_ab.sh test release tests/test_installer_native_client.py -k antigravity
+      - name: Test the baseline
+        if: ${{ !cancelled() }}
+        run: bash diag_ab.sh test baseline tests/test_installer_native_client.py -k antigravity
