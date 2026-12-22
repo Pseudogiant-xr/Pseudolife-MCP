@@ -1,5 +1,5 @@
 """Prove from the compiler's own records that no test-only file reaches a
-non-test Rust build.
+non-test Rust build, and no test or evaluation data a shipped one.
 
 `.github/codeql/test-only-paths.json` names the files CodeQL skips as test
 code, and `tests/test_codeql_test_code.py` checks each Rust one by reading
@@ -21,6 +21,17 @@ non-test unit of a local package (a lib, bin, proc-macro or build script
 not compiled as a test) reads that unit's dep-info. It fails when any file
 listed there matches a test-only glob, and when a build script of the run
 declares a test-only file in `cargo:rerun-if-changed`.
+
+It judges a second rule on the same records: a shipped program is compiled
+from no file in a folder that holds test or evaluation data (DATA_FOLDERS),
+so those folders can be cleaned up without breaking a program. A file that
+must stay in one is named in SHIPPED_DATA with its reason, and an entry its
+package no longer reads fails too. A unit ships unless NEVER_SHIPS names its
+package or one of the features it was built with, so an unknown package or
+feature is judged. DATA_FOLDERS is separate from the CodeQL globs: CodeQL
+still analyses those folders. One `include_str!` line fails in shipped code and
+passes in a `#[cfg(test)]` module, where only the test unit's dep-info names
+the file.
 
 It fails closed: it refuses, rather than passes, on a unit it cannot
 classify, a unit with no dep-info it can prove is that unit's, a dep-info
@@ -44,7 +55,9 @@ emitting `include!`; and values a build script passes through
 `cargo:rustc-env` or `cargo:rustc-cfg`. A build script's declarations are
 judged where they name a test-only file or a folder holding one; one that
 names an untracked or missing path is not refused, since a script may
-watch a file it creates. Standard library only;
+watch a file it creates. The second rule knows test data by its folder, so it
+does not see a table of test cases kept beside the code in `src`.
+Standard library only;
 the unit tests (`tests/test_codeql_depinfo.py`) feed it recorded and
 synthetic dep-info and spawn nothing.
 """
@@ -158,6 +171,52 @@ class FileSystem:
         return os.path.isdir(path)
 
 
+# --- what ships, and where test data lives -------------------------------------
+
+def _folder(glob: str, why: str):
+    return reader.Glob(glob, "rust", why, reader.compile_glob(glob))
+
+
+# Folders whose files are test or evaluation data, or the tools that make and
+# read it. `rust/*/tests/**` is not repeated here: it is a CodeQL test-only
+# glob, which every non-test unit is already checked against.
+DATA_FOLDERS = (
+    _folder("evals/**", "evaluation code, prompts and results"),
+    _folder("tests/**", "the Python suite and its fixtures"),
+    _folder("rust/daemon/harness/**", "the daemon's test harness and its recordings"),
+    _folder("rust/*_harness/**", "the client's test harnesses and their recordings"),
+    _folder("rust/harness_support/**", "code the test harnesses share"),
+    _folder("rust/ci/**", "CI tools, their tests and their tables"),
+    _folder("**/evidence/**", "results of recorded runs"),
+    _folder("rust/*.json", "test inventories and evidence of the Rust port"),
+    _folder("**/goldens/**", "test recordings"),
+    _folder("**/fixtures/**", "test fixtures"),
+    _folder("**/testdata/**", "test data beside the code it tests"),
+)
+
+# (package, file): why this shipped program is compiled from a file in one of
+# those folders. An entry the package no longer reads fails the check.
+SHIPPED_DATA = {
+    ("pseudolife-stdio", "evals/prompts/assistant_facts_provenance.txt"):
+        "the evaluation scripts beside it generate and read this prompt",
+    ("pseudolife-stdio", "evals/prompts/sonnet_extractor_v5.md"):
+        "users' settings hold this path: it is the autostart scripts' default prompt file "
+        "and the example value in ops/.env.example",
+}
+
+# (package, feature): why no unit built with the feature ships; feature None
+# is the whole package. No release build or image enables one of these.
+NEVER_SHIPS = {
+    ("pseudolife-extractor-fixtures", None): "stub programs for the client's tests, a dev-dependency",
+    ("pseudolife-daemon", "mutants"): "deliberate breaks the harness must catch",
+    ("pseudolife-daemon", "harness"): "test access to the write tools",
+    ("pseudolife-daemon", "contract-harness"): "builds the dream-contract test program",
+    ("pseudolife-daemon", "principal-harness"): "the principal store's differential driver",
+    ("pseudolife-daemon", "graph-harness"): "builds the graph-contract test program, whose source "
+                                            "is in the harness folder",
+}
+
+
 # --- dep-info ----------------------------------------------------------------
 
 @dataclass
@@ -243,9 +302,13 @@ class Unit:
     src_path: str
     manifest_path: str
     filenames: list[str]
+    features: list[str]
 
     def label(self) -> str:
         return f"{self.package} {'/'.join(self.kinds)} {self.name}"
+
+    def ships(self) -> bool:
+        return not any((self.package, f) in NEVER_SHIPS for f in (None, *self.features))
 
 
 def classify(message: dict) -> str:
@@ -291,8 +354,11 @@ def _unit(message: dict, package: str) -> Unit:
         raise Refusal(f"{message['package_id']} {target['name']}: no artifact file names")
     if not isinstance(message.get("manifest_path"), str):
         raise Refusal(f"{message['package_id']}: manifest path unreadable")
+    features = message.get("features")
+    if not isinstance(features, list) or not all(isinstance(f, str) for f in features):
+        raise Refusal(f"{message['package_id']} {target['name']}: features {features!r} unreadable")
     return Unit(message["package_id"], package, target["kind"], target["name"],
-                target["src_path"], message["manifest_path"], filenames)
+                target["src_path"], message["manifest_path"], filenames, features)
 
 
 # --- the check ---------------------------------------------------------------
@@ -300,7 +366,10 @@ def _unit(message: dict, package: str) -> Unit:
 @dataclass
 class Report:
     problems: list[str] = field(default_factory=list)
+    data_problems: list[str] = field(default_factory=list)
+    stale_exceptions: list[str] = field(default_factory=list)
     non_test_units: int = 0
+    shipped_units: int = 0
     test_units: int = 0
     third_party_units: int = 0
     repo_files: set[str] = field(default_factory=set)
@@ -383,13 +452,16 @@ class _Judge:
     (whose output directory lies in cargo's target directory), or a file under
     a named root outside the repository (the cargo registry and git
     checkouts, the toolchain). Every in-repository spelling of a path, as
-    listed and as resolved, is matched against the test-only globs."""
+    listed and as resolved, is matched against the test-only globs and, for a
+    shipped package, the data folders."""
 
-    def __init__(self, *, repo_root: str, tracked: list[str], globs, out_dirs: list[str],
-                 target_dir: str, outside_roots: list[str], fl: Flavour, fs: FileSystem,
-                 report: Report):
+    def __init__(self, *, repo_root: str, tracked: list[str], globs, data_folders, exceptions,
+                 out_dirs: list[str], target_dir: str, outside_roots: list[str], fl: Flavour,
+                 fs: FileSystem, report: Report):
         self.repo_root = fs.realpath(repo_root)
         self.fl, self.fs, self.globs, self.report = fl, fs, globs, report
+        self.data_folders, self.exceptions = data_folders, exceptions
+        self.data_read: set[tuple[str, str]] = set()
         target = fs.realpath(target_dir)
         self.out_dirs = []
         for out_dir in out_dirs:
@@ -410,6 +482,7 @@ class _Judge:
                               "in case, which this platform cannot tell apart")
             self.tracked[key] = path
         self.test_only = sorted(p for p in tracked if reader.matching_glob(globs, p))
+        self.data = sorted(p for p in tracked if reader.matching_glob(data_folders, p))
 
     def _flagged(self, why: str, rel: str | None, listed: str) -> bool:
         """Match one in-repository spelling, and the tracked spelling it
@@ -422,6 +495,22 @@ class _Judge:
                 return True
         return False
 
+    def _judge_data(self, why: str, rels: list[str | None], listed: str, package: str) -> None:
+        """Match a file a shipped unit read, by its tracked name as listed
+        and as resolved, against the data folders. Each file is reported once
+        for a package, however many of its units read it."""
+        for rel in rels:
+            if rel is None:
+                continue
+            name = self.tracked.get(self.fl.fold(rel), rel)
+            folder = reader.matching_glob(self.data_folders, name)
+            new = (package, name) not in self.data_read
+            self.data_read.add((package, name))
+            if new and folder and (package, name) not in self.exceptions:
+                self.report.data_problems.append(
+                    f"{why} ships and is compiled from {name} (listed as {listed}), "
+                    f"but {folder.glob} holds {folder.why}")
+
     def _flag(self, why: str, rel: str, listed: str, glob) -> None:
         self.report.problems.append(f"{why} reads {rel} (listed as {listed}), which the "
                                     f"test-only glob {glob.glob} matches")
@@ -429,11 +518,25 @@ class _Judge:
     def _under(self, roots: list[str], real: str) -> bool:
         return any(self.fl.within(r, real) is not None for r in roots)
 
-    def judge(self, listed: str, path: str, why: str, *, declared: bool = False) -> None:
+    def _inside(self, files: list[str], rel: str | None, real: str) -> list[str]:
+        """Those of the tracked `files` under a folder. One outside the
+        repository that does not contain it holds no tracked file."""
+        fl = self.fl
+        if rel is not None:
+            prefix = fl.fold(rel.rstrip("/") + "/")
+            return [p for p in files if fl.fold(p).startswith(prefix)]
+        holds_it = (fl.fold(real) == fl.fold(self.repo_root)
+                    or fl.within(real, self.repo_root) is not None)
+        return files if holds_it else []
+
+    def judge(self, listed: str, path: str, why: str, *, declared: bool = False,
+              ships: str | None = None) -> None:
         """One path a non-test unit read, or (declared) one a build script
-        named in `cargo:rerun-if-changed`."""
+        named in `cargo:rerun-if-changed`. `ships` names the unit's package
+        when the unit ships, which puts the path under the data rule too."""
         fl, fs = self.fl, self.fs
-        if self._flagged(why, fl.within(self.repo_root, path), listed):
+        spelled = fl.within(self.repo_root, path)
+        if self._flagged(why, spelled, listed):
             return
         real = fs.realpath(path)
         rel = fl.within(self.repo_root, real)
@@ -441,22 +544,19 @@ class _Judge:
             return
         if fs.is_dir(real):
             # Cargo lists a build script's watched folder; one that holds a
-            # test-only file fails, since the script may read it. A folder
-            # outside the repository that does not contain it holds no
-            # tracked file.
-            if rel is not None:
-                prefix = fl.fold(rel.rstrip("/") + "/")
-                inside = [p for p in self.test_only if fl.fold(p).startswith(prefix)]
-            elif (fl.fold(real) == fl.fold(self.repo_root)
-                  or fl.within(real, self.repo_root) is not None):
-                rel, inside = "holding the repository", self.test_only
-            else:
-                inside = []
-            if inside:
+            # test-only file fails, since the script may read it.
+            watched = f"{why} watches the folder {rel or 'holding the repository'} (listed as {listed})"
+            if inside := self._inside(self.test_only, rel, real):
                 self.report.problems.append(
-                    f"{why} watches the folder {rel} (listed as {listed}), which holds "
-                    f"test-only files such as {inside[0]}; watch the files it reads")
+                    f"{watched}, which holds test-only files such as {inside[0]}; "
+                    "watch the files it reads")
+            elif ships is not None and (inside := self._inside(self.data, rel, real)):
+                self.report.data_problems.append(
+                    f"{watched} and ships, but the folder holds test or evaluation data such as "
+                    f"{inside[0]}; watch the files it reads")
             return
+        if ships is not None:
+            self._judge_data(why, [spelled, rel], listed, ships)
         if not fs.is_file(real):
             if declared:
                 return
@@ -491,7 +591,8 @@ def _rerun_paths(text: str) -> list[str]:
 
 
 def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list[str], globs,
-          expect: list[str], outside_roots: list[str], fl: Flavour, fs: FileSystem) -> Report:
+          data_folders, exceptions, expect: list[str], outside_roots: list[str], fl: Flavour,
+          fs: FileSystem) -> Report:
     """Judge one cargo run's messages. Problems land in the report;
     Refusal means no verdict."""
     report = Report()
@@ -550,13 +651,17 @@ def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list
         if not isinstance(out_dir, str) or fl.absolute(out_dir) is None:
             raise Refusal(f"{script['package_id']}: build script output directory {out_dir!r}")
         out_dirs.append(out_dir)
-    judge = _Judge(repo_root=repo_root, tracked=tracked, globs=globs, out_dirs=out_dirs,
-                   target_dir=target_dir, outside_roots=outside_roots, fl=fl, fs=fs, report=report)
+    judge = _Judge(repo_root=repo_root, tracked=tracked, globs=globs, data_folders=data_folders,
+                   exceptions=exceptions, out_dirs=out_dirs, target_dir=target_dir,
+                   outside_roots=outside_roots, fl=fl, fs=fs, report=report)
+    shipped = {u.package_id: u.package for u in units if u.ships()}
     for unit in units:
         report.non_test_units += 1
+        report.shipped_units += unit.ships()
         for path, info in _owned_depinfo(unit, fl, fs):
             for listed, absolute in _place(info.deps, unit, workspace_root, fl):
-                judge.judge(listed, absolute, f"the non-test unit {unit.label()}")
+                judge.judge(listed, absolute, f"the non-test unit {unit.label()}",
+                            ships=unit.package if unit.ships() else None)
     # Partial: a build script that declares what it reads. One that reads a
     # test-only file without declaring it is out of sight (module docstring).
     for script in scripts:
@@ -572,7 +677,15 @@ def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list
         for listed in _rerun_paths(text):
             absolute = fl.absolute(listed)
             path = absolute if absolute is not None else fl.join(fl.mod.dirname(manifest), listed)
-            judge.judge(listed, path, f"the build script of {package['name']}", declared=True)
+            judge.judge(listed, path, f"the build script of {package['name']}", declared=True,
+                        ships=shipped.get(script["package_id"]))
+    # Only a run that builds a package's shipped lib or bin can show that it
+    # no longer reads a file: a daemon-only run says nothing of the client's.
+    built = {u.package for u in units if u.ships() and set(u.kinds) & (LIB_KINDS | {"bin"})}
+    report.stale_exceptions += [
+        f"SHIPPED_DATA names {path}, but no shipped unit of {package} is compiled from it"
+        for package, path in sorted(exceptions)
+        if package in built and (package, path) not in judge.data_read]
     seen = {u.package for u in units if set(u.kinds) & (LIB_KINDS | {"bin"})}
     missing = sorted(set(expect) - seen)
     if missing:
@@ -634,24 +747,38 @@ def main(argv: list[str] | None = None) -> int:
                                  check=True, cwd=args.cwd).stdout.decode("utf-8").strip()
         roots = [os.path.join(cargo_home, "registry"), os.path.join(cargo_home, "git"), sysroot]
         report = check(messages, metadata=metadata, repo_root=repo_root, tracked=tracked,
-                       globs=globs, expect=expect, outside_roots=roots, fl=fl, fs=FileSystem())
+                       globs=globs, data_folders=DATA_FOLDERS, exceptions=SHIPPED_DATA,
+                       expect=expect, outside_roots=roots, fl=fl, fs=FileSystem())
     except (Refusal, ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"codeql_depinfo: REFUSED, no verdict: {error}", file=sys.stderr)
         return 2
     print(f"codeql_depinfo: `{' '.join(command)}`: {report.non_test_units} non-test units "
-          f"read {len(report.repo_files)} tracked files, {len(report.build_outputs)} "
-          f"build-script outputs and {report.outside} registry or toolchain files; "
+          f"({report.shipped_units} shipped) read {len(report.repo_files)} tracked files, "
+          f"{len(report.build_outputs)} build-script outputs and {report.outside} registry or "
+          "toolchain files; "
           f"{report.build_scripts} build scripts' declarations read; "
           f"{report.test_units} test units and {report.third_party_units} third-party units "
           "not checked")
-    if report.problems:
-        for problem in report.problems:
+    failed = False
+    for problems, fix in (
+            (report.problems,
+             "a file a test-only glob matches is compiled into non-test "
+             "code, so CodeQL's paths-ignore would hide production code: move the code "
+             "out of the test-only file, or rename the file"),
+            (report.data_problems,
+             "a shipped program is compiled from test or evaluation data, so a cleanup of that "
+             "folder would break it or change what it serves: keep a file the program needs beside "
+             "the code that embeds it (as rust/daemon/src/mcp/tools.jsonl is), read test data only "
+             "in a #[cfg(test)] module, or, if the file must stay where it is, name it with the "
+             "reason in SHIPPED_DATA in ops/codeql_depinfo.py"),
+            (report.stale_exceptions,
+             "delete each entry nothing uses from SHIPPED_DATA in ops/codeql_depinfo.py")):
+        for problem in problems:
             print(f"codeql_depinfo: FAIL: {problem}", file=sys.stderr)
-        print("codeql_depinfo: a file a test-only glob matches is compiled into non-test "
-              "code, so CodeQL's paths-ignore would hide production code: move the code "
-              "out of the test-only file, or rename the file", file=sys.stderr)
-        return 1
-    return 0
+        if problems:
+            print(f"codeql_depinfo: {fix}", file=sys.stderr)
+            failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
