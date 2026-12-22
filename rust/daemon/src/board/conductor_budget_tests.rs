@@ -133,8 +133,11 @@ fn grant() -> Result<Grants> {
 
 #[tokio::test(start_paused = true)]
 async fn dropped_start_cancels_pending_connection_wait() {
+    let connection = Arc::new(tokio::sync::Mutex::new(()));
+    let held = connection.lock().await;
+    let queued = connection.clone();
+    let deadline = Deadline::now() + EXPECTED_BUDGET;
     let (entered, pending) = oneshot::channel();
-    let (release, busy) = oneshot::channel();
     let (submit, mut submitted) = oneshot::channel();
     let (done, finished) = oneshot::channel();
     let mut start = Box::pin(brief_with(
@@ -144,9 +147,10 @@ async fn dropped_start_cancels_pending_connection_wait() {
             let result = read_before(
                 wait,
                 async {
+                    let mut lock = Box::pin(queued.lock());
+                    assert!(poll_once(&mut lock).await.is_pending());
                     entered.send(()).unwrap();
-                    busy.await.unwrap();
-                    Ok(())
+                    Ok(lock.await)
                 },
                 |_| async {
                     submit.send(()).unwrap();
@@ -160,19 +164,32 @@ async fn dropped_start_cancels_pending_connection_wait() {
     ));
     assert_eq!(poll_once(&mut start).await, Poll::Pending);
     pending.await.unwrap();
-    assert!(!release.is_closed());
+    assert!(connection.try_lock().is_err());
     assert_eq!(
         submitted.try_recv(),
         Err(oneshot::error::TryRecvError::Empty)
     );
     assert_eq!(poll_once(&mut start).await, Poll::Pending);
     drop(start);
-    let _ = release.send(());
     finished.await.unwrap();
+    assert!(Deadline::now() < deadline, "waiter survived until timeout");
     assert_eq!(
         submitted.try_recv(),
         Err(oneshot::error::TryRecvError::Closed)
     );
+    drop(held);
+    let fresh = brief_with(
+        AGENT,
+        || 0.0,
+        move |wait| async move {
+            read_before(wait, async { Ok(connection.lock().await) }, |_| async {
+                grant()
+            })
+            .await
+        },
+    )
+    .await;
+    assert!(fresh.contains("conductor for sample."));
 }
 
 #[tokio::test(start_paused = true)]
