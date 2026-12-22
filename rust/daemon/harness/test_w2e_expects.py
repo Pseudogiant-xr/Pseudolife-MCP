@@ -130,3 +130,11 @@ def test_search_after_restart_counts_only_the_scenarios_entries(bank, harness):
     # The near miss: a search whose access bump was lost fails it.
     conn.execute("UPDATE entries SET access_count = 0 WHERE text = %s", (texts[1],))
     assert not holds(conn, query)
+
+
+def test_rust_reads_a_zero_budget_as_no_budget():
+    # The guide promises that a zero time budget turns the limit off. No Rust
+    # test covers it, so this pins the line in recall.rs that does it.
+    src = (HERE.parent / "src" / "recall.rs").read_text(encoding="utf-8")
+    assert ("time_budget: (rc.time_budget_seconds > 0.0)"
+            ".then_some(rc.time_budget_seconds)") in src
