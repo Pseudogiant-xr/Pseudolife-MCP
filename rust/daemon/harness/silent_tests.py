@@ -2,33 +2,41 @@
 
 A test that finds its database missing and returns counts as passed, and an
 ``#[ignore]`` test nobody asks for never runs; 42 database tests did the
-first for weeks (#2504). ``problems`` reads the Rust source and names:
+first for weeks (#2504). ``problems`` reads the Rust source and refuses:
 
-* **a bank variable read any other way than to panic without it.** A
-  ``*_DSN`` or ``*DATABASE_URL`` variable is read as
-  ``var("X").expect(...)`` (or ``unwrap``, with ``ok`` and ``filter``
-  between), so a test that needs it fails without it, unless it is ignored.
-  ``OPTIONAL`` holds the older variables whose tests still return instead;
-  each test that takes one must be in a selection;
-* **an ignored test no harness runs**, whatever its reason: one in no
-  selection that runs ignored tests, and that no other test starts by name;
-* **a test that gives up early** and is in no selection: ``let ... else``
-  or a ``None`` or ``Err`` arm that returns, an ``if`` on an environment
-  variable that returns, or a block that prints and returns, at any depth.
+1. **A bank variable named anywhere but where it is safe.** The name of a
+   ``*_DSN`` or ``*DATABASE_URL`` variable may stand in ``var("X")`` followed
+   at once by ``expect`` or ``unwrap`` (``ok`` and ``filter`` may come
+   between), so that a missing bank panics, or in a call that gives it to a
+   child, clears it or looks for it in a text (``MENTIONS``). A constant, a
+   list or a wrapper that holds it is refused, because the read it leads to
+   cannot be judged here. ``OPTIONAL`` lists the older variables whose tests
+   return without them, and their harness.
+2. **A test that takes a bank and is in no selection.** A test takes one when
+   it, or a function it calls, however deep, reads a bank variable.
+3. **An ignored test no harness runs as ignored**, unless a test of its crate
+   starts it with ``--ignored`` by its exact path.
+4. **A test that gives up early** and is in no selection: ``return`` in the
+   ``else`` of a ``let``, in a ``None`` or ``Err`` arm (or ``_`` beside a
+   ``Some`` or ``Ok`` one), under an unset environment variable, or after
+   printing a line.
 
-``KNOWN`` accepts single tests, each with a reason. Two early returns are not
-giving up: a block that asserts something, and one under a variable some Rust
-source hands to a child, since that is how a child process fixture returns
-when its parent did not start it. A bare ``if condition { return; }`` is not
-judged, because re-executed child tests are written the same way.
+``KNOWN`` accepts single tests, each with a reason.
 
-Comments and the text of strings are dropped first, so naming a variable in
-one is not reading it. Blocks are found by indentation, as rustfmt writes
-them, which CI enforces.
+What it does not see, so review has to: a bank variable of another name or
+one put together at run time; a call through a method, a closure or a macro;
+an early return inside a closure or an ``async`` block, or under a bare
+``if`` that prints nothing, which is also how a test that runs itself again
+as a child is written; ``#[cfg_attr(..., ignore)]``. A return under a variable
+some Rust source hands to a child, or in a block that asserts something, is
+not giving up.
+
+Comments and the text of strings are dropped first. Blocks are found by
+indentation, as rustfmt writes them, which CI enforces.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 import re
@@ -41,18 +49,22 @@ CRATES = {"daemon": REPO / "rust" / "daemon", "client": REPO / "rust" / "shim"}
 LEXEME = re.compile(
     r'//[^\n]*|/\*.*?\*/|\bb?r(?P<hash>#*)".*?"(?P=hash)|b?"(?:[^"\\]|\\.)*"'
     r"|'(?:[^'\\\n]|\\(?:x\w\w|u\{\w+\}|.))'", re.S)
-WORD = re.compile(r'"[\w:]+"')
+WORD = re.compile(r'"[\w:-]+"')
 FN = re.compile(r"^( *)(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\$?\w+)")  # $name in a macro
+SCOPE = re.compile(r"^( *)(?:(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)|impl\b(?:<[^{]*?>)?\s+(?:[\w:<>, ']+\s+for\s+)?(?:\w+::)*(\w+)[^{]*)\s*\{")
 TEST = re.compile(r"^\s*#\[(?:tokio::)?test\b", re.M)
-IGNORE = re.compile(r'#\[ignore(?:\s*=\s*"((?:[^"\\]|\\.)*)")?\s*\]')
-BANK = r"(?:\w+_DSN|(?!PSEUDOLIFE_MCP_)\w*DATABASE_URL)"  # not the product's own setting
-CALL = re.compile(r'(?<!\.)\b(\w+)\(\s*(?:"(\w+)"|([A-Z][A-Z0-9_]*))\s*[,)]')
-PANICS = re.compile(r"\s*(?:\.ok\(\)\s*|\.filter\([^;{}]*?\)\s*(?=\.))*\.(?:expect\(|unwrap\(\))")
-CONST = re.compile(r'\bconst ([A-Z][A-Z0-9_]*): &(?:\'static )?str =\s*"(\w+)"')
-INLINE_MOD = re.compile(r"^( *)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{")
+IGNORE = re.compile(r'#\[ignore(?:\s*=\s*"((?:[^"\\]|\\.)*)")?\s*\]', re.S)
+BANK = re.compile(r'"(\w+_DSN|(?!PSEUDOLIFE_MCP_)\w*DATABASE_URL)"')  # not the product's own setting
+READ = re.compile(r'\bvar(?:_os)?\(\s*(?:"(\w+)"|([A-Z][A-Z0-9_]*))\s*\)')
+PANICS = re.compile(r"\s*\)\s*(?:\.ok\(\)\s*|\.filter\([^;{}]*?\)\s*(?=\.))*\.(?:expect\(|unwrap\(\))")
+MENTIONS = re.compile(r"(?:\.(?:env|env_remove|contains|expect)|\b(?:set_var|remove_var))\(\s*$")
+CONST = re.compile(r'\b(?:const|static) ([A-Z][A-Z0-9_]*): &(?:\'static )?str =\s*"(\w+)"')
 PATH_MOD = re.compile(r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;')
-RETURN = re.compile(r"(?:^|=> |\{ )return\b\s*(?:[;,}]|$)")
+TEST_MOD = re.compile(r"#\[cfg\((?:all\()?test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)")
+CALL = re.compile(r"(?<![\w.])((?:\w+::)*)(\w+)(?:::<[^()]*>)?\(")
+RETURN = re.compile(r"(?:^|=> |\{ )return\b\s*(?:Ok\(\(\)\)\s*)?(?:[;,}]|$)")
 SEPARATE = re.compile(r"\|[^|]*\|\s*(?:async\s+)?(?:move\s+)?\{$|\basync(?:\s+move)?\s*\{$|\bfn\b")
+ABSENT = re.compile(r"(?:None|Err\(.*?\))(?: \| .*)? =>")
 PRINTS = re.compile(r"^\s*e?println!")
 CHECKS = re.compile(r"\b(?:debug_)?assert(?:_\w+)?!|\bpanic!")
 
@@ -111,6 +123,11 @@ KNOWN: dict[str, str] = {
     "daemon slots::tests::full_docs_corpus": "by hand with the full golden gen_w2e_slots_goldens.py writes",
     "daemon stores::cortex_write::tests::a_shorter_value_that_reorders_its_numbers_is_not_an_echo":
         "a known defect's test, ignored until #2357 is fixed",
+    # Started as ignored by another test, which takes the name from elsewhere.
+    "client cli::expose::tailscale::tests::wedge_helper": "started through WEDGE_HELPER",
+    "client cli::update::clients::tests::native_client_suspend_driver":
+        "started through assert_suspend_preserves_budget",
+    "client cli::update::tests::native_update_suspend_driver": "started through assert_suspend_preserves_budget",
     # Checks an account or a system can make impossible; hosted runners can.
     "daemon document_roots::tests::a_file_below_an_unsearchable_folder_is_named_unreadable": "root reads any folder",
     "daemon document_roots::tests::the_unsearchable_folder_is_the_one_named": "root reads any folder",
@@ -154,6 +171,7 @@ def code(text: str) -> tuple[str, list[str]]:
 class Function:
     name: str
     module: tuple[str, ...]
+    owner: str  # the type of the impl it stands in, or ""
     attributes: str
     lines: tuple[str, ...]
     indent: int
@@ -167,8 +185,8 @@ class Function:
         return bool(TEST.search(self.attributes))
 
     @property
-    def ignored(self) -> bool:
-        return bool(IGNORE.search(self.attributes))
+    def ignored(self) -> re.Match | None:
+        return IGNORE.search(self.attributes)
 
 
 def indent_of(line: str) -> int:
@@ -178,14 +196,14 @@ def indent_of(line: str) -> int:
 def functions(text: str) -> list[Function]:
     """Each function of a file with its inline module path and attributes."""
     original, lines = text.splitlines(), code(text)[0].splitlines()
-    found, modules = [], []
+    found, scopes = [], []
     for index, line in enumerate(lines):
         if line.strip():
-            while modules and indent_of(line) <= modules[-1][0]:
-                modules.pop()
-        if outer := INLINE_MOD.match(line):
+            while scopes and indent_of(line) <= scopes[-1][0]:
+                scopes.pop()
+        if outer := SCOPE.match(line):
             if not line.rstrip().endswith("}"):
-                modules.append((len(outer[1]), outer[2]))
+                scopes.append((len(outer[1]), outer[2], outer[3]))
             continue
         match = FN.match(line)
         if not match:
@@ -197,21 +215,16 @@ def functions(text: str) -> list[Function]:
         start = index
         while start and not re.search(r"[;{}]\s*$", lines[start - 1]) and not lines[start - 1].endswith("},"):
             start -= 1
-        kept = [original[n] for n in range(start, index) if lines[n].strip()]
-        found.append(Function(match[2], tuple(name for _, name in modules), "\n".join(kept),
-                              tuple(lines[index:end + 1]), len(match[1])))
+        kept = [original[n] for n in range(start, index) if not original[n].lstrip().startswith("//")]
+        found.append(Function(match[2], tuple(name for _, name, _ in scopes if name),
+                              next((owner for _, _, owner in reversed(scopes) if owner), ""),
+                              "\n".join(kept), tuple(lines[index:end + 1]), len(match[1])))
     return found
 
 
-def named(code_text: str, constants: dict[str, str]):
-    """Each (function called, variable) whose first argument names one, with
-    where the call's argument ends."""
-    for match in CALL.finditer(code_text):
-        yield match[1], match[2] or constants.get(match[3], match[3]), match.end()
-
-
 def reads(code_text: str, constants: dict[str, str]) -> set[str]:
-    return {name for call, name, _ in named(code_text, constants) if call in ("var", "var_os")}
+    """The environment variables read by name, or by a constant of the file."""
+    return {name or constants.get(constant, constant) for name, constant in READ.findall(code_text)}
 
 
 def handed_to_children(sources: list[str]) -> set[str]:
@@ -228,59 +241,93 @@ def handed_to_children(sources: list[str]) -> set[str]:
     return given
 
 
+def enclosing(test: Function, index: int) -> list[tuple[int, str]]:
+    """The blocks around line ``index``, innermost first: the line that opens
+    each, and the statement or arm that line ends."""
+    lines, around = test.lines, []
+    depth = indent_of(lines[index]) + (0 if re.match(r"\s*return\b", lines[index]) else 1)
+    for above in range(index if depth > indent_of(lines[index]) else index - 1, 0, -1):
+        text = lines[above]
+        if not text.strip() or indent_of(text) >= depth or indent_of(text) <= test.indent:
+            continue
+        if text.rstrip().endswith("{") or above == index:
+            first = above
+            while re.match(r"\s*(?:[)\]}.&|{?]|else\b)", lines[first]) and first > 1:
+                level = indent_of(lines[first])
+                first = next((n for n in range(first - 1, 0, -1)
+                              if lines[n].strip() and indent_of(lines[n]) <= level), 1)
+            around.append((above, " ".join(part.strip() for part in lines[first:above + 1])))
+            depth = indent_of(text)
+    return around
+
+
+def is_absent(test: Function, opener: int, head: str) -> bool:
+    """Whether this block runs because a value is missing."""
+    line = test.lines[opener].strip()
+    if re.match(r"let\b.*\belse \{", head) or ABSENT.match(line):
+        return True
+    if not line.startswith("_ =>"):
+        return False
+    level = indent_of(test.lines[opener])
+    for above in range(opener - 1, 0, -1):  # its sibling arms
+        text = test.lines[above]
+        if text.strip() and indent_of(text) < level:
+            return False
+        if indent_of(text) == level and re.match(r"\s*(?:Some|Ok)\(", text):
+            return True
+    return False
+
+
 def gives_up(test: Function, constants: dict[str, str], given: set[str]) -> str | None:
     """How ``test`` returns early because something is missing, or None."""
-    lines = test.lines
-    for index, line in enumerate(lines):
+    for index, line in enumerate(test.lines):
         if not RETURN.search(line.strip()):
             continue
-        # The blocks around it, innermost first: the line that opens each, and
-        # the statement or arm that line ends.
-        around, depth = [], indent_of(line) + (0 if re.match(r"\s*return\b", line) else 1)
-        for above in range(index if depth > indent_of(line) else index - 1, 0, -1):
-            text = lines[above]
-            if text.strip() and indent_of(text) < depth and indent_of(text) > test.indent \
-                    and (text.rstrip().endswith("{") or above == index):
-                first = above
-                while re.match(r"\s*(?:[)\]}.&|{?]|else\b)", lines[first]) and first > 1:
-                    level = indent_of(lines[first])
-                    first = next((n for n in range(first - 1, 0, -1)
-                                  if lines[n].strip() and indent_of(lines[n]) <= level), 1)
-                around.append((above, " ".join(part.strip() for part in lines[first:above + 1])))
-                depth = indent_of(text)
-        if not around or any(SEPARATE.search(lines[above].rstrip()) for above, _ in around):
+        around = enclosing(test, index)
+        if any(SEPARATE.search(test.lines[opener].rstrip()) for opener, _ in around):
             continue
         if any(reads(head, constants) & given for _, head in around):
             continue
-        opener, head = around[0]
-        block = lines[opener + 1:index]
-        if any(CHECKS.search(part) for part in block):
-            continue
-        missing = reads(head, constants)
-        absent = re.match(r"let\b.*\belse \{", head) or re.match(r"(?:None|Err\(.*?\))(?: \| .*)? => ", lines[opener].strip())
-        if absent or missing or any(PRINTS.match(part) for part in block):
-            missing = missing.union(*(reads(outer, constants) for _, outer in around))
-            return f"returns early {'without ' + ', '.join(sorted(missing)) if missing else f'at `{head[:90]}`'}"
+        for opener, head in around:
+            block = test.lines[opener + 1:index]
+            if any(CHECKS.search(part) for part in block):
+                break
+            missing = reads(head, constants)
+            if is_absent(test, opener, head) or missing or any(PRINTS.match(part) for part in block):
+                missing = missing.union(*(reads(outer, constants) for _, outer in around))
+                return f"returns early {'without ' + ', '.join(sorted(missing)) if missing else f'at `{head[:90]}`'}"
     return None
 
 
+@dataclass
 class Crate:
     """One crate's Rust sources with each file's module path."""
 
-    def __init__(self, name: str, root: Path):
-        self.name, self.root = name, root
-        self.files = {path: path.read_text(encoding="utf-8")
-                      for folder in ("src", "tests") for path in sorted((root / folder).rglob("*.rs"))}
-        self.included = {(path.parent / target).resolve(): (path, name)
-                         for path, text in self.files.items() for target, name in PATH_MOD.findall(text)}
+    name: str
+    root: Path
+    files: dict[Path, str] = field(default_factory=dict)
+    included: dict[Path, tuple[Path, str]] = field(default_factory=dict)
+
+    def __post_init__(self):
+        waiting = [path for folder in ("src", "tests") for path in sorted((self.root / folder).rglob("*.rs"))]
+        while waiting:
+            path = waiting.pop(0).resolve()
+            if path in self.files or not path.is_file():
+                continue
+            self.files[path] = path.read_text(encoding="utf-8")
+            for target, name in PATH_MOD.findall(self.files[path]):
+                target = (path.parent / target).resolve()
+                if path.parent.name != "bin":  # a second program's copy of a module
+                    self.included.setdefault(target, (path, name))
+                waiting.append(target)  # rust/shared/ too
 
     def module(self, path: Path) -> tuple[str, ...]:
         """The file's module path as libtest prints it; an integration
         test's starts with its executable's name."""
-        if path.resolve() in self.included:
-            parent, name = self.included[path.resolve()]
+        if path in self.included:
+            parent, name = self.included[path]
             return (*self.module(parent), name)
-        parts = list(path.relative_to(self.root).with_suffix("").parts)
+        parts = list(path.relative_to(self.root.resolve()).with_suffix("").parts)
         if parts[0] == "src":
             parts = parts[1:]
         if parts[-1] in ("main", "lib", "mod"):
@@ -288,23 +335,106 @@ class Crate:
         return tuple(parts)
 
 
+    def test_modules(self) -> set[tuple[str, ...]]:
+        """The modules compiled for tests only; product code takes no test
+        bank, so a call into it leads to none."""
+        return {(*self.module(path), name) for path, text in self.files.items()
+                for name in TEST_MOD.findall(text)} | {("tests",)}
+
+
 def crates() -> list[Crate]:
     return [Crate(name, root) for name, root in CRATES.items()]
 
 
-def bank_reads(text: str) -> list[tuple[str, str]]:
-    """(variable, why) for each bank variable a file takes without panicking
-    when it is missing; giving one to a child or unsetting it is no read."""
-    stripped = code(text)[0]
-    found = []
-    for call, name, end in named(stripped, dict(CONST.findall(stripped))):
-        if not re.fullmatch(BANK, name):
+def unsafe_names(text: str) -> list[tuple[str, str]]:
+    """(variable, why) wherever a file names a bank variable and a missing
+    bank might go unnoticed."""
+    stripped, found = code(text)[0], []
+    for match in BANK.finditer(stripped):
+        before = stripped[max(0, match.start() - 300):match.start()]
+        if MENTIONS.search(before):
             continue
-        if call not in ("var", "var_os"):
-            found.append((name, f"passed to `{call}`"))
-        elif not PANICS.match(stripped, end):
-            found.append((name, "read without `.expect(...)`"))
+        if not re.search(r"\bvar(?:_os)?\(\s*$", before):
+            found.append((match[1], "named where its read cannot be judged"))
+        elif not PANICS.match(stripped, match.end()):
+            found.append((match[1], "read without `.expect(...)`"))
     return found
+
+
+def imports(text: str) -> dict[str, tuple[str, ...]]:
+    """Each name a file's ``use`` lines bring in, with the path it stands for
+    (for a function, the modules it is in); globs aside."""
+    found = {}
+
+    def add(prefix, tree):
+        for part in re.findall(r"(?:[\w:]+(?:::)?(?:\{(?:[^{}]|\{[^{}]*\})*\})?(?:\s+as\s+\w+)?)", tree):
+            head, brace, inner = part.partition("{")
+            path = [each for each in head.split(" as ")[0].strip().split("::") if each]
+            if brace:
+                add([*prefix, *path], inner[:-1])
+            elif path:
+                full = [each for each in (*prefix, *path) if each not in ("crate", "self", "super")]
+                alias = part.split(" as ")[1].strip() if " as " in part else path[-1]
+                # A type or a module keeps its own name; a function's modules come before it.
+                found[alias] = tuple(full[:-1]) if full and full[-1][:1].islower() else tuple(full[-1:])
+    for tree in re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);", code(text)[0], re.M):
+        add([], " ".join(tree.split()))
+    return found
+
+
+class Calls:
+    """Which functions of one crate reach a bank variable, however deep."""
+
+    def __init__(self, crate: Crate, parsed: dict[Path, list[Function]]):
+        self.definitions: dict[str, list[tuple[Path, tuple[str, ...], Function]]] = {}
+        self.banks: dict[int, set[str]] = {}
+        test_modules = crate.test_modules()
+        for path, all_functions in parsed.items():
+            for fn in all_functions:
+                scope = (*crate.module(path), *fn.module)
+                if any(scope[:length] in test_modules for length in range(1, len(scope) + 1)):
+                    self.definitions.setdefault(fn.name, []).append((path, scope, fn))
+                product = {name for owner, module, name in PRODUCT
+                           if (owner, module) == (crate.name, "::".join(crate.module(path)))}
+                self.banks[id(fn)] = set(BANK.findall("\n".join(re.findall(r"\bvar(?:_os)?\([^)]*\)", fn.body)))) - product
+        self.imports = {path: imports(text) for path, text in crate.files.items()}
+        targets = {id(fn): [id(to) for to in self.called(path, (*crate.module(path), *fn.module), fn)]
+                   for path, all_functions in parsed.items() for fn in all_functions}
+        grown = True
+        while grown:
+            grown = False
+            for caller, callees in targets.items():
+                reached = set().union(*(self.banks[callee] for callee in callees)) - self.banks[caller]
+                if reached:
+                    self.banks[caller] |= reached
+                    grown = True
+
+    def called(self, path: Path, scope: tuple[str, ...], fn: Function) -> list[Function]:
+        """The functions a body calls, by the names Rust would find: a bare
+        name in this file, a module around it or a ``use`` of the file; a
+        path by the modules or the type it ends with."""
+        found = []
+        for qualifier, name in set(CALL.findall(fn.body)):
+            candidates = [each for each in self.definitions.get(name, ()) if each[2] is not fn]
+            if not candidates:
+                continue
+            segments = tuple(part for part in qualifier.split("::") if part not in ("", "self", "super", "crate"))
+            if segments == ("Self",):
+                segments = (fn.owner,)
+            if not segments:
+                segments = self.imports[path].get(name, ())
+                own = [each for each in candidates if not each[2].owner and each[0] == path]
+                if own or not segments:
+                    found += [to for _, module, to in own or candidates
+                              if own or (not to.owner and scope[:len(module)] == module)]
+                    continue
+            segments = self.imports[path].get(segments[0], ()) + segments[1:] if segments[0] in self.imports[path] \
+                else segments
+            for _, module, to in candidates:
+                names = (*module, to.owner) if to.owner else module
+                if names[-len(segments):] == segments:
+                    found.append(to)
+        return found
 
 
 @dataclass(frozen=True)
@@ -313,42 +443,42 @@ class Suspect:
     ignored: bool
 
 
+def started(crate: Crate, parsed: dict[Path, list[Function]]) -> set[str]:
+    """The ignored tests a test of the crate starts, by exact path."""
+    return {word.strip('"') for all_functions in parsed.values() for fn in all_functions
+            if re.search(r'"--(?:include-)?ignored"', fn.body) for word in WORD.findall(fn.body)}
+
+
 def scan(sources: list[Crate]) -> tuple[dict[str, Suspect], dict[str, str]]:
     """The tests that need a harness, as "<crate> <test path>", and the bank
-    reads that would let a test pass without its bank."""
-    texts = [text for crate in sources for text in crate.files.values()]
-    given = handed_to_children(texts)
-    started = {word.split("::")[-1] for text in texts for each in code(text)[1]
-               if WORD.fullmatch(each) for word in [each.strip('"')]}
+    names that would let a test pass without its bank."""
+    given = handed_to_children([text for crate in sources for text in crate.files.values()])
     tests, loose = {}, {}
     for crate in sources:
         parsed = {path: functions(text) for path, text in crate.files.items()}
-        constants = {path: dict(CONST.findall(code(text)[0])) for path, text in crate.files.items()}
-        # Functions that hand out an optional bank, by name: a test that calls
-        # one, however it spells the path, needs a selection.
-        optional = {fn.name for path, all_functions in parsed.items() for fn in all_functions
-                    if not fn.is_test and reads(fn.body, constants[path]) & set(OPTIONAL)}
-        takes = re.compile(rf"(?<![.\w])(?:{'|'.join(sorted(optional)) or '(?!)'})\(")
+        calls, launched = Calls(crate, parsed), started(crate, parsed)
         for path, text in crate.files.items():
-            module = "::".join(crate.module(path))
-            for name, why in bank_reads(text):
-                if name not in OPTIONAL and (crate.name, module, name) not in PRODUCT:
-                    loose[f"{crate.name} {module} {name}"] = why
+            module = crate.module(path)
+            for name, why in unsafe_names(text):
+                if name not in OPTIONAL and (crate.name, "::".join(module), name) not in PRODUCT:
+                    loose[f"{crate.name} {'::'.join(module)} {name}"] = why
+            constants = dict(CONST.findall(code(text)[0]))
             for fn in parsed[path]:
                 if not fn.is_test:
                     continue
-                if fn.ignored:
-                    reason = IGNORE.search(fn.attributes)[1]
-                    why = None if fn.name in started else f"is ignored: {reason or 'no reason given'}"
-                elif banks := reads(fn.body, constants[path]) & set(OPTIONAL):
-                    why = f"returns without {', '.join(sorted(banks))}"
-                elif takes.search(fn.body):
-                    why = "returns without its bank"
+                test = "::".join((*module, *fn.module, fn.name))
+                # An integration test's own path has no executable in it.
+                own = test.split("::", 2)[2] if module[:1] == ("tests",) and test.count("::") > 1 else test
+                if fn.ignored and own in launched:
+                    continue
+                if banks := calls.banks[id(fn)]:
+                    why = f"takes {', '.join(sorted(banks))}"
+                elif fn.ignored:
+                    why = f"is ignored: {fn.ignored[1] or 'no reason given'}"
                 else:
-                    why = gives_up(fn, constants[path], given)
+                    why = gives_up(fn, constants, given)
                 if why:
-                    test = "::".join((*crate.module(path), *fn.module, fn.name))
-                    tests[f"{crate.name} {test}"] = Suspect(why, fn.ignored)
+                    tests[f"{crate.name} {test}"] = Suspect(why, bool(fn.ignored))
     return tests, loose
 
 
@@ -382,10 +512,10 @@ def selected(name: str, ignored: bool) -> bool:
 
 
 def problems(tests: dict[str, Suspect], loose: dict[str, str]) -> dict[str, str]:
-    found = {name: f"{suspect.why}, and no harness runs it: add it to a selection "
-                   "(database_tests.py for a database test)"
+    found = {name: f"{suspect.why}, and no harness runs it{' as ignored' if suspect.ignored else ''}: add it to a "
+                   "selection (database_tests.py for a database test)"
              for name, suspect in tests.items()
              if name not in KNOWN and not selected(name, suspect.ignored)}
     return found | {name: f"{why}: a test without its bank must fail, so read it with "
-                          '`std::env::var("...").expect("...")` and mark the test `#[ignore]`'
+                          '`std::env::var("...").expect("...")`'
                     for name, why in loose.items()}
