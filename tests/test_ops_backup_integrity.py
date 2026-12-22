@@ -150,6 +150,16 @@ MIRROR_SCENARIOS: dict[str, tuple[int | None, int | None]] = {
     "mirror_keep_1": (1, None),
 }
 
+# One entry per own-files test: (-KeepDays, -MirrorKeep). Each out-dir and
+# mirror starts with a dump and a state tar from 30 days ago and one from an
+# hour ago; a name ending in ``_tagged`` stages a mirror dump whose name sorts above every stamp.
+OWN_FILES_SCENARIOS: dict[str, tuple[int, int | None]] = {
+    "own_keep_0": (0, None),
+    "own_keep_negative": (-1, None),
+    "own_keep_1": (1, None),
+    "own_mirror_keep_1_tagged": (7, 1),
+}
+
 
 # ----------------------------------------------------------------------
 # Row-count gate fixtures
@@ -354,6 +364,27 @@ def _stage_gate(root: Path, name: str, case: GateCase) -> tuple[Path, Path, Path
     return artifact, out_dir, mirror
 
 
+def _kinds(stamp: str) -> set[str]:
+    return {f"pseudolife_memory-{stamp}.sql.gz", f"pseudolife_state-{stamp}.tgz"}
+
+
+def _stage_own_files(root: Path, name: str) -> tuple[Path, Path, Path]:
+    """Stage an own-files scenario: earlier backups in both folders."""
+    artifact, out_dir, _ = _stage(root, name, _dump_with(BASE))
+    mirror = out_dir.parent / "mirror"
+    dump = gzip.compress(_dump_with(BASE).encode("utf-8"))
+    for directory in (out_dir, mirror):
+        directory.mkdir(exist_ok=True)
+        for stamp, age in ((AGED_STAMP, 30 * 86400), (LATER_STAMP, 3600)):
+            for filename in _kinds(stamp):
+                (directory / filename).write_bytes(dump)
+                then = time.time() - age
+                os.utime(directory / filename, (then, then))
+    if name.endswith("_tagged"):
+        (mirror / TAGGED_DUMP).write_bytes(dump)
+    return artifact, out_dir, mirror
+
+
 def _ps1_setup(artifact: Path, *, env_keep: int | None, fail_dump: bool,
                daemon_data: Path, daemon_down: bool = False,
                fail_list_dir: Path | None = None) -> str:
@@ -470,6 +501,14 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
         if mirror_keep is not None:
             args += f" -MirrorKeep {mirror_keep}"
         scenarios.append(Scenario(name, setup, f'& "{BACKUP_PS1}" {args}'))
+    for name, (keep_days, mirror_keep) in OWN_FILES_SCENARIOS.items():
+        artifact, out_dir, mirror = _stage_own_files(root, name)
+        setup = _ps1_setup(artifact, env_keep=None, fail_dump=False,
+                           daemon_data=out_dir.parent / "daemon_data")
+        args = f'-OutDir "{out_dir}" -MirrorDir "{mirror}" -KeepDays {keep_days}'
+        if mirror_keep is not None:
+            args += f" -MirrorKeep {mirror_keep}"
+        scenarios.append(Scenario(name, setup, f'& "{BACKUP_PS1}" {args}'))
     for name, case in GATE_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_gate(root, name, case)
         setup = _ps1_setup(artifact, env_keep=None, fail_dump=False,
@@ -508,6 +547,16 @@ def _sh_scenarios(root: Path) -> list[Scenario]:
             args += f" --mirror-keep {mirror_keep}"
         invoke = f'bash "{BACKUP_SH.as_posix()}" {args}'
         scenarios.append(Scenario(name, setup, invoke))
+    for name, (keep_days, mirror_keep) in OWN_FILES_SCENARIOS.items():
+        artifact, out_dir, mirror = _stage_own_files(root, name)
+        setup = _sh_setup(artifact, env_keep=None, fail_dump=False,
+                          daemon_data=out_dir.parent / "daemon_data")
+        args = (f'--out-dir "{out_dir.as_posix()}" '
+                f'--mirror-dir "{mirror.as_posix()}" --keep-days {keep_days}')
+        if mirror_keep is not None:
+            args += f" --mirror-keep {mirror_keep}"
+        scenarios.append(Scenario(
+            name, setup, f'bash "{BACKUP_SH.as_posix()}" {args}'))
     for name, case in GATE_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_gate(root, name, case)
         setup = _sh_setup(artifact, env_keep=None, fail_dump=False,
@@ -672,6 +721,57 @@ def test_primary_backups_are_not_count_rotated(backup):
     primaries = list(out_dir.glob("pseudolife_memory-*.sql.gz"))
     assert len(primaries) == 1, res.detail()   # the new dump, untouched
     assert len(_mirror_names(mirror)) == 1, res.detail()  # mirror rotated to 1
+
+
+# ----------------------------------------------------------------------
+# Execution: a run never removes the files it wrote
+# ----------------------------------------------------------------------
+
+def _earlier_and_own(directory: Path) -> tuple[set[str], set[str]]:
+    """The dumps and state tars left in ``directory``: staged, this run's."""
+    names = {p.name for p in directory.iterdir()
+             if p.name.startswith(("pseudolife_memory-", "pseudolife_state-"))}
+    staged = _kinds(AGED_STAMP) | _kinds(LATER_STAMP) | {TAGGED_DUMP}
+    return names & staged, names - staged
+
+
+@pytest.mark.parametrize("name", list(OWN_FILES_SCENARIOS))
+def test_a_run_never_removes_the_files_it_wrote(backup, name):
+    """``-KeepDays 0`` or a negative one, and a mirror count filled by dumps
+    whose names sort above every stamp, used to remove this run's files too,
+    after printing them as written and with exit 0."""
+    res, out_dir, mirror = backup(name)
+    assert res.returncode == 0, res.detail()
+    assert "mirror failed" not in res.stdout + res.stderr, res.detail()
+    for directory in (out_dir, mirror):
+        _, own = _earlier_and_own(directory)
+        assert len(own) == 2, f"{directory.name}: {own}" + res.detail()
+        manifests = list(directory.glob("pseudolife_manifest-*.json"))
+        assert len(manifests) == 1, f"{directory.name}: {manifests}" + res.detail()
+
+
+def test_rotation_still_removes_what_is_older_than_keep_days(backup):
+    """The near miss: with one day, the 30-day-old files go and the
+    hour-old ones stay, in both folders."""
+    res, out_dir, mirror = backup("own_keep_1")
+    for directory in (out_dir, mirror):
+        earlier, _ = _earlier_and_own(directory)
+        assert earlier == _kinds(LATER_STAMP), directory.name + res.detail()
+
+
+def test_a_negative_keep_days_removes_only_earlier_backups(backup):
+    res, out_dir, mirror = backup("own_keep_negative")
+    for directory in (out_dir, mirror):
+        earlier, _ = _earlier_and_own(directory)
+        assert earlier == set(), directory.name + res.detail()
+
+
+def test_a_tagged_mirror_dump_does_not_displace_the_new_copy(backup):
+    """The count still holds for the rest: the newest name stays, the
+    dated earlier ones go, and this run's copy stays beside it."""
+    res, _, mirror = backup("own_mirror_keep_1_tagged")
+    earlier, _ = _earlier_and_own(mirror)
+    assert earlier == {TAGGED_DUMP}, res.detail()
 
 
 # ----------------------------------------------------------------------
