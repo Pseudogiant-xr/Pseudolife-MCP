@@ -6,8 +6,8 @@
 ``/sent`` and ``/inbox`` (the maintainer's board state is seeded as rows)
 and ``GET /api/config``.
 
-The w2e replay engine skips all of these scenarios because they need a
-Python seed. Check the response comparator from the repository root with:
+The Python oracle and w2e golden replay were retired in December 2026 (#1378).
+Check the response comparator from the repository root with:
   python -m pytest -q rust/daemon/harness/test_w2e_lifecycle.py -k console_harness
 
 This module adds one operation, ``get``: a Console GET whose ``query``
@@ -892,10 +892,10 @@ def main() -> int:
         argv += ["--mutants", *MUTANTS]
     sys.argv = [sys.argv[0], *argv]
     return w2e.main(retired=(
-        "The Python oracle is retired. These Console scenarios need a Python seed, "
-        "so golden replay and --record-candidate skip them. Check the comparator from "
-        "the repository root with python -m pytest -q rust/daemon/harness/test_w2e_lifecycle.py "
-        "-k console_harness"))
+        "The Python oracle and w2e golden replay were retired in December 2026 (#1378). "
+        "These Console scenarios needed a Python seed and have no golden replay. "
+        "Check the comparator from the repository root with "
+        "python -m pytest -q rust/daemon/harness/test_w2e_lifecycle.py -k console_harness"))
 
 
 if __name__ == "__main__":
