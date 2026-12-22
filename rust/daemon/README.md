@@ -63,7 +63,9 @@ starts empty, since a seeded template carries run-specific values.
 `run.py golden --record-candidate` re-records `run.py` goldens from the Rust
 candidate through that same replay path (a dry run unless `--write`; see
 [`rust/DEV.md`](../DEV.md)). The 42 w2e scenario recordings and `w2e.py
-golden` were retired in December 2026 (#1378).
+golden` were retired in December 2026 (#1378); the recordings remain in Git
+history at `af79e5131`, and comments in the Rust tests that name a recording
+as the source of their expected values refer to those files.
 `gen_schema_sql.py --check` validates the native schema inputs. The route
 table and the embedded check-in texts were recorded from the Python source by
 `record_routes.py`, which left with the Python oracle.

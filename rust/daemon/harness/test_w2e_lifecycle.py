@@ -1554,7 +1554,7 @@ def test_the_consoles_dream_status_read_compares_idle_like_the_dream_tool(harnes
     assert harness.idle_tokens(py) == harness.idle_tokens(rs)
     assert harness.idle_tokens(py)["value"] == {"backlog": 3, "idle_seconds": "<clock>",
                                                "dream_cursor": 1700000000.5}
-    assert harness.idle_tokens(harness.idle_tokens(py)) == harness.idle_tokens(py)  # a re-recorded golden
+    assert harness.idle_tokens(harness.idle_tokens(py)) == harness.idle_tokens(py)  # idempotent on an already-normalized answer
     assert harness.idle_tokens({"value": {"idle_seconds": None}}) == {"value": {"idle_seconds": None}}
     # Near miss: another key of the answer still compares exactly.
     assert harness.idle_tokens(py) != harness.idle_tokens({**py, "value": {**py["value"], "backlog": 4}})

@@ -101,8 +101,8 @@ Normalizers (declared, spec "Free for W1 and W2"):
   must be >= 0 on both sides and within the longest step's wall time (plus
   ``IDLE_SLACK_S``) of each other (``idle_diffs``), then compares as
   null-or-not, and so does the Console's ``GET /api/dream/status`` read's
-  in live mode (``idle_tokens``; its other values compare as they are; its
-  scenario is seeded, so it has no golden replay); a run's ``finished_at``
+  in live mode (``idle_tokens``; its other values compare as they are); a
+  run's ``finished_at``
   may not precede its ``started_at``, in the bank or an answer
   (``run_clock_diffs``); a stall record's ``since``,
   ``last_success_at`` and ``recovered_at``, the extractor record's ``at``
@@ -5462,8 +5462,8 @@ def idle_tokens(value, run=False):
     """Only ``idle_seconds`` and the clocks (``STATUS_RUN_CLOCK_KEYS``) of
     the ``running`` and ``last_run`` records as ``dream_tokens`` leaves them
     (null-or-not), for an answer such as the Console's dream status read
-    whose other values compare as they are. Idempotent, so a recorded answer
-    can pass again. ``run`` is true inside one of those records."""
+    whose other values compare as they are. Idempotent: applying it twice
+    leaves the answer unchanged. ``run`` is true inside one of those records."""
     if isinstance(value, dict):
         return {k: _clock(x) if k == "idle_seconds" or (run and k in STATUS_RUN_CLOCK_KEYS)
                 else idle_tokens(x, run or k in STATUS_RUN_RECORDS) for k, x in value.items()}
