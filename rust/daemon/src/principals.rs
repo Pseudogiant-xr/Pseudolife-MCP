@@ -557,6 +557,13 @@ mod tests {
                     .unwrap()
                     .get::<_, bool>(0)
             );
+            // Without the table the write below fails whatever the session is.
+            let has_table: bool = client
+                .query_one("SELECT to_regclass('public.meta') IS NOT NULL", &[])
+                .await
+                .unwrap()
+                .get(0);
+            assert!(has_table, "the bank has no meta table");
             assert!(
                 client
                     .execute(
