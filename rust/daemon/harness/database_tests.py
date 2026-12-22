@@ -175,6 +175,16 @@ def writer_session(binary: Path, env: dict) -> dict:
     return {"exit_code": code, "accepted": code == 0}
 
 
+def ignored_tests(*binaries: Path) -> dict:
+    """No ignored test is left out of every selection (silent_tests.py)."""
+    import silent_tests
+    left = silent_tests.unselected([name for binary in binaries for name in silent_tests.ignored_in(binary)])
+    for name in left:
+        print(f"{name} is ignored and no harness runs it: add it to a selection here, or to KNOWN in "
+              "silent_tests.py with its reason", file=sys.stderr)
+    return {"left_out": left, "accepted": not left}
+
+
 def run_all(binary: Path, client: Path, env: dict, pg) -> dict[str, dict]:
     """Every group, whatever the others did; a group that cannot be set up
     fails under its own name."""
@@ -203,8 +213,11 @@ def run_all(binary: Path, client: Path, env: dict, pg) -> dict[str, dict]:
     def writer_tests():
         return {"writer_tests": writer_session(binary, env)}
 
+    def every_ignored_test():
+        return {"every_ignored_test": ignored_tests(binary, client)}
+
     result: dict[str, dict] = {}
-    for group in (shared_bank, role_tests, empty_tests, trace_tests, writer_tests):
+    for group in (shared_bank, role_tests, empty_tests, trace_tests, writer_tests, every_ignored_test):
         try:
             result.update(group())
         except Exception as error:  # noqa: BLE001 - reported, and the run fails
