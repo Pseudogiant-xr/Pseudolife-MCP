@@ -25,14 +25,15 @@ declares a test-only file in `cargo:rerun-if-changed`.
 It judges a second rule on the same records: no input of a shipped program
 lies in a folder that holds test or evaluation data (DATA_FOLDERS), so those
 folders can be cleaned up without breaking a program. A file that must stay in
-one is named in SHIPPED_DATA with its reason. A unit ships unless NEVER_SHIPS
-names its package or one of the features it was built with, so an unknown
-package or feature is judged. DATA_FOLDERS is separate from the CodeQL globs:
-CodeQL still analyses those folders. One `include_str!` line fails in shipped
-code and passes in a `#[cfg(test)]` module, where only the test unit's dep-info
-names the file. What a build script declares counts as an input here too:
-cargo lists it among the program's own inputs, and a script that turned a
-recording into code would show in no other way.
+one is named in SHIPPED_DATA with its reason, and an entry the check passes
+without fails too. A unit ships unless NEVER_SHIPS names its package or one of
+the features it was built with, so an unknown package or feature is judged.
+DATA_FOLDERS is separate from the CodeQL globs: CodeQL still analyses those
+folders. One `include_str!` line fails in shipped code and passes in a
+`#[cfg(test)]` module, where only the test unit's dep-info names the file. What
+a build script declares counts as an input here, read or only watched: cargo
+lists it among the program's own inputs, and a script that turned a recording
+into code would show in no other way.
 
 It fails closed: it refuses, rather than passes, on a unit it cannot
 classify, a unit with no dep-info it can prove is that unit's, a dep-info
@@ -196,16 +197,26 @@ DATA_FOLDERS = (
     _folder("**/testdata/**", "test data beside the code it tests"),
 )
 
-# (package, file): why this shipped program is built from a file in one of
-# those folders. An entry no shipped code reads any more fails
-# tests/test_codeql_test_code.py, which reads the source: one build cannot tell
-# whether another feature, platform or profile still reads the file.
+
+@dataclass(frozen=True)
+class DataException:
+    """Why a shipped program is built from a file in one of those folders.
+    `build` is for a file that only some builds of the package read (one
+    platform, feature or profile): one CI build that does, as its platform
+    and command ("linux: cargo check --locked --all-targets -j 4")."""
+    why: str
+    build: str | None = None
+
+
+# The exceptions, by (package, file). An entry is needed exactly when this check
+# fails without it, so the same records find one that is not needed: in every
+# build of the package, or only in the build the entry names.
 SHIPPED_DATA = {
-    ("pseudolife-stdio", "evals/prompts/assistant_facts_provenance.txt"):
-        "the evaluation scripts beside it generate and read this prompt",
-    ("pseudolife-stdio", "evals/prompts/sonnet_extractor_v5.md"):
+    ("pseudolife-stdio", "evals/prompts/assistant_facts_provenance.txt"): DataException(
+        "the evaluation scripts beside it generate and read this prompt"),
+    ("pseudolife-stdio", "evals/prompts/sonnet_extractor_v5.md"): DataException(
         "users' settings hold this path: it is the autostart scripts' default prompt file "
-        "and the example value in ops/.env.example",
+        "and the example value in ops/.env.example"),
 }
 
 # (package, feature): why no unit built with the feature ships; feature None
@@ -371,6 +382,7 @@ def _unit(message: dict, package: str) -> Unit:
 class Report:
     problems: list[str] = field(default_factory=list)
     data_problems: list[str] = field(default_factory=list)
+    unused_exceptions: list[str] = field(default_factory=list)
     non_test_units: int = 0
     shipped_units: int = 0
     test_units: int = 0
@@ -464,7 +476,8 @@ class _Judge:
         self.repo_root = fs.realpath(repo_root)
         self.fl, self.fs, self.globs, self.report = fl, fs, globs, report
         self.data_folders, self.exceptions = data_folders, exceptions
-        self.data_judged: set[tuple[str, str]] = set()
+        self.data_reported: set[tuple[str, str]] = set()
+        self.exceptions_used: set[tuple[str, str]] = set()
         target = fs.realpath(target_dir)
         self.out_dirs = []
         for out_dir in out_dirs:
@@ -507,9 +520,12 @@ class _Judge:
                 continue
             name = self.tracked.get(self.fl.fold(rel), rel)
             folder = reader.matching_glob(self.data_folders, name)
-            new = (package, name) not in self.data_judged
-            self.data_judged.add((package, name))
-            if new and folder and (package, name) not in self.exceptions:
+            if folder is None:
+                continue
+            if (package, name) in self.exceptions:
+                self.exceptions_used.add((package, name))
+            elif (package, name) not in self.data_reported:
+                self.data_reported.add((package, name))
                 self.report.data_problems.append(
                     f"{why} ships and has {name} among its inputs (listed as {listed}), "
                     f"but {folder.glob} holds {folder.why}")
@@ -594,10 +610,10 @@ def _rerun_paths(text: str) -> list[str]:
 
 
 def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list[str], globs,
-          data_folders, exceptions, expect: list[str], outside_roots: list[str], fl: Flavour,
-          fs: FileSystem) -> Report:
+          data_folders, exceptions, build: str, expect: list[str], outside_roots: list[str],
+          fl: Flavour, fs: FileSystem) -> Report:
     """Judge one cargo run's messages. Problems land in the report;
-    Refusal means no verdict."""
+    Refusal means no verdict. `build` names the run as an exception does."""
     report = Report()
     workspace_root, target_dir = metadata.get("workspace_root"), metadata.get("target_directory")
     for name, value in (("workspace root", workspace_root), ("target directory", target_dir)):
@@ -682,6 +698,15 @@ def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list
             path = absolute if absolute is not None else fl.join(fl.mod.dirname(manifest), listed)
             judge.judge(listed, path, f"the build script of {package['name']}", declared=True,
                         ships=shipped.get(script["package_id"]))
+    # Only a run that builds the package's shipped lib or bin can show that an
+    # exception is unused, and only the build it names, when it names one.
+    built = {u.package for u in units if u.ships() and set(u.kinds) & (LIB_KINDS | {"bin"})}
+    report.unused_exceptions += [
+        f"SHIPPED_DATA names {path} for {package}, but this check passes without the entry "
+        f"in this build ({build})"
+        for (package, path), exception in sorted(exceptions.items())
+        if package in built and exception.build in (None, build)
+        and (package, path) not in judge.exceptions_used]
     seen = {u.package for u in units if set(u.kinds) & (LIB_KINDS | {"bin"})}
     missing = sorted(set(expect) - seen)
     if missing:
@@ -744,7 +769,8 @@ def main(argv: list[str] | None = None) -> int:
         roots = [os.path.join(cargo_home, "registry"), os.path.join(cargo_home, "git"), sysroot]
         report = check(messages, metadata=metadata, repo_root=repo_root, tracked=tracked,
                        globs=globs, data_folders=DATA_FOLDERS, exceptions=SHIPPED_DATA,
-                       expect=expect, outside_roots=roots, fl=fl, fs=FileSystem())
+                       build=f"{sys.platform}: {' '.join(command)}", expect=expect,
+                       outside_roots=roots, fl=fl, fs=FileSystem())
     except (Refusal, ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"codeql_depinfo: REFUSED, no verdict: {error}", file=sys.stderr)
         return 2
@@ -767,7 +793,11 @@ def main(argv: list[str] | None = None) -> int:
              "the code that embeds it (as rust/daemon/src/mcp/tools.jsonl is), read test data only "
              "in a #[cfg(test)] module, stop a build script watching a file it does not read, or, "
              "if the file must stay where it is, name it with the reason in SHIPPED_DATA in "
-             "ops/codeql_depinfo.py")):
+             "ops/codeql_depinfo.py"),
+            (report.unused_exceptions,
+             "in ops/codeql_depinfo.py, delete an entry that no build needs; if only some builds "
+             "read the file (one platform, feature or profile), set the entry's `build` to one CI "
+             "build that does, spelled as in the line above")):
         for problem in problems:
             print(f"codeql_depinfo: FAIL: {problem}", file=sys.stderr)
         if problems:

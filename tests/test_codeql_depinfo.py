@@ -108,6 +108,7 @@ class World:
         self.messages = []
         self.tracked = list(TRACKED)
         self.exceptions = {}
+        self.build_name = "linux: cargo check"
         self.target = j(self.ws, "target")
         home = "C:\\cargo" if fl.windows else "/home/u/.cargo"
         self.roots = [j(home, "registry"), j(home, "git"),
@@ -180,7 +181,8 @@ class World:
         fs = FakeFS(self.fl, self.files, self.links, self.dirs)
         return dep.check(messages, metadata=metadata, repo_root=self.repo, tracked=self.tracked,
                          globs=GLOBS, data_folders=dep.DATA_FOLDERS, exceptions=self.exceptions,
-                         expect=list(expect), outside_roots=self.roots, fl=self.fl, fs=fs)
+                         build=self.build_name, expect=list(expect), outside_roots=self.roots,
+                         fl=self.fl, fs=fs)
 
 
 FLAVOURS = pytest.mark.parametrize("fl", [POSIX, MACOS, WINDOWS], ids=["posix", "macos", "windows"])
@@ -417,32 +419,101 @@ def test_a_tracked_link_into_or_out_of_a_data_folder_fails(link, target):
 @pytest.mark.parametrize("fl", [MACOS, WINDOWS], ids=["macos", "windows"])
 def test_a_recording_spelled_in_another_case_is_judged_by_its_tracked_name(fl):
     w = World(fl)
-    w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
+    w.exceptions = {("pseudolife-stdio", PROMPT): dep.DataException("why")}
     w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(RECORDING.upper()), w.p(PROMPT.replace("extractor", "Extractor"))])
     report = w.run()
     assert len(report.data_problems) == 1 and RECORDING in report.data_problems[0]
+    assert report.unused_exceptions == []
 
 
 @FLAVOURS
 def test_an_exception_covers_its_own_file_and_package_only(fl):
     w = World(fl)
-    w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
+    w.exceptions = {("pseudolife-stdio", PROMPT): dep.DataException("why")}
     w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
-    assert w.run().data_problems == []
+    report = w.run()
+    assert report.data_problems == report.unused_exceptions == []
     w.unit(package="pseudolife-daemon", name="pseudolife_daemon", h=HASH2,
            deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
     report = w.run()
     assert len(report.data_problems) == 1 and "pseudolife-daemon lib" in report.data_problems[0]
 
 
-def test_a_build_that_does_not_read_an_exceptions_file_passes():
-    # Another feature, platform or profile may read it, so one build proves
-    # nothing; tests/test_codeql_test_code.py finds an exception nothing uses.
-    w = World()
-    w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
+CLIENT, DAEMON = "pseudolife-stdio", "pseudolife-daemon"
+
+
+def _included(w):
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
+
+
+def _not_read(w):
     w.unit()
-    report = w.run()
-    assert report.problems == report.data_problems == []
+
+
+def _only_tests_read_it(w):
+    w.unit()
+    w.unit(test=True, h=HASH2, deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
+
+
+def _a_build_script_declares_it(w):
+    w.build_script(output=f"cargo:rerun-if-changed=../../{PROMPT}\n")
+    w.unit()
+
+
+def _a_client_file_compiled_into_the_daemon_reads_it(w):
+    w.unit(package=DAEMON, kind="bin", name="daemon", src="rust/shim/src/main.rs",
+           deps=[w.rel_ws("shim/src/main.rs"), w.rel_ws("shim/src/a.rs"), w.p(PROMPT)])
+
+
+def _only_a_harness_program_reads_it(w):
+    w.unit(package=DAEMON, kind="bin", name="daemon", src="rust/shim/src/main.rs")
+    w.unit(package=DAEMON, kind="bin", name="graph_contract", features=["graph-harness"], h=HASH2,
+           src="rust/daemon/harness/graph_contract.rs",
+           deps=[w.p("rust/daemon/harness/graph_contract.rs"), w.p(PROMPT)])
+
+
+@FLAVOURS
+@pytest.mark.parametrize("package, world, needed", [
+    (CLIENT, _included, True),
+    (CLIENT, _a_build_script_declares_it, True),
+    (DAEMON, _a_client_file_compiled_into_the_daemon_reads_it, True),
+    (CLIENT, _not_read, False),
+    (CLIENT, _only_tests_read_it, False),
+    (DAEMON, _only_a_harness_program_reads_it, False),
+])
+def test_an_exception_is_used_exactly_when_the_check_fails_without_it(fl, package, world, needed):
+    without, with_it = World(fl), World(fl)
+    for w in (without, with_it):
+        world(w)
+    with_it.exceptions = {(package, PROMPT): dep.DataException("why")}
+    assert bool(without.run(expect=(package,)).data_problems) == needed
+    report = with_it.run(expect=(package,))
+    assert report.data_problems == []
+    assert [PROMPT in line and package in line for line in report.unused_exceptions] == ([] if needed else [True])
+
+
+def test_a_file_only_some_builds_read_is_judged_in_the_build_its_entry_names():
+    named = dep.DataException("why", build="win32: cargo check --features x")
+    for build, reads, unused in (("win32: cargo check --features x", True, 0),
+                                 ("win32: cargo check --features x", False, 1),
+                                 # Another feature, then another platform.
+                                 ("win32: cargo check", False, 0),
+                                 ("linux: cargo check --features x", False, 0)):
+        w = World()
+        w.build_name, w.exceptions = build, {(CLIENT, PROMPT): named}
+        (_included if reads else _not_read)(w)
+        report = w.run()
+        assert report.data_problems == [] and len(report.unused_exceptions) == unused, (build, reads)
+
+
+@pytest.mark.parametrize("features, package", [((), CLIENT), (("harness", "mutants"), DAEMON)],
+                         ids=["another-package", "nothing-that-ships"])
+def test_a_run_that_does_not_build_the_shipped_package_cannot_judge_its_exceptions(features, package):
+    # Three of CI's steps build the daemon alone, with harness features.
+    w = World()
+    w.exceptions = {(DAEMON, PROMPT): dep.DataException("why")}
+    w.unit(package=package, features=features)
+    assert w.run(expect=(package,)).unused_exceptions == []
 
 
 @pytest.mark.parametrize("package, kind, features, src, problems", [
@@ -543,9 +614,21 @@ def test_a_product_module_may_be_called_evidence():
     assert _data_folder("rust/daemon/src/evidence/render.rs") is None
 
 
+def _ci_builds():
+    """{the name an exception gives a CI build: the packages it builds}, for
+    the checked steps that run on every batch."""
+    return {f"{platform}: {command}": set(expect.split(","))
+            for (workflow, *rest), (expect, _, command) in CHECKED.items() if workflow != "release.yml"
+            for platform in (("darwin",) if (workflow, *rest) == MACOS_CLIENT else ("linux", "win32"))}
+
+
 def test_every_exception_is_a_real_file_in_a_data_folder_with_a_reason():
-    for (package, path), why in dep.SHIPPED_DATA.items():
-        assert (ROOT / path).is_file() and _data_folder(path) and why.strip(), (package, path)
+    builds = _ci_builds()
+    assert "pseudolife-daemon" in builds[f"win32: {ALL_CMD}"] and f"darwin: {MACOS_CLIENT_CMD}" in builds
+    for (package, path), exception in dep.SHIPPED_DATA.items():
+        assert (ROOT / path).is_file() and _data_folder(path) and exception.why.strip(), (package, path)
+        # A build CI does not run would never judge the entry.
+        assert exception.build is None or package in builds.get(exception.build, ()), (package, path)
 
 
 def test_what_never_ships_is_outside_every_release_build():
@@ -749,7 +832,7 @@ def _fake_subprocess(monkeypatch, repo, messages, metadata, tracked, calls, cwds
 REAL_PROMPTS = tuple(path for _, path in dep.SHIPPED_DATA)
 
 
-def _real_tree(tmp_path, extra_dep=None, definition=None):
+def _real_tree(tmp_path, extra_dep=None, definition=None, prompts=REAL_PROMPTS):
     """A real directory tree, so the command line's own file system runs. Its
     client reads the prompts the check's own list names, as the real one does."""
     repo = tmp_path / "repo"
@@ -763,7 +846,7 @@ def _real_tree(tmp_path, extra_dep=None, definition=None):
     deps_dir = repo / "rust/target/debug/deps"
     deps_dir.mkdir(parents=True)
     artifact = deps_dir / f"libpseudolife_stdio-{HASH}.rmeta"
-    listed = [str(Path("shim/src/lib.rs")), *(str(Path("..") / p) for p in REAL_PROMPTS)]
+    listed = [str(Path("shim/src/lib.rs")), *(str(Path("..") / p) for p in prompts)]
     listed += [str(Path(extra_dep))] if extra_dep else []
     (deps_dir / f"pseudolife_stdio-{HASH}.d").write_text(rustc_d([str(artifact)], listed))
     ws = repo / "rust"
@@ -803,6 +886,17 @@ def test_the_command_line_names_the_shipped_recording_and_the_ways_to_fix_it(tmp
     assert err.count("FAIL") == 1 and RECORDING in err
     assert "beside the code" in err and "#[cfg(test)]" in err and "SHIPPED_DATA" in err
     assert "CodeQL" not in err
+
+
+def test_the_command_line_names_an_unused_exception_the_build_and_the_ways_to_fix_it(
+        tmp_path, monkeypatch, capsys):
+    repo, messages, metadata, tracked = _real_tree(tmp_path, prompts=REAL_PROMPTS[1:])
+    _fake_subprocess(monkeypatch, repo.as_posix(), messages, metadata, tracked, [])
+    assert dep.main(["--expect", "pseudolife-stdio", "--", "cargo", "check", "--locked"]) == 1
+    err = capsys.readouterr().err
+    assert err.count("FAIL") == 1 and REAL_PROMPTS[0] in err
+    assert f"({sys.platform}: cargo check --locked)" in err
+    assert "delete an entry that no build needs" in err and "`build`" in err
 
 
 @pytest.mark.parametrize("argv, cwd", [(["--cwd", "rust"], "rust"), ([], ".")], ids=["cwd", "default"])
