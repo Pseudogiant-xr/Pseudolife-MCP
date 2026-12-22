@@ -334,11 +334,23 @@ async fn host_identity_through_dispatch() {
     assert_eq!(kept_again["wake"], kept["wake"]);
 
     // Takeover (ruling 3): a new row naming the route of a detached holder
-    // takes it, and the old row's next receipt is today's, without ids.
+    // takes it; the old row is superseded (#2478): it keeps the thread's ids
+    // to name the thread's current session but holds no route.
     let (r2, r2h) = f.register("alice", "provider again", claude()).await;
     let attached2 = f.attach(&r2h, "alice", 'b', Some(route())).await;
     assert_eq!(attached2["host"], json!({"kind": "t3", "generation": 1}));
-    assert_eq!(f.route_of(&r).await, (None, None, None, 1));
+    assert_eq!(
+        f.route_of(&r).await,
+        (Some("t3".into()), Some(THREAD.into()), Some(ENV.into()), 1)
+    );
+    let refused_as: Option<String> = f
+        .sql(
+            "SELECT host_refused FROM coordination_agents WHERE agent_id=$1",
+            &r,
+        )
+        .await[0]
+        .get(0);
+    assert_eq!(refused_as.as_deref(), Some("superseded"));
     // The owner's retry of a send from before the takeover replays its
     // decision without the ids, which would now reach r2's session.
     let replayed = f.send(&sh, "alice", &r, "owner").await;
@@ -355,15 +367,26 @@ async fn host_identity_through_dispatch() {
     let event: String = event[0].get(0);
     assert!(event.contains(&r), "the takeover is audited: {event}");
     f.idle(&r).await;
-    let stale = f.send(&sh, "alice", &r, "stale").await;
-    // Today's receipt: these rows registered without a ring_armed_until
-    // key, so a row with no route reads listener_unknown.
-    assert_eq!(
-        (&stale["wake"]["decision"], &stale["wake"]["reason"]),
-        (&json!("no_path"), &json!("listener_unknown")),
-        "{stale}"
-    );
-    no_ids(&stale.to_string(), "the displaced row's receipt");
+    // A new send to the displaced row is refused with the thread's current
+    // address and carries no route ids (#2478).
+    let stale = f
+        .board
+        .dispatch(
+            "send",
+            params(
+                json!({"to": r, "text": "host identity proof", "request_id": "stale",
+                          "clears": NEED}),
+            ),
+            &sh,
+            "alice",
+        )
+        .await
+        .expect_err("a send to a superseded address is refused")
+        .public();
+    assert_eq!(stale.code, "recipient_superseded");
+    let detail = stale.detail.unwrap_or_default();
+    assert!(detail.contains(&r2), "{detail}");
+    no_ids(&detail, "the displaced row's refusal");
 
     // Near-miss: a live holder is never displaced; the claimant is refused.
     let (r3, r3h) = f.register("alice", "nested", claude()).await;

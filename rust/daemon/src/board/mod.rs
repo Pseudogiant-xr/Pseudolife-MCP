@@ -17,6 +17,7 @@ pub mod mail;
 pub mod mcp;
 pub mod notice;
 pub mod store;
+pub mod succession;
 pub mod t3;
 pub mod t3_ring;
 pub mod text;

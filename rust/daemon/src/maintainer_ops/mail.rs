@@ -11,6 +11,7 @@ fn board_error(e: BoardError) -> Refusal {
                 "instance_not_found" | "invalid_credential" => "_identity",
                 "recipient_not_found" | "agent_revoked" => "recipient_unknown",
                 "recipient_reserved" => "recipient_reserved",
+                "recipient_superseded" => "recipient_superseded",
                 "rate_limited" | "queue_full" => "rate_capped",
                 _ => "invalid_request",
             },

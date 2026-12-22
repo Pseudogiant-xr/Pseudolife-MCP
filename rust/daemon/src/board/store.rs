@@ -9,7 +9,7 @@ use super::db::{AgentRow, obj, opt_f64, opt_str};
 use super::error::{BoardError, Result};
 use super::secrets::refused as looks_like_secret;
 use super::text::{self, check_string, check_value};
-use super::{host, lease, mail, t3, wake};
+use super::{host, lease, mail, succession, t3, wake};
 use crate::storage::BANK_ID_META_KEY;
 use serde_json::{Map, Value, json};
 use tokio_postgres::GenericClient;
@@ -79,7 +79,7 @@ pub fn park_host_line(row: &AgentRow) -> Option<&'static str> {
     }
     let nested = matches!(
         row.host_refused.as_deref(),
-        Some(host::NESTED_SESSION | host::DUPLICATE_ROUTE)
+        Some(host::NESTED_SESSION | host::DUPLICATE_ROUTE | host::SUPERSEDED)
     );
     if nested {
         return None;
@@ -737,6 +737,8 @@ impl Store {
             m["host_refused"] = json!(reason);
             if reason == host::DUPLICATE_ROUTE {
                 m["host_refused_detail"] = json!(host::DUPLICATE_ROUTE_DETAIL);
+            } else if reason == host::SUPERSEDED {
+                m["host_refused_detail"] = json!(host::SUPERSEDED_DETAIL);
             }
         }
         if viewer == Some(row.principal.as_str()) {
@@ -2037,6 +2039,10 @@ impl Store {
                 t3::store(&tx, agent_id, &after.t3).await?;
             }
         }
+        // #2478: the mail of the rows this attach succeeds, once theirs
+        // have lapsed, before the mailbox this reply reports.
+        let mut moved_events = Vec::new();
+        succession::adopt(&tx, &after, now, &mut moved_events).await?;
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
         let mut payload = json!({"generation": generation, "lease_until": float_value(lease_until),
@@ -2056,6 +2062,7 @@ impl Store {
                 .scope(&row.project, &row.task),
         ];
         events.extend(t3_events);
+        events.extend(moved_events);
         append(&tx, events, now, None).await?;
         super::db::commit(tx).await?;
         let mut out = json!({"agent_id": agent_id, "generation": generation,
@@ -2178,6 +2185,12 @@ impl Store {
             if !t3_events.is_empty() {
                 append(&tx, t3_events, now, None).await?;
             }
+        }
+        // #2478: mail of a row this one succeeds whose attachment lapsed
+        // since this row attached, before the mailbox this reply reports.
+        let mut moved_events = Vec::new();
+        if succession::adopt(&tx, &after, now, &mut moved_events).await? > 0 {
+            append(&tx, moved_events, now, None).await?;
         }
         let mailbox = mail::mailbox_state(&tx, agent_id).await?;
         let offer = wake::serve_wake(&tx, agent_id, now).await?;
@@ -2305,9 +2318,10 @@ impl Store {
                         "SELECT max(delivered_at) AS created_at FROM (SELECT CASE WHEN \
                          m.wake->>'queued'='true' THEN w.served_at ELSE w.created_at END AS delivered_at \
                          FROM coordination_wakes w LEFT JOIN coordination_messages m \
-                         ON m.message_id=w.message_id AND m.recipient_agent_id=w.recipient_agent_id \
+                         ON m.message_id=w.message_id \
                          WHERE w.recipient_agent_id=$1 AND w.decision='rung' \
                          AND coalesce(w.route,'listener')='listener' \
+                         AND (m.recipient_agent_id IS NULL OR m.recipient_agent_id=w.recipient_agent_id) \
                          AND (m.first_read_at IS NULL OR m.acknowledged_at IS NULL)) \
                          delivered WHERE delivered_at>$2",
                         &[&agent_id, &since],
