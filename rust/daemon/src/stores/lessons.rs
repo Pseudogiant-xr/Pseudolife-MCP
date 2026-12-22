@@ -697,8 +697,9 @@ pub async fn sync_slot_rows(
         };
         links.push((subject, object));
     }
-    crate::txn::run(db, |c| async move {
-        write_slot_rows(c, store, slots, rows, links, inserted).await
+    crate::txn::run(db, |c| {
+        let (rows, links) = (&rows, &links);
+        async move { write_slot_rows(c, store, slots, rows, links, inserted).await }
     })
     .await
 }
@@ -714,19 +715,14 @@ pub async fn sync_slot_rows_in(c: &Client, store: &LessonStore) -> Result<Saved>
     let rows = slot_records(store, &slots);
     let mut links = Vec::with_capacity(rows.len());
     for r in &rows {
-        links.push(links_in(c, r).await?);
+        let subject = entity_id_in(c, &r.entity).await?;
+        let object = match r.about.as_deref() {
+            Some(about) if !about.is_empty() => entity_id_in(c, about).await?,
+            _ => None,
+        };
+        links.push((subject, object));
     }
-    write_slot_rows(c, store, slots, rows, links, &mut Vec::new()).await
-}
-
-/// A record's subject and `about` nodes, inside a transaction.
-async fn links_in(c: &Client, r: &LessonRecord) -> Result<(Option<i64>, Option<i64>)> {
-    let subject = entity_id_in(c, &r.entity).await?;
-    let object = match r.about.as_deref() {
-        Some(about) if !about.is_empty() => entity_id_in(c, about).await?,
-        _ => None,
-    };
-    Ok((subject, object))
+    write_slot_rows(c, store, slots, &rows, &links, &mut Vec::new()).await
 }
 
 /// The dirty slots' records, in record order.
@@ -739,18 +735,17 @@ fn slot_records<'s>(store: &'s LessonStore, slots: &BTreeSet<SlotKey>) -> Vec<&'
 }
 
 /// `_replace_slot_rows` for `lessons`, on a client inside a transaction:
-/// the slots' rows deleted by id (`stored_rows::clear`), then `rows` and the
-/// records of any slot that had to move inserted.
-async fn write_slot_rows<'s>(
+/// the slots' rows deleted by id (`stored_rows::clear`), then `rows`
+/// inserted.
+async fn write_slot_rows(
     c: &Client,
-    store: &'s LessonStore,
-    mut slots: BTreeSet<SlotKey>,
-    mut rows: Vec<&'s LessonRecord>,
-    mut links: Vec<(Option<i64>, Option<i64>)>,
+    store: &LessonStore,
+    slots: BTreeSet<SlotKey>,
+    rows: &[&LessonRecord],
+    links: &[(Option<i64>, Option<i64>)],
     inserted: &mut Vec<(SlotKey, i64)>,
 ) -> Result<Saved> {
-    let asked = slots.clone();
-    clear(c, Table::Lessons, &store.rows, &mut slots, |s| {
+    let live = |s: &BTreeSet<SlotKey>| {
         store
             .current_records()
             .filter(|r| s.contains(&r.key))
@@ -761,14 +756,9 @@ async fn write_slot_rows<'s>(
                 value_norm: None,
             })
             .collect()
-    })
-    .await?;
-    for r in &store.records {
-        if slots.contains(&r.key) && !asked.contains(&r.key) {
-            links.push(links_in(c, r).await?);
-            rows.push(r);
-        }
-    }
+    };
+    let dirty = &store.dirty_slots;
+    clear(c, Table::Lessons, &store.rows, &slots, dirty, live).await?;
     for (r, (subject, object)) in rows.iter().zip(links.iter()) {
         let embedding: Option<Vec<f32>> = r.embedding.as_deref().map(<[f32]>::to_vec);
         let version = if r.version == 0 { 1 } else { r.version };

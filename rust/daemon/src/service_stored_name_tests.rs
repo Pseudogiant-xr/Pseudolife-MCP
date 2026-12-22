@@ -333,6 +333,21 @@ impl Bank {
             .await;
     }
 
+    /// The ids of the entity's rows.
+    async fn ids(&self, table: &str, entity: &str) -> Vec<i64> {
+        self.shadow
+            .side
+            .query(
+                &format!("SELECT id FROM {table} WHERE entity = $1 ORDER BY id"),
+                &[&entity],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect()
+    }
+
     /// How many rows the table holds under a stored name.
     async fn under(&self, table: &str, name: &str) -> i64 {
         self.shadow
@@ -1090,10 +1105,24 @@ async fn db_a_refused_move_leaves_both_facts() {
     bank.world(MICRO, "micro", 2000.0).await;
     bank.lesson(MICRO, "older", 1000.0).await;
     bank.lesson(MICRO, "micro", 2000.0).await;
+    // A graph node its name no longer resolves to, as after an alias moved:
+    // a rewrite would look the node up again.
+    bank.shadow
+        .exec(
+            "INSERT INTO entities (canonical, display, created_at) \
+             VALUES ('stored-name-node', 'Stored name node', 1); \
+             UPDATE facts SET entity_id = (SELECT id FROM entities \
+             WHERE canonical = 'stored-name-node'); \
+             UPDATE lessons SET entity_id = (SELECT id FROM entities \
+             WHERE canonical = 'stored-name-node')",
+        )
+        .await;
     bank.stored_as(MICRO, GREEK_NAME).await;
     let mut before = Vec::new();
+    let mut ids = Vec::new();
     for table in TABLES {
         before.push(bank.whole(table, MICRO).await);
+        ids.push(bank.ids(table, MICRO).await);
         assert_eq!(before.last().unwrap().len(), 2, "{table}");
     }
     // Refused at the last step, after the deletes and the inserts.
@@ -1122,8 +1151,19 @@ async fn db_a_refused_move_leaves_both_facts() {
     assert!(bank.clean());
     for (i, table) in TABLES.into_iter().enumerate() {
         assert_eq!(bank.whole(table, MICRO).await, before[i], "{table}");
+        assert_eq!(
+            bank.ids(table, MICRO).await,
+            ids[i],
+            "{table}: moved in place"
+        );
         assert_eq!(bank.under(table, GREEK_NAME).await, 1, "{table}");
     }
+    bank.shadow
+        .exec(
+            "UPDATE facts SET entity_id = NULL; UPDATE lessons SET entity_id = NULL; \
+             DELETE FROM entities WHERE canonical = 'stored-name-node'",
+        )
+        .await;
     assert_eq!(bank.value(MICRO).as_deref(), Some("micro"));
     assert_eq!(bank.value(GREEK).as_deref(), Some("greek"));
     assert_eq!(bank.world_current(GREEK), ["greek"]);
@@ -1421,7 +1461,7 @@ async fn db_a_row_never_loaded_is_not_deleted() {
         ))
         .await;
     let e = bank.try_set(GREEK, "greek").await.unwrap_err();
-    assert!(e.contains("belongs to nothing this daemon loaded"), "{e}");
+    assert!(e.contains("none this daemon loaded or wrote"), "{e}");
     assert_eq!(
         bank.rows("facts", MICRO).await,
         vec![row("unseen", "current")]
@@ -1433,5 +1473,170 @@ async fn db_a_row_never_loaded_is_not_deleted() {
     bank.restart().await;
     assert_eq!(bank.value(MICRO).as_deref(), Some("unseen"));
     assert_eq!(bank.value(GREEK).as_deref(), Some("greek"));
+    bank.close().await;
+}
+
+/// A save whose caller was cancelled after its COMMIT landed recorded none
+/// of the rows it wrote. A forget already waiting for the write lock then
+/// runs before the bank is read again: it must not answer that the fact is
+/// gone while those rows are there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_forget_never_misses_rows_it_does_not_know() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    for (entity, name) in CASES {
+        bank.set(entity, "old").await;
+        bank.world(entity, "1", 1000.0).await;
+        bank.lesson(entity, "measure", 1000.0).await;
+        bank.stored_as(entity, name).await;
+        let db = bank.ready.storage.client();
+        for (scope, table) in [
+            ("fact", "facts"),
+            ("world", "world_facts"),
+            ("lesson", "lessons"),
+        ] {
+            // The cancelled save: committed, nothing recorded.
+            match scope {
+                "fact" => {
+                    let snap = bank.ready.cortex.snapshot();
+                    let slot = crate::stores::cortex::slot_key(entity, "target");
+                    crate::stores::cortex_sync::sync_slots(
+                        db,
+                        &snap,
+                        [slot].into(),
+                        &mut Vec::new(),
+                    )
+                    .await
+                    .unwrap();
+                }
+                "world" => {
+                    let mut copy = (*bank.ready.world.snapshot()).clone();
+                    copy.dirty_slots
+                        .insert(crate::stores::cortex::slot_key(entity, "speed"));
+                    crate::stores::world::sync_slot_rows(db, &copy, &mut Vec::new())
+                        .await
+                        .unwrap();
+                }
+                _ => {
+                    let mut copy = (*bank.ready.lessons.snapshot()).clone();
+                    copy.dirty_slots
+                        .insert(crate::stores::cortex::slot_key(entity, "approach"));
+                    crate::stores::lessons::sync_slot_rows(db, &copy, &mut Vec::new())
+                        .await
+                        .unwrap();
+                }
+            }
+            let written = bank.ids(table, entity).await;
+            assert_eq!(written.len(), 1, "{name} {scope}");
+            bank.try_forget(scope, entity)
+                .await
+                .expect_err("rows it does not know are in the bank");
+            assert_eq!(bank.ids(table, entity).await, written, "{name} {scope}");
+            // The next call reads the bank again first, and then it works.
+            assert!(crate::txn::commit_outcome_unknown(), "{name} {scope}");
+            bank.shadow.service.ensure_init_inner().await.unwrap();
+            let out = bank.forget(scope, entity).await;
+            assert_eq!(out["removed"], json!(1), "{name} {scope}: {out}");
+        }
+        bank.restart().await;
+        assert_eq!(bank.value(entity), None, "{name}");
+        assert!(bank.world_current(entity).is_empty(), "{name}");
+        assert!(bank.lesson_current(entity).is_empty(), "{name}");
+        bank.shadow
+            .exec("DELETE FROM world_facts; DELETE FROM lessons")
+            .await;
+        bank.restart().await;
+    }
+    bank.close().await;
+}
+
+/// Several facts in a ring or a row, each stored under the next one's name:
+/// writing one moves the others, whatever the order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_facts_that_hold_each_others_names_all_move() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let facts = ["ring one", "ring two", "ring three", "ring four"];
+    for closed in [true, false] {
+        for fact in facts {
+            bank.set(fact, fact).await;
+        }
+        // Out of every name first: the test's own renames meet the indexes.
+        bank.shadow
+            .exec("UPDATE facts SET entity_norm = 'parked ' || id")
+            .await;
+        for (i, fact) in facts.iter().enumerate() {
+            let next = match facts.get(i + 1) {
+                Some(next) => crate::stores::cortex::norm_key(next),
+                None if closed => crate::stores::cortex::norm_key(facts[0]),
+                None => "nobody".to_string(),
+            };
+            bank.shadow
+                .side
+                .execute(
+                    "UPDATE facts SET entity_norm = $2 WHERE entity = $1",
+                    &[fact, &next],
+                )
+                .await
+                .unwrap();
+        }
+        bank.restart().await;
+        assert!(bank.clean());
+        bank.set(facts[3], "changed").await;
+        bank.restart().await;
+        assert!(bank.clean());
+        for fact in &facts[..3] {
+            assert_eq!(bank.value(fact).as_deref(), Some(*fact), "closed {closed}");
+        }
+        assert_eq!(bank.value(facts[3]).as_deref(), Some("changed"));
+        for fact in facts {
+            bank.forget("fact", fact).await;
+        }
+        assert_eq!(bank.under("facts", "nobody").await, 0);
+    }
+    bank.close().await;
+}
+
+/// A forget saves only the slots it touches first. When the row in the way
+/// of one belongs to a slot that is itself waiting to be saved, everything
+/// waiting is saved instead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_partial_save_takes_a_waiting_neighbour_along() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    bank.set(GREEK, "greek").await;
+    let greek = crate::stores::cortex::slot_key(GREEK, "target");
+    bank.shadow
+        .exec("UPDATE facts SET entity_norm = 'parked'")
+        .await;
+    bank.set(MICRO, "new").await;
+    bank.leave_behind("facts", MICRO, "new", "old", GREEK_NAME)
+        .await;
+    bank.restart().await;
+    // The leftover makes the micro sign's slot wait; the Greek one joins it.
+    let micro = crate::stores::cortex::slot_key(MICRO, "target");
+    bank.ready
+        .cortex
+        .write(|s| s.dirty_slots.insert(greek.clone()));
+    let waiting = bank.ready.cortex.snapshot().dirty_slots.clone();
+    assert_eq!(waiting, [greek.clone(), micro].into());
+    crate::fact_set::save_slots(&bank.ready, Some(&[greek].into()))
+        .await
+        .unwrap();
+    assert!(bank.clean());
+    bank.restart().await;
+    assert!(bank.clean());
+    assert_eq!(bank.value(GREEK).as_deref(), Some("greek"));
+    assert_eq!(
+        bank.rows("facts", MICRO).await,
+        vec![row("new", "current"), row("old", "superseded")]
+    );
     bank.close().await;
 }

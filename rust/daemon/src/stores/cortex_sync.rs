@@ -12,7 +12,7 @@ use tokio_postgres::Client;
 
 use super::cortex::{CortexRecord, CortexStore, SlotKey, norm_key};
 use super::cortex_write::{SUPERSESSION_LOG_CAP, norm_value};
-use super::stored_rows::{Live, Saved, StoredRows, Table, clear};
+use super::stored_rows::{Live, Saved, Table, clear};
 
 /// `_CORTEX_LOG_KEY`, `_CORTEX_CURSOR_KEY` (`storage/sync.py`).
 const LOG_KEY: &str = "cortex_supersession_log";
@@ -90,9 +90,8 @@ pub async fn sync_slots(
         }
     })
     .await?;
-    let mut slots = slots;
     out.ids = crate::txn::run(db, |db| {
-        let (slots, inserted) = (&mut slots, &mut *inserted);
+        let (slots, rows, inserted) = (&slots, &rows, &mut *inserted);
         async move { replace_slot_rows(db, store, slots, rows, inserted).await }
     })
     .await?;
@@ -103,7 +102,7 @@ pub async fn sync_slots(
     Ok(out)
 }
 
-/// The live rows a save of `slots` inserts, as the unique indexes see them.
+/// The live rows of `slots`, as the unique indexes see them.
 fn live_rows(store: &CortexStore, slots: &BTreeSet<SlotKey>) -> Vec<Live> {
     store
         .records
@@ -143,33 +142,25 @@ pub async fn sync_meta(db: &Client, store: &CortexStore) -> Result<bool> {
 /// `_replace_slot_rows`: delete the slots' rows, then one INSERT per row
 /// (`_insert_canonical_rows`). Python deleted by stored name; the rows are
 /// deleted by id here, since another build may have stored them under a
-/// name this one never computes (#2485). A slot [`clear`] adds, whose live
-/// row holds a name about to be taken, is written with them.
-async fn replace_slot_rows<'s>(
+/// name this one never computes (#2485).
+async fn replace_slot_rows(
     db: &Client,
-    store: &'s CortexStore,
-    slots: &mut BTreeSet<SlotKey>,
-    mut rows: Vec<Row<'s>>,
+    store: &CortexStore,
+    slots: &BTreeSet<SlotKey>,
+    rows: &[Row<'_>],
     inserted: &mut Vec<(SlotKey, i64)>,
 ) -> Result<Vec<(usize, i64)>, anyhow::Error> {
-    let asked = slots.clone();
-    let owned: &StoredRows = &store.rows;
-    clear(db, Table::Facts, owned, slots, |s| live_rows(store, s)).await?;
-    for (index, r) in store.records.iter().enumerate() {
-        if slots.contains(&r.key) && !asked.contains(&r.key) {
-            rows.push(Row {
-                index,
-                r,
-                entity_id: entity_id(db, &r.entity).await?,
-                object_entity_id: match r.value.is_empty() {
-                    true => None,
-                    false => entity_id(db, &r.value).await?,
-                },
-            });
-        }
-    }
+    clear(
+        db,
+        Table::Facts,
+        &store.rows,
+        slots,
+        &store.dirty_slots,
+        |s| live_rows(store, s),
+    )
+    .await?;
     let mut ids = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for row in rows {
         let r = row.r;
         let origin = Some(r.origin()).filter(|o| !o.is_empty());
         let support = sorted(&r.support);

@@ -589,10 +589,10 @@ pub async fn sync_slot_rows_in(c: &Client, store: &WorldStore) -> Result<Saved> 
 async fn write_slot_rows(
     c: &Client,
     store: &WorldStore,
-    mut slots: BTreeSet<SlotKey>,
+    slots: BTreeSet<SlotKey>,
     inserted: &mut Vec<(SlotKey, i64)>,
 ) -> Result<Saved> {
-    clear(c, Table::WorldFacts, &store.rows, &mut slots, |s| {
+    let live = |s: &BTreeSet<SlotKey>| {
         store
             .records
             .iter()
@@ -604,8 +604,9 @@ async fn write_slot_rows(
                 value_norm: None,
             })
             .collect()
-    })
-    .await?;
+    };
+    let dirty = &store.dirty_slots;
+    clear(c, Table::WorldFacts, &store.rows, &slots, dirty, live).await?;
     for r in store.records.iter().filter(|r| slots.contains(&r.key)) {
         let embedding: Option<Vec<f32>> = r.embedding.as_deref().map(<[f32]>::to_vec);
         let freshness = if r.freshness_class.is_empty() {

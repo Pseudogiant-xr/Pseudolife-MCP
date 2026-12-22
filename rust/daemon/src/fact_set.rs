@@ -557,8 +557,21 @@ pub(crate) async fn ensure_subject_entity(
 /// The slot half of [`save_cortex`]: rewrite every dirty slot (or only
 /// those of them in `only`), then clear the marks of the slots written and
 /// record their new row ids. A failure keeps every mark, so the next save
-/// retries.
+/// retries. A partial save that another waiting slot's row stands in the way
+/// of saves every dirty slot instead, which settles both.
 pub(crate) async fn save_slots(
+    ready: &Ready,
+    only: Option<&std::collections::BTreeSet<crate::stores::cortex::SlotKey>>,
+) -> anyhow::Result<()> {
+    match save_dirty_slots(ready, only).await {
+        Err(e) if only.is_some() && e.is::<crate::stores::stored_rows::UnsavedNeighbour>() => {
+            save_dirty_slots(ready, None).await
+        }
+        saved => saved,
+    }
+}
+
+async fn save_dirty_slots(
     ready: &Ready,
     only: Option<&std::collections::BTreeSet<crate::stores::cortex::SlotKey>>,
 ) -> anyhow::Result<()> {

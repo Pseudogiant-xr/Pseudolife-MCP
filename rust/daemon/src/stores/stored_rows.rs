@@ -39,8 +39,8 @@ pub struct StoredRows(HashMap<SlotKey, Vec<i64>>);
 /// What one committed save wrote.
 #[derive(Debug, Clone, Default)]
 pub struct Saved {
-    /// Every slot whose rows were rewritten: those asked for, and any other
-    /// whose live row had to move out of their way ([`clear`]).
+    /// Every slot whose rows were rewritten. One whose rows only moved out of
+    /// their way ([`clear`]) keeps its ids and is not among them.
     pub slots: BTreeSet<SlotKey>,
     /// The rows inserted, by slot.
     pub rows: Vec<(SlotKey, i64)>,
@@ -85,7 +85,8 @@ impl StoredRows {
             .collect()
     }
 
-    /// The slot the row belongs to. A scan: only a collision asks.
+    /// The slot the row belongs to. A scan: only a row met under another
+    /// slot's name asks.
     pub fn owner(&self, id: i64) -> Option<&SlotKey> {
         self.0
             .iter()
@@ -102,10 +103,9 @@ pub enum Table {
     Lessons,
 }
 
-/// A live row about to be inserted, as the partial unique indexes see it:
-/// one current scalar and one contested row per stored name, one current
-/// member per name and `value_norm` in `facts`; one current row per name in
-/// the other two.
+/// A live row, as the partial unique indexes see it: one current scalar and
+/// one contested row per stored name, one current member per name and
+/// `value_norm` in `facts`; one current row per name in the other two.
 #[derive(Debug, Clone)]
 pub struct Live {
     pub slot: SlotKey,
@@ -114,103 +114,159 @@ pub struct Live {
     pub value_norm: Option<String>,
 }
 
-impl Table {
-    fn delete(self) -> &'static str {
-        match self {
-            Table::Facts => "DELETE FROM facts WHERE id = ANY($1)",
-            Table::WorldFacts => "DELETE FROM world_facts WHERE id = ANY($1)",
-            Table::Lessons => "DELETE FROM lessons WHERE id = ANY($1)",
-        }
-    }
+/// A row another slot holds under a name a save is about to write.
+struct Left {
+    id: i64,
+    row: Live,
+}
 
-    /// The stored rows a live row to insert would collide with: `$1` / `$2`
-    /// the names, and for `facts` `$3` status, `$4` kind, `$5` `value_norm`.
-    fn collisions(self) -> &'static str {
-        match self {
-            Table::Facts => {
-                "SELECT DISTINCT t.id FROM unnest($1::text[], $2::text[], $3::text[], \
-                 $4::text[], $5::text[]) AS n(e, a, status, kind, value_norm) \
-                 JOIN facts t ON t.entity_norm = n.e AND t.attribute_norm = n.a \
-                 AND t.status = n.status WHERE n.status = 'contested' \
-                 OR (n.status = 'current' AND t.kind = n.kind \
-                     AND (n.kind <> 'member' OR t.value_norm = n.value_norm))"
+impl Live {
+    /// Whether the indexes refuse both rows under this one's name.
+    fn excludes(&self, other: &Live) -> bool {
+        self.slot == other.slot
+            && self.status == other.status
+            && match self.status.as_str() {
+                "contested" => true,
+                "current" => {
+                    self.kind == other.kind
+                        && (self.kind != "member" || self.value_norm == other.value_norm)
+                }
+                _ => false,
             }
-            Table::WorldFacts => {
-                "SELECT DISTINCT t.id FROM unnest($1::text[], $2::text[]) AS n(e, a) \
-                 JOIN world_facts t ON t.entity_norm = n.e AND t.attribute_norm = n.a \
-                 AND t.status = 'current'"
-            }
-            Table::Lessons => {
-                "SELECT DISTINCT t.id FROM unnest($1::text[], $2::text[]) AS n(e, a) \
-                 JOIN lessons t ON t.entity_norm = n.e AND t.attribute_norm = n.a \
-                 AND t.status = 'current'"
-            }
-        }
     }
 }
 
+impl Table {
+    fn name(self) -> &'static str {
+        match self {
+            Table::Facts => "facts",
+            Table::WorldFacts => "world_facts",
+            Table::Lessons => "lessons",
+        }
+    }
+
+    /// The rows under `names`, but for the rows `known` to be out of the way.
+    async fn left(self, c: &Client, names: &BTreeSet<SlotKey>, known: &[i64]) -> Result<Vec<Left>> {
+        let entities: Vec<&str> = names.iter().map(|s| s.0.as_str()).collect();
+        let attributes: Vec<&str> = names.iter().map(|s| s.1.as_str()).collect();
+        let member = match self {
+            Table::Facts => "COALESCE(NULLIF(kind, ''), 'scalar'), value_norm",
+            Table::WorldFacts | Table::Lessons => "'', NULL::text",
+        };
+        let rows = c
+            .query(
+                &format!(
+                    "SELECT id, entity_norm, attribute_norm, status, {member} FROM {} \
+                     WHERE (entity_norm, attribute_norm) IN \
+                     (SELECT * FROM unnest($1::text[], $2::text[])) AND id <> ALL($3)",
+                    self.name()
+                ),
+                &[&entities, &attributes, &known],
+            )
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|r| Left {
+                id: r.get(0),
+                row: Live {
+                    slot: (r.get(1), r.get(2)),
+                    status: r.get(3),
+                    kind: r.get(4),
+                    value_norm: r.get(5),
+                },
+            })
+            .collect())
+    }
+}
+
+/// The row in a save's way belongs to a slot that is itself waiting to be
+/// saved and was not part of this save: its stored rows are not the ones the
+/// store holds, so they cannot be moved as they are. Saving every waiting
+/// slot at once settles it.
+#[derive(Debug)]
+pub struct UnsavedNeighbour;
+
+impl std::fmt::Display for UnsavedNeighbour {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a row in the way belongs to a value that is itself waiting to be saved")
+    }
+}
+
+impl std::error::Error for UnsavedNeighbour {}
+
 /// Inside the save's transaction, before its inserts: delete the rows of
-/// `slots`, by id. Another slot's row may be stored under the very name a
-/// live row is about to take, and the unique indexes allow one. Its slot
-/// then joins `slots`, so the caller writes that fact's rows again, as they
-/// are, under their own name; repeated until nothing collides. `live` names
-/// the live rows the caller will insert for a set of slots.
+/// `slots`, by id, and make way for their live rows.
 ///
-/// A row in the way that this store never loaded or wrote belongs to a fact
-/// it does not know: the save fails and deletes nothing, and the next call
-/// reads the bank again first ([`crate::txn::reread_the_bank`]).
+/// Another slot's live row may be stored under the very name one of them is
+/// about to take, and the unique indexes allow one. That slot's rows then
+/// move to their own name: the stored name alone changes, in place, so the
+/// fact keeps its ids, history and links. What its own name holds may have
+/// to move first, and so on. `live` names the store's live rows of a set of
+/// slots, `dirty` its unsaved ones.
+///
+/// Every row met under these names must be one the store loaded or wrote.
+/// Another may be this very fact's, committed by a save whose caller was
+/// cancelled before it could record the ids, so deleting "the fact" without
+/// it would leave the fact behind. The save then fails, nothing is deleted,
+/// and the next call reads the bank again first
+/// ([`crate::txn::reread_the_bank`]).
 pub async fn clear(
     c: &Client,
     table: Table,
     rows: &StoredRows,
-    slots: &mut BTreeSet<SlotKey>,
+    slots: &BTreeSet<SlotKey>,
+    dirty: &BTreeSet<SlotKey>,
     live: impl Fn(&BTreeSet<SlotKey>) -> Vec<Live>,
 ) -> Result<()> {
-    let mut cleared: BTreeSet<SlotKey> = BTreeSet::new();
-    while cleared.len() < slots.len() {
-        let ids = rows.of(slots.difference(&cleared));
-        if !ids.is_empty() {
-            c.execute(table.delete(), &[&ids]).await?;
-        }
-        cleared.clone_from(slots);
-        for id in collisions(c, table, &live(slots)).await? {
-            let Some(owner) = rows.owner(id).filter(|slot| !cleared.contains(*slot)) else {
+    let name = table.name();
+    let own = rows.of(slots);
+    if !own.is_empty() {
+        c.execute(&format!("DELETE FROM {name} WHERE id = ANY($1)"), &[&own])
+            .await?;
+    }
+    let mut moving: BTreeSet<SlotKey> = BTreeSet::new();
+    let mut names = slots.clone();
+    while !names.is_empty() {
+        let incoming = live(&names);
+        let mut next = BTreeSet::new();
+        for left in table.left(c, &names, &rows.of(&moving)).await? {
+            let Some(owner) = rows.owner(left.id) else {
                 crate::txn::reread_the_bank();
                 bail!(
-                    "{table:?} row {id} holds the stored name of a value being saved and \
-                     belongs to nothing this daemon loaded; nothing was changed, and the next \
-                     call reads the bank again first"
+                    "{name} row {} is stored under the name of a value being saved and is none \
+                     this daemon loaded or wrote; nothing was changed, and the next call reads \
+                     the bank again first",
+                    left.id
                 );
             };
-            slots.insert(owner.clone());
+            if incoming.iter().any(|l| l.excludes(&left.row)) {
+                if dirty.contains(owner) {
+                    bail!(UnsavedNeighbour);
+                }
+                next.insert(owner.clone());
+            }
         }
+        moving.extend(next.iter().cloned());
+        names = next;
+    }
+    if moving.is_empty() {
+        return Ok(());
+    }
+    // Two steps, since the indexes check each row as it changes and two
+    // slots may trade names: out of every name, then into their own.
+    c.execute(
+        &format!("UPDATE {name} SET entity_norm = 'moving ' || id WHERE id = ANY($1)"),
+        &[&rows.of(&moving)],
+    )
+    .await?;
+    for slot in &moving {
+        c.execute(
+            &format!("UPDATE {name} SET entity_norm = $2, attribute_norm = $3 WHERE id = ANY($1)"),
+            &[&rows.of([slot]), &slot.0, &slot.1],
+        )
+        .await?;
     }
     Ok(())
-}
-
-async fn collisions(c: &Client, table: Table, live: &[Live]) -> Result<Vec<i64>> {
-    if live.is_empty() {
-        return Ok(Vec::new());
-    }
-    let entities: Vec<&str> = live.iter().map(|l| l.slot.0.as_str()).collect();
-    let attributes: Vec<&str> = live.iter().map(|l| l.slot.1.as_str()).collect();
-    let found = match table {
-        Table::Facts => {
-            let statuses: Vec<&str> = live.iter().map(|l| l.status.as_str()).collect();
-            let kinds: Vec<&str> = live.iter().map(|l| l.kind.as_str()).collect();
-            let values: Vec<Option<&str>> = live.iter().map(|l| l.value_norm.as_deref()).collect();
-            c.query(
-                table.collisions(),
-                &[&entities, &attributes, &statuses, &kinds, &values],
-            )
-            .await?
-        }
-        Table::WorldFacts | Table::Lessons => {
-            c.query(table.collisions(), &[&entities, &attributes])
-                .await?
-        }
-    };
-    Ok(found.iter().map(|r| r.get(0)).collect())
 }
 
 /// One row as a load compares it with the others of its slot.
