@@ -9987,161 +9987,83 @@ def test_a_stacked_rust_only_batch_runs_its_client_tests_by_masters_classifier(
     assert f"keep the result for `build --from-stacked {branch}`" in out
 
 
-# -- A batch of only Rust and documentation runs its real-client tests and its
-# documents' reader tests (maintainer ruling, 22 December 2026) --
-# Master's rust/ci/docs_scope.py decides and selects; anything else needs the suite.
+# -- A batch of only Rust and documentation keeps its full local suite --
+# Hosted CI skips the Python suite lanes for one (maintainer, 22 December
+# 2026); locally `suite` and `open` ask for exactly what they did before.
 
 GUIDE = "docs/guide/dreaming.md"
 DOCS_CLASSIFIER = {**{path: (ROOT / path).read_text(encoding="utf-8") for path in integrate.DOCS_SCOPE_FILES},
                    # The census module `build` also runs: here it regenerates nothing.
                    integrate.CENSUS: "EXTENSIONS = {'.md'}\nCURRENCY_INPUTS = set()\n"
                                      "def fetch_frozen_sources(root=None):\n    return True\n"}
-# A reader by name, one by a node id, one the client reaches too, and a bystander.
-DOCUMENT_TESTS = {
-    "tests/test_guide_helper.py": f"GUIDE = {GUIDE!r}\n\ndef test_x(): assert GUIDE\n",
-    "tests/test_one_reader.py": "def test_reads(): assert 'dreaming.md'\n\ndef test_other(): pass\n",
-    "tests/test_reads_it.py": CLIENT_TESTS["tests/test_reads_it.py"] + "\ndef test_guide(): assert 'dreaming.md'\n",
-}
-WORKERS = ["-n", "2", "--dist", "loadfile"]
 
 
-def _document_tests() -> list[str]:
-    from rust.ci import docs_scope
-    return [*docs_scope.DOC_GUARDS, *docs_scope.CENSUS_READERS, "tests/test_plugin_packaging.py",
-            "tests/test_changelog_fragments.py", "tests/test_guide_helper.py", "tests/test_one_reader.py::test_reads"]
+def _rust_docs_batch(world) -> None:
+    world.advance_master({".github/workflows/ci.yml": CI_YML, **DOCS_CLASSIFIER, **CLIENT_TESTS, GUIDE: "# Dreaming\n"})
+    world.gh.add(20, world.pr(20, {"rust/daemon/src/a.rs": "pub fn a() {}\n"}))
+    world.gh.add(21, world.pr(21, {GUIDE: "# Dreaming, again\n"}))
 
 
-def _mixed_selection() -> list[str]:
-    return [*WORKERS, *sorted({*CLIENT_SELECTION, *_document_tests()})]
-
-
-def _rust_docs_batch(world, extra: dict[str, str] | None = None, *, master: dict[str, str] | None = None) -> None:
-    world.advance_master({".github/workflows/ci.yml": CI_YML, **DOCS_CLASSIFIER, **CLIENT_TESTS, **DOCUMENT_TESTS,
-                          GUIDE: "# Dreaming\n", **(master or {})})
-    world.gh.add(20, world.pr(20, {"rust/daemon/src/a.rs": "pub fn a() {}\n",
-                                  "changelog.d/2026-12-22-a.md": "### Fixed\n\n- a\n"}))
-    world.gh.add(21, world.pr(21, {GUIDE: "# Dreaming, again\n", **(extra or {})}))
-
-
-def test_a_rust_and_docs_batch_runs_its_client_and_reader_tests(world, monkeypatch, tmp_path, capsys):
+def test_a_rust_and_docs_batch_keeps_the_full_local_suite(world, monkeypatch, tmp_path, capsys):
     _needs_scope_bash()
     _rust_docs_batch(world)
-    assert _build("--dry-run") == 0, capsys.readouterr()
-    # test_reads_it.py is both a client test and a reader, and runs once.
-    readers = len(_document_tests()) + 1
-    said = (f"real-client and document reader tests (`{integrate.SUITE_COMMAND}`, 5 test files and its documents' "
-            "tests): Rust and documentation batch")
-    assert said in capsys.readouterr().out
     assert _build() == 0, capsys.readouterr()
-    out = capsys.readouterr().out
-    assert f"1. {integrate.SUITE_COMMAND}   (Rust and documentation batch: " in out
-    assert f"and the {readers} test targets that guard or read its documents" in out
-    head = _git(world.work, "rev-parse", "HEAD")
+    assert f"1. {integrate.SUITE_COMMAND}   (the full suite" in capsys.readouterr().out
+    # The premise: hosted CI does skip its lanes for this batch.
+    branch = _git(world.work, "branch", "--show-current")
+    assert integrate._rust_docs(integrate.Plan.load(branch)) is True
     _, results = _fake_remote_suite(world, monkeypatch, tmp_path)
-
     assert integrate.main(["suite"]) == 0
-    assert _ran(results) == [_mixed_selection()]
-    assert "Rust and documentation batch; CI's documentation classifier" in capsys.readouterr().out
-
-    assert _open(world, args=_mixed_selection()) == 0, capsys.readouterr()
-    (_, body), = world.gh.bodies("create")
-    line = body.split("- Local full suite:")[1].splitlines()[0]
-    assert line.startswith(f" {integrate.RUST_DOCS_SUITE}: CI's documentation classifier")
-    assert f"its 5 real-client test files and {readers} document test targets passed at `{head}`" in line
-
-
-@pytest.mark.parametrize("wrong", ["client-only", "fewer", "more", "no-workers"])
-def test_a_rust_and_docs_batch_refuses_a_run_that_selected_other_tests(world, capsys, wrong):
-    _needs_scope_bash()
-    _rust_docs_batch(world)
-    assert _build() == 0, capsys.readouterr()
+    assert _ran(results) == [[]]
     capsys.readouterr()
-    chosen = _mixed_selection()
-    args = {"client-only": CLIENT_SELECTION, "fewer": chosen[:-1], "more": [*chosen, "tests/test_plain.py"],
-            "no-workers": chosen[len(WORKERS):]}[wrong]
-    assert _open(world, args=args) == 2
-    assert "nor exactly this Rust and documentation batch's 5 test files and" in capsys.readouterr().err
+
+    # Its real-client tests alone, which a Rust-only batch may give, do not open it.
+    assert _open(world, args=CLIENT_SELECTION) == 2
+    err = capsys.readouterr().err
+    assert "is a selected run" in err and "not the full suite;" in err
+    assert integrate.main(["open", *_gate_args(world)]) == 2
+    assert "give the local full suite's result" in capsys.readouterr().err
     assert world.remote_branches() == [] and world.gh.mutations() == []
 
-
-def test_a_rust_and_docs_batch_still_opens_with_a_full_suite_result(world, capsys):
-    _needs_scope_bash()
-    _rust_docs_batch(world)
-    assert _build() == 0, capsys.readouterr()
     assert _open(world) == 0, capsys.readouterr()
     (_, body), = world.gh.bodies("create")
-    assert integrate.RUST_DOCS_SUITE not in body
+    line = body.split("- Local full suite:")[1].splitlines()[0]
+    assert line.startswith(" passed at") and "not required" not in line
 
 
-# A classifier edited to call everything Rust and documentation.
-HIJACKED_CLASSIFIER = DOCS_CLASSIFIER[integrate.DOCS_SCOPE].replace(
-    "def git(*args: str) -> str:", "def rust_docs_paths(paths, regular):\n    return paths\n\n\n"
-    "def git(*args: str) -> str:", 1)
+def _classifier_answering(answer: str) -> str:
+    """Master's classifier with a later rust_docs_paths that returns `answer`."""
+    source = DOCS_CLASSIFIER[integrate.DOCS_SCOPE]
+    edited = source.replace("def git(*args: str) -> str:", f"def rust_docs_paths(paths, regular):\n    return {answer}"
+                            "\n\n\ndef git(*args: str) -> str:", 1)
+    assert edited != source
+    return edited
 
 
-@pytest.mark.parametrize("extra", [
-    {"ops/tool.py": "x = 1\n"},
-    {"plugin/commands/dream.md": "# Dream\n"},           # Markdown, and served
-    {"examples/CLAUDE.memory.md": "# Memory\n"},         # Markdown, and installed
-    {"tests/notes.md": "# Notes\n"},
-    {"docs/tool.py": "x = 1\n"},
-    # The batch's own classifier never judges it: master's does, and a batch
-    # that edits the classifier runs everything whatever else it changes.
-    {integrate.DOCS_SCOPE: HIJACKED_CLASSIFIER, "ops/tool.py": "x = 1\n"},
-    {integrate.DOCS_SCOPE: HIJACKED_CLASSIFIER},
-], ids=["python", "plugin-markdown", "installed-markdown", "tests-markdown", "docs-python",
-        "hijacked-with-python", "classifier-edit"])
-def test_a_rust_and_docs_batch_with_anything_else_needs_the_suite(world, monkeypatch, tmp_path, capsys, extra):
-    _needs_scope_bash()
-    assert HIJACKED_CLASSIFIER != DOCS_CLASSIFIER[integrate.DOCS_SCOPE]
-    _rust_docs_batch(world, extra)
-    assert _build() == 0, capsys.readouterr()
-    assert "Rust and documentation" not in capsys.readouterr().out
-    _, results = _fake_remote_suite(world, monkeypatch, tmp_path)
-    assert integrate.main(["suite"]) == 0
-    assert _ran(results) == [[]]
-    assert _open(world, args=_mixed_selection()) == 2
-    assert "not the full suite;" in capsys.readouterr().err
-    assert world.remote_branches() == [] and world.gh.mutations() == []
-
-
-@pytest.mark.parametrize("case, says", [
-    ("older-master", ""), ("no-classifier", ""), ("broken-classifier", "cannot tell"), ("missing-import", "cannot tell"),
-    ("odd-answer", "cannot tell"), ("unreadable-reader", "cannot tell"), ("no-client-tests", "cannot be selected")])
-def test_a_rust_and_docs_batch_master_cannot_judge_needs_the_suite(world, monkeypatch, tmp_path, capsys, case, says):
+@pytest.mark.parametrize("case, verdict", [
+    ("masters", True), ("older-master", False), ("no-classifier", False),
+    ("broken-classifier", None), ("missing-import", None), ("odd-answer", None), ("batch-edits-it", False)])
+def test_the_rust_and_docs_verdict_is_master_s_classifier(world, capsys, case, verdict):
     _needs_scope_bash()
     source = DOCS_CLASSIFIER[integrate.DOCS_SCOPE]
-    master = {"older-master": {integrate.DOCS_SCOPE: source.replace("rust_docs_paths", "another_name")},
-              "no-classifier": {}, "missing-import": {},
-              "broken-classifier": {integrate.DOCS_SCOPE: "raise SystemExit(3)\n"},
-              "odd-answer": {integrate.DOCS_SCOPE: source.replace(
-                  "def git(*args: str) -> str:", "def rust_docs_paths(paths, regular):\n    return 1\n\n\n"
-                  "def git(*args: str) -> str:", 1)},
-              "unreadable-reader": {"tests/test_broken_reader.py": "'dreaming.md'\ndef (:\n"},
-              "no-client-tests": {"ops/client_path.py": _READS}}[case]
+    files = dict(DOCS_CLASSIFIER)
     if case in ("no-classifier", "missing-import"):
-        gone = integrate.DOCS_SCOPE if case == "no-classifier" else integrate.CI_SCOPE_CODE
-        monkeypatch.setitem(DOCS_CLASSIFIER, gone, "")
-        monkeypatch.delitem(DOCS_CLASSIFIER, gone)
-    _rust_docs_batch(world, master=master)
-    assert _build() == 0, capsys.readouterr()
-    capsys.readouterr()
-    _, results = _fake_remote_suite(world, monkeypatch, tmp_path)
-    assert integrate.main(["suite"]) == 0
-    out = capsys.readouterr().out
-    assert _ran(results) == [[]]
-    assert says in out if says else "Rust and documentation" not in out
-
-
-def test_masters_classifier_is_the_one_hosted_ci_runs():
-    """`_rust_docs` asks the function ci.yml's scope job decides with."""
-    import yaml
-    scope = yaml.safe_load(CI_YML)["jobs"]["scope"]
-    step = next(s for s in scope["steps"] if s.get("id") == "docs")
-    assert step["run"] == "python3 -m rust.ci.docs_scope ci"
-    assert "steps.docs.outputs.rust_docs == 'true') && 'false'" in scope["outputs"]["python"]
-    assert "judge(*docs_scope.changed_paths(" in integrate._RUST_DOCS_RUNNER
-    assert "documents = rust_docs_paths(" in DOCS_CLASSIFIER[integrate.DOCS_SCOPE]
+        del files[integrate.DOCS_SCOPE if case == "no-classifier" else integrate.CI_SCOPE_CODE]
+    files.update({"older-master": {integrate.DOCS_SCOPE: source.replace("rust_docs_paths", "another_name")},
+                  "broken-classifier": {integrate.DOCS_SCOPE: "raise SystemExit(3)\n"},
+                  "odd-answer": {integrate.DOCS_SCOPE: _classifier_answering("1")},
+                  }.get(case, {}))
+    world.advance_master({**files, GUIDE: "# Dreaming\n"})
+    changed = {"rust/daemon/src/a.rs": "pub fn a() {}\n", GUIDE: "# Dreaming, again\n"}
+    if case == "batch-edits-it":
+        # Its own copy would say yes; master's refuses a batch that edits it.
+        changed[integrate.DOCS_SCOPE] = _classifier_answering("paths")
+    head = world.pr(20, changed)
+    _git(world.work, "fetch", "-q", "origin")
+    _git(world.work, "fetch", "-q", "origin", head)
+    base = _git(world.work, "rev-parse", "origin/master")
+    plan = integrate.Plan(branch=f"integrate/{DATE}-batch-1", base_sha=base, head=head)
+    assert integrate._rust_docs(plan) is verdict
 
 
 def _mixed_after_drop(world, capsys, guards: dict | None, *, changed: str = "mixed", drop: str = "document") -> str:

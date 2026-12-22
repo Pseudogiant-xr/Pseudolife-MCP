@@ -26,8 +26,9 @@ SHA = re.compile(r"[0-9a-f]{40}")
 RUST_ONLY = re.compile(r"(rust/|\.github/workflows/rust\.yml$|CHANGELOG\.md$|changelog\.d/)")
 # The files under that allowlist that decide the Rust-and-documentation
 # shortcut. Hosted CI runs the batch head's copy, so a batch that edits one
-# runs everything rather than be judged by its own edit. (A copy edited to
-# drop this check is caught by the local gate, which reads master's.)
+# runs everything rather than be judged by its own edit. (Nothing hosted
+# catches a copy edited to drop this check: review does, and the full local
+# suite the batch runs whatever this says.)
 RUST_DOCS_CLASSIFIER = frozenset({"rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "rust/producer_census.py"})
 # Files under rust/ that the Python suite itself runs on, not Rust: what
 # ci.yml's suite lanes install or run from there, and the Python modules the
@@ -152,8 +153,8 @@ def rust_docs_paths(paths: list[str], regular: bool) -> list[str]:
     Each path must be one ci.yml calls Rust-only or one the documentation
     classifier accepts, with something under rust/ and nothing the Python
     suite itself runs on (SUITE_INPUTS). A diff either rule covers
-    alone is left to that rule. `ops/integrate.py` asks master's copy of this
-    about a batch, so the local gate follows the hosted verdict."""
+    alone is left to that rule. `ops/integrate.py` asks master's copy which
+    heads these are when it merges a batch built after a drop."""
     if (not regular or not all(map(plain_path, paths)) or not any(path.startswith("rust/") for path in paths)
             or RUST_DOCS_CLASSIFIER.intersection(paths) or any(map(SUITE_INPUTS.fullmatch, paths))):
         return []
