@@ -8,7 +8,9 @@ Two kinds of test here:
   tracked tree, so a production file that later takes a test-looking name
   fails here before CodeQL stops reading it or `integrate.py merge`
   dismisses an alert in it; and the CodeQL config ignores exactly the
-  globs of the languages whose analysis honours `paths-ignore`;
+  globs of the languages whose analysis honours `paths-ignore`. Beside it,
+  every file ops/codeql_depinfo.py lets a shipped program read from a folder
+  of test data is one that shipped code still reads;
 * the reader: the lexer and the `#[cfg(test)]` span finder, with the near
   misses that must never count as test code.
 """
@@ -264,6 +266,56 @@ def test_no_production_code_includes_a_test_only_file():
             target = posixpath.normpath(posixpath.join(posixpath.dirname(path), literal))
             assert test_only or not code.matching_glob(globs, target), (
                 f"{path}:{line} includes test-only {target} outside a #[cfg(test)] item")
+
+
+def _unread_exceptions(exceptions, crates: dict[str, str], reach: dict[str, set[bool]], text) -> list:
+    """The (package, file) entries that no line of the package a non-test
+    build compiles embeds, whatever feature, platform or profile that build
+    needs. A file outside every crate folder (rust/shared) counts for each."""
+    read = set()
+    for path, contexts in reach.items():
+        if False not in contexts:
+            continue
+        package = next((n for n, folder in crates.items() if path.startswith(folder + "/")), None)
+        for _, literal, _, test_only in code.includes(text(path)):
+            if literal is not None and not test_only:
+                read.add((package, posixpath.normpath(posixpath.join(posixpath.dirname(path), literal))))
+    return sorted((p, f) for p, f in exceptions if not {(p, f), (None, f)} & read)
+
+
+def test_every_test_data_file_a_shipped_program_may_read_is_still_read():
+    # The dep-info check judges one build at a time, and a build that does not
+    # read a file cannot tell whether another one does. The source can.
+    spec = importlib.util.spec_from_file_location("codeql_depinfo_lists", ROOT / "ops" / "codeql_depinfo.py")
+    depinfo = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = depinfo
+    spec.loader.exec_module(depinfo)
+    crates = {"pseudolife-stdio": "rust/shim", "pseudolife-daemon": "rust/daemon"}
+    assert {package for package, _ in depinfo.SHIPPED_DATA} <= set(crates)
+    unread = _unread_exceptions(depinfo.SHIPPED_DATA, crates, _rust_reach(), _text)
+    assert unread == [], ("no shipped code embeds these files any more; delete their entries from "
+                          f"SHIPPED_DATA in ops/codeql_depinfo.py: {unread}")
+
+
+@pytest.mark.parametrize("path, contexts, line, read", [
+    ("rust/shim/src/a.rs", {False}, 'const P: &str = include_str!("../../../evals/p.md");', True),
+    ("rust/shim/src/a.rs", {False, True}, 'const P: &str = include_str!("../../../evals/p.md");', True),
+    # Read by one platform, feature or profile only.
+    ("rust/shim/src/a.rs", {False}, '#[cfg(windows)]\nconst P: &str = include_str!("../../../evals/p.md");', True),
+    ("rust/shim/src/a.rs", {False}, '#[cfg(all(feature = "x", not(debug_assertions)))]\n'
+                                    'const P: &str = include_str!("../../../evals/p.md");', True),
+    ("rust/shared/a.rs", {False}, 'const P: &str = include_str!("../../evals/p.md");', True),
+    # Only tests read it, or only a comment, or another package.
+    ("rust/shim/src/a.rs", {False}, '#[cfg(test)]\nmod tests { const P: &str = include_str!("../../../evals/p.md"); }',
+     False),
+    ("rust/shim/src/a.rs", {True}, 'const P: &str = include_str!("../../../evals/p.md");', False),
+    ("rust/shim/src/a.rs", {False}, '// include_str!("../../../evals/p.md")', False),
+    ("rust/daemon/src/a.rs", {False}, 'const P: &str = include_str!("../../../evals/p.md");', False),
+])
+def test_an_exception_is_used_when_any_shipped_build_reads_its_file(path, contexts, line, read):
+    crates = {"client": "rust/shim", "daemon": "rust/daemon"}
+    unread = _unread_exceptions({("client", "evals/p.md"): "why"}, crates, {path: contexts}, lambda _: line)
+    assert (unread == []) == read
 
 
 # Loaders that make a file's code part of the caller (running a test file in

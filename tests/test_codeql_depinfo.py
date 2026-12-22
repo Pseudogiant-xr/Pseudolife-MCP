@@ -421,7 +421,6 @@ def test_a_recording_spelled_in_another_case_is_judged_by_its_tracked_name(fl):
     w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(RECORDING.upper()), w.p(PROMPT.replace("extractor", "Extractor"))])
     report = w.run()
     assert len(report.data_problems) == 1 and RECORDING in report.data_problems[0]
-    assert report.stale_exceptions == []
 
 
 @FLAVOURS
@@ -429,26 +428,21 @@ def test_an_exception_covers_its_own_file_and_package_only(fl):
     w = World(fl)
     w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
     w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
-    report = w.run()
-    assert report.data_problems == report.stale_exceptions == []
+    assert w.run().data_problems == []
     w.unit(package="pseudolife-daemon", name="pseudolife_daemon", h=HASH2,
            deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
     report = w.run()
     assert len(report.data_problems) == 1 and "pseudolife-daemon lib" in report.data_problems[0]
 
 
-@FLAVOURS
-def test_an_exception_nothing_uses_fails_only_where_its_package_was_built(fl):
-    w = World(fl)
+def test_a_build_that_does_not_read_an_exceptions_file_passes():
+    # Another feature, platform or profile may read it, so one build proves
+    # nothing; tests/test_codeql_test_code.py finds an exception nothing uses.
+    w = World()
     w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
     w.unit()
-    stale = w.run().stale_exceptions
-    assert len(stale) == 1 and PROMPT in stale[0] and "pseudolife-stdio" in stale[0]
-    # A run of the daemon alone, as three of CI's steps are, cannot tell.
-    w = World(fl)
-    w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
-    w.unit(package="pseudolife-daemon", name="pseudolife_daemon")
-    assert w.run(expect=("pseudolife-daemon",)).stale_exceptions == []
+    report = w.run()
+    assert report.problems == report.data_problems == []
 
 
 @pytest.mark.parametrize("package, kind, features, src, problems", [
@@ -511,7 +505,8 @@ IN_DATA_FOLDERS = {
     "rust/*_harness/**": "rust/cli_harness/producer_payloads.json",
     "rust/harness_support/**": "rust/harness_support/README.md",
     "rust/ci/**": "rust/ci/harness-test-selections.json",
-    "**/evidence/**": "rust/evidence/wait-mail-ring219.json",
+    "rust/evidence/**": "rust/evidence/wait-mail-ring219.json",
+    "docs/evidence/**": "docs/evidence/rust-stream-c-episode-20261009.json",
     "rust/*.json": "rust/lease-policy-cases.json",
     "**/goldens/**": "rust/extractor_harness/goldens/contract.linux.json",
     "**/fixtures/**": "rust/shim/src/setup/codex/fixtures/codex-0.177.1-config-read.json",
@@ -541,6 +536,11 @@ def test_every_data_folder_is_real_and_says_what_it_holds():
 ])
 def test_product_source_is_in_no_data_folder(path):
     assert (ROOT / path).is_file() and _data_folder(path) is None
+
+
+def test_a_product_module_may_be_called_evidence():
+    # "Evidence" is a product word too (GET /api/graph/proposal-evidence).
+    assert _data_folder("rust/daemon/src/evidence/render.rs") is None
 
 
 def test_every_exception_is_a_real_file_in_a_data_folder_with_a_reason():
@@ -749,7 +749,7 @@ def _fake_subprocess(monkeypatch, repo, messages, metadata, tracked, calls, cwds
 REAL_PROMPTS = tuple(path for _, path in dep.SHIPPED_DATA)
 
 
-def _real_tree(tmp_path, extra_dep=None, definition=None, prompts=REAL_PROMPTS):
+def _real_tree(tmp_path, extra_dep=None, definition=None):
     """A real directory tree, so the command line's own file system runs. Its
     client reads the prompts the check's own list names, as the real one does."""
     repo = tmp_path / "repo"
@@ -763,7 +763,7 @@ def _real_tree(tmp_path, extra_dep=None, definition=None, prompts=REAL_PROMPTS):
     deps_dir = repo / "rust/target/debug/deps"
     deps_dir.mkdir(parents=True)
     artifact = deps_dir / f"libpseudolife_stdio-{HASH}.rmeta"
-    listed = [str(Path("shim/src/lib.rs")), *(str(Path("..") / p) for p in prompts)]
+    listed = [str(Path("shim/src/lib.rs")), *(str(Path("..") / p) for p in REAL_PROMPTS)]
     listed += [str(Path(extra_dep))] if extra_dep else []
     (deps_dir / f"pseudolife_stdio-{HASH}.d").write_text(rustc_d([str(artifact)], listed))
     ws = repo / "rust"
@@ -803,14 +803,6 @@ def test_the_command_line_names_the_shipped_recording_and_the_ways_to_fix_it(tmp
     assert err.count("FAIL") == 1 and RECORDING in err
     assert "beside the code" in err and "#[cfg(test)]" in err and "SHIPPED_DATA" in err
     assert "CodeQL" not in err
-
-
-def test_the_command_line_names_an_exception_nothing_uses(tmp_path, monkeypatch, capsys):
-    repo, messages, metadata, tracked = _real_tree(tmp_path, prompts=REAL_PROMPTS[1:])
-    _fake_subprocess(monkeypatch, repo.as_posix(), messages, metadata, tracked, [])
-    assert dep.main(["--expect", "pseudolife-stdio", "--", "cargo", "check"]) == 1
-    err = capsys.readouterr().err
-    assert err.count("FAIL") == 1 and REAL_PROMPTS[0] in err and "delete each entry" in err
 
 
 @pytest.mark.parametrize("argv, cwd", [(["--cwd", "rust"], "rust"), ([], ".")], ids=["cwd", "default"])
