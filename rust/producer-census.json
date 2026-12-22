@@ -223,8 +223,8 @@
     "examples/commands/dream.md": "874b42cb80c98c1e73ce1b9d5401036c22827439f58e87be08dd18afba2b4915",
     "examples/hook-instructions.md": "dae04367333da6a975a371d9506536ccd2bac2c124f0b21e9e62cff524d7e7ee",
     "frontend/dist/assets/Geist-LICENSE.txt": "930853ee1daa68554d9e35c8a9175affb74f699fad9a5da6ee5ebe76379d9137",
-    "frontend/dist/assets/index-C6eZSh0o.js": "bb19f137f0479d2c7aea5f3d5ceebbbca59d4aae7b3aff54479911d1cd9676c6",
-    "frontend/dist/index.html": "c09863eaf4a584099807ee3faa15f96ab02b1372b8612fc55644e71b934aa6bc",
+    "frontend/dist/assets/index-ajkOR2xd.js": "60252416ba4af6b70aecde6c09e71ddb6e3082312f83c84a68d5dff9ead93da5",
+    "frontend/dist/index.html": "5b1da0a61a7aeef5675d4b4afa361a2900730411e2e0af07802c7bd0cdc8557d",
     "frontend/dist/theme.js": "f2399e3aaa94b61d639937aab791511ef83efb27276330b82324a21be9eea17e",
     "ops/.env.example": "ced09951c5a72a427b1ca571a865a7792a2f6faa58e124d049dbb30e8b60a66e",
     "ops/Dockerfile.daemon-rust": "1ba6bd2cabdf970544e94a3288a88a60f0363f02b5757c45d2b17c15834aeb9a",
@@ -260,7 +260,7 @@
     "ops/docker-compose.rust-shadow.yml": "d64328f58e81f65190d1e04ad5858ccd5af4d65a1629d68d4e6f5783c444d02f",
     "ops/docker-compose.rust.yml": "0661c72e13ec841d7ad2744fec271b67e4ac5c038ded86e4ca953f740113434b",
     "ops/docker-compose.stack-extractor.yml": "2af67c750ef93efe2528d7936ff2a8e5d3bd97c6d27721f41467ad79a1126091",
-    "ops/docker-compose.stack.yml": "fc5557eac44cb27fc4fd56ccc70ad41a03846b43fc838d63661e9f922e71b0ff",
+    "ops/docker-compose.stack.yml": "e36983541f75ef8ca41f7248ca3cea615e1555a09425d80aa778cf21d6bc6224",
     "ops/docker-compose.yml": "40330eb3135d68259632c1eaf8c1bfa7f3291a6be17041d93b9d4c93ea2fd5b0",
     "ops/extractor_catalogue.toml": "89d3dea44621c61b06b1cb21d1b8df3a51415728a96eebc013dc248f6491e706",
     "ops/gen_extractor_catalogue.py": "9b3540cfa53df8bcf2ba4925835ff3ca78532d51d913feee71cc5e6f552090b9",
@@ -29559,7 +29559,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:117",
+          "location": "ops/docker-compose.stack.yml:119",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32869,7 +32869,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:68",
+          "location": "ops/docker-compose.stack.yml:70",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -32882,7 +32882,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:69",
+          "location": "ops/docker-compose.stack.yml:71",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33755,7 +33755,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:92",
+          "location": "ops/docker-compose.stack.yml:94",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34181,7 +34181,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:90",
+          "location": "ops/docker-compose.stack.yml:92",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34634,7 +34634,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:98",
+          "location": "ops/docker-compose.stack.yml:100",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34934,7 +34934,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:97",
+          "location": "ops/docker-compose.stack.yml:99",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35124,7 +35124,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:95",
+          "location": "ops/docker-compose.stack.yml:97",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35403,7 +35403,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:96",
+          "location": "ops/docker-compose.stack.yml:98",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35643,7 +35643,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:94",
+          "location": "ops/docker-compose.stack.yml:96",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35876,7 +35876,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:91",
+          "location": "ops/docker-compose.stack.yml:93",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36260,7 +36260,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:93",
+          "location": "ops/docker-compose.stack.yml:95",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36389,7 +36389,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:89",
+          "location": "ops/docker-compose.stack.yml:91",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36710,7 +36710,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:53",
+          "location": "ops/docker-compose.stack.yml:55",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -37093,7 +37093,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:99",
+          "location": "ops/docker-compose.stack.yml:101",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -37153,7 +37153,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:100",
+          "location": "ops/docker-compose.stack.yml:102",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -37603,7 +37603,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:102",
+          "location": "ops/docker-compose.stack.yml:104",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38183,7 +38183,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:10",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:10",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -40021,7 +40021,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:42",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:42",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -40073,7 +40073,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:74",
+          "location": "ops/docker-compose.stack.yml:76",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42151,7 +42151,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:77",
+          "location": "ops/docker-compose.stack.yml:79",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -42613,7 +42613,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:75",
+          "location": "ops/docker-compose.stack.yml:77",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -44087,7 +44087,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:76",
+          "location": "ops/docker-compose.stack.yml:78",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -44779,7 +44779,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:84",
+          "location": "ops/docker-compose.stack.yml:86",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45778,7 +45778,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:80",
+          "location": "ops/docker-compose.stack.yml:82",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47870,7 +47870,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:81",
+          "location": "ops/docker-compose.stack.yml:83",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -51307,7 +51307,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:83",
+          "location": "ops/docker-compose.stack.yml:85",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -51717,7 +51717,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:79",
+          "location": "ops/docker-compose.stack.yml:81",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -53440,7 +53440,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:120",
+          "location": "ops/docker-compose.stack.yml:122",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55940,7 +55940,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/docker-compose.stack.yml:82",
+          "location": "ops/docker-compose.stack.yml:84",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -56907,7 +56907,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57244,7 +57244,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:30",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:30",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57322,7 +57322,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:14",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:14",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57332,7 +57332,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:35",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:35",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57398,7 +57398,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:14",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:14",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57441,7 +57441,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:30",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:30",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57563,7 +57563,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57573,7 +57573,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:35",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:35",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57671,7 +57671,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:14",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:14",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57843,7 +57843,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:35",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:35",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57888,7 +57888,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:35",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:35",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -57950,14 +57950,14 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:15",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:15",
           "shape": {
             "channel": "query",
             "complete": true,
             "omitted_optional": [],
             "parameters": {
               "limit": {
-                "expression": "Hm"
+                "expression": "C8"
               }
             }
           }
@@ -58037,7 +58037,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:15",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:15",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58054,7 +58054,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:26",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:26",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58459,7 +58459,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:26",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:26",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58672,7 +58672,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:31",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:31",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58725,7 +58725,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:30",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:30",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -58861,7 +58861,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:22",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:22",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -59077,7 +59077,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:26",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:26",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -59087,7 +59087,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:30",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:30",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -59419,7 +59419,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:26",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:26",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -59433,7 +59433,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:30",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:30",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60098,14 +60098,14 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:15",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:15",
           "shape": {
             "channel": "query",
             "complete": true,
             "omitted_optional": [],
             "parameters": {
               "limit": {
-                "expression": "Hm"
+                "expression": "C8"
               }
             }
           }
@@ -60172,7 +60172,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60265,7 +60265,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:22",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:22",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60324,7 +60324,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:14",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:14",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60344,7 +60344,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60423,7 +60423,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:14",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:14",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60503,7 +60503,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:14",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:14",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60606,7 +60606,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:14",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:14",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60852,7 +60852,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:26",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:26",
           "shape": {
             "channel": "query",
             "complete": true,
@@ -60910,14 +60910,14 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:15",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:15",
           "shape": {
             "channel": "query",
             "complete": true,
             "omitted_optional": [],
             "parameters": {
               "limit": {
-                "expression": "Hm"
+                "expression": "C8"
               }
             }
           }
@@ -61119,6 +61119,20 @@
             "omitted_optional": null,
             "parameters": {}
           }
+        },
+        {
+          "evidence": "static",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:35",
+          "shape": {
+            "channel": "body",
+            "complete": true,
+            "omitted_optional": [],
+            "parameters": {
+              "patch": {
+                "expression": "e"
+              }
+            }
+          }
         }
       ]
     },
@@ -61197,7 +61211,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -61505,6 +61519,18 @@
             "complete": false,
             "expression": "Request helper, URL suffix or body requires resolution at this location.",
             "omitted_optional": null,
+            "parameters": {}
+          }
+        },
+        {
+          "evidence": "static",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+          "shape": {
+            "channel": "body",
+            "complete": true,
+            "omitted_optional": [
+              "limit"
+            ],
             "parameters": {}
           }
         }
@@ -62167,6 +62193,23 @@
             "omitted_optional": null,
             "parameters": {}
           }
+        },
+        {
+          "evidence": "static",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:15",
+          "shape": {
+            "channel": "body",
+            "complete": true,
+            "omitted_optional": [],
+            "parameters": {
+              "attribute": {
+                "expression": "t"
+              },
+              "entity": {
+                "expression": "e"
+              }
+            }
+          }
         }
       ]
     },
@@ -62195,6 +62238,26 @@
             "expression": "Request helper, URL suffix or body requires resolution at this location.",
             "omitted_optional": null,
             "parameters": {}
+          }
+        },
+        {
+          "evidence": "static",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:15",
+          "shape": {
+            "channel": "body",
+            "complete": true,
+            "omitted_optional": [],
+            "parameters": {
+              "accept": {
+                "expression": "n"
+              },
+              "attribute": {
+                "expression": "t"
+              },
+              "entity": {
+                "expression": "e"
+              }
+            }
           }
         }
       ]
@@ -62273,6 +62336,18 @@
         },
         {
           "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:15",
+          "shape": {
+            "channel": "body",
+            "complete": false,
+            "expression": "{...e}",
+            "omitted_optional": null,
+            "parameters": {}
+          }
+        },
+        {
+          "dynamic": "unresolved",
           "evidence": "unverified",
           "location": "docs/guide/memory-model.md:647",
           "method": null,
@@ -62337,7 +62412,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62452,7 +62527,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62504,7 +62579,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62643,7 +62718,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62675,7 +62750,7 @@
       "producers": [
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62806,7 +62881,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62834,7 +62909,7 @@
       "producers": [
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62851,7 +62926,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -62969,7 +63044,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -63049,7 +63124,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -63101,7 +63176,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -63141,6 +63216,22 @@
             "omitted_optional": null,
             "parameters": {}
           }
+        },
+        {
+          "evidence": "static",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:30",
+          "shape": {
+            "channel": "body",
+            "complete": true,
+            "omitted_optional": [
+              "queue"
+            ],
+            "parameters": {
+              "limit": {
+                "literal": 32
+              }
+            }
+          }
         }
       ]
     },
@@ -63159,7 +63250,7 @@
       "producers": [
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -63292,7 +63383,7 @@
         },
         {
           "evidence": "static",
-          "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+          "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
           "shape": {
             "channel": "body",
             "complete": true,
@@ -79478,7 +79569,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.stack.yml:101",
+      "location": "ops/docker-compose.stack.yml:103",
       "name": "PSEUDOLIFE_JUDGE_THIRD_API_KEY",
       "shape": {
         "channel": "environment",
@@ -79492,7 +79583,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/docker-compose.stack.yml:103",
+      "location": "ops/docker-compose.stack.yml:105",
       "name": "PSEUDOLIFE_DAEMON_MODELS_DIR",
       "shape": {
         "channel": "environment",
@@ -83076,13 +83167,125 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
       "method": "GET",
       "name": "/api/maintainer",
       "shape": {
         "channel": "query",
         "complete": false,
         "expression": "void 0",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "method": "POST",
+      "name": "/api/maintainer/cancel",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "{...e}",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "method": "POST",
+      "name": "/api/maintainer/challenge",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "e",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "method": "POST",
+      "name": "/api/maintainer/enrol",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "e",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "method": "POST",
+      "name": "/api/maintainer/enrol",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "{...e}",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "method": "POST",
+      "name": "/api/maintainer/repudiate",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "{...e}",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "method": "POST",
+      "name": "/api/maintainer/revoke",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "{...e}",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "method": "POST",
+      "name": "/api/maintainer/role",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "{...e}",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "method": "POST",
+      "name": "/api/maintainer/send",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "{...e}",
         "parameters": {}
       }
     },
@@ -90756,7 +90959,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:65",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:65",
       "name": "PSEUDOLIFE_DAEMON_EXEC",
       "shape": {
         "channel": "environment",
@@ -92772,7 +92975,7 @@
     {
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
       "method": "GET",
       "name": "/api/maintainer/inbox",
       "shape": {
@@ -92788,7 +92991,7 @@
     {
       "evidence": "static",
       "kind": "route",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
       "method": "GET",
       "name": "/api/maintainer/sent",
       "shape": {
@@ -92797,6 +93000,22 @@
         "parameters": {
           "limit": {
             "expression": "e"
+          }
+        }
+      }
+    },
+    {
+      "evidence": "static",
+      "kind": "route",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "method": "POST",
+      "name": "/api/console/link",
+      "shape": {
+        "channel": "body",
+        "complete": true,
+        "parameters": {
+          "origin": {
+            "expression": "location.origin"
           }
         }
       }
@@ -109359,100 +109578,153 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:1",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:1",
       "reason": "forwarded parameters, request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:10",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:10",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:14",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:14",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:15",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:15",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "route:POST /api/facts/set"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:15",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:19",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:19",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/maintainer"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:2",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/maintainer/cancel"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/maintainer/challenge"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/maintainer/enrol"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/maintainer/repudiate"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/maintainer/revoke"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/maintainer/role"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/api/maintainer/send"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:2",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:20",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:20",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:22",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:22",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:25",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:25",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:26",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:26",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:28",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:28",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:30",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:30",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:31",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:31",
       "reason": "built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:35",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:35",
       "reason": "forwarded parameters, built URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:39",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:39",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:42",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:42",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:78",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:78",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "frontend/dist/assets/index-C6eZSh0o.js:85",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:82",
+      "reason": "forwarded parameters"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "frontend/dist/assets/index-ajkOR2xd.js:85",
       "reason": "forwarded parameters"
     },
     {
@@ -110317,35 +110589,47 @@
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:100",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_JUDGE_SECOND_API_KEY"
+      "surface": "environment:PSEUDOLIFE_DREAM_EXTRACTOR_MODE"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:101",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:environment:PSEUDOLIFE_JUDGE_THIRD_API_KEY"
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_JUDGE_API_KEY"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:102",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MALLOC_TRIM_SECONDS"
+      "surface": "environment:PSEUDOLIFE_JUDGE_SECOND_API_KEY"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:103",
       "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:environment:PSEUDOLIFE_JUDGE_THIRD_API_KEY"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/docker-compose.stack.yml:104",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MALLOC_TRIM_SECONDS"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/docker-compose.stack.yml:105",
+      "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_DAEMON_MODELS_DIR"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:117",
+      "location": "ops/docker-compose.stack.yml:119",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_BANK_VOLUME"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:120",
+      "location": "ops/docker-compose.stack.yml:122",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_STATE_VOLUME"
     },
@@ -110357,7 +110641,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:53",
+      "location": "ops/docker-compose.stack.yml:55",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
     },
@@ -110369,141 +110653,129 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:68",
+      "location": "ops/docker-compose.stack.yml:70",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DAEMON_MEM_LIMIT"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:69",
+      "location": "ops/docker-compose.stack.yml:71",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DAEMON_MEM_LIMIT"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:74",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:75",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_HOST"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:76",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_PORT"
+      "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:77",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
+      "surface": "environment:PSEUDOLIFE_MCP_HOST"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/docker-compose.stack.yml:78",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_PORT"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:79",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TRUST_BIND"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:80",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
+      "surface": "environment:PSEUDOLIFE_MCP_DATA_DIR"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:81",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
+      "surface": "environment:PSEUDOLIFE_MCP_TRUST_BIND"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:82",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_WRITER_ID"
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:83",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOOLSET"
+      "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:84",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_WRITER_ID"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/docker-compose.stack.yml:85",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOOLSET"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/docker-compose.stack.yml:86",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TIER_MAP"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:89",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_EMBEDDING_CPU_DTYPE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/docker-compose.stack.yml:90",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:91",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
+      "surface": "environment:PSEUDOLIFE_EMBEDDING_CPU_DTYPE"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:92",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
+      "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:93",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_TIMEOUT_SECONDS"
+      "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:94",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_MAX_TOKENS"
+      "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:95",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_BASE_URL"
+      "surface": "environment:PSEUDOLIFE_DREAM_TIMEOUT_SECONDS"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:96",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_MODEL"
+      "surface": "environment:PSEUDOLIFE_DREAM_MAX_TOKENS"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:97",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_API_KEY"
+      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_BASE_URL"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:98",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_EXTRACTOR_MODE"
+      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_MODEL"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/docker-compose.stack.yml:99",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_JUDGE_API_KEY"
+      "surface": "environment:PSEUDOLIFE_DREAM_FALLBACK_API_KEY"
     },
     {
       "dynamic": "unresolved",
