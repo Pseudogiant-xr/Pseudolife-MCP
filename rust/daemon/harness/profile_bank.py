@@ -23,7 +23,10 @@ QUERIES = ("database migration", "release checks", "session recovery", "test sui
 
 OPERATIONS = ("store", "search", "recall", "fact_set", "hook", "dream", "fact_get",
               "fresh", "shim", "--help", "--version", "briefing", "keys_1", "keys_2048",
-              "search_1", "search_2", "search_4", "search_8", "open", "ready", "session", "search_wall")
+              "search_1", "search_2", "search_4", "search_8", "open", "ready", "session", "search_wall",
+              # Appended, so the positions in earlier sample files keep their meaning.
+              "recall_new", "search_new_1", "search_new_2", "search_new_4", "search_new_8",
+              "search_new_wall", "hook_project")
 SOURCE = "profile-fixture"
 
 
@@ -168,14 +171,18 @@ def call(client, name, args):
     return checked(reply)
 
 
-def hook(i):
+def hook(i, project=None):
+    query = f"session_id=profile-{i}&source=startup"
+    if project:
+        query = f"session_id=profile-{project}-{i}&source=startup&project={project}"
     with closing(http.client.HTTPConnection("127.0.0.1", PORT, timeout=120)) as conn:
-        conn.request("GET", f"/api/hook/session-start?session_id=profile-{i}&source=startup",
+        conn.request("GET", "/api/hook/session-start?" + query,
                      headers={"Authorization": "Bearer " + os.environ["PSEUDOLIFE_MCP_TOKEN"]})
         response = conn.getresponse()
-        response.read()
+        body = response.read()
         if response.status != 200:
             raise ValueError("hook failed")
+        return {"bytes": len(body)}
 
 
 def shim_first(binary, timeout=120):
@@ -228,7 +235,22 @@ def write_samples(output, key, values, width=1, lane=0):
         print(json.dumps(row, allow_nan=False), file=output)
 
 
-def parallel(n, width, output):
+def shape(key, value):
+    """Sizes of a reply, so an operation that found nothing cannot pass as fast."""
+    if key.startswith("search"):
+        return {"served": len(value.get("entries", ()))}
+    if key.startswith("recall"):
+        return {part: len(value.get(part, ())) for part in ("seeds", "entities", "edges", "texts")}
+    return value if key.startswith("hook") else {}
+
+
+def spread(shapes):
+    """The smallest and largest size of each part over all replies."""
+    return {part: [min(row[part] for row in shapes), max(row[part] for row in shapes)]
+            for part in shapes[0]} if shapes else {}
+
+
+def parallel(n, width, output, name="search", queries=QUERIES):
     barrier = threading.Barrier(width, timeout=120)
 
     def worker(lane):
@@ -236,19 +258,22 @@ def parallel(n, width, output):
             barrier.wait()
             start = time.perf_counter_ns()
             durations = []
+            served = []
             for i in indices(n, width, lane):
                 before = time.perf_counter_ns()
-                call(client, "search", {"query": QUERIES[i % len(QUERIES)]})
+                reply = call(client, "search", {"query": queries[i % len(queries)]})
                 durations.append(elapsed(before))
-            return start, time.perf_counter_ns(), durations
+                served.append(reply)
+            return start, time.perf_counter_ns(), durations, served
 
     with ThreadPoolExecutor(width) as pool:
         rows = list(pool.map(worker, range(width)))
-    wall = max(end for _, end, _ in rows) - min(start for start, _, _ in rows)
-    for lane, (_, _, values) in enumerate(rows):
-        write_samples(output, f"search_{width}", values, width, lane)
-    write_samples(output, "search_wall", [wall / 1e6], width)
-    return dict(**summary([v for _, _, values in rows for v in values]), qps=n*1e9/wall)
+    wall = max(row[1] for row in rows) - min(row[0] for row in rows)
+    for lane, row in enumerate(rows):
+        write_samples(output, f"{name}_{width}", row[2], width, lane)
+    write_samples(output, f"{name}_wall", [wall / 1e6], width)
+    return dict(**summary([v for row in rows for v in row[2]]), qps=n*1e9/wall,
+                reply=spread([shape("search", reply) for row in rows for reply in row[3]]))
 
 
 def mark(name):
@@ -303,8 +328,10 @@ def dream_sample(client, fixture, claim, emit):
                 text = None
 
 
-def workload(n, binary, claim, output, dreams=False):
+def workload(n, binary, claim, output, dreams=False, serving=None):
+    """`serving` maps groups of first-time questions to their texts and leaves out the client rows."""
     samples = defaultdict(list)
+    shapes = defaultdict(list)
     failed = set()
     failures = []
     rejected = 0
@@ -340,6 +367,8 @@ def workload(n, binary, claim, output, dreams=False):
             elif key.startswith("keys_"):
                 checked(json.loads(sse_data(value)[0]))
             samples[key].append(duration)
+            if serving:
+                shapes[key].append(shape(key, value))
 
     def fresh():
         with session() as client:
@@ -383,6 +412,10 @@ def workload(n, binary, claim, output, dreams=False):
             measure("recall", call, client, "recall", {"query": query})
             measure("fact_set", call, client, "fact_set", dict(SLOT, value=str(i)))
             measure("hook", hook, i)
+            if serving:
+                measure("fact_get", call, client, "fact_get", SLOT)
+                measure("recall_new", call, client, "recall", {"query": serving["recall"][i]})
+                continue
             if i % 2:
                 measure("fresh", fresh)
             measure("fact_get", call, client, "fact_get", SLOT)
@@ -393,7 +426,7 @@ def workload(n, binary, claim, output, dreams=False):
                 measure(arg, subprocess.run, [binary, arg], check=True,
                         stdout=subprocess.DEVNULL, timeout=60)
         # Numeric MCP metadata changes the request size without changing the read.
-        for size in (() if dreams else (1, 2048)):
+        for size in (() if dreams or serving else (1, 2048)):
             params = {"name": "memory_fact_get", "arguments": SLOT,
                       "_meta": {f"sample{k}": k + .25 for k in range(size)}}
             for _ in range(n):
@@ -402,9 +435,37 @@ def workload(n, binary, claim, output, dreams=False):
         if key not in failed:
             write_samples(output, key, values)
             result[key] = summary(values)
+            if any(shapes[key]):
+                result[key]["reply"] = spread(shapes[key])
     for width in (() if dreams else (1, 2, 4, 8)):
         key = f"search_{width}"
         with attempt(key, 8):
             mark(key)
             result[key] = parallel(n, width, output)
+    for width in ((1, 2, 4, 8) if serving else ()):
+        key = f"search_new_{width}"
+        with attempt(key, 8):
+            mark(key)
+            result[key] = parallel(n, width, output, "search_new", serving[f"search_{width}"])
     return dict(result, filtered=rejected, repeats=repeats, failures=failures)
+
+
+def hooks(n, output):
+    """Session starts alone, as the plugin sends them with and without a project."""
+    samples = defaultdict(list)
+    shapes = defaultdict(list)
+    failures = []
+    for i in range(n):
+        for key, project in (("hook", None), ("hook_project", "fixture-project")):
+            with step(9, key, lambda *fields: failures.append(fields)):
+                mark(key)
+                start = time.perf_counter_ns()
+                value = hook(i, project)
+                samples[key].append(elapsed(start))
+                mark("end")
+                shapes[key].append(shape(key, value))
+    result = {}
+    for key, values in samples.items():
+        write_samples(output, key, values)
+        result[key] = dict(summary(values), reply=spread(shapes[key]))
+    return dict(result, failures=failures)

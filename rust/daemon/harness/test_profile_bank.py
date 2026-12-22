@@ -1,4 +1,5 @@
 """Offline checks for the CPU profile driver."""
+import hashlib
 import io
 import json
 import os
@@ -11,6 +12,9 @@ import unittest
 from unittest.mock import patch
 
 import profile_bank as profile
+import profile_seed
+import profile_seeded
+import profile_start
 from profile_lease import checked_step
 
 
@@ -167,6 +171,160 @@ class ProfileTests(unittest.TestCase):
                     wait(timeout=5)
                     child.stdin.close()
                     child.stdout.close()
+
+
+class SeedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bank = profile_seed.Bank(now=1.8e9)
+
+    def test_seed_decides_the_bank(self):
+        def digest(**kwargs):
+            return profile_seed.Bank(**dict(dict(now=1.8e9, scale=.01), **kwargs)).digest()
+        self.assertEqual(digest(), digest())
+        self.assertNotEqual(digest(), digest(seed=1))
+        self.assertNotEqual(digest(), digest(now=1.8e9 + 1))
+
+    def test_every_counted_table_matches_the_committed_size(self):
+        committed = json.loads((Path(__file__).parent / "profile-bank.json").read_text())["size"]["bank"]["rows"]
+        seeded = {table: len(rows) for table, (_, rows) in self.bank.tables.items()}
+        for table, count in committed.items():
+            with self.subTest(table=table):
+                if type(count) is int and count:
+                    self.assertEqual(seeded[table], count)
+                elif table in seeded:
+                    self.assertLess(seeded[table], 100)
+                else:
+                    self.assertIn(table, profile_seed.unseeded())
+
+    def test_no_seeded_session_or_entry_leaves_work_for_the_reaper(self):
+        def column(table, name):
+            columns, rows = self.bank.tables[table]
+            return [row[columns.index(name)] for row in rows]
+        for table in ("episodes", "client_sessions"):
+            self.assertNotIn(None, column(table, "ended_at"))
+        self.assertLess(max(column("episodes", "ended_at")), 1.8e9)
+        self.assertEqual(set(column("entries", "dream_state")), {"acknowledged"})
+
+    def test_new_questions_are_never_repeated(self):
+        groups = [profile_seed.new_queries(40, group) for group in ("recall", "search_1", "search_8")]
+        self.assertEqual(len({text for group in groups for text in group}), 120)
+        self.assertEqual(groups[0], profile_seed.new_queries(40, "recall"))
+        self.assertFalse(set(groups[0]) & set(profile.QUERIES))
+
+    def test_copy_escapes_text(self):
+        row = ("a\tb\n\\c", None, True, 1.5, {"k": 1}, profile_seed.Vector(["one", "two"]))
+        self.assertEqual(profile_seed.copy_line(row, lambda parts: str(len(parts))),
+                         r'a\tb\n\\c' + "\t\\N\tt\t1.5\t" + '{"k": 1}' + "\t2\n")
+
+    def test_every_vector_is_a_unit_mean_of_embedded_parts(self):
+        parts = {part for _, rows in self.bank.tables.values() for row in rows for value in row
+                 if type(value) is profile_seed.Vector for part in value.parts}
+        self.assertLessEqual(parts, set(profile_seed.vector_parts()))
+        self.assertEqual(profile_seeded.vector_text([[1.0, 0.0], [5.0, 8.0]]), "[0.6,0.8]")
+
+
+class SeededRunTests(unittest.TestCase):
+    ROWS = {"entries": 7000, "episodes": 1100, "dream_runs": 50, "memory_traces": 14000,
+            "coordination_events": 150000}
+
+    def test_a_run_without_a_reranker_setting_is_refused(self):
+        needed = ["run", "--models", "m", "--runtime", "r"]
+        with (patch.object(profile_seeded, "run") as run, patch("sys.stderr", io.StringIO()) as errors,
+              patch.object(signal, "signal"), patch.object(signal, "SIGHUP", 1, create=True)):
+            for extra in ([], ["--rerankers", "on,maybe"]):
+                with self.assertRaises(SystemExit):
+                    profile_seeded.main(needed + extra)
+            run.assert_not_called()
+            self.assertIn("--rerankers", errors.getvalue())
+            profile_seeded.main(needed + ["--rerankers", "off,on"])
+            self.assertEqual(run.call_args.args[0].rerankers, ["off", "on"])
+        start = subprocess.run([sys.executable, profile_start.__file__, "--bin", "b", "--models", "m",
+                                "--runtime", "r", "--mode", "main"], capture_output=True, text=True)
+        self.assertEqual(start.returncode, 2)
+        self.assertIn("--reranker", start.stderr)
+
+    def test_configuration_differs_only_in_the_requested_reranker(self):
+        written = {}
+        for setting in ("on", "off"):
+            with tempfile.TemporaryDirectory() as home:
+                env = profile_start.environment(Path(home), Path("m"), Path("r"), setting)
+                written[setting] = json.loads((Path(home) / "data/config.yaml").read_text())
+                self.assertEqual(env["PSEUDOLIFE_DAEMON_RERANK_DIR"], str(Path("m") / "reranker"))
+        self.assertIs(written["on"]["memory"].pop("reranker")["enabled"], True)
+        self.assertIs(written["off"]["memory"].pop("reranker")["enabled"], False)
+        self.assertEqual(written["on"], written["off"])
+
+    def test_plan_mirrors_the_settings_and_times_clean_builds_first(self):
+        cells = profile_seeded.plan(["off", "on", "on", "off"], Path("probe"))
+        self.assertEqual([c["reranker"] for c in cells[:4]], ["off", "on", "on", "off"])
+        for setting in ("off", "on"):
+            self.assertEqual({c["bank"] for c in cells if c["mode"] == "hook" and c["reranker"] == setting
+                              and not c["stages"]}, set(profile_seeded.BANKS))
+        late = [c["stages"] or c["mode"] == "trace" for c in cells]
+        self.assertEqual(late, sorted(late))
+        self.assertEqual(len({c["name"] for c in cells}), len(cells))
+
+    def check(self, cell=None, before=None, after=None, result=None, log=""):
+        cell = dict(dict(mode="serving", bank="seeded"), **(cell or {}))
+        before = dict(self.ROWS, **(before or {}))
+        return profile_seeded.problems(cell, before, dict(before, **(after or {})), result or {}, log, self.ROWS)
+
+    def test_a_cell_with_a_shrunken_or_wrong_bank_is_not_valid(self):
+        self.assertEqual(self.check(), [])
+        self.assertEqual(self.check(before={"coordination_events": 150001}), [])
+        self.assertTrue(self.check(before={"entries": 500}))
+        self.assertTrue(self.check(after={"coordination_events": 3}))
+        self.assertTrue(self.check(after={"entries": 6999}))
+        self.assertEqual(self.check(after={"entries": 6999}, log="capacity eviction true drop: entry_id=1"), [])
+        evicted = "capacity eviction true drop: entry_id=1"
+        self.assertTrue(self.check(after={"memory_traces": 13985}))
+        self.assertEqual(self.check(after={"memory_traces": 13985}, log=evicted), [])
+        self.assertTrue(self.check(after={"memory_traces": 13000}, log=evicted))
+        self.assertTrue(self.check(cell={"bank": "no-board"}))
+        self.assertEqual(self.check(cell={"bank": "no-board"}, before={"coordination_events": 0}), [])
+
+    def test_background_work_and_empty_replies_are_not_valid(self):
+        self.assertTrue(self.check(after={"dream_runs": 51}))
+        self.assertTrue(self.check(log="session reaper: idle sessions closed or swept"))
+        self.assertTrue(self.check(log="Cross-encoder reranker failed to load (x) — disabling reranking"))
+        self.assertTrue(self.check(result={"failures": [[7, 2, 1, 2]]}))
+        for key, reply in (("search", {"served": [7, 9]}), ("recall_new", {"seeds": [0, 4], "edges": [0, 3]}),
+                           ("recall", {"seeds": [2, 4], "edges": [0, 0]}), ("hook", {"bytes": [10, 5000]})):
+            self.assertTrue(self.check(result={key: {"reply": reply}}), key)
+        self.assertEqual(self.check(result={"recall": {"reply": {"seeds": [2, 4], "edges": [0, 3]}},
+                                            "search_8": {"reply": {"served": [8, 9]}}}), [])
+        self.assertEqual(profile.spread([{"edges": 0}, {"edges": 3}]), {"edges": [0, 3]})
+
+    def test_stage_means_use_only_timers_between_the_markers(self):
+        log = ("TIMER pg 5000000\nPROFILE search\nTIMER pg 1000000\nTIMER pg 3000000\nother\n"
+               "PROFILE end\nTIMER pg 9000000\nPROFILE search\nTIMER embed 2000000\nPROFILE end\n")
+        self.assertEqual(profile_seeded.stage_means(log, {"search": {"n": 2}}),
+                         {"search": {"embed": {"ms": 1.0, "count": .5}, "pg": {"ms": 2.0, "count": 1.0}}})
+
+    def summarize(self, root, **changes):
+        cell = dict(name="01", mode="serving", reranker="off", bank="seeded", stages=False, problems=[])
+        (root / "01").mkdir(exist_ok=True)
+        with open(root / "01/samples.jsonl", "w") as output:
+            profile.write_samples(output, "search", [1.0, 3.0])
+        manifest = dict(quick=False, dirty=False, cells=[dict(cell, **changes.pop("cell", {}))])
+        (root / "manifest.json").write_text(json.dumps(dict(manifest, **changes)))
+        with patch("sys.stdout", io.StringIO()):
+            profile_seeded.main(["summarize", str(root), "--machine", "Linux dev box",
+                                 "--out", str(root / "out.json")])
+        return json.loads((root / "out.json").read_text())
+
+    def test_only_a_complete_measurement_can_be_summarized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for changes in ({"quick": True}, {"dirty": True}, {"cell": {"problems": ["x"]}}):
+                with self.assertRaises(SystemExit):
+                    self.summarize(root, **changes)
+                self.assertFalse((root / "out.json").exists())
+            result = self.summarize(root)
+            raw = (root / f"eval-rows-{result['raw_rows_sha256']}.jsonl").read_bytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), result["raw_rows_sha256"])
+            self.assertEqual(result["pooled"]["off"]["search"]["mean"], 2)
 
 
 class LeaseTests(unittest.TestCase):

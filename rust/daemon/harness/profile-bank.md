@@ -349,3 +349,154 @@ excludes draining later batches. These are elapsed intervals, not CPU
 samples or additive portions of a request. Prefixing and restoration
 measure work specific to preserving exact number text. They cannot
 predict the result of switching off a serde feature.
+
+## Default settings on a synthetic bank of realistic size
+
+This profile answers what a default install costs at the size of the bank
+measured on 19 December 2026. Reranking is off by default, and that
+profile had it on. Everything here is synthetic, so anyone can repeat it
+before and after a change. The method below was committed before the
+measured runs started.
+
+### Questions
+
+1. What do searches cost at the default, alone and with 2, 4 and 8
+   clients? Do they queue, for how long, and on which lock?
+2. What does a session start cost with an empty board and with a full one?
+   How many database requests does it make, and which statements take the
+   time?
+3. What does recall cost at the default, and how much of it is ranking,
+   neighbourhood lookup and database time?
+4. What do the same three cost with reranking on?
+
+### The bank
+
+[profile_seed.py](profile_seed.py) generates every row from a seed. The
+only facts it takes from a real bank are the rounded row counts in
+[profile-bank.json](profile-bank.json). Every table with a number there is
+filled to that number. Three tables listed only as "under 100" get 50 rows
+each, because a search scans the document chunks, the board lists leases
+and dream slots need their runs. These stay as the daemon's first start
+leaves them: counters, principals, principal activity, rejected bearers,
+Console sessions and sign-in codes, passkeys and their two companion
+tables, lease waiters and reinstatement decisions. The trace runs below
+show which tables each operation touches, so an unfilled table that an
+operation reads is visible in the results.
+
+The bank matches row counts and not the shape of real content. These are
+choices, not measurements:
+
+- An entry has 1 to 12 sentences on one of 40 topics (86 to 1,213
+  characters, median 628). One in five is superseded.
+- An entry, lesson or document chunk names at most two entities.
+- A few entities carry most mentions, facts and links. The weight of the
+  entity at position *i* is *i* to the power of -0.7.
+- About 70% of facts are current. A slot has at most three replaced
+  values, all newer than the 30-day purge.
+- A row's vector is the unit mean of real vectors. The daemon's embedder
+  encodes 637 short texts (topics, sentence patterns and name words), and
+  each row averages the ones it is made of. In a trial on a busy guest
+  the embedder had not finished 512 of the 30,080 rows after three
+  minutes, so encoding them all would take about three hours or more. A mean sits closer to other rows than a
+  true embedding does, so more rows pass the relevance floor.
+
+The default bank capacity is 5,250 entries, so at 7,000 entries each
+store also evicts one. That is what a default install does at this size.
+
+Times are offsets from the moment of loading, inside every retention
+window, so the daemon's own pruning has nothing to remove. All sessions
+are closed and all entries are already dreamed. The session reaper
+therefore has nothing to close at the start. A session the workload opens
+goes idle after 30 minutes, which is longer than a run should last.
+
+### Workload
+
+The driver starts PostgreSQL in a container without a network, starts the
+daemon once on an empty database, loads the bank and starts the daemon
+once more. Every run then starts a new process on a new copy of that
+database. All other settings are the shipped defaults, except that dreams,
+judges, update checks and outgoing endpoints are off. Each result holds
+the configuration as written and the differences the daemon itself reports
+from its defaults. Before each run the driver also times 500 small
+commits, because a write waits for the disk once per transaction.
+
+A serving run repeats one loop 40 times: store, search, recall, fact set,
+session start, fact get, and a recall with a question the daemon has not
+seen. The search and the first recall cycle through the driver's eight
+queries, as on 19 December. It then runs 40 searches at each of 1, 2, 4
+and 8 clients with those eight queries, whose embeddings are cached, and
+40 more at each width with new questions, which have to be embedded. New
+questions are the normal case for a person asking something. Half of them
+name an entity.
+
+Serving runs go off, on, on, off, so that drift during the window shows as
+a difference between the two runs of one setting. Session starts alone
+follow, with the whole bank, without board rows and without episode
+history. Each repeats with a project name, which the plugin sends too. The
+mean time in each stage comes from a separate instrumented build. The last
+runs record tables and statements from PostgreSQL's own counters, eight
+calls per operation.
+
+### Runs that do not count
+
+The driver marks a run as not valid, and the summary refuses it, when:
+
+- a filled table starts at the wrong size or loses rows, apart from the
+  entries evicted by stores and the links deleted with them;
+- the reaper closes a session or a dream runs;
+- the reranker is unavailable;
+- an operation fails, a search serves fewer than eight entries, a recall
+  names no entity, no recall in its group follows a link, or a session
+  start returns less than 1,000 bytes.
+
+A run on a small bank (`--quick`) carries a mark that the summary refuses.
+The generator is not changed after the measured runs to bring a figure
+closer to the 19 December profile. Any gap is reported as it is.
+
+### Timers
+
+Apply these to a private copy and build it separately, as in "Repeating
+the stage breakdown". Print each as `TIMER <name> <nanoseconds>` on a line
+of its own.
+
+| Name | Timed interval |
+| --- | --- |
+| `embed`, `rerank` | The two ONNX session calls |
+| `embedwait` | Wait for the embedder's own lock |
+| `searchwait`, `searchheld` | Wait for `search_guard`, then its lifetime, in the search route and in recall's searches |
+| `writewait`, `writeheld` | Wait for the writer lock before ranking, then its lifetime |
+| `rank` | `search::rank`, including reranking |
+| `cortex` | The fact block of a search |
+| `txwait`, `txheld` | Wait for and lifetime of the transaction lock |
+| `pg` | From sending a database request to its first reply. The count is the number of requests, where preparing a statement is a request of its own |
+| `vocabulary`, `seeds`, `annotate` | Recall's load of all names, its match of names against the hits, and its fact check at the end |
+| `neighbourwait`, `neighbour` | Wait for the writer lock before one neighbourhood lookup, then the lookup |
+| `queue`, `register`, `episodes`, `briefing` | The session start's queue counts, its registration, the episode write inside that, and the briefing |
+
+Intervals overlap, so they do not add up to the total.
+
+### Run it
+
+The prerequisites, the lease and the board checks are those of "Reproduce
+the synthetic workload". Commit first, because the summary refuses an
+uncommitted checkout. In the same shell, after the image and release build:
+
+```bash
+check_step python3 rust/daemon/harness/profile_seeded.py run \
+    --rerankers off,on,on,off --models "$MODELS" --runtime "$ORT_DYLIB_PATH"
+```
+
+The first line names the results directory. Add `--probe-bin DIR` for the
+stage timers. `--quick` checks the wiring on a small bank in a few minutes
+and needs no quiet window. The short vectors are kept under
+`~/.cache/pseudolife-profile` and reused. `--rerankers off` alone gives a shorter before and after comparison at the default.
+
+Stopping the command stops the daemon and removes the container and its
+volume. After a lost host session, list leftovers with
+`sudo docker ps -a --filter label=pseudolife-profile`.
+
+`profile_seeded.py summarize RESULTS --machine "Linux dev box" --out FILE`
+writes the summary and one numeric JSONL file with every sample, named by
+its SHA-256. The summary is committed. The samples stay out of the tree and
+are attached to the next product release, as [evals/README.md](../../../evals/README.md)
+describes.
