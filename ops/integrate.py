@@ -3530,6 +3530,11 @@ AFTER_DROP_TOOL_CONFIG_RE = re.compile(r"(tsconfig[^/]*\.json|(vite|vitest|eslin
 AFTER_DROP_TEST = "test"
 AFTER_DROP_TEST_KEY = ("check", "CI", "test")
 AFTER_DROP_SCOPE_KEY = ("check", "CI", "scope")
+# Never carried either on a head of only Rust and documentation: there it is
+# the one job that runs the documents' tests, and a drop alone can break one
+# (llms-full.txt against a guide the dropped member had regenerated it for).
+AFTER_DROP_GUARDS = "guards"
+AFTER_DROP_GUARDS_KEY = ("check", "CI", "guards")
 # CodeQL's checks are never carried either: the analysis reads the whole
 # tree, and the new head lost the dropped members' code, so the closed head's
 # result says nothing about the new one (a finding a dropped member's code
@@ -4661,6 +4666,16 @@ def _after_drop_rulings(test: str | None, scope: str | None, summaries: list[tup
             "again without --after-drop"), [], notes
 
 
+def _after_drop_needs_guards(plan: Plan, test: str) -> bool:
+    """Whether `guards` stands in for the skipped `test` on this head: it
+    changes only Rust and documentation by master's classifier, or that
+    classifier cannot say and CI's does not call it Rust-only."""
+    if test != "SKIPPED":
+        return False
+    mixed, _, _ = _rust_docs(plan, select=False)
+    return mixed is True or mixed is None and _rust_only(plan)[0] is not True
+
+
 def _after_drop_skipped(check: dict, new: dict, plan: Plan) -> str | None:
     """The refusal, or None, for a job that failed (or never finished) on
     the closed head and finished other than SUCCESS on the new one. Only a
@@ -4724,8 +4739,9 @@ def _after_drop_merge(plan: Plan, view: dict, *,
                      defer_scanning: bool = False) -> tuple[list[str], list[str], list[str]]:
     """For a batch built `--after-drop`: (waiting, report, notes) on the new
     head. A job still running there is excused only when it concluded
-    SUCCESS on the closed batch's head; `test` and CodeQL's checks
-    (`_code_scanning`) must pass on the new head itself. Finished failures
+    SUCCESS on the closed batch's head; `test`, CodeQL's checks
+    (`_code_scanning`) and, on a head of only Rust and documentation,
+    `guards` must pass on the new head itself. Finished failures
     are refused before this (_merge_checks), except a red `CodeQL` result
     with `defer_scanning`, which `merge` judges last."""
     record = plan.after_drop
@@ -4767,13 +4783,27 @@ def _after_drop_merge(plan: Plan, view: dict, *,
     test_state = "" if test is None or _unfinished(test) else _check_state(test)
     scope = new.get(AFTER_DROP_SCOPE_KEY)
     scope_state = None if scope is None else "" if _unfinished(scope) else _check_state(scope)
+    fresh = {AFTER_DROP_TEST_KEY}
+    if _after_drop_needs_guards(plan, test_state):
+        fresh.add(AFTER_DROP_GUARDS_KEY)
     eligible = {k for k, c in new.items()
-                if _unfinished(c) and k != AFTER_DROP_TEST_KEY and not _code_scanning(k)
+                if _unfinished(c) and k not in fresh and not _code_scanning(k)
                 and passed_old(k)}
     refusal, waiting, notes = _after_drop_rulings(test_state, scope_state,
                                                   _after_drop_summaries(new, eligible), plan)
     if refusal:
         raise Refusal(refusal)
+    if AFTER_DROP_GUARDS_KEY in fresh:
+        guards = new.get(AFTER_DROP_GUARDS_KEY)
+        if guards is None:
+            waiting.append(f"{AFTER_DROP_GUARDS} (not reported yet)")
+        elif not _unfinished(guards) and _check_state(guards) != "SUCCESS":
+            raise Refusal(f"`{AFTER_DROP_GUARDS}` was {_check_state(guards).lower()} on #{plan.pr} at "
+                          f"{plan.head[:12]}, which changes only Rust and documentation, so nothing ran its "
+                          f"documents' tests there; it must succeed on the new head ({AFTER_DROP_DOC}). Rerun "
+                          f"it, or close #{plan.pr} and build again without --after-drop")
+        notes.append(f"this head changes only Rust and documentation, so {AFTER_DROP_GUARDS}, which runs its "
+                     "documents' tests in place of the skipped suite, must pass on it and is never carried")
     carried, anew = [], []
     for key, check in sorted(new.items(), key=lambda kv: _check_name(kv[1])):
         name = _check_name(check)
@@ -4790,7 +4820,7 @@ def _after_drop_merge(plan: Plan, view: dict, *,
         source = passed_old(key)
         if name in waiting:
             continue          # judged above (`scope` behind a skipped `test`)
-        if name == AFTER_DROP_TEST or source is None or _code_scanning(key):
+        if name == AFTER_DROP_TEST or key in fresh or source is None or _code_scanning(key):
             waiting.append(name)
         else:
             carried.append(f"{name}: carried, success on #{record['batch']}'s head "
@@ -5251,16 +5281,17 @@ def build(args: argparse.Namespace) -> int:
                 "but the census")
         if plan.stacked_source and plan.stacked_source.compile_carried:
             rust = f"would carry the Rust compile check from {source.head[:12]}"
-        verdict, why = (None, "") if plan.after_drop else _rust_only(plan)
-        selection, cannot = _real_client_selection(plan.head) if verdict else (None, "")
+        # The checkout has left the batch head by now, so the documents' tests
+        # are not selected, only named.
+        scope = SuiteScope() if plan.after_drop else _suite_scope(plan, select=False)
         suite_gate = (f"no local suite or harness: built after a drop ({AFTER_DROP_DOC})"
                       if plan.after_drop else
-                      f"would need only the local real-client tests (`{SUITE_COMMAND}`, "
-                      f"{len(selection)} test files): Rust-only batch ({why})" if selection else
+                      f"would need only the local {scope.tests} (`{SUITE_COMMAND}`, "
+                      f"{scope.count}): {scope.kind} batch ({scope.why})" if scope.selection else
                       f"would need the local suite (`{SUITE_COMMAND}`)"
-                      + (f": cannot tell whether it is Rust-only ({why})" if verdict is None and why
-                         else f": Rust-only batch, but cannot select its real-client tests ({cannot})"
-                         if verdict else ""))
+                      + (f": {scope.kind} batch, but cannot select its {scope.tests} ({scope.cannot})"
+                         if scope.kind else
+                         f": cannot tell whether it is {scope.unsure} ({scope.why})" if scope.unsure else ""))
         next_step = ("for local gates" if parent else "then open" if plan.after_drop else
                      "then after the suite open")
         print(f"\n{rust}\n{suite_gate}\nwould build {plan.branch}, {next_step}:\n"
@@ -5302,13 +5333,15 @@ def build(args: argparse.Namespace) -> int:
               "this checkout: python ops/integrate.py open; then `merge` once `test` "
               "passes on the new head.")
         return 0
-    note = _rust_only_note(plan)
-    selection, cannot = _real_client_selection(plan.head) if note else (None, "")
-    if note and selection is None:
-        print(f"integrate: Rust-only batch, but its real-client tests cannot be selected "
-              f"({cannot}), so the full suite runs", flush=True)
+    scope = _suite_scope(plan)
+    if scope.unsure:
+        print(f"integrate: cannot tell whether this batch is {scope.unsure} ({scope.why}), so the full "
+              "suite runs", flush=True)
+    if scope.kind and scope.selection is None:
+        print(f"integrate: {scope.kind} batch, but its {scope.tests} cannot be selected "
+              f"({scope.cannot}), so the full suite runs", flush=True)
     if parent:
-        gates = ("`suite` (only its real-client tests: Rust-only batch) and `harness`" if selection
+        gates = (f"`suite` (only its {scope.tests}: {scope.kind} batch) and `harness`" if scope.selection
                  else "`suite` and `harness`")
         print(f"built {plan.branch} at {plan.head[:12]} for local gates only. Run {gates} here. "
               f"After #{parent.pr} merges, switch a clean worktree to "
@@ -5316,13 +5349,12 @@ def build(args: argparse.Namespace) -> int:
         return 0
     harness_step = (f"python ops/integrate.py harness   ({_harness_recipe(plan.head).display()} "
                     "on the Windows dev VM)")
-    if selection:
+    if scope.selection:
         print(f"built {plan.branch} at {plan.head[:12]}; nothing is pushed, so no CI "
               "has started. Next, on this checkout:\n"
-              f"  1. {SUITE_COMMAND}   (Rust-only batch: "
-              f"{note.removeprefix(RUST_ONLY_SUITE + ': ')}; so only the {len(selection)} test "
-              f"files the real native client reaches ({REAL_CLIENT_CHANNEL}), on the remote "
-              "machine with the client built from this head; maintainer ruling, 3 December 2026)\n"
+              f"  1. {SUITE_COMMAND}   ({scope.kind} batch: "
+              f"{scope.why}; so only {scope.what}, on the remote "
+              f"machine with the client built from this head; maintainer ruling, {scope.ruled})\n"
               f"  2. {harness_step}\n"
               "  3. python ops/integrate.py open --suite <suite.json> --harness <harness.json>\n"
               "A red run: bisect locally, drop the culprit, switch back with "
@@ -5373,6 +5405,7 @@ REAL_CLIENT_SAID = "real client: yes"
 # decide needs the suite.
 CI_WORKFLOW = ".github/workflows/ci.yml"
 RUST_ONLY_SUITE = "not required, Rust-only batch"
+RUST_DOCS_SUITE = "not required, Rust and documentation batch"
 _SCOPE_DIFF = "diff --no-renames --name-only HEAD^1 HEAD"
 _SCOPE_STUB = r'''
 git() {
@@ -5488,14 +5521,124 @@ def _rust_only(plan: Plan) -> tuple[bool | None, str]:
     return None, f"its scope step said {'; '.join(said) or 'nothing'}"
 
 
-def _rust_only_note(plan: Plan) -> str | None:
-    """The suite line for a Rust-only batch, or None (printing why when the
-    classifier could not decide) for one that needs the suite."""
+# A batch of only Rust and documentation skips the same hosted lanes, whose
+# `guards` job runs the documents' reader tests instead (maintainer ruling,
+# 22 December 2026), so its local suite runs the real-client tests and those
+# reader tests. The decision and the selection are CI's own: master's
+# rust/ci/docs_scope.py, never the batch head's, judging the batch's diff and
+# reading its checkout's tests as text. A master without the rule, or
+# anything it cannot decide, needs the suite.
+_RUST_DOCS_RUNNER = """import json, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+from rust.ci import docs_scope
+docs_scope.ROOT = pathlib.Path.cwd()
+judge = getattr(docs_scope, 'rust_docs_paths', None)
+documents = judge(*docs_scope.changed_paths(sys.argv[2], sys.argv[3])) if judge else []
+print(json.dumps([documents, docs_scope.doc_tests(documents) if documents and sys.argv[4] == 'select' else []]))
+"""
+# The selected run's workers: the launcher adds none to a chosen selection,
+# and in one process the two sets take longer than the full suite does.
+RUST_DOCS_WORKERS = ("-n", "4", "--dist", "loadfile")
+
+
+def _rust_docs(plan: Plan, *, select: bool = True) -> tuple[bool | None, str, list[str]]:
+    """(True, how, the documents' tests) when master's CI classifier says this
+    batch changes only Rust and documentation, (False, "", []) when it does
+    not, and (None, why, []) when it cannot say, which needs the suite. With
+    `select` off the tests are not chosen (that needs the checkout on the
+    batch head)."""
+    master = plan.bundle_base
+    try:
+        if not _out("ls-tree", master, "--", DOCS_SCOPE):
+            return False, "", []        # no hosted run can have taken a rule master lacks
+        with tempfile.TemporaryDirectory(prefix="integrate-rust-docs-") as tmp:
+            for path in DOCS_SCOPE_FILES:
+                target = Path(tmp) / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(_out("show", f"{master}:{path}") + "\n", encoding="utf-8")
+            top = _out("rev-parse", "--show-toplevel")
+            if select and _out("rev-parse", "HEAD") != plan.head:
+                raise ValueError(f"this checkout is not on the batch head {plan.head[:12]}")
+            proc = _run([sys.executable, "-I", "-S", "-c", _RUST_DOCS_RUNNER, tmp, plan.base_sha, plan.head,
+                         "select" if select else "judge"], check=False, cwd=top, timeout=120)
+        if proc.returncode:
+            raise ValueError(f"{DOCS_SCOPE} at {master[:12]} exited {proc.returncode}: "
+                             + ((proc.stderr or "").strip().splitlines() or ["no output"])[-1])
+        documents, tests = json.loads(proc.stdout)
+        if not all(isinstance(found, list) and all(isinstance(item, str) for item in found)
+                   for found in (documents, tests)) or select and bool(documents) != bool(tests):
+            raise ValueError(f"{DOCS_SCOPE} at {master[:12]} gave no usable answer")
+    except (Refusal, OSError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+        return None, str(exc), []
+    if not documents:
+        return False, "", []
+    return True, (f"CI's documentation classifier ({DOCS_SCOPE} at {master[:12]}) finds only Rust and "
+                  f"documentation in `{plan.base_sha[:12]}..{plan.head[:12]}`, so hosted CI skips the "
+                  "Python suite lanes for it too"), tests
+
+
+@dataclass
+class SuiteScope:
+    """What a batch's local suite must run. No `selection`: the full suite."""
+    kind: str = ""                      # "Rust-only", "Rust and documentation" or neither
+    why: str = ""                       # the classifier's words, or why it could not decide
+    unsure: str = ""                    # what the classifier could not decide
+    selection: list[str] | None = None  # the exact pytest arguments
+    cannot: str = ""                    # why its tests could not be selected
+    clients: int = 0                    # test files the real native client reaches
+    readers: int = 0                    # the documents' tests (0: not selected)
+
+    @property
+    def tests(self) -> str:
+        return "real-client and document reader tests" if self.kind == RUST_DOCS else "real-client tests"
+
+    @property
+    def count(self) -> str:
+        return f"{self.clients} test files" + (
+            "" if self.kind != RUST_DOCS else f" and {self.readers} document test targets" if self.readers
+            else " and its documents' tests")
+
+    @property
+    def what(self) -> str:
+        """The selection in words."""
+        return (f"the {self.clients} test files the real native client reaches ({REAL_CLIENT_CHANNEL})"
+                + (f" and the {self.readers} test targets that guard or read its documents"
+                   if self.kind == RUST_DOCS else ""))
+
+    @property
+    def ruled(self) -> str:
+        return "22 December 2026" if self.kind == RUST_DOCS else "3 December 2026"
+
+    @property
+    def note(self) -> str:
+        return RUST_DOCS_SUITE if self.kind == RUST_DOCS else RUST_ONLY_SUITE
+
+
+RUST_ONLY, RUST_DOCS = "Rust-only", "Rust and documentation"
+
+
+def _suite_scope(plan: Plan, head: str | None = None, *, select: bool = True) -> SuiteScope:
+    """What the local suite must run for this batch, by CI's classifiers on
+    master; `head` is the commit the run tests (the batch head unless given).
+    With `select` off a Rust and documentation batch's `selection` holds only
+    its real-client tests, for a message: never run or compare it."""
     verdict, why = _rust_only(plan)
+    if verdict:
+        selection, cannot = _real_client_selection(head or plan.head)
+        return SuiteScope(RUST_ONLY, why, selection=selection, cannot=cannot, clients=len(selection or ()))
     if verdict is None:
-        print(f"integrate: cannot tell whether this batch is Rust-only ({why}), so the full "
-              "suite runs", flush=True)
-    return f"{RUST_ONLY_SUITE}: {why}" if verdict else None
+        return SuiteScope(why=why, unsure=RUST_ONLY)
+    verdict, why, readers = _rust_docs(plan, select=select)
+    if not verdict:
+        return SuiteScope(why=why, unsure=RUST_DOCS if verdict is None else "")
+    clients, cannot = _real_client_selection(head or plan.head)
+    if clients is None:
+        return SuiteScope(RUST_DOCS, why, cannot=cannot)
+    # One argument for a file both sets name, whole or by test.
+    files = {test for test in (*clients, *readers) if "::" not in test}
+    chosen = files | {test for test in readers if test.split("::", 1)[0] not in files}
+    return SuiteScope(RUST_DOCS, why, selection=[*RUST_DOCS_WORKERS, *sorted(chosen)],
+                      clients=len(clients), readers=len(readers))
 
 
 # A Rust-only batch's local run keeps the tests the real native client
@@ -5592,8 +5735,8 @@ def _suite_results_dir() -> Path:
 
 
 def _run_remote_suite(head: str, selection: list[str] | None = None) -> int:
-    """The batch's full suite (or only `selection`, a Rust-only batch's
-    real-client tests) on the remote machine (ops/remote-suite.ps1, this
+    """The batch's full suite (or only `selection`, a Rust-only or Rust and
+    documentation batch's, `_suite_scope`) on the remote machine (ops/remote-suite.ps1, this
     checkout's own), with the real native client; its output streams."""
     env = {**os.environ, "PSEUDOLIFE_SUITE_WHERE": "remote",
            "PSEUDOLIFE_SUITE_NATIVE_CLIENT": "1"}
@@ -5615,24 +5758,20 @@ def suite(args: argparse.Namespace) -> int:
     if plan.rust_check not in RUST_CHECK_OK:
         raise Refusal(f"{_rust_check_refusal(plan)}. The full suite does not run on a "
                       "head that did not pass the Rust compile check")
-    verdict, why = _rust_only(plan)
-    selection = None
-    if verdict:
-        selection, cannot = _real_client_selection(head)
-        if selection is None:
-            print(f"integrate: Rust-only batch ({why}), but its real-client tests cannot be "
-                  f"selected ({cannot}), so the full suite runs", flush=True)
-    elif verdict is None:
-        print(f"integrate: cannot tell whether this batch is Rust-only ({why}), so the full "
+    scope = _suite_scope(plan)
+    if scope.kind and scope.selection is None:
+        print(f"integrate: {scope.kind} batch ({scope.why}), but its {scope.tests} cannot be "
+              f"selected ({scope.cannot}), so the full suite runs", flush=True)
+    elif scope.unsure:
+        print(f"integrate: cannot tell whether this batch is {scope.unsure} ({scope.why}), so the full "
               "suite runs", flush=True)
     started = time.time()
-    if selection:
-        print(f"integrate: Rust-only batch; {why}, and the next nightly runs them on master's "
-              f"tip. Running only the {len(selection)} test files the real native client "
-              f"reaches ({REAL_CLIENT_CHANNEL}) at {head[:12]} on the remote machine, with the "
+    if scope.selection:
+        print(f"integrate: {scope.kind} batch; {scope.why}, and the next nightly runs them on master's "
+              f"tip. Running only {scope.what} at {head[:12]} on the remote machine, with the "
               "client built from it; the batch head travels as a bundle, nothing is pushed",
               flush=True)
-        code = _run_remote_suite(head, selection)
+        code = _run_remote_suite(head, scope.selection)
     else:
         print(f"integrate: running {head[:12]}'s full suite on the remote machine, with the "
               "real native client; the batch head travels as a bundle, nothing is pushed",
@@ -5664,7 +5803,8 @@ def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None 
                 plan: Plan | None = None) -> str:
     """The "Local full suite" line, from a passing result for exactly `head`
     that ran the real native client built from it: the full suite, or, for a
-    Rust-only batch (`plan`), exactly its real-client tests."""
+    Rust-only batch (`plan`), exactly its real-client tests, or, for one of
+    Rust and documentation, exactly those and its documents' tests."""
     if args.suite_note:
         if head[:8] not in args.suite_note:
             raise Refusal(f"a --suite-note must name the batch head it ran on "
@@ -5700,16 +5840,16 @@ def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None 
         raise Refusal("the suite result does not record its pytest arguments "
                       "(written by an older ops/remote-suite.ps1), so it cannot "
                       "show a full run; rerun it, or give `--suite-note`")
-    rust_only = None
+    scope = None
     if result["args"]:
-        verdict, why = _rust_only(plan) if plan else (None, "")
-        selection, _ = _real_client_selection(head) if verdict else (None, "")
-        if selection is None or result["args"] != selection:
+        scope = _suite_scope(plan, head) if plan else SuiteScope()
+        if scope.selection is None or result["args"] != scope.selection:
+            nor = (f" nor exactly this Rust-only batch's {scope.clients} real-client test files"
+                   if scope.kind == RUST_ONLY else
+                   f" nor exactly this {scope.kind} batch's {scope.count}") if scope.selection else ""
             raise Refusal(f"the suite result is a selected run ({result['args']}), not "
-                          "the full suite" + (" nor exactly this Rust-only batch's "
-                          f"{len(selection)} real-client test files" if selection else "")
-                          + f"; run `{SUITE_COMMAND}` on this checkout, which picks the run")
-        rust_only = (why, len(selection))
+                          f"the full suite{nor}"
+                          f"; run `{SUITE_COMMAND}` on this checkout, which picks the run")
     if result.get("exit_code") != 0:
         raise Refusal(f"the suite failed on this head (exit {result.get('exit_code')}: "
                       f"{result.get('summary')}); bisect locally and drop the culprit")
@@ -5725,9 +5865,10 @@ def _suite_line(args: argparse.Namespace, head: str, source: StackSource | None 
             f"{head[:12]}", batch_head)
     note = (f"passed at `{head}` on {result.get('machine', 'an unnamed machine')}, "
             f"with the real native client built from it: {result.get('summary', '')}")
-    if rust_only:
-        why, count = rust_only
-        note = f"{RUST_ONLY_SUITE}: {why}; its {count} real-client test files {note}"
+    if scope:
+        note = (f"{scope.note}: {scope.why}; its {scope.clients} real-client test files"
+                + (f" and {scope.readers} document test targets" if scope.kind == RUST_DOCS else "")
+                + f" {note}")
     return _same_tree_note(note, head, source)
 
 

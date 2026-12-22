@@ -13,7 +13,7 @@ import yaml
 from ops import ci_batch_passed, ci_push_passed
 from rust.ci import docs_scope
 from rust.ci.ci_budget import Evaluator, condition_text
-from rust.ci.parity_scope import RUST_PLAN_DOCS
+from rust.ci.parity_scope import DOCUMENT_DIRECTORY_EXCLUSIONS, RUST_PLAN_DOCS
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,14 +36,17 @@ def test_scope_uses_the_shared_documentation_classifier(name):
 
 def test_only_the_documentation_step_runs_for_a_docs_verdict():
     steps = workflow("ci.yml")["jobs"]["guards"]["steps"]
-    guarded = {step["name"]: step["if"] for step in steps
-               if step.get("name") in ("Tree-wide guards", "Documentation guards and readers")}
+    guarded = {step["name"]: step["if"] for step in steps if step.get("name") in docs_scope.GUARDS_STEPS}
     # Each also skips on a master push whose merged batch passed guards on
     # the same tree (tests/test_ci_batch_passed.py).
     skip = "!contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards')"
     assert guarded == {"Tree-wide guards": "${{ needs.scope.outputs.docs != 'docs' && " + skip + " }}",
-                       "Documentation guards and readers": "${{ needs.scope.outputs.docs == 'docs' && "
-                                                           + skip + " }}"}
+                       "Documentation guards and readers":
+                           "${{ (needs.scope.outputs.docs == 'docs' || needs.scope.outputs.rust_docs == 'true') && "
+                           + skip + " }}",
+                       "Live tests that read rust/ files":
+                           "${{ (needs.scope.outputs.rust_only == 'true' || needs.scope.outputs.rust_docs == 'true') && "
+                           + skip + " }}"}
 
 
 class ScopeOutputs(Evaluator):
@@ -110,7 +113,9 @@ def ci_outputs(root, tmp_path, env, before):
             step_outputs["scope"] = dict(line.split("=", 1) for line in output.read_text().splitlines())
         if step.get("id") == "docs" and env["EVENT_NAME"] in ("push", "pull_request"):
             decision, tests = docs_scope.docs_selection(env)
-            step_outputs["docs"] = {"decision": decision, "docs_tests": json.dumps(tests)}
+            rust_docs, tests = (False, tests) if decision != "other" else docs_scope.rust_docs_selection(env)
+            step_outputs["docs"] = {"decision": decision, "docs_tests": json.dumps(tests),
+                                    "rust_docs": str(rust_docs).lower()}
 
     class JobOutputs(ScopeOutputs):
         def lookup(self, path):
@@ -120,9 +125,11 @@ def ci_outputs(root, tmp_path, env, before):
 
     evaluator = JobOutputs(env["EVENT_NAME"], {})
     resolved = {name: evaluator.run(condition_text(job["outputs"][name]))
-                for name in ("python", "rust_only", "docs")}
+                for name in ("python", "rust_only", "docs", "rust_docs")}
     if resolved["docs"] != "docs":
         resolved.pop("docs")
+    if resolved["rust_docs"] != "true":
+        resolved.pop("rust_docs")
     return {name: value for name, value in resolved.items() if value}, step_outputs.get("docs", {}).get("decision")
 
 
@@ -600,3 +607,316 @@ def test_the_push_census_report_fetches_the_pin_first(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "check_output", census)
     docs_scope.report_census({"GITHUB_STEP_SUMMARY": str(tmp_path / "summary")})
     assert order == ["fetch", "census"]
+
+
+# -- A batch of only Rust and documentation (maintainer, 22 December 2026) --
+# It skips the Python suite lanes as a Rust-only batch does, and runs the
+# documents' reader tests in their place.
+
+GUIDE = "docs/guide/dreaming.md"
+PYTHON_LANES = {"test", "test-lite-windows", "test-lite-macos"}
+ALL_GUARDS = {*docs_scope.GUARDS_STEPS}
+
+
+def guards_steps(outputs):
+    """The named guards steps GitHub would run for these scope outputs."""
+    evaluate = ScopeOutputs("pull_request", outputs)
+    return {step["name"] for step in workflow("ci.yml")["jobs"]["guards"]["steps"]
+            if step.get("name") in ALL_GUARDS and evaluate.run(condition_text(step["if"]))}
+
+
+def batch_env(sha, head_ref="integrate/fixture"):
+    return {"EVENT_NAME": "pull_request", "HEAD_REF": head_ref, "GITHUB_SHA": sha}
+
+
+def test_the_rust_half_is_ci_ymls_own_allowlist():
+    step = next(step for step in workflow("ci.yml")["jobs"]["scope"]["steps"] if step.get("id") == "scope")
+    assert f"grep -qvE '^{docs_scope.RUST_ONLY.pattern}'" in step["run"]
+
+
+def test_a_rust_and_docs_batch_skips_the_lanes_and_runs_the_reader_tests(repo, tmp_path):
+    root, before, commit = repo
+    (root / "tests").mkdir()
+    (root / "tests/test_reader.py").write_text("def test_doc(): assert 'dreaming.md'\n", encoding="utf-8")
+    before = commit("initial-two.txt")
+    sha = commit("rust/first.rs", ".github/workflows/rust.yml", "CHANGELOG.md", GUIDE)
+    ci, decision = ci_outputs(root, tmp_path, batch_env(sha), before)
+    assert decision == "other"  # rust.yml reads this one: its lanes run
+    assert ci == {"python": "false", "rust_docs": "true"}
+    assert selected_lanes("ci.yml", CI_JOBS, "pull_request", ci) == {"guards", "frontend"}
+    assert guards_steps(ci) == ALL_GUARDS
+    assert docs_scope.rust_scope(batch_env(sha)) == (True, True)
+    chosen, tests = docs_scope.rust_docs_selection(batch_env(sha))
+    assert chosen and set(docs_scope.DOC_GUARDS) < set(tests)
+    assert "tests/test_reader.py::test_doc" in tests
+
+
+def test_a_rust_and_docs_batch_reads_its_documents_under_rust_too(repo):
+    _, _, commit = repo
+    sha = commit("rust/first.rs", GUIDE, "rust/daemon/divergences/README.md", docs_scope.CENSUS)
+    chosen, tests = docs_scope.rust_docs_selection(batch_env(sha))
+    assert chosen
+    assert {docs_scope.DIVERGENCE_POINTER_READER, RERANK_READER, *docs_scope.CENSUS_READERS} <= set(tests)
+
+
+@pytest.mark.parametrize("extra", [
+    "ops/tool.py", "tests/test_tool.py", "tests/guide.md", "helper.txt", "docs/tool.py", "docs/tool.sh",
+    "plugin/commands/dream.md", "plugin/README.md", "Plugin/commands/dream.md", "ops/usage.md",
+    "examples/CLAUDE.memory.md", "Examples/claude.memory.md", "evals/prompts/sonnet_extractor_v5.md",
+    "examples/hooks.json", ".github/workflows/ci.yml", ".github/workflows/notes.md",
+    "frontend/public/vendor/README.md", "frontend/dist/README.md", "frontend/src/app.ts", "Rust/first.rs",
+    "docs/\u00e9t\u00e9.md", "rust/\u00e9t\u00e9.rs", 'rust/a"b.rs', "llms.txt.py",
+    # What decides this shortcut never takes it.
+    *sorted(docs_scope.RUST_DOCS_CLASSIFIER),
+])
+def test_anything_else_beside_rust_and_docs_runs_everything(extra):
+    assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE], True) == [GUIDE]
+    assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE, extra], True) == []
+
+
+def test_every_excluded_directory_runs_everything():
+    for directory in DOCUMENT_DIRECTORY_EXCLUSIONS:
+        assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE, f"{directory}note.md"], True) == [], directory
+
+
+@pytest.mark.parametrize("paths", [
+    [], ["rust/first.rs"], ["rust/first.rs", "rust/PORTING.md", "CHANGELOG.md", "changelog.d/x.md"],
+    [GUIDE], [GUIDE, docs_scope.CENSUS], [GUIDE, min(RUST_PLAN_DOCS)], [GUIDE, ".github/workflows/rust.yml"],
+])
+def test_a_diff_another_rule_decides_is_not_rust_and_docs(paths):
+    # Empty, Rust-only (ci.yml's step decides), documentation only (the docs
+    # lane decides) and no file under rust/.
+    assert docs_scope.rust_docs_paths(paths, True) == []
+
+
+def test_an_irregular_file_runs_everything():
+    assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE], False) == []
+
+
+@pytest.mark.parametrize("change", ["deleted", "renamed", "renamed-out", "symlink", "to-symlink", "gitlink"])
+def test_how_a_document_changed_decides(repo, tmp_path, change):
+    root, _, commit = repo
+    (root / "tests").mkdir()
+    (root / "tests/test_reader.py").write_text("def test_doc(): assert 'dreaming.md'\n", encoding="utf-8")
+    before = commit(GUIDE)
+    path = root / GUIDE
+    if change == "gitlink":
+        docs_scope.git("update-index", "--add", "--cacheinfo", f"160000,{before},docs/linked.md")
+        docs_scope.git("commit", "-qm", "gitlink")
+        docs_scope.git("commit", "-q", "--allow-empty", "-m", "next")
+        (root / "rust").mkdir()
+        (root / "rust/first.rs").write_text("x", encoding="utf-8")
+        docs_scope.git("add", "rust/first.rs")
+        docs_scope.git("commit", "-qm", "rust")
+        docs_scope.git("reset", "-q", "--soft", before)
+        docs_scope.git("commit", "-qm", "batch")
+        sha = docs_scope.git("rev-parse", "HEAD").strip()
+    else:
+        if change == "deleted":
+            path.unlink()
+        elif change == "renamed":
+            path.rename(path.with_name("dreams.md"))
+        elif change == "renamed-out":
+            path.rename(root / "helper.py")
+        elif change == "symlink":
+            (root / "docs/linked.md").symlink_to("guide/dreaming.md")
+        else:
+            path.unlink()
+            path.symlink_to("../../initial.txt")
+        sha = commit("rust/first.rs")
+    ci, _ = ci_outputs(root, tmp_path, batch_env(sha), before)
+    if change in ("deleted", "renamed"):
+        # Both sides are documents, and the old name's readers run.
+        assert ci == {"python": "false", "rust_docs": "true"}
+        assert "tests/test_reader.py::test_doc" in docs_scope.rust_docs_selection(batch_env(sha))[1]
+    else:
+        assert ci == {"python": "true"}
+
+
+@pytest.mark.parametrize("fail", ["diff", "selection", "syntax", "empty", "wrong-sha", "no-sha"])
+def test_a_batch_it_cannot_judge_runs_everything(repo, tmp_path, monkeypatch, fail):
+    root, before, commit = repo
+    sha = commit("rust/first.rs", GUIDE)
+    env = batch_env(sha)
+    assert docs_scope.rust_docs_selection(env)[0]
+
+    def broken(*args):
+        raise {"diff": ValueError, "selection": subprocess.SubprocessError, "syntax": SyntaxError}[fail]("broken")
+
+    if fail == "diff":
+        monkeypatch.setattr(docs_scope, "changed_paths", broken)
+    elif fail in ("selection", "syntax"):
+        monkeypatch.setattr(docs_scope, "doc_tests", broken)
+    elif fail == "empty":
+        docs_scope.git("commit", "-q", "--allow-empty", "-m", "nothing")
+        env = batch_env(docs_scope.git("rev-parse", "HEAD").strip())
+        before = sha
+    elif fail == "wrong-sha":
+        env = batch_env(before)
+    else:
+        del env["GITHUB_SHA"]
+    assert docs_scope.rust_docs_selection(env) == (False, [])
+    ci, _ = ci_outputs(root, tmp_path, env, before)
+    assert ci == {"python": "true"}
+    assert selected_lanes("ci.yml", CI_JOBS, "pull_request", ci) == {*PYTHON_LANES, "frontend"}
+
+
+def test_a_crashed_documentation_step_runs_everything():
+    # continue-on-error leaves its outputs empty; only "Classify the change" speaks.
+    job = workflow("ci.yml")["jobs"]["scope"]
+    assert next(step for step in job["steps"] if step.get("id") == "docs")["continue-on-error"] is True
+
+    class Crashed(ScopeOutputs):
+        def lookup(self, path):
+            return {"scope": {"python": "true"}}.get(path[1], {}).get(path[3], "") if path[0] == "steps" else (
+                super().lookup(path))
+
+    outputs = {name: Crashed("pull_request", {}).run(condition_text(job["outputs"][name]))
+               for name in ("python", "rust_only", "docs", "rust_docs")}
+    assert outputs["python"] == "true" and not any(outputs[name] for name in ("rust_only", "docs", "rust_docs"))
+
+
+@pytest.mark.parametrize("head_ref", ["docs/example", "Integrate/x", "integrated/x", ""])
+def test_only_a_batch_branch_takes_the_rust_and_docs_verdict(repo, head_ref):
+    _, _, commit = repo
+    sha = commit("rust/first.rs", GUIDE)
+    assert docs_scope.rust_docs_selection(batch_env(sha, head_ref)) == (False, [])
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch", "merge_group"])
+def test_no_other_event_takes_the_rust_and_docs_verdict(repo, event):
+    _, _, commit = repo
+    sha = commit("rust/first.rs", GUIDE)
+    assert docs_scope.rust_docs_selection({**batch_env(sha), "EVENT_NAME": event}) == (False, [])
+
+
+@pytest.mark.parametrize("case", ["proved", "readers-skipped", "readers-failed", "guards-failed", "other-tree",
+                                  "direct", "api-failure", "no-token", "forced", "with-script", "stale-before"])
+def test_a_push_skips_the_lanes_only_when_its_batch_ran_all_three_steps(repo, tmp_path, monkeypatch, case):
+    root, before, commit = repo
+    sha = commit("rust/first.rs", GUIDE, *(["ops/tool.py"] if case == "with-script" else []))
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"ref": MASTER, "after": sha, "forced": case == "forced",
+                                 "before": "2" * 40 if case == "stale-before" else before}), encoding="utf-8")
+    env = {"EVENT_NAME": "push", "HEAD_REF": "", "GITHUB_EVENT_NAME": "push", "GITHUB_REF": MASTER,
+           "GITHUB_SHA": sha, "GITHUB_EVENT_PATH": str(event), "GITHUB_TOKEN": "fixture",
+           "GITHUB_API_URL": "https://api.example.com", "GITHUB_REPOSITORY": "example/repo"}
+    if case == "no-token":
+        del env["GITHUB_TOKEN"]
+    head = "a" * 40
+    repository = {"full_name": "example/repo"}
+    conclusions = {"readers-skipped": "skipped", "readers-failed": "failure"}
+    steps = [{"name": name, "conclusion": conclusions.get(case, "success")
+              if name == "Documentation guards and readers" else "success"} for name in docs_scope.GUARDS_STEPS]
+
+    def get(path):
+        if case == "api-failure":
+            raise ci_batch_passed.ApiError("HTTP 503")
+        if path.endswith("/pulls"):
+            return [] if case == "direct" else [{
+                "number": 1, "base": {"ref": "master"}, "merged_at": "2026-12-22T00:00:00Z",
+                "merge_commit_sha": sha, "head": {"ref": "integrate/fixture", "sha": head, "repo": repository}}]
+        if "/git/commits/" in path:
+            return {"tree": {"sha": "other" if case == "other-tree" and path.endswith(head) else "same"}}
+        if "/actions/workflows/ci.yml/runs?" in path:
+            return {"workflow_runs": [{"path": ".github/workflows/ci.yml", "event": "pull_request", "id": 1,
+                                       "head_sha": head, "head_branch": "integrate/fixture", "run_attempt": 1,
+                                       "head_repository": repository, "status": "completed"}]}
+        return {"total_count": 1, "jobs": [{
+            "name": "guards", "head_sha": head, "status": "completed", "steps": steps,
+            "conclusion": "failure" if case == "guards-failed" else "success"}]}
+
+    monkeypatch.setattr(docs_scope, "github_get", lambda token, url: get)
+    ci, _ = ci_outputs(root, tmp_path, env, before)
+    if case != "proved":
+        assert ci == {"python": "true"}
+        assert selected_lanes("ci.yml", CI_JOBS, "push", ci) == {*PYTHON_LANES, "frontend"}
+        return
+    assert ci == {"python": "false", "rust_docs": "true"}
+    assert selected_lanes("ci.yml", CI_JOBS, "push", ci) == {"guards", "frontend"}
+    # Without the batch step's own answer every guards step runs again, with a
+    # selection to run; with it they skip and the job still succeeds.
+    assert guards_steps(ci) == ALL_GUARDS
+    assert set(docs_scope.DOC_GUARDS) <= set(docs_scope.rust_docs_selection(env)[1])
+    assert guards_steps({**ci, "batch_passed": '["guards"]'}) == set()
+
+    # The next nightly never reuses that push: its guards succeeded.
+    def nightly(path):
+        if "/runs?" in path:
+            return {"workflow_runs": [{"path": ".github/workflows/ci.yml", "event": "push", "head_sha": sha,
+                                       "head_branch": "master", "head_repository": repository, "id": 2,
+                                       "status": "completed", "conclusion": "success"}]}
+        return {"jobs": [{"name": "guards", "conclusion": "success"}, {"name": "test", "conclusion": "skipped"}]}
+
+    step = next(step for step in workflow("ci.yml")["jobs"]["scope"]["steps"] if step.get("id") == "push")
+    words = shlex.split(step["run"])
+    reused, why = ci_push_passed.decide(
+        nightly, repo="example/repo", event="schedule", ref=MASTER, sha=sha, workflow=".github/workflows/ci.yml",
+        not_if_passed=(words[words.index("--not-if-job-passed") + 1],))
+    assert not reused and "skipped lanes this nightly runs" in why
+
+
+def run_docs_step(monkeypatch, tests, **env):
+    """The pytest targets `docs_scope tests` runs for this selection."""
+    ran = []
+    monkeypatch.setattr(sys, "argv", ["docs_scope", "tests"])
+    monkeypatch.setenv("DOC_TESTS", json.dumps(tests))
+    monkeypatch.delenv("RUST_DOCS", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(subprocess, "call", lambda argv, *, cwd: ran.extend(argv[4:]) or 0)
+    monkeypatch.setattr(docs_scope, "fetch_frozen_sources", lambda root: None)
+    with pytest.raises(SystemExit) as result:
+        docs_scope.main()
+    assert result.value.code == 0
+    return ran
+
+
+def test_guards_runs_every_selected_document_test_once(monkeypatch):
+    # The real selection for the guides on this tree, split over the job's steps.
+    tests = docs_scope.doc_tests([GUIDE, "docs/guide/configuration.md", "README.md", "llms-full.txt"])
+    ran = run_docs_step(monkeypatch, tests, RUST_DOCS="true")
+    steps = {step.get("name"): step.get("run", "").split() for step in workflow("ci.yml")["jobs"]["guards"]["steps"]}
+    others = {*steps["Tree-wide guards"], *steps["Live tests that read rust/ files"]}
+    left_out = set(tests) - set(ran)
+    assert "tests/test_integrate_script.py" in left_out and "tests/test_llms_txt.py" in ran
+    # Left out only for the whole file, never for one of its tests alone.
+    assert {test.split("::")[0] for test in left_out} <= others
+    assert not {test.split("::")[0] for test in ran} & others
+    # A documentation-only change runs this step alone, so it keeps them all.
+    assert run_docs_step(monkeypatch, tests) == run_docs_step(monkeypatch, tests, RUST_DOCS="") == tests
+
+
+def test_a_step_that_narrows_its_files_leaves_nothing_out_quietly(tmp_path, monkeypatch):
+    text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    path = tmp_path / ".github/workflows/ci.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text.replace("python -m pytest -q -n 2 --dist loadfile\n", "python -m pytest -q -k board\n"),
+                    encoding="utf-8")
+    monkeypatch.setattr(docs_scope, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match="runs whole"):
+        docs_scope.run_beside(["tests/test_llms_txt.py"])
+
+
+def test_the_named_steps_are_the_guards_jobs_own():
+    names = [step.get("name") for step in workflow("ci.yml")["jobs"]["guards"]["steps"]]
+    assert all(names.count(name) == 1 for name in docs_scope.GUARDS_STEPS)
+
+
+@pytest.mark.parametrize("workflow_name, rust_docs", [("ci", "true"), ("rust", None)])
+def test_the_command_writes_the_rust_and_docs_verdict_for_ci_alone(repo, tmp_path, monkeypatch, workflow_name,
+                                                                   rust_docs):
+    _, _, commit = repo
+    sha = commit("rust/first.rs", GUIDE)
+    output = tmp_path / "output"
+    for name, value in {**batch_env(sha), "GITHUB_OUTPUT": str(output)}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.setattr(sys, "argv", ["docs_scope", workflow_name])
+    docs_scope.main()
+    values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    assert values.get("rust_docs") == rust_docs
+    if rust_docs:
+        assert values["decision"] == "other" and set(docs_scope.DOC_GUARDS) <= set(json.loads(values["docs_tests"]))
+    else:
+        assert values == {"full": "true", "rust": "true", "docs": "false"}

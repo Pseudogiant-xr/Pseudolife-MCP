@@ -11,14 +11,28 @@ import re
 import subprocess
 import sys
 
+from ops import ci_batch_passed
 from ops.ci_batch_passed import BATCH_PREFIX, MASTER, ApiError, github_get
 from rust.producer_census import EXTENSIONS as CENSUS_EXTENSIONS, fetch_frozen_sources
 
-from .parity_scope import RUST_PLAN_DOCS, is_docs, is_documentation_excluded, is_documentation_path
+from .parity_scope import (RUST_PLAN_DOCS, is_docs, is_documentation_excluded, is_documentation_path,
+                           plain_path)
 
 ROOT = Path(__file__).resolve().parents[2]
 CENSUS = "rust/producer-census.json"
 SHA = re.compile(r"[0-9a-f]{40}")
+# What ci.yml's "Classify the change" step calls Rust-only, in its own words
+# (test_docs_scope.py keeps the two equal).
+RUST_ONLY = re.compile(r"(rust/|\.github/workflows/rust\.yml$|CHANGELOG\.md$|changelog\.d/)")
+# The files under that allowlist that decide the Rust-and-documentation
+# shortcut. Hosted CI runs the batch head's copy, so a batch that edits one
+# runs everything rather than be judged by its own edit. (A copy edited to
+# drop this check is caught by the local gate, which reads master's.)
+RUST_DOCS_CLASSIFIER = frozenset({"rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "rust/producer_census.py"})
+# The guards steps such a batch runs in place of the Python suite lanes. Its
+# master push skips the lanes only if the batch passed every one.
+GUARDS_STEPS = ("Tree-wide guards", "Documentation guards and readers", "Live tests that read rust/ files")
+CI_WORKFLOW = ".github/workflows/ci.yml"
 DOC_GUARDS = (
     "tests/test_release_ux.py", "tests/test_llms_txt.py", "tests/test_atlas_currency.py",
     "tests/test_eval_evidence.py", "tests/test_i18n_readme.py", "tests/test_claude_md_citations.py",
@@ -122,6 +136,24 @@ def pull_request_skips_rust(paths: list[str], regular: bool, *, docs_lane: bool 
     return bool(paths) and regular and documentation_only(paths, allow_generated_census=True)
 
 
+def rust_docs_paths(paths: list[str], regular: bool) -> list[str]:
+    """The documents (and any census) of a net diff that changes Rust and
+    documentation and nothing else, or [] for every other diff.
+
+    Each path must be one ci.yml calls Rust-only or one the documentation
+    classifier accepts, with something under rust/. A diff either rule covers
+    alone is left to that rule. `ops/integrate.py` asks master's copy of this
+    about a batch, so the local gate follows the hosted verdict."""
+    if (not regular or not all(map(plain_path, paths)) or not any(path.startswith("rust/") for path in paths)
+            or RUST_DOCS_CLASSIFIER.intersection(paths)):
+        return []
+    if all(map(RUST_ONLY.match, paths)) or pull_request_docs(paths, regular):
+        return []
+    if not all(RUST_ONLY.match(path) or is_documentation_path(path) for path in paths):
+        return []
+    return [path for path in paths if path == CENSUS or is_documentation_path(path)]
+
+
 def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], cwd=ROOT, timeout=45).decode("utf-8")
 
@@ -176,33 +208,54 @@ def is_direct_push(env: Mapping[str, str], after: str) -> bool:
     return not ref.startswith(BATCH_PREFIX)
 
 
+def push_changes(env: Mapping[str, str]) -> tuple[str, list[str], bool]:
+    """The pushed commit, and what an unforced master push changed; raises
+    when the range is not exactly the event's."""
+    payload = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    if (env.get("GITHUB_EVENT_NAME") != "push" or env.get("GITHUB_REF") != MASTER
+            or payload.get("ref") != MASTER or payload.get("forced") is not False):
+        raise ValueError("not an unforced master update")
+    before, after = payload.get("before"), payload.get("after")
+    if (not all(isinstance(sha, str) and SHA.fullmatch(sha) and sha.strip("0")
+                for sha in (before, after))
+            or before == after or after != env.get("GITHUB_SHA") or after != git("rev-parse", "HEAD").strip()):
+        raise ValueError("no exact before/after range at this checkout")
+    try:
+        git("cat-file", "-e", f"{before}^{{commit}}")
+    except subprocess.CalledProcessError:
+        # A multi-commit push can start beyond checkout's depth of two.
+        # Fetch the event's exact tip, which may have moved again since.
+        git("fetch", "--no-tags", "--depth=1", "origin", before)
+    paths, regular = changed_paths(before, after)
+    if not paths:
+        raise ValueError("empty changed-file range")
+    return after, paths, regular
+
+
 def push_paths(env: Mapping[str, str]) -> tuple[str, list[str]]:
     """Read the exact regular documentation paths of a direct master push."""
     try:
-        payload = json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-        if (env.get("GITHUB_EVENT_NAME") != "push" or env.get("GITHUB_REF") != MASTER
-                or payload.get("ref") != MASTER or payload.get("forced") is not False):
-            raise ValueError("not an unforced master update")
-        before, after = payload.get("before"), payload.get("after")
-        if (not all(isinstance(sha, str) and SHA.fullmatch(sha) and sha.strip("0")
-                    for sha in (before, after))
-                or before == after or after != env.get("GITHUB_SHA") or after != git("rev-parse", "HEAD").strip()):
-            raise ValueError("no exact before/after range at this checkout")
-        try:
-            git("cat-file", "-e", f"{before}^{{commit}}")
-        except subprocess.CalledProcessError:
-            # A multi-commit push can start beyond checkout's depth of two.
-            # Fetch the event's exact tip, which may have moved again since.
-            git("fetch", "--no-tags", "--depth=1", "origin", before)
-        paths, regular = changed_paths(before, after)
-        if not paths:
-            raise ValueError("empty changed-file range")
+        after, paths, regular = push_changes(env)
         if regular and all(map(is_documentation_path, paths)) and is_direct_push(env, after):
             return "docs", paths
         return "other", []
     except (ApiError, OSError, subprocess.SubprocessError, ValueError, KeyError, AttributeError) as error:
         print(f"Docs-only push scope unavailable: {error}", file=sys.stderr)
         return "unknown", []
+
+
+def batch_passed_guards(env: Mapping[str, str]) -> bool:
+    """Whether the batch this master push merges passed `guards` on the same
+    tree with every one of GUARDS_STEPS run."""
+    passed, reason = ci_batch_passed.decide(
+        github_get(env["GITHUB_TOKEN"], env["GITHUB_API_URL"]), repo=env["GITHUB_REPOSITORY"],
+        event="push", ref=env["GITHUB_REF"], sha=env["GITHUB_SHA"], workflow=CI_WORKFLOW,
+        required_steps={"guards": GUARDS_STEPS})
+    if "guards" not in passed:
+        print(f"Rust and documentation push: the batch's guards do not stand in for the lanes ({reason})",
+              file=sys.stderr)
+        return False
+    return True
 
 
 def doc_tests(paths: list[str]) -> list[str]:
@@ -237,6 +290,13 @@ def doc_tests(paths: list[str]) -> list[str]:
     return sorted(readers)
 
 
+def pull_request_changes(env: Mapping[str, str]) -> tuple[list[str], bool]:
+    sha = env.get("GITHUB_SHA")
+    if not env.get("HEAD_REF") or not sha or sha != git("rev-parse", "HEAD").strip():
+        raise ValueError("pull request checkout identity is unavailable")
+    return changed_paths("HEAD^1")
+
+
 def docs_selection(env: Mapping[str, str]) -> tuple[str, list[str]]:
     """Only emit an affirmative shortcut with a complete test selection."""
     try:
@@ -246,10 +306,7 @@ def docs_selection(env: Mapping[str, str]) -> tuple[str, list[str]]:
             if decision != "docs":
                 return decision, []
         elif event == "pull_request":
-            sha = env.get("GITHUB_SHA")
-            if not env.get("HEAD_REF") or not sha or sha != git("rev-parse", "HEAD").strip():
-                raise ValueError("pull request checkout identity is unavailable")
-            paths, regular = changed_paths("HEAD^1")
+            paths, regular = pull_request_changes(env)
             if not pull_request_docs(paths, regular):
                 return "other", []
         else:
@@ -258,6 +315,51 @@ def docs_selection(env: Mapping[str, str]) -> tuple[str, list[str]]:
     except (OSError, subprocess.SubprocessError, ValueError, SyntaxError) as error:
         print(f"Docs-only selection unavailable: {error}", file=sys.stderr)
         return "unknown", []
+
+
+def rust_docs_selection(env: Mapping[str, str]) -> tuple[bool, list[str]]:
+    """Whether this run may skip the Python suite lanes for a change of only
+    Rust and documentation, and the documents' tests that run instead.
+
+    Only a batch pull request, or the master push of a batch that passed all
+    three guards steps on the same tree (the next nightly then runs the
+    lanes). Anything unproved or unreadable is (False, []): everything runs."""
+    try:
+        event = env.get("GITHUB_EVENT_NAME") or env.get("EVENT_NAME")
+        if event == "pull_request" and env.get("HEAD_REF", "").startswith(BATCH_PREFIX):
+            documents = rust_docs_paths(*pull_request_changes(env))
+        elif event == "push":
+            _, paths, regular = push_changes(env)
+            documents = rust_docs_paths(paths, regular)
+            if documents and not batch_passed_guards(env):
+                return False, []
+        else:
+            return False, []
+        return (True, doc_tests(documents)) if documents else (False, [])
+    except (ApiError, OSError, subprocess.SubprocessError, ValueError, KeyError, AttributeError,
+            SyntaxError) as error:
+        print(f"Rust and documentation scope unavailable: {error}", file=sys.stderr)
+        return False, []
+
+
+def run_beside(tests: list[str]) -> list[str]:
+    """The selected tests the guards job's other two test steps do not run
+    whole. A Rust and documentation batch runs all three steps, and one large
+    file they share (tests/test_integrate_script.py names most guides) would
+    otherwise run twice and could pass the job's time bound: guards took up to
+    18.0 of its 25 minutes on Rust-only batches (runs 48942246157 and
+    48829866635, 12 December 2026)."""
+    import yaml  # the test tooling guards installs; scope has none
+
+    steps = yaml.safe_load((ROOT / CI_WORKFLOW).read_text(encoding="utf-8"))["jobs"]["guards"]["steps"]
+    whole = set()
+    for name in (GUARDS_STEPS[0], GUARDS_STEPS[2]):
+        (step,) = [step for step in steps if step.get("name") == name]
+        words = step["run"].split()
+        if words[:3] != ["python", "-m", "pytest"] or {"-k", "-m", "--deselect", "--ignore"} & set(words[3:]):
+            raise ValueError(f"cannot tell which files {name!r} runs whole")
+        whole.update(word for word in words[3:] if READER_FILE.fullmatch(word))
+    return [test for test in tests if test.split("::", 1)[0] not in whole]
 
 
 def report_census(env: Mapping[str, str]) -> None:
@@ -317,6 +419,11 @@ def main() -> None:
         if (not isinstance(tests, list) or not all(isinstance(path, str) and TEST_TARGET.fullmatch(path) for path in tests)
                 or not set(DOC_GUARDS) <= set(tests)):
             parser.error("invalid docs test selection")
+        if os.environ.get("RUST_DOCS") == "true":
+            beside = run_beside(tests)
+            print(f"docs: this job's other steps run {len(tests) - len(beside)} of the {len(tests)} selected "
+                  f"targets: {', '.join(sorted(set(tests) - set(beside)))}", flush=True)
+            tests = beside
         if any(test.startswith("rust/test_producer_census.py") for test in tests):
             # The guards job's one-commit checkout lacks the census's pinned
             # frozen sources; fetch that one commit for its readers.
@@ -324,7 +431,11 @@ def main() -> None:
         raise SystemExit(subprocess.call([sys.executable, "-m", "pytest", "-q", *tests], cwd=ROOT))
     decision, tests = docs_selection(os.environ)
     if args.workflow == "ci":
-        result = f"decision={decision}\ndocs_tests={json.dumps(tests)}\n"
+        rust_docs = False
+        if decision == "other":
+            rust_docs, tests = rust_docs_selection(os.environ)
+        result = (f"decision={decision}\nrust_docs={str(rust_docs).lower()}\n"
+                  f"docs_tests={json.dumps(tests)}\n")
     else:
         full, rust = rust_scope(os.environ, docs=decision == "docs")
         optimized = decision == "docs" and not rust
