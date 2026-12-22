@@ -259,19 +259,25 @@ def stop_driver(process, pid):
             continue
 
 
+class CellFailed(SystemExit):
+    """The cell's driver exited with an error. The message is the recorded reason."""
+
+
 def run_cell(cell, args, server, root, binaries):
     directory = root / cell["name"]
     directory.mkdir()
     command = cell_command(cell, args, server, directory, binaries)
-    with open(directory / "result.json", "wb") as output:
-        process = subprocess.Popen(command, cwd=directory, stdout=output)
+    with open(directory / "result.json", "wb") as output, open(directory / "driver.log", "wb") as errors:
+        process = subprocess.Popen(command, cwd=directory, stdout=output, stderr=errors)
         try:
             code = process.wait()
         except BaseException:
             stop_driver(process, directory / "driver.pid")
             raise
     if code:
-        raise SystemExit(f"{cell['name']} failed with exit code {code}. See {directory}/daemon.log.")
+        said = (directory / "driver.log").read_text(errors="replace").strip().splitlines() or ["no message"]
+        raise CellFailed(f"{cell['name']} failed with exit code {code}: {said[-1]}. See driver.log and daemon.log "
+                         f"in {directory}.")
     return json.loads((directory / "result.json").read_text()), (directory / "daemon.log").read_text(errors="replace")
 
 
@@ -350,6 +356,11 @@ def digest_of(directory):
     return hashlib.sha256((directory / "pseudolife-daemon").read_bytes()).hexdigest()
 
 
+def record(manifest, root, cell, **fields):
+    manifest["cells"].append(dict(cell, **fields))
+    (root / "manifest.json").write_text(json.dumps(manifest, indent=1))
+
+
 def run(args):
     if args.quick:
         return profile(args)
@@ -386,8 +397,9 @@ def profile(args):
     args.writer = "00000000-0000-4000-8000-000000001533"
     server = Postgres()
     try:
+        # Printed first, so that even a killed run can be cleaned up by name.
+        print(f"container: {server.name}", flush=True)
         server.start()
-        print(f"container: {server.id[:12]}", flush=True)
         server.ready()
         first = dict(name="00-first-start", mode="prime", reranker=args.rerankers[0])
         run_cell(first, args, server, root, binaries)
@@ -416,12 +428,15 @@ def profile(args):
             before = server.counts()
             commit = server.commit_ms()
             began = time.time()
-            result, log = run_cell(cell, args, server, root, args.probe_bin if cell["stages"] else binaries)
+            try:
+                result, log = run_cell(cell, args, server, root, args.probe_bin if cell["stages"] else binaries)
+            except CellFailed as failure:
+                record(manifest, root, cell, commit_ms=commit, problems=[str(failure)], result={}, stage={})
+                raise
             after = server.counts()
             faults = problems(cell, before, after, result, log, want)
-            manifest["cells"].append(dict(cell, seconds=round(time.time() - began), commit_ms=commit, problems=faults,
-                                          result=result, stage=stage_means(stage_rows(log), result)))
-            (root / "manifest.json").write_text(json.dumps(manifest, indent=1))
+            record(manifest, root, cell, seconds=round(time.time() - began), commit_ms=commit, problems=faults,
+                   result=result, stage=stage_means(stage_rows(log), result))
             print(f"{cell['name']}: {round(time.time() - began)} s, "
                   f"{'; '.join(faults) if faults else 'valid'}", flush=True)
             server.sql("DROP DATABASE profile;")
@@ -463,7 +478,7 @@ def summarize(args):
     digest = hashlib.sha256(raw).hexdigest()
     target = args.out.parent / f"eval-rows-{digest}.jsonl" if args.raw is None else args.raw / f"eval-rows-{digest}.jsonl"
     target.write_bytes(raw)
-    manifest.update(machine=args.machine, raw_rows_sha256=digest, pooled={
+    manifest.update(machine=args.machine, board_lease="held from start to end, confirmed by the operator", raw_rows_sha256=digest, pooled={
         setting: {key: summary(values) for key, values in rows.items()} for setting, rows in pooled.items()})
     args.out.write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", newline="\n")
     print(f"summary: {args.out}\nraw samples: {target}")
@@ -486,6 +501,8 @@ def main(argv=None):
     writer = commands.add_parser("summarize")
     writer.add_argument("results", type=Path)
     writer.add_argument("--machine", required=True, help="the machine's role, never its name")
+    writer.add_argument("--board-lease-confirmed", action="store_true", required=True,
+                        help="you saw the board show your hold on the registered lease, unbroken from start to end")
     writer.add_argument("--out", type=Path, required=True)
     writer.add_argument("--raw", type=Path, help="directory for the raw samples (default: beside the summary)")
     args = parser.parse_args(argv)

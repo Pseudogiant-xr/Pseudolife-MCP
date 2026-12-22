@@ -355,6 +355,41 @@ class SeededRunTests(unittest.TestCase):
                 profile_seeded.run(unittest.mock.Mock(quick=False))
             work.assert_not_called()
 
+    def test_a_failed_cell_is_recorded_with_its_reason(self):
+        failing = [sys.executable, "-c", "raise ValueError('hook failed')"]
+        real = profile_seeded.run_cell
+
+        def run_cell(cell, args, server, root, binaries):
+            if cell["mode"] != "hook":
+                (root / cell["name"]).mkdir()
+                return {}, ""
+            with patch.object(profile_seeded, "cell_command", return_value=failing):
+                return real(cell, args, server, root, binaries)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in profile_seeded.BINARIES:
+                (root / name).write_bytes(b"x")
+            args = unittest.mock.Mock(quick=True, results=root, bin=root, probe_bin=None, seed=1, runs=8,
+                                      rerankers=["off"])
+            server = unittest.mock.Mock()
+            server.name = "container-name"
+            server.sql.return_value = "1"
+            server.commit_ms.return_value = 1.0
+            server.counts.return_value = dict(profile_seed.targets(profile_seeded.QUICK_SCALE), dream_runs=50)
+            with (patch.object(profile_seeded, "Postgres", return_value=server),
+                  patch.object(profile_seeded, "Vectors", return_value=unittest.mock.Mock(identity="m")),
+                  patch.object(profile_seeded, "run_cell", run_cell), patch.object(signal, "signal"),
+                  patch.object(signal, "SIGHUP", 1, create=True), patch.object(
+                      profile_seeded, "DISK_FLOOR", 0), patch("sys.stdout", io.StringIO()) as printed,
+                  self.assertRaisesRegex(SystemExit, "hook failed")):
+                profile_seeded.profile(args)
+            server.remove.assert_called_once_with()
+            self.assertIn("container-name", printed.getvalue())
+            manifest = json.loads(next(root.glob("quick-*/manifest.json")).read_text())
+            self.assertEqual([cell["problems"] for cell in manifest["cells"]][0], [])
+            self.assertIn("ValueError: hook failed", manifest["cells"][-1]["problems"][0])
+            self.assertLess(len(manifest["cells"]), len(manifest["planned"]))
+
     def test_an_unconfirmed_removal_names_the_container(self):
         server = profile_seeded.Postgres()
         for replies, warned in ((["abc", "", ""], False), (["", ""], False), (["abc", "", "abc"], True),
@@ -395,8 +430,9 @@ child = subprocess.Popen(["sleep", "600"])
 profile_start.CHILDREN.append(child)
 signal.signal(signal.SIGTERM, profile_start.stop_now)
 with ThreadPoolExecutor(1) as pool:
-    pool.submit(time.sleep, 600)
+    call = pool.submit(time.sleep, 600)
     print(child.pid, flush=True)
+    call.result()
 """
         driver = subprocess.Popen([sys.executable, "-c", script], cwd=Path(__file__).parent,
                                   stdout=subprocess.PIPE, text=True)
@@ -419,7 +455,7 @@ with ThreadPoolExecutor(1) as pool:
         (root / "manifest.json").write_text(json.dumps(dict(manifest, **changes)))
         with patch("sys.stdout", io.StringIO()):
             profile_seeded.main(["summarize", str(root), "--machine", "Linux dev box",
-                                 "--out", str(root / "out.json")])
+                                 "--out", str(root / "out.json"), "--board-lease-confirmed"])
         return json.loads((root / "out.json").read_text())
 
     def test_only_a_complete_measurement_can_be_summarized(self):
@@ -430,7 +466,11 @@ with ThreadPoolExecutor(1) as pool:
                 with self.assertRaises(SystemExit):
                     self.summarize(root, **changes)
                 self.assertFalse((root / "out.json").exists())
+            with patch("sys.stderr", io.StringIO()) as errors, self.assertRaises(SystemExit):
+                profile_seeded.main(["summarize", str(root), "--machine", "m", "--out", str(root / "out.json")])
+            self.assertIn("--board-lease-confirmed", errors.getvalue())
             result = self.summarize(root)
+            self.assertIn("confirmed", result["board_lease"])
             raw = (root / f"eval-rows-{result['raw_rows_sha256']}.jsonl").read_bytes()
             self.assertEqual(hashlib.sha256(raw).hexdigest(), result["raw_rows_sha256"])
             self.assertEqual(result["pooled"]["off"]["search"]["mean"], 2)
