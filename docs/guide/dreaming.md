@@ -918,8 +918,8 @@ stall record and reports it:
     <reason> since <time>); no dream has run on it yet." after a stall that
     stopped dreams. An incident that closes while its first notice is on
     the way still gets it.
-  - The check sends the primary's own API key, as its extract calls do, and
-    only to the primary, never to the fallback. A redirect of that request
+  - The check sends the primary's own API key, as its extract calls do, when
+    the primary has a model name, and does not send it to the fallback. A redirect of that request
     is not followed: the check is made again without the key, as for a
     server that has none.
 

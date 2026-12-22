@@ -2634,9 +2634,17 @@ pub fn primary_extra_body(cfg: &DreamConfig) -> Option<Map<String, Value>> {
     (!body.is_empty()).then_some(body)
 }
 
-/// The primary's own key: what its extract calls and its health check send,
+/// The primary's own key: what its extract calls and every check of it send,
 /// and only to its own endpoint. An empty value is no key.
+///
+/// No key for a primary without a URL and a model: no dream runs there, and
+/// its address may be a new one that the key was never meant for (the
+/// environment's key serves whichever URL the Console sets). The rule sits
+/// here because every sender takes the key from here.
 fn primary_key_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if !resolve_endpoints_with(cfg, env).has_primary() {
+        return None;
+    }
     env("PSEUDOLIFE_DREAM_API_KEY")
         .filter(|v| !v.is_empty())
         .or_else(|| cfg.extractor_api_key.clone())
@@ -4822,7 +4830,10 @@ mod tests {
     /// acknowledge the memories without reading them.
     #[tokio::test]
     async fn a_primary_without_a_model_leaves_the_dream_to_the_fallback() {
-        for (server, key) in [(key_protected(200), Some(OWN_KEY)), (open_server(), None)] {
+        for (server, key, open) in [
+            (key_protected(200), Some(OWN_KEY), false),
+            (open_server(), None, true),
+        ] {
             let (fallback, _) = open_server();
             let mut cfg = beside_a_fallback(&server.0, key, &fallback);
             cfg.extractor_model = None;
@@ -4830,8 +4841,9 @@ mod tests {
             assert_eq!(which, "fallback");
             assert!(extractor.as_compat().is_some_and(|c| c.model == "f"));
             assert_eq!(probe.expect("why").error, "no primary model");
-            // Forced to the primary, the status keeps reporting the check.
-            for (mode, healthy) in [("auto", false), ("primary", true)] {
+            // Forced to the primary, the status reports the check, which
+            // carries no key: only a server that needs none answers it.
+            for (mode, healthy) in [("auto", false), ("primary", open)] {
                 cfg.extractor_mode = mode.into();
                 let status = status_extractor_fields(&cfg, None).await;
                 assert_eq!(status["primary_healthy"], json!(healthy), "{mode}");
@@ -4885,6 +4897,53 @@ mod tests {
             "extractor_error": {"reason": "login_expired"}});
         let probe = signed_out_probe_with(&cfg, result.as_object().unwrap(), &|_| None).await;
         assert_eq!(probe.and_then(|p| p.provider).as_deref(), Some("claude"));
+    }
+
+    /// No model, no key: in each of the checks that can reach a primary (the
+    /// status read, the signed-out check, the sweep's tick) and in both
+    /// modes that can use one. With a model, each sends it.
+    #[tokio::test]
+    async fn a_primary_without_a_model_is_never_sent_the_key() {
+        let failed = json!({"extractor_failed": true, "pulled": 1,
+            "extractor_error": {"reason": "login_expired"}});
+        // Every miss, so that one run names each check that breaks the rule.
+        let mut misses = Vec::new();
+        for mode in ["auto", "primary"] {
+            for model in [None, Some(""), Some("m")] {
+                for check in ["status", "signed out", "tick"] {
+                    let label = format!("{check}, mode {mode}, model {model:?}");
+                    let (primary, asked) = open_server();
+                    let (fallback, _) = open_server();
+                    let mut cfg = beside_a_fallback(&primary, Some(OWN_KEY), &fallback);
+                    cfg.extractor_mode = mode.into();
+                    cfg.extractor_model = model.map(str::to_string);
+                    let url = format!("{primary}/v1");
+                    match check {
+                        "status" => {
+                            status_extractor_fields(&cfg, None).await;
+                        }
+                        "signed out" => {
+                            let result = failed.as_object().unwrap();
+                            signed_out_probe_with(&cfg, result, &|_| None).await;
+                        }
+                        // What the tick calls (`ticks::stall_tick`).
+                        _ => {
+                            primary_answers(&cfg, &url, 3.0).await;
+                        }
+                    }
+                    let keys: Vec<_> = sent(&asked).into_iter().map(|(_, a)| a).collect();
+                    let kept = if model == Some("m") {
+                        !keys.is_empty() && keys.iter().all(|a| *a == bearer(OWN_KEY))
+                    } else {
+                        keys.iter().all(Option::is_none)
+                    };
+                    if !kept {
+                        misses.push(format!("{label}: {keys:?}"));
+                    }
+                }
+            }
+        }
+        assert!(misses.is_empty(), "{misses:#?}");
     }
 
     // ---- A reply whose outermost JSON value is a list ----------------------
