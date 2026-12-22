@@ -24,21 +24,26 @@ SHA = re.compile(r"[0-9a-f]{40}")
 # What ci.yml's "Classify the change" step calls Rust-only, in its own words
 # (test_docs_scope.py keeps the two equal).
 RUST_ONLY = re.compile(r"(rust/|\.github/workflows/rust\.yml$|CHANGELOG\.md$|changelog\.d/)")
-# The files under that allowlist that decide the Rust-and-documentation
-# shortcut. Hosted CI runs the batch head's copy, so a batch that edits one
-# runs everything rather than be judged by its own edit. (Nothing hosted
-# catches a copy edited to drop this check: review does, and the full local
-# suite the batch runs whatever this says.)
-RUST_DOCS_CLASSIFIER = frozenset({"rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "rust/producer_census.py"})
-# Files under rust/ that the Python suite itself runs on, not Rust: what
-# ci.yml's suite lanes install or run from there, and the Python modules the
-# suite's shared fixtures and helpers import. Any test may rest on one, so
-# this shortcut refuses them (test_docs_scope.py derives the list). A
-# Rust-only batch's verdict is ci.yml's and does not read this.
-SUITE_INPUTS = re.compile(
-    r"rust/(?:harness_support/.+\.py|cli_harness/(?:__init__|_credential_checks|credential_files)\.py"
-    r"|ci/requirements-[a-z-]+\.txt|ci/disposable_postgres\.py|ci/test_pr_precheck(?:_run)?\.py"
-    r"|rust-toolchain\.toml)")
+# What a batch of Rust and documentation may change under rust/ besides
+# documents: the crates and their harnesses, rust/ci's tests and data, the
+# parity register's tool, and the workspace's manifest and lock. Anything else there runs everything, whether
+# this file knows it or not: the pip pins and modules of rust/ci (this
+# classifier included, since hosted CI runs the batch head's copy of it),
+# rust/harness_support, the top level's Python, the toolchain pin and any new
+# directory. The Python suite's lanes and fixtures rest on such files, and a
+# list of the ones they use missed some twice (reviews of 22 and 23 December
+# 2026). A Rust-only batch's verdict is ci.yml's and does not read this.
+RUST_TREES = re.compile(
+    r"rust/(?:(?:cli_harness|daemon|dossiers|evidence|extractor_harness|parity|shared|shim)/.+"
+    r"|ci/test_\w+\.py|ci/(?:.+/)?[^/]+\.json|producer-census\.json|split_parity\.py|Cargo\.(?:toml|lock)|\.gitattributes|\.gitignore)")
+# The files in those trees that the suite itself loads: modules and sources
+# its shared helpers read, the schema its test databases are built from, and
+# the two rust/ci test files its Windows lane runs. test_docs_scope.py derives
+# them. They run everything too.
+SUITE_LOADS = re.compile(
+    r"rust/(?:cli_harness/(?:__init__|_credential_checks|credential_files)\.py"
+    r"|daemon/src/storage/schema(?:\.sql|_plan\.json)"
+    r"|shim/src/(?:cli/installer/mod|runtime/install)\.rs|ci/test_pr_precheck(?:_run)?\.py)")
 # The guards steps such a batch runs in place of the Python suite lanes. Its
 # master push skips the lanes only if the batch passed every one.
 GUARDS_STEPS = ("Tree-wide guards", "Documentation guards and readers", "Live tests that read rust/ files")
@@ -146,21 +151,29 @@ def pull_request_skips_rust(paths: list[str], regular: bool, *, docs_lane: bool 
     return bool(paths) and regular and documentation_only(paths, allow_generated_census=True)
 
 
+def rust_docs_accepts(path: str) -> bool:
+    """Whether a batch of Rust and documentation may change this path."""
+    if not plain_path(path):
+        return False
+    if is_documentation_path(path):
+        return True
+    if path.startswith("rust/"):
+        return bool(RUST_TREES.fullmatch(path)) and not SUITE_LOADS.fullmatch(path)
+    return bool(RUST_ONLY.match(path))
+
+
 def rust_docs_paths(paths: list[str], regular: bool) -> list[str]:
     """The documents (and any census) of a net diff that changes Rust and
     documentation and nothing else, or [] for every other diff.
 
-    Each path must be one ci.yml calls Rust-only or one the documentation
-    classifier accepts, with something under rust/ and nothing the Python
-    suite itself runs on (SUITE_INPUTS). A diff either rule covers
-    alone is left to that rule. `ops/integrate.py` asks master's copy which
+    Each path must be one the documentation classifier accepts, or one ci.yml
+    calls Rust-only that the Python suite itself does not rest on
+    (`rust_docs_accepts`), with something under rust/. A diff either rule
+    covers alone is left to that rule. `ops/integrate.py` asks master's copy which
     heads these are when it merges a batch built after a drop."""
-    if (not regular or not all(map(plain_path, paths)) or not any(path.startswith("rust/") for path in paths)
-            or RUST_DOCS_CLASSIFIER.intersection(paths) or any(map(SUITE_INPUTS.fullmatch, paths))):
+    if not regular or not any(path.startswith("rust/") for path in paths) or not all(map(rust_docs_accepts, paths)):
         return []
     if all(map(RUST_ONLY.match, paths)) or pull_request_docs(paths, regular):
-        return []
-    if not all(RUST_ONLY.match(path) or is_documentation_path(path) for path in paths):
         return []
     return [path for path in paths if path == CENSUS or is_documentation_path(path)]
 

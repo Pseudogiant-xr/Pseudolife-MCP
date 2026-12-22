@@ -616,6 +616,7 @@ def test_the_push_census_report_fetches_the_pin_first(tmp_path, monkeypatch):
 # documents' reader tests in their place.
 
 GUIDE = "docs/guide/dreaming.md"
+RUST_FILE = "rust/shim/src/first.rs"
 PYTHON_LANES = {"test", "test-lite-windows", "test-lite-macos"}
 ALL_GUARDS = {*docs_scope.GUARDS_STEPS}
 
@@ -641,7 +642,7 @@ def test_a_rust_and_docs_batch_skips_the_lanes_and_runs_the_reader_tests(repo, t
     (root / "tests").mkdir()
     (root / "tests/test_reader.py").write_text("def test_doc(): assert 'dreaming.md'\n", encoding="utf-8")
     before = commit("initial-two.txt")
-    sha = commit("rust/first.rs", ".github/workflows/rust.yml", "CHANGELOG.md", GUIDE)
+    sha = commit(RUST_FILE, ".github/workflows/rust.yml", "CHANGELOG.md", GUIDE)
     ci, decision = ci_outputs(root, tmp_path, batch_env(sha), before)
     assert decision == "other"  # rust.yml reads this one: its lanes run
     assert ci == {"python": "false", "rust_docs": "true"}
@@ -655,7 +656,7 @@ def test_a_rust_and_docs_batch_skips_the_lanes_and_runs_the_reader_tests(repo, t
 
 def test_a_rust_and_docs_batch_reads_its_documents_under_rust_too(repo):
     _, _, commit = repo
-    sha = commit("rust/first.rs", GUIDE, "rust/daemon/divergences/README.md", docs_scope.CENSUS)
+    sha = commit(RUST_FILE, GUIDE, "rust/daemon/divergences/README.md", docs_scope.CENSUS)
     chosen, tests = docs_scope.rust_docs_selection(batch_env(sha))
     assert chosen
     assert {docs_scope.DIVERGENCE_POINTER_READER, RERANK_READER, *docs_scope.CENSUS_READERS} <= set(tests)
@@ -668,66 +669,107 @@ def test_a_rust_and_docs_batch_reads_its_documents_under_rust_too(repo):
     "examples/hooks.json", ".github/workflows/ci.yml", ".github/workflows/notes.md",
     "frontend/public/vendor/README.md", "frontend/dist/README.md", "frontend/src/app.ts", "Rust/first.rs",
     "docs/\u00e9t\u00e9.md", "rust/\u00e9t\u00e9.rs", 'rust/a"b.rs', "llms.txt.py",
-    # What decides this shortcut never takes it.
-    *sorted(docs_scope.RUST_DOCS_CLASSIFIER),
-    # Under rust/, but the Python suite runs on them.
-    "rust/ci/requirements-tests.txt", "rust/ci/requirements-evals.txt", "rust/ci/requirements-postgres.txt",
+    # What decides this shortcut never takes it: it judges itself on hosted CI.
+    "rust/ci/docs_scope.py", "rust/ci/parity_scope.py", "rust/producer_census.py",
+    # Under rust/, but the Python suite's lanes or fixtures rest on them.
+    "rust/ci/requirements-tests.txt", "rust/ci/requirements-evals.txt", "rust/ci/pr_precheck.py",
+    "rust/ci/pr_precheck_run.py", "rust/ci/test_pr_precheck_run.py", "rust/ci/disposable_postgres.py",
     "rust/harness_support/database_guard.py", "rust/cli_harness/credential_files.py", "rust/rust-toolchain.toml",
+    "rust/daemon/src/storage/schema.sql", "rust/shim/src/runtime/install.rs",
+    # Nothing knows these: a new file or directory there runs everything.
+    "rust/ci/new_helper.py", "rust/ci/requirements-new.txt", "rust/ci/run.sh", "rust/new.py", "rust/new.toml",
+    "rust/new_tree/lib.rs", "rust/harness_support/new.py", "rust/ci/sub/test_x.py", "rust/shimmy/a.rs", "rust/daemon",
 ])
 def test_anything_else_beside_rust_and_docs_runs_everything(extra):
-    assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE], True) == [GUIDE]
-    assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE, extra], True) == []
+    assert docs_scope.rust_docs_paths([RUST_FILE, GUIDE], True) == [GUIDE]
+    assert docs_scope.rust_docs_paths([RUST_FILE, GUIDE, extra], True) == []
 
 
-def suite_inputs():
-    """Tracked rust/ files the suite lanes name, and the rust/ modules that
-    tests/ helpers (every .py there but a test file) import, transitively."""
+@pytest.mark.parametrize("path", [
+    "rust/daemon/src/storage/mod.rs", "rust/shim/src/cli_help.txt", "rust/shared/src/lib.rs", "rust/Cargo.toml",
+    "rust/Cargo.lock", "rust/.gitattributes", "rust/daemon/harness/w2e.py", "rust/cli_harness/rows/update.py",
+    "rust/cli_harness/test_telemetry_native.py", "rust/extractor_harness/goldens/contract.linux.json",
+    "rust/ci/test_body_evidence.py", "rust/ci/ci_budget_accept/2026-12-15-a.json", "rust/producer-census.json",
+    "rust/split_parity.py",
+    "rust/PORTING.md", "rust/ci/notes.md", ".github/workflows/rust.yml", "CHANGELOG.md", "changelog.d/x.md",
+])
+def test_ordinary_rust_work_beside_a_document_takes_the_skip(path):
+    assert GUIDE in docs_scope.rust_docs_paths([RUST_FILE, GUIDE, path], True)
+
+
+def imported(path, tracked):
+    """Tracked modules a Python file imports: by package, or beside itself."""
+    folder = path.split("/")[:-1]
+    for node in ast.walk(ast.parse((ROOT / path).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            modules = [alias.name.split(".") for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = folder[:len(folder) - node.level + 1] if node.level else []
+            base = [*base, *(node.module or "").split(".")] if node.module else base
+            modules = [base, *([*base, alias.name] for alias in node.names)]
+        else:
+            continue
+        for module in modules:
+            for stem in ("/".join(module), "/".join([*folder, *module])):
+                yield from {f"{stem}.py", f"{stem}/__init__.py"} & tracked
+
+
+def suite_loads():
+    """What the suite rests on under rust/: files its lanes name, files its
+    helpers (every .py in tests/ but a test file) name, everything those
+    import in turn, and the schema its test databases are built from."""
+    from rust.harness_support import schema
+
     tracked = set(subprocess.check_output(["git", "ls-files", "-z", "rust", "tests"], cwd=ROOT).decode().split("\0"))
     jobs = workflow("ci.yml")["jobs"]
     lanes = json.dumps([jobs[name] for name in sorted(PYTHON_LANES)])
     lanes += (ROOT / "ops/ci_tests.sh").read_text(encoding="utf-8")
     found = {path for path in re.findall(r"rust/[\w./-]+", lanes) if path in tracked}
-    pending = [path for path in tracked if re.fullmatch(r"tests/(?!test_)[^/]+\.py", path)]
+    helpers = [path for path in tracked if re.fullmatch(r"tests/(?!test_)[^/]+\.py", path)]
+    for path in helpers:
+        nodes = list(ast.walk(ast.parse((ROOT / path).read_text(encoding="utf-8"))))
+        prose = {id(node.value) for node in nodes if isinstance(node, ast.Expr)}  # a docstring reads nothing
+        for node in nodes:
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose:
+                found |= {name for name in re.findall(r"rust/[\w./-]+", node.value) if name in tracked}
+    pending = [*helpers, *(path for path in found if path.endswith(".py"))]
+    seen = set(pending)
     while pending:
-        path = pending.pop()
-        package = path.split("/")[:-1]
-        for node in ast.walk(ast.parse((ROOT / path).read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                modules = [alias.name.split(".") for alias in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                base = package[:len(package) - node.level + 1] if node.level else []
-                base = [*base, *(node.module or "").split(".")] if node.module else base
-                modules = [base, *([*base, alias.name] for alias in node.names)]
-            else:
-                continue
-            for module in modules:
-                stem = "/".join(module)
-                for target in {f"{stem}.py", f"{stem}/__init__.py"} & tracked - found:
-                    if target.startswith("rust/"):
-                        found.add(target)
-                        pending.append(target)
-    return found
+        new = {path for path in imported(pending.pop(), tracked) if path.startswith("rust/")} - seen
+        seen |= new
+        pending.extend(new)
+    storage = schema.STORAGE.relative_to(ROOT)
+    named = re.findall(r"[\w.]+\.(?:sql|json)", Path(schema.__file__).read_text(encoding="utf-8"))
+    found |= {f"{storage.as_posix()}/{name}" for name in named} & tracked
+    return found | {path for path in seen if path.startswith("rust/")}
 
 
-def test_every_rust_file_the_python_suite_runs_on_is_a_suite_input():
-    inputs = suite_inputs()
-    assert {"rust/ci/requirements-tests.txt", "rust/ci/requirements-evals.txt", "rust/ci/requirements-postgres.txt",
-            "rust/harness_support/database_guard.py", "rust/harness_support/_windows_fixture_acl.py",
-            "rust/cli_harness/_credential_checks.py"} <= inputs
-    assert [path for path in sorted(inputs) if not docs_scope.SUITE_INPUTS.fullmatch(path)] == [], (
-        "add these to docs_scope.SUITE_INPUTS")
-    # Rust itself is not one, so an ordinary Rust change still takes the skip.
-    for path in ("rust/shim/src/main.rs", "rust/Cargo.lock", "rust/ci/parity_scope_data.json", "rust/PORTING.md"):
-        assert not docs_scope.SUITE_INPUTS.fullmatch(path), path
+def test_the_skip_accepts_nothing_the_python_suite_loads():
+    loads = suite_loads()
+    # The derivation sees each kind: a pin, a lane's script and test, a module
+    # that test imports, a fixture's module, the schema, a source a helper reads.
+    assert {"rust/ci/requirements-tests.txt", "rust/ci/disposable_postgres.py", "rust/ci/test_pr_precheck_run.py",
+            "rust/ci/pr_precheck_run.py", "rust/ci/pr_precheck.py", "rust/ci/parity_scope.py",
+            "rust/harness_support/_windows_fixture_acl.py", "rust/cli_harness/_credential_checks.py",
+            "rust/daemon/src/storage/schema.sql", "rust/daemon/src/storage/schema_plan.json",
+            "rust/shim/src/runtime/install.rs"} <= loads
+    taken = sorted(filter(docs_scope.rust_docs_accepts, loads))
+    assert taken == [], f"the Python suite loads these: add them to docs_scope.SUITE_LOADS: {taken}"
+
+
+def test_the_skip_names_no_file_the_suite_has_stopped_loading():
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "rust"], cwd=ROOT).decode().split("\0")
+    stale = {path for path in tracked if docs_scope.SUITE_LOADS.fullmatch(path)} - suite_loads()
+    assert not stale
 
 
 def test_every_excluded_directory_runs_everything():
     for directory in DOCUMENT_DIRECTORY_EXCLUSIONS:
-        assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE, f"{directory}note.md"], True) == [], directory
+        assert docs_scope.rust_docs_paths([RUST_FILE, GUIDE, f"{directory}note.md"], True) == [], directory
 
 
 @pytest.mark.parametrize("paths", [
-    [], ["rust/first.rs"], ["rust/first.rs", "rust/PORTING.md", "CHANGELOG.md", "changelog.d/x.md"],
+    [], [RUST_FILE], [RUST_FILE, "rust/PORTING.md", "CHANGELOG.md", "changelog.d/x.md"],
     [GUIDE], [GUIDE, docs_scope.CENSUS], [GUIDE, min(RUST_PLAN_DOCS)], [GUIDE, ".github/workflows/rust.yml"],
 ])
 def test_a_diff_another_rule_decides_is_not_rust_and_docs(paths):
@@ -737,7 +779,7 @@ def test_a_diff_another_rule_decides_is_not_rust_and_docs(paths):
 
 
 def test_an_irregular_file_runs_everything():
-    assert docs_scope.rust_docs_paths(["rust/first.rs", GUIDE], False) == []
+    assert docs_scope.rust_docs_paths([RUST_FILE, GUIDE], False) == []
 
 
 @pytest.mark.parametrize("change", ["deleted", "renamed", "renamed-out", "symlink", "to-symlink", "gitlink"])
@@ -751,9 +793,9 @@ def test_how_a_document_changed_decides(repo, tmp_path, change):
         docs_scope.git("update-index", "--add", "--cacheinfo", f"160000,{before},docs/linked.md")
         docs_scope.git("commit", "-qm", "gitlink")
         docs_scope.git("commit", "-q", "--allow-empty", "-m", "next")
-        (root / "rust").mkdir()
-        (root / "rust/first.rs").write_text("x", encoding="utf-8")
-        docs_scope.git("add", "rust/first.rs")
+        (root / RUST_FILE).parent.mkdir(parents=True)
+        (root / RUST_FILE).write_text("x", encoding="utf-8")
+        docs_scope.git("add", RUST_FILE)
         docs_scope.git("commit", "-qm", "rust")
         docs_scope.git("reset", "-q", "--soft", before)
         docs_scope.git("commit", "-qm", "batch")
@@ -770,7 +812,7 @@ def test_how_a_document_changed_decides(repo, tmp_path, change):
         else:
             path.unlink()
             path.symlink_to("../../initial.txt")
-        sha = commit("rust/first.rs")
+        sha = commit(RUST_FILE)
     ci, _ = ci_outputs(root, tmp_path, batch_env(sha), before)
     if change in ("deleted", "renamed"):
         # Both sides are documents, and the old name's readers run.
@@ -783,7 +825,7 @@ def test_how_a_document_changed_decides(repo, tmp_path, change):
 @pytest.mark.parametrize("fail", ["diff", "selection", "syntax", "empty", "wrong-sha", "no-sha"])
 def test_a_batch_it_cannot_judge_runs_everything(repo, tmp_path, monkeypatch, fail):
     root, before, commit = repo
-    sha = commit("rust/first.rs", GUIDE)
+    sha = commit(RUST_FILE, GUIDE)
     env = batch_env(sha)
     assert docs_scope.rust_docs_selection(env)[0]
 
@@ -826,14 +868,14 @@ def test_a_crashed_documentation_step_runs_everything():
 @pytest.mark.parametrize("head_ref", ["docs/example", "Integrate/x", "integrated/x", ""])
 def test_only_a_batch_branch_takes_the_rust_and_docs_verdict(repo, head_ref):
     _, _, commit = repo
-    sha = commit("rust/first.rs", GUIDE)
+    sha = commit(RUST_FILE, GUIDE)
     assert docs_scope.rust_docs_selection(batch_env(sha, head_ref)) == (False, [])
 
 
 @pytest.mark.parametrize("event", ["schedule", "workflow_dispatch", "merge_group"])
 def test_no_other_event_takes_the_rust_and_docs_verdict(repo, event):
     _, _, commit = repo
-    sha = commit("rust/first.rs", GUIDE)
+    sha = commit(RUST_FILE, GUIDE)
     assert docs_scope.rust_docs_selection({**batch_env(sha), "EVENT_NAME": event}) == (False, [])
 
 
@@ -841,7 +883,7 @@ def test_no_other_event_takes_the_rust_and_docs_verdict(repo, event):
                                   "direct", "api-failure", "no-token", "forced", "with-script", "stale-before"])
 def test_a_push_skips_the_lanes_only_when_its_batch_ran_all_three_steps(repo, tmp_path, monkeypatch, case):
     root, before, commit = repo
-    sha = commit("rust/first.rs", GUIDE, *(["ops/tool.py"] if case == "with-script" else []))
+    sha = commit(RUST_FILE, GUIDE, *(["ops/tool.py"] if case == "with-script" else []))
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"ref": MASTER, "after": sha, "forced": case == "forced",
                                  "before": "2" * 40 if case == "stale-before" else before}), encoding="utf-8")
@@ -954,7 +996,7 @@ def test_the_named_steps_are_the_guards_jobs_own():
 def test_the_command_writes_the_rust_and_docs_verdict_for_ci_alone(repo, tmp_path, monkeypatch, workflow_name,
                                                                    rust_docs):
     _, _, commit = repo
-    sha = commit("rust/first.rs", GUIDE)
+    sha = commit(RUST_FILE, GUIDE)
     output = tmp_path / "output"
     for name, value in {**batch_env(sha), "GITHUB_OUTPUT": str(output)}.items():
         monkeypatch.setenv(name, value)
