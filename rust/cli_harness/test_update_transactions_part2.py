@@ -3539,6 +3539,78 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             assert _labels(path)["org.pseudolife.activation"] == current
         assert not pending.exists() and not json.loads(path.read_text()).get("pg_ups")
 
+def _return_refusal(run, args, path, selection, accepted, *messages):
+    def snapshot():
+        state = json.loads(path.read_text())
+        files = [selection, *accepted.parent.glob("*")]
+        return (stages(state), state["running"], state["images"],
+                {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in files if p.is_file()})
+
+    before = snapshot()
+    refused = run(*args)
+    assert refused.returncode == 2, refused.stdout
+    assert snapshot() == before
+    for text in messages:
+        assert text in refused.stdout, refused.stdout
+
+
+@pytest.mark.parametrize("case", ["activation", "files", "version", "receipt", "image", "removed",
+                                  "stale", "repeated", "missing-source"])
+def test_return_to_release_refusal_guidance(tmp_path, case):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    with _return_host(tmp_path) as (repo, env, path, selection):
+        def run(*args):
+            return _return_arm(repo, env, binary, [*args, "--json"])
+
+        forward = ["--return-to-release", "--tag", "0.31.0"]
+        accepted = _accepted(env)
+        state = json.loads(path.read_text())
+        labels = state["running"]["Config"]["Labels"]
+        if case == "activation":
+            labels.pop("org.pseudolife.activation")
+            message = "Check the running container, its activation labels and mounts"
+        elif case == "files":
+            files = "com.docker.compose.project.config_files"
+            labels[files] = labels[files].rsplit(",", 1)[0]
+            message = "Compare the project files, images, selections and database"
+        elif case == "version":
+            state["running_version"] = "unknown"
+            message = "Check the configured endpoint, schema and bearer"
+        else:
+            assert run(*forward).returncode == 0
+            activation = _labels(path)["org.pseudolife.activation"]
+            receipt = accepted.parent / f"return-{activation}.json"
+            record = json.loads(receipt.read_text(encoding="utf-8"))
+            rollback = ["--rollback-return", activation]
+            if case == "repeated":
+                assert run(*rollback).returncode == 0
+            state = json.loads(path.read_text())
+            if case == "receipt":
+                record["candidate"]["labels"]["org.pseudolife.activation"] = "c" * 32
+                receipt.write_text(json.dumps(record), encoding="utf-8")
+                message = "Check the receipt and any pending-return journal"
+            elif case == "image":
+                del state["images"][record["rollback"]["tag"]]
+                message = "Check the image ID, tag and overlay"
+            elif case in ("removed", "missing-source"):
+                state["canonical_missing"] = True
+                message = ("Check Docker access and the selected deployment" if case == "removed"
+                           else "Compare the project container and its activation")
+            else:
+                if case == "stale":
+                    state["running"]["Config"]["Labels"]["org.pseudolife.activation"] = "c" * 32
+                    state["config"]["services"][SERVICE]["environment"]["LATER"] = "changed"
+                else:
+                    del state["images"][record["rollback"]["tag"]]
+                message = "this rollback receipt does not match the running daemon"
+            if case != "removed":
+                forward = rollback
+        path.write_text(json.dumps(state))
+        _return_refusal(run, forward, path, selection, accepted, message)
+
+
 @pytest.mark.parametrize("case", ["rollback", "reconcile", "rerun", "endpoint", "offline", "changed", "retired"])
 def test_return_to_release_next_command(tmp_path, case):
     binary = _native_binary()
@@ -3605,7 +3677,9 @@ raise SystemExit(1)
                 other["services"][SERVICE]["labels"]["org.pseudolife.activation"] = "c" * 32
                 changed = json.dumps(other).encode()
                 accepted.write_bytes(changed)
-                assert run("--check", "--tag", "0.31.0").returncode == 2
+                _return_refusal(run, ["--check", "--tag", "0.31.0"], path, selection, accepted,
+                                "docker-compose.release-accepted.json conflicts", "Neither selection was overwritten",
+                                "Verify which activation owns the bank")
                 assert pending.read_bytes() == journal and accepted.read_bytes() == changed
                 accepted.write_bytes(original_release)
             if case == "retired":
