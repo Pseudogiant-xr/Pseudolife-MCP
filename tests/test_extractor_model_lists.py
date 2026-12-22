@@ -47,7 +47,7 @@ MODEL = r"(?:claude|gpt)-[a-z0-9][a-z0-9.-]*[a-z0-9]"
 SH, PS = "ops/install-native.sh", "ops/install-native.ps1"
 GUIDE = "docs/guide/dreaming.md"
 CONSOLE = "frontend/src/lib/dreamer.ts"
-KNOBS = "rust/daemon/harness/goldens/config-knobs.json"
+KNOBS = "rust/daemon/src/config_io/config-knobs.json"
 NATIVE = "rust/shim/src/extractor_shim/config.rs"
 AUTOSTART = {"claude": "ops/install-shim-autostart", "openai": "ops/install-codex-shim-autostart"}
 
