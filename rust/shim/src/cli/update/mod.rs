@@ -1018,6 +1018,10 @@ impl Update {
 
     pub fn execute(&mut self) -> Result<()> {
         self.o.validate()?;
+        // Removing a schedule never needs the daemon or the return lock.
+        if self.o.unschedule {
+            return unattended::unschedule(self);
+        }
         if let Some(id) = self.o.rollback_return.clone() {
             let lock = UpdateLock::acquire()?;
             lock.inherit_by_children()?;
@@ -1046,9 +1050,6 @@ impl Update {
         }
         if self.o.engine.is_some() {
             self.o.daemon_only = true;
-        }
-        if self.o.unschedule {
-            return unattended::unschedule(self);
         }
         if let Some(time) = self.o.schedule.clone() {
             return unattended::schedule(self, &time);

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "a30da3e21e210d73",
+  "fingerprint": "be0998fa7eda74da",
+  "reason": "22 December 2026. Keep the 22.1 minute estimate for this branch. Run 50964580727 job 157335144992 took about 20.6 minutes with 56 updater cases in 90.24 seconds. Seven more cases at the same mean add about 12 seconds. This estimate excludes unrelated later changes on master. Remeasure after integration."
+}

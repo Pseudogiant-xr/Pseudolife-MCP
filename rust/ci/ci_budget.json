@@ -183,8 +183,8 @@
         "estimate": "2026-11-18: rounded median of the two latest successful batch jobs (44235130748 at 29m35s and 44249447299 at 29m31s). Both attempts of 44273357010 hit the 30-minute limit before the 1,784-test selection finished, with 1,732 and 1,664 passes and 23 skips each. Native build steps took 2m53s and 3m07s, up to about two minutes over a warm build, because the restored cache lacked aws-lc-sys compiled with the new AWS_LC_SYS_NO_JITTER_ENTROPY setting. The full duration on that head is over 30 minutes and remains unmeasured. Re-measure from successful batches with the 40-minute timeout."
       },
       "test-lite-macos": {
-        "minutes": 22.197,
-        "estimate": "22 December 2026. Run 50651429582 used 1071 seconds outside the lock step. Run 50754631047 took 68.20 seconds for eight cases versus 17.98 on Linux. Scaling 40.12 seconds on Linux (77 cases including 21 Linux-only) at that ratio gives 153 seconds, about 20.4 minutes total within 22.197. Remeasure on hosted macOS."
+        "minutes": 22.1,
+        "estimate": "22 December 2026. Keep the 22.1 minute estimate for this branch. Run 50964580727 job 157335144992 took about 20.6 minutes with 56 updater cases in 90.24 seconds. Seven more cases at the same mean add about 12 seconds. This estimate excludes unrelated later changes on master. Remeasure after integration."
       },
       "frontend": {
         "minutes": 0.5

@@ -3538,3 +3538,121 @@ def test_return_to_release_scheduled_recovery(tmp_path, route, ambiguous):
             assert run(*retry).returncode == 2
             assert _labels(path)["org.pseudolife.activation"] == current
         assert not pending.exists() and not json.loads(path.read_text()).get("pg_ups")
+
+@pytest.mark.parametrize("case", ["rollback", "reconcile", "rerun", "endpoint", "offline", "changed", "retired"])
+def test_return_to_release_next_command(tmp_path, case):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    with _return_host(tmp_path, "health" if case == "offline" else "") as (repo, env, path, selection):
+        def run(*args):
+            return _return_arm(repo, env, binary, [*args, "--json"])
+
+        def installer(*args):
+            return subprocess.run([binary, "installer", "engine", *args, "--repo", str(repo)],
+                                  cwd=repo, env=env, capture_output=True, encoding="utf-8", timeout=30)
+
+        args = ["--return-to-release", "--tag", "0.31.0", "--health-retries", "1"]
+        original = selection.read_bytes()
+        accepted = _accepted(env)
+        pending = accepted.parent / "pending-return"
+        if case == "endpoint":
+            url = env.pop("PSEUDOLIFE_MCP_DAEMON_URL")
+            wrong = run(*args)
+            assert wrong.returncode == 2 and f"--daemon-url {url}" in wrong.stdout
+            assert not stages(json.loads(path.read_text())) and not pending.exists()
+            args.extend(["--daemon-url", url])
+        result = run(*args)
+        if case == "offline":
+            assert result.returncode == 1
+            journal = pending.read_bytes()
+            docker = env["PSEUDOLIFE_DOCKER"]
+            env["PSEUDOLIFE_DOCKER"] = str(_program(tmp_path / "offline", """
+import pathlib
+pathlib.Path("docker-offline").touch()
+raise SystemExit(1)
+"""))
+            failed = run("--check")
+            assert (repo / "docker-offline").exists() and pending.read_bytes() == journal
+            assert failed.returncode == 2 and "start Docker" in failed.stdout
+            env["PSEUDOLIFE_DOCKER"] = docker
+            assert "--rollback-return" in run("--check").stdout
+            assert pending.read_bytes() == journal
+            return
+        assert result.returncode == 0, result.stdout
+        activation = _labels(path)["org.pseudolife.activation"]
+        if case == "rerun":
+            repeated = run(*args)
+            assert repeated.returncode == 2 and "already release-managed" in repeated.stdout
+            assert "pseudolife-mcp update" in repeated.stdout and not pending.exists()
+            assert _labels(path)["org.pseudolife.activation"] == activation
+            assert json.loads(run().stdout)["mode"] == "release"
+            return
+        if case == "endpoint":
+            return
+        assert accepted.stat().st_mtime_ns >= selection.stat().st_mtime_ns
+        assert installer("detect").stdout.strip() == "rust"
+        original_release = accepted.read_bytes()
+        if case in ("reconcile", "changed", "retired"):
+            _edit(path, lambda s: s.update(daemon_down=True))
+            assert run("--rollback-return", activation, "--health-retries", "1").returncode != 0
+            assert pending.exists() and accepted.exists()
+            assert _labels(path)["org.pseudolife.checkout"] == str(repo)
+            _edit(path, lambda s: s.update(daemon_down=False))
+            if case == "changed":
+                journal = pending.read_bytes()
+                other = json.loads(original_release)
+                other["services"][SERVICE]["labels"]["org.pseudolife.activation"] = "c" * 32
+                changed = json.dumps(other).encode()
+                accepted.write_bytes(changed)
+                assert run("--check", "--tag", "0.31.0").returncode == 2
+                assert pending.read_bytes() == journal and accepted.read_bytes() == changed
+                accepted.write_bytes(original_release)
+            if case == "retired":
+                # Crash between the acceptance rename and journal removal.
+                accepted.rename(accepted.with_name("rolled-back-release-fixture.json"))
+            run("--check", "--tag", "0.31.0")
+        else:
+            assert run("--rollback-return", activation).returncode == 0
+        assert not pending.exists() and selection.read_bytes() == original
+        assert installer("detect").stdout.strip() == "rust-checkout"
+        _edit(path, lambda s: s.update(canonical_missing=True))
+        detected = installer("detect")
+        assert detected.returncode == 0 and detected.stdout.strip() == "rust-checkout"
+        refused = installer("prepare", "--engine", detected.stdout.strip())
+        assert refused.returncode != 0 and "--return-to-release" in refused.stderr
+        assert not accepted.exists()
+        backup, = accepted.parent.glob("rolled-back-release-*.json")
+        assert backup.read_bytes() == original_release
+        # The fixture would otherwise reuse the checkout container ID on retry.
+        _edit(path, lambda s: s.update(canonical_missing=False, replacement_id="retry-container"))
+        again = run(*args)
+        assert again.returncode == 0, again.stdout
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="systemd timer and token")
+def test_return_to_release_unschedule(tmp_path):
+    binary = _native_binary()
+    if not binary:
+        pytest.skip("set PSEUDOLIFE_UPDATE_TEST_BINARY")
+    with _return_host(tmp_path, "health") as (repo, env, path, selection):
+        def run(*args):
+            return _return_arm(repo, env, binary, [*args, "--json"])
+
+        home = Path(env["HOME"])
+        token = Path(env["PSEUDOLIFE_MCP_DATA_DIR"]) / "unattended-update.token"
+        ctl = Path(env["PATH"].split(os.pathsep)[0]) / "systemctl"
+        ctl.write_text('#!/bin/sh\necho "$2" >> "$HOME/actions"\n')
+        ctl.chmod(0o755)
+        shutil.copy2(binary, env["PSEUDOLIFE_SHIM_LAUNCHER"])
+        assert run("--schedule", "04:00").returncode == 0
+        timer, = home.rglob("*.timer")
+        assert run("--return-to-release", "--tag", "0.31.0", "--health-retries", "1").returncode == 1
+        pending = _accepted(env).parent / "pending-return"
+        journal = pending.read_bytes()
+        assert timer.exists() and token.exists()
+        assert run("--unschedule").returncode == 0
+        assert "disable" in (home / "actions").read_text()
+        assert not timer.exists() and not token.exists() and pending.read_bytes() == journal
+        assert "--rollback-return" in run("--check").stdout
+        assert run("--unschedule").returncode == 0

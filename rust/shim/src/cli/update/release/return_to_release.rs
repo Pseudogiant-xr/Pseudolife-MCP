@@ -152,6 +152,9 @@ impl Return {
     }
 
     fn checked(&self, u: &Update) -> Result<(Environment, Value)> {
+        // Compose can render config even when the engine is offline.
+        // Confirm availability without requiring a container during recovery.
+        u.daemon_present()?;
         let env = compose_environment(&[self.checkout.join("ops/.env")], &Environment::new());
         let config = engine::compose_config(
             u,
@@ -159,13 +162,49 @@ impl Return {
             &env,
             "restore the original checkout configuration before rollback",
         )?;
-        if fingerprint(&config) != self.fingerprint || self.endpoint != u.o.daemon_url {
+        if self.endpoint != u.o.daemon_url {
+            return Err(UpdateError::usage(format!(
+                "retry with the original daemon endpoint: --daemon-url {}",
+                self.endpoint
+            )));
+        }
+        if fingerprint(&config) != self.fingerprint {
             return Err(UpdateError::usage(format!(
                 "Restore the original checkout env file and overrides, then retry with --daemon-url {}",
                 self.endpoint
             )));
         }
         Ok((env, config))
+    }
+
+    // With no container the installer orders selections by timestamp.
+    // Retire our own acceptance before clearing the journal. A crash after
+    // the rename leaves no acceptance to retire on the next invocation.
+    fn retire_release(&self) -> Result<()> {
+        let accepted = engine::release_accepted();
+        let Some(selection) = engine::selection(&accepted)? else {
+            return Ok(());
+        };
+        if selection == self.candidate {
+            let backup = accepted.with_file_name(format!(
+                "rolled-back-release-{}.json",
+                uuid::Uuid::new_v4().simple()
+            ));
+            fs::rename(accepted, backup)?;
+            return Ok(());
+        }
+        // A forward cut interrupted before acceptance can still have the
+        // prior release selection. Never remove a competing writer's choice.
+        let id = self.candidate["labels"][ACTIVATION_LABEL]
+            .as_str()
+            .ok_or_else(conflict)?;
+        if !ImportRecovery::valid_activation(id)
+            || engine::selection(&accepted.with_file_name(format!("previous-release-{id}.json")))?
+                != Some(selection)
+        {
+            return Err(conflict());
+        }
+        Ok(())
     }
 
     fn verify_rollback(&self, u: &Update) -> Result<()> {
@@ -265,6 +304,9 @@ impl Update {
                     )
                 {
                     return Err(conflict());
+                }
+                if record.matches(&running, false) {
+                    record.retire_release()?;
                 }
                 fs::remove_file(pending())?;
                 return Ok(());
@@ -373,8 +415,22 @@ impl Update {
                 "finish any pending bank import and use a client at least as new as the requested release before switching",
             ));
         }
+        if !self.daemon_present()? {
+            return Err(UpdateError::usage(
+                "the checkout daemon container is missing. Restore it from the original checkout before retrying",
+            ));
+        }
         let running = engine::inspect(self, DAEMON_CONTAINER)?;
         let labels = &running["Config"]["Labels"];
+        if labels[RELEASE_LABEL].is_string()
+            && labels.get(CHECKOUT_LABEL).is_none()
+            && labels[ENGINE_LABEL] == "rust"
+        {
+            engine::validated(labels)?;
+            return Err(UpdateError::usage(
+                "this daemon is already release-managed. Run pseudolife-mcp update without --return-to-release",
+            ));
+        }
         let repo = PathBuf::from(labels[CHECKOUT_LABEL].as_str().ok_or_else(conflict)?);
         let activation = labels[ACTIVATION_LABEL]
             .as_str()
@@ -392,7 +448,10 @@ impl Update {
         }
         self.refuse_unsupported_daemon_host()?;
         let previous_release = engine::selection(&engine::release_accepted())?;
-        let before = self.daemon_health().ok_or_else(conflict)?;
+        let before = self.daemon_health();
+        // Preparation checks the published port before diagnosing missing health.
+        let prepared = self.prepare_release("rust", true, &target, before.as_ref())?;
+        let before = before.ok_or_else(conflict)?;
         let current = before["version"]
             .as_str()
             .filter(|s| plain_release(s))
@@ -402,7 +461,6 @@ impl Update {
         self.report.target = Some(target.clone());
         let schema = before["schema"].as_i64().ok_or_else(conflict)?;
         self.schema_before = Some(schema);
-        let prepared = self.prepare_release("rust", true, &target, Some(&before))?;
         let context = &prepared.context;
         let env = &prepared.env;
         let config = &prepared.config;
@@ -485,8 +543,7 @@ impl Update {
         let overlay = directory.join(format!("docker-compose.rollback-{new_id}.json"));
         let restore_service = engine::rollback_service(&running, &rollback, Some(&repo));
         engine::write_overlay(&overlay, &restore_service)?;
-        // The original acceptance still belongs to this checkout. Restoring
-        // its labels is sufficient and must not overwrite a later selection.
+        // Keep the original checkout selection intact throughout the return.
         let invoke = if cfg!(windows) { "& " } else { "" };
         let updater = std::env::current_exe()?;
         self.rollback_lines = vec![format!(
