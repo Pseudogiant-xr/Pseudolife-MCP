@@ -315,7 +315,7 @@ try {
     $reason = "$_"
     # A piece would only fill the disk; one that cannot be removed ages out.
     if (-not $copied) { Remove-Item -LiteralPath "$stateOut.part" -Force -ErrorAction SilentlyContinue }
-    Write-Warning "STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there; is the daemon running?): $reason"
+    Write-Warning "STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there): $reason. Is the daemon running, and is there room for the archive in $OutDir and in the container? The older state archives are kept until a run makes a new one."
 }
 
 # Rotation. Rejected .part artifacts age out on the same window: they are
@@ -371,7 +371,7 @@ if ($MirrorDir) {
         if ($sameFolder) { throw "the mirror is the backup folder itself" }
         if (-not $NoRotate) {
             # What a killed run left: exactly our names, and nobody has written to it for a week by
-            # the file's own time, which every machine that copies there sees alike.
+            # the file's own time.
             $partName = '^pseudolife_(memory-\d{8}-\d{6}\.sql\.gz|state-\d{8}-\d{6}\.tgz|manifest-\d{8}-\d{6}\.json)\.part$'
             try {
                 Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_*.part" -File |

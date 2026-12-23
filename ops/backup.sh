@@ -302,7 +302,7 @@ fi
 if [ "$copied" -eq 1 ] && mv -f "$state_out.part" "$state_out"; then
     echo "State volume -> $state_out"
 else
-    echo "WARNING: STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there; is the daemon running?)" >&2
+    echo "WARNING: STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there). Is the daemon running, and is there room for the archive in $OUT_DIR and in the container? The older state archives are kept until a run makes a new one." >&2
 fi
 
 # Rotation. Rejected .part artifacts age out on the same window: they are
@@ -331,8 +331,8 @@ if [ -n "$MIRROR_DIR" ]; then
         { [ -f "$MIRROR_DIR/$2" ] && [ "$(wc -c < "$MIRROR_DIR/$2")" -eq "$(wc -c < "$1")" ]; } 2>/dev/null
     }
     renamed() { whole "$1" "$2" && [ ! -e "$MIRROR_DIR/$2.part" ]; }
-    clear_old_parts() { # what a killed run left: exactly our names, and nobody has written to it for a week
-        local f # by the file's own time, which every machine that copies there sees alike
+    clear_old_parts() { # what a killed run left: exactly our names, and nobody has written to it for a week by the file's own time
+        local f
         local part_re='^pseudolife_(memory-[0-9]{8}-[0-9]{6}\.sql\.gz|state-[0-9]{8}-[0-9]{6}\.tgz|manifest-[0-9]{8}-[0-9]{6}\.json)\.part$'
         for f in "$MIRROR_DIR"/pseudolife_*.part; do
             if [[ ${f##*/} =~ $part_re ]] && [ -n "$(find "$f" -maxdepth 0 -mtime +6 2>/dev/null)" ]; then
