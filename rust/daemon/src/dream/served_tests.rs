@@ -102,6 +102,7 @@ fn only_an_older_codex_shim_is_asked_for_another_model() {
         b"[]",
         b"{}",
         br#"{"error": "upstream starting"}"#,
+        br#"{"data": [], "error": "upstream starting"}"#,
         br#"{"data": "extractor bench gpt-5.6-terra"}"#,
         br#"{"data": null}"#,
     ] {
@@ -164,7 +165,8 @@ fn the_model_changes_and_the_rest_of_the_body_stays() {
 /// never replaces what a list said.
 #[test]
 fn a_remembered_list_only_says_when_to_ask() {
-    let url = "http://127.0.0.1:9/w266-remember/v1";
+    let at = "http://127.0.0.1:9/w266-remember/v1";
+    let url = &Route::new(at, Some("a"));
     let ttl = Duration::from_secs(300);
     let old = read(&shim_0_31("gpt-5.6-terra"));
     let other = Served::default();
@@ -176,9 +178,17 @@ fn a_remembered_list_only_says_when_to_ask() {
     assert!(!asks("qwen") && !asks("gpt-6.1-terra"));
     // An older shim, with or without the URL's last slash: every name it
     // would answer with its launch model.
-    remember(&format!("{url}/"), Some(old.clone()), later(1), ttl);
+    let slash = Route::new(&format!("{at}/"), Some("a"));
+    remember(&slash, Some(old.clone()), later(1), ttl);
     assert!(known(url).unwrap().launch_retired() && asks("qwen"));
     assert!(!asks("gpt-6.1-terra"));
+    // Another key at the same URL may reach another server.
+    for key in [Some("b"), None] {
+        let route = &Route::new(at, key);
+        assert!(known(route).is_none() && !ask_first(route, "qwen"));
+        remember(route, Some(other.clone()), later(9), ttl);
+        assert!(known(url).unwrap().launch_retired());
+    }
     // An unclear answer is no list, and leaves the reason to ask.
     assert!(remember(url, None, later(2), ttl).is_none());
     assert!(!known(url).unwrap().launch_retired() && asks("qwen"));

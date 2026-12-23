@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::members_hint::{HintSlot, members_hint};
 use super::prompts;
-use super::served::{self, Answered, Served};
+use super::served::{self, Answered, Route, Served};
 use crate::config::DreamConfig;
 use crate::pyjson;
 
@@ -1254,14 +1254,12 @@ impl reqwest::dns::Resolve for GaiResolver {
 
 /// The client every extractor call uses: `no_redirect.urlopen` for the
 /// credentialed chat calls (`follow` false), plain `urlopen` for probes.
-fn http_client(timeout: Duration, follow: bool) -> Result<reqwest::Client, Raised> {
-    let policy = if follow {
-        reqwest::redirect::Policy::limited(10)
-    } else {
-        reqwest::redirect::Policy::none()
-    };
+fn http_client(
+    timeout: Duration,
+    redirects: reqwest::redirect::Policy,
+) -> Result<reqwest::Client, Raised> {
     reqwest::Client::builder()
-        .redirect(policy)
+        .redirect(redirects)
         .timeout(timeout)
         .dns_resolver(GaiResolver)
         .build()
@@ -1510,21 +1508,36 @@ async fn peek_body(mut resp: reqwest::Response) -> Vec<u8> {
 }
 
 /// A refused answer's own error line, scrubbed with the daemon's extractor
-/// keys redacted (`stall_text::safe_detail_with`): the JSON body's `detail`,
-/// `error` (a string, or an object's `message`) or `message`.
+/// keys redacted (`stall_text::safe_detail_with`).
 fn answer_detail(body: &[u8], keys: &[String]) -> Option<String> {
+    super::stall_text::safe_detail_with(&answer_line(body)?, keys)
+}
+
+/// That line whole and as sent, so never for a record: the JSON body's
+/// `detail`, `error` (a string, or an object's `message`) or `message`.
+fn answer_line(body: &[u8]) -> Option<String> {
     let answer = crate::mcp::py_loads::loads(&String::from_utf8_lossy(body))?;
     let obj = answer.as_object()?;
-    let line = obj
-        .get("detail")
+    obj.get("detail")
         .and_then(Value::as_str)
         .or_else(|| match obj.get("error")? {
             Value::String(s) => Some(s.as_str()),
             Value::Object(e) => e.get("message").and_then(Value::as_str),
             _ => None,
         })
-        .or_else(|| obj.get("message").and_then(Value::as_str))?;
-    super::stall_text::safe_detail_with(line, keys)
+        .or_else(|| obj.get("message").and_then(Value::as_str))
+        .map(str::to_string)
+}
+
+/// Whether the error line quotes OpenAI refusing the shim's Codex CLI the
+/// model: both sentences it has for a CLI too old for the model, the second
+/// also for a plan without it. Read before the line is cut for the record,
+/// since Codex may print the sentence inside an error object.
+fn codex_refused(body: &[u8]) -> bool {
+    answer_line(body).is_some_and(|line| {
+        line.contains("requires a newer version of Codex")
+            || line.contains("model is not supported when using Codex")
+    })
 }
 
 /// The extractor keys the daemon may send, primary and fallback, from the
@@ -1817,7 +1830,7 @@ impl Compat {
     /// endpoint gives a reason, else after the endpoint failed it.
     async fn post(&self, body: String) -> Result<Vec<u8>, Raised> {
         let mut retired = None;
-        if served::ask_first(&self.base_url, &self.model) {
+        if served::ask_first(&self.route(), &self.model) {
             retired = self.retired_here().await;
         }
         let mut reply = self.send(&body, retired).await;
@@ -1829,15 +1842,25 @@ impl Compat {
             }
         }
         let worked = reply.is_ok().then_some(Answered::Yes);
-        served::note_answered(&self.base_url, &self.model, worked);
+        served::note_answered(&self.route(), &self.model, worked);
         reply
     }
 
     /// The retired model this endpoint would run for this extractor's name,
     /// by a list read now.
     async fn retired_here(&self) -> Option<served::Retired> {
-        let list = read_served(&self.base_url, self.api_key.as_deref()).await?;
-        list.retired_for(&self.model)
+        read_served(&self.route()).await?.retired_for(&self.model)
+    }
+
+    fn route(&self) -> Route {
+        Route::new(&self.base_url, self.api_key.as_deref())
+    }
+
+    /// `fetch_served_model` (`memory/dream.py:2143-2166`): the first model id
+    /// of `GET {base_url}/models`, which is what a shim answers its aliases
+    /// with; cached for five minutes, an unclear answer for less.
+    pub async fn served_model(&self) -> Option<String> {
+        fetch_served(&self.route()).await.first
     }
 
     /// POST the body as `no_redirect.urlopen` sends it, for `retired`'s
@@ -1854,7 +1877,7 @@ impl Compat {
             return Err(refused);
         }
         // `no_redirect.urlopen`: a redirect is an HTTPError with its own code.
-        let client = http_client(timeout, false)?;
+        let client = http_client(timeout, reqwest::redirect::Policy::none())?;
         let mut req = client
             .post(&url)
             .header("content-type", "application/json")
@@ -1885,7 +1908,7 @@ impl Compat {
                 .collect();
             raised.detail = answer_detail(&peek, &keys);
             raised.model_unserved = model_unserved(code, &peeked, asked);
-            raised.codex_refused = super::stall_text::codex_refused(&peeked);
+            raised.codex_refused = codex_refused(&peek);
             return Err(raised);
         }
         capped_body(resp, MAX_ANSWER_BODY).await
@@ -1897,13 +1920,13 @@ impl Compat {
     /// what it answers is about that model. It waits as long as a dream's
     /// call would, since it queues behind the call the shim is making.
     async fn answers(&self, list: &Served) -> Answered {
-        if let Some(said) = served::answered(&self.base_url, &self.model) {
+        if let Some(said) = served::answered(&self.route(), &self.model) {
             return said;
         }
         let body = self.body("Reply with exactly: OK", "ping");
         let sent = self.send(&body, list.retired_for(&self.model)).await;
         let Err(raised) = sent else {
-            served::note_answered(&self.base_url, &self.model, Some(Answered::Yes));
+            served::note_answered(&self.route(), &self.model, Some(Answered::Yes));
             return Answered::Yes;
         };
         let refused = matches!(raised.cause, Cause::Http(_));
@@ -1914,7 +1937,7 @@ impl Compat {
         let said = Answered::No(cause);
         // Only an answer is a no to remember; silence is asked again.
         if refused {
-            served::note_answered(&self.base_url, &self.model, Some(said.clone()));
+            served::note_answered(&self.route(), &self.model, Some(said.clone()));
         }
         said
     }
@@ -2922,15 +2945,15 @@ pub async fn build_extractor_with_fallback_using(
 /// every model. The list is read now, and once more after `delay` when the
 /// answer is unclear.
 async fn tests_a_retired_model(primary: &Compat, cause: &ProbeCause, delay: f64) -> Option<Served> {
-    use super::stall_text::cause::{CLI_ERROR, CODEX_REFUSED_MODEL};
-    if ![CLI_ERROR, CODEX_REFUSED_MODEL].contains(&cause.cause) {
+    use super::stall_text::cause::{CLI_ERROR, CODEX_REFUSED_SHIM_MODEL};
+    if ![CLI_ERROR, CODEX_REFUSED_SHIM_MODEL].contains(&cause.cause) {
         return None;
     }
-    let read = async || read_served(&primary.base_url, primary.api_key.as_deref()).await;
-    let mut list = read().await;
+    let route = primary.route();
+    let mut list = read_served(&route).await;
     if let (None, Ok(delay)) = (&list, Duration::try_from_secs_f64(delay)) {
         tokio::time::sleep(delay).await;
-        list = read().await;
+        list = read_served(&route).await;
     }
     list.filter(Served::launch_retired)
 }
@@ -3071,18 +3094,35 @@ pub async fn build_extractor_with_fallback(cfg: &DreamConfig) -> Result<Built, S
 /// A plain `urllib.request.urlopen` GET: redirects followed. A URL with
 /// userinfo fails as urllib fails it, without connecting.
 async fn get(url: &str, timeout: f64) -> Result<(u16, Vec<u8>), Raised> {
-    get_with(url, timeout, None).await
+    get_as(url, timeout, reqwest::redirect::Policy::limited(10), None).await
 }
 
-/// [`get`], with a key when one is given: then no redirect is followed, so
-/// the key reaches no other host, as [`Compat::post`] keeps it.
-async fn get_with(url: &str, timeout: f64, key: Option<&str>) -> Result<(u16, Vec<u8>), Raised> {
+/// [`get`] with an endpoint's own key. Only redirects within its origin are
+/// followed, so the key reaches no other server.
+async fn get_with_key(url: &str, timeout: f64, key: &str) -> Result<(u16, Vec<u8>), Raised> {
+    let same_origin = reqwest::redirect::Policy::custom(|attempt| {
+        let within = |from: &reqwest::Url| from.origin() == attempt.url().origin();
+        if attempt.previous().len() <= 10 && attempt.previous().iter().all(within) {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
+    get_as(url, timeout, same_origin, Some(key)).await
+}
+
+async fn get_as(
+    url: &str,
+    timeout: f64,
+    redirects: reqwest::redirect::Policy,
+    key: Option<&str>,
+) -> Result<(u16, Vec<u8>), Raised> {
     let timeout = Duration::try_from_secs_f64(timeout)
         .map_err(|_| Raised::other("ValueError", "invalid timeout"))?;
     if let Some(refused) = userinfo_refusal(url) {
         return Err(refused);
     }
-    let mut request = http_client(timeout, key.is_none())?.get(url);
+    let mut request = http_client(timeout, redirects)?.get(url);
     if let Some(key) = key {
         request = request.header("authorization", format!("Bearer {key}"));
     }
@@ -3149,8 +3189,8 @@ fn probe_answer_cause(path: &str, code: u16, body: &[u8], keys: &[String]) -> Pr
         // A bare 401/403 to the probe's GET, which sends no key.
         c::PROBE_REFUSED
     } else if status.as_deref() == Some("cli_error") {
-        if super::stall_text::codex_refused(&String::from_utf8_lossy(peek)) {
-            c::CODEX_REFUSED_MODEL
+        if codex_refused(peek) {
+            c::CODEX_REFUSED_SHIM_MODEL
         } else {
             c::CLI_ERROR
         }
@@ -3377,33 +3417,31 @@ fn fallback_warning_text(mode: &str, primary_usable: bool) -> &'static str {
     }
 }
 
-/// `fetch_served_model` (`memory/dream.py:2143-2166`): the first model id
-/// of `GET {base_url}/models`, which is what a shim answers its aliases
-/// with; cached per URL for five minutes, a read nobody answered for less.
-pub async fn fetch_served_model(base_url: &str) -> Option<String> {
-    fetch_served(base_url).await.first
-}
-
-async fn fetch_served(base_url: &str) -> Served {
-    match served::known(base_url) {
+/// The route's list, from memory while that is fresh.
+async fn fetch_served(route: &Route) -> Served {
+    match served::known(route) {
         Some(served) => served,
-        None => read_served(base_url, None).await.unwrap_or_default(),
+        None => read_served(route).await.unwrap_or_default(),
     }
 }
 
-/// `GET {base_url}/models` now. `None` when the answer is unclear; a server
-/// that has no such page has an empty list. `key` is the one this endpoint's
-/// calls carry anyway, for a shim behind a proxy that asks for it.
-async fn read_served(base_url: &str, key: Option<&str>) -> Option<Served> {
+/// `GET {base_url}/models` now, asked without a key as every probe is, and
+/// again with the route's own when the server wants one. `None` when the
+/// answer is unclear; a server that has no such page has an empty list.
+async fn read_served(route: &Route) -> Option<Served> {
     let asked = Instant::now();
-    let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let list = match get_with(&url, 1.5, key).await {
+    let url = format!("{}/models", route.url);
+    let mut answer = get(&url, 1.5).await;
+    if let (Ok((401 | 403, _)), Some(key)) = (&answer, &route.key) {
+        answer = get_with_key(&url, 1.5, key).await;
+    }
+    let list = match answer {
         Ok((status, body)) if (200..300).contains(&status) => Served::read(&body),
         Ok((404 | 405 | 501, _)) => Some(Served::default()),
         _ => None,
     };
     let ttl = Duration::from_secs_f64(SERVED_MODEL_TTL);
-    served::remember(base_url, list, asked, ttl)
+    served::remember(route, list, asked, ttl)
 }
 
 /// `data.get("data") or []`, then the first entry's truthy `id` as `str()`.
@@ -3425,14 +3463,17 @@ pub async fn status_extractor_fields(
 ) -> Map<String, Value> {
     let r = resolve_endpoints(cfg);
     let has_fallback = r.has_fallback();
-    let (served, note) = match (&r.primary_url, &r.primary_model) {
+    // The calls' own route, so what they learned is what the status tells.
+    let primary = build_extractor(cfg);
+    let route = primary.as_compat().map(Compat::route);
+    let (served, note) = match (&route, &r.primary_model) {
         // An alias or a retired id: the names a shim is set up with. For
         // any other the endpoint is not asked, and what a call already
         // learned of it is told.
-        (Some(url), Some(model)) if !url.is_empty() => {
+        (Some(route), Some(model)) => {
             let served = match served::may_be_retired(model) {
-                true => fetch_served(url).await,
-                false => served::known(url).unwrap_or_default(),
+                true => fetch_served(route).await,
+                false => served::known(route).unwrap_or_default(),
             };
             let note = served.note(model);
             let alias = ALIAS_MODEL_NAMES.contains(&model.as_str());
@@ -3476,6 +3517,7 @@ pub async fn status_extractor_fields(
                 .filter(|e| !e.is_empty())
         ),
     );
+    use super::stall_text::cause;
     let healthy = match r.primary_url.as_deref() {
         Some(_) if has_fallback && crate::mutants::active("mcp-dream-status-no-probe") => {
             Some(true)
@@ -3485,18 +3527,17 @@ pub async fn status_extractor_fields(
                 None => Some(true),
                 // The status makes no model call: what the last one said, or
                 // not known yet.
-                Some(cause)
-                    if [
-                        super::stall_text::cause::CLI_ERROR,
-                        super::stall_text::cause::CODEX_REFUSED_MODEL,
-                    ]
-                    .contains(&cause.cause)
-                        && fetch_served(url).await.launch_retired() =>
-                {
-                    let model = r.primary_model.as_deref().unwrap_or("");
-                    served::answered(url, model).map(|said| said == Answered::Yes)
-                }
-                Some(_) => Some(false),
+                Some(cause) => match &route {
+                    Some(route)
+                        if [cause::CLI_ERROR, cause::CODEX_REFUSED_SHIM_MODEL]
+                            .contains(&cause.cause)
+                            && fetch_served(route).await.launch_retired() =>
+                    {
+                        let model = r.primary_model.as_deref().unwrap_or("");
+                        served::answered(route, model).map(|said| said == Answered::Yes)
+                    }
+                    _ => Some(false),
+                },
             }
         }
         _ => None,

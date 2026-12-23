@@ -927,16 +927,16 @@ stall record and reports it:
   - for a stall that stops dreams, only when no pass is due (a due pass
     runs next and is the better witness), the stall names the primary's
     URL, and the check disproves its cause: one the primary's own probe
-    recorded (`signed_out`, `probe_refused`, `cli_error`, or the probe's
-    own HTTP or transport failure, also when the fallback then failed
-    too), or the extract call not reaching the endpoint
+    recorded (`signed_out`, `probe_refused`, `cli_error`,
+    `codex_refused_shim_model`, or the probe's own HTTP or transport failure,
+    also when the fallback then failed too), or the extract call not reaching the endpoint
     (`connection_refused` and `unresolved` always; `timeout` and
     `unreachable` only when the failure struck while connecting, which the
     dream result's `extractor_error` marks by leaving out `connected:
     true`). A timeout the request's own timer reports (the whole request
     ran out, not the connection attempt) counts as after connecting, so it
     never closes on a check. A timeout or reset after connecting, what the
-    endpoint answered (`model_not_served`, `codex_refused_model`,
+    endpoint answered a dream's call (`model_not_served`, `codex_refused_model`,
     `http_error`, `bad_reply`, `bad_output`, `auth_refused`) and `overdue` wait for the next dream,
     and so does a stall about the fallback alone (`extractor_mode`
     `fallback`, `endpoint_role: "fallback"`), whatever its URL.
@@ -991,8 +991,9 @@ stall record and reports it:
   the extractor mode to `primary`), `connection_refused`, `timeout`, `unresolved` (the host name does not
   resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `codex_refused_model`
-  (OpenAI refused the shim's Codex CLI the model: the CLI is too old for it, or
-  the plan has no such model), `model_not_served` (a
+  (OpenAI refused the shim's Codex CLI the model a call named: the CLI is too
+  old for it, or the plan has no such model), `codex_refused_shim_model` (the
+  same for the shim's own model, which its `/health` tests), `model_not_served` (a
   400 or 404 whose answer names the requested model as not served; `model`
   names it; the lines name it only when it is not a file path (one that
   starts with a slash, a tilde, `./`, `../`, a drive letter or a `file:`

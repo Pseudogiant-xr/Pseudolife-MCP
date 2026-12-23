@@ -31,6 +31,8 @@ struct Server {
     lists: Vec<(u16, Vec<u8>)>,
     /// A proxy in front asks for the key `k`, also for `/models`.
     locked: bool,
+    /// It sends `/models` on to this URL.
+    moved: Option<String>,
     launch: Option<&'static str>,
     cli: Cli,
 }
@@ -63,6 +65,7 @@ fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpo
     let server = Arc::new(Mutex::new(Server {
         lists: vec![(list.0, list.1.to_vec())],
         locked: false,
+        moved: None,
         launch,
         cli,
     }));
@@ -77,8 +80,12 @@ fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpo
             }
             let (status, answer, wait) = answer(&state, &seen, &line, &body);
             std::thread::sleep(Duration::from_millis(wait));
+            let to = match status {
+                308 => format!("Location: {}\r\n", String::from_utf8_lossy(&answer)),
+                _ => String::new(),
+            };
             let head = format!(
-                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status} X\r\n{to}Content-Length: {}\r\nConnection: close\r\n\r\n",
                 answer.len()
             );
             let _ = stream.write_all(head.as_bytes());
@@ -99,9 +106,19 @@ fn answer(
     let json = |status: u16, body: Value| (status, body.to_string().into_bytes(), 0);
     if line.starts_with("GET /v1/models") {
         seen.lock().unwrap().push("GET /models".into());
-        let key = line.to_ascii_lowercase();
-        if server.locked && !key.contains("authorization: bearer k\r\n") {
+        let head = line.to_ascii_lowercase() + "\r\n";
+        if head.contains("authorization:") {
+            seen.lock().unwrap().push("with the key".into());
+        }
+        if server.locked && !head.contains("authorization: bearer k\r\n") {
             return json(401, json!({"detail": "no key"}));
+        }
+        if let Some(to) = server
+            .moved
+            .as_ref()
+            .filter(|_| line.starts_with("GET /v1/models "))
+        {
+            return (308, to.clone().into_bytes(), 0);
         }
         let list = match server.lists.len() {
             1 => server.lists[0].clone(),
@@ -228,7 +245,7 @@ async fn every_call_asks_an_older_shim_for_the_successor() {
     // One judge on the alias and one on its successor are one model, so the
     // two-vote check must see the same name for both.
     assert_eq!(
-        fetch_served_model(&shim.url).await.as_deref(),
+        primary.served_model().await.as_deref(),
         Some("gpt-6.1-terra")
     );
 }
@@ -250,15 +267,34 @@ async fn any_name_an_older_shim_does_not_know_reaches_the_successor() {
     }
 }
 
-/// The list is asked for with the key the calls carry.
+/// The list is asked for as every probe asks, and with the key the calls
+/// carry only when the server wants one, which reaches no other server.
 #[tokio::test]
 async fn a_shim_behind_a_proxy_that_asks_for_a_key_is_known_too() {
+    let keyed = |url: &str| Compat::new(url, "extractor", Some("k".into()), 64, 10.0, None);
+    let open = older_shim(Cli::Works);
+    dream(&keyed(&open.url)).await.unwrap();
+    assert_eq!(open.seen(), TERRA);
     let shim = older_shim(Cli::Works);
     shim.now(|s| s.locked = true);
-    let key = Some("k".to_string());
-    let primary = Compat::new(&shim.url, "extractor", key, 64, 10.0, None);
-    dream(&primary).await.unwrap();
-    assert_eq!(shim.seen(), TERRA);
+    dream(&keyed(&shim.url)).await.unwrap();
+    let unlocked = ["GET /models", "GET /models", "with the key", TERRA[1]];
+    assert_eq!(shim.seen(), unlocked);
+    // Sent on within the same server, the key goes along.
+    let moved = older_shim(Cli::Works);
+    moved.now(|s| (s.locked, s.moved) = (true, Some("/v1/models/".into())));
+    dream(&keyed(&moved.url)).await.unwrap();
+    let seen = moved.seen();
+    assert_eq!(seen.last().unwrap(), TERRA[1]);
+    assert_eq!(seen.iter().filter(|s| *s == "with the key").count(), 2);
+    // Sent on to another, it does not, and the answer stays unclear.
+    let other = older_shim(Cli::Works);
+    let away = endpoint(NO_PAGE, None, Cli::Works);
+    let to = format!("{}/models", other.url);
+    away.now(|s| (s.locked, s.moved) = (true, Some(to)));
+    dream(&keyed(&away.url)).await.unwrap();
+    assert_eq!(other.seen(), Vec::<String>::new());
+    assert_eq!(away.seen().last().unwrap(), "extractor -> extractor");
 }
 
 /// An unclear answer to `/models` changes nothing and settles nothing.
@@ -475,7 +511,8 @@ async fn only_the_check_s_own_error_gives_up_an_older_shim() {
     // later answer to `/models` can turn it into a question about another.
     let list = shim_0_31("gpt-5.6-terra");
     let error: (u16, &[u8]) = (200, br#"{"error": "upstream starting"}"#);
-    for unclear in [BUSY, error] {
+    let both: (u16, &[u8]) = (200, br#"{"data": [], "error": "upstream starting"}"#);
+    for unclear in [BUSY, error, both] {
         let shim = older_shim(Cli::Works);
         let unclear = (unclear.0, unclear.1.to_vec());
         shim.now(|s| s.lists = vec![unclear.clone(), (200, list.clone()), unclear]);
@@ -546,16 +583,16 @@ async fn a_codex_cli_too_old_for_the_successor_is_named_as_the_cause() {
     let (_, which, probe) = build(&config(&shim.url, "extractor", Some(&sidecar.url))).await;
     assert_eq!(which, "fallback");
     assert_eq!(probe.unwrap().cause, cause::CODEX_REFUSED_MODEL);
-    // A health check of this release's shim that failed on it, in either of
+    // A health check that failed on the shim's own model, in either of
     // OpenAI's sentences; one that only mentions Codex is not that.
     for (said, want) in [
         (
             "The 'gpt-6.1-terra' model requires a newer version of Codex.",
-            cause::CODEX_REFUSED_MODEL,
+            cause::CODEX_REFUSED_SHIM_MODEL,
         ),
         (
             "The 'x' model is not supported when using Codex with a ChatGPT account.",
-            cause::CODEX_REFUSED_MODEL,
+            cause::CODEX_REFUSED_SHIM_MODEL,
         ),
         ("a newer version of Codex is available", cause::CLI_ERROR),
     ] {
@@ -564,6 +601,11 @@ async fn a_codex_cli_too_old_for_the_successor_is_named_as_the_cause() {
         let probe = probe_answer_cause("/health", 503, body.as_bytes(), &[]);
         assert_eq!(probe.cause, want, "{said}");
     }
+    // Only the error itself counts, not a help text beside it.
+    let sentence = "The 'x' model requires a newer version of Codex.";
+    let queue = json!({"error": "queue full", "help": sentence}).to_string();
+    let nested = json!({"error": {"message": sentence}}).to_string();
+    assert!(!codex_refused(queue.as_bytes()) && codex_refused(nested.as_bytes()));
 }
 
 /// The dream status passes on a shim's own sentence about the model it is
