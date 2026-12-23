@@ -12,6 +12,10 @@ fn help_aliases_ignore_trailing_arguments_before_daemon_attachment() {
         vec!["--help"],
         vec!["help", "anything"],
         vec!["--help", "--invalid"],
+        vec!["shim", "--help"],
+        vec!["shim", "-h"],
+        vec!["channel", "--help"],
+        vec!["channel", "-h"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_pseudolife-stdio"))
             .args(arguments)
