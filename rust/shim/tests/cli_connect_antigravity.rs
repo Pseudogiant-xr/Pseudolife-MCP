@@ -978,7 +978,10 @@ fn the_named_command_finishes_a_run_that_stopped_before_antigravity() {
             let plain = home.connect(&bank.url, &args);
             exits(&plain, 0);
             let told = out(&plain);
-            assert!(told.contains("  manual   antigravity registration"), "{told}");
+            assert!(
+                told.contains("  manual   antigravity registration"),
+                "{told}"
+            );
             if given {
                 // It names the file the user gave, never the entry's own.
                 assert!(
@@ -987,7 +990,10 @@ fn the_named_command_finishes_a_run_that_stopped_before_antigravity() {
                 );
                 assert!(!told.contains("the entry's own token"), "{told}");
             } else {
-                assert!(told.contains("which sends the entry's own token to"), "{told}");
+                assert!(
+                    told.contains("which sends the entry's own token to"),
+                    "{told}"
+                );
             }
             assert_eq!(std::fs::read(home.config()).unwrap(), before);
             assert_eq!(bank.tokens(), sent);
@@ -1227,7 +1233,10 @@ fn an_entry_replaced_right_after_the_write_is_reported() {
             json!({"command": "/opt/mine", "args": [], "env": {}}),
             "a customised entry, left as it is",
         ),
-        (Value::Null, "it is gone. To have it again, rerun the installer"),
+        (
+            Value::Null,
+            "it is gone. To have it again, rerun the installer",
+        ),
         (json!("disabled"), "for a setting such as disabled"),
         (json!("token"), "is missing. Give it another"),
     ] {
@@ -1270,13 +1279,7 @@ fn an_entry_replaced_right_after_the_write_is_reported() {
             .unwrap();
         assert_eq!(row["state"], "manual");
         assert_eq!(row["detail"], report["error"]);
-        assert!(
-            row["detail"]
-                .as_str()
-                .unwrap()
-                .contains(says),
-            "{row}"
-        );
+        assert!(row["detail"].as_str().unwrap().contains(says), "{row}");
         if replacement == "token" {
             assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
         } else if replacement == "disabled" {
