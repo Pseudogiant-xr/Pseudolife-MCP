@@ -318,26 +318,6 @@ try {
     Write-Warning "STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there; is the daemon running?): $reason"
 }
 
-function Test-Gzip([string]$Path) { # whether it reads to its end; .NET does not mind a cut one, so the size at its end decides
-    try {
-        $in = [IO.File]::OpenRead($Path)
-        try {
-            $gz = [IO.Compression.GZipStream]::new($in, [IO.Compression.CompressionMode]::Decompress, $true)
-            $buffer = [byte[]]::new(1MB); [long]$size = 0
-            while (($read = $gz.Read($buffer, 0, $buffer.Length)) -gt 0) { $size += $read }
-            $end = [byte[]]::new(4)
-            $null = $in.Seek(-4, [IO.SeekOrigin]::End); $null = $in.Read($end, 0, 4)
-            return $size -gt 0 -and [BitConverter]::ToUInt32($end, 0) -eq $size % 4294967296
-        } finally { $in.Dispose() }
-    } catch { return $false }
-}
-function Get-LastState($folder) { # when this run made no state tar, the newest one there that reads to the end
-    if (Test-Path -LiteralPath $stateOut) { return }
-    foreach ($f in @(Get-ChildItem -LiteralPath $folder -Filter "pseudolife_state-*.tgz" | Sort-Object Name -Descending)) {
-        if (Test-Gzip $f.FullName) { return $f.Name }
-    }
-}
-
 # Rotation. Rejected .part artifacts age out on the same window: they are
 # kept as evidence (see the completeness check above), but a dump that keeps
 # failing must not pile up full-size files forever on a machine that is
@@ -345,16 +325,22 @@ function Get-LastState($folder) { # when this run made no state tar, the newest 
 # `*.sql.gz` does NOT match `*.sql.gz.part` — which is also why a rejected
 # artifact cannot masquerade as a backup. A held row-count gate skips it all,
 # and so does -NoRotate.
-# The last whole state tar stays whatever its age, here and on the mirror.
+# A run that made no state tar removes none, here and on the mirror, so the
+# last one stays whatever its age.
+$keepStates = if (Test-Path -LiteralPath $stateOut) { "" } else { "pseudolife_state-*.tgz" }
 if ($rotation -ne "held" -and -not $NoRotate) {
     try {
-        $keep = Get-LastState $OutDir
         $stuck = $null
         foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_memory-*.sql.gz.part",
                          "pseudolife_state-*.tgz", "pseudolife_state-*.tgz.part", "pseudolife_manifest-*.json") {
             Get-ChildItem $OutDir -Filter $pat |
-                Where-Object { $_.Name -notlike $own -and $_.Name -ne $keep -and $_.LastWriteTime -lt $cutoff } |
-                ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force } catch { $stuck = "$_" } }
+                Where-Object { $_.Name -notlike $own -and $_.Name -notlike $keepStates -and $_.LastWriteTime -lt $cutoff } |
+                ForEach-Object {
+                    try {
+                        if ($_.PSIsContainer) { throw "$($_.FullName) is a folder" } # Remove-Item could ask
+                        Remove-Item -LiteralPath $_.FullName -Force
+                    } catch { $stuck = "$_" }
+                }
         }
         if ($stuck) { throw $stuck }
     } catch {
@@ -388,7 +374,7 @@ if ($MirrorDir) {
             # the file's own time, which every machine that copies there sees alike.
             $partName = '^pseudolife_(memory-\d{8}-\d{6}\.sql\.gz|state-\d{8}-\d{6}\.tgz|manifest-\d{8}-\d{6}\.json)\.part$'
             try {
-                Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_*.part" |
+                Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_*.part" -File |
                     Where-Object { $_.Name -match $partName -and $_.LastWriteTime -lt (Get-Date).AddDays(-7) } |
                     Remove-Item -Force -ErrorAction SilentlyContinue
             } catch { } # they only take space
@@ -434,7 +420,6 @@ if ($MirrorDir) {
     }
     if ($onMirror -and $rotation -ne "held" -and -not $NoRotate) {
         try {
-            $keep = Get-LastState $MirrorDir
             $stuck = $null
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
@@ -445,12 +430,15 @@ if ($MirrorDir) {
                     $older | Where-Object { $_.LastWriteTime -lt $cutoff }
                 }
                 foreach ($f in @($older)) {
-                    if ($f.Name -like $own -or $f.Name -eq $keep) { continue }
+                    if ($f.Name -like $own -or $f.Name -like $keepStates) { continue }
                     # A state tar or manifest goes with its dump, never before it,
                     # nor while another run is still copying that dump.
                     $dump = $f.FullName -replace 'pseudolife_[a-z]+-([^\\/]*)\.(tgz|json)$', 'pseudolife_memory-$1.sql.gz'
                     if ($dump -ne $f.FullName -and ((Test-Path -LiteralPath "$dump.part") -or (Test-Path -LiteralPath $dump))) { continue }
-                    try { Remove-Item -LiteralPath $f.FullName -Force } catch { $stuck = "$_" }
+                    try {
+                        if ($f.PSIsContainer) { throw "$($f.FullName) is a folder" }
+                        Remove-Item -LiteralPath $f.FullName -Force
+                    } catch { $stuck = "$_" }
                 }
             }
             if ($stuck) { throw $stuck }

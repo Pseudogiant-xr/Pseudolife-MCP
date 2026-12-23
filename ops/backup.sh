@@ -287,9 +287,12 @@ fi
 state_out="$OUT_DIR/pseudolife_state-$stamp.tgz"
 state_tmp="/tmp/pl_state-$stamp.tgz"
 copied=0
+state_tmp_gone() { docker exec "$DAEMON_CONTAINER" rm -f "$state_tmp" > /dev/null 2>&1 || true; }
+trap state_tmp_gone EXIT # also when the run is cancelled meanwhile
 if docker exec "$DAEMON_CONTAINER" sh -c "tar czf $state_tmp -C /data ." \
     && docker cp "$DAEMON_CONTAINER:$state_tmp" "$state_out.part"; then copied=1; fi
-docker exec "$DAEMON_CONTAINER" rm -f "$state_tmp" > /dev/null 2>&1 || true
+state_tmp_gone
+trap - EXIT
 if [ "$copied" -eq 0 ] || [ ! -s "$state_out.part" ]; then
     # A piece would only fill the disk; one that cannot be removed ages out.
     copied=0; rm -f "$state_out.part" 2>/dev/null || true
@@ -302,24 +305,17 @@ else
     echo "WARNING: STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there; is the daemon running?)" >&2
 fi
 
-last_state() { # $1 = folder; when this run made no state tar, its newest one there that reads to the end
-    local files i
-    [ ! -e "$state_out" ] || return 0
-    files=("$1"/pseudolife_state-*.tgz)
-    for ((i = ${#files[@]} - 1; i >= 0; i--)); do
-        if gzip -t "${files[i]}" 2>/dev/null; then echo "${files[i]##*/}"; return 0; fi
-    done
-}
-
 # Rotation. Rejected .part artifacts age out on the same window: they are
 # kept as evidence (see the completeness check above), but a dump that keeps
 # failing must not pile up full-size files forever on a machine that is
 # already having a bad day. A held row-count gate skips it all, and so does
 # --no-rotate: a restore's safety backup must not remove what it restores.
-# The last whole state tar stays whatever its age, here and on the mirror.
+# A run that made no state tar removes none, here and on the mirror, so the
+# last one stays whatever its age.
+keep_states=""
+[ -e "$state_out" ] || keep_states='pseudolife_state-*.tgz'
 if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
-    keep="$(last_state "$OUT_DIR" | sed 's/[][*?\\]/\\&/g')" # find reads a pattern
-    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_state-*.tgz.part' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" ! -name "$keep" -mtime +"$KEEP_DAYS" -delete \
+    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_state-*.tgz.part' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" ! -name "$keep_states" -mtime +"$KEEP_DAYS" -exec rm -f {} + \
         || echo "WARNING: could not remove older backups from $OUT_DIR" >&2
 fi
 
@@ -376,7 +372,6 @@ if [ -n "$MIRROR_DIR" ]; then
     if mirror_the_set; then
         if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
             rotated=1
-            keep="$(last_state "$MIRROR_DIR")"
             for pat in 'pseudolife_memory-*.sql.gz' 'pseudolife_state-*.tgz' 'pseudolife_manifest-*.json'; do
                 files=("$MIRROR_DIR"/$pat) # oldest first
                 over=$((${#files[@]} - MIRROR_KEEP))
@@ -388,9 +383,9 @@ if [ -n "$MIRROR_DIR" ]; then
                         [ -e "$f" ] && [ -n "$(find "$f" -maxdepth 0 -mtime +"$KEEP_DAYS")" ] || continue
                     fi
                     n="${f##*/}"
-                    # shellcheck disable=SC2254  # $own is a pattern
+                    # shellcheck disable=SC2254  # $own and $keep_states are patterns
                     case "$n" in
-                        $own | "$keep") continue ;;
+                        $own | $keep_states) continue ;;
                         pseudolife_memory-*) ;;
                         *)  # A state tar or manifest goes with its dump, never before it,
                             # nor while another run is still copying that dump.
