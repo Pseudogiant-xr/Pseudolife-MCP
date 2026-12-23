@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import datetime
 from functools import partial
 import json
 import os
@@ -45,6 +46,11 @@ CATALOGUE = "ops/extractor_catalogue.toml"
 COMMAND = "python ops/gen_extractor_catalogue.py"
 FAMILIES = {"claude": re.compile(r"claude-[a-z0-9][a-z0-9.-]*[a-z0-9]"),
             "openai": re.compile(r"gpt-[a-z0-9][a-z0-9.-]*[a-z0-9]")}
+# Levels the Claude CLI takes; the Codex CLI's differ only at the ends.
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Not strftime's month names, which follow the host's locale.
+MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+          "November", "December")
 MODE_ID = re.compile(r"[a-z][a-z-]*[a-z]")
 # Text an installer prints inside a double-quoted string, where sh and
 # PowerShell would expand or end on these. PowerShell also ends a double-
@@ -70,6 +76,8 @@ class Family:
     autostart_note: str
     shims_first: str | None
     models: tuple[dict, ...]
+    default_effort: str | None = None
+    retired: tuple[dict, ...] = ()
 
     @property
     def ids(self) -> list[str]:
@@ -179,8 +187,10 @@ def load(root: Path = ROOT) -> Catalogue:
         table = data["family"][key]
         if not isinstance(table, dict):
             raise CatalogueError(f"[family.{key}] is not a table")
-        _fields(f"[family.{key}]", {k: v for k, v in table.items() if k != "model"},
-                {"default", "default_decision", "autostart_note"}, {"shims_first"})
+        _fields(f"[family.{key}]", {k: v for k, v in table.items() if k not in ("model", "retired")},
+                {"default", "default_decision", "autostart_note"}, {"shims_first", "default_effort"})
+        if table.get("default_effort", EFFORTS[0]) not in EFFORTS:
+            raise CatalogueError(f"[family.{key}].default_effort must be one of {', '.join(EFFORTS)}")
         if table["autostart_note"].split("\n")[0].count("{installer}") != 1:
             raise CatalogueError(f"[family.{key}].autostart_note must name {{installer}} once, on its first line")
         models = table.get("model")
@@ -199,15 +209,34 @@ def load(root: Path = ROOT) -> Catalogue:
                 if "\n" in model[field]:
                     raise CatalogueError(f"{where}.{field} must be one line")
         family = Family(key, table["default"], table["default_decision"], table["autostart_note"],
-                        table.get("shims_first"), tuple(models))
+                        table.get("shims_first"), tuple(models), table.get("default_effort"),
+                        tuple(table.get("retired", [])))
         for field in ("default", "shims_first"):
             if table.get(field) is not None and table[field] not in family.ids:
                 raise CatalogueError(f"[family.{key}].{field} {table[field]!r} is not one of its models")
         if family.default not in family.decision:
             raise CatalogueError(f"[family.{key}].default_decision does not name the default {family.default}")
+        for index, gone in enumerate(family.retired):
+            where = f"[[family.{key}.retired]] {index + 1}"
+            _fields(where, gone, {"id", "successor", "retired_on"})
+            if not pattern.fullmatch(gone["id"]) or gone["id"] in seen:
+                raise CatalogueError(f"{where}: {gone['id']!r} must be a {key} model id that no list still offers")
+            if gone["successor"] not in family.ids:
+                raise CatalogueError(f"{where}: its successor {gone['successor']!r} is not one of the family's models")
+            try:
+                retired_on(gone)
+            except ValueError as error:
+                raise CatalogueError(f"{where}.retired_on must be a date like 2026-12-23") from error
+            seen.add(gone["id"])
         families[key] = family
     return Catalogue(tuple(modes), tuple(extractor["menu_order"]), extractor["menu_enter"],
                      dict(aliases), families["claude"], families["openai"])
+
+
+def retired_on(gone: dict) -> str:
+    """The provider's retirement date as every message says it."""
+    day = datetime.date.fromisoformat(gone["retired_on"])
+    return f"{day.day} {MONTHS[day.month - 1]} {day.year}"
 
 
 # ── rendering helpers ────────────────────────────────────────────────────────
@@ -342,6 +371,17 @@ def ps_aliases(cat: Catalogue) -> list[str]:
             + ["    " + "; ".join(pairs[i:i + 2]) for i in range(0, len(pairs), 2)] + ["}"])
 
 
+def sh_retired(cat: Catalogue) -> list[str]:
+    return [f'                {mode.split("-")[0]}-*:{gone["id"]}|sidecar:{gone["id"]}) retired_model {gone["successor"]} "{retired_on(gone)}" ;;'
+            for mode, family in (("claude-*", cat.claude), ("openai-*", cat.openai)) for gone in family.retired]
+
+
+def ps_retired(cat: Catalogue) -> list[str]:
+    return ["$retiredModels = @{"] + [
+        f'    "{gone["id"]}" = @("{gone["successor"]}", "{retired_on(gone)}")'
+        for family in (cat.claude, cat.openai) for gone in family.retired] + ["}"]
+
+
 def ps_validate_set(cat: Catalogue) -> list[str]:
     cont = " " * 17
     modes = [f'"{m}",' for m in ["", *cat.mode_ids]]
@@ -371,6 +411,16 @@ def dreamer_rows(cat: Catalogue) -> list[str]:
 
 def rust_ids(key: str, cat: Catalogue) -> list[str]:
     return [f'                "{model}",' for model in cat.family(key).shims_order]
+
+
+def rust_efforts(cat: Catalogue) -> list[str]:
+    return [f'            ("{family.default}", "{family.default_effort}"),'
+            for family in (cat.claude, cat.openai) if family.default_effort]
+
+
+def rust_retired(cat: Catalogue) -> list[str]:
+    return [f'    ("{gone["id"]}", "{gone["successor"]}", "{retired_on(gone)}"),'
+            for family in (cat.claude, cat.openai) for gone in family.retired]
 
 
 def rust_modes(cat: Catalogue) -> list[str]:
@@ -413,6 +463,7 @@ class Block:
 SH, PS, GUIDE = "ops/install-native.sh", "ops/install-native.ps1", "docs/guide/dreaming.md"
 CONSOLE = "frontend/src/lib/dreamer.ts"
 NATIVE_SHIM = "rust/shim/src/extractor_shim/config.rs"
+DAEMON_RETIRED = "rust/daemon/src/dream/served.rs"
 KNOBS = "rust/daemon/harness/goldens/config-knobs.json"
 
 
@@ -438,6 +489,7 @@ FILES: dict[str, tuple[Block, ...]] = {
         Block("mode menu", "#", sh_mode_menu),
         Block("claude menu", "#", partial(sh_model_menu, "claude")),
         Block("openai menu", "#", partial(sh_model_menu, "openai")),
+        Block("retired models", "#", sh_retired),
     ),
     PS: (
         Block("validate set", "#", ps_validate_set),
@@ -446,6 +498,7 @@ FILES: dict[str, tuple[Block, ...]] = {
         Block("mode menu", "#", ps_mode_menu),
         Block("claude menu", "#", partial(ps_model_menu, "claude")),
         Block("openai menu", "#", partial(ps_model_menu, "openai")),
+        Block("retired models", "#", ps_retired),
     ),
     "ops/install.ps1": (Block("validate set", "#", ps_validate_set),),
     **_autostart("claude", "Claude"),
@@ -455,10 +508,13 @@ FILES: dict[str, tuple[Block, ...]] = {
     NATIVE_SHIM: (
         Block("claude shim models", "//", partial(rust_ids, "claude")),
         Block("openai shim models", "//", partial(rust_ids, "openai")),
+        Block("default effort", "//", rust_efforts),
+        Block("retired models", "//", rust_retired),
         Block("managed claude default", "//", partial(
             default_line, "claude", '                Kind::Claude if managed => "<default>",')),
         Block("codex default", "//", partial(default_line, "openai", '                Kind::Codex => "<default>",')),
     ),
+    DAEMON_RETIRED: (Block("retired models", "//", rust_retired),),
     "rust/shim/src/cli/installer/state.rs": (Block("installer modes", "//", rust_modes),),
 }
 
@@ -477,7 +533,8 @@ class Hand:
     where: str = ""
 
 
-MODEL_CHANGES = {"claude model": "a Claude model", "openai model": "a GPT model", "gpt version": "a new GPT version"}
+MODEL_CHANGES = {"claude model": "a Claude model", "openai model": "a GPT model", "gpt version": "a new GPT version",
+                 "retired model": "a model that leaves its list for [[family.<name>.retired]]"}
 PROSE = "words inside a paragraph"
 PRINTED = "--help prints it, so a marker would be seen"
 PINNED = "the contract snapshots pin this file's bytes (rust/extractor_harness)"
@@ -495,6 +552,8 @@ HAND: tuple[Hand, ...] = (
     Hand("README.md", "Codex default", ("openai default",), PROSE),
     Hand("docs/atlas/atlas.json", "Codex default", ("openai default",), "JSON has no comments"),
     Hand("evals/claude_shim.py", "/models list", ("claude model",), PINNED, LAST),
+    Hand("evals/claude_shim.py", "default effort", ("claude default",), PINNED),
+    Hand("evals/codex_shim.py", "retired models", ("retired model",), PINNED),
     Hand("evals/codex_shim.py", "/models list", ("openai model",), PINNED, LAST),
     Hand("evals/codex_shim.py", "--model default", ("openai default",), PINNED),
     Hand("evals/codex_shim.py", "usage line", ("openai default",), PINNED),

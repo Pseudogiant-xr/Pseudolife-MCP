@@ -2250,7 +2250,7 @@ fn extractor_label(x: &Extractor) -> String {
     match x {
         Extractor::NoOp => "NoOpExtractor".into(),
         Extractor::Compat(c) if c.model.is_empty() => "OpenAICompatExtractor".into(),
-        Extractor::Compat(c) => c.model.clone(),
+        Extractor::Compat(c) => c.recorded_model(),
     }
 }
 

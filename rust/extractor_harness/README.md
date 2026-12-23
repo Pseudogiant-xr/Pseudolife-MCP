@@ -22,7 +22,12 @@ emit an interim `100 Continue` before the final response, including a 404.
 
 Concrete provider model IDs pass through; aliases such as `extractor` or `Qwen/Qwen3` keep
 the launch model. Unlisted provider IDs get a one-line note. `--reasoning-effort`
-sets a launch default; a nonempty request value overrides it. Claude's optional
+sets a launch default; a nonempty request value overrides it. With neither, the
+default Claude model runs at the catalogue's `default_effort` and any other model
+at the CLI's own. A retired model id (`[[family.openai.retired]]` in
+`ops/extractor_catalogue.toml`) is served by its successor, whether it is the
+launch model or a request's; `/health` (`note`), `/models` (`model_notes`) and the
+log at start say so. Claude's optional
 `--emulate-tools` remains restricted to evaluation ports.
 Resolved native model and effort values accept only ASCII letters, digits and `._:-`;
 other characters are rejected before invoking a provider, including through
