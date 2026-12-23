@@ -1189,6 +1189,7 @@ fn a_token_file_that_cannot_be_used_is_no_current_entry() {
     let (open, bank) = (Daemon::start(false, &[]), Daemon::start(true, &["gravity"]));
     let empty: fn(&Path) = |file| std::fs::write(file, "").unwrap();
     let damaged: fn(&Path) = |file| std::fs::write(file, "two words").unwrap();
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut faults = vec![("empty", empty), ("damaged", damaged)];
     #[cfg(unix)]
     {
