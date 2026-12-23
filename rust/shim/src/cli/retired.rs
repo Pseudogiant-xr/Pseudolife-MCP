@@ -112,9 +112,10 @@ pub(crate) fn lite_refusal(data_dir: &Path, command: &str, remote: Option<&str>)
         return lite_bank_refusal(data_dir);
     };
     // The daemon's own computer can be configured with its network address,
-    // so the folder is called old only on the condition that makes it so.
+    // and a finished move to Docker leaves the lite folder behind there. So
+    // the move is named only for the one case in which the folder is the bank.
     format!(
-        "the apps on this computer use the bank at {url}. If that is another computer, run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp {command} ...`); the lite-tier bank in {} is then an old one they do not use. If it is this computer, that folder holds the bank: follow \"Move a lite bank to Docker\" ({MOVE_GUIDE}). Nothing was changed.",
+        "the apps on this computer use the bank at {url}, so the lite-tier bank in {} can be an old one. Nothing was changed. If that address is another computer, run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp {command} ...`). If it is this computer, look at `docker ps -a`: with a pseudolife-mcp-daemon container the bank is in Docker, so start it if it is stopped and run the command in it as above; without one the folder holds the bank, and the next step is \"Move a lite bank to Docker\" ({MOVE_GUIDE}).",
         data_dir.display()
     )
 }

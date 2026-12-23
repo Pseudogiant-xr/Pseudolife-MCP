@@ -303,7 +303,7 @@ fn a_client_of_a_daemon_elsewhere_passes_over_its_leftover_lite_folder() {
         assert_eq!(
             stderr,
             native_text(&format!(
-                "lease: {action} refused: the apps on this computer use the bank at {REMOTE}. If that is another computer, run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp lease ...`); the lite-tier bank in {} is then an old one they do not use. If it is this computer, that folder holds the bank: follow \"Move a lite bank to Docker\" ({}). Nothing was changed.\n",
+                "lease: {action} refused: the apps on this computer use the bank at {REMOTE}, so the lite-tier bank in {} can be an old one. Nothing was changed. If that address is another computer, run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp lease ...`). If it is this computer, look at `docker ps -a`: with a pseudolife-mcp-daemon container the bank is in Docker, so start it if it is stopped and run the command in it as above; without one the folder holds the bank, and the next step is \"Move a lite bank to Docker\" ({}).\n",
                 lite.display(),
                 pseudolife_stdio::cli::retired::MOVE_GUIDE
             )),
