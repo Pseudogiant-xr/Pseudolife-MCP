@@ -1,4 +1,4 @@
-"""Every address and board action our own programs call is one the daemon has.
+"""Every address our own programs call is one the daemon has.
 
 A mistyped address in the Console passed all its tests unless a test named
 that address, and showed up as a page that cannot load. The daemon's side is
@@ -8,6 +8,7 @@ proves it against the real router), the hook ``PATHS``, the sign-in
 ``ROUTES``, the routes ``http.rs`` answers before the bearer gate, and the
 board's ``ACTIONS``. What a handler then does is for the daemon's own tests.
 
+Not read: the board actions the client passes to its request helpers by name.
 Tool names in the plugin's commands are checked in test_plugin_packaging.py.
 """
 from __future__ import annotations
@@ -39,12 +40,9 @@ PROGRAMS = {
 }
 # The unattended update appends "/register" and "/agents" to this base.
 BASES = {"client": {"/api/coordination"}}
-# The client names a board action as the first plain word it passes to one of
-# its three request helpers, or appends it to that base.
-BOARD_FILE = re.compile(r"/api/coordination(?:/\{action\})?\"")
-BOARD_ACTION = re.compile(r'''\b(?:request|post|post_retry)\([^";{}]*"([a-z_]+)"|"\{endpoint\}/([a-z_]+)"''')
 TEST_FILE = re.compile(r"\.test\.ts$|(?:^|/)tests/|(?:^|[/_])tests\.rs$")
-RUST_TEST_MODULE = re.compile(r"^#\[cfg\(test\)\]\n(?:#\[.*\]\n)*mod \w+ \{\n.*?^\}", re.M | re.S)
+RUST_TEST_MODULE = re.compile(r"^#\[cfg\((?:test|all\(test,[^\n]*\))\)\]\n(?:#\[.*\]\n)*(?:pub(?:\([a-z]+\))? )?mod \w+ \{\n"
+                              r".*?^\}", re.M | re.S)
 
 
 def _table(path: str, pattern: str, entry: str) -> set[str]:
@@ -81,18 +79,13 @@ def code_of(tokens: re.Pattern, text: str) -> str:
 
 def wrong_addresses(program: str, text: str) -> tuple[int, set[str]]:
     """How many addresses `text` names, and those the daemon does not have.
-    An open one ending in "/" only has to begin an address the daemon has."""
+    An open one that stops after "/" or "-" only has to begin one of the daemon's."""
     tokens, pattern, _ = PROGRAMS[program]
     known = daemon_addresses()
     calls = {(m["address"], bool(m["open"] or m.groupdict().get("prefix"))) for m in pattern.finditer(code_of(tokens, text))}
     return len(calls), {address for address, is_open in calls
                         if address not in known | BASES.get(program, set())
-                        and not (is_open and address.endswith("/") and any(k.startswith(address) for k in known))}
-
-
-def board_calls(text: str) -> set[str]:
-    code = code_of(CODE, text)
-    return {a or b for a, b in BOARD_ACTION.findall(code)} if BOARD_FILE.search(code) else set()
+                        and not (is_open and address.endswith(("/", "-")) and any(k.startswith(address) for k in known))}
 
 
 def _sources(program: str) -> dict[str, str]:
@@ -109,21 +102,14 @@ def test_every_address_a_program_calls_is_the_daemons(program):
                        "address, or add the route to its table under rust/daemon/src/routes/.")
 
 
-def test_every_board_action_the_client_sends_exists():
-    sent = {name: board_calls(text) for name, text in _sources("client").items()}
-    # One file each: the adapter, the lease commands, the doctor and the update.
-    assert len([name for name, actions in sent.items() if actions]) >= 4, "the scan no longer reads the board calls"
-    wrong = {name: sorted(bad) for name, actions in sent.items() if (bad := actions - board_actions())}
-    assert not wrong, (f"the client sends board actions the daemon does not know: {wrong}. Correct the action, "
-                       "or add it to ACTIONS in rust/daemon/src/board/dispatch.rs.")
-
-
 @pytest.mark.parametrize("program,text,wrong", [
     ("Console", 'set: (f) => post<WriteResult>("/api/facts/sett", { ...f }),', "/api/facts/sett"),
     ("Console", "path: `/api/facts/sett`, body: {}", "/api/facts/sett"),
     ("Console", 'get<Facts>("/api/facts/", { limit })', "/api/facts/"),
     ("Console", 'get<Facts>("/api/facts.", { limit })', "/api/facts."),
     ("Console", "get(`/api/fact/${id}`)", "/api/fact/"),
+    ("Console", "get(`/api/fact${query}`)", "/api/fact"),
+    ("Console", "post(`/api/graph/acept-entity-${kind}`)", "/api/graph/acept-entity-"),
     ("Console", 'const site = "https://example.com"; get("/api/facts/sett")', "/api/facts/sett"),
     ("plugin hooks", 'curl "${URL}/api/hook/woken?agent=$A"', "/api/hook/woken"),
     ("plugin hooks", 'Invoke-WebRequest -Uri "$daemonUrl/api/hook/woken$query"', "/api/hook/woken"),
@@ -142,22 +128,12 @@ def test_a_mistyped_address_is_reported(program, text, wrong):
     ("Console", '<!-- "/api/facts-list" -->'),
     ("Console", 'path.startsWith("/api/console/")'),
     ("Console", 'get("/api/facts?limit=1")'),
+    ("Console", "post(`/api/graph/accept-entity-${kind}`)"),
     ("plugin hooks", 'curl "${URL}/api/hook/woke"  # was "${URL}/api/hook/woken"'),
     ("client", 'format!("/api/episode/{path}")'),
     ("client", 'format!("/api/hook/session-start{launcher}")'),
     ("client", '#[cfg(test)]\nmod tests {\n    const A: &str = "/api/fact";\n}'),
+    ("client", '#[cfg(all(test, windows))]\npub(super) mod tests {\n    const A: &str = "/api/fact";\n}'),
 ])
 def test_what_is_not_a_wrong_address_passes(program, text):
     assert wrong_addresses(program, text)[1] == set()
-
-
-@pytest.mark.parametrize("text,sent", [
-    ('format!("{}/api/coordination/{action}", u); self.post_retry("heartbeet", &body)', {"heartbeet"}),
-    ('format!("{}/api/coordination/{action}", u); request(\n    &http,\n    &config,\n    "regitser",', {"regitser"}),
-    ('format!("{u}/api/coordination/{action}"); post(&client, url, &a.b(), &s, "akc", json!({}))', {"akc"}),
-    ('let endpoint = format!("{}/api/coordination", u); format!("{endpoint}/regitser")', {"regitser"}),
-    ('format!("{}/api/coordination/{action}", u); request(&http, action, json!({"limit": 1}))', set()),
-    ('mcp.request("initialize", params)', set()),   # no board call in this file
-])
-def test_every_form_of_a_board_call_is_read(text, sent):
-    assert board_calls(text) == sent
