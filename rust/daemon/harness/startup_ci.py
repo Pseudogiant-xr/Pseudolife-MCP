@@ -48,6 +48,8 @@ BANK_IDENTITY_CHECKS = (
     "service::tests::board_contexts_publish_one_identity_to_health",
     "service::tests::memory_tools_work_while_bank_identity_is_blocked",
     "service::tests::bank_identity_retry_wakes_on_storage_republish",
+    # Issue #1724: one project's peers, however its name is capitalised.
+    "board::roster_db_tests::a_list_by_project_shows_every_spelling_of_its_name",
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
     "service::tests::writes_embed_before_taking_the_write_lock",

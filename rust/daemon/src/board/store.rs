@@ -1766,7 +1766,13 @@ impl Store {
             if let Some(v) = value {
                 let s = check_value(v, MAX_SCOPE, key, true)?;
                 values.push(s.to_string());
-                clauses.push(format!("{key}=${}", values.len()));
+                let n = values.len();
+                // Sessions of one project spell its name in more than one
+                // letter case, and each must see what the others hold (#1724).
+                clauses.push(match key {
+                    "project" => format!("lower(project)=lower(${n})"),
+                    _ => format!("{key}=${n}"),
+                });
             }
         }
         let now = now();
