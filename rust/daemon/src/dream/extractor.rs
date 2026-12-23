@@ -2825,10 +2825,10 @@ pub fn primary_extra_body(cfg: &DreamConfig) -> Option<Map<String, Value>> {
 /// empty value is no key. (`memory_recall`'s `llm` driver chooses its own
 /// endpoint and key: `recall::llm_endpoint`.)
 ///
-/// No key for a primary without a URL and a model: no dream runs there, and
-/// its address may be a new one that the key was never meant for (the
-/// environment's key serves whichever URL the Console sets). The rule sits
-/// here because a dream's calls and checks all take the key from here.
+/// No key for a primary without a URL and a model: its settings are not
+/// complete, so no dream runs there. The rule sits here because a dream's
+/// calls and checks all take the key from here (the checks through
+/// [`check_key_with`]).
 fn primary_key_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     if !resolve_endpoints_with(cfg, env).has_primary() {
         return None;
@@ -2837,6 +2837,17 @@ fn primary_key_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> 
         .filter(|v| !v.is_empty())
         .or_else(|| cfg.extractor_api_key.clone())
         .filter(|v| !v.is_empty())
+}
+
+/// The key every health check of the primary sends: [`primary_key_with`],
+/// and none in mode `fallback`, where no dream goes to the primary. Not a
+/// rule of the key itself: the client the status builds must still know that
+/// the primary has one (`Compat::may_be_older_shim`).
+fn check_key_with(cfg: &DreamConfig, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if resolve_endpoints_with(cfg, env).mode == "fallback" {
+        return None;
+    }
+    primary_key_with(cfg, env)
 }
 
 /// `build_extractor` (`memory/dream.py:2366-2395`) over a given environment.
@@ -2923,7 +2934,7 @@ pub async fn build_extractor_with_fallback_using(
             "no primary model".to_string(),
         )),
         Some(url) => {
-            let key = primary_key_with(cfg, env);
+            let key = check_key_with(cfg, env);
             probe_primary(url, retry_delay, key.as_deref(), &keys).await
         }
         None => Some(ProbeCause::plain(
@@ -3132,7 +3143,7 @@ async fn signed_out_probe_with(
     let r = resolve_endpoints_with(cfg, env);
     let url = r.primary_url.as_deref().filter(|u| !u.is_empty())?;
     let keys = extractor_keys_with(cfg, env);
-    let key = primary_key_with(cfg, env);
+    let key = check_key_with(cfg, env);
     let cause = probe_endpoint_cause(url, 3.0, key.as_deref(), &keys).await?;
     let provider = cause.provider?;
     Some(PrimaryProbe {
@@ -3163,24 +3174,13 @@ pub async fn build_extractor_with_fallback(cfg: &DreamConfig) -> Result<Built, S
 /// A plain `urllib.request.urlopen` GET: redirects followed. A URL with
 /// userinfo fails as urllib fails it, without connecting.
 async fn get(url: &str, timeout: f64) -> Result<(u16, Vec<u8>), Raised> {
-    get_keyed(url, timeout, None)
-        .await
-        .map(|(status, body, _)| (status, body))
+    let (status, body, _) = get_keyed(url, timeout, None).await?;
+    Ok((status, body?))
 }
 
-/// An answer's status and body. An error answer keeps its status when its
-/// body fails: the status is the finding, the body only a hint.
-async fn answered(resp: reqwest::Response) -> Result<(u16, Vec<u8>), Raised> {
-    let status = resp.status();
-    let body = capped_body(resp, MAX_ANSWER_BODY).await;
-    if status.is_success() {
-        return Ok((status.as_u16(), body?));
-    }
-    Ok((status.as_u16(), body.unwrap_or_default()))
-}
-
-/// [`get`] sending `key` as the extract call does, and whether the request
-/// that was answered carried it. The key goes to `url` alone. A redirect
+/// [`get`] sending `key` as the extract call does: the answer's status, its
+/// body or why that could not be read, and whether the request that was
+/// answered carried the key. The key goes to `url` alone. A redirect
 /// answered to it is not followed: its address was written by a server that
 /// had seen the key. The GET is made again from the start without the key,
 /// redirects followed, as for an endpoint that has none.
@@ -3188,7 +3188,7 @@ async fn get_keyed(
     url: &str,
     timeout: f64,
     key: Option<&str>,
-) -> Result<(u16, Vec<u8>, bool), Raised> {
+) -> Result<(u16, Result<Vec<u8>, Raised>, bool), Raised> {
     let started = Instant::now();
     let timeout = Duration::try_from_secs_f64(timeout)
         .map_err(|_| Raised::other("ValueError", "invalid timeout"))?;
@@ -3205,8 +3205,8 @@ async fn get_keyed(
         let redirected = matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308)
             && resp.headers().contains_key(reqwest::header::LOCATION);
         if !redirected {
-            let (status, body) = answered(resp).await?;
-            return Ok((status, body, true));
+            let status = resp.status().as_u16();
+            return Ok((status, capped_body(resp, MAX_ANSWER_BODY).await, true));
         }
     }
     // Both requests share the one time limit.
@@ -3216,8 +3216,8 @@ async fn get_keyed(
         .send()
         .await
         .map_err(|e| transport_failure(&e, Phase::Send))?;
-    let (status, body) = answered(resp).await?;
-    Ok((status, body, false))
+    let status = resp.status().as_u16();
+    Ok((status, capped_body(resp, MAX_ANSWER_BODY).await, false))
 }
 
 /// Whether the primary at `url` (`cfg`'s own) answers its health check,
@@ -3236,7 +3236,7 @@ async fn primary_cause_with(
     timeout: f64,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Option<ProbeCause> {
-    let key = primary_key_with(cfg, env);
+    let key = check_key_with(cfg, env);
     // The callers quote no line of the answer, so none is redacted.
     probe_endpoint_cause(url, timeout, key.as_deref(), &[]).await
 }
@@ -3357,6 +3357,16 @@ impl ProbeCause {
     }
 }
 
+/// Where an endpoint's `/health` is: its base URL without a trailing `/v1`.
+/// Not when that would name another host, or none: `http://v1` is a host
+/// called `v1`.
+fn health_root(base: &str) -> &str {
+    match base.strip_suffix("/v1") {
+        Some(root) if url_host(root) == url_host(base) => root,
+        _ => base,
+    }
+}
+
 /// `probe_endpoint_cause` (`memory/dream.py`): `None` when the endpoint is
 /// alive, else the cause in the dream-stall vocabulary.
 /// `GET {root}/health` (any trailing `/v1` stripped); a 404 there retries
@@ -3370,12 +3380,19 @@ pub async fn probe_endpoint_cause(
     keys: &[String],
 ) -> Option<ProbeCause> {
     let base = base_url.trim_end_matches('/');
-    let root = base.strip_suffix("/v1").unwrap_or(base);
+    let root = health_root(base);
     for (path, url) in [
         ("/health", format!("{root}/health")),
         ("/models", format!("{base}/models")),
     ] {
-        match get_keyed(&url, timeout, key).await {
+        // A refusal keeps its status when its body fails: the status is the
+        // finding, the body only a hint.
+        let answer = match get_keyed(&url, timeout, key).await {
+            Ok((status, Err(raised), _)) if (200..300).contains(&status) => Err(raised),
+            Ok((status, body, keyed)) => Ok((status, body.unwrap_or_default(), keyed)),
+            Err(raised) => Err(raised),
+        };
+        match answer {
             Ok((200, ..)) => return None,
             Ok((status, ..)) if (200..300).contains(&status) => {
                 return Some(ProbeCause::plain(
@@ -3544,7 +3561,8 @@ async fn fetch_served(base_url: &str) -> Served {
 }
 
 /// `GET {base_url}/models` now, without a key, also when the endpoint has one
-/// (`Compat::may_be_older_shim`). `None` when the answer is unclear; a server that has no such page has an empty list.
+/// (`Compat::may_be_older_shim`). `None` when the answer is unclear, a broken
+/// one included; a server that has no such page has an empty list.
 async fn read_served(base_url: &str) -> Option<Served> {
     let asked = Instant::now();
     let url = format!("{}/models", base_url.trim_end_matches('/'));
@@ -5242,15 +5260,16 @@ mod tests {
     }
 
     /// No model, no key: in each of the checks that can reach a primary (the
-    /// status read, the signed-out check, the sweep's tick) and in both
-    /// modes that can use one. With a model, each sends it.
+    /// status read, the signed-out check, the sweep's tick) and in every
+    /// mode. With a model, each sends it, but none in mode `fallback`, where
+    /// no dream goes to the primary.
     #[tokio::test]
     async fn a_primary_without_a_model_is_never_sent_the_key() {
         let failed = json!({"extractor_failed": true, "pulled": 1,
             "extractor_error": {"reason": "login_expired"}});
         // Every miss, so that one run names each check that breaks the rule.
         let mut misses = Vec::new();
-        for mode in ["auto", "primary"] {
+        for mode in ["auto", "primary", "fallback"] {
             for model in [None, Some(""), Some("m")] {
                 for check in ["status", "signed out", "tick"] {
                     let label = format!("{check}, mode {mode}, model {model:?}");
@@ -5274,7 +5293,7 @@ mod tests {
                         }
                     }
                     let keys: Vec<_> = sent(&asked).into_iter().map(|(_, a)| a).collect();
-                    let kept = if model == Some("m") {
+                    let kept = if model == Some("m") && mode != "fallback" {
                         !keys.is_empty() && keys.iter().all(|a| *a == THE_KEY)
                     } else {
                         keys.iter().all(|a| *a == NO_KEY)
@@ -5286,6 +5305,53 @@ mod tests {
             }
         }
         assert!(misses.is_empty(), "{misses:#?}");
+    }
+
+    /// In mode `fallback` the status asks the primary without the key, set in
+    /// the environment or the config file: a server that needs none reads as
+    /// healthy, one that wants it does not, and neither is sent it.
+    #[tokio::test]
+    async fn in_fallback_mode_a_status_read_sends_no_key() {
+        for from_env in [true, false] {
+            for (server, healthy) in [(open_server(), true), (key_protected(200), false)] {
+                let label = format!("healthy {healthy}, key from the environment {from_env}");
+                let (primary, asked) = server;
+                let (fallback, fallback_asked) = open_server();
+                let mut cfg =
+                    beside_a_fallback(&primary, (!from_env).then_some(OWN_KEY), &fallback);
+                cfg.extractor_mode = "fallback".into();
+                let env = move |k: &str| {
+                    (from_env && k == "PSEUDOLIFE_DREAM_API_KEY").then(|| OWN_KEY.to_string())
+                };
+                let status = status_extractor_fields_with(&cfg, None, &env).await;
+                assert_eq!(status["primary_healthy"], json!(healthy), "{label}");
+                let asked = sent(&asked);
+                assert_eq!(asked, [("/health".to_string(), NO_KEY)], "{label}");
+                assert_eq!(sent(&fallback_asked), [], "{label}");
+            }
+        }
+    }
+
+    /// The check asks the host the base URL names, also when that is `v1`.
+    #[test]
+    fn the_health_check_stays_on_the_configured_host() {
+        for (base, root) in [
+            ("http://host:8082/v1", "http://host:8082"),
+            ("https://host/api/v1", "https://host/api"),
+            ("http://[::1]:8082/v1", "http://[::1]:8082"),
+            ("http://host", "http://host"),
+            ("http://v1/v1", "http://v1"),
+            ("http://v1:8082/v1", "http://v1:8082"),
+            // A host called `v1` with no path, in each spelling a URL allows.
+            ("http://v1", "http://v1"),
+            ("https://v1", "https://v1"),
+            ("http:///v1", "http:///v1"),
+            ("http:/v1", "http:/v1"),
+        ] {
+            assert_eq!(health_root(base), root, "{base}");
+            let asked = format!("{}/health", health_root(base));
+            assert_eq!(url_host(&asked), url_host(base), "{base}");
+        }
     }
 
     /// An older Codex shim behind a gateway that wants the key. The check

@@ -56,6 +56,8 @@ impl Endpoint {
 
 const NO_PAGE: (u16, &[u8]) = (404, b"{}");
 const BUSY: (u16, &[u8]) = (503, b"{}");
+/// A `404` that breaks off before its body ends.
+const CUT_OFF: (u16, &[u8]) = (404, b"cut off");
 
 fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpoint {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -76,9 +78,10 @@ fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpo
             }
             let (status, answer, wait) = answer(&state, &seen, &line, &body);
             std::thread::sleep(Duration::from_millis(wait));
+            let missing = if answer == CUT_OFF.1 { 99 } else { 0 };
             let head = format!(
                 "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                answer.len()
+                answer.len() + missing
             );
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(&answer);
@@ -505,7 +508,7 @@ async fn only_the_check_s_own_error_gives_up_an_older_shim() {
     let list = shim_0_31("gpt-5.6-terra");
     let error: (u16, &[u8]) = (200, br#"{"error": "upstream starting"}"#);
     let both: (u16, &[u8]) = (200, br#"{"data": [], "error": "upstream starting"}"#);
-    for unclear in [BUSY, error, both] {
+    for unclear in [BUSY, CUT_OFF, error, both] {
         let shim = older_shim(Cli::Works);
         let unclear = (unclear.0, unclear.1.to_vec());
         shim.now(|s| s.lists = vec![unclear.clone(), (200, list.clone()), unclear]);

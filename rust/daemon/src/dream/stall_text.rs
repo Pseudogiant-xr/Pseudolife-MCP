@@ -335,7 +335,7 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
             )
         }
         cause::PROBE_REFUSED => format!(
-            "{s} refused the daemon's health check{err}, which carried no API key{serving}; set the key it expects in {key_setting} and recreate the daemon; if one is set already, the server redirected the check, which is then made again without the key: set the extractor mode to `primary` ({MODE_SETTING}) and recreate the daemon, so dreams go to it without a check first"
+            "{s} refused the daemon's health check{err}, which carried no API key{serving}; set the key it expects in {key_setting} and recreate the daemon; if one is set already, the server redirected the check, which is then made again without the key: set its URL to the final address, the one it redirects to ({url_setting}); only if it redirects nothing but the health check, set the extractor mode to `primary` ({MODE_SETTING}) instead, so dreams go to it without a check first; then recreate the daemon"
         ),
         cause::CONNECTION_REFUSED => format!(
             "{s} refused the connection (nothing listens there){serving}; start it, or point its URL at where it listens ({url_setting})"
