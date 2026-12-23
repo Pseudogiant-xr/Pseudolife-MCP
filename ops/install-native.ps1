@@ -210,11 +210,11 @@ if ("$ClientUpdateSchedule" -notmatch '^(ask|yes|no|([01]?[0-9]|2[0-3]):[0-5][0-
 # >>> extractor catalogue: lists >>>
 $extractorModes = @("sidecar", "claude-only", "claude-fallback", "openai-only",
     "openai-fallback", "endpoint", "endpoint-fallback")
-$claudeModels = @("claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
-    "claude-sonnet-5", "claude-haiku-5-5", "claude-haiku-4-5", "claude-fable-5-1",
-    "claude-fable-5")
-$openaiModels = @("gpt-5.6-terra", "gpt-5.6-sol", "gpt-5.6-luna", "gpt-6-sol",
-    "gpt-6-luna", "gpt-6.1-sol")
+$claudeModels = @("claude-opus-5-6", "claude-opus-5-5", "claude-opus-5",
+    "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-haiku-4-5",
+    "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-6", "claude-fable-5-2")
+$openaiModels = @("gpt-6.1-terra", "gpt-5.6-luna", "gpt-6-sol", "gpt-6-luna",
+    "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.3-astra")
 # <<< extractor catalogue: lists <<<
 # An explicit -Model "" is refused like a whitespace one; an absent -Model
 # picks the menu's default.
@@ -226,6 +226,14 @@ $extractorAliases = @{
     "codex-only" = "openai-only"; "codex-fallback" = "openai-fallback"
 }
 # <<< extractor catalogue: aliases <<<
+# A retired model id, the successor the shim serves in its place and the
+# provider's retirement date.
+# >>> extractor catalogue: retired models >>>
+$retiredModels = @{
+    "gpt-5.6-terra" = @("gpt-6.1-terra", "23 December 2026")
+    "gpt-5.6-sol" = @("gpt-6.2-sol", "23 December 2026")
+}
+# <<< extractor catalogue: retired models <<<
 if ($Extractor -and $extractorAliases.ContainsKey($Extractor)) {
     Write-Host "note: -Extractor $Extractor is a deprecated spelling of -Extractor $($extractorAliases[$Extractor]), which this run uses."
     $Extractor = $extractorAliases[$Extractor]
@@ -295,6 +303,12 @@ function Assert-ExtractorArgs {
         if ($Model -and -not $familyOk) {
             Write-Host "-Model '$Model' does not match extractor mode $($Extractor): a claude-* mode takes a claude-* id, an openai-* mode a gpt-* or codex-* id"
             exit 2
+        }
+        if ($Model -and $retiredModels.ContainsKey($Model)) {
+            $successor, $retiredOn = $retiredModels[$Model]
+            # The sidecar serves only its bundled model: a recorded id says nothing there.
+            if ($Extractor -ne "sidecar") { Write-Host "note: OpenAI's retirement date for $Model in Codex is $retiredOn, so this install uses $successor in its place." }
+            $script:Model = $successor
         }
         if ($Model -and ($Model -notin ($claudeModels + $openaiModels))) {
             if ($Extractor -eq "sidecar") {
@@ -1792,8 +1806,8 @@ if (-not $Extractor -and -not $ClientOnly) {
         Write-Host "  1) claude-only       - lightest: Claude CLI shim only; sidecar never built (~11.8 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
         Write-Host "  2) claude-fallback   - Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus the ~11.8 GB image)"
         Write-Host "  3) sidecar           - bundled local CPU model (no Claude plan needed, works for everyone; ~11.8 GB image)"
-        Write-Host "  4) openai-fallback   - Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (ladder-measured at parity with the Claude ceiling - see docs/guide/dreaming.md)"
-        Write-Host "  5) openai-only       - Codex CLI shim only; sidecar never built (ladder-measured; dreams pause when the shim is down)"
+        Write-Host "  4) openai-fallback   - Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (not yet measured on the extraction ladder - see docs/guide/dreaming.md)"
+        Write-Host "  5) openai-only       - Codex CLI shim only; sidecar never built (not yet measured on the extraction ladder; dreams pause when the shim is down)"
         Write-Host "  6) endpoint          - any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); sidecar never built"
         Write-Host "  7) endpoint-fallback - that server primary, sidecar auto-fallback (~11.8 GB image)"
         while (-not $Extractor) {
@@ -1924,9 +1938,11 @@ if (-not $ClientOnly) {
 # -- 3b. dreamer model choice (Claude-shim modes only) ---------------------------
 # Opus is the recommended family per the 2026-08-02 same-harness comparison
 # (evals/results/dreamer-choice-verdict.json, run on claude-opus-5); Opus 5.5
-# is the default since 2026-09-29, when it cleared the paired extraction-ladder
+# was the default from 2026-09-29, when it cleared the paired extraction-ladder
 # gate with no regression against claude-opus-5
-# (evals/results/ladder-opus55-paired-verdict-threshold.json). The shim honours per-request
+# (evals/results/ladder-opus55-paired-verdict-threshold.json), until
+# 2026-12-23. Opus 5.6, run at high effort, is the default since then by the
+# maintainer's decision, its ladder run pending. The shim honours per-request
 # claude-* names, so this is only the launch default — switchable later from
 # the Console's Extractor panel without a reinstall.
 if ($claudeShimMode -and -not $Model) {
@@ -1934,61 +1950,69 @@ if ($claudeShimMode -and -not $Model) {
         Write-Host ""
         Write-Host "Which Claude model should extract memories (the 'dreamer')?"
         # >>> extractor catalogue: claude menu >>>
-        Write-Host "  1) claude-opus-5-5   - recommended: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
-        Write-Host "  2) claude-opus-5     - the earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
-        Write-Host "  3) claude-sonnet-5-5 - balanced"
-        Write-Host "  4) claude-sonnet-5   - the earlier Sonnet"
-        Write-Host "  5) claude-haiku-5-5  - fastest / lightest on plan usage"
-        Write-Host "  6) claude-haiku-4-5  - the earlier Haiku"
-        Write-Host "  7) claude-fable-5-1  - most capable tier"
-        Write-Host "  8) claude-fable-5    - the earlier Fable"
+        Write-Host "  1) claude-opus-5-6   - the default since 23 December 2026, run at high effort (not yet measured on the extraction ladder)"
+        Write-Host "  2) claude-opus-5-5   - the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+        Write-Host "  3) claude-opus-5     - an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+        Write-Host "  4) claude-sonnet-5-5 - the previous Sonnet"
+        Write-Host "  5) claude-sonnet-5   - an earlier Sonnet"
+        Write-Host "  6) claude-haiku-5-5  - fastest / lightest on plan usage"
+        Write-Host "  7) claude-haiku-4-5  - the earlier Haiku"
+        Write-Host "  8) claude-fable-5-1  - the previous Fable"
+        Write-Host "  9) claude-fable-5    - an earlier Fable"
+        Write-Host "  10) claude-sonnet-5-6 - balanced (extraction quality unmeasured)"
+        Write-Host "  11) claude-fable-5-2  - most capable tier (extraction quality unmeasured)"
         while (-not $Model) {
-            switch (Read-Host "Choose 1-8 (Enter = 1)") {
-                { $_ -in "", "1" } { $Model = "claude-opus-5-5" }
-                "2" { $Model = "claude-opus-5" }
-                "3" { $Model = "claude-sonnet-5-5" }
-                "4" { $Model = "claude-sonnet-5" }
-                "5" { $Model = "claude-haiku-5-5" }
-                "6" { $Model = "claude-haiku-4-5" }
-                "7" { $Model = "claude-fable-5-1" }
-                "8" { $Model = "claude-fable-5" }
-                default { Write-Host "  please answer 1-8" }
+            switch (Read-Host "Choose 1-11 (Enter = 1)") {
+                { $_ -in "", "1" } { $Model = "claude-opus-5-6" }
+                "2" { $Model = "claude-opus-5-5" }
+                "3" { $Model = "claude-opus-5" }
+                "4" { $Model = "claude-sonnet-5-5" }
+                "5" { $Model = "claude-sonnet-5" }
+                "6" { $Model = "claude-haiku-5-5" }
+                "7" { $Model = "claude-haiku-4-5" }
+                "8" { $Model = "claude-fable-5-1" }
+                "9" { $Model = "claude-fable-5" }
+                "10" { $Model = "claude-sonnet-5-6" }
+                "11" { $Model = "claude-fable-5-2" }
+                default { Write-Host "  please answer 1-11" }
             }
         }
     } else {
-        $Model = "claude-opus-5-5"
+        $Model = "claude-opus-5-6"
         # <<< extractor catalogue: claude menu <<<
     }
     Step "Dreamer model: $Model$(if (-not $interactive -or $script:installerRerun) { ' (unattended default)' })"
 }
 # GPT menu: no 'recommended' — extraction quality is unmeasured for all of
-# them (the ladder's terra rung exists to measure it); Terra is only the
-# shim's balanced default. The GPT-6 ids were accepted by the Codex CLI on
-# 2026-09-29; no ladder run has measured them.
+# them; GPT-6.1 Terra is the default since 2026-12-23, when OpenAI retired
+# GPT-5.6 Terra from Codex and named it the successor. The GPT-6 ids were
+# accepted by the Codex CLI on 2026-09-29; no ladder run has measured them.
 if ($codexShimMode -and -not $Model) {
     if ($interactive -and -not $script:installerRerun) {
         Write-Host ""
         Write-Host "Which GPT model should extract memories (the 'dreamer')?"
         # >>> extractor catalogue: openai menu >>>
-        Write-Host "  1) gpt-5.6-terra - balanced default (extraction quality unmeasured)"
-        Write-Host "  2) gpt-5.6-sol   - flagship (unmeasured)"
-        Write-Host "  3) gpt-5.6-luna  - fastest / lightest on plan usage (unmeasured)"
-        Write-Host "  4) gpt-6-sol     - GPT-6 flagship (unmeasured)"
-        Write-Host "  5) gpt-6-luna    - GPT-6 fastest / lightest (unmeasured)"
-        Write-Host "  6) gpt-6.1-sol   - GPT-6.1 flagship (unmeasured)"
+        Write-Host "  1) gpt-6.1-terra - GPT-6.1 fast and efficient, the default since 23 December 2026 (not yet measured on the extraction ladder)"
+        Write-Host "  2) gpt-5.6-luna  - GPT-5.6 fastest / lightest on plan usage (unmeasured)"
+        Write-Host "  3) gpt-6-sol     - GPT-6 for everyday work (unmeasured)"
+        Write-Host "  4) gpt-6-luna    - GPT-6 fastest / lightest (unmeasured)"
+        Write-Host "  5) gpt-6.1-sol   - GPT-6.1 for everyday work (unmeasured)"
+        Write-Host "  6) gpt-6.2-sol   - GPT-6.2 for everyday work (unmeasured)"
+        Write-Host "  7) gpt-6.3-astra - GPT-6.3 most capable tier (unmeasured)"
         while (-not $Model) {
-            switch (Read-Host "Choose 1/2/3/4/5/6 (Enter = 1)") {
-                { $_ -in "", "1" } { $Model = "gpt-5.6-terra" }
-                "2" { $Model = "gpt-5.6-sol" }
-                "3" { $Model = "gpt-5.6-luna" }
-                "4" { $Model = "gpt-6-sol" }
-                "5" { $Model = "gpt-6-luna" }
-                "6" { $Model = "gpt-6.1-sol" }
-                default { Write-Host "  please answer 1, 2, 3, 4, 5 or 6" }
+            switch (Read-Host "Choose 1/2/3/4/5/6/7 (Enter = 1)") {
+                { $_ -in "", "1" } { $Model = "gpt-6.1-terra" }
+                "2" { $Model = "gpt-5.6-luna" }
+                "3" { $Model = "gpt-6-sol" }
+                "4" { $Model = "gpt-6-luna" }
+                "5" { $Model = "gpt-6.1-sol" }
+                "6" { $Model = "gpt-6.2-sol" }
+                "7" { $Model = "gpt-6.3-astra" }
+                default { Write-Host "  please answer 1, 2, 3, 4, 5, 6 or 7" }
             }
         }
     } else {
-        $Model = "gpt-5.6-terra"
+        $Model = "gpt-6.1-terra"
         # <<< extractor catalogue: openai menu <<<
     }
     Step "Dreamer model: $Model$(if (-not $interactive -or $script:installerRerun) { ' (unattended default)' })"
@@ -3434,7 +3458,9 @@ function Install-SelectedClient([string]$selectedClient) {
         if ($agReport.status -in "registered", "repaired", "unchanged") {
             Step "Google Antigravity: $($agReport.status)"
         } else {
-            Write-ClientSetupFailure antigravity "$($agReport.recovery) Check ~/.gemini/config/mcp_config.json, then rerun."
+            $agWhy = "$($agReport.recovery)"
+            if (-not $agWhy) { $agWhy = "The native client stopped before it could report. Check ~/.gemini/config/mcp_config.json, then rerun." }
+            Write-ClientSetupFailure antigravity $agWhy
         }
         return
     }

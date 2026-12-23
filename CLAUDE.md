@@ -578,6 +578,10 @@ stay frozen at 0.27.0); do not release from memory of it.
 - **In-flight work is written, not remembered:** launching long-running
   work writes a `source="status"` entry (what, where, expected finish) and
   another when it ends or is abandoned.
+- **The conductor keeps the maintainer's work board true:** it updates the
+  cards at every handover, ruling, batch and merge, and at least once per
+  heartbeat (how: the bank's `pseudolife-mcp work board` fact), because a
+  stale board hides what waits for the maintainer.
 - Questions about current status or other sessions' work are memory
   questions: `memory_search` with `sources=["status"]` before or beside git.
 

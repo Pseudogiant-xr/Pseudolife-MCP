@@ -105,6 +105,7 @@
         {#if primary.alias}
           <span class="sub">Resolved from the endpoint's model list; configured as the alias <span class="mono">{primary.alias}</span>.</span>
         {/if}
+        {#if status.primary_model_note}<span class="sub">{status.primary_model_note}</span>{/if}
       </dd>
     </div>
     <div>
@@ -186,7 +187,7 @@
       <button
         type="button"
         aria-pressed={effort === null}
-        title="Clear the effort: the endpoint's own default serves (for the CLI shims, the host CLI's config)"
+        title="Clear the effort: the endpoint's own default serves (the CLI shims run the default Claude model at high and leave every other model to the CLI)"
         disabled={busy !== null}
         onclick={() => pick("effort", null)}>Default</button
       >

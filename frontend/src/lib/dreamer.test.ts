@@ -74,7 +74,9 @@ describe("dreamer card facts", () => {
   it("reports health as answering, down, or not probed", () => {
     expect(primaryHealth(status({ primary_healthy: true })).tone).toBe("ok");
     expect(primaryHealth(status({ primary_healthy: false })).tone).toBe("danger");
-    expect(primaryHealth(status({ primary_healthy: null })).text).toMatch(/Not probed/);
+    expect(primaryHealth(status({ primary_healthy: null, fallback_url: null })).text).toMatch(/no fallback configured/);
+    const unknown = primaryHealth(status({ primary_healthy: null, fallback_url: "http://sidecar:8081/v1" }));
+    expect(unknown).toEqual({ text: "Not known yet (the next dream finds out)", tone: "" });
     expect(primaryHealth(status()).tone).toBe("");
   });
 
