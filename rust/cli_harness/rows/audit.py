@@ -1851,8 +1851,8 @@ def cases() -> list[core.Case]:
         bank_export_case("export-float-spelling", "rich", ["--since", "1.70000006e9"], since=T0 + 60),
         # Empty-chain verification pins native DSN options without random head bytes.
         bank_verify_case("defer-dsn-option", "empty",
-                         env={"PSEUDOLIFE_MCP_DATABASE_URL": _bank.url(_name("empty"))
-                              + "?application_name=audit"}),
+                         env={"PSEUDOLIFE_MCP_DATABASE_URL": _bank.redacted(
+                             _bank.url(_name("empty")) + "?application_name=audit")}),
         export_file_case("export-out-missing-dir-before-agent", "missing/out.jsonl", agent="ffffffff0",
                          diagnostic="board-audit: cannot create {out}: No such file or directory"),
         audit_no_bank_case("no-bank", ["verify"]),

@@ -1018,6 +1018,7 @@ impl Service {
             return Ok(());
         };
         let fresh = Arc::new(fresh);
+        crate::episodes::writer_session_replaced();
         inner.storage = Some(fresh.clone());
         let republished = inner
             .ready
@@ -1747,7 +1748,7 @@ fn stale_dims_text(
 
 #[cfg(test)]
 #[path = "service_shadow_tests.rs"]
-mod shadow_refresh_tests;
+pub(crate) mod shadow_refresh_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3551,10 +3552,10 @@ mod tests {
     /// the second writer (`--other-writer`, `--hold-lease`) and the
     /// per-phase database dumps, identically for the Python arm.
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_writer_session_phases() {
-        let Ok(dsn) = std::env::var("PL_PGS_WRITER_DSN") else {
-            return;
-        };
+        let dsn = std::env::var("PL_PGS_WRITER_DSN")
+            .expect("writer_session_cases.py supplies the bank in PL_PGS_WRITER_DSN");
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed

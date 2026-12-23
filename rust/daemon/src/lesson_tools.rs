@@ -85,16 +85,19 @@ fn cortex_change_index(store: &CortexStore) -> HashMap<String, f64> {
 /// directly or through the graph entity's canonical, to a cortex entity
 /// whose facts changed after the lesson was asserted or confirmed gains
 /// `re_verify` and its reason. No change index means no annotation (and
-/// no graph lookup).
+/// no graph lookup); the names the index lacks are resolved together, in
+/// one statement however many rows there are. `cortex` is let go before
+/// that statement, so a fact written meanwhile need not copy the store.
 pub(crate) async fn annotate_staleness(
     db: &tokio_postgres::Client,
-    store: &CortexStore,
+    cortex: Arc<CortexStore>,
     rows: &mut [Map<String, Value>],
 ) -> anyhow::Result<()> {
     if rows.is_empty() {
         return Ok(());
     }
-    let idx = cortex_change_index(store);
+    let idx = cortex_change_index(&cortex);
+    drop(cortex);
     if idx.is_empty() {
         return Ok(());
     }
@@ -106,24 +109,38 @@ pub(crate) async fn annotate_staleness(
     };
     let number =
         |row: &Map<String, Value>, k: &str| row.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-    for row in rows.iter_mut() {
-        let raw = text(row, "about")
-            .or_else(|| text(row, "task"))
-            .unwrap_or_default();
-        let name = py_strip(&raw).to_string();
+    let names: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let raw = text(row, "about")
+                .or_else(|| text(row, "task"))
+                .unwrap_or_default();
+            py_strip(&raw).to_string()
+        })
+        .collect();
+    let probes: Vec<String> = names
+        .iter()
+        .filter(|name| !name.is_empty() && !idx.contains_key(&norm_key(name)))
+        .map(|name| crate::storage::graph::norm_name(name))
+        .collect();
+    let canonicals =
+        if probes.is_empty() || crate::mutants::active("mcp-lesson-search-no-graph-resolve") {
+            HashMap::new()
+        } else {
+            crate::txn::with_client(db, |c| async move {
+                crate::storage::graph::canonicals_for_names_body(c, &probes).await
+            })
+            .await?
+        };
+    for (row, name) in rows.iter_mut().zip(names) {
         if name.is_empty() {
             continue;
         }
         let mut k = norm_key(&name);
-        if !idx.contains_key(&k) && !crate::mutants::active("mcp-lesson-search-no-graph-resolve") {
-            let probe = crate::storage::graph::norm_name(&name);
-            let node = crate::txn::with_client(db, |c| async move {
-                crate::storage::graph::find_entity_body(c, &probe).await
-            })
-            .await?;
-            if !node.is_null() {
-                k = norm_key(node["canonical"].as_str().unwrap_or(""));
-            }
+        if !idx.contains_key(&k)
+            && let Some(canonical) = canonicals.get(&crate::storage::graph::norm_name(&name))
+        {
+            k = norm_key(canonical);
         }
         let changed = idx.get(&k).copied().unwrap_or(0.0);
         let seen = number(row, "asserted_at").max(number(row, "last_confirmed"));
@@ -217,11 +234,9 @@ async fn lesson_search(
         })
         .collect();
     let db = ready.storage.client();
-    let cortex = ready.cortex.snapshot();
-    annotate_staleness(db, &cortex, &mut rows)
+    annotate_staleness(db, ready.cortex.snapshot(), &mut rows)
         .await
         .map_err(internal)?;
-    drop(cortex);
     if log && !crate::mutants::active("mcp-lesson-search-no-log") {
         // `_log_lesson_search`: never raises.
         let served: Vec<Value> = hits
