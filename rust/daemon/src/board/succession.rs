@@ -208,7 +208,11 @@ fn refusal_detail(old: &str, named: Option<&str>, held: bool) -> String {
 /// maintainer's), the daemon's own notices (they concern that row's own
 /// leases), and a copy of a request the thread already settled (another
 /// copy of the same sender and request id is on `holder`, or was
-/// acknowledged on any of the thread's rows), which is not moved again. (A
+/// acknowledged on any of the thread's rows), which is not moved again. A
+/// row that is not [`BOUND`] supplies no mail, but what it acknowledged is
+/// settled all the same. Known limit: not where it was the thread's holder,
+/// because [`host::displace`] clears its route fields and nothing ties it to
+/// the thread any more, so a copy it settled can move once. (A
 /// row that takes its thread back still reads its own unread copy, as it
 /// did before: nothing moves there.) `holder`'s queue limit is kept; what does not fit moves at a
 /// later call. The send event is left as written, so the sender's history
@@ -232,10 +236,11 @@ pub async fn adopt(
     let thread: Vec<(String, bool)> = c
         .query(
             &format!(
-                "SELECT agent_id,(attachment_id IS NULL OR coalesce(lease_until,0)<=$6) \
+                "SELECT agent_id,({BOUND} \
+                 AND (attachment_id IS NULL OR coalesce(lease_until,0)<=$6)) \
                  FROM coordination_agents WHERE agent_id<>$1 AND principal=$2 \
                  AND host_kind='t3' AND host_refused=$3 AND host_env=$4 AND host_thread_id=$5 \
-                 AND {BOUND} ORDER BY agent_id"
+                 ORDER BY agent_id"
             ),
             &[
                 &holder.agent_id,
@@ -252,7 +257,7 @@ pub async fn adopt(
         .collect();
     let from: Vec<String> = thread
         .iter()
-        .filter(|(_, lapsed)| *lapsed)
+        .filter(|(_, supplies)| *supplies)
         .map(|(id, _)| id.clone())
         .collect();
     if from.is_empty() {

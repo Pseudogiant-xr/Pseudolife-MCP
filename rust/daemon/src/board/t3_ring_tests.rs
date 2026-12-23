@@ -454,7 +454,12 @@ fn nobody_carries_for_a_restored_recipient_until_it_attaches() {
         assert_eq!(m["reason"], json!("host_unattended"), "{m:?}");
         assert!(m.get("host_thread_id").is_none() && m.get("host_env").is_none());
         assert_eq!(m["fallback_paths"], json!([]));
-        assert!(m["fallback"].as_str().unwrap().starts_with(wake::HOST_RESTORED));
+        assert!(
+            m["fallback"]
+                .as_str()
+                .unwrap()
+                .starts_with(wake::HOST_RESTORED)
+        );
     }
 }
 

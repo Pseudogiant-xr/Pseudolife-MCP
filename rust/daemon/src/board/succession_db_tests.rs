@@ -1030,6 +1030,64 @@ async fn a_settled_fan_out_does_not_come_back_at_a_later_takeover() {
     );
 }
 
+/// The same after a database restore, with one of the thread's two addresses
+/// rebound: it supplies its unread copy to a new session only if the earlier
+/// address, which nobody rebound, had not acknowledged its own. Each read
+/// after the takeover asks again, so the new session receives twice, with a
+/// heartbeat between.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --succession"]
+async fn a_revoked_address_s_acknowledgement_still_settles_a_fan_out() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    for (thread, acked_by, rebound, moves) in [
+        (121, Some("earlier"), "holder", false),
+        (122, Some("holder"), "earlier", true), // known limit, see `adopt`
+        (123, None, "holder", true),
+    ] {
+        let project = format!("restored-{thread}");
+        let peer = f.register_in("alice", "peer", claude(), &project).await;
+        let earlier = f.register_in("alice", "earlier", claude(), &project).await;
+        let attached = f.attach(&earlier, 'a', Some(route(thread))).await;
+        let holder = f.register_in("alice", "holder", claude(), &project).await;
+        let plain = f.attach(&holder, 'b', None).await;
+        f.call(
+            "send",
+            json!({"to": format!("project:{project}"), "text": "to everyone",
+                   "request_id": project}),
+            &peer.h,
+            "alice",
+        )
+        .await;
+        let row = |name: &str| if name == "holder" { &holder } else { &earlier };
+        if let Some(name) = acked_by {
+            f.call("receive", json!({"ack": true}), &row(name).h, "alice")
+                .await;
+        }
+        f.detach(&earlier, &attached, 'a').await;
+        f.detach(&holder, &plain, 'b').await;
+        let taken = f.attach(&holder, 'c', Some(route(thread))).await;
+        f.detach(&holder, &taken, 'c').await;
+        assert_eq!(
+            f.host_refused(&earlier.id).await.as_deref(),
+            Some("superseded")
+        );
+
+        f.recover(&[&earlier, &holder]).await;
+        f.rebind(row(rebound)).await;
+        let new = f.register_in("alice", "new", claude(), &project).await;
+        let taken = f.attach(&new, 'd', Some(route(thread))).await;
+        for read in ["first", "second"] {
+            assert_eq!(
+                texts(&f.receive(&new).await),
+                vec!["to everyone".to_string(); usize::from(moves)],
+                "acknowledged by {acked_by:?}, rebound {rebound}, {read} read"
+            );
+            f.heartbeat(&new, &taken, 'd').await;
+        }
+    }
+}
+
 /// A bank restored from a backup: `coordination-recovery recover` revoked an
 /// address and the operator has not rebound it. Whether it still held its
 /// thread's route in the backup or was already superseded there, a session
