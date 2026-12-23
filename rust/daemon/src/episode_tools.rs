@@ -11,7 +11,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::board::text::py_strip;
-use crate::episodes::{Attribution, Caller, Episode, WriteState};
+use crate::episodes::{Caller, Episode, WriteState};
 use crate::mcp::dispatch::{ToolCall, ToolError, ToolFn, ToolFuture};
 use crate::read::mcp_search::compact_entry;
 use crate::search::{annotate_supersession_in, entry_json};
@@ -47,25 +47,6 @@ fn caller(call: &ToolCall<'_>) -> Caller {
         header_session: call.ident.header_session.clone(),
         transport_session: call.ident.transport_session.clone(),
     }
-}
-
-/// [`WriteState::attribute`] for a write body that takes the write lock
-/// itself; without a handle it takes no lock.
-pub(crate) async fn attribute(
-    ready: &Ready,
-    caller: &Caller,
-    handle: Option<String>,
-) -> Attribution {
-    if handle.is_none() {
-        return Attribution {
-            caller: caller.clone(),
-            root: None,
-            warning: None,
-        };
-    }
-    let mut ws = ready.write.lock().await;
-    ws.attribute(ready.storage.client(), caller, handle.as_deref())
-        .await
 }
 
 /// A write's answer with the handle's `episode_warning`, when it has one.

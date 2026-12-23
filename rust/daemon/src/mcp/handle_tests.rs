@@ -13,7 +13,8 @@ use serde_json::{Map, Value, json};
 
 use super::dispatch::{CallIdentity, ToolCall, registry};
 use crate::service::Ready;
-use crate::store::gate_tests::{Fixture, Who, call_from, count, execute, open};
+use crate::session_hook::{SessionStartQuery, hook_session_start};
+use crate::store::gate_tests::{Fixture, Who, call_from, count, execute, open, try_call};
 
 const A: Who<'static> = Who {
     writer: None,
@@ -261,6 +262,108 @@ async fn a_write_takes_the_handle_as_memory_store_does() {
         let out = call_from(&f.app, tool, fact(tool, "plain"), A).await;
         assert!(out.get("episode_warning").is_none(), "{tool}: {out}");
     }
+
+    // A handle names a closed session too and reopens it, but only for a
+    // call that is not refused before the write.
+    let closed = || async {
+        let ws = f.ready.write.lock().await;
+        let root = ws.log.episodes.iter().find(|e| e.id == root_b).unwrap();
+        root.ended_at.is_some()
+    };
+    {
+        let mut ws = f.ready.write.lock().await;
+        let root = ws.log.episodes.iter_mut().find(|e| e.id == root_b).unwrap();
+        root.ended_at = Some(crate::episodes::now());
+    }
+    let refused = json!({"entity": "session:0123456789ab", "attribute": "handoff",
+                         "member": "alice"});
+    try_call(&f.app, "memory_set_add", with(refused, handle), none)
+        .await
+        .expect_err("a handoff slot holds no set");
+    assert!(closed().await, "a refused call leaves the session closed");
+    let out = call_from(
+        &f.app,
+        "memory_set_add",
+        with(fact("memory_set_add", "resumed"), handle),
+        none,
+    )
+    .await;
+    assert!(out.get("episode_warning").is_none(), "{out}");
+    assert!(!closed().await, "an admitted call resumes the session");
+}
+
+/// The handle in a session-start answer.
+fn advertised(answer: &str) -> &str {
+    let (_, rest) = answer
+        .split_once("pass episode=\"")
+        .unwrap_or_else(|| panic!("no handle in: {answer}"));
+    rest.split_once('"').unwrap().0
+}
+
+/// A compaction inside a sub-task: the handle it hands out still names the
+/// session, for a read and for a write, while another session is active.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn the_handle_of_a_session_start_inside_a_sub_task_names_the_session() {
+    let (f, root_a, _) = two_sessions("handle-sub-task").await;
+    let start = |session: &'static str, source: &'static str| {
+        let app = &f.app;
+        async move {
+            let q = SessionStartQuery {
+                principal: Some("default"),
+                session_id: Some(session),
+                source: Some(source),
+                plugin_version: None,
+                plugin_hooks_digest: None,
+                launcher: None,
+                project: None,
+                token_rejected: false,
+            };
+            hook_session_start(app, q).await
+        }
+    };
+    let first = start("session-a", "startup").await;
+    assert_eq!(advertised(&first), &root_a[..12]);
+    let sub = call_from(
+        &f.app,
+        "memory_episode_start",
+        json!({"title": "Sub-task"}),
+        A,
+    )
+    .await;
+    assert_eq!(sub["parent_id"], json!(root_a), "fixture: {sub}");
+    let compacted = start("session-a", "compact").await;
+    let handle = advertised(&compacted);
+    assert_eq!(handle, &root_a[..12]);
+
+    // Another session takes the pointer, and the client sends no header.
+    start("session-b", "startup").await;
+    let none = Who::default();
+    let search = json!({"query": "heron north pond"});
+    call_from(&f.app, "memory_search", with(search, handle), none).await;
+    assert_eq!(
+        event(&f.ready, SEARCH_EVENT).await,
+        (Some("session-b".into()), Some(root_a.clone())),
+        "the event has the caller's session and the handle's episode"
+    );
+    let note = "The boathouse key hangs behind the clock";
+    let out = call_from(
+        &f.app,
+        "memory_store",
+        with(json!({"text": note}), handle),
+        none,
+    )
+    .await;
+    assert!(out.get("episode_warning").is_none(), "{out}");
+    assert_eq!(
+        text(
+            &f.ready,
+            "SELECT episode_id FROM entries WHERE text = $1",
+            note
+        )
+        .await,
+        Some(root_a)
+    );
 }
 
 /// The board's own `agents` action takes an `episode` that counts its rows

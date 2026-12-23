@@ -144,6 +144,9 @@ pub(crate) struct SetAddArgs {
     /// dream's literal-gate exemption sets it; `memory_set_add`, the REST
     /// route, the CLI and the rollback leave it false.
     pub(crate) confirm_only: bool,
+    /// The call's `episode` handle, resolved under the write lock: a call
+    /// refused before it reopens no closed episode.
+    pub handle: Option<String>,
     pub before_write: Option<BeforeWrite>,
 }
 
@@ -161,6 +164,7 @@ impl SetAddArgs {
             confidence: SET_ADD_CONFIDENCE,
             dream: false,
             confirm_only: false,
+            handle: None,
             before_write: None,
         }
     }
@@ -205,18 +209,14 @@ fn mcp_memory_set_add<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Tool
             transport_session: call.ident.transport_session.clone(),
         };
         let writer = call.ident.writer.clone();
-        let handle = crate::episode_tools::handle_arg(call.args);
-        let args = Args::bind(call.args).add();
+        let mut args = Args::bind(call.args).add();
+        args.handle = crate::episode_tools::handle_arg(call.args);
         // An admitted write runs to completion in its own task, as
         // `memory_fact_set` does.
         let r2 = ready.clone();
         ready
             .writes
-            .spawn(async move {
-                let stamp = crate::episode_tools::attribute(&r2, &caller, handle).await;
-                let out = set_add(&svc, &r2, &stamp.caller, writer, args).await?;
-                Ok(crate::episode_tools::warned(noted(out), stamp.warning))
-            })
+            .spawn(async move { set_add(&svc, &r2, &caller, writer, args).await.map(noted) })
             .await
             .map_err(internal)?
     })
@@ -260,7 +260,7 @@ pub(crate) async fn set_add(
     let claim = py_strip(&format!("{} {} {}", a.entity, a.attribute, a.member)).to_string();
     let embedding = embed(ready, claim).await?;
     let db = ready.storage.client();
-    let ws = ready.write.lock().await;
+    let mut ws = ready.write.lock().await;
     let source = match crate::fact_set::settle_source(ready, &ws, a.source.clone()).await? {
         crate::stores::sources::Settled::Write(s) => s,
         crate::stores::sources::Settled::Forgotten(id) => {
@@ -272,7 +272,10 @@ pub(crate) async fn set_add(
             ));
         }
     };
-    let session = ws.resolve_session(caller).map_err(ToolError::Invalid)?;
+    let stamp = ws.attribute(db, caller, a.handle.as_deref()).await;
+    let session = ws
+        .resolve_session(&stamp.caller)
+        .map_err(ToolError::Invalid)?;
     // Ticked before the write, so an invalid or capped add still advances
     // the clock.
     let hlc = ready.tick_hlc();
@@ -313,14 +316,15 @@ pub(crate) async fn set_add(
         .members(&a.entity, &a.attribute)
         .len();
     drop(ws);
-    Ok(answer(
+    let out = answer(
         &a.entity,
         &a.attribute,
         &a.member,
         outcome.action,
         count,
         &outcome.contained,
-    ))
+    );
+    Ok(crate::episode_tools::warned(out, stamp.warning))
 }
 
 /// `service.set_remove` (`service.py:4100-4133`), under the write lock: no

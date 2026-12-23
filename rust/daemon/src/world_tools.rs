@@ -106,6 +106,8 @@ struct SetArgs {
     confidence: f64,
     retrieved_at: Option<f64>,
     content_hash: Option<String>,
+    /// The call's `episode` handle, resolved under the write lock.
+    handle: Option<String>,
 }
 
 fn mcp_memory_world_set<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolFuture<'a> {
@@ -122,6 +124,7 @@ fn mcp_memory_world_set<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> To
             confidence: float("confidence").unwrap_or(0.85),
             retrieved_at: float("retrieved_at"),
             content_hash: text_arg(a, "content_hash"),
+            handle: crate::episode_tools::handle_arg(a),
         };
         // Refused at the write boundary, before the service initializes.
         if !is_safe_source_url(&args.source_url) {
@@ -135,15 +138,10 @@ fn mcp_memory_world_set<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> To
             transport_session: call.ident.transport_session.clone(),
         };
         let writer = call.ident.writer.clone();
-        let handle = crate::episode_tools::handle_arg(a);
         let r2 = ready.clone();
         ready
             .writes
-            .spawn(async move {
-                let stamp = crate::episode_tools::attribute(&r2, &caller, handle).await;
-                let out = world_write(&svc, &r2, &stamp.caller, writer, args).await?;
-                Ok(crate::episode_tools::warned(out, stamp.warning))
-            })
+            .spawn(async move { world_write(&svc, &r2, &caller, writer, args).await })
             .await
             .map_err(internal)?
     })
@@ -173,8 +171,12 @@ async fn world_write(
         source_doc_id: None,
     };
     let embedding = embed_write(ready, &args, false).await?;
-    let ws = ready.write.lock().await;
-    let (action, idx) = write_locked(svc, ready, &ws, caller, &writer, &args, embedding).await?;
+    let mut ws = ready.write.lock().await;
+    let stamp = ws
+        .attribute(ready.storage.client(), caller, a.handle.as_deref())
+        .await;
+    let (action, idx) =
+        write_locked(svc, ready, &ws, &stamp.caller, &writer, &args, embedding).await?;
     let snap = ready.world.snapshot();
     let policy = &svc.config.memory.search.stale_policy;
     let mut out = Map::new();
@@ -185,7 +187,10 @@ async fn world_write(
         crate::episodes::now(),
     ));
     drop(ws);
-    Ok(Value::Object(out))
+    Ok(crate::episode_tools::warned(
+        Value::Object(out),
+        stamp.warning,
+    ))
 }
 
 /// One `world_write` past its URL check, its arguments as Python passes

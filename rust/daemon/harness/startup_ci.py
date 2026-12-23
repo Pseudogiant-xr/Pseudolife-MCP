@@ -62,6 +62,7 @@ BANK_IDENTITY_CHECKS = (
     "mcp::handle_tests::a_read_takes_the_handle_and_records_the_episode_it_names",
     "mcp::handle_tests::a_write_takes_the_handle_as_memory_store_does",
     "mcp::handle_tests::the_board_list_ignores_the_handle",
+    "mcp::handle_tests::the_handle_of_a_session_start_inside_a_sub_task_names_the_session",
     # w2e cortex-auto-promote*: what a store promotes to the cortex.
     "store::promotion_tests::a_store_promotes_its_slots_and_postgresql_keeps_them",
     "store::promotion_tests::a_promoted_scalar_never_overwrites_a_set",

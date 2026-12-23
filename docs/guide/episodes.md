@@ -48,7 +48,8 @@ reliably — without the agent having to remember:
      resumes) that session's root episode immediately — no longer lazily
      on first store — and sets it as the machine-scoped active-session
      pointer. The returned briefing text carries a one-line **handle
-     advertisement**: the episode id (truncated) plus the instruction to
+     advertisement**: the root episode's id (truncated; also while a
+     sub-episode is open) plus the instruction to
      pass `episode="<id>"` to every memory tool that accepts it — the
      concurrency-correct channel, so attribution stays right even when other
      sessions are open. Every tool accepts it: a call that records an

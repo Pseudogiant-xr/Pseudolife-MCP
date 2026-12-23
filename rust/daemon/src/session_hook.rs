@@ -499,7 +499,9 @@ fn continued_context(
 /// `_episode_advertisement`: register the session (its episode, the
 /// `client_sessions` row with the policy variant served, the active-session
 /// pointer) and return the episode-handle line, with the session's root
-/// episode id; empty and None on any failure.
+/// episode id; empty and None on any failure. The handle names the root
+/// also while a sub-episode is open: `WriteState::resolve_handle` reads
+/// only roots, so a sub-episode's id would name nothing (#2437).
 async fn episode_advertisement(
     app: &App,
     ready: &Arc<Ready>,
@@ -553,9 +555,9 @@ async fn episode_advertisement(
             return (String::new(), None);
         }
     };
-    let short: String = ep
-        .get("id")
-        .and_then(|v| v.as_str())
+    let short: String = root
+        .as_deref()
+        .or_else(|| ep.get("id").and_then(|v| v.as_str()))
         .unwrap_or("")
         .chars()
         .take(12)
