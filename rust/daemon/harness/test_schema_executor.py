@@ -23,9 +23,7 @@ from gen_schema_sql import PLAN_SHA256, plan_fingerprint as fingerprint
 from rust.harness_support.database_guard import assert_disposable_database
 from rust.harness_support import schema
 from rust.harness_support.schema import ensure_schema
-
-# The ignored test this script runs with a bank.
-RUST_TEST = "storage::tests::db_ensure_schema_once_for_state_compare"
+from schema_cases import EXECUTOR_TEST
 
 
 def plan_fingerprint():
@@ -64,7 +62,7 @@ def check_equivalence(binary, pg):
             env = dict(os.environ, PL_W1A_OPEN_DSN=dsns[1])
             for key in ("PL_W1A_TEST_DSN", "PL_SCHEMA_EXPECT_REFUSAL", "PSEUDOLIFE_DAEMON_MUTANT"):
                 env.pop(key, None)
-            run = subprocess.run([str(binary), "--ignored", "--exact", RUST_TEST, "--nocapture"],
+            run = subprocess.run([str(binary), "--ignored", "--exact", EXECUTOR_TEST, "--nocapture"],
                 env=env, capture_output=True, text=True, timeout=60)
             if run.returncode or "1 passed" not in run.stdout or "schema-only initialized" not in run.stdout:
                 # Child diagnostics may contain connection details: retain only status.

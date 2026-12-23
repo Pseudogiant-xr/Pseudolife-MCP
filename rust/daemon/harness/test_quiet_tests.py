@@ -100,6 +100,12 @@ def test_other_names_pass(path, text):
     assert names_in(path, text) == []
 
 
+# What the Rust job's two Nextest steps build. A test that exists in the
+# second alone (tests/board_without_delivery.rs) is in no listing of the first.
+BUILDS = (("--all-targets",),
+          ("--no-default-features", "-p", CLIENT, "--lib", "--test", "board_*", "--test", "board_without_delivery"))
+
+
 def nextest_ignored(listing: str) -> dict[str, list[str]]:
     """The ignored tests by program, from ``cargo nextest list``'s JSON."""
     return {suite["binary-id"]: [name for name, case in suite["testcases"].items() if case["ignored"]]
@@ -109,14 +115,17 @@ def nextest_ignored(listing: str) -> dict[str, list[str]]:
 def test_every_ignored_test_is_run_or_listed_with_its_reason():
     if os.environ.get("PL_LIST_IGNORED_TESTS") != "1":
         pytest.skip("the Rust job's step lists the ignored tests of the programs it built")
-    listing = subprocess.run(["cargo", "nextest", "list", "--locked", "--all-targets", "--message-format", "json"],
-                             cwd=REPO / "rust", check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout
-    programs = nextest_ignored(listing)
-    # An empty or renamed listing is not a clean one.
-    for program, known in ((DAEMON, database_tests.BANK_TESTS), (CLIENT, database_tests.CLIENT_TESTS)):
-        assert set(known) <= set(programs[program]), program
-    left = [test for program, tests in programs.items() for test in ignored_tests.unexplained(program, tests)]
-    assert not left, ignored_tests.refusal(left)
+    left = []
+    for build in BUILDS:
+        programs = nextest_ignored(subprocess.run(
+            ["cargo", "nextest", "list", "--locked", *build, "--message-format", "json"],
+            cwd=REPO / "rust", check=True, stdout=subprocess.PIPE, encoding="utf-8").stdout)
+        # An empty or renamed listing is not a clean one.
+        assert set(database_tests.CLIENT_TESTS) <= set(programs[CLIENT]), build
+        assert DAEMON not in programs or set(database_tests.BANK_TESTS) <= set(programs[DAEMON]), build
+        assert DAEMON in programs or build != BUILDS[0]
+        left += [test for program, tests in programs.items() for test in ignored_tests.unexplained(program, tests)]
+    assert not left, ignored_tests.refusal(sorted(set(left)))
 
 
 def test_an_ignored_test_nothing_runs_is_named():

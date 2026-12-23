@@ -10,6 +10,7 @@ from pathlib import Path
 import json
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 
@@ -93,6 +94,17 @@ def test_the_batch_harness_reader_admits_the_step():
                                           encoding="utf-8").rstrip("\0").split("\0"))
     recipe = harness_selection.recipe(lambda path: (ROOT / path).read_text(encoding="utf-8"), paths)
     assert all(WRAPPER not in path for command in recipe.commands for path in command.paths)
+
+
+def test_the_rust_job_lists_the_ignored_tests_of_each_build_it_tests():
+    import test_quiet_tests as quiet
+    steps = JOBS["rust"]["steps"]
+    tested = [(index, shlex.split(line)) for index, step in enumerate(steps)
+              for line in str(step.get("run", "")).splitlines() if line.strip().startswith("cargo nextest run ")]
+    assert [words[3:words.index("--profile")] for _, words in tested] == [
+        ["--locked", *build] for build in quiet.BUILDS]
+    check = next(index for index, step in enumerate(steps) if step.get("name") == "Check no database test can go quiet")
+    assert steps[check]["env"] == {"PL_LIST_IGNORED_TESTS": "1"} and check > max(index for index, _ in tested)
 
 
 def test_the_entry_never_passes_by_skipping_in_actions(monkeypatch):

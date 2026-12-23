@@ -3,9 +3,9 @@
 A database test is ``#[ignore]``, so that an ordinary run reports it as
 ignored instead of passed. One that no script names would then never run and
 nobody would see it (#2504, #2557). The Rust job therefore lists the ignored
-tests of every test program, on Linux and Windows, as the programs report
-them (``test_quiet_tests.py``), and ``database_tests.py`` does the same for
-the two programs it runs, whose build differs.
+tests of every test program of each build it tests, on Linux and Windows, as
+the programs report them (``test_quiet_tests.py``), and ``database_tests.py``
+does the same for the two programs it runs, whose build differs again.
 
 A test counts as run only by the constants the scripts themselves pass to the
 test program, so a name here cannot outlive its run.
@@ -48,6 +48,7 @@ KNOWN = {
             "cli::update::tests::native_update_suspend_command",
             "cli::update::tests::native_update_suspend_driver",
             "cli::update::tests::native_update_timeout_child",
+            "cli::update::unattended::schedule::tests::scheduler_environment_probe",
             "cli::update::unattended::tests::daemon_proxy_child",
             "extractor_shim::autostart::tests::registration_environment_probe",
             "windows_powershell::tests::interpreter_path_probe",
@@ -93,7 +94,6 @@ def run_in_ci(program: str, test: str) -> bool:
     import schema_cases
     import startup_cases
     import startup_ci
-    import test_schema_executor
     from board import boundary
     if program == CLIENT:
         return test in database_tests.CLIENT_TESTS
@@ -102,7 +102,7 @@ def run_in_ci(program: str, test: str) -> bool:
     board = [boundary.SELECTIONS[name] for name in boundary.CI]
     return (test in {*database_tests.DAEMON_TESTS, *startup_ci.BANK_IDENTITY_CHECKS, startup_ci.WRITER_GUARD_TEST,
                      startup_ci.HYDRATION_TEST, startup_cases.RUST_TEST, clock_retry_cases.RUST_TEST,
-                     schema_cases.RUST_TEST, test_schema_executor.RUST_TEST,
+                     schema_cases.RUST_TEST, schema_cases.EXECUTOR_TEST,
                      *(each.test for each in board if each.exact)}
             or test.startswith((*startup_ci.SHADOW_DB_FILTERS, *(each.test for each in board if not each.exact))))
 

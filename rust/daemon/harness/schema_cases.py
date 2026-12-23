@@ -38,6 +38,9 @@ pg = pgdisposable.Slice.from_env("pgs")
 GOLDEN_FILE = HERE / "goldens" / "schema-startup.json"
 # The ignored test this script opens each bank with.
 RUST_TEST = "storage::tests::db_open_once_for_state_compare"
+# The one test_schema_executor.py runs, which this script calls. Named here,
+# because only tests may import a test file.
+EXECUTOR_TEST = "storage::tests::db_ensure_schema_once_for_state_compare"
 
 
 def golden_state(state):
