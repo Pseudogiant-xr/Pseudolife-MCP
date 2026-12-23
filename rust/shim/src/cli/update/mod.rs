@@ -1309,6 +1309,18 @@ impl Update {
         }
         self.finish_client_steps(report);
     }
+    /// The Antigravity step on a host whose daemon needs no update.
+    pub(crate) fn antigravity_alone(&mut self) {
+        let Some(step) = self.antigravity() else {
+            return;
+        };
+        if !self.o.as_json {
+            print_row("antigravity", &step);
+        }
+        let mut report = json!({"antigravity": step});
+        report["ok"] = json!(clients::ladder_ok(&report));
+        self.finish_client_steps(report);
+    }
     fn client_steps_only(&self) -> bool {
         self.o.clients_only || self.report.tier == "client"
     }

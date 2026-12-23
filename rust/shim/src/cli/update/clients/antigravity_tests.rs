@@ -7,9 +7,10 @@ const REMOTE: &str = "https://bank.example.com";
 const OTHER: &str = "https://other.example.com";
 
 /// Banks that answer, with the token each accepts (`None`: no token needed),
-/// and every credential sent to them.
+/// and every credential sent to them. One in `down` fails after its health check.
 #[derive(Default)]
 struct Banks {
+    down: bool,
     known: Vec<(&'static str, Option<&'static str>)>,
     sent: RefCell<Vec<(String, String)>>,
 }
@@ -17,7 +18,7 @@ impl Banks {
     fn new(known: &[(&'static str, Option<&'static str>)]) -> Self {
         Self {
             known: known.to_vec(),
-            sent: RefCell::default(),
+            ..Self::default()
         }
     }
 }
@@ -26,11 +27,14 @@ impl Probe for Banks {
         let (_, token) = self.known.iter().find(|(known, _)| *known == url)?;
         Some(token.is_some())
     }
-    fn accepts(&self, url: &str, token: &str) -> bool {
+    fn accepts(&self, url: &str, token: &str) -> Answer {
         self.sent.borrow_mut().push((url.into(), token.into()));
-        self.known
-            .iter()
-            .any(|(known, held)| *known == url && *held == Some(token))
+        let accepted = |(known, held): &(&str, Option<&str>)| *known == url && *held == Some(token);
+        match self.down {
+            true => Answer::Unclear,
+            false if self.known.iter().any(accepted) => Answer::Accepted,
+            false => Answer::Refused,
+        }
     }
 }
 
@@ -98,11 +102,12 @@ impl Home {
         let voices = || {
             Ok(voices
                 .iter()
-                .map(|(who, url, file)| Voice {
-                    who: (*who).into(),
-                    url: (*url).into(),
-                    file: file.map(Path::to_path_buf),
-                    literal: false,
+                .map(|(who, url, file)| {
+                    let mut env = json!({"PSEUDOLIFE_MCP_DAEMON_URL": url});
+                    if let Some(file) = file {
+                        env["PSEUDOLIFE_MCP_TOKEN_FILE"] = json!(file);
+                    }
+                    voice(who, &json!({"command": "x", "env": env}), None).unwrap()
                 })
                 .collect())
         };
@@ -214,14 +219,9 @@ fn a_bank_with_a_token_for_each_client_never_lends_another_clients() {
         "NetworkSettings": {"Ports": {"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8765"}]}},
         "Config": {"Env": ["PSEUDOLIFE_MCP_TOKENS=token-gemini:gemini"]},
     });
-    let voices = || {
-        Ok(vec![Voice {
-            who: "Gemini CLI".into(),
-            url: BANK.into(),
-            file: Some(gemini.clone()),
-            literal: false,
-        }])
-    };
+    let item = json!({"command": "x", "env": {
+        "PSEUDOLIFE_MCP_DAEMON_URL": BANK, "PSEUDOLIFE_MCP_TOKEN_FILE": gemini}});
+    let voices = || Ok(vec![voice("gemini", &item, None).unwrap()]);
     let row = step(
         &home.config(),
         &home.layout,
@@ -260,29 +260,82 @@ fn a_token_file_the_user_chose_for_this_bank_is_kept() {
 }
 
 #[test]
-fn a_client_machine_uses_what_the_other_clients_agree_on() {
+fn a_client_machine_gets_its_own_copy_of_the_token_the_others_share() {
     let home = Home::new();
     home.guide();
     let shared = home.token("bank.token", "token-shared");
-    let copy = home.token(".pseudolife-mcp/gemini.token", "token-shared");
+    let copy = home.token("copy.token", "token-shared");
     let voices = [
         ("Gemini CLI", REMOTE, Some(copy.as_path())),
         ("Claude Code", REMOTE, Some(shared.as_path())),
         ("Claude Desktop", REMOTE, None),
     ];
     let banks = Banks::new(&[(REMOTE, Some("token-shared"))]);
+    let named =
+        |home: &Home| PathBuf::from(home.env()["PSEUDOLIFE_MCP_TOKEN_FILE"].as_str().unwrap());
     let (state, detail) = home.step(None, &voices, &banks);
     assert_eq!(state, "completed", "{detail}");
-    assert_eq!(home.env()["PSEUDOLIFE_MCP_TOKEN_FILE"], json!(shared));
+    // A file another client names can later hold another bank's token.
+    let first = named(&home);
+    assert!(first != shared && first != copy);
+    assert_eq!(read_token(&first).as_deref(), Some("token-shared"));
+    let sent = banks.sent.borrow().len();
     assert_eq!(home.step(None, &voices, &banks).0, "current");
-    // The file is gone while the other clients found a new one.
-    std::fs::remove_file(&shared).unwrap();
-    let voices = [("Gemini CLI", REMOTE, Some(copy.as_path()))];
+    assert_eq!(banks.sent.borrow().len(), sent);
+    // Lost, then replaced by the bank: the copy follows the other clients.
+    std::fs::remove_file(&first).unwrap();
     assert_eq!(home.step(None, &voices, &banks).0, "repaired");
-    // Our installers rewrite Gemini's file in place, so it is never named.
-    let file = PathBuf::from(home.env()["PSEUDOLIFE_MCP_TOKEN_FILE"].as_str().unwrap());
-    assert_ne!(file, copy);
-    assert_eq!(read_token(&file).as_deref(), Some("token-shared"));
+    let second = home.token("second.token", "token-second");
+    let voices = [("Gemini CLI", REMOTE, Some(second.as_path()))];
+    let banks = Banks::new(&[(REMOTE, Some("token-second"))]);
+    assert_eq!(home.step(None, &voices, &banks).0, "repaired");
+    assert_eq!(read_token(&named(&home)).as_deref(), Some("token-second"));
+    // Another client's stale token does not disturb a working entry.
+    let stale = home.token("stale.token", "token-stale");
+    let before = home.bytes();
+    let voices = [("Gemini CLI", REMOTE, Some(stale.as_path()))];
+    assert_eq!(home.step(None, &voices, &banks).0, "current");
+    assert_eq!(home.bytes(), before);
+}
+
+/// The repair of our own entry follows the same rules as the first setup.
+#[test]
+fn a_repair_never_borrows_a_token_or_ignores_another_bank() {
+    let gemini = json!(["PSEUDOLIFE_MCP_TOKENS=token-gemini:gemini"]);
+    let single = json!(["PSEUDOLIFE_MCP_TOKEN=token-new"]);
+    for (env, other) in [(gemini, BANK), (single, REMOTE)] {
+        let home = Home::new();
+        let pair = Pair {
+            url: BANK.into(),
+            file: Some(
+                entry::local_token_base(&home.config())
+                    .unwrap()
+                    .with_extension(format!("{}.token", uuid::Uuid::new_v4())),
+            ),
+        };
+        entry::record(&home.config(), &pair).unwrap();
+        home.write(entry::settings(&pair));
+        let before = home.bytes();
+        let file = home.token("gemini.token", "token-gemini");
+        let running = json!({
+            "NetworkSettings": {"Ports": {"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8765"}]}},
+            "Config": {"Env": env},
+        });
+        let item = json!({"command": "x", "env": {
+            "PSEUDOLIFE_MCP_DAEMON_URL": other, "PSEUDOLIFE_MCP_TOKEN_FILE": file}});
+        let banks = Banks::new(&[(BANK, Some("token-gemini")), (REMOTE, Some("token-gemini"))]);
+        let row = step(
+            &home.config(),
+            &home.layout,
+            || local(&running, BANK),
+            || Ok(vec![voice("gemini", &item, None).unwrap()]),
+            &banks,
+        )
+        .unwrap();
+        assert_eq!(row["state"], "left", "{row}");
+        assert_eq!(home.bytes(), before);
+        assert!(banks.sent.borrow().is_empty());
+    }
 }
 
 #[test]
@@ -343,6 +396,11 @@ fn a_bank_that_refuses_or_does_not_answer_changes_nothing() {
         detail.contains("pseudolife-mcp update --clients-only"),
         "{detail}"
     );
+    let failing = Banks {
+        down: true,
+        ..Banks::new(&[(REMOTE, Some("token-old"))])
+    };
+    assert_eq!(home.step(None, &voices, &failing).0, "failed");
     assert_eq!(home.bytes(), before);
     // A credential only ever went to the address its own client uses.
     assert_eq!(
@@ -421,23 +479,97 @@ fn only_a_port_this_machines_container_publishes_is_its_bank() {
 }
 
 #[test]
-fn a_registration_names_its_own_bank_or_the_one_it_inherits() {
+fn a_registration_binds_its_token_only_to_an_address_of_its_own() {
+    let home = Home::new();
+    let file = home.token("r.token", "token-r");
     let read = |item: Value, ambient: Option<&str>| {
-        voice("codex", &item, ambient).map(|voice| (voice.url, voice.file.is_some()))
+        voice("codex", &item, ambient).map(|voice| {
+            let token = match voice.token {
+                Held::None => None,
+                Held::Token(token) => Some(token),
+                Held::Unusable(_) => Some("unusable".into()),
+            };
+            (voice.url, token)
+        })
     };
-    let own = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": REMOTE, "PSEUDOLIFE_MCP_TOKEN_FILE": "/t"}});
-    assert_eq!(read(own, Some(OTHER)), Ok((REMOTE.into(), true)));
-    let bare = json!({"command": "x"});
-    assert_eq!(read(bare.clone(), Some(OTHER)), Ok((OTHER.into(), false)));
-    assert_eq!(read(bare, None), Ok((BANK.into(), false)));
-    let http = json!({"type": "http", "url": "https://bank.example.com/mcp"});
-    assert_eq!(read(http, None), Ok((REMOTE.into(), false)));
+    let token = |token: &str| Some(token.to_owned());
+    let own = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": REMOTE, "PSEUDOLIFE_MCP_TOKEN_FILE": file}});
+    assert_eq!(
+        read(own, Some(OTHER)),
+        Ok((REMOTE.into(), token("token-r")))
+    );
+    // The updater's environment may not be this client's.
+    let bare = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_TOKEN_FILE": file}});
+    assert_eq!(read(bare.clone(), Some(OTHER)), Ok((OTHER.into(), None)));
+    assert_eq!(read(bare, None), Ok((BANK.into(), None)));
+    let literal = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": REMOTE, "PSEUDOLIFE_MCP_TOKEN": "token-l"}});
+    assert_eq!(read(literal, None), Ok((REMOTE.into(), token("token-l"))));
+    let gone = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": REMOTE, "PSEUDOLIFE_MCP_TOKEN_FILE": home.path.join("gone")}});
+    assert_eq!(read(gone, None), Ok((REMOTE.into(), token("unusable"))));
+    let http = json!({"type": "http", "url": "https://bank.example.com/mcp", "headers": {"authorization": "Bearer token-h"}});
+    assert_eq!(read(http, None), Ok((REMOTE.into(), token("token-h"))));
     let odd = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": "${BANK}"}});
     assert!(read(odd, None).is_err());
     assert!(read(json!({"type": "http"}), None).is_err());
+}
+
+#[test]
+fn a_literal_token_counts_when_the_clients_are_compared() {
+    let home = Home::new();
+    home.guide();
+    let before = home.bytes();
+    let banks = Banks::new(&[(REMOTE, Some("token-a"))]);
+    let row = |second: &str| {
+        let client = |name: &str, token: &str| {
+            let item = json!({"command": "x", "env": {
+                "PSEUDOLIFE_MCP_DAEMON_URL": REMOTE, "PSEUDOLIFE_MCP_TOKEN": token}});
+            voice(name, &item, None).unwrap()
+        };
+        let voices = || Ok(vec![client("codex", "token-a"), client("gemini", second)]);
+        step(&home.config(), &home.layout, || None, voices, &banks).unwrap()
+    };
+    assert_eq!(row("token-b")["state"], "left");
+    assert_eq!(home.bytes(), before);
+    assert_eq!(row("token-a")["state"], "completed");
+}
+
+#[test]
+fn addresses_are_one_bank_only_by_scheme_host_and_port() {
     assert!(same_bank("http://localhost:8765", BANK));
     assert!(same_bank("https://BANK.example.com:443", REMOTE));
     assert!(!same_bank("http://[::1]:8765", BANK));
     assert!(!same_bank("http://127.0.0.1:8766", BANK));
     assert!(!same_bank("http://bank.example.com", REMOTE));
+}
+
+#[test]
+fn a_remote_docker_engine_is_not_this_machines() {
+    for (endpoint, here) in [
+        ("unix:///var/run/docker.sock", true),
+        ("npipe:////./pipe/dockerDesktopLinuxEngine", true),
+        ("npipe:////server/pipe/docker_engine", false),
+        ("ssh://user@bank.example.com", false),
+        ("tcp://127.0.0.1:2375", false),
+        ("", false),
+    ] {
+        assert_eq!(on_this_machine(endpoint), here, "{endpoint}");
+    }
+}
+
+/// A reply that never ends must not hold the update.
+#[test]
+fn a_bank_that_trickles_its_reply_does_not_hold_the_update() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    let slow = std::thread::spawn(move || {
+        let (mut client, _) = server.accept().unwrap();
+        let _ = client.read(&mut [0; 1024]);
+        let _ = client.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n");
+        while client.write_all(b" ").is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    });
+    assert_eq!(Http.needs_token(&url), None);
+    slow.join().unwrap();
 }
