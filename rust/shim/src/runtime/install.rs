@@ -63,71 +63,183 @@ pub fn checksum(sums: &str, name: &str) -> Result<String> {
     matched.ok_or_else(|| "release checksum does not name the platform archive".into())
 }
 
-fn unpack(bytes: &[u8]) -> Result<Vec<u8>> {
-    if cfg!(windows) {
-        unpack_zip(bytes)
+/// The one executable in the archive of release `version`, or a refusal that
+/// names what this archive has wrong and what to do about it (#1633). The
+/// callers have verified the checksum, so the cause is the archive's shape,
+/// not its transfer.
+fn unpack(version: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+    let unpacked = if cfg!(windows) {
+        unpack_zip(bytes, BINARY_LIMIT)
     } else {
-        unpack_tar(bytes)
+        unpack_tar(bytes, BINARY_LIMIT)
+    };
+    unpacked.map_err(|cause| {
+        format!(
+            "release archive refused, nothing was installed: {cause}. The archive of release {version} must hold one regular file, {BINARY}, at its root and nothing else (docs/dev/release-assets.md). If you built it, build it again that way; if it is a published one, this client cannot install that release: report it at https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues"
+        )
+    })
+}
+
+/// What an archive says about one of its entries, before its body is read.
+struct Listed {
+    name: String,
+    kind: Kind,
+    size: u64,
+    /// The setuid, setgid and sticky bits; a zip's are never applied.
+    special_mode: u32,
+}
+enum Kind {
+    File,
+    /// Where it points, when the archive says so.
+    Link(Option<String>),
+    Folder,
+    Other,
+}
+impl Listed {
+    /// Why this entry is not the client, or `None` when it may be read.
+    fn problem(&self, limit: u64) -> Option<String> {
+        let name = shown(&self.name);
+        match &self.kind {
+            Kind::File => {}
+            Kind::Link(Some(target)) => {
+                return Some(format!("its entry {name} is a link to {}", shown(target)));
+            }
+            Kind::Link(None) => return Some(format!("its entry {name} is a link")),
+            Kind::Folder => return Some(format!("its entry {name} is a folder")),
+            Kind::Other => return Some(format!("its entry {name} is not a regular file")),
+        }
+        if self.name != BINARY {
+            return Some(if self.name.rsplit(['/', '\\']).next() == Some(BINARY) {
+                format!("its entry {name} is not at the archive's root")
+            } else {
+                format!("its entry {name} is not {BINARY}")
+            });
+        }
+        if self.special_mode != 0 {
+            return Some(format!(
+                "its entry {name} asks for setuid, setgid or sticky permissions (mode bits {:04o})",
+                self.special_mode
+            ));
+        }
+        (self.size > limit).then(|| {
+            format!(
+                "its entry {name} is {} bytes, over the limit of {limit} bytes ({} MiB) for the client; a debug build can be that large, a release build is not",
+                self.size,
+                limit / (1024 * 1024)
+            )
+        })
     }
 }
-fn unpack_zip(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut archive =
-        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "invalid release zip archive")?;
-    if archive.len() != 1 {
-        return Err("release archive must contain exactly one root binary".into());
+/// Text from the archive, quoted, its control characters escaped and its
+/// length bounded.
+fn shown(text: &str) -> String {
+    const LONGEST: usize = 120;
+    let mut short: String = text.chars().take(LONGEST).collect();
+    if short.len() < text.len() {
+        short.push_str("...");
     }
-    let mut entry = archive
-        .by_index(0)
-        .map_err(|_| "unreadable release zip entry")?;
-    if entry.name().map_err(|_| "invalid release zip entry name")? != BINARY
-        || !entry.is_file()
-        || entry.size() > BINARY_LIMIT
-        || entry
-            .unix_mode()
-            .is_some_and(|m| m & 0o170000 != 0 && m & 0o170000 != 0o100000)
-    {
-        return Err("release zip contains a link, non-root binary, or oversized entry".into());
-    }
+    format!("{short:?}")
+}
+fn read_entry(entry: impl Read, limit: u64) -> Result<Vec<u8>> {
     let mut data = Vec::new();
-    (&mut entry)
-        .take(BINARY_LIMIT + 1)
+    entry
+        .take(limit + 1)
         .read_to_end(&mut data)
-        .map_err(io_error)?;
-    if data.is_empty() || data.len() as u64 > BINARY_LIMIT {
-        return Err("invalid release binary size".into());
+        .map_err(|error| format!("its entry {BINARY:?} cannot be read ({error})"))?;
+    if data.is_empty() {
+        return Err(format!("its entry {BINARY:?} is empty"));
+    }
+    // The size an archive states is its own claim; this is what came out.
+    if data.len() as u64 > limit {
+        return Err(format!(
+            "its entry {BINARY:?} unpacks to more than the limit of {limit} bytes, although the archive states less"
+        ));
     }
     Ok(data)
 }
-fn unpack_tar(bytes: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn unpack_zip(bytes: &[u8], limit: u64) -> Result<Vec<u8>> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|error| format!("it is not a readable zip archive ({error})"))?;
+    let mut data = None;
+    // One entry past the client is enough to refuse.
+    for index in 0..archive.len().min(2) {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| format!("its entry {} cannot be read ({error})", index + 1))?;
+        let name = entry
+            .name()
+            .map_err(|_| format!("the name of its entry {} cannot be read", index + 1))?
+            .to_string();
+        let kind = if entry.is_symlink() {
+            Kind::Link(None)
+        } else if entry.is_dir() {
+            Kind::Folder
+        } else if entry.is_file()
+            && entry
+                .unix_mode()
+                .is_none_or(|m| matches!(m & 0o170000, 0 | 0o100000))
+        {
+            Kind::File
+        } else {
+            Kind::Other
+        };
+        if data.is_some() {
+            return Err(additional(&name));
+        }
+        let listed = Listed {
+            name,
+            kind,
+            size: entry.size(),
+            special_mode: 0,
+        };
+        if let Some(problem) = listed.problem(limit) {
+            return Err(problem);
+        }
+        data = Some(read_entry(&mut entry, limit)?);
+    }
+    data.ok_or_else(|| "it holds no entry".into())
+}
+pub(super) fn unpack_tar(bytes: &[u8], limit: u64) -> Result<Vec<u8>> {
+    let unreadable = |error: io::Error| format!("it is not a readable tar.gz archive ({error})");
     let decoder = flate2::read::GzDecoder::new(Cursor::new(bytes));
     // The tar reader itself is bounded: padding, metadata and skipped entries
     // cannot inflate indefinitely before it reaches the only permitted file.
-    let mut archive = tar::Archive::new(decoder.take(BINARY_LIMIT + 1024 * 1024));
+    let mut archive = tar::Archive::new(decoder.take(limit + 1024 * 1024));
     let mut data = None;
-    for entry in archive.entries().map_err(io_error)? {
-        let mut entry = entry.map_err(io_error)?;
-        if data.is_some()
-            || entry.path_bytes().as_ref() != BINARY.as_bytes()
-            || !entry.header().entry_type().is_file()
-            || entry.size() > BINARY_LIMIT
-            || entry.header().mode().map_err(io_error)? & 0o7000 != 0
-        {
-            return Err(
-                "release tar contains a link, additional file, non-root binary, or oversized entry"
-                    .into(),
-            );
+    for entry in archive.entries().map_err(unreadable)? {
+        let mut entry = entry.map_err(unreadable)?;
+        let name = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+        if data.is_some() {
+            return Err(additional(&name));
         }
-        let mut body = Vec::new();
-        (&mut entry)
-            .take(BINARY_LIMIT + 1)
-            .read_to_end(&mut body)
-            .map_err(io_error)?;
-        if body.is_empty() || body.len() as u64 > BINARY_LIMIT {
-            return Err("invalid release binary size".into());
+        let kind = entry.header().entry_type();
+        let listed = Listed {
+            kind: if kind.is_file() {
+                Kind::File
+            } else if kind.is_symlink() || kind.is_hard_link() {
+                Kind::Link(
+                    entry
+                        .link_name_bytes()
+                        .map(|target| String::from_utf8_lossy(&target).into_owned()),
+                )
+            } else if kind.is_dir() {
+                Kind::Folder
+            } else {
+                Kind::Other
+            },
+            size: entry.size(),
+            special_mode: entry.header().mode().map_err(unreadable)? & 0o7000,
+            name,
+        };
+        if let Some(problem) = listed.problem(limit) {
+            return Err(problem);
         }
-        data = Some(body);
+        data = Some(read_entry(&mut entry, limit)?);
     }
-    data.ok_or_else(|| "release archive contains no binary".into())
+    data.ok_or_else(|| "it holds no entry".into())
+}
+fn additional(name: &str) -> String {
+    format!("it holds an additional entry {}", shown(name))
 }
 pub(super) fn native_header(bytes: &[u8]) -> bool {
     #[cfg(windows)]
@@ -173,7 +285,7 @@ pub fn install_archive(
     if format!("{:x}", Sha256::digest(archive)) != digest {
         return Err("release archive checksum mismatch; nothing activated".into());
     }
-    let data = unpack(archive)?;
+    let data = unpack(version, archive)?;
     install_bytes(layout, version, source, None, Some(digest), &data)
 }
 
@@ -554,7 +666,7 @@ pub fn stage_release(version: &str, directory: &Path) -> Result<PathBuf> {
         if format!("{:x}", Sha256::digest(&archive)) != digest {
             return Err("release archive checksum mismatch".into());
         }
-        let data = unpack(&archive)?;
+        let data = unpack(version, &archive)?;
         if !native_header(&data) {
             return Err("the release archive holds no native executable for this platform".into());
         }
