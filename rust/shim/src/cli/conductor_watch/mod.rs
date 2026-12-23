@@ -576,15 +576,27 @@ fn decide(argv: &[String], context: &Context<'_>) -> Res<Out> {
                 EXIT_SETUP,
             ));
         };
-        // The owner's watcher may run on another state file (one started
-        // from another session or shell): stop that one.
-        if running(&state)?.is_none()
-            && let Ok(owner) = &owner
-            && let Some(other) = owner_watcher(&home, owner)
-            && other != state
-            && running(&other)?.is_some()
-        {
-            return stop(&other);
+        if running(&state)?.is_none() {
+            // The owner's watcher may run on another state file (one started
+            // from another session or shell): stop that one.
+            if let Ok(owner) = &owner
+                && let Some(other) = owner_watcher(&home, owner)
+                && other != state
+                && running(&other)?.is_some()
+            {
+                return stop(&other);
+            }
+            // With both hosts' ids the owner is unknown, so a watcher on
+            // another state file cannot be ruled out.
+            if args.state.is_none() && args.owner.is_none() && codex_marker(context) {
+                return Ok(Out::say(
+                    &format!(
+                        "no watcher running for {}, and this shell carries a Claude Code session id and a Codex one, so whose watcher to stop is unknown; pass --owner <id> or --state <path>",
+                        shown(&state)?
+                    ),
+                    EXIT_SETUP,
+                ));
+            }
         }
         return stop(&state);
     }

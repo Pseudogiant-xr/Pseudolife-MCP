@@ -43,7 +43,8 @@ lock it works rather than matches.
 4. `state`: `--state`, else `default_state` (beside the digest as
    `.dwatch.json`, else `~/.pseudolife-mcp/watch/<owner>.json`).
 5. `--stop`: no state (exit 2); `_running(state)` none (stdout `no watcher
-   running`, exit 0); else the empty `.stop` file beside it and stdout
+   running`, exit 0; in a shell with both hosts' ids and neither `--owner` nor
+   `--state`, a refusal that asks for one of them, exit 2); else the empty `.stop` file beside it and stdout
    `asked to stop` (exit 0), or, when that file cannot be written, `cannot
    write STOP (strerror); nothing changed. Make DIR writable, then run
    --stop again` on stderr (exit 2).

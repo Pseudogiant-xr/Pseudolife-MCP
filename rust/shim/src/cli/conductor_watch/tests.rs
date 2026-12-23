@@ -504,6 +504,45 @@ fn stop_without_a_way_to_find_the_watcher_exits_2() {
 }
 
 #[test]
+fn stop_in_a_shell_of_two_sessions_asks_whose_watcher_it_is() {
+    // Its owner's watcher can run on a state file this shell does not know,
+    // so "no watcher" would leave it running unseen.
+    let claude = ("CLAUDE_CODE_SESSION_ID", "conductor-watch-no-such-session");
+    for marker in ["CODEX_THREAD_ID", "CODEX_SESSION_ID"] {
+        let out = decide_with(&["--stop"], &[claude, (marker, "fixture-thread")]).unwrap();
+        assert!(
+            out.stderr
+                .starts_with("conductor-watch: no watcher running for ")
+                && out.stderr.ends_with(
+                    ", and this shell carries a Claude Code session id and a Codex one, \
+                     so whose watcher to stop is unknown; pass --owner <id> or --state <path>\n"
+                ),
+            "{marker}: {}",
+            out.stderr
+        );
+        assert_eq!((out.code, out.stop_file), (2, None), "{marker}");
+    }
+    // The near misses: one session's shell, and a watcher named by the user.
+    let scratch = Scratch::new();
+    let state = scratch.state();
+    for (argv, vars) in [
+        (vec!["--stop"], vec![claude]),
+        (
+            vec!["--stop", "--state", &state],
+            vec![claude, ("CODEX_THREAD_ID", "fixture-thread")],
+        ),
+        (
+            vec!["--stop", "--owner", OTHER],
+            vec![claude, ("CODEX_THREAD_ID", "fixture-thread")],
+        ),
+    ] {
+        let out = decide_with(&argv, &vars).unwrap();
+        assert!(out.stdout.ends_with("; nothing changed\n"), "{argv:?}");
+        assert_eq!((out.code, out.stop_file), (0, None), "{argv:?}");
+    }
+}
+
+#[test]
 fn stop_with_no_watcher_changes_nothing() {
     let scratch = Scratch::new();
     let state = scratch.state();
