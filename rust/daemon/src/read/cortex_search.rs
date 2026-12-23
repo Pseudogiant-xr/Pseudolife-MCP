@@ -612,7 +612,10 @@ async fn set_entry(
         ),
     );
     d.insert("score".into(), json!(score.map_or(0.0, round4)));
-    d.insert("contested".into(), json!(false));
+    contender_fields(
+        &mut d,
+        &store.contenders_for(&first.entity, &first.attribute),
+    );
     d.insert("last_confirmed".into(), opt_f64(last_confirmed));
     d.insert("asserted_at".into(), opt_f64(anchor_t));
     d.insert(
@@ -1033,10 +1036,10 @@ mod tests {
     /// key: ascending ids, a repeated key's rows once, no entry for a slot
     /// without traces. Needs a disposable bank (`pl_cf_w2d_*`).
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn batched_traces_match_the_per_slot_read() {
-        let Ok(dsn) = std::env::var("PL_W2D_GUARD_DSN") else {
-            return;
-        };
+        let dsn = std::env::var("PL_W2D_GUARD_DSN")
+            .expect("PL_W2D_GUARD_DSN must name a disposable pl_cf_w2d_ bank");
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed
@@ -1097,10 +1100,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn served_facts_recovers_abandoned_writer_transaction() {
-        let Ok(dsn) = std::env::var("PL_W2D_GUARD_DSN") else {
-            return;
-        };
+        let dsn = std::env::var("PL_W2D_GUARD_DSN")
+            .expect("PL_W2D_GUARD_DSN must name a disposable pl_cf_w2d_ bank");
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed

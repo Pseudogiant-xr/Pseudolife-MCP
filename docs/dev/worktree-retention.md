@@ -31,8 +31,9 @@ python ops/prune_worktrees.py --mine --cache-dir <dir> --apply
   own slice with `--cache-dir` instead.
 - Every worktree check below applies except the grace period. A cache dir
   has no age check. Instead, no running process may name it on its command
-  line. Where the process list cannot be read, that check is skipped and
-  the output says so.
+  line. Where the process list cannot be read whole, only the processes
+  that can be seen count, and the output says that the process check was
+  unavailable.
 - Any failed check refuses the whole run, names the reason and changes
   nothing. The cache dir is refused, too, when it is or contains a
   configured cache root, contains a worktree, sits inside another
@@ -149,7 +150,10 @@ a root, whatever the configuration says.
   an executable from inside it (the CIM `ExecutablePath` on Windows,
   `/proc/<pid>/exe` on Linux). On Linux, no process may work in it either.
   When the process list cannot be read, or `/proc` hides other users'
-  processes (`hidepid`), nothing is removed. A process whose command line
+  processes (`hidepid`), nothing is removed. Every `hidepid` value but `0`
+  and `off` counts as hiding, and so does a mount list that cannot be read
+  or names no `/proc`. (A sweep's cache rule does not ask for the
+  list.) A process whose command line
   and executable both live elsewhere, or one the sweep cannot see (an
   elevated Windows process), is not seen. On Windows the rename aside then
   fails while any file inside is open, which keeps it.
@@ -167,16 +171,29 @@ a root, whatever the configuration says.
   - It sets `GIT_NO_LAZY_FETCH=1` and `GIT_NO_REPLACE_OBJECTS=1`, and passes
     `-c core.fsmonitor=false -c log.showSignature=false`.
 - **Look again just before the delete.**
+  - When something else in a target makes the tool delete it one profile at
+    a time, the whole target is compared once more first.
   - The process list is taken again right before each target is renamed
     aside, not once per run.
   - After the rename, the aside copy is scanned again. Any of these puts
     the copy back under its own name, and the dir is kept:
-    - a file or dir written since its last checks began (each dir's own
-      time read fresh, so a copy that keeps its old file times, `cp -p`,
-      still shows);
+    - a file or dir that arrived, changed or went away since the last
+      checks walked the tree. The two listings are compared, not a time with
+      the clock, so a copy that sets the dir's own time back (`cp -a`,
+      `rsync -a`) shows, and so does a write in the clock tick in which the
+      checks began. The row names the first difference. On Windows, a file
+      overwritten in place by one of the same size and the same time cannot
+      be told from the old one;
+    - a file or dir with a time after its last checks began (each dir's own
+      time read fresh);
     - a new link or mount point;
     - a process using it (the list is taken before the scan, so the scan is
       the last step before the delete).
+  - This look finds what is there when it passes. A file that lands in a
+    folder it has already passed, or while the dir is being deleted, is
+    deleted with the dir (issue #2573).
+  - The next run judges a kept target again. A copy that keeps old file and
+    folder times does not restart its waiting period.
   - If putting it back fails, nothing is deleted and no ledger line is
     written. The row says `kept aside at <aside path>, nothing deleted` and
     how to put it back (rename the aside path to the dir's own name), and

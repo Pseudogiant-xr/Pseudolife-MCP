@@ -642,10 +642,12 @@ under the maintainer's delegation of 10 December 2026):
   is not live. Since #2478 that row reads `host_refused: superseded` and
   keeps its thread and environment ids, so the board can name the thread's
   current session; it holds no route, and no receipt or list shows the ids.
-  Until then the takeover cleared its route fields. Otherwise that detached
-  holder would keep answering `host_unattended` with ids and a fallback that
-  wakes a thread now owned by a different row, which cannot read the old
-  row's mail.
+  Until then the takeover cleared its route fields, and it still does for a
+  row without a credential (revoked by `coordination-recovery recover` and
+  not rebound), which is never marked and whose mail stays on it. Otherwise
+  that detached holder would keep answering `host_unattended` with ids and a
+  fallback that wakes a thread now owned by a different row, which cannot
+  read the old row's mail.
 - **Only within one principal.** The takeover happens only when the
   claimant and the stale holder belong to the same principal. A claim from
   a different principal on a pair that any other row holds, live or not,

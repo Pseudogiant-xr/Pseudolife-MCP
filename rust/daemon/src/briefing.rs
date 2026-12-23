@@ -932,10 +932,13 @@ async fn briefing_lessons(
             .into_iter()
             .map(|i| crate::lesson_tools::record_to_dict(&lessons.records[i]))
             .collect();
-    let cortex = ready.cortex.snapshot();
-    crate::lesson_tools::annotate_staleness(ready.storage.client(), &cortex, &mut rows)
-        .await
-        .map_err(|e| format!("{e:#}"))?;
+    crate::lesson_tools::annotate_staleness(
+        ready.storage.client(),
+        ready.cortex.snapshot(),
+        &mut rows,
+    )
+    .await
+    .map_err(|e| format!("{e:#}"))?;
     Ok(rows)
 }
 
@@ -1235,6 +1238,7 @@ mod tests {
             closed_by_new_start: false,
             session_key: None,
             parent_id: parent.map(String::from),
+            saved: Default::default(),
         }
     }
 
