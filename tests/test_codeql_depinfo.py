@@ -997,8 +997,9 @@ COVERED = {
          "--test board_without_delivery --profile ci -j 4 -E 'test(/^board::/) | binary(/^board_/)' "
          "--no-tests fail", NO_DEFAULT),
     # --lib builds the shim as a test. Its only local non-test units are
-    # the featureless fixture library and its build script, both built by
-    # MACOS_CLIENT on the same runner (the test profile inherits dev).
+    # pseudolife-shared and the fixture library with its build script, none
+    # with features, all built by MACOS_CLIENT on the same runner (the test
+    # profile inherits dev).
     ("ci.yml", "test-lite-macos", "Exercise updater terminal resume and first-answer publication"):
         ("cargo test --locked -p pseudolife-stdio --lib -j 4 -- --include-ignored update_prompt_background_resume "
          "first_upgrade_records_once_before_pinning_and_respects_a_concurrent_no "
