@@ -6177,7 +6177,9 @@ the lines after it and the closing fence on a line of its own.
 - **In every mode:** the reading does not depend on the judge's mode, so
   `shadow` (the default for all three) refuses the same replies and records
   no verdicts.
-- **Where it shows:** only in the daemon log and in the queues, whose rows
+- **Where it shows:** in the dream status (`judge_failures`, with the fix as
+  `next_step`; after three sweeps in a row also as a reason for attention
+  and at session start), in the daemon log and in the queues, whose rows
   stay unjudged (for merges, `oldest_unjudged_merge_age_days` keeps
   growing). Each tick logs `deep-dream judge failed:`, `deep-dream junk
   judge failed:` or `deep-dream curation judge failed:`, followed by an
@@ -6282,10 +6284,14 @@ Step C drains. It carries:
 - `judge_failures`: for each judge (`merge`, `link`, `junk`, `curation`,
   `candidate`) whose last sweep failed, how many sweeps in a row
   (`consecutive`), the last error and when (`last_error`,
-  `last_error_at`). A sweep without an error clears it, and so does a
-  daemon restart;
-- `attention: {needed, reasons, queues}`, where `queues` names the ones
-  that wait too long or hold too much;
+  `last_error_at`), and for a refused reply what to change (`next_step`).
+  A second or third opinion that fails counts for its judge, and
+  `last_error` says which. An error that repeats a short key is only in the
+  daemon log. A sweep without an error clears it, and so does
+  a daemon restart;
+- `attention: {needed, reasons, queues, voted}`, where `queues` names the
+  ones that wait too long or hold too much, and `voted` those among them
+  whose judge applies verdicts and has voted on what is late;
 - since schema v56, `judge_agreement`.
 
 **`judge_agreement`** is how often each recorded judge vote agreed with the
@@ -6347,8 +6353,9 @@ listing is not counted: it is recomputed on demand and capped at
 `curation_top_k` per store, so it cannot pile up.
 
 **When attention is needed.** The merge, link and junk queues are each held
-to the same two rules (0 disables either rule), and the judges to a third.
-Attention is needed when any of them holds:
+to the same two rules, and the judges to a third. Attention is needed when
+any of them holds (`review_queue_alert_pending: 0` turns the first off,
+`review_queue_alert_age_days: 0` the second):
 
 - a queue reaches `memory.deep_dream.review_queue_alert_pending` proposals
   (default 500) in any mode;
@@ -6356,17 +6363,19 @@ Attention is needed when any of them holds:
   a queue and one of them has waited longer than
   `review_queue_alert_age_days` (default 14), whether or not a judge has
   voted on it. The reason says which it is: a judge that applies verdicts
-  (`auto-reject` / `auto` for merges, `auto` for links and junk) but has not
-  voted, which means it is not running; one that voted and left the
-  proposal for a person; or a judge that is `off` or in `shadow`;
+  (`auto-reject` / `auto` for merges, `auto` for links and junk) but has no
+  vote on it, because it does not run, fails, has not come to it yet, or
+  has to vote again after its model or policy changed; one that voted
+  without settling it, so that it waits for a further opinion or a person;
+  or a judge that is `off` or in `shadow`;
 - a judge has failed three sweeps in a row. The reason carries its last
   error.
 
 While it is needed, the session briefing (`GET /api/briefing`,
 `pseudolife-mcp briefing`) and the SessionStart hook output carry one line
 naming each waiting queue's count, oldest age and judge mode, each failing
-judge, and the remedy (`/dream`, and the judge modes or the judge
-endpoint); the plugin's hook, which reports the session's start source,
+judge, and the remedy (`/dream`, and for a judge that does not vote its mode
+or its endpoint); the plugin's hook, which reports the session's start source,
 leaves it out on a resume or compaction.
 
 Contested facts are not one of these queues: no judge settles them, and a

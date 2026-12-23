@@ -20,7 +20,7 @@ pub(crate) const ALERT_AFTER: u32 = 3;
 /// The judges in the order the sweep runs them.
 pub(crate) const JUDGES: [&str; 5] = ["merge", "link", "junk", "curation", "candidate"];
 
-/// The error a judge's answer carries, and which of its calls failed.
+/// The errors a judge's answer can carry, and which of its calls failed.
 const ERRORS: [(&str, &str); 3] = [
     ("error", ""),
     ("second_opinion_error", "second opinion: "),
@@ -33,6 +33,8 @@ pub(crate) struct Failure {
     pub consecutive: u32,
     pub last_error: String,
     pub last_error_at: f64,
+    /// What to change, where the daemon refused the reply and knows it.
+    pub next_step: Option<String>,
 }
 
 /// Every key a judge's call may send: the judges' own, and the extractor's,
@@ -48,6 +50,33 @@ pub(crate) fn judge_keys_with(
     keys
 }
 
+/// Whether `text` holds, as a word of its own, one of the `keys` that
+/// `safe_detail_with` leaves in: one so short (`MIN_KEY_CHARS`) that taking
+/// it out would blank ordinary words, a placeholder such as `EMPTY` above
+/// all. It can be a real key too, so such a text is not quoted at all.
+fn holds_short_key(text: &str, keys: &[String]) -> bool {
+    let inside = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    keys.iter()
+        .map(|k| k.trim())
+        .filter(|k| !k.is_empty() && k.chars().count() < super::stall_text::MIN_KEY_CHARS)
+        .any(|k| {
+            text.match_indices(k).any(|(at, _)| {
+                !inside(text[..at].chars().next_back())
+                    && !inside(text[at + k.len()..].chars().next())
+            })
+        })
+}
+
+/// An error as the record keeps it: the stall record's scrubbing of an
+/// endpoint's words (no key, no path, one line), or the daemon's own words
+/// where that cannot take a key out.
+fn quoted(text: &str, keys: &[String]) -> String {
+    if holds_short_key(text, keys) {
+        return "an error that repeats a configured key, so only the daemon log has it".into();
+    }
+    super::stall_text::safe_detail_with(text, keys).unwrap_or_else(|| "failed".into())
+}
+
 #[derive(Default)]
 pub struct JudgeFailures(Mutex<BTreeMap<&'static str, Failure>>);
 
@@ -56,8 +85,10 @@ impl JudgeFailures {
     /// ends its run of failures, one that called no model included: a row
     /// the endpoint could not judge stays unjudged and is asked again, so a
     /// judge with nothing to ask has nothing it fails at, and one that was
-    /// turned off is not failing. A sweep cut short by shutdown says
-    /// nothing. `keys` ([`judge_keys_with`]) never reach the record.
+    /// turned off is not failing. (A sweep whose whole budget went to one
+    /// opinion ends the run of another it did not ask; that one is asked
+    /// again once the backlog is through.) A sweep cut short by shutdown
+    /// says nothing. `keys` ([`judge_keys_with`]) never reach the record.
     pub(crate) fn record(
         &self,
         judge: &'static str,
@@ -68,24 +99,27 @@ impl JudgeFailures {
         if answer.get("skipped").and_then(Value::as_str) == Some("stopping") {
             return;
         }
-        let error = ERRORS.iter().find_map(|(key, which)| {
-            let text = match answer.get(*key)? {
-                Value::Null => return None,
-                Value::String(s) if s.is_empty() => return None,
-                Value::String(s) => s.clone(),
-                other => other.to_string(),
+        // One sweep can fail in more than one call: each is said, and the
+        // sweep counts once.
+        let mut errors: Vec<String> = Vec::new();
+        let mut next_step = None;
+        for (key, which) in ERRORS {
+            let text = match answer.get(key) {
+                None | Some(Value::Null) => continue,
+                Some(Value::String(s)) if s.is_empty() => continue,
+                Some(Value::String(s)) => s.clone(),
+                Some(other) => other.to_string(),
             };
-            // The stall record's scrubbing of an endpoint's words: no key, no
-            // path, one line.
-            let text =
-                super::stall_text::safe_detail_with(&text, keys).unwrap_or_else(|| "failed".into());
-            Some(format!("{which}{text}"))
-        });
+            // The daemon's own advice, which the cut in `quoted` would lose.
+            next_step = next_step.or_else(|| super::extractor::refused_next_step(&text));
+            errors.push(format!("{which}{}", quoted(&text, keys)));
+        }
         let mut failures = self.0.lock().expect("judge failures lock");
-        let Some(last_error) = error else {
+        if errors.is_empty() {
             failures.remove(judge);
             return;
-        };
+        }
+        let last_error = errors.join("; ");
         let consecutive = failures.get(judge).map_or(0, |f| f.consecutive) + 1;
         failures.insert(
             judge,
@@ -93,6 +127,7 @@ impl JudgeFailures {
                 consecutive,
                 last_error,
                 last_error_at: now,
+                next_step,
             },
         );
     }
@@ -114,8 +149,12 @@ pub(crate) fn view(failing: &[(&'static str, Failure)]) -> Value {
         failing
             .iter()
             .map(|(judge, f)| {
-                let entry = json!({"consecutive": f.consecutive, "last_error": f.last_error,
-                                   "last_error_at": f.last_error_at});
+                let mut entry = json!({"consecutive": f.consecutive,
+                                       "last_error": f.last_error,
+                                       "last_error_at": f.last_error_at});
+                if let Some(step) = &f.next_step {
+                    entry["next_step"] = json!(step);
+                }
                 ((*judge).to_string(), entry)
             })
             .collect(),
@@ -128,9 +167,12 @@ pub(crate) fn reasons(failing: &[(&'static str, Failure)]) -> Vec<String> {
         .iter()
         .filter(|(_, f)| f.consecutive >= ALERT_AFTER)
         .map(|(judge, f)| {
+            let step = f.next_step.as_deref().map(|s| format!(". {s}"));
             format!(
-                "the {judge} judge has failed {} sweeps in a row, last with: {}",
-                f.consecutive, f.last_error
+                "the {judge} judge has failed {} sweeps in a row, last with: {}{}",
+                f.consecutive,
+                f.last_error,
+                step.unwrap_or_default()
             )
         })
         .collect()
@@ -205,6 +247,57 @@ mod tests {
             f.failing()[0].1.last_error,
             "second opinion: HTTP Error 502"
         );
+        let both = answer(json!({
+            "judged": 5,
+            "second_opinion_error": "HTTP Error 502",
+            "third_opinion_error": "HTTP Error 503"
+        }));
+        f.record("merge", &both, &[], 2.0);
+        let now = f.failing()[0].1.clone();
+        assert_eq!(
+            (now.consecutive, now.last_error.as_str()),
+            (
+                2,
+                "second opinion: HTTP Error 502; third opinion: HTTP Error 503"
+            )
+        );
+    }
+
+    /// A reply that is not wholly JSON comes from an endpoint that works:
+    /// what helps is another model, which the error's end says and the cut
+    /// would lose. An endpoint's own words never pass as that advice.
+    #[test]
+    fn a_refused_reply_keeps_its_next_step() {
+        use super::super::extractor::{JudgeEffect, judge_reply};
+        let refused = judge_reply(
+            "Here you are: {\"verdicts\": [{\"id\": 1}]}",
+            "judge_merges",
+            JudgeEffect::Destructive,
+            |rows| Ok(rows.to_vec()),
+        )
+        .unwrap_err();
+        for (field, which) in [("error", ""), ("second_opinion_error", "second opinion: ")] {
+            let f = JudgeFailures::default();
+            for n in 1..=3 {
+                f.record("merge", &answer(json!({field: refused})), &[], f64::from(n));
+            }
+            let now = f.failing();
+            let step = view(&now)["merge"]["next_step"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(
+                step.starts_with("Use a judge model that answers with JSON only (")
+                    && step.contains("memory.deep_dream.judge_mode to off"),
+                "{step}"
+            );
+            assert!(now[0].1.last_error.starts_with(which), "{now:?}");
+            assert!(reasons(&now)[0].ends_with(&step), "{:?}", reasons(&now));
+        }
+        let f = JudgeFailures::default();
+        let said = "HTTP Error 500: Use a judge model that answers with JSON only (mine)";
+        f.record("merge", &answer(json!({"error": said})), &[], 1.0);
+        assert!(view(&f.failing())["merge"].get("next_step").is_none());
     }
 
     #[test]
@@ -215,6 +308,30 @@ mod tests {
         f.record("link", &a, &[], 1.0);
         let text = f.failing()[0].1.last_error.clone();
         assert!(!text.contains("abc"), "{text}");
+    }
+
+    /// A key too short to search for: an error that repeats it is not quoted.
+    /// The near misses keep their words: a placeholder key that is only part
+    /// of a word, and an error without the key.
+    #[test]
+    fn a_short_key_never_reaches_the_record() {
+        let f = JudgeFailures::default();
+        let said = |key: &str, error: &str| {
+            let a = answer(json!({"judged": 0, "error": error}));
+            f.record("merge", &a, &[key.to_string()], 1.0);
+            f.failing()[0].1.last_error.clone()
+        };
+        for error in [
+            "HTTP Error 401: no client otter7 here",
+            "HTTP Error 401: key=otter7",
+            "otter7",
+        ] {
+            let text = said("otter7", error);
+            assert!(!text.contains("otter7"), "{text}");
+            assert!(text.contains("the daemon log has it"), "{text}");
+        }
+        assert_eq!(said("x", "HTTP Error 500: next"), "HTTP Error 500: next");
+        assert_eq!(said("otter7", "HTTP Error 500"), "HTTP Error 500");
     }
 
     /// A key with no token shape, echoed in a reason phrase of the endpoint's
