@@ -16,7 +16,8 @@ What stays open, by decision (#2504, 23 and 24 December 2026):
 * A bank variable not called ``*_DSN`` or ``*DATABASE_URL``, one whose name is
   put together at run time or written as a raw string (``var(r"X_DSN")``), and
   the product's own ``PSEUDOLIFE_MCP_DATABASE_URL``.
-* A test that gives up early for want of something other than a bank.
+* A test that gives up early, or never comes to its read, for want of something
+  other than a bank.
 * A new test that takes one of the ``OLD`` variables through a fixture that has
   it, or whose read replaces an old one in the same file: ``OLD`` counts reads.
 * The other way round, ``.envs([("X_DSN", dsn)])`` is refused although it only
