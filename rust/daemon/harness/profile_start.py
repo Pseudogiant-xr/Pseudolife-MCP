@@ -108,6 +108,12 @@ def stop_now(number, _):
     os._exit(128 + number)
 
 
+def identity(pid):
+    """The PID and its start time, as the kernel gives them. Another process can reuse the PID alone."""
+    # The command name before the last ")" may hold spaces. The start time is field 22 of the whole line.
+    return f"{pid} {Path(f'/proc/{pid}/stat').read_text().rpartition(')')[2].split()[19]}"
+
+
 def memory(pid, field):
     status = Path(f"/proc/{pid}/status").read_text()
     return int(status.split(field + ":")[1].split()[0])
@@ -130,7 +136,7 @@ def run(args):
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, stop_now)
     root = Path.cwd()
-    (root / "driver.pid").write_text(str(os.getpid()))
+    (root / "driver.pid").write_text(identity(os.getpid()))
     env = environment(root, args.models, args.runtime, args.reranker)
     before = load_average()
     changes = config_changes(args.bin / "pseudolife-daemon", env)

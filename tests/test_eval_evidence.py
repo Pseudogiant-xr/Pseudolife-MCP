@@ -3231,10 +3231,10 @@ def _timer_excess(cell: int, clean: tuple[int, int], pick: Callable, *operations
                           for op in operations)
 
 
-def _traced(operation: str, figure: str, like: str = "", own: bool = False) -> Callable[[dict], float]:
-    """Per call, in the reranking-off trace of eight calls. `own` leaves out what the idle daemon sends too."""
+def _traced(operation: str, figure: str, like: str = "") -> Callable[[dict], float]:
+    """Per call, in the reranking-off trace of eight calls."""
     return lambda d: sum(s[figure] for s in d["cells"][15]["result"]["trace"][operation]["statements"]
-                         if like in s["query"] and not (own and s["unresolved"])) / 8
+                         if like in s["query"]) / 8
 
 
 def _disk_commits(pick: Callable, slow: bool) -> Callable[[dict], float]:
@@ -3267,6 +3267,20 @@ _CACHED = "| Search with cached questions, and recall | 3 to 5% |"
 _CACHED_OPS = ("search", "search_1", "search_2", "search_4", "search_8", "recall", "recall_new")
 _NEW = "| Search with new questions | 3 to 10% |"
 _NEW_OPS = ("search_new_1", "search_new_2", "search_new_4", "search_new_8")
+_LOADS = "it was three loads each of all entities, all aliases and all links."
+_BANK = "The bank held 7,000\nentries, 16,000 facts, 1,100 episodes and 150,000 board events in 334 MB."
+_REPEATED = "| Recall p50, p95 (ms) | 5,695, 20,696 | 6,146, 7,084 |"
+
+
+def _slowest_writer_wait(d: dict) -> float:
+    return max(_stage(cell, op, "writewait")(d) for cell in (11, 12) for op in _PROFILE_SEARCH)
+
+
+def _rows(table: str) -> Callable[[dict], float]:
+    """Thousands of rows in the seeded bank. The daemon's first start adds one row to some tables."""
+    return lambda d: d["rows"][table] / 1000
+
+
 _PROFILE_CLAIMS += [
     ("ratio-new", "a search 3.3 times as long for a new question", _on_over_off("search_new_1"), 3.3, 1),
     ("ratio-cached", "4.4 times for a cached one**", _on_over_off("search_1"), 4.4, 1),
@@ -3284,18 +3298,15 @@ _PROFILE_CLAIMS += [
      lambda d: _run(4, "hook", "p50")(d) / 1000, 0.74, 2),
     ("hook-headline-slow", "3.3 s once it had slowed down", lambda d: _run(5, "hook", "p50")(d) / 1000, 3.3, 1),
     ("hook-fastest", "fastest of the 40 calls took 717 ms", _run(5, "hook", "low"), 717, 0),
+    ("hook-median-beside-fastest", "took 717 ms and the median\n  3,272 ms", _run(5, "hook", "p50"), 3272, 0),
     ("hook-project", "p50 3,273 ms against 3,272 ms", _run(5, "hook_project", "p50"), 3273, 0),
     ("hook-few-requests", "was 218 requests in 44 transactions", _stage(15, "hook", "pg", "count"), 218, 0),
     ("hook-few-transactions", "was 218 requests in 44 transactions", _stage(15, "hook", "txheld", "count"), 44, 0),
     ("hook-server-time", "PostgreSQL spent 20 ms executing", _traced("hook", "ms"), 20, 0),
-    ("hook-server-time-own", "Without them it was 18.7 ms", _traced("hook", "ms", own=True), 18.7, 1),
     ("recall-server-time", "PostgreSQL spent 44 ms executing", _traced("recall", "ms"), 44, 0),
-    ("recall-loads", "it was three loads each of all 17,000 entities",
-     _traced("recall", "calls", "FROM entities ORDER"), 3, 0),
-    ("recall-loads-aliases", "all 820 aliases and all\n11,000 links",
-     _traced("recall", "calls", "FROM entity_aliases ORDER"), 3, 0),
-    ("recall-loads-links", "all 820 aliases and all\n11,000 links",
-     _traced("recall", "calls", "FROM edges WHERE"), 3, 0),
+    ("recall-loads", _LOADS, _traced("recall", "calls", "FROM entities ORDER"), 3, 0),
+    ("recall-loads-aliases", _LOADS, _traced("recall", "calls", "FROM entity_aliases ORDER"), 3, 0),
+    ("recall-loads-links", _LOADS, _traced("recall", "calls", "FROM edges WHERE"), 3, 0),
     ("recall-searches", "A recall ran about seven searches", _stage(11, "recall", "rank", "count"), 7, 0),
     ("commit-before-off", "took 2.81 ms before the reranking-off run", lambda d: d["cells"][6]["commit_ms"], 2.81, 2),
     ("commit-before-on", "0.43 ms\n  before the reranking-on run", lambda d: d["cells"][7]["commit_ms"], 0.43, 2),
@@ -3307,6 +3318,20 @@ _PROFILE_CLAIMS += [
     ("load-low", "between 2.6 and 7.0", _host_load(min), 2.6, 1),
     ("load-high", "between 2.6 and 7.0", _host_load(max), 7.0, 1),
     ("bank-size", "events in 334 MB", lambda d: d["bytes"] / 1e6, 334, 0),
+    ("bank-entries", _BANK, _rows("entries"), 7, 2),
+    ("bank-facts", _BANK, _rows("facts"), 16, 2),
+    ("bank-episodes", _BANK, _rows("episodes"), 1.1, 2),
+    ("bank-events", _BANK, _rows("coordination_events"), 150, 2),
+    ("bank-events-compared", "and these had 150,000 and 21,000.", _rows("coordination_events"), 150, 2),
+    ("bank-sessions-compared", "and these had 150,000 and 21,000.", _rows("client_sessions"), 21, 2),
+    # Stated as under 0.1 ms, so one decimal place is enough.
+    ("writer-wait", "lock behind the search lock was under 0.1 ms at every width.", _slowest_writer_wait, 0.0, 1),
+    ("compared-qps-2", "| Searches/s, one client | 0.73 | 1.41, 1.43 |", _run(2, "search_1", "qps"), 1.41, 2),
+    ("compared-qps-3", "| Searches/s, one client | 0.73 | 1.41, 1.43 |", _run(3, "search_1", "qps"), 1.43, 2),
+    ("compared-recall-p50", _REPEATED, _pooled("on", "recall", "p50"), 6146, 0),
+    ("compared-recall-p95", _REPEATED, _pooled("on", "recall", "p95"), 7084, 0),
+    ("compared-hook", "| Session start p50 (ms) | 773 | 745 |", _pooled("on", "hook", "p50"), 745, 0),
+    ("compared-store", "| Store p50 (ms) | 100 | 100 |", _pooled("on", "store", "p50"), 100, 0),
     *((f"overlap-{_name}", _needle, _timer_excess(12, (2, 3), _pick, *_ops), _stated, 0)
       for _name, _needle, _pick, _ops, _stated in (
           ("cached-low", _CACHED, min, _CACHED_OPS, 3), ("cached-high", _CACHED, max, _CACHED_OPS, 5),
@@ -3317,6 +3342,8 @@ _PROFILE_CLAIMS += [
     ("no-overlap-most", "within 2% of its runs without timers", _timer_excess(
         11, (1, 4), lambda values: max(map(abs, values)), "store", "fact_set", *_CACHED_OPS, *_NEW_OPS), 2, 0),
     ("no-overlap-fact-get", "and were 25% above", _timer_excess(11, (1, 4), max, "fact_get"), 25, 0),
+    ("fact-get-size", "Fact gets take about 2 ms", _run(11, "fact_get", "p50"), 2, 0),
+    ("valid-runs", "All 17 runs were\nvalid", lambda d: sum(not c["problems"] for c in d["cells"]), 17, 0),
     ("no-overlap-hook", "and 6% above them for session starts", _timer_excess(11, (1, 4), max, "hook"), 6, 0),
 ]
 for _id, _needle, _value, _stated, _places in _PROFILE_CLAIMS:

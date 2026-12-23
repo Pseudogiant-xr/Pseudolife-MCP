@@ -209,10 +209,27 @@ class SeedTests(unittest.TestCase):
         self.assertEqual(set(column("entries", "dream_state")), {"acknowledged"})
 
     def test_new_questions_are_never_repeated(self):
-        groups = [profile_seed.new_queries(40, group) for group in ("recall", "search_1", "search_8")]
-        self.assertEqual(len({text for group in groups for text in group}), 120)
+        groups = [profile_seed.new_queries(40, group) for group in (
+            "recall", "search_1", "search_2", "search_4", "search_8")]
+        self.assertEqual(len({text for group in groups for text in group}), 200)
         self.assertEqual(groups[0], profile_seed.new_queries(40, "recall"))
         self.assertFalse(set(groups[0]) & set(profile.QUERIES))
+        named = [text.partition(" for the ")[2] for group in groups for text in group if " for the " in text]
+        self.assertEqual(len(named), 100)
+        self.assertLessEqual(set(named), set(self.bank.names))
+
+    def test_the_number_of_calls_and_the_seed_are_fixed(self):
+        needed = ["run", "--models", "m", "--runtime", "r", "--rerankers", "off"]
+        with (patch.object(profile_seeded, "run") as run, patch("sys.stderr", io.StringIO()),
+              patch.object(signal, "signal"), patch.object(signal, "SIGHUP", 1, create=True)):
+            for extra, calls in ([], 40), (["--quick"], 8):
+                profile_seeded.main(needed + extra)
+                self.assertEqual(run.call_args.args[0].runs, calls)
+            run.reset_mock()
+            for extra in (["--runs", "160"], ["--seed", "1"]):
+                with self.assertRaises(SystemExit):
+                    profile_seeded.main(needed + extra)
+            run.assert_not_called()
 
     def test_copy_escapes_text(self):
         row = ("a\tb\n\\c", None, True, 1.5, {"k": 1}, profile_seed.Vector(["one", "two"]))
@@ -355,6 +372,32 @@ class SeededRunTests(unittest.TestCase):
                 profile_seeded.run(unittest.mock.Mock(quick=False))
             work.assert_not_called()
 
+    def test_a_measurement_needs_a_machine_with_one_suite_slot(self):
+        slots = profile_seeded.suite_lock.SLOTS_ENV
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / profile_seeded.suite_lock.SLOTS_FILE
+            for in_file, in_shell, allowed in ((None, None, True), ("1", None, True), ("1", "1", True),
+                                               ("2", None, False), (None, "2", False), ("2", "1", False),
+                                               ("many", None, False)):
+                with self.subTest(file=in_file, shell=in_shell):
+                    file.unlink(missing_ok=True)
+                    if in_file:
+                        file.write_text(in_file)
+                    shell = {profile_seeded.suite_lock.LOCK_DIR_ENV: directory}
+                    if in_shell:
+                        shell[slots] = in_shell
+                    with (patch.dict(os.environ, shell), patch.object(profile_seeded.suite_lock, "acquire") as lock,
+                          patch.object(profile_seeded.suite_lock, "release"),
+                          patch.object(profile_seeded, "profile") as work):
+                        if not in_shell:
+                            os.environ.pop(slots, None)
+                        if allowed:
+                            profile_seeded.run(unittest.mock.Mock(quick=False))
+                        else:
+                            with self.assertRaisesRegex(SystemExit, "full-suite.slots"):
+                                profile_seeded.run(unittest.mock.Mock(quick=False))
+                        self.assertEqual((lock.called, work.called), (allowed, allowed))
+
     def test_a_failed_cell_is_recorded_with_its_reason(self):
         real = profile_seeded.run_cell
 
@@ -369,28 +412,36 @@ class SeededRunTests(unittest.TestCase):
             with (patch.object(profile_seeded, "cell_command", return_value=[]),
                   patch.object(profile_seeded.subprocess, "Popen", side_effect=failing)):
                 return real(cell, args, server, root, binaries)
+        seeded = profile_seed.Bank(scale=profile_seeded.QUICK_SCALE).tables
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in profile_seeded.BINARIES:
                 (root / name).write_bytes(b"x")
-            args = unittest.mock.Mock(quick=True, results=root, bin=root, probe_bin=None, seed=1, runs=8,
-                                      rerankers=["off"])
+            args = unittest.mock.Mock(quick=True, results=root, bin=root, probe_bin=None, runs=8, rerankers=["off"])
             server = unittest.mock.Mock()
             server.name = "container-name"
             server.sql.return_value = "1"
             server.commit_ms.return_value = 1.0
-            server.counts.return_value = dict(profile_seed.targets(profile_seeded.QUICK_SCALE), dream_runs=50)
+            counts = {table: len(rows) for table, (_, rows) in seeded.items()}
+            # The first look is the manifest's. Then each cell is counted before and after it.
+            empty = dict.fromkeys(counts, 0)
+            server.counts.side_effect = [counts, counts, counts, empty, empty, counts]
             with (patch.object(profile_seeded, "Postgres", return_value=server),
                   patch.object(profile_seeded, "Vectors", return_value=unittest.mock.Mock(identity="m")),
                   patch.object(profile_seeded, "run_cell", run_cell), patch.object(signal, "signal"),
                   patch.object(signal, "SIGHUP", 1, create=True), patch.object(
                       profile_seeded, "DISK_FLOOR", 0), patch("sys.stdout", io.StringIO()) as printed,
+                  patch.object(profile_seeded, "plan", return_value=[
+                      dict(name=f"0{i}", mode=mode, reranker="off", bank="seeded", stages=False)
+                      for i, mode in enumerate(("serving", "serving", "hook", "trace"), 1)]),
                   self.assertRaisesRegex(SystemExit, "hook failed")):
                 profile_seeded.profile(args)
             server.remove.assert_called_once_with()
             self.assertIn("container-name", printed.getvalue())
             manifest = json.loads(next(root.glob("quick-*/manifest.json")).read_text())
-            self.assertEqual([cell["problems"] for cell in manifest["cells"]][0], [])
+            self.assertEqual(manifest["cells"][0]["problems"], [])
+            wrong = {problem.split()[0] for problem in manifest["cells"][1]["problems"]}
+            self.assertEqual(wrong, set(seeded))
             self.assertIn("ValueError: hook failed", manifest["cells"][-1]["problems"][0])
             self.assertLess(len(manifest["cells"]), len(manifest["planned"]))
 
@@ -424,6 +475,27 @@ class SeededRunTests(unittest.TestCase):
             signal.signal(signal.SIGTERM, previous)
         self.assertEqual(stopped.exception.code, "abc")
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux profile driver")
+    def test_a_stop_signals_only_the_recorded_process(self):
+        child = subprocess.Popen(["sleep", "600"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        parent = unittest.mock.Mock(**{"wait.side_effect": subprocess.TimeoutExpired("sudo", 0)})
+        with tempfile.TemporaryDirectory() as directory, patch.object(os, "kill", wraps=os.kill) as sent:
+            record = Path(directory) / "driver.pid"
+            pid, began = profile_start.identity(child.pid).split()
+            self.assertEqual(int(pid), child.pid)
+            # The same PID with another start time is another process. The rest is a driver that never started.
+            for text in (f"{pid} {int(began) - 1}", pid, "", None):
+                record.unlink(missing_ok=True)
+                if text is not None:
+                    record.write_text(text)
+                profile_seeded.stop_driver(parent, record)
+                sent.assert_not_called()
+            record.write_text(profile_start.identity(child.pid))
+            profile_seeded.stop_driver(child, record)
+        self.assertEqual(child.returncode, -signal.SIGTERM)
+
     @unittest.skipUnless(os.name == "posix", "Linux profile driver")
     def test_a_stop_does_not_wait_for_calls_in_flight(self):
         script = """
@@ -448,7 +520,7 @@ with ThreadPoolExecutor(1) as pool:
         with self.assertRaises(ProcessLookupError):
             os.kill(child, 0)
 
-    def summarize(self, root, **changes):
+    def summarize(self, root, out="out.json", **changes):
         cell = dict(name="01", mode="serving", reranker="off", bank="seeded", stages=False, problems=[],
                     result={"search": {"n": 2}})
         (root / "01").mkdir(exist_ok=True)
@@ -459,8 +531,8 @@ with ThreadPoolExecutor(1) as pool:
         (root / "manifest.json").write_text(json.dumps(dict(manifest, **changes)))
         with patch("sys.stdout", io.StringIO()):
             profile_seeded.main(["summarize", str(root), "--machine", "Linux dev box",
-                                 "--out", str(root / "out.json"), "--board-lease-confirmed"])
-        return json.loads((root / "out.json").read_text())
+                                 "--out", str(root / out), "--board-lease-confirmed"])
+        return json.loads((root / out).read_text())
 
     def test_only_a_complete_measurement_can_be_summarized(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -478,7 +550,12 @@ with ThreadPoolExecutor(1) as pool:
             raw = (root / f"eval-rows-{result['raw_rows_sha256']}.jsonl").read_bytes()
             self.assertEqual(hashlib.sha256(raw).hexdigest(), result["raw_rows_sha256"])
             self.assertEqual(result["pooled"]["off"]["search"]["mean"], 2)
-            result = self.summarize(root, cell={"stages": True})
+            written = (root / "out.json").read_bytes()
+            with self.assertRaisesRegex(SystemExit, "exists already"):
+                self.summarize(root, cell={"stages": True})
+            self.assertEqual((root / "out.json").read_bytes(), written)
+            self.assertEqual(len(list(root.glob("eval-rows-*"))), 1)
+            result = self.summarize(root, "second.json", cell={"stages": True})
             raw = (root / f"eval-rows-{result['raw_rows_sha256']}.jsonl").read_text().splitlines()
             self.assertEqual([json.loads(row).get("nanoseconds") for row in raw], [None, None, 4000000, 2000000])
             self.assertEqual(result["cells"][0]["stage"]["search"]["pg"], {"ms": 2.0, "count": 1.0})

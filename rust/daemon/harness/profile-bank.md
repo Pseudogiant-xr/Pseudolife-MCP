@@ -191,10 +191,11 @@ the pair took **0.145 ms** of 3.629 ms (4.0%). Parsing itself took
 2. With reranking on, profile recall's repeated ranking and search's
    serialized ranking together. Check whether scoring can run outside
    both locks while keeping counter commits and telemetry ordered.
-3. Done in the same run: the session-start hook's statements, requests
-   and transactions, with a populated board and without one. See
-   [Session start](#session-start). Still open is the wait for the disk
-   at each commit, which was not timed on its own.
+3. Done in the same run, with a populated board: the session-start
+   hook's statements, requests and transactions. Its time was measured
+   without board rows too. See [Session start](#session-start). Still
+   open is the wait for the disk at each commit, which was not timed on
+   its own.
 4. Repeat the fixed-claim tail and sample memory over time. Peak RSS
    alone cannot distinguish persistent allocations from startup peaks.
    Session reuse may help frequent small reads. The JSON share observed
@@ -467,8 +468,8 @@ lease checks and the backup are from the private log of the run.
 CPU inference with ONNX Runtime 1.32.0, and release builds. The driver was
 `99d930fc6`, and the product code was that of `3c68a411d`. The bank held 7,000
 entries, 16,000 facts, 1,100 episodes and 150,000 board events in 334 MB.
-The driver has changed since in how it records a failed run, names its
-container and asks about the lease. Nothing that is timed has changed.
+The driver has changed since in what it checks, records and refuses, in
+its options and in how it stops a run. Nothing that is timed has changed.
 
 All runs took place in one window of 95 minutes on 23 December 2026 under
 the machine's suite lease. The other two dev machines were idle. The board
@@ -526,7 +527,7 @@ a cached question and 8.3 times for a new one. The wait for the writer
 lock behind the search lock was under 0.1 ms at every width. A default
 search held the search lock for 159 ms, of which ranking took 143 ms. A
 new question held it for 261 ms, because its embedding (97 ms) runs inside
-the lock. The wait for the embedder's own lock was under 0.1 ms.
+the lock.
 
 #### Session start
 
@@ -554,14 +555,13 @@ milliseconds, 40 calls each:
   opened.
 - The episode statements themselves need little time. In the trace run
   PostgreSQL spent 20 ms executing the statements of one session start,
-  including those the idle daemon sends too. Without them it was 18.7 ms.
-  Its counters leave out the wait for the disk at each commit.
+  including those the idle daemon sends too. Its counters leave out the
+  wait for the disk at each commit.
 - The disk had two speeds. The 500 small commits before a run averaged
   0.39 to 0.56 ms each before twelve runs and 2.56 to 2.81 ms before the
-  other five. At those speeds the 1,124 commits of one session start are
-  about 0.5 s and 3 s. Both speeds also show inside one run. With the whole
-  bank and reranking off the fastest of the 40 calls took 717 ms and the
-  median 3,272 ms. What makes this disk slow down was not investigated.
+  other five. Both speeds also show inside one run. With the whole bank
+  and reranking off the fastest of the 40 calls took 717 ms and the median
+  3,272 ms. What makes this disk slow down was not investigated.
 - The project name that the plugin sends made no clear difference with the
   whole bank (p50 3,273 ms against 3,272 ms at the default).
 
@@ -590,12 +590,11 @@ with timers, where the reranking-on run overlapped the backup:
 The last row overlaps the others and is not all database time, because the
 timer stops at the first reply. In the trace of one repeated question
 PostgreSQL spent 44 ms executing the statements of a recall. Nearly all of
-it was three loads each of all 17,000 entities, all 820 aliases and all
-11,000 links. Recalls of new questions were not traced. The time to
-transfer and decode those rows was not measured on its own.
-A recall ran about seven searches and two to three neighbourhood lookups.
-Half of the new questions name an entity, which skips the match against the hits and
-explains its lower mean.
+it was three loads each of all entities, all aliases and all links.
+Recalls of new questions were not traced. The time to transfer and decode
+those rows was not measured on its own. A recall ran about seven searches.
+Half of the new questions name an entity, which skips the match against
+the hits and explains its lower mean.
 
 #### Other operations
 
@@ -777,13 +776,17 @@ From a coordinating machine, put the guest's command after `--` as an
 Holding the lease for the whole run is the operator's job, and the
 summary's lease line is the operator's own statement. The driver also
 takes the guest's own full-suite lock until its cleanup ends. It refuses
-to start while a suite is running or queued there, and a suite that starts
-later waits.
+to start while a suite is running or queued there, or if the guest lets
+more than one suite run at once. A suite that starts later waits.
 
 The first line names the results directory. Add `--probe-bin DIR` for the
 stage timers. `--quick` checks the wiring on a small bank in a few minutes
-and needs no quiet window. The short vectors are kept under
-`~/.cache/pseudolife-profile` and reused. `--rerankers off` alone gives a shorter before and after comparison at the default.
+and needs no quiet window. Most entities its questions name are not in the
+small bank. The seed and the number of calls are fixed. With other values a
+question meant to be new could repeat, or name an entity that is not in the
+bank. The short vectors are kept under `~/.cache/pseudolife-profile` and
+reused. `--rerankers off` alone gives a shorter before and after comparison
+at the default.
 
 Stopping the command stops the daemon and removes the container and its
 volume, without waiting for calls in flight. If removal cannot be
@@ -796,10 +799,11 @@ session start in a run of session starts alone, the command stops there. After a
 `sudo docker ps -a --filter label=pseudolife-profile`.
 
 `profile_seeded.py summarize RESULTS --machine "Linux dev box"
---board-lease-confirmed --out FILE` writes the summary and one numeric JSONL file, named by its SHA-256. The
-file holds every timed call, and for the instrumented runs the count and
-nanoseconds of each timer per call. Calls in parallel share one row per
-timer. `operation` and `timer` are one-based positions in
+--board-lease-confirmed --out FILE` writes the summary and one numeric
+JSONL file, named by its SHA-256. FILE must be new, so no earlier summary
+is replaced. The JSONL file holds every timed call, and for the
+instrumented runs the count and nanoseconds of each timer per call. Calls
+in parallel share one row per timer. `operation` and `timer` are one-based positions in
 `profile_bank.OPERATIONS` and `profile_seeded.TIMERS`, and `cell` is the
 position in the summary's list. The trace counts are in the summary itself. The summary is committed. The samples stay out of the tree and
 are attached to the next product release, as [evals/README.md](../../../evals/README.md)

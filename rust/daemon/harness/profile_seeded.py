@@ -24,7 +24,8 @@ import time
 import uuid
 
 from profile_bank import OPERATIONS, summary
-from profile_seed import BOARD, SEED, Bank, load_sql, targets, vector_parts
+from profile_seed import BOARD, SEED, Bank, load_sql, vector_parts
+from profile_start import identity
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -245,11 +246,14 @@ def cell_command(cell, args, server, directory, binaries):
             "--reranker", cell["reranker"], "--container", server.id]
 
 
-def stop_driver(process, pid):
+def stop_driver(process, record):
     """End the cell in under seven seconds. `lease` commands kill their child after ten."""
     for number, patience in ((signal.SIGTERM, 5.5), (signal.SIGKILL, 1)):
         try:
-            os.kill(int(pid.read_text()), number)
+            started = record.read_text()
+            pid = int(started.partition(" ")[0])
+            if identity(pid) == started:
+                os.kill(pid, number)
         except (OSError, ValueError):
             pass  # not started yet, or gone already
         try:
@@ -364,9 +368,21 @@ def record(manifest, root, cell, **fields):
 def run(args):
     if args.quick:
         return profile(args)
+    locks = suite_lock.lock_dir(os.environ)
+    # The lock below fills one slot. With more, a suite could run beside the measurement. A suite started
+    # from another shell reads the file, so a variable set here does not replace it.
+    setting = f"{suite_lock.SLOTS_ENV} or {locks / suite_lock.SLOTS_FILE}"
+    try:
+        slots = max(suite_lock.slot_count(environ, locks) for environ in (os.environ, {}))
+    except ValueError as error:
+        raise SystemExit(f"The number of full suites this machine allows cannot be read from {setting}: "
+                         f"{error}") from None
+    if slots > 1:
+        raise SystemExit(f"{setting} lets {slots} full suites run at once here, so a measurement would not be "
+                         "alone. Measure on a machine that allows one.")
     try:
         # A full suite that starts meanwhile queues on the same lock.
-        held = suite_lock.acquire(suite_lock.lock_dir(os.environ), "fail", worktree="daemon profile")
+        held = suite_lock.acquire(locks, "fail", worktree="daemon profile")
     except suite_lock.SuiteLockBusy as busy:
         raise SystemExit(f"A full suite is running or queued here, so nothing was started: {busy}") from None
     try:
@@ -391,7 +407,7 @@ def profile(args):
     dirty = bool(subprocess.run([*git, "status", "--porcelain", "-uno"], check=True, capture_output=True).stdout)
     scale = QUICK_SCALE if args.quick else 1.0
     now = float(math.floor(time.time()))
-    bank = Bank(args.seed, now, scale)
+    bank = Bank(SEED, now, scale)
     vectors = Vectors(binaries / "pseudolife-daemon", args.models, args.runtime, root)
     vectors.prepare(vector_parts())
     args.writer = "00000000-0000-4000-8000-000000001533"
@@ -406,10 +422,9 @@ def profile(args):
         server.load(load_sql(bank, vectors))
         # One start on the full bank, so no timed start does one-off work.
         run_cell(dict(first, name="00-seeded-start"), args, server, root, binaries)
-        want = targets(scale)
         cells = plan(args.rerankers, args.probe_bin, args.quick)
-        manifest = dict(quick=args.quick, commit=head, dirty=dirty, seed=args.seed, now=now,
-                        bank_sha256=Bank(args.seed, 0.0, scale).digest(), model_sha256=vectors.identity,
+        manifest = dict(quick=args.quick, commit=head, dirty=dirty, seed=SEED, now=now,
+                        bank_sha256=Bank(SEED, 0.0, scale).digest(), model_sha256=vectors.identity,
                         rerankers=args.rerankers, runs=args.runs, rows=server.counts(),
                         bytes=int(server.sql("SELECT pg_database_size('profile');")),
                         binary_sha256=digest_of(binaries),
@@ -434,7 +449,7 @@ def profile(args):
                 record(manifest, root, cell, commit_ms=commit, problems=[str(failure)], result={}, stage={})
                 raise
             after = server.counts()
-            faults = problems(cell, before, after, result, log, want)
+            faults = problems(cell, before, after, result, log, bank.want)
             record(manifest, root, cell, seconds=round(time.time() - began), commit_ms=commit, problems=faults,
                    result=result, stage=stage_means(stage_rows(log), result))
             print(f"{cell['name']}: {round(time.time() - began)} s, "
@@ -453,7 +468,9 @@ def profile(args):
 
 
 def summarize(args):
-    """Write the committed summary and the raw samples it was made from."""
+    """Write a new summary and the raw samples it was made from."""
+    if args.out.exists():
+        raise SystemExit(f"{args.out} exists already and was left as it is. Give --out a new file name.")
     manifest = json.loads((args.results / "manifest.json").read_text())
     if manifest["quick"]:
         raise SystemExit("This is a quick run. It is not a measurement.")
@@ -480,7 +497,8 @@ def summarize(args):
     target.write_bytes(raw)
     manifest.update(machine=args.machine, board_lease="held from start to end, confirmed by the operator", raw_rows_sha256=digest, pooled={
         setting: {key: summary(values) for key, values in rows.items()} for setting, rows in pooled.items()})
-    args.out.write_text(json.dumps(manifest, indent=1, sort_keys=True) + "\n", newline="\n")
+    with open(args.out, "x", encoding="utf-8", newline="\n") as output:
+        output.write(json.dumps(manifest, indent=1, sort_keys=True) + "\n")
     print(f"summary: {args.out}\nraw samples: {target}")
 
 
@@ -494,8 +512,6 @@ def main(argv=None):
     runner.add_argument("--runtime", type=Path, required=True)
     runner.add_argument("--bin", type=Path, default=REPO / "rust/target/release")
     runner.add_argument("--probe-bin", type=Path, help="a second, instrumented release build")
-    runner.add_argument("--runs", type=int, help="calls per operation, a multiple of eight (default 40)")
-    runner.add_argument("--seed", type=int, default=SEED)
     runner.add_argument("--results", type=Path, default=Path.home())
     runner.add_argument("--quick", action="store_true", help="check the wiring on a small bank")
     writer = commands.add_parser("summarize")
@@ -503,14 +519,13 @@ def main(argv=None):
     writer.add_argument("--machine", required=True, help="the machine's role, never its name")
     writer.add_argument("--board-lease-confirmed", action="store_true", required=True,
                         help="you saw the board show your hold on the registered lease, unbroken from start to end")
-    writer.add_argument("--out", type=Path, required=True)
+    writer.add_argument("--out", type=Path, required=True, help="a file that does not exist yet")
     writer.add_argument("--raw", type=Path, help="directory for the raw samples (default: beside the summary)")
     args = parser.parse_args(argv)
     if args.command == "summarize":
         return summarize(args)
-    args.runs = args.runs or (8 if args.quick else 40)
-    if args.runs < 8 or args.runs % 8:
-        parser.error("--runs must be a positive multiple of eight")
+    # Fixed, like the seed: the new questions are distinct and name seeded entities at these values.
+    args.runs = 8 if args.quick else 40
     for name in ("models", "runtime", "bin", "probe_bin", "results"):
         if getattr(args, name):
             setattr(args, name, getattr(args, name).resolve())

@@ -102,6 +102,8 @@ def norm(name):
 def new_queries(count, group):
     """Distinct questions no earlier call has embedded. Half name an entity."""
     rng = random.Random(f"{SEED}:{group}")
+    # The names of the full bank with the default seed. A quick bank holds only the first few of them,
+    # so it lacks most entities its questions name. A quick run measures nothing.
     names = entity_names(random.Random(SEED), 17000)
     found = []
     seen = set()
