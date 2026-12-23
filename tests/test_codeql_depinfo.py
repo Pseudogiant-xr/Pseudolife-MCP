@@ -108,7 +108,6 @@ class World:
         self.messages = []
         self.tracked = list(TRACKED)
         self.exceptions = {}
-        self.build_name = "linux: cargo check"
         self.target = j(self.ws, "target")
         home = "C:\\cargo" if fl.windows else "/home/u/.cargo"
         self.roots = [j(home, "registry"), j(home, "git"),
@@ -181,8 +180,7 @@ class World:
         fs = FakeFS(self.fl, self.files, self.links, self.dirs)
         return dep.check(messages, metadata=metadata, repo_root=self.repo, tracked=self.tracked,
                          globs=GLOBS, data_folders=dep.DATA_FOLDERS, exceptions=self.exceptions,
-                         build=self.build_name, expect=list(expect), outside_roots=self.roots,
-                         fl=self.fl, fs=fs)
+                         expect=list(expect), outside_roots=self.roots, fl=self.fl, fs=fs)
 
 
 FLAVOURS = pytest.mark.parametrize("fl", [POSIX, MACOS, WINDOWS], ids=["posix", "macos", "windows"])
@@ -419,7 +417,7 @@ def test_a_tracked_link_into_or_out_of_a_data_folder_fails(link, target):
 @pytest.mark.parametrize("fl", [MACOS, WINDOWS], ids=["macos", "windows"])
 def test_a_recording_spelled_in_another_case_is_judged_by_its_tracked_name(fl):
     w = World(fl)
-    w.exceptions = {("pseudolife-stdio", PROMPT): dep.DataException("why")}
+    w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
     w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(RECORDING.upper()), w.p(PROMPT.replace("extractor", "Extractor"))])
     report = w.run()
     assert len(report.data_problems) == 1 and RECORDING in report.data_problems[0]
@@ -429,7 +427,7 @@ def test_a_recording_spelled_in_another_case_is_judged_by_its_tracked_name(fl):
 @FLAVOURS
 def test_an_exception_covers_its_own_file_and_package_only(fl):
     w = World(fl)
-    w.exceptions = {("pseudolife-stdio", PROMPT): dep.DataException("why")}
+    w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
     w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
     report = w.run()
     assert report.data_problems == report.unused_exceptions == []
@@ -485,25 +483,11 @@ def test_an_exception_is_used_exactly_when_the_check_fails_without_it(fl, packag
     without, with_it = World(fl), World(fl)
     for w in (without, with_it):
         world(w)
-    with_it.exceptions = {(package, PROMPT): dep.DataException("why")}
+    with_it.exceptions = {(package, PROMPT): "why"}
     assert bool(without.run(expect=(package,)).data_problems) == needed
     report = with_it.run(expect=(package,))
     assert report.data_problems == []
     assert [PROMPT in line and package in line for line in report.unused_exceptions] == ([] if needed else [True])
-
-
-def test_a_file_only_some_builds_read_is_judged_in_the_build_its_entry_names():
-    named = dep.DataException("why", build="win32: cargo check --features x")
-    for build, reads, unused in (("win32: cargo check --features x", True, 0),
-                                 ("win32: cargo check --features x", False, 1),
-                                 # Another feature, then another platform.
-                                 ("win32: cargo check", False, 0),
-                                 ("linux: cargo check --features x", False, 0)):
-        w = World()
-        w.build_name, w.exceptions = build, {(CLIENT, PROMPT): named}
-        (_included if reads else _not_read)(w)
-        report = w.run()
-        assert report.data_problems == [] and len(report.unused_exceptions) == unused, (build, reads)
 
 
 @pytest.mark.parametrize("features, package", [((), CLIENT), (("harness", "mutants"), DAEMON)],
@@ -511,7 +495,7 @@ def test_a_file_only_some_builds_read_is_judged_in_the_build_its_entry_names():
 def test_a_run_that_does_not_build_the_shipped_package_cannot_judge_its_exceptions(features, package):
     # Three of CI's steps build the daemon alone, with harness features.
     w = World()
-    w.exceptions = {(DAEMON, PROMPT): dep.DataException("why")}
+    w.exceptions = {(DAEMON, PROMPT): "why"}
     w.unit(package=package, features=features)
     assert w.run(expect=(package,)).unused_exceptions == []
 
@@ -614,21 +598,14 @@ def test_a_product_module_may_be_called_evidence():
     assert _data_folder("rust/daemon/src/evidence/render.rs") is None
 
 
-def _ci_builds():
-    """{the name an exception gives a CI build: the packages it builds}, for
-    the checked steps that run on every batch."""
-    return {f"{platform}: {command}": set(expect.split(","))
-            for (workflow, *rest), (expect, _, command) in CHECKED.items() if workflow != "release.yml"
-            for platform in (("darwin",) if (workflow, *rest) == MACOS_CLIENT else ("linux", "win32"))}
-
-
-def test_every_exception_is_a_real_file_in_a_data_folder_with_a_reason():
-    builds = _ci_builds()
-    assert "pseudolife-daemon" in builds[f"win32: {ALL_CMD}"] and f"darwin: {MACOS_CLIENT_CMD}" in builds
-    for (package, path), exception in dep.SHIPPED_DATA.items():
-        assert (ROOT / path).is_file() and _data_folder(path) and exception.why.strip(), (package, path)
-        # A build CI does not run would never judge the entry.
-        assert exception.build is None or package in builds.get(exception.build, ()), (package, path)
+def test_every_exception_is_a_real_file_in_a_data_folder_that_a_ci_build_judges():
+    # The all-targets build runs for every pull request and batch that changes
+    # Rust, and ships each package it expects unless NEVER_SHIPS names it whole.
+    judged = {p for p in CHECKED[ALL][0].split(",") if (p, None) not in dep.NEVER_SHIPS}
+    assert judged == {CLIENT, DAEMON} and "--features" not in ALL_CMD
+    for (package, path), why in dep.SHIPPED_DATA.items():
+        assert (ROOT / path).is_file() and _data_folder(path) and why.strip(), (package, path)
+        assert package in judged, f"no CI build ships {package}, so nothing would judge its entry"
 
 
 def test_what_never_ships_is_outside_every_release_build():
@@ -888,15 +865,13 @@ def test_the_command_line_names_the_shipped_recording_and_the_ways_to_fix_it(tmp
     assert "CodeQL" not in err
 
 
-def test_the_command_line_names_an_unused_exception_the_build_and_the_ways_to_fix_it(
-        tmp_path, monkeypatch, capsys):
+def test_the_command_line_names_an_unused_exception_and_the_ways_to_fix_it(tmp_path, monkeypatch, capsys):
     repo, messages, metadata, tracked = _real_tree(tmp_path, prompts=REAL_PROMPTS[1:])
     _fake_subprocess(monkeypatch, repo.as_posix(), messages, metadata, tracked, [])
     assert dep.main(["--expect", "pseudolife-stdio", "--", "cargo", "check", "--locked"]) == 1
     err = capsys.readouterr().err
     assert err.count("FAIL") == 1 and REAL_PROMPTS[0] in err
-    assert f"({sys.platform}: cargo check --locked)" in err
-    assert "delete an entry that no build needs" in err and "`build`" in err
+    assert "delete the entry" in err and "beside the code" in err
 
 
 @pytest.mark.parametrize("argv, cwd", [(["--cwd", "rust"], "rust"), ([], ".")], ids=["cwd", "default"])

@@ -26,7 +26,7 @@ It judges a second rule on the same records: no input of a shipped program
 lies in a folder that holds test or evaluation data (DATA_FOLDERS), so those
 folders can be cleaned up without breaking a program. A file that must stay in
 one is named in SHIPPED_DATA with its reason, and an entry the check passes
-without fails too. A unit ships unless NEVER_SHIPS names its package or one of
+without fails too, in any build that ships its package. A unit ships unless NEVER_SHIPS names its package or one of
 the features it was built with, so an unknown package or feature is judged.
 DATA_FOLDERS is separate from the CodeQL globs: CodeQL still analyses those
 folders. One `include_str!` line fails in shipped code and passes in a
@@ -198,25 +198,17 @@ DATA_FOLDERS = (
 )
 
 
-@dataclass(frozen=True)
-class DataException:
-    """Why a shipped program is built from a file in one of those folders.
-    `build` is for a file that only some builds of the package read (one
-    platform, feature or profile): one CI build that does, as its platform
-    and command ("linux: cargo check --locked --all-targets -j 4")."""
-    why: str
-    build: str | None = None
-
-
-# The exceptions, by (package, file). An entry is needed exactly when this check
-# fails without it, so the same records find one that is not needed: in every
-# build of the package, or only in the build the entry names.
+# (package, file): why this shipped program is built from a file in one of
+# those folders. An entry is needed exactly when this check fails without it, so
+# the same records find one that is not. Every build that ships the package
+# judges it, so an exception is only for a file that all of them read: a file
+# that one platform, feature or profile reads belongs beside the code.
 SHIPPED_DATA = {
-    ("pseudolife-stdio", "evals/prompts/assistant_facts_provenance.txt"): DataException(
-        "the evaluation scripts beside it generate and read this prompt"),
-    ("pseudolife-stdio", "evals/prompts/sonnet_extractor_v5.md"): DataException(
+    ("pseudolife-stdio", "evals/prompts/assistant_facts_provenance.txt"):
+        "the evaluation scripts beside it generate and read this prompt",
+    ("pseudolife-stdio", "evals/prompts/sonnet_extractor_v5.md"):
         "users' settings hold this path: it is the autostart scripts' default prompt file "
-        "and the example value in ops/.env.example"),
+        "and the example value in ops/.env.example",
 }
 
 # (package, feature): why no unit built with the feature ships; feature None
@@ -610,10 +602,10 @@ def _rerun_paths(text: str) -> list[str]:
 
 
 def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list[str], globs,
-          data_folders, exceptions, build: str, expect: list[str], outside_roots: list[str],
-          fl: Flavour, fs: FileSystem) -> Report:
+          data_folders, exceptions, expect: list[str], outside_roots: list[str], fl: Flavour,
+          fs: FileSystem) -> Report:
     """Judge one cargo run's messages. Problems land in the report;
-    Refusal means no verdict. `build` names the run as an exception does."""
+    Refusal means no verdict."""
     report = Report()
     workspace_root, target_dir = metadata.get("workspace_root"), metadata.get("target_directory")
     for name, value in (("workspace root", workspace_root), ("target directory", target_dir)):
@@ -699,14 +691,12 @@ def check(messages: list[dict], *, metadata: dict, repo_root: str, tracked: list
             judge.judge(listed, path, f"the build script of {package['name']}", declared=True,
                         ships=shipped.get(script["package_id"]))
     # Only a run that builds the package's shipped lib or bin can show that an
-    # exception is unused, and only the build it names, when it names one.
+    # exception is unused.
     built = {u.package for u in units if u.ships() and set(u.kinds) & (LIB_KINDS | {"bin"})}
     report.unused_exceptions += [
-        f"SHIPPED_DATA names {path} for {package}, but this check passes without the entry "
-        f"in this build ({build})"
-        for (package, path), exception in sorted(exceptions.items())
-        if package in built and exception.build in (None, build)
-        and (package, path) not in judge.exceptions_used]
+        f"SHIPPED_DATA names {path} for {package}, but this check passes without the entry"
+        for package, path in sorted(exceptions)
+        if package in built and (package, path) not in judge.exceptions_used]
     seen = {u.package for u in units if set(u.kinds) & (LIB_KINDS | {"bin"})}
     missing = sorted(set(expect) - seen)
     if missing:
@@ -769,8 +759,7 @@ def main(argv: list[str] | None = None) -> int:
         roots = [os.path.join(cargo_home, "registry"), os.path.join(cargo_home, "git"), sysroot]
         report = check(messages, metadata=metadata, repo_root=repo_root, tracked=tracked,
                        globs=globs, data_folders=DATA_FOLDERS, exceptions=SHIPPED_DATA,
-                       build=f"{sys.platform}: {' '.join(command)}", expect=expect,
-                       outside_roots=roots, fl=fl, fs=FileSystem())
+                       expect=expect, outside_roots=roots, fl=fl, fs=FileSystem())
     except (Refusal, ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"codeql_depinfo: REFUSED, no verdict: {error}", file=sys.stderr)
         return 2
@@ -795,9 +784,9 @@ def main(argv: list[str] | None = None) -> int:
              "if the file must stay where it is, name it with the reason in SHIPPED_DATA in "
              "ops/codeql_depinfo.py"),
             (report.unused_exceptions,
-             "in ops/codeql_depinfo.py, delete an entry that no build needs; if only some builds "
-             "read the file (one platform, feature or profile), set the entry's `build` to one CI "
-             "build that does, spelled as in the line above")):
+             "delete the entry from SHIPPED_DATA in ops/codeql_depinfo.py; if only some builds of "
+             "the package read the file (one platform, feature or profile), keep it beside the code "
+             "that embeds it, since an exception is only for a file that every build reads")):
         for problem in problems:
             print(f"codeql_depinfo: FAIL: {problem}", file=sys.stderr)
         if problems:
