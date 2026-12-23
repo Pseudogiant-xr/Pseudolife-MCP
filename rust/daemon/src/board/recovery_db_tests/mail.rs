@@ -523,6 +523,52 @@ async fn only_waiting_mail_of_the_session_itself_is_attempted() {
         .await;
 }
 
+/// What is not a message id is refused by a delivery attempt as by an
+/// acknowledgement, in words that name the parameter and what it takes. An
+/// attempt takes one id only.
+#[tokio::test]
+#[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
+async fn an_attempt_refuses_a_bad_message_id_as_an_acknowledgement_does() {
+    let r = Room::new(|_| {}).await;
+    let message = r.note(&r.a, &r.b, "a note").await;
+    let attempt = |message_id: Value| {
+        let mut params = json!({"attachment_id": ADAPTER, "generation": r.b_at});
+        params["message_id"] = message_id;
+        params
+    };
+    let says = ["message_id must be text"];
+    for bad in [
+        json!(5),
+        json!(true),
+        Value::Null,
+        json!([message]),
+        json!("a\0b"),
+        json!("a b"),
+        json!(""),
+    ] {
+        let code = "invalid_message_id";
+        let params = attempt(bad.clone());
+        let attempted = r.f.declined(&r.b, "attempt", params, code, &says).await;
+        let params = json!({"message_id": bad});
+        let acknowledged = r.f.declined(&r.b, "ack", params, code, &says).await;
+        assert_eq!(attempted, acknowledged);
+    }
+    for several in [format!("{message},{UNKNOWN}"), json!([message]).to_string()] {
+        let params = attempt(json!(several));
+        r.f.declined(&r.b, "attempt", params, "invalid_message_id", &says)
+            .await;
+    }
+    // The MCP tool passes the parameter's name on; REST has only the detail.
+    let params = object(attempt(json!(5)));
+    let board = &r.f.app.board;
+    let refused = board.dispatch("attempt", params, &r.b.headers, r.b.principal);
+    let refused = refused.await.unwrap_err().public();
+    assert_eq!(refused.param.as_deref(), Some("message_id"));
+
+    let marked = r.f.call(&r.b, "attempt", attempt(json!(message))).await;
+    assert_eq!(marked["state"], "attempted");
+}
+
 /// The first acknowledgement stands. Several ids, comma-separated or as a
 /// JSON list, answer in the order given, beside the ids this mailbox lacks;
 /// a single one that is not there is refused.

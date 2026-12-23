@@ -269,18 +269,28 @@ fn fanout_target(to: &str) -> Result<Option<(&'static str, Option<String>)>> {
     Ok(None)
 }
 
+/// The refusal of a `message_id` that is not an id, for every call that
+/// takes one.
+fn invalid_message_id() -> BoardError {
+    BoardError::detail(
+        "invalid_message_id",
+        "message_id must be text: one message id, or for ack up to 50 ids, comma-separated or \
+         as a JSON array of strings",
+    )
+    .with_param("message_id")
+}
+
 /// `_message_ids`: one id, comma-separated ids, or a JSON array of strings.
 pub fn message_ids(value: &Value) -> Result<(Vec<String>, bool)> {
-    let raw = check_value(value, 8192, "message_id", false)?;
+    let raw = check_value(value, 8192, "message_id", false).map_err(|_| invalid_message_id())?;
     let s = text::py_strip(raw);
     let (items, batch): (Vec<String>, bool) = if s.starts_with('[') {
-        let parsed: Value =
-            crate::http::parse_body_json(s).map_err(|_| BoardError::code("invalid_message_id"))?;
+        let parsed: Value = crate::http::parse_body_json(s).map_err(|_| invalid_message_id())?;
         let Some(list) = parsed.as_array().filter(|l| !l.is_empty()) else {
-            return Err(BoardError::code("invalid_message_id"));
+            return Err(invalid_message_id());
         };
         if !list.iter().all(Value::is_string) {
-            return Err(BoardError::code("invalid_message_id"));
+            return Err(invalid_message_id());
         }
         (
             list.iter()
@@ -298,14 +308,14 @@ pub fn message_ids(value: &Value) -> Result<(Vec<String>, bool)> {
             || text::py_len(&item) > 120
             || item.chars().any(|c| !ID_CHARS.contains(c))
         {
-            return Err(BoardError::code("invalid_message_id"));
+            return Err(invalid_message_id());
         }
         if !ids.contains(&item) {
             ids.push(item);
         }
     }
     if ids.len() > 50 {
-        return Err(BoardError::code("invalid_message_id"));
+        return Err(invalid_message_id());
     }
     Ok((ids, batch))
 }
@@ -1521,6 +1531,10 @@ impl Store {
         attachment_id: &Value,
         generation: i64,
     ) -> Result<Value> {
+        let (ids, batch) = message_ids(message_id)?;
+        let ([id], false) = (ids.as_slice(), batch) else {
+            return Err(invalid_message_id());
+        };
         let tx = client.transaction().await?;
         let agent = self
             .auth(&tx, principal, agent_id, credential, true)
@@ -1529,11 +1543,6 @@ impl Store {
         if !agent.wake_enabled {
             return Err(BoardError::code("wake_disabled"));
         }
-        // Python binds a non-string id as a number, boolean, array or
-        // nothing at all; Postgres refuses `text = <that>`: a 500.
-        let Some(id) = message_id.as_str() else {
-            return Err(BoardError::Internal("message_id is not text".into()));
-        };
         let Some(row) = tx
             .query_opt(
                 "SELECT * FROM coordination_messages WHERE message_id=$1 \

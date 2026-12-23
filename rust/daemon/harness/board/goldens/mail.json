@@ -808,9 +808,10 @@
     "content-type": "application/json; charset=utf-8"
    },
    "json": {
-    "error": "coordination_unavailable"
+    "detail": "message_id must be text: one message id, or for ack up to 50 ids, comma-separated or as a JSON array of strings",
+    "error": "invalid_message_id"
    },
-   "status": 500
+   "status": 400
   },
   "43": {
    "headers": {
@@ -943,6 +944,7 @@
     "content-type": "application/json; charset=utf-8"
    },
    "json": {
+    "detail": "message_id must be text: one message id, or for ack up to 50 ids, comma-separated or as a JSON array of strings",
     "error": "invalid_message_id"
    },
    "status": 400
@@ -953,6 +955,7 @@
     "content-type": "application/json; charset=utf-8"
    },
    "json": {
+    "detail": "message_id must be text: one message id, or for ack up to 50 ids, comma-separated or as a JSON array of strings",
     "error": "invalid_message_id"
    },
    "status": 400
