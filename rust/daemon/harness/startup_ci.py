@@ -6,8 +6,9 @@ builds the native daemon test executable, and checks startup goldens and mutants
 It does not provision PostgreSQL; part 2 builds the small embedding fixture
 models the clock retry and the shadow tests load. CI splits the cells
 over two shards with --part (startup_cases.part_cases): part 1 runs only its
-cases; part 2 runs the rest with the mutants, the clock retry, the writer guard
-and the read-only shadow's incremental-refresh database tests.
+cases; part 2 runs the rest with the mutants, the clock retry, the writer guard,
+the read-only shadow's incremental-refresh database tests and, on Linux, the
+database tests of database_tests.py.
 """
 from __future__ import annotations
 
@@ -23,7 +24,8 @@ import sys
 import tempfile
 import time
 
-from schema_ci import PACKAGE, test_artifact
+import database_tests
+from schema_ci import CLIENT, PACKAGE, build_command, test_artifact
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -123,6 +125,12 @@ BANK_IDENTITY_CHECKS = (
     "routes::console::bank_tests::the_dream_route_limit_bounds_the_pull_as_python_int_reads_it",
     "routes::console::bank_tests::a_dream_request_while_one_runs_is_skipped_not_queued",
     "routes::console::bank_tests::console_reads_take_their_parameters_through_the_route",
+    # Issue #2549: the Lessons page and the overview never hold the write lock
+    # over a query per lesson or per session.
+    "routes::console::bank_tests::a_lessons_page_reads_the_graph_as_often_whatever_the_number_of_lessons",
+    "routes::console::bank_tests::an_overview_reads_the_outcomes_as_often_whatever_the_number_of_sessions",
+    "routes::console::bank_tests::a_lessons_page_leaves_the_write_lock_free_while_it_reads_the_graph",
+    "routes::console::bank_tests::a_lessons_page_marks_the_lessons_whose_facts_changed",
     "dream::run::preimage_tests::forget_sources::a_console_confirm_keeps_a_dreamed_value_through_a_forget",
     "dream::run::preimage_tests::forget_sources::a_console_accept_keeps_a_dreamed_contender_through_a_forget",
     "dream::run::preimage_tests::forget_sources::a_hand_set_add_keeps_a_dreamed_member_or_value_through_a_forget",
@@ -155,6 +163,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::members_hint_tests::an_add_beside_a_contained_member_is_tallied",
     "dream::run::members_hint_tests::the_hint_ranks_hydrated_members_by_their_own_embedding",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
+    # Issue #2278: search shows a disputed set as memory_fact_get does.
+    "fact_resolve::hint_tests::a_search_shows_a_contested_set_until_it_is_settled",
     # Issue #2392: a long rewrite's answer stays short through the tool.
     "fact_set::echo_tests::a_long_rewrite_answers_its_kind_and_lengths_through_the_tool",
     # Issue #1516: a merge keeps the folded entity's review rows.
@@ -164,6 +174,16 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
+    # Issue #2506: a change to one episode writes the rows PostgreSQL is not
+    # known to hold, and leaves the bank as rewriting every row did.
+    "episodes::save_tests::a_new_session_costs_the_same_whatever_the_bank_holds",
+    "episodes::save_tests::a_start_that_was_not_saved_is_saved_by_the_next_change",
+    "episodes::save_tests::a_start_whose_commit_went_unanswered_is_neither_lost_nor_repeated",
+    "episodes::save_tests::an_idle_close_whose_answer_was_lost_is_saved_by_the_next_change",
+    "episodes::save_tests::rows_lost_while_disconnected_come_back_with_the_next_change",
+    "episodes::save_tests::a_shadow_reloads_what_a_save_wrote",
+    "episodes::save_tests::a_dropped_write_is_made_again_even_when_the_change_was_undone",
+    "episodes::save_tests::any_sequence_leaves_the_bank_as_rewriting_every_row_did",
 )
 
 
@@ -232,14 +252,17 @@ def bank_identity_checks(binary: Path, env: dict, pg) -> dict:
     return result
 
 
-def writer_guard(binary: Path, env: dict, output: Path) -> int:
+def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
     """A canceled writer cannot absorb the next hydration stamp writes."""
     sys.path.insert(0, str(REPO))
     os.environ["PL_HARNESS_SLICE"] = "pgs"
     import pgdisposable as pg
     if pg.SLICE != "pgs":
         raise ValueError("writer guard requires the pgs fixture slice")
-    result = {}
+    # First, because a check below that times out ends this function, while a
+    # group of these that fails or times out does not. Only the chmod before
+    # their first group can still raise.
+    result = database_tests.run_all(binary, client, env, pg) if PLATFORM == "linux" else {}
     for variant in ("control", "mutant"):
         name = pg.name(pg.PREFIX + str(time.time_ns()))
         dsn = pg.create(name)
@@ -339,23 +362,26 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.no_build:
             binary = args.rust_test_bin.resolve()
+            client = binary.with_name(database_tests.CLIENT_TEST_BIN)
         else:
-            build = subprocess.run(
-                ["cargo", "test", "--locked", "--manifest-path", "Cargo.toml", "-p", PACKAGE, "--bin", PACKAGE,
-                 "--no-run", "--message-format=json", "--features", "mutants", "-j", "3"],
-                cwd=REPO / "rust", env=env, stdout=subprocess.PIPE, text=True, encoding="utf-8",
-            )
-            if build.returncode:
-                for line in build.stdout.splitlines():
-                    try:
-                        message = json.loads(line)
-                    except ValueError:
-                        continue
-                    rendered = message.get("message", {}).get("rendered")
-                    if rendered:
-                        print(rendered, end="", file=sys.stderr)
-                return build.returncode
-            binary = test_artifact(build.stdout)
+            built = []
+            # The client's executable serves part 2's Linux database tests only.
+            runs_client = PLATFORM == "linux" and args.part != 1 and not args.record_candidate
+            for package in (PACKAGE, CLIENT) if runs_client else (PACKAGE,):
+                build = subprocess.run(build_command(package), cwd=REPO / "rust", env=env,
+                                       stdout=subprocess.PIPE, text=True, encoding="utf-8")
+                if build.returncode:
+                    for line in build.stdout.splitlines():
+                        try:
+                            message = json.loads(line)
+                        except ValueError:
+                            continue
+                        rendered = message.get("message", {}).get("rendered")
+                        if rendered:
+                            print(rendered, end="", file=sys.stderr)
+                    return build.returncode
+                built.append(test_artifact(build.stdout, package))
+            binary, client = built[0], built[-1]
         if not binary.is_file():
             raise ValueError("daemon test executable does not exist")
 
@@ -376,16 +402,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.part:
             command += ["--part", str(args.part)]
         flags = ["--check-goldens"] + ([] if args.part == 1 else ["--mutants"])
-        code = subprocess.run([*command, *flags, "--out", str(output)], cwd=REPO, env=env).returncode
-        if code or args.part == 1:
-            return code
+        startup = subprocess.run([*command, *flags, "--out", str(output)], cwd=REPO, env=env).returncode
+        if args.part == 1:
+            return startup
+        # A failed comparison keeps nothing below from running, so one run
+        # shows every failure.
         retry_output = args.out.resolve().with_name(args.out.stem + "-clock-retry" + args.out.suffix)
         retry = [sys.executable, str(HERE / "clock_retry_cases.py"), "--rust-test-bin", str(binary)]
         retry_flags = ["--check-goldens", "--mutants"]
-        code = subprocess.run([*retry, *retry_flags, "--out", str(retry_output)], cwd=REPO, env=env).returncode
-        if code:
-            return code
-        return writer_guard(binary, env, args.out.resolve().with_name(args.out.stem + "-writer-guard" + args.out.suffix))
+        clock_retry = subprocess.run([*retry, *retry_flags, "--out", str(retry_output)],
+                                     cwd=REPO, env=env).returncode
+        guard = writer_guard(binary, client, env,
+                             args.out.resolve().with_name(args.out.stem + "-writer-guard" + args.out.suffix))
+        return startup or clock_retry or guard
     except ValueError as error:
         print(f"startup CI refused: {error}", file=sys.stderr)
         return 1

@@ -6,6 +6,7 @@
 //! lines are split on those bytes here. Every comparison is with ASCII text,
 //! which a replacement character never equals, so raw bytes compare the
 //! same; only the COPY pattern's `\S` reads the line as characters.
+pub(super) use crate::pytext::py_space as python_space;
 use std::{collections::BTreeMap, path::Path};
 
 use super::{
@@ -24,11 +25,6 @@ struct Lines {
     /// The table of the COPY section being read, and each table's rows.
     table: String,
     counts: BTreeMap<String, i64>,
-}
-
-/// CPython's `str.isspace`, which `\s` in a str pattern follows.
-pub(super) fn python_space(character: char) -> bool {
-    character.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&character)
 }
 
 /// `re.match(r"^COPY \S+ .*FROM stdin;$", line)`: a run of non-space

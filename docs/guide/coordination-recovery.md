@@ -59,6 +59,17 @@ credentials and requires deliberate rebinds.
    state file. Wake remains off until separately requested at adapter launch;
    restoring a backup never grants live delivery by itself.
 
+An address you do not rebind keeps its restored mail: a session that comes back
+in the same T3 Code thread does not take that mail over. After a rebind the
+ordinary rules hold for the address again, so a new session that takes its
+thread also takes over its unread mail from other sessions (see "A thread's
+earlier address" under
+[Sessions run in T3 Code](configuration.md#sessions-run-in-t3-code)). If you
+rebind an address only after a new session took its thread, the two are not
+linked, and its mail waits for the adapter that uses its state file. An address
+that the backup already held as a thread's earlier address is linked again by
+the rebind, whenever you do it.
+
 ## A move is not a restore
 
 `pseudolife-mcp move` ([moving a bank](remote-bank.md#moving-a-bank))
@@ -73,10 +84,21 @@ nothing.
 The exemption has a limit: it keeps the mailboxes, not the sessions'
 addresses. A shim discards its saved adapter state when the bank URL changes,
 so every re-pointed session starts with a new address. Mail sent to an old
-address stays in the bank, undelivered. The move's report counts it per old
-address; to give an address back, follow `rebind` (step 5 of the restore
-procedure above). If you ever bring a moved bank's old host back alongside the
-new one, it is a second copy, and this procedure applies to it in full.
+address stays in the bank, undelivered, with one exception. When a Claude Code
+session that T3 Code runs attaches again in the same T3 thread under the same
+principal, it takes the thread over from its old address: unread mail from other
+sessions moves to the new address, where `receive` shows it with `addressed_to`,
+and a new send to the old address is refused, naming the new one to a sender of
+the same principal. Unless the old session detached, an attach within 45 seconds
+of the old address's last heartbeat is refused the thread, and the session takes
+it only at a later attach; the mail moves, and new sends are refused, from 60
+seconds after that heartbeat. Mail from the maintainer and the daemon's own
+notices stay at the old address in every case. See "A thread's earlier address"
+under [Sessions run in T3 Code](configuration.md#sessions-run-in-t3-code). The
+move's report counts what waited per old address at the move; to give an address
+back, follow `rebind` (step 5 of the restore procedure above). If you ever bring
+a moved bank's old host back alongside the new one, it is a second copy, and
+this procedure applies to it in full.
 
 ## The audit log across a restore
 

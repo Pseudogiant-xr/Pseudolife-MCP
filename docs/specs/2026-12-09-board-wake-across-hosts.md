@@ -637,11 +637,17 @@ duplicate_route`. The same row re-attaching after a release keeps its route.
 The following were decided during the phase 1 build (the conductor's ruling
 under the maintainer's delegation of 10 December 2026):
 
-- **A stale holder is taken over.** Admitting a route clears, in the same
-  transaction, the route fields of any other row that holds the pair and
-  whose attachment is not live. Otherwise that detached holder would keep
-  answering `host_unattended` with ids and a fallback that wakes a thread
-  now owned by a different row, which cannot read the old row's mail.
+- **A stale holder is taken over.** Admitting a route takes it, in the same
+  transaction, from any other row that holds the pair and whose attachment
+  is not live. Since #2478 that row reads `host_refused: superseded` and
+  keeps its thread and environment ids, so the board can name the thread's
+  current session; it holds no route, and no receipt or list shows the ids.
+  Until then the takeover cleared its route fields, and it still does for a
+  row without a credential (revoked by `coordination-recovery recover` and
+  not rebound), which is never marked and whose mail stays on it. Otherwise
+  that detached holder would keep answering `host_unattended` with ids and a
+  fallback that wakes a thread now owned by a different row, which cannot
+  read the old row's mail.
 - **Only within one principal.** The takeover happens only when the
   claimant and the stale holder belong to the same principal. A claim from
   a different principal on a pair that any other row holds, live or not,
@@ -705,10 +711,10 @@ under the maintainer's delegation of 10 December 2026):
   the old row can no longer be resumed into. So when a row is admitted
   for a pair that another row of the same principal holds without a live
   attachment, the claimant takes the route over, and in the same
-  transaction the daemon clears the old holder's route fields, withdraws
-  its `ring_mode`, and moves its `pending`, `held`, `claimed` and
-  `not_started` rings to `route = listener` with their claim tokens
-  cleared, exactly as a `rejected` send does (§4.1, §4.5). No ring is left
+  transaction the daemon marks the old holder `superseded` (above; before
+  #2478 it cleared the route fields), withdraws its `ring_mode`, and moves
+  its `pending`, `held`, `claimed` and `not_started` rings to
+  `route = listener` with their claim tokens cleared, exactly as a `rejected` send does (§4.1, §4.5). No ring is left
   naming a route that no longer exists, and the old row's senders get
   truthful receipts. A claim from a different principal against any
   holder, live or not, gets `duplicate_route` and displaces nothing.
@@ -2016,10 +2022,11 @@ Each test is watched RED before its fix. Near-miss cases are marked
    (near-miss).
 3. A second row naming a route whose holder's attachment is live gets
    `duplicate_route` (near-miss). When the holder's attachment is not live
-   (no attachment, or `lease_until` past), admitting the second row clears
-   the holder's route fields in the same transaction, and the holder then
-   gets today's receipt, with no ids. A different principal's claim against
-   a holder that is not live gets `duplicate_route`, and the holder keeps
+   (no attachment, or `lease_until` past), admitting the second row marks
+   the holder `superseded` in the same transaction (before #2478 it cleared
+   the holder's route fields). A receipt for the holder then has no ids; a
+   new send to it is refused `recipient_superseded` once its attachment has
+   lapsed. A different principal's claim against a holder that is not live gets `duplicate_route`, and the holder keeps
    its route and its `host_unattended` receipt (near-miss). The same row
    re-attaching after a release keeps its route (near-miss).
 4. Admission of a new route increments the generation, and the shim writes
@@ -2090,16 +2097,21 @@ Each test is watched RED before its fix. Near-miss cases are marked
      `serve_wake`.
    - **Takeover** (§4.2, §9 question 10). A new row of the same principal
      admitted for the thread of a released, parked row with `ring_mode =
-     t3` takes the route over in one transaction: the old row's route
-     fields are cleared and its mode withdrawn; its `pending`, `held`,
-     `claimed` and `not_started` rings move to `route = listener` with
-     their tokens cleared, and `serve_wake` serves them; the old
-     claimant's fence is refused; its `spawning` ring's later report
-     finishes without a second notice (`not_started` moves it to the
-     listener); and its `sent` ring is unchanged. The old row's senders
+     t3` takes the route over in one transaction: the old row reads
+     `superseded` and keeps its ids without holding the route (before #2478
+     its route fields were cleared), and its mode is withdrawn; its
+     `pending`, `held`, `claimed` and `not_started` rings move to
+     `route = listener` with their tokens cleared; `serve_wake` serves
+     such a ring to the old row only while its message is still addressed
+     to that row, so since #2478 a ring whose message moved to the new row
+     is not served, and that session sees the message at its next heartbeat
+     or `receive`; the old claimant's fence is refused; its `spawning`
+     ring's later report finishes without a second notice (`not_started`
+     moves it to the listener); and its `sent` ring is unchanged. The old row's senders
      get listener receipts, never `host_unattended` with the thread's
-     ids. Near-miss: a row of a different principal claiming the same
-     pair, against a holder live or released, gets `duplicate_route`, and
+     ids; since #2478 the retry of a send whose unread message moved to the
+     new row says `moved_to_successor`. Near-miss: a row of a different
+     principal claiming the same pair, against a holder live or released, gets `duplicate_route`, and
      the holder's route, mode and rings are untouched.
    - **A foreign holder** (§4.2, §9 question 11). The refused claimant of
      another principal keeps today's listener path: mail to it gets a

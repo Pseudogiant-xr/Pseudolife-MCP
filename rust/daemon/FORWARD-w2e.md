@@ -56,7 +56,7 @@ All W2-E database access uses the leased writer; this slice owns no dedicated co
 |---|---|
 | `store::delete_evicted` | Existing `txn::run`: delete the victim and update `capacity_true_drops` together. |
 | `store::cms_store` entry insert | Existing `txn::run`, with an explicit PostgreSQL error type for master's generic seam. |
-| `episodes::WriteState::persist_episodes` | Existing `txn::run` per episode upsert. |
+| `episodes::WriteState::persist_episodes` | Existing `txn::run` per episode upsert, for the episodes PostgreSQL is not known to hold (spec W2.4). |
 | `episodes::WriteState::reopen_client_session` | Existing `txn::run` for the reopen update. |
 | `episodes::WriteState::persist_tombstones` | Existing `txn::set_meta`, which calls `txn::run`. |
 | Former `episodes::hydrate` and `get_meta` | Removed duplicate raw writer reads; `episodes::from_startup` consumes master's complete candidate instead. Master's metadata and episode loaders already use `txn::with_client`. |
