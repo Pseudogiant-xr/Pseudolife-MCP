@@ -10,7 +10,7 @@
 //! wake, §4.2).
 //!
 //! A row whose credential was revoked and not reissued takes no part (see
-//! [`BOUND`]).
+//! [`BOUND`]), except that what it acknowledged stays settled ([`adopt`]).
 //!
 //! What follows the thread, and nothing else (no lease, grant, done-park
 //! reopen right or urgent allowance):

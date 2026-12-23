@@ -2239,9 +2239,10 @@ async fn t3_a_claim_for_a_revoked_recipient_does_not_launch() {
 /// #2576, the advice: a receipt names a recipient's T3 thread, with the line
 /// to send there, only while its own session is back since the restore. One
 /// recipient is rung through its listener and one through T3 with a ring that
-/// failed; for both, the same replay named the thread before the restore, and
-/// a send names it again after the recipient attached. The Stop gate holds no
-/// turn open for the restored T3 mail either.
+/// failed, and once with one that was sent; the same replays named the thread,
+/// or said it was rung, before the restore. The listener's receipts name it
+/// again after the recipient attached. The Stop gate holds no turn open for
+/// the restored T3 mail either.
 #[tokio::test]
 #[ignore = "requires a disposable board database through board.boundary --t3-rings"]
 async fn t3_receipts_name_no_thread_of_a_restored_recipient() {
@@ -2301,8 +2302,15 @@ async fn t3_receipts_name_no_thread_of_a_restored_recipient() {
             f.rebind(&l, &lh).await;
             f.rebind(&t, &th).await;
         }
-        for (to, request) in [(&l, "advice-l"), (&t, "advice-t")] {
-            nameless(&f.call("send", mail(to, request), &sh, "alice").await);
+        for state in ["sent", "failed"] {
+            f.rows(
+                "UPDATE coordination_wakes SET host_state=$2 WHERE recipient_agent_id=$1",
+                &[&t, &state],
+            )
+            .await;
+            for (to, request) in [(&l, "advice-l"), (&t, "advice-t")] {
+                nameless(&f.call("send", mail(to, request), &sh, "alice").await);
+            }
         }
     }
     let fresh = f.call("send", mail(&l, "advice-new"), &sh, "alice").await;
@@ -2333,6 +2341,9 @@ async fn t3_receipts_name_no_thread_of_a_restored_recipient() {
         "alice",
     )
     .await;
+    // What was sent while it was away replays its first receipt, whose text
+    // still holds; it named no thread and names none now.
+    nameless(&f.call("send", mail(&l, "advice-new"), &sh, "alice").await);
     for request in ["advice-l", "advice-later"] {
         let named = f.call("send", mail(&l, request), &sh, "alice").await;
         assert_eq!(named["wake"]["host_env"], json!(ENV), "{named}");

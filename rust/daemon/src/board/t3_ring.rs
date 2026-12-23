@@ -499,6 +499,15 @@ pub fn receipt(
         }
         m
     };
+    // After a restore the stored state is from before it, whatever it says:
+    // unread mail waits for the recipient's own session (#2576).
+    if !t3::returned(recipient)
+        && !ring.acknowledged
+        && ring.expires_at > now
+        && ring.state != "satisfied"
+    {
+        return no_path("host_unattended", wake::HOST_RESTORED, false);
+    }
     match ring.state.as_str() {
         "sent" => with("rung", "host_sent", NOTE_SENT),
         "spawning" => with("rung", "host_starting", NOTE_STARTING),
@@ -509,9 +518,7 @@ pub fn receipt(
         "capped" => with("capped", "host_cap", NOTE_CAP),
         "satisfied" => with("not_needed", "host_satisfied", NOTE_SATISFIED),
         _ => {
-            if !t3::returned(recipient) {
-                no_path("host_unattended", wake::HOST_RESTORED, false)
-            } else if held {
+            if held {
                 pending("held", NOTE_HELD)
             } else if ring.state == "not_started"
                 && ring.server_backoff.is_some()

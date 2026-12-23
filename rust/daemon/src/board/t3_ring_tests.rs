@@ -434,7 +434,42 @@ fn nobody_carries_for_a_restored_recipient_until_it_attaches() {
                 "{lifecycle} {credential:?}"
             );
         }
-        // A failed ring's receipt names the thread only once it is back.
+        // Every stored state is from before the restore: only mail that was
+        // read, or has expired, keeps its receipt, and that names no thread.
+        for state in [
+            "pending",
+            "claimed",
+            "spawning",
+            "sent",
+            "unknown",
+            "rejected",
+            "failed",
+            "capped",
+            "not_started",
+            "satisfied",
+        ] {
+            let unread = ring(state);
+            let mut read = ring(state);
+            read.acknowledged = true;
+            let mut expired = ring(state);
+            expired.expires_at = NOW;
+            for (r, waits) in [
+                (&unread, state != "satisfied"),
+                (&read, false),
+                (&expired, false),
+            ] {
+                let m = receipt(r, false, Carriers::default(), &row, true, NOW);
+                let restored = m
+                    .get("fallback")
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| text.starts_with(wake::HOST_RESTORED));
+                assert_eq!(restored, waits && !returned, "{lifecycle} {state}: {m:?}");
+                assert!(
+                    returned || m.get("host_thread_id").is_none(),
+                    "{lifecycle} {state}: {m:?}"
+                );
+            }
+        }
         let failed = receipt(&ring("failed"), false, Carriers::default(), &row, true, NOW);
         assert_eq!(
             failed.get("host_thread_id").is_some(),
