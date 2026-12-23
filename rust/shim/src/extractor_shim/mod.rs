@@ -7,7 +7,7 @@ pub(crate) mod restart;
 mod tools;
 
 use bytes::Bytes;
-use config::{Config, Kind};
+use config::{Config, Kind, Retired};
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
@@ -32,6 +32,8 @@ struct Shim {
     health: Mutex<Option<Health>>,
     override_misses: Mutex<std::collections::HashSet<String>>,
     unlisted_models: Mutex<std::collections::HashSet<String>>,
+    /// The retired models requests have named since the shim started.
+    retired_requests: Mutex<std::collections::BTreeSet<&'static str>>,
 }
 
 /// How long a signed-out `/health` answer is served before a read starts a
@@ -71,6 +73,38 @@ fn sign_in_fix(kind: Kind, who: &str, ttl: std::time::Duration) -> String {
 const IGNORED_BODY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Shim {
+    /// A request can name a retired model the settings do not (the Console's
+    /// override, a judge's model): `/health` says so from then on. Nothing is
+    /// logged here, so a stalled reader of the log cannot hold up the request.
+    fn note_retired_request(&self, requested: Option<&str>) {
+        if let Some(gone) = requested
+            .filter(|_| self.config.kind == Kind::Codex)
+            .and_then(Retired::find)
+        {
+            self.retired_requests
+                .lock()
+                .expect("retired requests")
+                .insert(gone.id);
+        }
+    }
+    /// The retired models this shim was asked for: by its settings, then by
+    /// requests.
+    fn retired_in_use(&self) -> Vec<Retired> {
+        let asked = self.retired_requests.lock().expect("retired requests");
+        let mut used: Vec<Retired> = self.config.retired.into_iter().collect();
+        used.extend(
+            Retired::all()
+                .filter(|gone| asked.contains(gone.id) && Some(*gone) != self.config.retired),
+        );
+        used
+    }
+    /// The effort a call runs at: the request's, then the shim's own, then
+    /// the default of the model it asks for. `None` leaves it to the CLI.
+    fn effort<'a>(&'a self, model: &str, requested: Option<&'a str>) -> Option<&'a str> {
+        requested
+            .or(self.config.effort.as_deref().filter(|e| !e.is_empty()))
+            .or_else(|| self.config.kind.default_effort(model))
+    }
     async fn chat(
         &self,
         system: &str,
@@ -79,7 +113,8 @@ impl Shim {
         effort: Option<&str>,
     ) -> Result<String, cli::Failure> {
         config::validate_cli_token("model", model)?;
-        if let Some(effort) = effort.or(self.config.effort.as_deref()) {
+        let effort = self.effort(model, effort);
+        if let Some(effort) = effort {
             config::validate_cli_token("reasoning-effort", effort)?;
         }
         if !self.config.kind.models().contains(&model)
@@ -226,6 +261,7 @@ impl Shim {
                 ));
             }
         };
+        self.note_retired_request(requested);
         let model = c.kind.resolve_model(requested, &c.model);
         let effort = req["reasoning_effort"]
             .as_str()
@@ -336,7 +372,10 @@ impl Shim {
         let (status, body) = match (req.method().as_str(), path) {
             ("GET", "/health") => {
                 let (ok, body) = self.health().await;
-                (if ok { 200 } else { 503 }, body)
+                (
+                    if ok { 200 } else { 503 },
+                    noted(body, &self.retired_in_use()),
+                )
             }
             ("GET", "/models" | "/v1/models") => {
                 let mut models = vec![self.config.model.as_str()];
@@ -352,10 +391,11 @@ impl Shim {
                         models.push(m);
                     }
                 }
-                (
-                    200,
-                    json!({"object":"list","data":models.into_iter().map(|m|json!({"id":m,"object":"model"})).collect::<Vec<_>>()}),
-                )
+                let mut body = json!({"object":"list","data":models.into_iter().map(|m|json!({"id":m,"object":"model"})).collect::<Vec<_>>()});
+                if self.config.kind == Kind::Codex {
+                    body["model_notes"] = model_notes(self.config.retired);
+                }
+                (200, body)
             }
             ("POST", "/chat/completions" | "/v1/chat/completions") => {
                 let result =
@@ -426,6 +466,32 @@ where
         Err(e) if e.is::<http_body_util::LengthLimitError>() => BodyRead::TooLarge,
         Err(e) => BodyRead::Failed(e.to_string()),
     }
+}
+
+/// A `/health` answer naming the retired models this shim was asked for.
+fn noted(mut body: Value, retired: &[Retired]) -> Value {
+    if !retired.is_empty() {
+        let notes: Vec<String> = retired.iter().map(Retired::note).collect();
+        body["note"] = json!(notes.join(" "));
+    }
+    body
+}
+
+/// `/models`' `model_notes`: what a request for each of these names gets
+/// instead of what it says. Every retired id, and the launch-model aliases
+/// when the settings still name a retired model. The daemon's dream status
+/// shows the note of the model it is set to ask for.
+fn model_notes(launch: Option<Retired>) -> Value {
+    let mut notes = serde_json::Map::new();
+    for gone in Retired::all() {
+        notes.insert(gone.id.into(), json!(gone.note()));
+    }
+    if let Some(gone) = launch {
+        for alias in ["extractor", "bench"] {
+            notes.insert(alias.into(), json!(gone.note()));
+        }
+    }
+    Value::Object(notes)
 }
 
 fn plain_messages(msgs: &[Value]) -> Result<(String, String), String> {
@@ -587,6 +653,7 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         health: Mutex::new(None),
         override_misses: Mutex::new(std::collections::HashSet::new()),
         unlisted_models: Mutex::new(std::collections::HashSet::new()),
+        retired_requests: Mutex::new(std::collections::BTreeSet::new()),
     });
     let (ok, body) = shim.refresh().await;
     cli::log(
@@ -601,6 +668,12 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             }
         ),
     );
+    if let Some(gone) = shim.config.retired {
+        cli::log(
+            &shim.config,
+            &format!("{}_shim: {}", shim.config.kind.name(), gone.note()),
+        );
+    }
     // Tokio does not enable SO_REUSEADDR on Windows; an existing listener
     // must fail this bind, as ShimHTTPServer does in the Python oracle.
     let listener =
@@ -747,15 +820,16 @@ mod tests {
     }
 
     fn fixture_shim() -> Arc<Shim> {
-        let config = config::parse(vec![
-            "claude".into(),
+        shim_with(&["claude", "--model", "fixture"])
+    }
+
+    fn shim_with(args: &[&str]) -> Arc<Shim> {
+        let mut args: Vec<OsString> = args.iter().map(Into::into).collect();
+        args.extend([
             "--cli".into(),
             std::env::current_exe().unwrap().into_os_string(),
-            "--model".into(),
-            "fixture".into(),
-        ])
-        .unwrap()
-        .unwrap();
+        ]);
+        let config = config::parse(args).unwrap().unwrap();
         Arc::new(Shim {
             config,
             calls: tokio::sync::Mutex::new(cli::Calls::default()),
@@ -767,7 +841,82 @@ mod tests {
             })),
             override_misses: Mutex::new(Default::default()),
             unlisted_models: Mutex::new(Default::default()),
+            retired_requests: Mutex::new(Default::default()),
         })
+    }
+
+    #[test]
+    fn the_default_model_runs_at_high_effort_unless_something_chose_another() {
+        let shim = shim_with(&["claude", "--model", "claude-opus-5-6"]);
+        assert_eq!(shim.effort("claude-opus-5-6", None), Some("high"));
+        assert_eq!(shim.effort("claude-opus-5-6", Some("low")), Some("low"));
+        // Any other model keeps the CLI's own default, as before.
+        for other in ["claude-opus-5-5", "claude-sonnet-5-6", "claude-haiku-5-5"] {
+            assert_eq!(shim.effort(other, None), None, "{other}");
+        }
+        // A flag or ops/.env value wins over the default, for every model.
+        let set = shim_with(&["claude", "--reasoning-effort", "medium"]);
+        assert_eq!(set.effort("claude-opus-5-6", None), Some("medium"));
+        assert_eq!(set.effort("claude-opus-5-5", None), Some("medium"));
+        assert_eq!(set.effort("claude-opus-5-6", Some("max")), Some("max"));
+        // The GPT default leaves the effort to the Codex CLI.
+        let codex = shim_with(&["codex"]);
+        assert_eq!(codex.effort("gpt-6.1-terra", None), None);
+    }
+
+    #[test]
+    fn a_retired_launch_model_is_named_in_health_and_for_the_aliases() {
+        let shim = shim_with(&["codex", "--model", "gpt-5.6-terra"]);
+        assert_eq!(shim.config.model, "gpt-6.1-terra");
+        let note = "OpenAI's retirement date for gpt-5.6-terra in Codex is 23 December 2026, so this shim serves gpt-6.1-terra in its place.";
+        let health = noted(json!({"status": "ok"}), &shim.retired_in_use());
+        assert_eq!(health, json!({"status": "ok", "note": note}));
+        let notes = model_notes(shim.config.retired);
+        assert_eq!(notes["extractor"], note);
+        assert_eq!(notes["gpt-5.6-terra"], note);
+        assert!(
+            notes["gpt-5.6-sol"]
+                .as_str()
+                .unwrap()
+                .contains("gpt-6.2-sol")
+        );
+        // A live launch model has no note of its own.
+        let live = shim_with(&["codex"]);
+        assert_eq!(
+            noted(json!({"status": "ok"}), &live.retired_in_use()),
+            json!({"status": "ok"})
+        );
+        let live = live.config.retired;
+        assert!(model_notes(live).get("extractor").is_none());
+        assert!(model_notes(live).get("gpt-5.6-terra").is_some());
+    }
+
+    /// A judge's model or the Console's override can be the only place a
+    /// retired model is named: `/health` says so from that request on.
+    #[test]
+    fn a_retired_model_named_only_by_a_request_is_said_too() {
+        let shim = shim_with(&["codex"]);
+        for live in [None, Some("extractor"), Some("gpt-6.2-sol")] {
+            shim.note_retired_request(live);
+        }
+        assert!(shim.retired_in_use().is_empty());
+        shim.note_retired_request(Some("gpt-5.6-sol"));
+        shim.note_retired_request(Some("gpt-5.6-sol"));
+        let health = noted(json!({"status": "ok"}), &shim.retired_in_use());
+        assert_eq!(
+            health["note"],
+            "OpenAI's retirement date for gpt-5.6-sol in Codex is 23 December 2026, so this shim serves gpt-6.2-sol in its place."
+        );
+        // The settings' own retired model comes first, each said once.
+        let both = shim_with(&["codex", "--model", "gpt-5.6-terra"]);
+        both.note_retired_request(Some("gpt-5.6-terra"));
+        both.note_retired_request(Some("gpt-5.6-sol"));
+        let ids: Vec<_> = both.retired_in_use().iter().map(|gone| gone.id).collect();
+        assert_eq!(ids, ["gpt-5.6-terra", "gpt-5.6-sol"]);
+        // The Claude shim answers a GPT name with its own model: no note.
+        let claude = shim_with(&["claude"]);
+        claude.note_retired_request(Some("gpt-5.6-sol"));
+        assert!(claude.retired_in_use().is_empty());
     }
 
     #[tokio::test]

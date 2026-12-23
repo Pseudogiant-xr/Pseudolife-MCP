@@ -14,8 +14,8 @@ disposable bank and holds the whole bank to what the step must leave.
   ``curation-*``) in ``w2e_queue_judges.py``. NO JOB RUNS THEM, and they
   fail by hand: ``w2e_queue_contract.json`` pins the bank at schema 59.
   They are kept because they are the only end-to-end tests of the dream
-  sweep's automatic clean-up of the memory graph, and they go only once
-  Rust tests replace them.
+  sweep's automatic clean-up of the memory graph. On 24 December 2026 the
+  maintainer decided that they are repaired and get a CI job.
 
 The other 187 scenarios compared this daemon with the Python one, which was
 deleted on 3 December 2026. They were removed in December 2026; their

@@ -3,7 +3,7 @@
 # ChatGPT-plan twin of ops/install-shim-autostart.sh.
 #
 #   ops/install-codex-shim-autostart.sh                       # port 8086, terra
-#   ops/install-codex-shim-autostart.sh --model gpt-5.6-sol   # pick the served model
+#   ops/install-codex-shim-autostart.sh --model gpt-6.2-sol   # pick the served model
 #
 # The unit runs `ops/shim_autostart.py run codex --foreground`, which reads
 # the model, port, health TTL, host, CLI path and interpreter from ops/.env
@@ -11,10 +11,14 @@
 # that file. Changing a value later is an edit plus
 # `python ops/shim_autostart.py restart codex`.
 # >>> extractor catalogue: help >>>
-#   OpenAI models: gpt-5.6-terra (default), gpt-5.6-sol, gpt-5.6-luna, gpt-6-sol,
-#   gpt-6-luna, gpt-6.1-sol (the list ops/install.sh offers; the GPT-6 ids were
+#   OpenAI models: gpt-6.1-terra (default), gpt-5.6-luna, gpt-6-sol, gpt-6-luna,
+#   gpt-6.1-sol, gpt-6.2-sol, gpt-6.3-astra (the list ops/install.sh offers; the
+#   GPT-6 ids were
 #   accepted by the Codex CLI on 2026-09-29, gpt-6.1-sol on 2026-11-08 by
-#   Codex CLI 0.165.0; any other id passes to the shim unchanged)
+#   Codex CLI 0.165.0, and gpt-6.2-sol, gpt-6.1-terra and gpt-6.3-astra on
+#   2026-12-23 by Codex CLI 0.179.0; the shim serves gpt-6.1-terra and
+#   gpt-6.2-sol for gpt-5.6-terra and gpt-5.6-sol, which OpenAI retires from
+#   Codex on 2026-12-23; any other id passes to the shim unchanged)
 # <<< extractor catalogue: help <<<
 #
 # The shim wraps the ChatGPT-plan `codex` CLI as an OpenAI-compatible endpoint
@@ -35,7 +39,7 @@ set -euo pipefail
 
 PORT=8086
 # >>> extractor catalogue: default >>>
-MODEL="gpt-5.6-terra"
+MODEL="gpt-6.1-terra"
 # <<< extractor catalogue: default <<<
 HEALTH_TTL=1800
 PYTHON_EXE=""
@@ -59,7 +63,7 @@ while [ $# -gt 0 ]; do
 done
 # An empty --model (installer passthrough) keeps the default.
 # >>> extractor catalogue: empty model >>>
-[ -n "$MODEL" ] || MODEL="gpt-5.6-terra"
+[ -n "$MODEL" ] || MODEL="gpt-6.1-terra"
 # <<< extractor catalogue: empty model <<<
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"

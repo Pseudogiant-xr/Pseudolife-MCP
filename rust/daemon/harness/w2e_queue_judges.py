@@ -6,10 +6,10 @@ fails from its first step, because ``w2e_queue_contract.json`` pins the bank
 at schema 59. On 23 December 2026 nothing else differed: the columns and rows
 later schemas added, and the decision times the contract holds as raw numbers
 where a run gives ``<clock>``. Every request, verdict and expectation held.
-They are kept on purpose (maintainer's decision, 23 December
-2026) as the only end-to-end tests of the automatic clean-up of the memory
-graph: the Rust tests pin each judge's rules, not the sweep that applies
-them. Delete a scenario here once a Rust test makes the same checks.
+They are kept on purpose as the only end-to-end tests of the automatic
+clean-up of the memory graph: the Rust tests pin each judge's rules, not the
+sweep that applies them. On 24 December 2026 the maintainer decided that they
+are repaired and get a CI job.
 
 Each judge runs from the sweep. The harness loads a captured seed, serves
 the judge's prompts from a local stub, inserts pending proposals and waits

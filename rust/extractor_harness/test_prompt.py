@@ -22,7 +22,9 @@ class SharedPrompt(unittest.TestCase):
                          "45986ada8a24c716d0dadce0d031f7e1370c94a0e3be48d141f6b43189f7e57e")
 
     def test_native_model_lists_match_both_oracles(self):
-        native = (ROOT / "rust/shim/src/extractor_shim/config.rs").read_text()
+        native = (ROOT / "rust/shim/src/extractor_shim/config.rs").read_text(encoding="utf-8")
+        # The list alone: the retired ids and the defaults stand outside it.
+        native = native.split("pub fn models", 1)[1].split("pub fn ", 1)[0]
         for kind, prefix in (("claude", "claude-"), ("codex", "gpt-")):
             oracle = (ROOT / "evals" / f"{kind}_shim.py").read_text(encoding="utf-8")
             block = oracle.split('"/v1/models", "/models"', 1)[1].split("])]", 1)[0]

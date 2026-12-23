@@ -36,14 +36,14 @@ On 2026-12-22 the maintainer closed the two W2-E replay-acceptance rows
 as no longer applicable, because #1378 retired the 42 recordings and the
 `w2e.py` golden replay that consumed them.
 
-On S22RULING the maintainer closed `Hosted write-path execution` as no longer
+On 2026-12-24 the maintainer closed `Hosted write-path execution` as no longer
 applicable, because no Python daemon is left to compare a hosted run with.
 
 Many rows cite a `w2e.py`, `w2d_console.py` or `w2d_search.py` scenario, or
 another live comparison with the Python daemon. Such a citation is a record of
 a comparison that passed when the row was written. It cannot be run again: the
 Python daemon was deleted on 3 December 2026 and the scenarios were removed
-later that month (#S22ISSUE). Their definitions stand in
+later that month (#2547). Their definitions stand in
 `rust/daemon/harness/` at `feb45ef00`, and that issue lists the ones no Rust
 test covers. Only `w2e.py`'s clean-exit checks (`counters-restore`,
 `search-after-restart`) and its 16 queue-judge scenarios are left. To check a

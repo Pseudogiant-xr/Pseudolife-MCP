@@ -6,6 +6,56 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-23 — GPT dreamers keep working after OpenAI's change, and the newest dreamer models
+
+### Upgrading Codex hooks
+
+This release changes the plugin version file. Codex 0.164 and later tie
+hook approvals to the whole bundle. With your consent, the updater can
+reapprove eligible hooks with unchanged commands after verifying the
+release. Once the new bundle is installed, hooks without a current
+approval stop running. Review them in `/hooks` or **Settings > Hooks** in
+the Codex app, then start a new session. If the refresh was deferred or
+failed, follow the updater's recovery instructions before checking the
+installed bundle.
+
+### Security (2026-12-23 — vite 8.4.5 for the Console's dev server)
+- The Console frontend's build tool moves from vite 8.3.3 to 8.4.5
+  (`frontend/package.json`, `frontend/package-lock.json`; Dependabot alert
+  #110, GHSA-p4f5-76q4-ffq7, critical). Anyone who could reach a vite dev
+  server opened to the network could run code on the developer's machine.
+  Only a developer who ran `npm run dev` with `--host` (or set
+  `server.host`) was exposed; the repository's configuration does not. Users
+  were not affected, because the daemon serves the committed build and never
+  runs vite.
+- The committed Console build (`frontend/dist/`) is rebuilt, because the new
+  version's bundler (Rolldown 1.5.1) removes more unused code. The supported
+  browsers, the styles and the Console's behaviour are unchanged.
+
+### Changed (2026-12-23 — GPT dreamers move off models OpenAI retires; Opus 5.6 is the Claude default)
+- **If your dreamer is a GPT model, update before 24 December 2026, 07:00 AEDT (23 December, 20:00 UTC), or choose another model.** OpenAI then retires `gpt-5.6-terra`, the default of the `openai-*` modes until now, and `gpt-5.6-sol` from Codex. From this version their replacements, `gpt-6.1-terra` and `gpt-6.2-sol`, serve wherever one of them is still set: a flag, `ops/.env`, the systemd unit or scheduled task, the Console's override or a judge's model. `pseudolife-mcp update` on the machine that runs the daemon is all Pseudolife needs. Unless an API key is set for the endpoint, nothing needs editing, and no shim needs a restart, also not one you start by hand, one under a name of your own or the old Python runner: the daemon asks an older Codex shim for the replacement by name. A server of your own that serves a model of the same name is left alone, and so is any endpoint with an API key. A Codex CLI shim needs no key: take a `PSEUDOLIFE_DREAM_API_KEY` left from an earlier endpoint out of `ops/.env` before the update (the dreaming guide's "Retired models" has the other cases). OpenAI asks for Codex CLI 0.159.0 or later for `gpt-6.1-terra`: when it refuses an older CLI, the dream-stall line now says to update the Codex CLI. For the primary extractor, the dream status and the Console's Dreamer card say which model serves in place of which.
+- `gpt-6.1-terra` is the default of the `openai-*` modes for new installs.
+- `claude-opus-5-6` at high reasoning effort is the default of the `claude-*` modes for new installs. A host that already chose a model keeps it, with its effort; only one already set to `claude-opus-5-6` with no effort of its own now runs it at `high`. A shim registered by hand without `--model` follows the new default. An effort set in the Console, or with the shim's `--reasoning-effort`, wins over the default's `high`, and every other model runs at the effort it did before.
+- Neither new default has been measured on the extraction ladder yet; both runs are pending. `claude-opus-5-5`, the default before, stays on offer with its measured result.
+- `claude-sonnet-5-6`, `claude-fable-5-2`, `gpt-6.2-sol` and `gpt-6.3-astra` join the two new defaults in both installers' menus, the shim autostart help, the dreaming guide, the Console and the shims' `/models`, as unmeasured options.
+
+### Fixed (2026-12-23 — Google Antigravity can be set up before its first server is added) [#2538]
+
+- An empty `~/.gemini/config/mcp_config.json`, as Antigravity leaves it until its first server is added, counts as no settings. The installer writes its entry there instead of stopping with "client configuration is not valid JSON", and `pseudolife-mcp update` no longer ends with an error when no other app is set up on that machine.
+- When the installer leaves a custom Antigravity entry as it is, its message now names steps that work: nothing to do if Antigravity reaches your bank, otherwise remove the entry and run the installer again.
+
+### Fixed (2026-12-22 — The conductor gets its brief at session start) [#2466]
+
+- The session named conductor now sees which projects it conducts and how to start the decision watcher after the usual check-in. A change of conductor takes effect at the next session start.
+
+### Changed (2026-12-22 — One number format for audit rows)
+
+- The daemon now writes numbers into audit rows with the same code the audit check uses, so the two cannot drift apart.
+
+### Fixed (2026-12-21 — Antigravity access to protected and remote banks) [#2233]
+
+- The installers detect Google Antigravity independently of Gemini CLI and repair the earlier two-variable setup. Name every app you use, for example `--client claude,codex,antigravity` (`-Client "claude,codex,antigravity"` in PowerShell), because the list replaces the saved one. Once this release's client is installed, client updates recognise Antigravity even when it is the only registered client. `update`, `connect` and `move` do not change its entry yet: the provider guide has the steps for a new token or address. When no daemon answers and the app's entry names neither an address nor a token, the shim explains how to supply them.
+
 ## [0.31.0] - 2026-12-20 — Console recovery, fewer board notices and retrieval reports
 
 ### Upgrading Codex hooks
