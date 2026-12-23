@@ -126,6 +126,7 @@ live test_ops_install_cache_retention.py
 live test_ops_install_worktree_retention.py
 live test_ops_prune_build_cache.py
 live test_ops_prune_rollbacks.py
+live test_ops_restore_keeps_backups.py
 live test_ops_restore_rehearsal.py
 live test_ops_restore_skips_held.py
 live test_ops_script_modes.py

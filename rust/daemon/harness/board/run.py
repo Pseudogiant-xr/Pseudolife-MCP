@@ -23,7 +23,6 @@ Exit status: 0 only when no step, no state and no chain check differs.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 from contextlib import ExitStack
 import hashlib
 import http.client
@@ -143,33 +142,15 @@ def mcp_call(port: int, headers, tool: str, args: dict, timeout=180.0) -> dict:
 # ---- bank state ----------------------------------------------------------------------
 
 def dump(dsn: str, extra_tables=()) -> dict:
-    """The board's rows, meta keys and sequences. Under a real-bank base
-    (``PL_HARNESS_BASE_DATABASE``) a table holds only its rows the base does
-    not hold byte for byte, and ``base_missing`` counts and digests the base
-    rows gone (deleted or rewritten), as ``dbstate.dump`` does: every row of
-    a copied real board (96k events) per write step took about 10 s and let
-    60-second listener windows expire mid-scenario (daemon box, 2026-11-08).
-    Both arms copy the same base, so its unchanged rows lose only their
-    display, and their clocks, which no captured window holds, go unchecked;
-    a base row a step rewrote is dumped, and ``normalize_state`` compares its
-    clocks exactly."""
+    """The board's rows, meta keys and sequences."""
     import psycopg
     from psycopg.rows import dict_row
-    import dbstate
-    base = dbstate._base_hashes(dsn)
     out = {}
-    # One snapshot: under a base each table is read twice (hashes, then rows).
     with psycopg.connect(dsn, row_factory=dict_row) as conn:
         conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
         conn.execute("SET extra_float_digits = 3")
         for t in (*BOARD_TABLES, *extra_tables):
-            if base is None:
-                out[t] = conn.execute(f"SELECT * FROM {t}").fetchall()
-                continue
-            columns, rows, missing = dbstate.base_delta(
-                conn, "public", t, base.get(f"public.{t}", Counter()), "t.*")
-            out[t] = [dict(zip(columns, r)) for r in rows]
-            out.setdefault("base_missing", {})[t] = missing
+            out[t] = conn.execute(f"SELECT * FROM {t}").fetchall()
         out["meta"] = conn.execute("SELECT key, value FROM meta WHERE key = ANY(%s) ORDER BY key",
                                    (list(META_KEYS),)).fetchall()
         out["sequences"] = conn.execute(
@@ -178,112 +159,14 @@ def dump(dsn: str, extra_tables=()) -> dict:
     return out
 
 
-CLOCK_PROBLEM = "does not match the captured clock windows"  # Normalizer.unmatched's text
-# Per base and table, beside the dbstate base hashes it was read with: a
-# base re-read there (a test recreating it) is re-read here too.
-_BASE_ROW_KEYS: dict[tuple[str, str], tuple[object, list[str], set[str]]] = {}
-
-
-def _row_key(row: dict, columns: list[str]) -> str | None:
-    import dbstate
-    if not columns or any(c not in row for c in columns):
-        return None
-    return json.dumps([dbstate._plain(row[c]) for c in columns], sort_keys=True)
-
-
-def _base_row_keys(table: str) -> tuple[list[str], set[str]]:
-    """A board table's primary-key columns and the keys the base holds, read
-    once per process; none for a table without a primary key or without a
-    base. ``coordination_lease_waiters`` is keyed by (name, agent_id), so a
-    new waiter on a lease the base already queues on is a new row."""
-    import psycopg
-    import dbstate
-    base = os.environ.get("PL_HARNESS_BASE_DATABASE") or ""
-    if not base or base not in dbstate._BASE_INFO:
-        return [], set()
-    hashes = dbstate._BASE_HASHES.get(base)
-    cached = _BASE_ROW_KEYS.get((base, table))
-    if cached is None or cached[0] is not hashes:
-        with psycopg.connect(dbstate._BASE_INFO[base], autocommit=True) as conn:
-            columns = [r[0] for r in conn.execute(
-                "SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid "
-                "AND a.attnum = ANY(i.indkey) WHERE i.indrelid = to_regclass(%s) AND i.indisprimary "
-                "ORDER BY array_position(i.indkey::int2[], a.attnum)", (f"public.{table}",))]
-            keys = set()
-            if columns:
-                select = ", ".join(f'"{c}"' for c in columns)
-                keys = {json.dumps([dbstate._plain(v) for v in r], sort_keys=True)
-                        for r in conn.execute(f'SELECT {select} FROM public."{table}"')}
-        _BASE_ROW_KEYS[(base, table)] = (hashes, columns, keys)
-    return _BASE_ROW_KEYS[(base, table)][1:]
-
-
-# Response keys whose clock the base stores under another column: the
-# maintainer status's key changes (``key_changes``) and a roster entry's
-# status age both read ``coordination_events.created_at``.
-CLOCK_COLUMNS = {"at": "created_at", "status_set_at": "created_at"}
-UNMATCHED_CLOCK = re.compile(r"(\w+): value (.+) " + re.escape(CLOCK_PROBLEM))
-_BASE_CLOCKS: dict[tuple[str, str], tuple[object, dict[str, set[float]]]] = {}
-
-
-def _base_clocks(table: str) -> dict[str, set[float]]:
-    """A table's double-precision values the base holds, by column, read
-    once per process like ``_base_row_keys``; none without a base."""
-    import psycopg
-    import dbstate
-    base = os.environ.get("PL_HARNESS_BASE_DATABASE") or ""
-    if not base or base not in dbstate._BASE_INFO:
-        return {}
-    hashes = dbstate._BASE_HASHES.get(base)
-    cached = _BASE_CLOCKS.get((base, table))
-    if cached is None or cached[0] is not hashes:
-        clocks: dict[str, set[float]] = {}
-        with psycopg.connect(dbstate._BASE_INFO[base], autocommit=True) as conn:
-            columns = [r[0] for r in conn.execute(
-                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' "
-                "AND table_name = %s AND data_type = 'double precision'", (table,))]
-            if columns:
-                select = ", ".join(f'"{c}"' for c in columns)
-                for row in conn.execute(f'SELECT {select} FROM public."{table}"'):
-                    for c, v in zip(columns, row):
-                        if v is not None:
-                            clocks.setdefault(c, set()).add(float(v))
-        _BASE_CLOCKS[(base, table)] = (hashes, clocks)
-    return _BASE_CLOCKS[(base, table)][1]
-
-
-def _base_clock(problem: str, tables) -> bool:
-    """Whether a clock problem names a value the base itself stores in that
-    column: a pre-existing row a response lists, not one a daemon wrote."""
-    m = UNMATCHED_CLOCK.fullmatch(problem)
-    if not m:
-        return False
-    try:
-        value = float(m.group(2))
-    except ValueError:
-        return False
-    column = CLOCK_COLUMNS.get(m.group(1), m.group(1))
-    return any(value in _base_clocks(t).get(column, ()) for t in tables)
-
-
 def normalize_state(state: dict, norm: Normalizer) -> dict:
     out = {}
-    if "base_missing" in state:
-        out["base_missing"] = state["base_missing"]  # counts and digests: already comparable
-    for t in (key for key in state if key not in ("meta", "sequences", "base_missing")):
-        # Under a base, a row whose primary key the base holds is an existing
-        # row a step rewrote (``age_bank`` shifts every clock): its clocks are
-        # compared exactly, as ``dbstate.normalize`` does, rather than checked
-        # against the captured windows. Only those clock problems are dropped.
-        columns, existing = _base_row_keys(t) if "base_missing" in state else ([], set())
+    for t in (key for key in state if key not in ("meta", "sequences")):
         rows = []
         for r in state[t]:
             r = dict(r)
             payload = r.pop("payload") if t == "coordination_events" else None
-            known = len(norm.problems)
             row = norm.value(r)
-            if existing and _row_key(r, columns) in existing:
-                norm.problems[known:] = [p for p in norm.problems[known:] if CLOCK_PROBLEM not in p]
             if payload is not None:
                 row["payload"] = norm.payload(payload)
             rows.append(json.dumps(row, sort_keys=True, default=str))
@@ -323,9 +206,7 @@ def diff_state(a: dict, b: dict) -> list[str]:
 
 def cut_note(scenario: str, more: int) -> str:
     """The note after a cut problem list. Python's lines sort first, so
-    without it a cut list reads as one arm's. It is indented so that
-    forced.py does not count it as a difference: identical on two arms, it
-    could be the only place a new failure shares with its synthetic arm."""
+    without it a cut list reads as one arm's."""
     return f"  (CHAIN [{scenario}]: +{more} more problems; --out holds them all)"
 
 
@@ -354,29 +235,15 @@ def _read_audit_events(conn) -> list[dict]:
 
 
 def chain_check(dsn: str) -> list[str]:
-    """Check the frozen audit rules against each row of a chain.
-
-    Under a real-bank base the verifier still walks the whole chain, since a
-    link is only checkable against its neighbours, and it already fails on
-    the first hash mismatch anywhere; the per-row hash and canonical-text
-    reports skip the rows still equal to the base, which neither daemon
-    wrote in this run and which both arms hold alike."""
+    """Check the frozen audit rules against each row of a chain."""
     import psycopg
-    import dbstate
-    base = dbstate._base_hashes(dsn)
-    problems, unchanged = [], set()
+    problems = []
     with psycopg.connect(dsn, autocommit=True) as conn:
         rows = _read_audit_events(conn)
-        if base is not None:
-            known = base.get("public.coordination_events", ())
-            unchanged = {seq for seq, digest in conn.execute(
-                "SELECT seq, md5(t::text) FROM coordination_events t") if digest in known}
     verdict = verify_audit_chain(rows)
     if not verdict.get("ok"):
         problems.append(f"verify_audit_chain: {verdict}")
     for r in rows:
-        if r["seq"] in unchanged:
-            continue
         if audit_hash(r["prev_hash"], r) != r["hash"]:
             problems.append(f"seq {r['seq']}: audit_hash differs")
         if r["payload"] != canonical_payload(json.loads(r["payload"])):
@@ -456,19 +323,10 @@ class Arm:
 
 
 def normalize_response(resp: dict, norm: Normalizer, extra_tables=()) -> dict:
-    """A response, normalized. Under a base, a listing of the copied board
-    (the Console's events, leases and roster, the maintainer status's key
-    changes) carries clocks no captured window holds: a clock whose exact
-    value the base stores in that column (``CLOCK_COLUMNS`` for renamed ones)
-    stays raw, so both arms compare it exactly, and is not reported. A new
-    row stored with such a clock still is, by ``normalize_state``, whose
-    exemption needs the row's key in the base."""
+    """A response, normalized."""
     out = {"status": resp["status"], "headers": resp.get("headers", {})}
     if "json" in resp:
-        known = len(norm.problems)
         out["json"] = norm.value(resp["json"])
-        tables = (*BOARD_TABLES, *extra_tables)
-        norm.problems[known:] = [p for p in norm.problems[known:] if not _base_clock(p, tables)]
     if "bytes" in resp:
         out["bytes"] = resp["bytes"]
     return out
@@ -532,7 +390,6 @@ def wait_ready(port: int, timeout: float = 600.0, *, require_embedder: bool = Tr
 
 def run_scenario(scn: S.Scenario, binary: Path, root: Path) -> dict:
     import yaml
-    import dbstate
 
     config = yaml.safe_load(scn.config_yaml or "") or {}
     retention_days = config.get("coordination", {}).get("audit_retention_days", 90)
@@ -546,9 +403,6 @@ def run_scenario(scn: S.Scenario, binary: Path, root: Path) -> dict:
         for side in sides:
             cleanup.callback(pg.drop, names[side])
             dsn = pg.create(names[side])
-            # Read the base (if any) before the first response is normalized,
-            # which recognises the base's own clocks by it.
-            dbstate._base_hashes(dsn)
             procs[side] = start(side, scn, binary, root, dsn, tag)
             cleanup.callback(procs[side].stop)
             arms[side] = Arm(side, procs[side], dsn, retention_days)
