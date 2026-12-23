@@ -61,8 +61,9 @@ def test_an_unreadable_or_empty_pull_request_diff_runs_every_suite(files):
     (["rust/shim/src/cli/update/engine.rs"], {"w1c-doctor", "w1c-connection", "w1c-connect"}),
     (["rust/shim/src/cli/backup/mod.rs"], {"w1c-doctor", "w1c-connection", "w1c-connect"}),
     (["rust/shim/src/cli/migrate_flat.rs"], set()),
-    # No row runs the installer steps; their goldens and contract binaries do.
-    (["rust/shim/src/cli/installer/engine.rs", "rust/shim/src/cli/installer/state.rs"], set()),
+    # No row runs the installer steps, but update shares its Antigravity entry code.
+    (["rust/shim/src/cli/installer/engine.rs", "rust/shim/src/cli/installer/state.rs"],
+     {"w1c-doctor", "w1c-connection", "w1c-connect"}),
     (["rust/shim/src/cli/transfer/mod.rs"], {"w1c-pairing"}),
     # Every cli and W1-C shard's PostgreSQL prep (lease_ci.py) runs the
     # native test-login, so its code reaches them all, not only its row's.
@@ -799,7 +800,7 @@ def test_only_the_exact_build_names_count(name):
     "rust/cli_harness/rows/migrate_flat.md", "rust/cli_harness/goldens/migrate_flat.linux.json",
     "rust/cli_harness/goldens/migrate_flat.windows.json", "rust/cli_harness/rows/backup.py",
     "rust/shim/src/cli/backup/mod.rs", "rust/shim/src/cli/update/engine.rs", "rust/shim/src/main.rs",
-    "rust/shim/src/cli/hook_json.rs", "rust/shim/src/cli/test_login/mod.rs", "rust/daemon/src/server.rs",
+    "rust/shim/src/cli/installer/engine.rs", "rust/shim/src/cli/hook_json.rs", "rust/shim/src/cli/test_login/mod.rs", "rust/daemon/src/server.rs",
     "rust/cli_harness/normalize.py", "rust/cli_harness/rows/_bank.py", "rust/cli_harness/lease_ci.py",
     "rust/daemon/harness/run.py", ".github/workflows/rust.yml", "rust/Cargo.lock",
     "rust/ci/parity_scope.py", "tests/pg_defaults.py", "pyproject.toml",
@@ -812,7 +813,7 @@ def test_a_pull_request_reaching_migrate_flat_replays_it_on_linux(path):
     "docs/guide/install.md", "rust/PARITY.md", "rust/producer-census.json", "changelog.d/2026-12-04-x.md",
     "rust/cli_harness/rows/doctor.py", "rust/cli_harness/goldens/audit.linux.json",
     "rust/cli_harness/specs/CLI-LEASE-core.md", "rust/shim/src/cli/doctor/mod.rs",
-    "rust/shim/src/cli/installer/engine.rs", "rust/shim/src/cli/transfer/mod.rs",
+    "rust/shim/src/cli/episode.rs", "rust/shim/src/cli/transfer/mod.rs",
     "tests/test_shim.py", "frontend/src/App.tsx", ".github/workflows/ci.yml", "evals/rust_port/cli_argv.py",
 ])
 def test_an_unrelated_pull_request_skips_the_migrate_flat_replay(path):
