@@ -878,8 +878,8 @@ shim itself runs from wherever it was registered, so use its full path when
 `pseudolife-mcp` is not on `PATH`.
 
 **A client-only machine** (the daemon on another host): `pseudolife-mcp
-update --daemon-url https://memory.example.com`, with your bank's address,
-moves this machine's clients to the daemon's release.
+update --clients-only --daemon-url https://memory.example.com`, with your
+bank's address, moves this machine's clients to the daemon's release.
 
 **What it refuses.** Docker update, backup and restore require at least
 **8 GiB free** on the filesystems their preflight checks; a low-space

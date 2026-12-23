@@ -704,8 +704,8 @@ If the manager must perform the redeploy itself, first run the standalone
 backup below and retain the old image tag for rollback. Set
 `PSEUDOLIFE_IMAGE_TAG` in both manager and host env file to the chosen
 published release, redeploy the unchanged stack, and verify `/health` and
-a memory call. On client machines, run `pseudolife-mcp update --daemon-url
-<url>` afterwards, with the bank's address.
+a memory call. On client machines, run `pseudolife-mcp update --clients-only
+--daemon-url <url>` afterwards, with the bank's address.
 
 Before the manager's **next redeploy**, set `PSEUDOLIFE_IMAGE_TAG` in both
 its environment and the host env file to the version the successful update
@@ -1624,8 +1624,8 @@ shim itself runs from wherever it was registered, so use its full path when
 `pseudolife-mcp` is not on `PATH`.
 
 **A client-only machine** (the daemon on another host): `pseudolife-mcp
-update --daemon-url https://memory.example.com`, with your bank's address,
-moves this machine's clients to the daemon's release.
+update --clients-only --daemon-url https://memory.example.com`, with your
+bank's address, moves this machine's clients to the daemon's release.
 
 **What it refuses.** Docker update, backup and restore require at least
 **8 GiB free** on the filesystems their preflight checks; a low-space
@@ -7414,8 +7414,9 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE`, and never replaces a
    URL already there.
 
-When Claude Code, Codex, Gemini CLI or Claude Desktop is connected to another
-bank, the run leaves that app as it is, and its output says so.
+When Claude Code, Codex, Gemini CLI, Claude Desktop or Google Antigravity is
+connected to another bank, the run leaves that app as it is, and its output
+says so.
 
 An existing install gets the same by re-running the installer. After it
 upgrades the shim behind an existing Claude Code registration, it adds the
@@ -12639,11 +12640,11 @@ command rather than running it, since pip cannot replace the running
 console script, and pipx's `install --force` likewise, since it deletes
 the environment the command runs from.
 
-A silent endpoint or one without a release version on `/health` needs the
-running daemon's address:
+On a client machine, a silent endpoint or one without a release version on
+`/health` needs the running daemon's address:
 
 ```bash
-pseudolife-mcp update --daemon-url https://memory.example.com
+pseudolife-mcp update --clients-only --daemon-url https://memory.example.com
 ```
 
 On the Docker host, a health-check failure also prints the loopback URL
@@ -14651,11 +14652,12 @@ Without a client list, an unattended first install adds Antigravity when
 `~/.gemini/config` exists. A rerun adds it too, unless you chose the saved
 list yourself, by flag or at the prompt; then name it. The `all` alias selects
 Claude Code, Codex and Gemini CLI only. `pseudolife-mcp update` never adds an
-entry. Where this machine knows the bank and a token that the bank accepts, it
-repairs an entry that Pseudolife wrote, and completes an old one with only the
-first two settings below. Otherwise it leaves the entry. The `antigravity`
-line of its output says which, even when the update itself succeeded, and what
-to run if you need to act.
+entry. Where this machine knows the bank's address and a token that the bank
+accepts, it completes an old entry with only the first two settings below. It
+repairs an entry that Pseudolife wrote if that address is exactly the one in
+the entry. Otherwise it leaves the entry. The `antigravity` line of its output
+says which, even when the update itself succeeded, and what to run if you need
+to act.
 
 The entry sets `PSEUDOLIFE_WRITER_ID=antigravity`,
 `PSEUDOLIFE_MCP_NO_SPAWN=1`, `PSEUDOLIFE_MCP_DAEMON_URL` and, for a bank that
@@ -16628,12 +16630,12 @@ token rotation therefore has to be written to both places.
 ### Keeping the client up to date
 
 A client machine's shim is not moved when the daemon is updated on its own
-host. On the client machine, `pseudolife-mcp update --daemon-url <url>`,
-with the bank's address, installs the daemon's release as a new shim runtime
-and refreshes the plugin cache and the Codex step. The client-only installer
-offers to have that happen daily (one question, default no;
-`--client-update-schedule yes` or `-ClientUpdateSchedule yes` answers it at
-04:30, `HH:MM` at that time, `no` skips it). Without the installer, or to
+host. On the client machine, `pseudolife-mcp update --clients-only
+--daemon-url <url>`, with the bank's address, installs the daemon's release as
+a new shim runtime and refreshes the plugin cache and the Codex step. The
+client-only installer offers to have that happen daily (one question, default
+no; `--client-update-schedule yes` or `-ClientUpdateSchedule yes` answers it
+at 04:30, `HH:MM` at that time, `no` skips it). Without the installer, or to
 change the time, once:
 
 ```bash
@@ -16759,10 +16761,12 @@ customised](providers.md#an-entry-you-customised) is never changed.
   (it refuses a file that exists).
 - **Not written:** project-scoped Claude Code entries (`projects[...]` in
   `~/.claude.json`, a `.mcp.json`), a project's `.claude/settings*.json`,
-  non-stdio registrations, Claude Desktop's old `pseudolife-memory` entry
-  name (the installer's Desktop step migrates it), Codex settings that come
-  from another Codex config layer, and a `PSEUDOLIFE_MCP_DAEMON_URL` in your
-  shell environment. Edit those by hand.
+  non-stdio registrations, Codex settings that come from another Codex config
+  layer, and a `PSEUDOLIFE_MCP_DAEMON_URL` in your shell environment. Edit
+  those by hand.
+- **Claude Desktop's old entry name:** an entry that the installer wrote as
+  `pseudolife-memory` is moved like the others. It keeps that name until the
+  installer renames it.
 - **Also re-pointed by the native client:**
   - **The Windows User-scope environment:** on Windows, a User-scope
     `PSEUDOLIFE_MCP_DAEMON_URL` that names another daemon is a `change` row

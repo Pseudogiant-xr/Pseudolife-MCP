@@ -887,11 +887,12 @@ Without a client list, an unattended first install adds Antigravity when
 `~/.gemini/config` exists. A rerun adds it too, unless you chose the saved
 list yourself, by flag or at the prompt; then name it. The `all` alias selects
 Claude Code, Codex and Gemini CLI only. `pseudolife-mcp update` never adds an
-entry. Where this machine knows the bank and a token that the bank accepts, it
-repairs an entry that Pseudolife wrote, and completes an old one with only the
-first two settings below. Otherwise it leaves the entry. The `antigravity`
-line of its output says which, even when the update itself succeeded, and what
-to run if you need to act.
+entry. Where this machine knows the bank's address and a token that the bank
+accepts, it completes an old entry with only the first two settings below. It
+repairs an entry that Pseudolife wrote if that address is exactly the one in
+the entry. Otherwise it leaves the entry. The `antigravity` line of its output
+says which, even when the update itself succeeded, and what to run if you need
+to act.
 
 The entry sets `PSEUDOLIFE_WRITER_ID=antigravity`,
 `PSEUDOLIFE_MCP_NO_SPAWN=1`, `PSEUDOLIFE_MCP_DAEMON_URL` and, for a bank that

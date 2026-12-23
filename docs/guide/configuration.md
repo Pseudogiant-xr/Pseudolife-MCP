@@ -525,8 +525,9 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE`, and never replaces a
    URL already there.
 
-When Claude Code, Codex, Gemini CLI or Claude Desktop is connected to another
-bank, the run leaves that app as it is, and its output says so.
+When Claude Code, Codex, Gemini CLI, Claude Desktop or Google Antigravity is
+connected to another bank, the run leaves that app as it is, and its output
+says so.
 
 An existing install gets the same by re-running the installer. After it
 upgrades the shim behind an existing Claude Code registration, it adds the
@@ -5750,11 +5751,11 @@ command rather than running it, since pip cannot replace the running
 console script, and pipx's `install --force` likewise, since it deletes
 the environment the command runs from.
 
-A silent endpoint or one without a release version on `/health` needs the
-running daemon's address:
+On a client machine, a silent endpoint or one without a release version on
+`/health` needs the running daemon's address:
 
 ```bash
-pseudolife-mcp update --daemon-url https://memory.example.com
+pseudolife-mcp update --clients-only --daemon-url https://memory.example.com
 ```
 
 On the Docker host, a health-check failure also prints the loopback URL

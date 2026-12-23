@@ -560,12 +560,12 @@ token rotation therefore has to be written to both places.
 ### Keeping the client up to date
 
 A client machine's shim is not moved when the daemon is updated on its own
-host. On the client machine, `pseudolife-mcp update --daemon-url <url>`,
-with the bank's address, installs the daemon's release as a new shim runtime
-and refreshes the plugin cache and the Codex step. The client-only installer
-offers to have that happen daily (one question, default no;
-`--client-update-schedule yes` or `-ClientUpdateSchedule yes` answers it at
-04:30, `HH:MM` at that time, `no` skips it). Without the installer, or to
+host. On the client machine, `pseudolife-mcp update --clients-only
+--daemon-url <url>`, with the bank's address, installs the daemon's release as
+a new shim runtime and refreshes the plugin cache and the Codex step. The
+client-only installer offers to have that happen daily (one question, default
+no; `--client-update-schedule yes` or `-ClientUpdateSchedule yes` answers it
+at 04:30, `HH:MM` at that time, `no` skips it). Without the installer, or to
 change the time, once:
 
 ```bash
@@ -691,10 +691,12 @@ customised](providers.md#an-entry-you-customised) is never changed.
   (it refuses a file that exists).
 - **Not written:** project-scoped Claude Code entries (`projects[...]` in
   `~/.claude.json`, a `.mcp.json`), a project's `.claude/settings*.json`,
-  non-stdio registrations, Claude Desktop's old `pseudolife-memory` entry
-  name (the installer's Desktop step migrates it), Codex settings that come
-  from another Codex config layer, and a `PSEUDOLIFE_MCP_DAEMON_URL` in your
-  shell environment. Edit those by hand.
+  non-stdio registrations, Codex settings that come from another Codex config
+  layer, and a `PSEUDOLIFE_MCP_DAEMON_URL` in your shell environment. Edit
+  those by hand.
+- **Claude Desktop's old entry name:** an entry that the installer wrote as
+  `pseudolife-memory` is moved like the others. It keeps that name until the
+  installer renames it.
 - **Also re-pointed by the native client:**
   - **The Windows User-scope environment:** on Windows, a User-scope
     `PSEUDOLIFE_MCP_DAEMON_URL` that names another daemon is a `change` row
