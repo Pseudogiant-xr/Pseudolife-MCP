@@ -911,11 +911,15 @@ If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
 a token for the principal `antigravity` to that map. Without one, setup stops
 with "Configure a token for the antigravity principal."
 
-After the bank's token changes, open the file the entry names in a plain text
-editor, replace its whole content with the new token, and save it. Do not
-delete the file: another client may use it, and the installer does not always
-write it again. If the shim then refuses the file, see [its reason and
-fix](configuration.md#when-the-shim-refuses-its-token-file).
+If you paired this machine again, set `PSEUDOLIFE_MCP_TOKEN_FILE` to the file
+that pairing wrote, even if the old file still exists. Then press refresh in
+Antigravity.
+
+If the bank's token changed and you did not pair again, open the file the entry
+names in a plain text editor, replace its whole content with the new token, and
+save it. Do not delete the file: another client may use it, and the installer
+does not always write it again. If the shim then refuses the file, see [its
+reason and fix](configuration.md#when-the-shim-refuses-its-token-file).
 
 If the file is missing, do not create it by hand, because a new file may be
 readable by other accounts. On the bank's own host, rerun the installer with

@@ -2705,16 +2705,19 @@ path in the container. The path in the container says what it is:
 
 If you cannot tell which line is the bank, do not start step 3.
 
+Do not start step 3 during a data migration either: it stops the database the
+migration uses. If `docker ps -a` lists `pseudolife-mcp-daemon-migrate-flat`,
+finish that migration first.
+
 Steps 5 and 6 delete `volume` lines only. A `bind` line is a folder on this
 machine and has no volume name, so these steps leave it in place. Docker
 Desktop may print its path in another form than your system uses. If you want
 to erase it later, look up the folder before step 3, in the Compose or `.env`
 file that deployed the bank.
 
-If the last command of step 3 still prints names, stop before step 5. Those
-containers are not part of that Compose project, so find out what they are
-first. `pseudolife-mcp-daemon-migrate-flat` is a data migration that has not
-been cleaned up.
+If the last command of step 3 still prints names, stop before step 5. Either
+`docker compose` reported an error, or those containers are not part of that
+Compose project. Read the error, and find out what each container is, first.
 
 If a stack manager deployed the containers, remove the stack there instead of
 running `docker compose`, and keep its volumes. If you gave the Compose
@@ -14669,11 +14672,15 @@ If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
 a token for the principal `antigravity` to that map. Without one, setup stops
 with "Configure a token for the antigravity principal."
 
-After the bank's token changes, open the file the entry names in a plain text
-editor, replace its whole content with the new token, and save it. Do not
-delete the file: another client may use it, and the installer does not always
-write it again. If the shim then refuses the file, see [its reason and
-fix](configuration.md#when-the-shim-refuses-its-token-file).
+If you paired this machine again, set `PSEUDOLIFE_MCP_TOKEN_FILE` to the file
+that pairing wrote, even if the old file still exists. Then press refresh in
+Antigravity.
+
+If the bank's token changed and you did not pair again, open the file the entry
+names in a plain text editor, replace its whole content with the new token, and
+save it. Do not delete the file: another client may use it, and the installer
+does not always write it again. If the shim then refuses the file, see [its
+reason and fix](configuration.md#when-the-shim-refuses-its-token-file).
 
 If the file is missing, do not create it by hand, because a new file may be
 readable by other accounts. On the bank's own host, rerun the installer with
