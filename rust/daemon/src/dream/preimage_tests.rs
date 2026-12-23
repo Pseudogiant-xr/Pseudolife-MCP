@@ -92,7 +92,7 @@ pub(super) fn pass<'a>(
     Pass {
         svc,
         ready,
-        cfg: &svc.config.dream,
+        cfg: &Box::leak(Box::new(svc.runtime_config())).dream,
         caller,
         writer: "fixture",
         entries: Vec::new(),

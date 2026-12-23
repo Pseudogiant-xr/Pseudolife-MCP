@@ -330,6 +330,7 @@ async fn answer(req: &mut Request<'_>) -> Result<Value> {
                 "/api/dream/run" => {
                     crate::dream::run::run_auto(
                         &svc,
+                        svc.runtime_config(),
                         r.clone(),
                         caller,
                         identity.writer,

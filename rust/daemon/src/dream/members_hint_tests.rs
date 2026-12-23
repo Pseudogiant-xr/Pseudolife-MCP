@@ -62,7 +62,7 @@ async fn entry(ready: &Ready, text: &str) -> i64 {
 /// The fixture's dream settings with the members hint on: the literal
 /// gate's exemption applies only then.
 fn hint_on(svc: &Service) -> DreamConfig {
-    let mut cfg = svc.config.dream.clone();
+    let mut cfg = svc.runtime_config().dream.clone();
     cfg.known_members_window = 30;
     cfg
 }
@@ -117,8 +117,8 @@ fn current(ready: &Ready, attribute: &str) -> Vec<String> {
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn only_an_add_of_a_current_member_passes_the_literal_gate() {
     let (svc, ready) = fixture_service().await;
-    assert_eq!(svc.config.dream.literal_gate, "enforce");
-    assert_eq!(svc.config.dream.literal_gate_scope, "batch");
+    assert_eq!(svc.runtime_config().dream.literal_gate, "enforce");
+    assert_eq!(svc.runtime_config().dream.literal_gate_scope, "batch");
     seed(&svc, &ready, "consoles", "Switch 2").await;
     seed(&svc, &ready, "phones", "Pixel 7").await;
     let removed = crate::set_members::set_remove(
@@ -272,7 +272,7 @@ async fn a_member_retired_while_an_exempt_add_waits_is_not_restored() {
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn the_literal_gate_exemption_is_off_with_the_hint() {
     let (svc, ready) = fixture_service().await;
-    assert_eq!(svc.config.dream.known_members_window, 0);
+    assert_eq!(svc.runtime_config().dream.known_members_window, 0);
     seed(&svc, &ready, "consoles", "Switch 2").await;
     let caller = caller();
     let note = "I still play my Switch every weekend.";

@@ -140,7 +140,7 @@ pub(crate) fn policy_fingerprint(
     m.insert("prompt".into(), json!(SLOT_JUDGE_SYSTEM_PROMPT));
     m.insert(
         "deep_dream".into(),
-        Value::Object(rj::signed_deep_dream(&config.memory.deep_dream)),
+        Value::Object(rj::signed_deep_dream(&config.deep_dream)),
     );
     m.insert("extractor_model".into(), json!(ex.model));
     m.insert("extractor_url".into(), json!(ex.base_url));
@@ -1192,7 +1192,8 @@ pub(crate) async fn deep_dream_judge_curation(
     service: &Service,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let cfg = &service.config.memory.deep_dream;
+    let config = service.runtime_config();
+    let cfg = &config.deep_dream;
     if !cfg.judges_enabled {
         return answer(&[("judged", json!(0)), ("skipped", json!("judges_disabled"))]);
     }
@@ -1203,7 +1204,7 @@ pub(crate) async fn deep_dream_judge_curation(
         return answer(&[("judged", json!(0)), ("skipped", json!("disabled"))]);
     }
     let mut reopened = 0i64;
-    match curation_tick(service, stop, &mut reopened).await {
+    match curation_tick(service, &config, stop, &mut reopened).await {
         Ok(out) => out,
         Err(e) if e == STOPPED => answer(&[("judged", json!(0)), ("skipped", json!("stopping"))]),
         Err(e) => {
@@ -1236,10 +1237,11 @@ fn store_of(name: &str) -> Store {
 #[allow(clippy::too_many_lines)]
 async fn curation_tick(
     service: &Service,
+    config: &Config,
     stop: &watch::Receiver<bool>,
     reopened: &mut i64,
 ) -> Result<Map<String, Value>, String> {
-    let cfg = &service.config.memory.deep_dream;
+    let cfg = &config.deep_dream;
     let mode = cfg.curation_judge_mode.clone();
     let cap = cfg.judge_batch.max(1) as usize;
     let e2s = |e: ToolError| err_text(&e);
@@ -1305,14 +1307,14 @@ async fn curation_tick(
     let mut last_observed: Option<String> = None;
     let mut scheduling_observed: Option<String> = None;
     if automatic {
-        let Some(x) = or_stop(stop, judge_extractor(service, None)).await? else {
+        let Some(x) = or_stop(stop, judge_extractor(config, None)).await? else {
             return Ok(answer(&[
                 ("judged", json!(0)),
                 ("skipped", json!("no_judge_extractor")),
                 ("reopened_auto_dismissals", json!(*reopened)),
             ]));
         };
-        requested_policy = policy_fingerprint(&service.config, &x.compat, None);
+        requested_policy = policy_fingerprint(config, &x.compat, None);
         pre_observed = or_stop(stop, observed_model(&x)).await?;
         let _lock = ready.write.lock().await;
         let rp = &requested_policy;
@@ -1391,14 +1393,14 @@ async fn curation_tick(
         return Ok(reopened_now(*reopened));
     }
     if ex.is_none() {
-        let Some(x) = or_stop(stop, judge_extractor(service, None)).await? else {
+        let Some(x) = or_stop(stop, judge_extractor(config, None)).await? else {
             return Ok(answer(&[
                 ("judged", json!(0)),
                 ("skipped", json!("no_judge_extractor")),
                 ("reopened_auto_dismissals", json!(*reopened)),
             ]));
         };
-        requested_policy = policy_fingerprint(&service.config, &x.compat, None);
+        requested_policy = policy_fingerprint(config, &x.compat, None);
         pre_observed = or_stop(stop, observed_model(&x)).await?;
         let _lock = ready.write.lock().await;
         let rp = &requested_policy;
@@ -1441,7 +1443,7 @@ async fn curation_tick(
                 .clone()
                 .or_else(|| prior_observed.clone())
         };
-        let policy = policy_fingerprint(&service.config, &ex.compat, observed.as_deref());
+        let policy = policy_fingerprint(config, &ex.compat, observed.as_deref());
         let js = judgment_state(judgment, &binds, &item.ev, &policy, at, horizon);
         let known_changed = prior_observed.is_some()
             && [pre_observed.as_deref(), last_observed.as_deref()]
@@ -1555,13 +1557,13 @@ async fn curation_tick(
             ("reopened_auto_dismissals", json!(r)),
         ])
     };
-    if policy_fingerprint(&service.config, &ex.compat, None) != requested_policy {
+    if policy_fingerprint(config, &ex.compat, None) != requested_policy {
         return Ok(policy_changed(*reopened));
     }
     let observed = or_stop(stop, observed_model(&ex)).await?;
     {
         let _lock = ready.write.lock().await;
-        if policy_fingerprint(&service.config, &ex.compat, None) != requested_policy {
+        if policy_fingerprint(config, &ex.compat, None) != requested_policy {
             return Ok(policy_changed(*reopened));
         }
         let (rp, ob) = (&requested_policy, observed.as_deref());
@@ -1582,7 +1584,7 @@ async fn curation_tick(
         ]));
     }
     let model = observed.clone().unwrap_or_else(|| model_name(&ex, None));
-    let bound_policy = policy_fingerprint(&service.config, &ex.compat, observed.as_deref());
+    let bound_policy = policy_fingerprint(config, &ex.compat, observed.as_deref());
     let response_served = ex.served.clone();
     let (mut judged, mut applied, mut deferred_unknown) = (0i64, 0i64, 0i64);
     // Only auto-distinct and auto act on a distinct verdict.
@@ -1646,7 +1648,7 @@ async fn curation_tick(
         // `policy_guard() and curation_judgment_saved(...)`, under the
         // apply's lock.
         let guard = observed.is_some()
-            && policy_fingerprint(&service.config, &ex.compat, None) == requested_policy
+            && policy_fingerprint(config, &ex.compat, None) == requested_policy
             && ex.served == response_served
             && {
                 let ev = &it.ev;

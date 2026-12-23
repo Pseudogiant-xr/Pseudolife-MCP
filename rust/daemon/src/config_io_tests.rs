@@ -87,7 +87,7 @@ fn failed_config_persistence_never_changes_the_running_snapshot() {
 }
 
 #[test]
-fn live_patch_leaves_unimplemented_and_restart_settings_at_their_boot_values() {
+fn a_mixed_patch_leaves_restart_settings_at_their_boot_values() {
     let dir = scratch("live-mixed");
     let service = live_service(dir.clone());
     let before = service.runtime_config();
@@ -192,79 +192,17 @@ fn read_config_serves_the_running_values_and_restart_knobs_saved_values() {
         let name = case["name"].as_str().unwrap();
         let dir = scratch(name);
         std::fs::write(dir.join("config.yaml"), case["saved"].as_str().unwrap()).unwrap();
-        let got = read_config_with(&cfg, &no_env, &dir, &HashSet::new());
-        match case.get("ok") {
-            Some(want) => {
-                let mut got = got.expect(name);
-                let path = got.as_object_mut().unwrap().shift_remove("config_path");
-                assert_eq!(
-                    path,
-                    Some(json!(config_path_for(&no_env, &dir))),
-                    "{name}: config_path"
-                );
-                assert_eq!(dumps(&got), dumps(want), "{name}");
-            }
-            None => assert_eq!(got, Err(case["text"].as_str().unwrap().into()), "{name}"),
-        }
+        let mut got = read_config(&cfg, &no_env, &dir);
+        let path = got.as_object_mut().unwrap().shift_remove("config_path");
+        assert_eq!(
+            path,
+            Some(json!(config_path_for(&no_env, &dir))),
+            "{name}: config_path"
+        );
+        assert_eq!(dumps(&got), dumps(&case["ok"]), "{name}");
         let _ = std::fs::remove_dir_all(&dir);
     }
     let _ = std::fs::remove_dir_all(&boot_dir);
-}
-
-#[test]
-fn a_knob_saved_through_this_process_shows_its_saved_value() {
-    // Option C: a live knob written here is not applied until a restart,
-    // so the editor sees what the next start will use.
-    let dir = scratch("pending");
-    std::fs::write(dir.join("config.yaml"), "memory:\n  top_k: 12\n").unwrap();
-    let cfg = Config::default();
-    let top_k = |v: &Value| -> Value {
-        v["groups"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|g| g["knobs"].as_array().unwrap().iter())
-            .find(|k| k["path"] == "memory.top_k")
-            .unwrap()
-            .clone()
-    };
-    let mut pending = HashSet::new();
-    let before = top_k(&read_config_with(&cfg, &no_env, &dir, &pending).unwrap());
-    assert_eq!(before.get("saved"), None, "not restart, not pending");
-    pending.insert("memory.top_k".to_string());
-    let after = top_k(&read_config_with(&cfg, &no_env, &dir, &pending).unwrap());
-    assert_eq!(after["value"], json!(8));
-    assert_eq!(after["saved"], json!(12));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_pending_live_knob_never_escapes_an_overflow() {
-    // Python coerces only a restart knob's saved value, so an infinite
-    // value under a live knob saved here is shown as no `saved`, not 500.
-    let dir = scratch("pending-overflow");
-    std::fs::write(dir.join("config.yaml"), "memory:\n  top_k: .inf\n").unwrap();
-    let pending: HashSet<String> = ["memory.top_k".to_string()].into();
-    let got = read_config_with(&Config::default(), &no_env, &dir, &pending).expect("200");
-    let knob = got["groups"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .flat_map(|g| g["knobs"].as_array().unwrap().iter())
-        .find(|k| k["path"] == "memory.top_k")
-        .unwrap();
-    assert_eq!(knob.get("saved"), None);
-    // A restart knob's overflow is Python's 500.
-    std::fs::write(
-        dir.join("config.yaml"),
-        "memory:\n  reranker:\n    top_n: .inf\n",
-    )
-    .unwrap();
-    assert_eq!(
-        read_config_with(&Config::default(), &no_env, &dir, &HashSet::new()),
-        Err("cannot convert float infinity to integer".into())
-    );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -321,8 +259,7 @@ fn write_config_matches_python() {
         if let Some(text) = before {
             std::fs::write(&cfg, text).unwrap();
         }
-        let pending = Mutex::new(HashSet::new());
-        let got = write_config_with(&no_env, &dir, &case["patch"], &pending);
+        let got = write_config_with(&no_env, &dir, &case["patch"]);
         let unchanged = || {
             assert_eq!(
                 std::fs::read_to_string(&cfg).ok().as_deref(),
@@ -388,11 +325,6 @@ fn write_config_matches_python() {
                 .filter(|n| n.ends_with(".tmp"))
                 .collect();
             assert!(left.is_empty(), "{name}: temp files left {left:?}");
-            assert_eq!(
-                pending.lock().unwrap().len(),
-                order.len(),
-                "{name}: pending"
-            );
         } else {
             let text = case["text"].as_str().unwrap().to_string();
             let want = if case["error"] == "ValueError" {
@@ -512,15 +444,10 @@ fn observe_config_knobs(root: &Path) -> String {
         let dir = root.join(format!("read-{index}"));
         std::fs::create_dir(&dir).unwrap();
         std::fs::write(dir.join("config.yaml"), case["saved"].as_str().unwrap()).unwrap();
-        let observed = match read_config_with(&cfg, &no_env, &dir, &HashSet::new()) {
-            Ok(mut value) => {
-                let path = value.as_object_mut().unwrap().shift_remove("config_path");
-                assert_eq!(path, Some(json!(config_path_for(&no_env, &dir))));
-                json!({"ok": value})
-            }
-            Err(text) => json!({"error": "OverflowError", "text": text}),
-        };
-        recorded_result(case, observed);
+        let mut value = read_config(&cfg, &no_env, &dir);
+        let path = value.as_object_mut().unwrap().shift_remove("config_path");
+        assert_eq!(path, Some(json!(config_path_for(&no_env, &dir))));
+        recorded_result(case, json!({"ok": value}));
     }
 
     for (index, case) in snapshot["write"]
@@ -537,7 +464,7 @@ fn observe_config_knobs(root: &Path) -> String {
             std::fs::write(&cfg, text).unwrap();
         }
         let name = case["name"].as_str().unwrap();
-        let got = write_config_with(&no_env, &dir, &case["patch"], &Mutex::new(HashSet::new()));
+        let got = write_config_with(&no_env, &dir, &case["patch"]);
         if let Some(reason) = refused_here(name) {
             assert_eq!(got, Err(WriteError::Failed(reason.into())), "{name}");
             assert_eq!(std::fs::read_to_string(&cfg).ok().as_deref(), before);

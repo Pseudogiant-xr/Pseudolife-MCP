@@ -321,14 +321,18 @@ at a bigger *generic* model for faster
 dreams, not better answers. Two ways to switch:
 
 *From the Console (no restart):* the **Extractor** group in the Cortex
-Console's Settings view edits the endpoint, model, timeout, and token budget
-live — flip its "Settings source" switch to `config` first (while it is
-`env`, the default, the `PSEUDOLIFE_DREAM_*` variables below own the
-settings and the panel's values are ignored). The API keys (primary and
-fallback) are not on the panel either way: each comes from its env
-variable, else from `memory.dream.extractor_api_key` /
-`memory.dream.fallback_api_key` in the daemon's config file. The *model alone* needs no source
-flip: the **Dreamer** card at the top of the same view writes a model-only
+Console's Settings view edits the endpoint, model, timeout, and token budget.
+A saved change counts from the next dream; one that is already running
+finishes with the settings it started with, and so does a judge. (The
+**Dream** and **Deep dream** groups work the same way; [which other settings
+need a restart](configuration.md#connection--deployment-env-vars) is in the
+configuration guide.) Flip the group's "Settings source" switch to `config`
+first (while it is `env`, the default, the `PSEUDOLIFE_DREAM_*` variables
+below own the settings and the panel's values are ignored). The API keys
+(primary and fallback) are not on the panel either way: each comes from its
+env variable, else from `memory.dream.extractor_api_key` /
+`memory.dream.fallback_api_key` in the daemon's config file. The *model
+alone* needs no source flip: the **Dreamer** card at the top of the same view writes a model-only
 override (`memory.dream.extractor_model_override`) that wins over both
 owners while the endpoint wiring keeps its owner.
 
@@ -591,7 +595,8 @@ ignores it and caches as before.
      registration binds loopback on a host without a `docker0` bridge.
 
    The shim also honors a concrete `claude-*` model named per request, so
-   the Console's **Dreamer** card switches the dreamer live — one click
+   the Console's **Dreamer** card switches the dreamer for the next dream
+   (one that is running keeps its model) — one click
    between `claude-opus-5-6` / `claude-opus-5-5` / `claude-opus-5` /
    `claude-sonnet-5-5` / `claude-sonnet-5` / `claude-haiku-5-5` /
    `claude-haiku-4-5` / `claude-fable-5-1` / `claude-fable-5` /
@@ -665,7 +670,8 @@ ignores it and caches as before.
    ```
 
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
-   force a side, and is switchable live in the Console's Extractor panel.
+   force a side. The Console's Extractor panel switches it too, without a
+   restart, once its settings source is `config`.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:

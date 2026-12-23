@@ -356,7 +356,7 @@ fn fixture_judge() -> Compat {
 /// `record_proposal_terminal` does after a judge reject, signed with the
 /// row's real fingerprint.
 async fn record_auto_reject(app: &crate::http::App, c: &Client, id: i64) {
-    let (config, ex) = (&app.service.config, fixture_judge());
+    let (config, ex) = (&app.service.runtime_config(), fixture_judge());
     let ex = &ex;
     in_txn(c, |c| async move {
         let row = rj::get_row(c, rj::Queue::Link, id)
@@ -392,7 +392,13 @@ async fn record_auto_reject(app: &crate::http::App, c: &Client, id: i64) {
 /// One reconsideration pass over the link queue's automatic decisions.
 async fn refresh_link_terminals(app: &crate::http::App, c: &Client) -> Value {
     let ex = fixture_judge();
-    let review = Review::new(&app.service.config, &ex, rj::Queue::Link, Vec::new(), None);
+    let review = Review::new(
+        &app.service.runtime_config(),
+        &ex,
+        rj::Queue::Link,
+        Vec::new(),
+        None,
+    );
     rj::refresh_proposal_terminals(c, &review, 50, None)
         .await
         .unwrap()
@@ -619,8 +625,13 @@ async fn fold(app: &crate::http::App, caller: Caller, s: &Seed) {
         }
         Caller::Judge => {
             let ex = fixture_judge();
-            let mut review =
-                Review::new(&app.service.config, &ex, rj::Queue::Merge, Vec::new(), None);
+            let mut review = Review::new(
+                &app.service.runtime_config(),
+                &ex,
+                rj::Queue::Merge,
+                Vec::new(),
+                None,
+            );
             review.valid.insert(s.accepted);
             let mut row = Row::new();
             row.insert("id".into(), json!(s.accepted));
@@ -634,9 +645,15 @@ async fn fold(app: &crate::http::App, caller: Caller, s: &Seed) {
             assert!(ok, "the judge's accept did not apply");
         }
         Caller::Deep => {
-            let out = crate::dream::deep::deep_dream(&app.service, &ready, true, false)
-                .await
-                .unwrap();
+            let out = crate::dream::deep::deep_dream(
+                &app.service,
+                &app.service.runtime_config(),
+                &ready,
+                true,
+                false,
+            )
+            .await
+            .unwrap();
             assert!(
                 out.get("error").is_none(),
                 "deep dream apply refused: {out:?}"
@@ -1094,7 +1111,7 @@ async fn check(
         let Some(new) = new else { continue };
         let rows = rj::pending_rows(c, queue).await.unwrap();
         let ex = fixture_judge();
-        let mut review = Review::new(&app.service.config, &ex, queue, rows, None);
+        let mut review = Review::new(&app.service.runtime_config(), &ex, queue, rows, None);
         review.prepare(c, 10_000).await.unwrap();
         review.sign().await.unwrap();
         let row = review

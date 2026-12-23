@@ -17,6 +17,7 @@ use tokio_postgres::Client;
 use super::extractor::Extractor;
 use super::gates::{self, NameRow};
 use super::run::{PEntry, internal};
+use crate::config::DreamConfig;
 use crate::graph_review_tools::actions::{edge_confidence, insert_proposal};
 use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
@@ -196,14 +197,14 @@ fn degrees(g: &Value) -> std::collections::BTreeMap<i64, usize> {
 /// `_propose_write_dedup` (`service.py:7601-7657`): advisory merge
 /// proposals for a dream-minted entity that near-duplicates an existing
 /// name. A failure is logged and swallowed.
-pub(crate) async fn propose_write_dedup(svc: &Service, client: &Client, id: i64, name: &str) {
-    if let Err(e) = write_dedup(svc, client, id, name).await {
+pub(crate) async fn propose_write_dedup(cfg: &DreamConfig, client: &Client, id: i64, name: &str) {
+    if let Err(e) = write_dedup(cfg, client, id, name).await {
         eprintln!("write-dedup scan skipped ({e:?}): {name:?}");
     }
 }
 
-async fn write_dedup(svc: &Service, client: &Client, id: i64, name: &str) -> Res<()> {
-    let thr = svc.config.dream.write_dedup_min_jaccard;
+async fn write_dedup(cfg: &DreamConfig, client: &Client, id: i64, name: &str) -> Res<()> {
+    let thr = cfg.write_dedup_min_jaccard;
     if thr <= 0.0 {
         return Ok(());
     }
@@ -271,11 +272,11 @@ async fn write_dedup(svc: &Service, client: &Client, id: i64, name: &str) -> Res
 /// `_resolve_or_create_entity(name, propose_dupes=True)`: the write-dedup
 /// scan runs for a node minted under the name itself (a slot-key fold
 /// re-enters without it).
-async fn resolve_or_create_dream(svc: &Service, client: &Client, name: &str) -> Res<Value> {
+async fn resolve_or_create_dream(cfg: &DreamConfig, client: &Client, name: &str) -> Res<Value> {
     let (ent, folded) =
         crate::graph_write_tools::resolve_or_create_folded(client, name, None).await?;
     if ent["created"] == json!(true) && !folded {
-        propose_write_dedup(svc, client, ent["id"].as_i64().unwrap_or(0), name).await;
+        propose_write_dedup(cfg, client, ent["id"].as_i64().unwrap_or(0), name).await;
     }
     Ok(ent)
 }
@@ -283,13 +284,13 @@ async fn resolve_or_create_dream(svc: &Service, client: &Client, name: &str) -> 
 /// `_dream_extract_relations` then `_link_dream_relations`: edges written.
 pub(super) async fn extract_relations(
     svc: &Arc<Service>,
+    cfg: &DreamConfig,
     ready: &Arc<Ready>,
     extractor: &Extractor,
     texts: &[String],
     batch_sources: &[String],
     entries: &[PEntry],
 ) -> i64 {
-    let cfg = &svc.config.dream;
     let Some(compat) = extractor.as_compat() else {
         return 0;
     };
@@ -314,7 +315,16 @@ pub(super) async fn extract_relations(
         }
     };
     let _ws = ready.write.lock().await;
-    match link_relations(svc, ready.storage.client(), &rels, batch_sources, entries).await {
+    match link_relations(
+        svc,
+        cfg,
+        ready.storage.client(),
+        &rels,
+        batch_sources,
+        entries,
+    )
+    .await
+    {
         Ok(n) => n,
         Err(e) => {
             eprintln!("dream relation extraction failed ({e:?}); claims kept");
@@ -326,6 +336,7 @@ pub(super) async fn extract_relations(
 /// `_link_dream_relations` (`service_dream.py:367-449`).
 async fn link_relations(
     svc: &Service,
+    cfg: &DreamConfig,
     client: &Client,
     rels: &[super::extractor::RelationClaim],
     batch_sources: &[String],
@@ -334,7 +345,6 @@ async fn link_relations(
     if rels.is_empty() {
         return Ok(0);
     }
-    let cfg = &svc.config.dream;
     let m = &svc.config.memory;
     let known: Vec<String> = registry(client)
         .await?
@@ -375,9 +385,9 @@ async fn link_relations(
         // A reply's lone surrogate fails the endpoint's first statement in
         // Python (psycopg cannot encode it); the pass then keeps no count.
         super::run::encodable(&[raw_src])?;
-        let src_e = resolve_or_create_dream(svc, client, raw_src).await?;
+        let src_e = resolve_or_create_dream(cfg, client, raw_src).await?;
         super::run::encodable(&[raw_dst])?;
-        let dst_e = resolve_or_create_dream(svc, client, raw_dst).await?;
+        let dst_e = resolve_or_create_dream(cfg, client, raw_dst).await?;
         for ent in [&src_e, &dst_e] {
             if ent["created"] == json!(true) && !stamp.is_empty() {
                 let id = ent["id"].as_i64().unwrap_or(0);
@@ -496,12 +506,12 @@ async fn file_low_confidence(
 /// `_propose_dream_alias_candidates` (`service_dream.py:1349-1489`):
 /// proposals filed; never fails.
 pub(super) async fn propose_alias_candidates(
-    svc: &Arc<Service>,
+    cfg: &DreamConfig,
     ready: &Arc<Ready>,
     new_entities: &[(String, String)],
     known: &HashSet<String>,
 ) -> i64 {
-    match alias_candidates(svc, ready, new_entities, known).await {
+    match alias_candidates(cfg, ready, new_entities, known).await {
         Ok(n) => n,
         Err(e) => {
             eprintln!("dream alias-candidate scan skipped ({e:?})");
@@ -511,12 +521,12 @@ pub(super) async fn propose_alias_candidates(
 }
 
 async fn alias_candidates(
-    svc: &Arc<Service>,
+    cfg: &DreamConfig,
     ready: &Arc<Ready>,
     new_entities: &[(String, String)],
     known: &HashSet<String>,
 ) -> Res<i64> {
-    let thr = svc.config.dream.alias_candidate_min_cosine;
+    let thr = cfg.alias_candidate_min_cosine;
     if thr <= 0.0 || new_entities.is_empty() {
         return Ok(0);
     }

@@ -3507,8 +3507,8 @@ to disable and restore pure newer-wins — for scalar-vs-scalar conflicts;
 the aggregate conversion guard's contender parking (see [Conversion
 rules](#conversion-rules) above) applies regardless of this setting, since
 protecting a stated total isn't a provenance-tier concern. A Console change
-to `protect_provenance` or `memory.cortex.supersede_confidence_margin`
-applies to the next fact write, without a daemon restart.
+to `protect_provenance` or `memory.cortex.supersede_confidence_margin` is
+saved at once and applies after a daemon restart.
 
 ## World knowledge — the world cortex (schema v9)
 
@@ -4829,14 +4829,18 @@ at a bigger *generic* model for faster
 dreams, not better answers. Two ways to switch:
 
 *From the Console (no restart):* the **Extractor** group in the Cortex
-Console's Settings view edits the endpoint, model, timeout, and token budget
-live — flip its "Settings source" switch to `config` first (while it is
-`env`, the default, the `PSEUDOLIFE_DREAM_*` variables below own the
-settings and the panel's values are ignored). The API keys (primary and
-fallback) are not on the panel either way: each comes from its env
-variable, else from `memory.dream.extractor_api_key` /
-`memory.dream.fallback_api_key` in the daemon's config file. The *model alone* needs no source
-flip: the **Dreamer** card at the top of the same view writes a model-only
+Console's Settings view edits the endpoint, model, timeout, and token budget.
+A saved change counts from the next dream; one that is already running
+finishes with the settings it started with, and so does a judge. (The
+**Dream** and **Deep dream** groups work the same way; [which other settings
+need a restart](configuration.md#connection--deployment-env-vars) is in the
+configuration guide.) Flip the group's "Settings source" switch to `config`
+first (while it is `env`, the default, the `PSEUDOLIFE_DREAM_*` variables
+below own the settings and the panel's values are ignored). The API keys
+(primary and fallback) are not on the panel either way: each comes from its
+env variable, else from `memory.dream.extractor_api_key` /
+`memory.dream.fallback_api_key` in the daemon's config file. The *model
+alone* needs no source flip: the **Dreamer** card at the top of the same view writes a model-only
 override (`memory.dream.extractor_model_override`) that wins over both
 owners while the endpoint wiring keeps its owner.
 
@@ -5099,7 +5103,8 @@ ignores it and caches as before.
      registration binds loopback on a host without a `docker0` bridge.
 
    The shim also honors a concrete `claude-*` model named per request, so
-   the Console's **Dreamer** card switches the dreamer live — one click
+   the Console's **Dreamer** card switches the dreamer for the next dream
+   (one that is running keeps its model) — one click
    between `claude-opus-5-6` / `claude-opus-5-5` / `claude-opus-5` /
    `claude-sonnet-5-5` / `claude-sonnet-5` / `claude-haiku-5-5` /
    `claude-haiku-4-5` / `claude-fable-5-1` / `claude-fable-5` /
@@ -5173,7 +5178,8 @@ ignores it and caches as before.
    ```
 
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
-   force a side, and is switchable live in the Console's Extractor panel.
+   force a side. The Console's Extractor panel switches it too, without a
+   restart, once its settings source is `config`.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:
@@ -6985,6 +6991,26 @@ pseudolife-mcp-daemon`), while a `PSEUDOLIFE_MCP_TOKENS` change is an
 settings through update's explicit handover ([Changing daemon bearer
 settings](#changing-daemon-bearer-settings) gives the release and checkout
 commands).
+
+**A change in the Console** (Settings view) is written to the same
+`config.yaml`, with a backup beside it. Each setting there says whether it is
+*live* or *restart required*:
+
+- **Live:** everything in the **Extractor**, **Dream** and **Deep dream**
+  groups and the **Dreamer** card, the four settings under **Retention**, the
+  surprise gate, and the retention times of the retrieval log and of the
+  outcome signals. The next dream, judge run, status read or sweep uses the
+  new value. One that is already running finishes with the settings it started
+  with, a judge switched from `auto` to `off` included.
+- **Restart required:** every other setting (Retrieval, Reranker, Cortex,
+  Recall, MCP payloads and the rest). It is saved at once and used from the
+  next daemon start; until then the Console shows the saved value beside the
+  running one, and how to restart this daemon: `docker restart
+  pseudolife-mcp-daemon` for the container, or stopping it and starting it
+  again the way it was started outside Docker.
+
+A value edited in the file by hand always waits for a restart, also in the
+live groups.
 
 An `ops/.env` copied from a Windows host carries CRLF line endings. Compose
 reads such a file fine, but a value the shell installer read from it ended
@@ -10942,8 +10968,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   the LLM, so the natural way to reflect is for Claude to call
   `memory_store` with a self-composed summary.
 - **Lesson search returns `memory.lessons.top_k` lessons** (default `5`)
-  when a `memory_lesson_search` call omits `top_k`, so a Console change
-  applies to the next search; an explicit positive `top_k` is used as given.
+  when a `memory_lesson_search` call omits `top_k`; an explicit positive
+  `top_k` is used as given. A Console change applies after a daemon restart.
 - **Auto-outcome inference on** (`memory.lessons.infer_outcomes = true`) —
   a session episode that closes with entries but zero `memory_outcome`
   calls gets up to `memory.lessons.infer_outcomes_max_signals` (default

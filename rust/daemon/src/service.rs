@@ -3,7 +3,7 @@
 //! exact failure recording and retry backoff of `MemoryService._ensure_init`.
 
 use crate::bank::Bank;
-use crate::config::{Config, DaemonEnv};
+use crate::config::{BootConfig, Config, DaemonEnv};
 use crate::embed::Embedder;
 use crate::startup::StartupState;
 use crate::storage::{OpenError, Storage};
@@ -141,9 +141,11 @@ pub struct Service {
     pub persist_errors: std::sync::atomic::AtomicU64,
     pub session_dream: Arc<dyn crate::background_sessions::SessionDream>,
     pub release_check: Arc<crate::release_check::ReleaseCheck>,
-    pub config: Config,
-    /// Live settings, published together only after their file replacement succeeds.
-    runtime_config: RwLock<Arc<Config>>,
+    pub config: BootConfig,
+    /// The running settings: one snapshot, replaced whole by a Console save
+    /// after its file was replaced. A channel, so a save also wakes the sweep
+    /// loop, which waits by these settings.
+    runtime_config: tokio::sync::watch::Sender<Arc<Config>>,
     pub env: DaemonEnv,
     pub data_dir: PathBuf,
     pub auth_configured: bool,
@@ -245,8 +247,8 @@ impl Service {
             persist_errors: std::sync::atomic::AtomicU64::new(0),
             session_dream: Arc::new(crate::background_sessions::DeferredSessionDream),
             release_check: Arc::new(crate::release_check::ReleaseCheck::default()),
-            runtime_config: RwLock::new(Arc::new(config.clone())),
-            config,
+            runtime_config: tokio::sync::watch::Sender::new(Arc::new(config.clone())),
+            config: config.into(),
             env,
             data_dir,
             auth_configured,
@@ -282,12 +284,30 @@ impl Service {
     /// A stable configuration for one operation. Restart-only fields retain
     /// their boot values even when the Console has saved another value.
     pub(crate) fn runtime_config(&self) -> Arc<Config> {
-        self.runtime_config.read().expect("runtime config").clone()
+        self.runtime_config.borrow().clone()
     }
 
-    pub(crate) fn update_runtime_config<R>(&self, update: impl FnOnce(&mut Config) -> R) -> R {
-        let mut current = self.runtime_config.write().expect("runtime config");
-        update(Arc::make_mut(&mut current))
+    /// The running settings and every later save, for a loop that waits by
+    /// them.
+    pub(crate) fn config_changes(&self) -> tokio::sync::watch::Receiver<Arc<Config>> {
+        self.runtime_config.subscribe()
+    }
+
+    /// Replace the running settings with `next`. Only the Console's save
+    /// calls it, under its write lock and after the file was replaced, so
+    /// nothing here can fail. A run that is going keeps the snapshot it took.
+    pub(crate) fn publish_config(&self, next: Config) {
+        let schedule = |c: &Config| (c.dream.enabled, c.dream.sweep_interval_seconds);
+        if schedule(&self.runtime_config()) != schedule(&next) {
+            // Before the new interval can be read: the overdue rule must not
+            // hold the time waited under the old schedule against the new one.
+            self.dream_run
+                .stall
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .wait_anew();
+        }
+        self.runtime_config.send_replace(Arc::new(next));
     }
 
     /// Install the handles the background dream work needs (once, at
@@ -1584,7 +1604,7 @@ impl crate::background::Duties for Service {
             // and deep ticks, the merge judge, `dream_status`, the stall tick
             // and the automatic dream (`dream/ticks.rs`), including all
             // review-queue judges.
-            if !self.config.dream.enabled {
+            if !config.dream.enabled {
                 return Ok(());
             }
             let ready = self.ensure_init_inner().await?;
@@ -2465,6 +2485,7 @@ mod tests {
             ));
             let out = crate::dream::lessons::synthesize_lessons(
                 &bank.service,
+                &bank.service.config.memory,
                 &bank.ready,
                 &crate::episodes::Caller::default(),
                 "fixture-writer",
@@ -3006,10 +3027,13 @@ mod tests {
         let service = Service::new(config, env, PathBuf::from("unused"), String::new(), false);
         assert!(!service.config.memory.retrieval_log_enabled);
         assert!(!service.config.memory.cortex.read_tracking);
-        assert!(!service.config.dream.enabled);
+        assert!(!service.runtime_config().dream.enabled);
         for key in ["memory.retrieval_log.enabled", "memory.dream.enabled"] {
             assert_eq!(
-                crate::config_io::running(&service.config, crate::config_io::knob(key).unwrap()),
+                crate::config_io::running(
+                    &service.runtime_config(),
+                    crate::config_io::knob(key).unwrap()
+                ),
                 json!(false)
             );
         }

@@ -21,7 +21,7 @@ use tokio_postgres::Client;
 use super::extractor::{self, Compat, JudgeEffect, field, py_str, truthy as py_truthy};
 use super::prompts::{JUDGE_SYSTEM_PROMPT, RELATION_NAMES};
 use super::review_judgments::{self as rj, Review, Row, fnum, id_of, internal, now, vf, vi, vs};
-use crate::config::DeepDreamConfig;
+use crate::config::{Config, DeepDreamConfig};
 use crate::graph_review::{relate_relations, third_relate_relation};
 use crate::graph_review_tools::actions::{in_txn, reads};
 use crate::mcp::dispatch::ToolError;
@@ -149,9 +149,9 @@ fn env_key(name: &str) -> Option<String> {
 /// `_judge_extractor(None, model=model)`: `judge_url`'s own endpoint, else
 /// the dream extractor (`build_extractor_with_fallback`), with `model`
 /// swapped onto it.
-pub(crate) async fn judge_extractor(service: &Service, model: Option<&str>) -> Option<JudgeEx> {
-    let cfg = &service.config.memory.deep_dream;
-    let dream = &service.config.dream;
+pub(crate) async fn judge_extractor(config: &Config, model: Option<&str>) -> Option<JudgeEx> {
+    let cfg = &config.deep_dream;
+    let dream = &config.dream;
     let model = model.filter(|m| !m.is_empty());
     if set(&cfg.judge_url) {
         let name = model
@@ -183,9 +183,9 @@ pub(crate) async fn judge_extractor(service: &Service, model: Option<&str>) -> O
 }
 
 /// `_judge_second_extractor()`.
-pub(crate) async fn judge_second_extractor(service: &Service) -> Option<JudgeEx> {
-    let cfg = &service.config.memory.deep_dream;
-    let dream = &service.config.dream;
+pub(crate) async fn judge_second_extractor(config: &Config) -> Option<JudgeEx> {
+    let cfg = &config.deep_dream;
+    let dream = &config.dream;
     if set(&cfg.judge_second_url) {
         let name = cfg
             .judge_second_model
@@ -202,15 +202,15 @@ pub(crate) async fn judge_second_extractor(service: &Service) -> Option<JudgeEx>
         )));
     }
     if set(&cfg.judge_second_model) {
-        return judge_extractor(service, cfg.judge_second_model.as_deref()).await;
+        return judge_extractor(config, cfg.judge_second_model.as_deref()).await;
     }
     None
 }
 
 /// `_judge_third_extractor()`: never the first opinion's model by default.
-async fn judge_third_extractor(service: &Service) -> Option<JudgeEx> {
-    let cfg = &service.config.memory.deep_dream;
-    let dream = &service.config.dream;
+pub(crate) async fn judge_third_extractor(config: &Config) -> Option<JudgeEx> {
+    let cfg = &config.deep_dream;
+    let dream = &config.dream;
     if set(&cfg.judge_third_url) {
         let name = cfg
             .judge_third_model
@@ -227,7 +227,7 @@ async fn judge_third_extractor(service: &Service) -> Option<JudgeEx> {
         )));
     }
     if set(&cfg.judge_third_model) {
-        return judge_extractor(service, cfg.judge_third_model.as_deref()).await;
+        return judge_extractor(config, cfg.judge_third_model.as_deref()).await;
     }
     None
 }
@@ -575,7 +575,7 @@ async fn tiebreak_refusal(
 type Vote = (Option<String>, Option<String>, f64);
 
 /// `_tiebreak_majority(row, e, cfg)`: the action and the majority's votes.
-fn tiebreak_majority(
+pub(crate) fn tiebreak_majority(
     row: &Row,
     e: &Row,
     cfg: &DeepDreamConfig,
@@ -1378,7 +1378,7 @@ async fn tiebreak_replay(
 // ── deep_dream_judge ─────────────────────────────────────────────────────
 
 /// The evidence rows the model is shown (`proposals`).
-fn proposals_of(enriched: &[Row], cfg: &DeepDreamConfig) -> Vec<Row> {
+pub(crate) fn proposals_of(enriched: &[Row], cfg: &DeepDreamConfig) -> Vec<Row> {
     enriched
         .iter()
         .enumerate()
@@ -1488,7 +1488,8 @@ pub(crate) async fn deep_dream_judge(
     service: &Service,
     stop: &watch::Receiver<bool>,
 ) -> Map<String, Value> {
-    let cfg = &service.config.memory.deep_dream;
+    let config = service.runtime_config();
+    let cfg = &config.deep_dream;
     let one = |k: &str, v: Value| {
         let mut m = Map::new();
         m.insert("judged".into(), json!(0));
@@ -1502,7 +1503,7 @@ pub(crate) async fn deep_dream_judge(
         return one("skipped", json!("disabled"));
     }
     let result = match service.ensure_init_inner().await {
-        Ok(ready) => judge_tick(service, &ready, stop).await,
+        Ok(ready) => judge_tick(service, &config, &ready, stop).await,
         Err(e) => Err(e),
     };
     match result {
@@ -1518,10 +1519,11 @@ pub(crate) async fn deep_dream_judge(
 /// The judge's `try` body.
 async fn judge_tick(
     service: &Service,
+    config: &Config,
     ready: &Ready,
     stop: &watch::Receiver<bool>,
 ) -> Result<Map<String, Value>, String> {
-    let cfg = &service.config.memory.deep_dream;
+    let cfg = &config.deep_dream;
     let client = ready.storage.client();
     let e2s = |e: ToolError| err_text(&e);
     let cap = cfg.judge_batch.max(1);
@@ -1541,20 +1543,14 @@ async fn judge_tick(
         m.insert("judged".into(), json!(0));
         return Ok(m);
     }
-    let Some(mut ex) = or_stop(stop, judge_extractor(service, None)).await? else {
+    let Some(mut ex) = or_stop(stop, judge_extractor(config, None)).await? else {
         let mut m = Map::new();
         m.insert("judged".into(), json!(0));
         m.insert("skipped".into(), json!("no_judge_extractor"));
         return Ok(m);
     };
     let current_model = or_stop(stop, rj::observed_model(&ex.compat, ex.served.as_deref())).await?;
-    let mut review = Review::new(
-        &service.config,
-        &ex.compat,
-        rj::Queue::Merge,
-        pending,
-        current_model,
-    );
+    let mut review = Review::new(config, &ex.compat, rj::Queue::Merge, pending, current_model);
     let reconsidered = {
         let _lock = ready.write.lock().await;
         let reconsidered =
@@ -1624,7 +1620,7 @@ async fn judge_tick(
     let mut ex3: Option<JudgeEx> = None;
     let mut third_skips: Vec<(&str, usize)> = Vec::new();
     if !split.is_empty() {
-        ex3 = or_stop(stop, judge_third_extractor(service)).await?;
+        ex3 = or_stop(stop, judge_third_extractor(config)).await?;
         match &ex3 {
             None => third_skips.push(("third_opinion_skipped_unconfigured", split.len())),
             Some(x3) => {
@@ -1727,7 +1723,7 @@ async fn judge_tick(
     let mut second_observed: Option<String> = None;
     if !second.is_empty() {
         check_stop(stop)?;
-        ex2 = or_stop(stop, judge_second_extractor(service)).await?;
+        ex2 = or_stop(stop, judge_second_extractor(config)).await?;
         eprintln!(
             "deep-dream judge: second opinion on {} pending merge proposal(s) (mode {})",
             batch2.len(),
@@ -1792,7 +1788,6 @@ async fn judge_tick(
             let observed2 = second_observed.clone();
             let r = &mut review;
             let b = &batch2;
-            let config = &service.config;
             reads(client, |c| async move {
                 r.validate(
                     c,
@@ -1857,6 +1852,7 @@ async fn judge_tick(
             tiebreak_record(
                 ready,
                 service,
+                config,
                 &mut out,
                 &mut review,
                 &ex,
@@ -1895,7 +1891,6 @@ async fn judge_tick(
             let r = &mut review;
             let b = &batch;
             let served = ex.served.clone();
-            let config = &service.config;
             reads(client, |c| async move {
                 r.validate(c, config, b, served.as_deref(), None, None, "second")
                     .await
@@ -2143,6 +2138,7 @@ async fn second_verdict(
 async fn tiebreak_record(
     ready: &Ready,
     service: &Service,
+    config: &Config,
     out: &mut Map<String, Value>,
     review: &mut Review,
     ex: &JudgeEx,
@@ -2154,7 +2150,7 @@ async fn tiebreak_record(
     third_observed: Option<String>,
 ) -> Result<(), ToolError> {
     let client = ready.storage.client();
-    let cfg = &service.config.memory.deep_dream;
+    let cfg = &config.deep_dream;
     stamp_skipped(&mut verdicts3, &proposals3);
     relate_needs_relation(&mut verdicts3);
     report_served_model(out, "third", ex3);
@@ -2176,7 +2172,6 @@ async fn tiebreak_record(
         let b = &batch3;
         let compat3 = ex3.compat.clone();
         let (s3, o3) = (served3.clone(), third_observed.clone());
-        let config = &service.config;
         reads(client, |c| async move {
             r.validate(
                 c,
@@ -2376,7 +2371,10 @@ mod tests {
             finished: AtomicBool::new(false),
         });
         let bg = crate::background::Background::default();
-        assert!(bg.start_dream_sweep(slow.clone(), true, false, 0.001));
+        let mut config = Config::default();
+        config.dream.sweep_interval_seconds = 0.001;
+        let (_running, saves) = watch::channel(Arc::new(config));
+        assert!(bg.start_dream_sweep(slow.clone(), saves));
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             while !connected.load(Ordering::SeqCst) {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -2492,7 +2490,7 @@ mod golden_tests {
         );
         let policy = rj::judging_policy(&config, &compat, JUDGE_SYSTEM_PROMPT);
         assert_eq!(
-            Value::Object(rj::signed_deep_dream(&config.memory.deep_dream)),
+            Value::Object(rj::signed_deep_dream(&config.deep_dream)),
             g["signed_deep_dream"]
         );
         assert_eq!(

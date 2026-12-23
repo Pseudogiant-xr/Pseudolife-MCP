@@ -101,7 +101,7 @@ pub(crate) async fn route(
             .map(Value::Object);
         }
         if path == "/api/dream/status" {
-            return crate::dream::service::status(&ready, &svc.config).await;
+            return crate::dream::service::status(&ready, &svc.runtime_config()).await;
         }
         let mut v = {
             let _ws = ready.write.lock().await;

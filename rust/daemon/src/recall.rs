@@ -1177,7 +1177,7 @@ pub(crate) async fn recall(
     let (vocab, degrees) = vocab_and_degrees(ready, rc.hub_gate).await?;
     let driver = if driver == "llm" {
         Driver::Llm(llm_endpoint(
-            &svc.config.dream,
+            &svc.runtime_config().dream,
             &crate::dream::extractor::process_env,
         ))
     } else {

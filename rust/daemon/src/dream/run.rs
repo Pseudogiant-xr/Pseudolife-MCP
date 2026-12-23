@@ -29,7 +29,7 @@ use super::extractor::{Built, Claim, Event, ExtractFailure, Extracted, Extractor
 use super::flight::{Flight, Trigger};
 use super::gates;
 use super::members_hint::{HintSlot, holds_member, members_ranked};
-use crate::config::DreamConfig;
+use crate::config::{Config, DreamConfig};
 use crate::episodes::Caller;
 use crate::fact_set::{CortexWriteArgs, LabelArg};
 use crate::mcp::dispatch::ToolError;
@@ -597,6 +597,13 @@ impl StallTracker {
         self.in_flight = self.in_flight.saturating_sub(1);
     }
 
+    /// Dreaming was switched on or off, or its interval changed: the
+    /// overdue rule counts the wait from here. An open stall stays, since a
+    /// failure recorded it, or a wait under the old schedule.
+    pub fn wait_anew(&mut self) {
+        self.due_since = None;
+    }
+
     /// The sweep's interval, which arms the overdue rule in `dream_status`.
     pub fn set_sweep_interval(&mut self, seconds: f64) {
         self.sweep_interval = Some(seconds);
@@ -734,7 +741,7 @@ impl StallTracker {
         primary_url: Option<&str>,
         probe_started: f64,
         newly_due: impl FnOnce() -> bool,
-        overdue: (i64, i64, bool),
+        overdue: (i64, i64, bool, f64),
     ) -> (Value, Value) {
         Self::status_view_at(
             stall,
@@ -753,7 +760,7 @@ impl StallTracker {
         primary_url: Option<&str>,
         probe_started: f64,
         newly_due: impl FnOnce() -> bool,
-        (backlog, min_batch, would_fire): (i64, i64, bool),
+        (backlog, min_batch, would_fire, interval): (i64, i64, bool, f64),
         now: f64,
     ) -> (Value, Value) {
         let healthy = match (primary_healthy, primary_url) {
@@ -764,7 +771,9 @@ impl StallTracker {
         if let Some((url, pass_due)) = healthy {
             tracker.primary_answers_at(probe_started, pass_due, url, now);
         }
-        if let Some(interval) = tracker.sweep_interval() {
+        // Armed by the sweep's first tick; the interval is this status's own,
+        // since a save may have changed it after that tick.
+        if tracker.sweep_interval().is_some() && interval != 0.0 {
             tracker.check_overdue_at(backlog, min_batch, would_fire, interval, now);
         }
         tracker.snapshot()
@@ -2308,16 +2317,19 @@ where
     Start::Flying(flight, built, base_url)
 }
 
-/// `dream_run_auto` (`service_dream.py:2922-2951`).
+/// `dream_run_auto` (`service_dream.py:2922-2951`). `config` is the snapshot
+/// the caller takes as the dream starts: the whole dream runs on it, so a
+/// save counts from the next one.
 pub async fn run_auto(
     svc: &Arc<Service>,
+    config: Arc<Config>,
     ready: Arc<Ready>,
     caller: Caller,
     writer: String,
     limit: Option<i64>,
     trigger: Trigger,
 ) -> Result<Value, ToolError> {
-    let cfg = &svc.config.dream;
+    let cfg = &config.dream;
     // Counted until the pass is recorded, so no probe closes the stall
     // under a pass whose record may be a failure.
     let in_flight = InFlight::begin(&ready.dream_run.stall);
@@ -2336,12 +2348,15 @@ pub async fn run_auto(
             // Not a pass: the tracker records nothing for a skip
             // (`record_role_at`), so only the count ends, as before.
             drop(in_flight);
-            super::ticks::stall_notify(svc, &ready).await;
+            super::ticks::stall_notify(svc, cfg, &ready).await;
             return Ok(Value::Object(reply));
         }
     };
     // The flight is finished inside, so it is free again before the record.
-    let mut result = dream_run(svc, &ready, &caller, &writer, &extractor, limit, flight).await?;
+    let mut result = dream_run(
+        svc, &config, &ready, &caller, &writer, &extractor, limit, flight,
+    )
+    .await?;
     result.insert("extractor".into(), json!(which));
     // No auto-mode probe ran (primary mode, or no fallback): a sign-in
     // failure asks the shim's /health once for who to sign in.
@@ -2360,7 +2375,7 @@ pub async fn run_auto(
             base_url.as_deref(),
         )
     });
-    super::ticks::stall_notify(svc, &ready).await;
+    super::ticks::stall_notify(svc, cfg, &ready).await;
     Ok(Value::Object(result))
 }
 
@@ -2386,8 +2401,10 @@ fn record_auto_pass(
 /// flight `pre_flight` took, which it consumes, so no pass runs without it or
 /// takes it twice. The guard's drop clears the record however the pass ends
 /// (`dream::flight`).
+#[allow(clippy::too_many_arguments)]
 async fn dream_run(
     svc: &Arc<Service>,
+    config: &Config,
     ready: &Arc<Ready>,
     caller: &Caller,
     writer: &str,
@@ -2395,14 +2412,19 @@ async fn dream_run(
     limit: Option<i64>,
     flight: Flight<'_>,
 ) -> Result<Map<String, Value>, ToolError> {
-    let result = run_locked(svc, ready, caller, writer, extractor, limit, &flight).await;
+    let result = run_locked(
+        svc, config, ready, caller, writer, extractor, limit, &flight,
+    )
+    .await;
     flight.finish(&result);
     result
 }
 
 /// `_dream_run_locked` (`service_dream.py:1510-2394`).
+#[allow(clippy::too_many_arguments)]
 async fn run_locked(
     svc: &Arc<Service>,
+    config: &Config,
     ready: &Arc<Ready>,
     caller: &Caller,
     writer: &str,
@@ -2410,7 +2432,6 @@ async fn run_locked(
     limit: Option<i64>,
     flight: &Flight<'_>,
 ) -> Result<Map<String, Value>, ToolError> {
-    let config = &svc.config;
     let cfg = &config.dream;
     let cap = limit.unwrap_or(cfg.max_batch);
     let pulled = {
@@ -2441,9 +2462,16 @@ async fn run_locked(
         // No new memories, but pending signals and closed sessions may
         // still wait: the stages run regardless, in Python's order.
         let outcome_inference = super::stages::infer_outcomes_stage(svc, ready, extractor).await?;
-        let digests = super::stages::generate_digests_stage(svc, ready, extractor).await?;
-        let lessons =
-            super::lessons::synthesize_lessons(svc, ready, caller, writer, extractor).await?;
+        let digests = super::stages::generate_digests_stage(svc, cfg, ready, extractor).await?;
+        let lessons = super::lessons::synthesize_lessons(
+            svc,
+            &config.memory,
+            ready,
+            caller,
+            writer,
+            extractor,
+        )
+        .await?;
         let graph_insight = crate::graph_insight::safe_refresh(svc, ready).await;
         let retyped = super::relations::retype_quarantined_links(
             svc,
@@ -2748,6 +2776,7 @@ async fn run_locked(
         .collect();
     let relations_n = super::relations::extract_relations(
         svc,
+        cfg,
         ready,
         extractor,
         &texts,
@@ -2756,9 +2785,11 @@ async fn run_locked(
     )
     .await;
     let alias_candidates =
-        super::relations::propose_alias_candidates(svc, ready, &new_entities, &known).await;
+        super::relations::propose_alias_candidates(cfg, ready, &new_entities, &known).await;
     let outcome_inference = super::stages::infer_outcomes_stage(svc, ready, extractor).await?;
-    let lessons = super::lessons::synthesize_lessons(svc, ready, caller, writer, extractor).await?;
+    let lessons =
+        super::lessons::synthesize_lessons(svc, &config.memory, ready, caller, writer, extractor)
+            .await?;
     let tally = |k: &str| lessons.get(k).and_then(Value::as_i64).unwrap_or(0);
     if let Some(id) = pass.run_id
         && let Err(e) = update_run_tallies(
@@ -2987,6 +3018,51 @@ mod tests {
             "the closed record keeps its cause"
         );
         assert!(t.cause.is_none() && t.endpoint.is_none() && t.detail.is_none());
+    }
+
+    /// A shorter interval saved while a backlog is due (3600 s, then 30 s
+    /// two minutes later) must not turn the time already waited into a
+    /// stall: `wait_anew` starts the count again. Without it the rule opens
+    /// one at once, before a single sweep of the new length.
+    #[test]
+    fn a_new_interval_does_not_turn_the_old_wait_into_a_stall() {
+        for anew in [false, true] {
+            let mut t = StallTracker::default();
+            t.set_sweep_interval(3600.0);
+            t.check_overdue_at(10, 1, true, 3600.0, 0.0);
+            if anew {
+                t.wait_anew();
+            }
+            t.check_overdue_at(10, 1, true, 30.0, 120.0);
+            assert_eq!(t.snapshot().0.is_object(), !anew);
+            // The rule still holds under the new interval.
+            t.check_overdue_at(10, 1, true, 30.0, 220.0);
+            assert!(t.snapshot().0.is_object());
+        }
+    }
+
+    /// The status asks with its own interval, not with the one the last tick
+    /// left: raised from 30 s to 3600 s, 200 s without a dream is no stall.
+    #[test]
+    fn the_status_uses_its_own_interval_for_the_overdue_rule() {
+        let mut t = StallTracker::default();
+        t.set_sweep_interval(30.0);
+        t.check_overdue_at(10, 1, true, 30.0, 0.0);
+        let t = Mutex::new(t);
+        let open = |interval: f64, now: f64| {
+            let due = (10, 1, true, interval);
+            let view = StallTracker::status_view_at(&t, None, None, 0.0, || false, due, now);
+            view.0.is_object()
+        };
+        assert!(!open(3600.0, 200.0));
+        assert!(open(30.0, 200.0));
+        // Before the first tick no sweep is known to run: no rule.
+        let mut fresh = StallTracker::default();
+        fresh.check_overdue_at(10, 1, true, 30.0, 0.0);
+        let fresh = Mutex::new(fresh);
+        let due = (10, 1, true, 30.0);
+        let view = StallTracker::status_view_at(&fresh, None, None, 0.0, || false, due, 200.0);
+        assert!(view.0.is_null());
     }
 
     /// The overdue rule names no cause it did not see: `overdue` only when

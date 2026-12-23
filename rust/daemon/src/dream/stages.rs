@@ -29,6 +29,7 @@ use super::extractor::Extractor;
 use super::service::{by_float, closed_roots, episode_entry_counts, get_meta, meta_float, subtree};
 use super::stage_calls::split_session_context;
 use crate::bank::Entry;
+use crate::config::DreamConfig;
 use crate::episodes::EpisodeLog;
 use crate::mcp::dispatch::ToolError;
 use crate::service::{Ready, Service};
@@ -443,10 +444,10 @@ fn digested(ready: &Ready) -> HashSet<String> {
 /// `digest_max_per_cycle`. Caller holds the writer lock.
 async fn digest_candidates(
     svc: &Service,
+    cfg: &DreamConfig,
     ready: &Ready,
     log: &EpisodeLog,
 ) -> Result<Vec<DigestCandidate>, ToolError> {
-    let cfg = &svc.config.dream;
     let cap = usize::try_from(cfg.digest_max_per_cycle).unwrap_or(0);
     let cur = Cursor::load(ready, DIGEST_CURSOR_KEY, true).await?;
     let counts = episode_entry_counts(ready);
@@ -628,10 +629,10 @@ async fn summarize(
 /// `generate_digests_stage(extractor)`.
 pub async fn generate_digests_stage(
     svc: &Arc<Service>,
+    cfg: &DreamConfig,
     ready: &Arc<Ready>,
     extractor: &Extractor,
 ) -> Result<Value, ToolError> {
-    let cfg = &svc.config.dream;
     if !cfg.digest_enabled {
         return Ok(skipped("disabled"));
     }
@@ -641,7 +642,7 @@ pub async fn generate_digests_stage(
     let target = cfg.digest_target_chars;
     let candidates = {
         let ws = ready.write.lock().await;
-        digest_candidates(svc, ready, &ws.log).await?
+        digest_candidates(svc, cfg, ready, &ws.log).await?
     };
     let (mut scanned, mut written) = (0, 0);
     for cand in candidates {

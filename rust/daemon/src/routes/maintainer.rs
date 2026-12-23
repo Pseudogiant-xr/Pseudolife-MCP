@@ -35,18 +35,14 @@ pub(super) async fn route(req: &mut Request<'_>) -> Option<Response> {
         }
         ("GET", "/api/config") => {
             let svc = &req.app.service;
-            Some(
-                match crate::config_io::read_config(
+            Some(json_response(
+                200,
+                &crate::config_io::read_config(
                     &svc.runtime_config(),
                     &crate::config_io::process_env,
                     &svc.data_dir,
-                ) {
-                    Ok(body) => json_response(200, &body),
-                    // An exception `read_config` lets escape: the generic
-                    // handler's 500 with its text.
-                    Err(text) => json_response(500, &serde_json::json!({"error": text})),
-                },
-            )
+                ),
+            ))
         }
         ("POST", "/api/config") => {
             // `b.get("patch") or b`.

@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use tokio_postgres::Client;
 use tokio_postgres::types::Type;
 
-use crate::config::DeepDreamConfig;
+use crate::config::{Config, DeepDreamConfig};
 use crate::graph_consolidation::{
     self as gc, Candidate, CandidateOpts, Contexts, DEntry, GEdge, MergeCand, SlotRecord, py_round,
     py_slice_chars,
@@ -1119,10 +1119,9 @@ async fn reconcile_analyzer_proposals(client: &Client, cap: i64) -> Result<Value
 /// `judge_batch` anchors compared against the whole graph and at most that
 /// many proposals filed.
 pub(crate) async fn analyzer_duplicate_tick(
-    service: &Service,
+    cfg: &DeepDreamConfig,
     ready: &Ready,
 ) -> Result<Value, ToolError> {
-    let cfg = &service.config.memory.deep_dream;
     if !cfg.judges_enabled {
         return Ok(json!({"fired": false, "reason": "judges_disabled"}));
     }
@@ -1258,7 +1257,8 @@ pub(crate) async fn deep(
     apply: bool,
     include_snippets: bool,
 ) -> Result<Value, ToolError> {
-    let out = deep_dream(service, ready, apply, include_snippets).await?;
+    let config = service.runtime_config();
+    let out = deep_dream(service, &config, ready, apply, include_snippets).await?;
     if crate::mutants::active("mcp-dream-deep-unbounded") {
         return Ok(Value::Object(out));
     }
@@ -1505,11 +1505,12 @@ fn plan(
 #[allow(clippy::result_large_err)]
 pub(crate) async fn deep_dream(
     service: &Service,
+    config: &Config,
     ready: &Ready,
     apply: bool,
     include_snippets: bool,
 ) -> Result<Map<String, Value>, ToolError> {
-    let cfg = service.config.memory.deep_dream.clone();
+    let cfg = config.deep_dream.clone();
     let client = ready.storage.client();
     let read_lock = ready.write.lock().await;
     let ld = crate::txn::with_client(client, |c| async move { load(c).await })
