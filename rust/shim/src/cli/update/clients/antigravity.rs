@@ -7,6 +7,7 @@
 //! configuration, or what every other client's registration agrees on. One
 //! that names another bank leaves the entry alone. Antigravity's own entry is
 //! never a source. The step runs last and touches no other client's file.
+use super::super::options::Origin;
 use super::super::{DAEMON_CONTAINER, Update, engine, seams, truthy};
 use super::result;
 use crate::cli::installer::antigravity::{
@@ -19,7 +20,6 @@ use crate::setup::codex;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-const RETRY: &str = "Retry: pseudolife-mcp update --clients-only";
 const ANY_BANK: &str = "<your bank's address>";
 
 /// The local bank as its running container is configured.
@@ -57,8 +57,6 @@ enum Held {
 /// there is none: that matters only to a bank that asks for one.
 struct Known {
     url: String,
-    /// The bank of this machine's own container.
-    own: bool,
     token: Result<String, Missing>,
 }
 
@@ -75,6 +73,36 @@ enum Missing {
     Unanswered(String),
     /// Nothing is missing.
     Nothing(String),
+}
+
+/// The command that repeats this step, with the address this run was given: a
+/// client machine may have no other record of it, or one of another bank.
+/// One that is no plain address can hold a credential and is not shown.
+fn again(origin: Origin, url: &str) -> String {
+    let command = "pseudolife-mcp update --clients-only";
+    match crate::daemon_url::validate(url) {
+        Ok(url) if origin != Origin::Default => {
+            format!("{command} --daemon-url {}", entry::argument(&url))
+        }
+        _ => command.to_owned(),
+    }
+}
+
+/// For a bank that asks for no token. Only the user decides on an entry that
+/// Antigravity's own environment could give another bank's token, and
+/// `connect` refuses such a bank on another machine.
+fn open_bank(url: &str) -> String {
+    if crate::daemon_url::is_loopback(url) {
+        format!(
+            "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. To use this bank anyway: pseudolife-mcp connect {} --client antigravity",
+            entry::argument(url)
+        )
+    } else {
+        format!(
+            "the bank at {url} asks for no token, and such a bank must not be reached over a network, so Antigravity's entry was not changed. Once the bank has a token: {}",
+            entry::connect_command(url, None)
+        )
+    }
 }
 
 fn unknown(why: String, url: &str) -> Missing {
@@ -305,10 +333,20 @@ impl Probe for Http {
     }
 }
 
-/// What this machine's own configuration agrees on. Nothing is sent.
-fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Known, Missing> {
+/// What this machine's own configuration agrees on. Nothing is sent. An entry
+/// of our own already names its bank, `named`, so a command to finish it never
+/// names another one, not even another spelling: `localhost` can be another
+/// bank than 127.0.0.1.
+fn known(
+    named: Option<&str>,
+    local: Option<Local>,
+    voices: Result<Vec<Voice>, String>,
+) -> Result<Known, Missing> {
+    let any = named.unwrap_or(ANY_BANK);
     let voices = voices.map_err(|why| {
-        let url = local.as_ref().map_or(ANY_BANK, |local| &local.url);
+        let url = local
+            .as_ref()
+            .map_or(any, |local| named.unwrap_or(&local.url));
         unknown(
             format!("another client's registration could not be read ({why})"),
             url,
@@ -325,7 +363,7 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
     let Some((who, url)) = first else {
         return Err(unknown(
             "this machine does not know your bank's address and token".into(),
-            ANY_BANK,
+            any,
         ));
     };
     if let Some(other) = voices.iter().find(|voice| !same_bank(&voice.url, url)) {
@@ -334,33 +372,28 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
                 "this machine names two banks: {who} {url}, {} {}",
                 other.who, other.url
             ),
-            ANY_BANK,
+            any,
         ));
     }
     let url = url.to_owned();
-    let own = local.is_some();
     Ok(match local.map(|local| local.token) {
         Some(Ok(Some(token))) => Known {
-            own,
             url,
             token: Ok(token),
         },
         // Never another client's token when this bank gives each its own.
         Some(Err(why)) => Known {
-            own,
-            token: Err(unknown(why, &url)),
+            token: Err(unknown(why, named.unwrap_or(&url))),
             url,
         },
         Some(Ok(None)) | None => match shared_token(&voices, &url) {
             // A token goes only to the address its own registration names.
             Ok((url, token)) => Known {
-                own,
                 url,
                 token: Ok(token),
             },
             Err(why) => Known {
-                own,
-                token: Err(unknown(why, &url)),
+                token: Err(unknown(why, named.unwrap_or(&url))),
                 url,
             },
         },
@@ -408,15 +441,23 @@ fn shared_token(voices: &[Voice], url: &str) -> Result<(String, String), String>
         .ok_or(why)
 }
 
-fn unanswered(url: &str) -> String {
-    format!("the bank at {url} did not answer, so Antigravity's entry was not changed. {RETRY}")
-}
-
 /// The credential for an entry, once the bank itself has accepted it.
-fn checked(known: &Known, probe: &dyn Probe) -> Result<Credential, Missing> {
+fn checked(known: &Known, named: Option<&str>, probe: &dyn Probe) -> Result<Credential, Missing> {
     let url = &known.url;
-    let unanswered = || Missing::Unanswered(unanswered(url));
+    let unanswered = || {
+        Missing::Unanswered(format!(
+            "the bank at {url} did not answer, so Antigravity's entry was not changed."
+        ))
+    };
     if !probe.needs_token(url).ok_or_else(unanswered)? {
+        match named {
+            None => {}
+            Some(own) if own == url => return Err(Missing::Unknown(open_bank(own))),
+            // Under another spelling this can be another bank than the entry's.
+            Some(own) => {
+                return Err(unknown(format!("the bank at {url} asks for no token"), own));
+            }
+        }
         // An entry without a token file takes a token from Antigravity's own
         // environment, which may belong to another bank. So none is written:
         // at the default address the guide's two settings already do.
@@ -426,14 +467,7 @@ fn checked(known: &Known, probe: &dyn Probe) -> Result<Credential, Missing> {
                 "the bank at {url} asks for no token, so Antigravity needs no other settings"
             )));
         }
-        let then = if known.own {
-            "run the update again".to_owned()
-        } else {
-            entry::connect_command(url, None)
-        };
-        return Err(Missing::Unknown(format!(
-            "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. Give the bank a token first (docs/guide/configuration.md, \"Changing daemon bearer settings\"), then: {then}"
-        )));
+        return Err(Missing::Unknown(open_bank(url)));
     }
     let token = known.token.as_ref().map_err(Clone::clone)?;
     match probe.accepts(url, token) {
@@ -442,7 +476,7 @@ fn checked(known: &Known, probe: &dyn Probe) -> Result<Credential, Missing> {
         Answer::Accepted => Ok(Credential::Bank(Some(token.clone()))),
         Answer::Refused => Err(unknown(
             format!("the bank at {url} did not accept the token this machine has for it"),
-            url,
+            named.unwrap_or(url),
         )),
         Answer::Unclear => Err(unanswered()),
     }
@@ -455,6 +489,7 @@ fn step(
     local: impl Fn() -> Option<Local>,
     voices: impl Fn() -> Result<Vec<Voice>, String>,
     probe: &dyn Probe,
+    again: &str,
 ) -> Option<Value> {
     let found = match entry::inspect(config, &layout.launcher) {
         Ok(Entry::Absent) => return None,
@@ -469,7 +504,7 @@ fn step(
             return Some(result(
                 "left",
                 format!(
-                    "{} was not changed: {why}. Correct it in Antigravity, then run pseudolife-mcp update --clients-only",
+                    "{} was not changed: {why}. Correct it in Antigravity, then run {again}",
                     config.display()
                 ),
             ));
@@ -496,7 +531,7 @@ fn step(
                 ),
             ));
         }
-        Entry::Guide => known(local(), voices()),
+        Entry::Guide => known(None, local(), voices()),
         Entry::Installed(pair) => {
             // The bank decides whether our entry works, not what the other
             // clients hold: a token it accepts is nobody's to replace.
@@ -514,7 +549,7 @@ fn step(
                 return Some(current(pair));
             }
             let local = local().filter(|local| same_bank(&local.url, &pair.url));
-            let known = known(local, voices());
+            let known = known(Some(&pair.url), local, voices());
             if answer == Answer::Unclear {
                 let newer = known
                     .ok()
@@ -523,7 +558,7 @@ fn step(
                 return Some(result(
                     if newer { "failed" } else { "left" },
                     format!(
-                        "the bank at {} did not answer, so Antigravity's connection was not checked and its entry was not changed. {RETRY}",
+                        "the bank at {} did not answer, so Antigravity's connection was not checked and its entry was not changed. Retry: {again}",
                         pair.url
                     ),
                 ));
@@ -539,21 +574,29 @@ fn step(
             known
         }
     };
+    let named = match &found {
+        Entry::Installed(pair) => Some(pair.url.as_str()),
+        _ => None,
+    };
     let bank = known.and_then(|known| {
-        if let Entry::Installed(pair) = &found
-            && !same_bank(&known.url, &pair.url)
+        if let Some(own) = named
+            && !same_bank(&known.url, own)
         {
-            return Err(unknown(
-                format!("the other clients use {}", known.url),
-                &known.url,
-            ));
+            return Err(unknown(format!("the other clients use {}", known.url), own));
         }
-        let credential = checked(&known, probe)?;
+        let credential = checked(&known, named, probe)?;
         Ok((known.url, credential))
     });
     let (url, credential) = match bank {
         Ok(bank) => bank,
         Err(Missing::Unknown(why)) => {
+            // Pairing needs a bank with tokens, whatever the others use.
+            let why = match named {
+                Some(own) if held == Some(None) && probe.needs_token(own) == Some(false) => {
+                    open_bank(own)
+                }
+                _ => why,
+            };
             return Some(result(
                 "left",
                 match broken {
@@ -562,18 +605,10 @@ fn step(
                 },
             ));
         }
-        Err(Missing::Unanswered(why)) => return Some(result("failed", why)),
-        Err(Missing::Nothing(why)) => {
-            return Some(match broken {
-                Some(broken) => result(
-                    "left",
-                    format!(
-                        "{broken}, and {why}. To finish it: rerun the installer with Antigravity selected"
-                    ),
-                ),
-                None => result("current", why),
-            });
+        Err(Missing::Unanswered(why)) => {
+            return Some(result("failed", format!("{why} Retry: {again}")));
         }
+        Err(Missing::Nothing(why)) => return Some(result("current", why)),
     };
     let base = match entry::local_token_base(config) {
         Ok(base) => base,
@@ -605,7 +640,7 @@ fn step(
             format!("Antigravity now uses {url}; restart it or refresh its MCP servers"),
         ),
         Err(Refusal::Left(why)) => result("left", why),
-        Err(Refusal::Failed(why)) => result("failed", format!("{why} {RETRY}")),
+        Err(Refusal::Failed(why)) => result("failed", format!("{why} Retry: {again}")),
     })
 }
 
@@ -694,7 +729,8 @@ impl Update {
             let found = voices(&config)?;
             Ok(settle(found, || self.container_here()))
         };
-        step(&config, &layout, local, voices, &Http)
+        let again = again(self.o.origin, &self.o.daemon_url);
+        step(&config, &layout, local, voices, &Http, &again)
     }
 }
 

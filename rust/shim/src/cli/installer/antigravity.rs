@@ -355,9 +355,23 @@ pub(in crate::cli) fn inspect(config: &Path, launcher: &Path) -> Result<Entry, S
     ))
 }
 
+/// An address as one argument of a printed command. A shell can expand the
+/// brackets of `[::1]`, and `cmd` knows only double quotes, which work in all.
+pub(in crate::cli) fn argument(url: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || ":/._-".contains(c);
+    if url.starts_with('<') || url.chars().all(plain) {
+        url.to_owned()
+    } else if url.chars().all(|c| plain(c) || "[]".contains(c)) {
+        format!("\"{url}\"")
+    } else {
+        crate::cli::update::seams::quote(url)
+    }
+}
+
 /// The command that points a hand-written entry at the bank at `url`: with
 /// the token file already chosen for it, else by pairing this machine.
 pub(in crate::cli) fn connect_command(url: &str, file: Option<&Path>) -> String {
+    let url = argument(url);
     match file {
         Some(file) => format!(
             "pseudolife-mcp connect {url} --token-file {} --client antigravity",
