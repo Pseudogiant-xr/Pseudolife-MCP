@@ -730,16 +730,13 @@ async fn health_says_which_sign_ins_the_daemon_offers() {
 /// Issue, redeem at another loopback alias, use at once, list (with
 /// `current`), revoke, and the re-pair that signs a paired machine's
 /// session out: on the test bank.
-/// The test bank (`PL_W1A_TEST_DSN`) with its v59 tables, or `None` (and a
-/// note) when there is none.
-async fn test_bank() -> Option<(String, tokio_postgres::Client, tokio::task::JoinHandle<()>)> {
+/// The test bank (`PL_W1A_TEST_DSN`) with its v59 tables; a missing bank or
+/// table panics, so a run without one cannot pass.
+async fn test_bank() -> (String, tokio_postgres::Client, tokio::task::JoinHandle<()>) {
     let dsn = std::env::var("PL_W1A_TEST_DSN")
         .ok()
-        .filter(|d| !d.is_empty());
-    let Some(dsn) = dsn else {
-        eprintln!("PL_W1A_TEST_DSN unset: skipping database test");
-        return None;
-    };
+        .filter(|d| !d.is_empty())
+        .expect("PL_W1A_TEST_DSN must name a disposable bank");
     let (c, t) = db_connect(&dsn).await;
     let present: bool = c
         .query_one(
@@ -749,11 +746,8 @@ async fn test_bank() -> Option<(String, tokio_postgres::Client, tokio::task::Joi
         .await
         .unwrap()
         .get(0);
-    if !present {
-        eprintln!("console_sessions absent (bank below v59): skipping");
-        return None;
-    }
-    Some((dsn, c, t))
+    assert!(present, "the bank has no console_sessions table (v59)");
+    (dsn, c, t)
 }
 
 async fn db_connect(dsn: &str) -> (tokio_postgres::Client, tokio::task::JoinHandle<()>) {
@@ -766,10 +760,9 @@ async fn db_connect(dsn: &str) -> (tokio_postgres::Client, tokio::task::JoinHand
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_link_sign_in_list_and_revoke() {
-    let Some((dsn, c, t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, t) = test_bank().await;
     let browser = "rs59-browser-token";
     c.execute(
         "DELETE FROM console_sessions WHERE token_hash = $1",
@@ -955,10 +948,9 @@ async fn link_from(app: &Arc<App>, origin: &str) -> String {
 /// shown, bare or lower-cased), browser token or issuing token in any
 /// column of either table.
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_each_loopback_alias_redeems_and_only_hashes_are_stored() {
-    let Some((dsn, c, t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, t) = test_bank().await;
     let browsers = ["rs59-alias-browser-1", "rs59-alias-browser-2"];
     let hashes: Vec<String> = browsers.iter().map(|b| sha(b)).collect();
     c.execute(
@@ -1091,10 +1083,9 @@ where
 /// redemption is inside its transaction when the request is dropped) is
 /// still signed in: the session commits and the daemon's view holds it.
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_redemption_the_client_abandons_still_signs_in() {
-    let Some((dsn, c, t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, t) = test_bank().await;
     let browser = "rs59-abandoned-redeem-browser";
     c.execute(
         "DELETE FROM console_sessions WHERE token_hash = $1",
@@ -1161,10 +1152,9 @@ async fn db_a_redemption_the_client_abandons_still_signs_in() {
 /// revocation is inside its transaction when the request is dropped) still
 /// signs the session out: the revocation commits and the view drops it.
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_revocation_the_client_abandons_still_signs_out() {
-    let Some((dsn, c, t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, t) = test_bank().await;
     let browser = "rs59-abandoned-revoke-browser";
     c.execute(
         "DELETE FROM console_sessions WHERE token_hash = $1",

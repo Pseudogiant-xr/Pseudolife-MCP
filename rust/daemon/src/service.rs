@@ -3551,10 +3551,10 @@ mod tests {
     /// the second writer (`--other-writer`, `--hold-lease`) and the
     /// per-phase database dumps, identically for the Python arm.
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_writer_session_phases() {
-        let Ok(dsn) = std::env::var("PL_PGS_WRITER_DSN") else {
-            return;
-        };
+        let dsn = std::env::var("PL_PGS_WRITER_DSN")
+            .expect("writer_session_cases.py supplies the bank in PL_PGS_WRITER_DSN");
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed
