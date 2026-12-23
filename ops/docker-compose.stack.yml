@@ -15,8 +15,8 @@
 # named literally (moved by each version cut) so a stale PSEUDOLIFE_IMAGE_TAG
 # never moves a bank back; a redeploy with a new release's file recreates
 # PostgreSQL on that release's image, on the same volume.
-# Back up first: a redeploy takes no backup, and a new daemon may put stored
-# rows right when it starts. Run `pseudolife-mcp backup` on the Docker host.
+# At its first start a new daemon may put stored rows right: it deletes only
+# duplicate rows, and older values stay as history.
 # An existing bank moves to it with pseudolife-mcp update, never by
 # redeploying this file over a Python stack: docs/guide/install-and-move.md.
 name: pseudolife-mcp

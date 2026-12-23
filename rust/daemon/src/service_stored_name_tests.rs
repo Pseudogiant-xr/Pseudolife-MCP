@@ -2315,9 +2315,11 @@ async fn db_the_repair_keeps_every_value() {
             bank.add(entity, member).await;
         }
         bank.remove(entity, "gamma").await;
-        for (value, now) in [("1", 1000.0), ("2", 2000.0)] {
-            bank.world(entity, value, now).await;
-            bank.lesson(entity, &format!("measure {value}"), now).await;
+        // Two values of one time, which only their text tells apart.
+        for value in ["1", "2"] {
+            bank.world(entity, value, 1000.0).await;
+            bank.lesson(entity, &format!("measure {value}"), 1000.0)
+                .await;
         }
     }
     // Each row again under another name, as an earlier version left them,
@@ -2327,11 +2329,20 @@ async fn db_the_repair_keeps_every_value() {
     }
     bank.set(MICRO, "third").await;
     bank.remove(MICRO, "alpha").await;
-    bank.forget("world", MICRO).await;
+    bank.forget("world", ASCII).await;
     bank.lesson(MICRO, "measure 3", 3000.0).await;
+    // A lesson one of whose rows was retired with its note.
+    bank.shadow
+        .exec(&format!(
+            "UPDATE lessons SET status = 'retired', superseded_at = 4000, \
+             superseded_by_value = 'source_forgotten' WHERE entity = '{ASCII}' \
+             AND status = 'current' AND entity_norm <> '{ASCII_NAME}'"
+        ))
+        .await;
     for (table, value, old) in [
         ("facts", "third", "left as current"),
         ("facts", "beta", "BETA"),
+        ("world_facts", "2", "left as current"),
         ("lessons", "measure 3", "measure 0"),
     ] {
         bank.leave_behind(table, MICRO, value, old, "latency-once-more")
