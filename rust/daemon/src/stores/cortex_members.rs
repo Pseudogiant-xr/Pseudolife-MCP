@@ -10,7 +10,7 @@
 //! ported for the dream's member ops, which reach them through
 //! `set_members::set_add` and `set_members::set_remove`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 
 use super::cortex::{CortexRecord, CortexStore, SlotKey, py_isspace, slot_key};
 use super::cortex_write::{
-    FactWrite, LogAnchor, LogRow, add_unique, clean_prov, direct_backed, mark_new_record,
-    mark_tier, norm_support, norm_value, py_max, py_min, rank, union_prov,
+    DIRECT_TIERS, FactWrite, LogAnchor, LogRow, add_unique, clean_prov, direct_backed,
+    mark_new_record, mark_tier, norm_support, norm_value, py_max, py_min, rank, union_prov,
 };
 use crate::labels::Resolved;
 
@@ -203,6 +203,70 @@ fn member_record(
     };
     rec.refresh_derived();
     rec
+}
+
+/// At load: a member current twice in one slot (the same `norm_value`, no
+/// copy that `stored_rows::older_copies` could tell apart) becomes one
+/// record, or every later save of the list would break the unique index
+/// (#2485). The most recently confirmed stays (of equally recent ones the
+/// later, as `CortexStore::reindex` keeps it) and takes the other's support
+/// and provenance; the other leaves no "removed" history, since nobody
+/// removed it. Returns the slots changed.
+pub(crate) fn merge_repeated_members(records: &mut Vec<CortexRecord>) -> BTreeSet<SlotKey> {
+    let mut kept: HashMap<(SlotKey, String), usize> = HashMap::new();
+    let mut gone: Vec<(usize, usize)> = Vec::new();
+    for i in 0..records.len() {
+        let r = &records[i];
+        if r.status != "current" || r.kind != "member" {
+            continue;
+        }
+        let slot = (r.key.clone(), norm_value(&r.value));
+        match kept.get(&slot).copied() {
+            None => {
+                kept.insert(slot, i);
+            }
+            Some(k) if r.last_confirmed >= records[k].last_confirmed => {
+                gone.push((k, i));
+                kept.insert(slot, i);
+            }
+            Some(k) => gone.push((i, k)),
+        }
+    }
+    let mut slots = BTreeSet::new();
+    for &(from, into) in &gone {
+        let other = records[from].clone();
+        slots.insert(other.key.clone());
+        absorb(&mut records[into], &other);
+    }
+    super::stored_rows::without(records, &gone.into_iter().map(|(from, _)| from).collect());
+    slots
+}
+
+/// Join `other`'s backing to `rec`: both record the same member. A user or
+/// action tier either holds from a direct write stays direct.
+fn absorb(rec: &mut CortexRecord, other: &CortexRecord) {
+    let direct = |r: &CortexRecord, tier: &str| {
+        r.support.iter().any(|s| s == tier) && !r.provenance.contains(&format!("dream:{tier}"))
+    };
+    let direct: Vec<&str> = DIRECT_TIERS
+        .into_iter()
+        .filter(|t| direct(rec, t) || direct(other, t))
+        .collect();
+    union_prov(rec, &other.provenance);
+    for mark in other.provenance.iter().filter(|p| p.starts_with("dream:")) {
+        add_unique(&mut rec.provenance, mark);
+    }
+    super::sources::merge(
+        &mut rec.provenance,
+        &super::sources::Source::Carry(other.provenance.clone()),
+    );
+    for tier in &other.support {
+        add_unique(&mut rec.support, tier);
+    }
+    for tier in direct {
+        mark_tier(rec, tier, false);
+    }
+    rec.confidence = py_min(1.0, py_max(rec.confidence, other.confidence));
 }
 
 impl CortexStore {
