@@ -22,7 +22,7 @@ def test_committed_config_knob_golden_matches_the_recorded_fixture():
     # It stays a hand edit, also when a model added to
     # ops/extractor_catalogue.toml moves the Extractor panel's suggestions.
     assert digest == "6ade8c0a0b1bd71e0124482fe32acd8a61a6a4e803555a64944e1fbc7bb9f63f", (
-        "rust/daemon/harness/goldens/config-knobs.json changed, and the daemon compiles it in. Review its "
+        "rust/daemon/src/config_io/config-knobs.json changed, and the daemon compiles it in. Review its "
         "diff, and check its recorded sections with the native recorder (gen_config_knobs.py). If the "
         f"change is intended, set this pin by hand to {digest}: the SHA-256 of the file's text with LF "
         "line endings, as this test reads it.")
