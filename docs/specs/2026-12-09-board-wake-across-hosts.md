@@ -655,6 +655,10 @@ under the maintainer's delegation of 10 December 2026):
   what it does not recognise and a foreign principal must never be able to
   strip another's route (the conductor's ruling under the maintainer's
   delegation of 10 December 2026, made during the phase 1 build).
+  Within one principal the board takes a session's word for the thread it
+  runs in: the route, and since #2478 the mail that other agents left
+  waiting for the thread's earlier session, follow what its attach says.
+  Neither crosses to another principal.
 - **A foreign holder that never returns is an accepted gap** (§9
   question 11, the conductor's ruling under the maintainer's delegation
   of 10 December 2026). Phase 2a adds no mechanism: no expiry, Console
