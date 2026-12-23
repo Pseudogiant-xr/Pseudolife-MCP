@@ -1,10 +1,10 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
-  "note": "The atlas follows the native Rust implementation. The 0.31.0 check covered changes since v0.30.0, including Console sign-in, board delivery, remote client updates and retrieval reports.",
-  "version": "0.31.0",
+  "note": "The atlas follows the native Rust implementation. The 0.32.0 check covered changes since v0.31.0, including the replacement of retired GPT dreamer models, Google Antigravity setup and the conductor's brief at session start.",
+  "version": "0.32.0",
   "schema": 62,
-  "verified": "2026-12-20"
+  "verified": "2026-12-23"
  },
  "groups": {
   "clients": {
