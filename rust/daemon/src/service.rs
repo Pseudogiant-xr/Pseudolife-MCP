@@ -1018,6 +1018,7 @@ impl Service {
             return Ok(());
         };
         let fresh = Arc::new(fresh);
+        crate::episodes::writer_session_replaced();
         inner.storage = Some(fresh.clone());
         let republished = inner
             .ready
@@ -1747,7 +1748,7 @@ fn stale_dims_text(
 
 #[cfg(test)]
 #[path = "service_shadow_tests.rs"]
-mod shadow_refresh_tests;
+pub(crate) mod shadow_refresh_tests;
 
 #[cfg(test)]
 mod tests {

@@ -22,7 +22,7 @@ use crate::embed::Embedder;
 use crate::mcp::dispatch::{CallIdentity, ToolCall, registry};
 use crate::service::{Ready, Service};
 
-fn fixture_dsn() -> String {
+pub(crate) fn fixture_dsn() -> String {
     let dsn = crate::bank_for_tests::SERVICE.dsn();
     let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
     assert!(
@@ -40,11 +40,12 @@ fn fixture_dsn() -> String {
 /// would read its `config.yaml`, in a data directory of its own (where a
 /// live Console patch writes).
 pub(crate) struct Fixture {
-    pub app: crate::http::App,
+    pub app: Arc<crate::http::App>,
     pub svc: Arc<Service>,
     pub ready: Arc<Ready>,
     label: String,
     dir: PathBuf,
+    dsn: String,
 }
 
 impl Drop for Fixture {
@@ -56,6 +57,12 @@ impl Drop for Fixture {
 }
 
 pub(crate) async fn open(label: &str, yaml: &str) -> Fixture {
+    open_at(label, yaml, fixture_dsn()).await
+}
+
+/// [`open`] with the daemon's sessions on `dsn`, another address of the
+/// fixture bank (a test's proxy in front of it).
+pub(crate) async fn open_at(label: &str, yaml: &str, dsn: String) -> Fixture {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -66,12 +73,11 @@ pub(crate) async fn open(label: &str, yaml: &str) -> Fixture {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.yaml"), yaml).unwrap();
-    boot(label, dir).await
+    boot(label, dir, dsn).await
 }
 
 /// A service booted from `dir/config.yaml` over the fixture bank.
-async fn boot(label: &str, dir: PathBuf) -> Fixture {
-    let dsn = fixture_dsn();
+async fn boot(label: &str, dir: PathBuf, dsn: String) -> Fixture {
     let model =
         PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));
     let path = dir.join("config.yaml");
@@ -92,25 +98,26 @@ async fn boot(label: &str, dir: PathBuf) -> Fixture {
     let principals = Arc::new(crate::auth::PrincipalStore::new());
     let board = Arc::new(crate::board::Board::new(
         service.config.coordination.clone(),
-        dsn,
+        dsn.clone(),
         service.clone(),
         principals.clone(),
     ));
     service.install(&board);
     let ready = service.ensure_init().await.unwrap();
-    let app = crate::http::App::new(
+    let app = Arc::new(crate::http::App::new(
         service.clone(),
         crate::auth::EnvTokens::from_lookup(&|_| None),
         principals,
         None,
         board,
-    );
+    ));
     Fixture {
         app,
         svc: service,
         ready,
         label: label.to_string(),
         dir,
+        dsn,
     }
 }
 
@@ -119,17 +126,27 @@ impl Fixture {
     /// saved or flushed), the service dropped, which closes its writer
     /// session and releases the bank, and a fresh service booted cold from
     /// the same `config.yaml` over the same bank. Panics if the old service
-    /// outlives its drop.
+    /// outlives its drop by more than the moment a task it fired takes to end.
     pub(crate) async fn reopen(mut self) -> Fixture {
         self.ready.writes.drain().await;
         let gone = Arc::downgrade(&self.svc);
-        let (label, dir) = (self.label.clone(), std::mem::take(&mut self.dir));
+        let (label, dir, dsn) = (
+            self.label.clone(),
+            std::mem::take(&mut self.dir),
+            self.dsn.clone(),
+        );
         drop(self);
+        for _ in 0..500 {
+            if gone.upgrade().is_none() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         assert!(
             gone.upgrade().is_none(),
             "the old service outlived its drop"
         );
-        boot(&label, dir).await
+        boot(&label, dir, dsn).await
     }
 }
 

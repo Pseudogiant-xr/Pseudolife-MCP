@@ -161,6 +161,16 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
+    # Issue #2506: a change to one episode writes the rows PostgreSQL is not
+    # known to hold, and leaves the bank as rewriting every row did.
+    "episodes::save_tests::a_new_session_costs_the_same_whatever_the_bank_holds",
+    "episodes::save_tests::a_start_that_was_not_saved_is_saved_by_the_next_change",
+    "episodes::save_tests::a_start_whose_commit_went_unanswered_is_neither_lost_nor_repeated",
+    "episodes::save_tests::an_idle_close_whose_answer_was_lost_is_saved_by_the_next_change",
+    "episodes::save_tests::rows_lost_while_disconnected_come_back_with_the_next_change",
+    "episodes::save_tests::a_shadow_reloads_what_a_save_wrote",
+    "episodes::save_tests::a_dropped_write_is_made_again_even_when_the_change_was_undone",
+    "episodes::save_tests::any_sequence_leaves_the_bank_as_rewriting_every_row_did",
 )
 
 
