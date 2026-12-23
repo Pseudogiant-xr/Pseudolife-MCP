@@ -259,8 +259,11 @@ set up with a copied token included):
 
 ```bash
 pseudolife-mcp pair http://100.64.0.2:8765 7K3Q-M9XA-2PDF
-pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point every client except Google Antigravity
+pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point the registered clients
 ```
+
+`connect` needs a registered client that it can re-point. For Google
+Antigravity, use [its own steps](providers.md#gemini-cli) instead.
 
 `pair` mints the bearer token on the new machine, writes it to an
 owner-only `~/.pseudolife-mcp/<principal>.token` (never replacing an
@@ -423,9 +426,10 @@ Pair it: run `pseudolife-mcp invite <name>` on the daemon host, then give
 the code to the installer below (`--pairing-code` / `-PairingCode`, or
 pasted where it asks for the token), or, where the shim is installed, run
 `pseudolife-mcp pair <url> --read-code`, or `pseudolife-mcp connect <url>
---read-code` to also re-point the clients already registered, except Google
-Antigravity ([Adding a machine](#adding-a-machine-invite-and-pair)). Pairing
-writes the token file for you. A token pasted or copied from the daemon's environment still
+--read-code` to also re-point the clients already registered, except [Google
+Antigravity](providers.md#gemini-cli) ([Adding a
+machine](#adding-a-machine-invite-and-pair)). Pairing writes the token
+file for you. A token pasted or copied from the daemon's environment still
 works as the fallback, and the installer's closing lines then say how to
 pair if another machine uses the same token.
 

@@ -350,7 +350,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity when `~/.gemini/config` exists, or `generic` when none are found. | Explicit client flags |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun starts from the saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -1927,21 +1927,28 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Stop and remove the containers (volumes survive this).
+# 2. Write down the names of your volumes. Step 5 needs them, and step 3
+#    removes the containers that know them.
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
+# 3. Stop and remove the containers (volumes survive this).
 docker compose -f ops/docker-compose.yml down
-# 3. Remove the MCP registration.
+# 4. Remove the MCP registration.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
-# 4. Only when you're sure: delete the data volumes (THIS is the memory).
-#    If ops/.env sets PSEUDOLIFE_BANK_VOLUME or PSEUDOLIFE_STATE_VOLUME, your
-#    data is in the volume named there: put that name in the command instead.
-#    ops/migrate-pg18.ps1 also kept the bank's old volume as a copy. Delete that
-#    one too if you want nothing left.
-docker volume rm pseudolife-mcp-bank pseudolife-mcp-state
-# 5. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
+# 5. Only when you're sure: delete the data volumes (THIS is the memory).
+docker volume rm <bank volume from step 2> <state volume from step 2>
+# 6. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
 docker volume rm pseudolife-mcp_pseudolife_rust_models
 ```
+
+In the output of step 2, the bank is the line that ends in
+`/var/lib/postgresql` or `/var/lib/postgresql/data`, and the state is the line
+that ends in `/data` alone. The names are usually `pseudolife-mcp-bank` and
+`pseudolife-mcp-state`, but not on every install. If the bank's line starts
+with `bind`, the bank is in a folder of your own, and these steps leave it
+there. `ops/migrate-pg18.ps1` moved the bank to a new volume and kept the old
+one as a copy, which step 2 does not list: `docker volume ls` shows it.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with

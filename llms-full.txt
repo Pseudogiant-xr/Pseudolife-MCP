@@ -1097,7 +1097,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity when `~/.gemini/config` exists, or `generic` when none are found. | Explicit client flags |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun starts from the saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -2674,21 +2674,28 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Stop and remove the containers (volumes survive this).
+# 2. Write down the names of your volumes. Step 5 needs them, and step 3
+#    removes the containers that know them.
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
+# 3. Stop and remove the containers (volumes survive this).
 docker compose -f ops/docker-compose.yml down
-# 3. Remove the MCP registration.
+# 4. Remove the MCP registration.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
-# 4. Only when you're sure: delete the data volumes (THIS is the memory).
-#    If ops/.env sets PSEUDOLIFE_BANK_VOLUME or PSEUDOLIFE_STATE_VOLUME, your
-#    data is in the volume named there: put that name in the command instead.
-#    ops/migrate-pg18.ps1 also kept the bank's old volume as a copy. Delete that
-#    one too if you want nothing left.
-docker volume rm pseudolife-mcp-bank pseudolife-mcp-state
-# 5. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
+# 5. Only when you're sure: delete the data volumes (THIS is the memory).
+docker volume rm <bank volume from step 2> <state volume from step 2>
+# 6. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
 docker volume rm pseudolife-mcp_pseudolife_rust_models
 ```
+
+In the output of step 2, the bank is the line that ends in
+`/var/lib/postgresql` or `/var/lib/postgresql/data`, and the state is the line
+that ends in `/data` alone. The names are usually `pseudolife-mcp-bank` and
+`pseudolife-mcp-state`, but not on every install. If the bank's line starts
+with `bind`, the bank is in a folder of your own, and these steps leave it
+there. `ops/migrate-pg18.ps1` moved the bank to a new volume and kept the old
+one as a copy, which step 2 does not list: `docker volume ls` shows it.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with
@@ -14534,7 +14541,8 @@ created); the token itself never goes on the command line.
 If you migrated to **Google Antigravity**, open it once to create
 `~/.gemini/config`. Gemini CLI is optional. For a bank on this computer, run
 the installer of release 0.32.0 or newer. Name every app you use, because the
-list replaces the saved one:
+list replaces the saved one. For example, with Claude Code, Codex and
+Antigravity:
 
 ```bash
 ops/install.sh --client claude,codex,antigravity
@@ -14542,9 +14550,9 @@ ops/install.sh --client claude,codex,antigravity
 ```
 
 For a bank on another computer, use step 2 below. Without a client list, an
-unattended first install adds Antigravity when `~/.gemini/config` exists. A
-rerun adds it too, unless you chose the saved list yourself, by flag or at the
-prompt. The `all` alias still selects Claude Code, Codex and Gemini CLI.
+unattended first install with the default `shim` transport adds Antigravity when
+`~/.gemini/config` exists. A rerun adds it too, unless you chose the saved list
+yourself, by flag or at the prompt. The `all` alias still selects Claude Code, Codex and Gemini CLI.
 
 The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
@@ -14561,11 +14569,14 @@ address changed:
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added
    settings of your own to the entry, keep a copy of it.
-2. **Bank on this computer:** run the installer as above.
+2. **Bank on this computer:** run the installer as above. If you deployed the
+   bank with your own Compose stack, use [its client
+   command](install-and-move.md#deploy-and-connect-clients) with `--client antigravity`.
 
    **Bank on another computer:** run `pseudolife-mcp invite <new-name>` there,
    with a name that you have not used before. It prints a pairing code. Then
-   run here, with the bank's address, that code and the same name:
+   run this here, with your own values for `<url>` (the bank's address),
+   `<code>` and `<new-name>`:
 
    ```bash
    ops/install.sh --client-only --daemon-url <url> --client antigravity --pairing-code <code> --token-file ~/.pseudolife-mcp/<new-name>.token
@@ -16170,8 +16181,11 @@ set up with a copied token included):
 
 ```bash
 pseudolife-mcp pair http://100.64.0.2:8765 7K3Q-M9XA-2PDF
-pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point every client except Google Antigravity
+pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point the registered clients
 ```
+
+`connect` needs a registered client that it can re-point. For Google
+Antigravity, use [its own steps](providers.md#gemini-cli) instead.
 
 `pair` mints the bearer token on the new machine, writes it to an
 owner-only `~/.pseudolife-mcp/<principal>.token` (never replacing an
@@ -16334,9 +16348,10 @@ Pair it: run `pseudolife-mcp invite <name>` on the daemon host, then give
 the code to the installer below (`--pairing-code` / `-PairingCode`, or
 pasted where it asks for the token), or, where the shim is installed, run
 `pseudolife-mcp pair <url> --read-code`, or `pseudolife-mcp connect <url>
---read-code` to also re-point the clients already registered, except Google
-Antigravity ([Adding a machine](#adding-a-machine-invite-and-pair)). Pairing
-writes the token file for you. A token pasted or copied from the daemon's environment still
+--read-code` to also re-point the clients already registered, except [Google
+Antigravity](providers.md#gemini-cli) ([Adding a
+machine](#adding-a-machine-invite-and-pair)). Pairing writes the token
+file for you. A token pasted or copied from the daemon's environment still
 works as the fallback, and the installer's closing lines then say how to
 pair if another machine uses the same token.
 
