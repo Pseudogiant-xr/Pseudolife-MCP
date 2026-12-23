@@ -695,8 +695,12 @@ customised](providers.md#an-entry-you-customised) is never changed.
   layer, and a `PSEUDOLIFE_MCP_DAEMON_URL` in your shell environment. Edit
   those by hand.
 - **Claude Desktop's old entry name:** an entry that the installer wrote as
-  `pseudolife-memory` is moved like the others. It keeps that name until the
-  installer renames it.
+  `pseudolife-memory` changes only when you name the app and bring it a login:
+  `pseudolife-mcp connect <url> --read-code --client claude-desktop`, or
+  `--token-file <file>` in place of `--read-code`. For a bank without tokens,
+  `--client claude-desktop` is enough. In every other run the entry stays as it
+  is, and the output names the command. It keeps its name until the installer
+  renames it.
 - **Also re-pointed by the native client:**
   - **The Windows User-scope environment:** on Windows, a User-scope
     `PSEUDOLIFE_MCP_DAEMON_URL` that names another daemon is a `change` row

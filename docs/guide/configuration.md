@@ -512,9 +512,10 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    of its own too, under a different name
    ([its token file](providers.md#antigravitys-token-file)).
 3. It registers Claude Code with `PSEUDOLIFE_MCP_TOKEN_FILE` (re-read on every
-   call, so a rotation needs no restart), `PSEUDOLIFE_MCP_DAEMON_URL` and
-   `PSEUDOLIFE_AGENT_STATE_DIR` (`~/.pseudolife-mcp/claude-code-agents`, which
-   keeps a resumed session's board address), and Gemini CLI with the first two.
+   call, so a new token for the same bank needs no restart),
+   `PSEUDOLIFE_MCP_DAEMON_URL` and `PSEUDOLIFE_AGENT_STATE_DIR`
+   (`~/.pseudolife-mcp/claude-code-agents`, which keeps a resumed session's
+   board address), and Gemini CLI with the first two.
    Codex and Claude Desktop get their own credential files, as before.
 4. With the Claude Code plugin, it sets `PSEUDOLIFE_MCP_TOKEN_FILE` and
    `PSEUDOLIFE_MCP_DAEMON_URL` in the `env` block of `~/.claude/settings.json`.
@@ -527,7 +528,9 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
 
 When Claude Code, Codex, Gemini CLI, Claude Desktop or Google Antigravity is
 connected to another bank, the run leaves that app as it is, and its output
-says so.
+says so. After you move an app to another bank, close it and start it again,
+because an open session keeps the old address. The installer asks for a restart
+whenever it replaces the token in the token file of Claude Code or Gemini CLI.
 
 An existing install gets the same by re-running the installer. After it
 upgrades the shim behind an existing Claude Code registration, it adds the
