@@ -160,7 +160,8 @@ def rust_reads(paths: Iterable[str]) -> list[str]:
     literal in a .rs file under rust/ that ends in ``../<path>``, or in
     ``../<folder>`` for a folder above it, or that is exactly ``<path>`` (for
     a document in a folder; "README.md" alone names many a fixture's own
-    file). A path put together from smaller pieces is not seen."""
+    file). Not seen: a path put together from smaller pieces, and a crate's
+    own document named from inside the crate (``../README.md``)."""
     found = []
     for path in paths:
         folders = [str(parent) for parent in PurePosixPath(path).parents][:-1]

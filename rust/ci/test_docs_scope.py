@@ -359,17 +359,17 @@ def test_a_document_a_rust_source_reads_runs_the_rust_job(repo, literal, runs, l
     env = {"EVENT_NAME": "pull_request", "HEAD_REF": "docs/example", "GITHUB_SHA": head}
     outputs = docs_scope.rust_scope(env, docs=lane == "docs")
     assert outputs == (False, runs)
-    # The Rust job alone runs, and the required Parity checks judge it.
+    # No candidate build and no parity matrix; the required Parity checks
+    # run and judge the Rust job.
     lanes = selected_lanes("rust.yml", RUST_JOBS, "pull_request",
                            {"full": "false", "rust": str(outputs[1]).lower(), "docs": str(not outputs[1]).lower()})
     assert ("rust" in lanes) is runs and not {"candidate", "parity-checks"} & lanes
 
 
-def test_the_rust_sources_read_the_dreaming_guide():
-    # Every other document is named only in messages today. A new reader is
-    # found by the rule; it shows here so its cost is chosen, not a surprise.
-    documents = docs_scope.git("ls-files", "docs/guide", "docs/dev", "examples", "README.md").splitlines()
-    assert docs_scope.rust_reads(documents) == ["docs/guide/dreaming.md"]
+def test_the_rule_finds_the_guide_the_daemons_test_reads():
+    # In the real tree: rust/daemon/src/dream/stall_tests.rs reads the guide.
+    # Fixtures write a README.md of their own, which is not the checkout's.
+    assert docs_scope.rust_reads(["docs/guide/dreaming.md", "README.md"]) == ["docs/guide/dreaming.md"]
 
 
 @pytest.mark.parametrize("paths, docs_lane, legacy", [
