@@ -18,6 +18,7 @@ mod unattended;
 mod windows_job;
 
 use super::lease::lock as os_lock;
+use clients::address::Named;
 pub(crate) use clients::stale_hook_approval_notice;
 pub(crate) use options::Options;
 use seams::{Environment, compose_args, compose_environment, display, stamp, tree_state};
@@ -306,6 +307,10 @@ type CommandProbe = fn(&[String]) -> (i32, String);
 pub(crate) type CommandScript = Box<dyn Fn(&[String]) -> (i32, String) + Send + Sync>;
 
 pub(crate) struct Update {
+    /// What the clients' registrations named, for a later error.
+    clients_say: Option<String>,
+    #[cfg(test)]
+    clients_probe: Option<Named>,
     pub o: Options,
     pub report: Report,
     pub docker: String,
@@ -600,6 +605,9 @@ impl Update {
             handover_port: 5432,
             ownership_changes: vec![],
             archive_with_helper: false,
+            clients_say: None,
+            #[cfg(test)]
+            clients_probe: None,
             tunnel_probe: tunnel_guard::probe,
             tunnel_checked: false,
             tunnel_refused: None,
@@ -799,26 +807,39 @@ impl Update {
             self.o.origin != options::Origin::Saved,
         )
     }
-    pub fn daemon_present(&self) -> Result<bool> {
-        // `update_cli`: `if not which(self.docker) and self.docker == "docker"`
-        // is a client install; `which` finds only an absolute PATH entry's
-        // docker, never one in the current directory.
-        if self.docker == "docker"
-            && crate::cli::program_lookup::find_program_path("docker").is_none()
-        {
-            return Ok(false);
-        }
-        let (code, out) = self.docker_call(&["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]);
+    /// `update_cli`: `if not which(self.docker) and self.docker == "docker"`
+    /// is a client install; `which` finds only an absolute PATH entry's
+    /// docker, never one in the current directory.
+    pub(crate) fn docker_installed(&self) -> bool {
+        self.docker != "docker" || crate::cli::program_lookup::find_program_path("docker").is_some()
+    }
+    /// Whether the engine that `options` name has the daemon's container;
+    /// `None` when it did not say.
+    pub(crate) fn container_at(&self, options: &[&str]) -> Option<bool> {
+        let call = [options, &["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]].concat();
+        let (code, mut out) = self.docker_call(&call);
         if code == 0 {
-            return Ok(true);
+            return Some(true);
+        }
+        // For a container it does not know, Docker prints an empty line and
+        // puts the reason on stderr, which `docker_call` drops for the line.
+        if out.trim().is_empty() {
+            let call: Vec<_> = call.iter().map(|arg| arg.to_string()).collect();
+            out = self.command_stderr(&call, None, 60).1;
         }
         // Missing Docker and a confirmed absent container both mean a native
         // client install. An unavailable Docker engine never means absence.
-        if out.contains("missing executable")
+        let absent = out.contains("missing executable")
             || out.to_ascii_lowercase().contains("no such object")
-            || out.to_ascii_lowercase().contains("no such container")
-        {
+            || out.to_ascii_lowercase().contains("no such container");
+        absent.then_some(false)
+    }
+    pub fn daemon_present(&self) -> Result<bool> {
+        if !self.docker_installed() {
             return Ok(false);
+        }
+        if let Some(present) = self.container_at(&[]) {
+            return Ok(present);
         }
         if reqwest::Url::parse(&self.o.daemon_url)
             .ok()
@@ -852,11 +873,11 @@ impl Update {
             return Ok("client".into());
         }
         let tier = self.detect_tier();
-        if !self.o.clients_only
-            || self.o.origin != options::Origin::Default
-            || matches!(&tier, Ok(t) if t == "docker")
-        {
+        if self.o.origin != options::Origin::Default || matches!(&tier, Ok(t) if t == "docker") {
             return tier;
+        }
+        if !self.o.clients_only {
+            return self.address_from_clients(tier);
         }
         // A local container wins. Only the client health probe needs the
         // saved origin. Never import a credential or change the process env.
@@ -875,7 +896,7 @@ impl Update {
             codex::resolved_path(&path).map_err(|_| UpdateError::usage(
                 "The saved Codex connection path is broken or unavailable. Restore the target or retry with --daemon-url http(s)://<host>:<port> for the intended daemon. Nothing was changed",
             ))?;
-            return tier;
+            return self.address_from_clients(tier);
         };
         let origin = codex::validated_daemon_url(&url).map_err(|_| invalid())?;
         let parsed = reqwest::Url::parse(&origin).map_err(|_| invalid())?;
@@ -890,6 +911,37 @@ impl Update {
         self.o.daemon_url = origin;
         self.o.origin = options::Origin::Saved;
         Ok("client".into())
+    }
+    /// For a client machine that was given no address: the one address all its
+    /// clients name. Otherwise everything stays as it was, and the error that
+    /// follows says what was found.
+    fn address_from_clients(&mut self, tier: Result<String>) -> Result<String> {
+        // A silent Docker may hold the bank. A check and a daemon update act
+        // on no client, so what the clients name does not concern them.
+        if tier.is_err() || self.o.check || self.o.daemon_only {
+            return tier;
+        }
+        self.clients_say = Some(match self.clients_address() {
+            Named::One(url) => {
+                let say = format!("The clients on this machine name {url}");
+                self.o.daemon_url = url;
+                self.o.origin = options::Origin::Saved;
+                say
+            }
+            Named::Not(found) => found,
+        });
+        tier
+    }
+    fn clients_address(&self) -> Named {
+        #[cfg(test)]
+        if let Some(named) = &self.clients_probe {
+            return named.clone();
+        }
+        // A test never reads this account's own registrations.
+        if cfg!(test) {
+            return Named::Not("No client was asked".into());
+        }
+        clients::address::named()
     }
     pub fn target_version(&mut self) -> Result<Option<String>> {
         if self.o.tag.is_none()
@@ -1209,7 +1261,7 @@ impl Update {
         let options = self.o.clone();
         let mut outcome = None;
         let mut shim_printed = false;
-        let report = if handoff::hands_off(repo, &self.o.handoff) {
+        let mut report = if handoff::hands_off(repo, &self.o.handoff) {
             let daemon_url = self.o.daemon_url.clone();
             // PowerShell runs a quoted path only after its call operator.
             let retry_program = std::env::current_exe()
@@ -1277,8 +1329,24 @@ impl Update {
             self.fold_handoff(report, outcome);
             return;
         }
+        // Last, so nothing here can hold up another client's step. A failed
+        // hand-off leaves it to the new runtime like the other steps.
+        if report.get("handoff").is_none()
+            && let Some(step) = self.antigravity()
+        {
+            report["antigravity"] = step;
+            report["ok"] = json!(clients::ladder_ok(&report));
+        }
         if !self.o.as_json {
-            for name in ["shim", "handoff", "plugin", "codex", "autostart", "tunnel"] {
+            for name in [
+                "shim",
+                "handoff",
+                "plugin",
+                "codex",
+                "autostart",
+                "tunnel",
+                "antigravity",
+            ] {
                 if name == "shim" && shim_printed {
                     continue;
                 }
@@ -1291,6 +1359,18 @@ impl Update {
                 }
             }
         }
+        self.finish_client_steps(report);
+    }
+    /// The Antigravity step on a host whose daemon needs no update.
+    pub(crate) fn antigravity_alone(&mut self) {
+        let Some(step) = self.antigravity() else {
+            return;
+        };
+        if !self.o.as_json {
+            print_row("antigravity", &step);
+        }
+        let mut report = json!({"antigravity": step});
+        report["ok"] = json!(clients::ladder_ok(&report));
         self.finish_client_steps(report);
     }
     fn client_steps_only(&self) -> bool {
@@ -1358,7 +1438,14 @@ impl Update {
             )));
         }
         let health = self.daemon_health();
-        let target = client_release_target(health.as_ref(), self.o.tag.as_deref())?;
+        let target = client_release_target(health.as_ref(), self.o.tag.as_deref()).map_err(
+            |mut error| {
+                if let Some(found) = self.clients_say.as_ref().filter(|_| health.is_none()) {
+                    error.message = format!("{}. {found}", error.message);
+                }
+                error
+            },
+        )?;
         let current = health.as_ref().and_then(|h| h["version"].as_str());
         self.refuse_downgrade(current, &target)?;
         self.refuse_checkout_shadow(&target)?;

@@ -1,4 +1,6 @@
 //! Native client update ladder; user approvals remain user-owned.
+pub(super) mod address;
+mod antigravity;
 mod autostart;
 #[cfg(test)]
 mod autostart_restart_tests;
@@ -113,7 +115,7 @@ fn retired_tunnel(home: &Path) -> Option<Value> {
 
 /// The ladder passes unless a step failed; `stale`, `skipped` and the
 /// other states are reported, not failures.
-fn ladder_ok(report: &Value) -> bool {
+pub(super) fn ladder_ok(report: &Value) -> bool {
     report
         .as_object()
         .unwrap()

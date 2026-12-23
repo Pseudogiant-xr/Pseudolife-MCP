@@ -1677,7 +1677,9 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
                 old_path = Path(local_entry["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"])
                 old_path.rename(tmp_path / f"lost-{loss}.token")
                 # The path alone conveys no authority to supply a new token.
-                marker = old_path.with_suffix(".owner")
+                # The receipt spells paths in lowercase on Windows.
+                marker, = (receipt for receipt in local.parent.glob("antigravity-entry.*.owner")
+                           if str(json.loads(receipt.read_bytes())["file"]).lower() == str(old_path).lower())
                 retained = tmp_path / f"owner-{loss}"
                 marker.rename(retained)
                 untouched = config.read_bytes()
@@ -1729,6 +1731,207 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             assert not config.parent.exists()
         finally:
             bank.shutdown()
+
+
+def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
+    """`update` completes the guide's two-setting entry with what this machine
+    already knows, on a client machine and on the bank's own host, and follows
+    a new token of the local bank; so does an installer rerun (#2510)."""
+    import json
+    import secrets
+    import sys
+
+    from rust.ci import release_version
+    from tests.client_credentials_fixture import write_token_file
+    from tests.test_installer_existing_upgrade_native import _fixture_env
+
+    tmp_path = tmp_path.resolve()
+    if REAL is None:
+        candidate = os.environ.get("PSEUDOLIFE_RUST_BINARY")
+        if not candidate:
+            pytest.skip("requires the built native shim")
+        monkeypatch.setattr("tests.test_installer_native_client.REAL", Path(candidate).resolve())
+    version = release_version.read(ROOT)
+    monkeypatch.setattr("tests.test_installer_native_client.VERSION", version)
+    env = installer_sandbox.layout(_fixture_env(tmp_path), tmp_path)
+    home = tmp_path / "home"
+    launcher = Path(env["PSEUDOLIFE_SHIM_LAUNCHER"])
+    if os.name == "nt":
+        env["PROCESSOR_ARCHITECTURE"] = os.environ["PROCESSOR_ARCHITECTURE"]
+    release = tmp_path / "release"
+    _release(release, real=True)
+
+    class Bank(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            sent = self.headers.get("Authorization")
+            if sent:
+                self.server.credentials.add(sent)
+            asset = release / self.path.lstrip("/")
+            if self.path == "/health":
+                status, data = 200, json.dumps({"status": "ok", "version": version, "auth": True}).encode()
+            elif self.path.count("/") == 1 and asset.is_file():
+                status, data = 200, asset.read_bytes()
+            elif sent == f"Bearer {self.server.secret}":
+                status, data = 200, b'{"entries": []}'
+            else:
+                status, data = 401, b"{}"
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    name = "pseudolife-memory"
+    config = home / ".gemini/config/mcp_config.json"
+    config.parent.mkdir(parents=True)
+    guide = {"PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1"}
+
+    def write(entry_env, **extra):
+        entry = {"command": str(launcher), "args": [], "env": entry_env, **extra}
+        config.write_text(json.dumps({"mcpServers": {name: entry, "other": {"command": "other"}},
+                                      "keep": True}), encoding="utf-8")
+        return config.read_bytes()
+
+    def entry_env():
+        data = json.loads(config.read_bytes())
+        assert data["keep"] is True and data["mcpServers"]["other"] == {"command": "other"}
+        return data["mcpServers"][name]["env"]
+
+    with (ThreadingHTTPServer(("127.0.0.1", 0), Bank) as bank,
+          ThreadingHTTPServer(("127.0.0.1", 0), Bank) as other):
+        for server in (bank, other):
+            server.secret, server.credentials = secrets.token_hex(24), set()
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        url, elsewhere = (f"http://127.0.0.1:{server.server_port}" for server in (bank, other))
+        docker = {}  # No Docker: the environment has no PATH.
+
+        def update(expected=0, scope=("--clients-only",), address=True):
+            result = subprocess.run([str(REAL), "update", *scope, "--tag", version, "--json",
+                                     *(("--daemon-url", url) if address else ())],
+                                    env={**env, "PSEUDOLIFE_NATIVE_ARCHIVE_URL": url, **docker},
+                                    cwd=home, capture_output=True, text=True, timeout=300)
+            assert result.returncode == expected, result.stdout + result.stderr
+            leaked = any(server.secret in result.stdout + result.stderr for server in (bank, other))
+            assert not leaked
+            return json.loads(result.stdout)["clients"]["antigravity"]
+
+        try:
+            # The file a client-only setup gives Gemini CLI. No Docker here.
+            token = home / ".pseudolife-mcp/gemini.token"
+            token.parent.mkdir()
+            write_token_file(token, bank.secret)
+            gemini = home / ".gemini/settings.json"
+            gemini.write_text(json.dumps({"mcpServers": {name: {
+                "command": str(launcher), "env": {"PSEUDOLIFE_MCP_DAEMON_URL": url,
+                                                  "PSEUDOLIFE_MCP_TOKEN_FILE": str(token)}}}}), encoding="utf-8")
+            # A second client that names another bank stops it.
+            codex = home / "codex/config.toml"
+            codex.parent.mkdir()
+            codex.write_text(f"[mcp_servers.{name}]\ncommand = {json.dumps(str(launcher))}\n"
+                             f"env = {{ PSEUDOLIFE_MCP_DAEMON_URL = {json.dumps(elsewhere)} }}\n", encoding="utf-8")
+            before = write(guide)
+            left = update()
+            assert left["state"] == "left" and "pseudolife-mcp connect" in left["detail"], left
+            assert config.read_bytes() == before
+            assert not bank.credentials and not other.credentials
+            codex.unlink()
+            # Customised entries keep every byte.
+            for custom in (write(guide, disabled=False), write({**guide, "PSEUDOLIFE_MCP_TOKEN": "literal"})):
+                config.write_bytes(custom)
+                assert update()["state"] == "left"
+                assert config.read_bytes() == custom
+            running = tmp_path / "container.json"
+
+            def serve(secret):
+                bank.secret = secret
+                running.write_text(json.dumps([{
+                    "Config": {"Env": [f"PSEUDOLIFE_MCP_TOKEN={secret}"], "Labels": {}},
+                    "NetworkSettings": {"Ports": {"8765/tcp": [
+                        {"HostIp": "127.0.0.1", "HostPort": str(bank.server_port)}]}}}]), encoding="utf-8")
+
+            script = tmp_path / "fake_docker.py"
+            script.write_text(
+                "import json, os, sys\n"
+                f"running = {str(running)!r}\n"
+                "container = json.loads(open(running, encoding='utf-8').read()) if os.path.exists(running) else None\n"
+                "here = 'npipe:////./pipe/docker_engine' if sys.platform == 'win32' else 'unix:///run/docker.sock'\n"
+                # As the real command does for a container it does not know.
+                "if container is None and 'pseudolife-mcp-daemon' in sys.argv:\n"
+                "    print()\n"
+                "    sys.exit('error: no such object: pseudolife-mcp-daemon')\n"
+                "if sys.argv[1:] == ['--host', here, 'inspect', 'pseudolife-mcp-daemon']:\n"
+                "    print(json.dumps(container))\n"
+                "elif sys.argv[1:3] == ['context', 'inspect']:\n"
+                f"    print('ssh://elsewhere' if os.path.exists({str(tmp_path / 'remote')!r}) else here)\n"
+                "elif sys.argv[1:3] == ['inspect', '-f']:\n"
+                "    print('{\"org.pseudolife.engine\": \"rust\"}' if 'Labels' in sys.argv[3] else 'fixture')\n"
+                "else:\n"
+                "    sys.exit('fake docker: unexpected call')\n", encoding="utf-8")
+            if os.name == "nt":
+                program = tmp_path / "docker.cmd"
+                program.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+            else:
+                program = tmp_path / "docker"
+                program.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+                program.chmod(0o755)
+            # A client machine: the address and file Gemini CLI uses.
+            write(guide)
+            assert update()["state"] == "completed"
+            # Its own copy: the other client's file can change hands later.
+            copy = Path(entry_env()["PSEUDOLIFE_MCP_TOKEN_FILE"])
+            assert copy != token
+            held = copy.read_text(encoding="utf-8") == bank.secret
+            assert held
+            assert entry_env() == {**guide, "PSEUDOLIFE_MCP_DAEMON_URL": url, "PSEUDOLIFE_MCP_TOKEN_FILE": str(copy)}
+            settled = config.read_bytes()
+            assert update()["state"] == "current"
+            assert config.read_bytes() == settled
+            # Docker for other work, without the bank's container.
+            docker = {"PSEUDOLIFE_DOCKER": str(program)}
+            for scope in (("--clients-only",), ()):
+                write(guide)
+                assert update(scope=scope)["state"] == "completed"
+                # Without an address: the one its clients name.
+                assert update(scope=scope, address=False)["state"] == "current"
+            # The bank's own host: the token its container runs with.
+            gemini.unlink()
+            serve(secrets.token_hex(24))
+            # An engine on another machine publishes its ports there.
+            (tmp_path / "remote").touch()
+            before, sent = write(guide), len(bank.credentials)
+            assert update()["state"] == "left"
+            assert config.read_bytes() == before and len(bank.credentials) == sent
+            (tmp_path / "remote").unlink()
+            # A plain update finishes it too when the daemon needs nothing.
+            assert update(scope=())["state"] == "completed"
+            for change in (update, None):
+                previous = Path(entry_env()["PSEUDOLIFE_MCP_TOKEN_FILE"])
+                serve(secrets.token_hex(24))
+                if change is not None:
+                    assert change()["state"] == "repaired"
+                else:
+                    rerun = subprocess.run(
+                        [str(launcher), "installer", "credentials", "antigravity", "--command", str(launcher),
+                         "--config", str(config), "--daemon-url", url,
+                         "--path", str(home / ".pseudolife-mcp/antigravity-local.token")],
+                        env={**env, "PSEUDOLIFE_INSTALLER_TOKEN": bank.secret},
+                        capture_output=True, text=True, timeout=30)
+                    assert json.loads(rerun.stdout)["status"] == "repaired", rerun.stdout + rerun.stderr
+                named = Path(entry_env()["PSEUDOLIFE_MCP_TOKEN_FILE"])
+                assert named != previous
+                held = named.read_text(encoding="utf-8") == bank.secret
+                assert held
+                assert entry_env() == {**guide, "PSEUDOLIFE_MCP_DAEMON_URL": url,
+                                       "PSEUDOLIFE_MCP_TOKEN_FILE": str(named)}
+                settled = config.read_bytes()
+                assert update()["state"] == "current"
+                assert config.read_bytes() == settled
+            assert not other.credentials
+        finally:
+            for server in (bank, other):
+                server.shutdown()
 
 
 def _update_board(registered, env, root, missing=False):
