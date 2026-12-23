@@ -86,13 +86,15 @@ if [ -n "$STATE_ARCHIVE" ]; then
     # Read it to its end the way a real restore unpacks it, before anything
     # changes: by then /data has been emptied. tar accepts an archive cut
     # between two files, and an empty one, so its listing must also name a
-    # file and close with the end marker (GNU tar's -R prints it).
+    # file and close with the end marker (GNU tar's -R prints it). The path
+    # goes in as $1, never as part of the command, so any file name works.
     img="$(docker inspect -f '{{.Config.Image}}' "$DAEMON_CONTAINER")" \
         || { echo "cannot inspect $DAEMON_CONTAINER, whose image reads the state archive. Nothing was changed." >&2; exit 1; }
     dir="$(cd "$(dirname "$STATE_ARCHIVE")" && pwd)"
     name="$(basename "$STATE_ARCHIVE")"
     if ! docker run --rm --entrypoint sh -v "$dir:/pl_backup:ro" "$img" \
-        -c "tar tzf /pl_backup/$name > /dev/null && tar tzRf /pl_backup/$name | awk 'END { exit !(NR > 1 && /Block of NULs/) }'"; then
+        -c 'tar tzf "$1" > /dev/null && tar tzRf "$1" | awk "END { exit !(NR > 1 && /Block of NULs/) }"' \
+        _ "/pl_backup/$name"; then
         echo "cannot read the state archive $STATE_ARCHIVE to its end in the daemon's image: it is damaged, or the container may not read it. Pass an intact archive, or leave out --state-archive to restore the database alone. Nothing was changed." >&2
         exit 1
     fi
@@ -240,7 +242,7 @@ else
         echo "==> Restoring the state volume from $STATE_ARCHIVE..."
         if ! docker run --rm --entrypoint sh --volumes-from "$DAEMON_CONTAINER" \
             -v "$dir:/pl_backup:ro" "$img" \
-            -c "find /data -mindepth 1 -delete && tar xzf /pl_backup/$name -C /data"; then
+            -c 'find /data -mindepth 1 -delete && tar xzf "$1" -C /data' _ "/pl_backup/$name"; then
             echo "STATE RESTORE FAILED; daemon left stopped. The pre-restore safety state tar is in data/backups." >&2
             exit 1
         fi

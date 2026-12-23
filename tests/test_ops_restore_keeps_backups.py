@@ -8,10 +8,10 @@ read only after that, once ``/data`` has been emptied, so the restore then
 stopped with the bank replaced and the state gone.
 
 The real restore and backup scripts run from a temp repo. ``docker`` is a stub
-whose ``run`` knows the scripts' two container commands. It runs the archive
-check and the unpacking with this machine's ``tar``, ``gzip`` and ``cmp`` on a
-throwaway folder, clears that folder itself and refuses any other command, so
-no delete is ever handed to a shell.
+whose ``run`` knows the scripts' two container commands, word for word. It
+runs the archive check and the unpacking with this machine's ``tar`` and
+``awk`` on a throwaway folder, clears that folder itself and refuses any other
+command, so neither a delete nor a file name is ever run by a shell.
 Nothing here touches a real container or backup folder.
 """
 
@@ -20,6 +20,7 @@ from __future__ import annotations
 import gzip
 import io
 import os
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -60,8 +61,17 @@ SCENARIOS = {
     "fresh_database_only": (1, None),
 }
 DAMAGED = [name for name, (_, damage) in SCENARIOS.items() if damage]
+# Sound backups whose file names a shell would split, expand or run.
+NAMES = {
+    "name_spaces": "copy of  {}",
+    "name_brackets": "copy [1] {}",
+    "name_shell": "a & b; $(touch ran) `touch ran` $HOME %PATH% ' #{{x,y}} {}",
+}
+if os.name != "nt":  # characters Windows does not allow in a file name
+    NAMES["name_posix_only"] = 'a:b "c" * ? | < >\n{}'
+SCENARIOS |= dict.fromkeys(NAMES, (1, None))
 # The same archives rehearsed instead of restored.
-REHEARSALS = {f"rehearse_{name}": SCENARIOS[name] for name in ["fresh", *DAMAGED]}
+REHEARSALS = {f"rehearse_{name}": SCENARIOS[name] for name in ["fresh", *DAMAGED, *NAMES]}
 
 _DUMP = gzip.compress(
     b"--\n" + b"".join(b"COPY public.%s (id) FROM stdin;\n1\n\\.\n" % t
@@ -92,8 +102,10 @@ def _state(damage: str | None = None) -> bytes:
     }[damage]
 
 
-def _pair(stamp: str) -> tuple[str, str]:
-    return f"pseudolife_memory-{stamp}.sql.gz", f"pseudolife_state-{stamp}.tgz"
+def _pair(stamp: str, name: str = "") -> tuple[str, str]:
+    pattern = NAMES.get(name.removeprefix("rehearse_"), "{}")
+    return (pattern.format(f"pseudolife_memory-{stamp}.sql.gz"),
+            pattern.format(f"pseudolife_state-{stamp}.tgz"))
 
 
 def _stage(root: Path, name: str, suffix: str) -> Path:
@@ -109,13 +121,23 @@ def _stage(root: Path, name: str, suffix: str) -> Path:
     for folder in (sdir / "repo" / "data" / "backups", sdir / "mirror"):
         folder.mkdir(parents=True)
         for stamp in (STAMP, OTHER):
-            dump, state = _pair(stamp)
+            dump, state = _pair(stamp, name)
             (folder / dump).write_bytes(_DUMP)
             (folder / state).write_bytes(_state(damage if stamp == STAMP else None))
             for file in (dump, state):
                 os.utime(folder / file, (then, then))
     return sdir
 
+
+# The scripts' two container commands. Each takes the archive's path as $1.
+CONTAINER_COMMANDS = {
+    ".sh": ('tar tzf "$1" > /dev/null && tar tzRf "$1" '
+            '| awk "END { exit !(NR > 1 && /Block of NULs/) }"',
+            'find /data -mindepth 1 -delete && tar xzf "$1" -C /data'),
+    ".ps1": ("set -f; IFS=; tar tzf $1 > /dev/null && tar tzRf $1 "
+             "| awk 'END { exit !(NR > 1 && /Block of NULs/) }'",
+             "set -f; IFS=; find /data -mindepth 1 -delete && tar xzf $1 -C /data"),
+}
 
 _PS1_STUB = r'''
 $global:Sandbox = $ScenarioDir
@@ -132,16 +154,14 @@ function global:docker {
     if ($line -like "exec * psql -tA *") { return "5" }
     if ($a[0] -ne "run") { return }
     $folder = @($a | Where-Object { $_ -like "*:/pl_backup:ro" })[0] -replace ':/pl_backup:ro$', ''
-    $command = $a[-1]
-    $name = $command -replace '^.*?/pl_backup/([^ ]+).*$', '$1'
-    if ($command -ceq "find /data -mindepth 1 -delete && tar xzf /pl_backup/$name -C /data") {
+    $command, $zero, $path = $a[-3..-1]
+    if ($zero -cne "_" -or -not $path.StartsWith("/pl_backup/")) { throw "refused to run: $line" }
+    if ($command -ceq $global:Unpack) {
         Remove-Item "$global:Sandbox/volume/*" -Force
-        $command = "tar xzf ./$name -C ../../../volume"
-    } elseif ($command -clike "tar tzf /pl_backup/$name *" -and $command -cnotmatch "delete|rm |/data") {
-        $command = $command.Replace("/pl_backup/", "./")
-    } else { throw "refused to run: $command" }
-    Push-Location $folder
-    try { & $global:Bash -c "$global:GnuTar $command" } finally { Pop-Location }
+        $command = 'set -f; IFS=; tar xzf $1 -C ../../../volume'
+    } elseif ($command -cne $global:Check) { throw "refused to run: $line" }
+    Push-Location -LiteralPath $folder
+    try { & $global:Bash -c "$global:GnuTar $command" _ $path.Replace("/pl_backup/", "./") } finally { Pop-Location }
 }
 '''
 
@@ -154,22 +174,17 @@ docker() {
         exec) case "$*" in *"cat >"*) cat > /dev/null ;; *"psql -tA"*) echo 5 ;; esac ;;
         cp) case "$2" in *:/tmp/pl_*) cp "$SCENARIO_DIR/artifact.sql.gz" "$3" ;; esac ;;
         run)
-            local folder="" command="" a
+            local folder="" command="${*: -3:1}" path="${*: -1}" a
             for a in "$@"; do
                 case "$a" in *:/pl_backup:ro) folder="${a%:/pl_backup:ro}" ;; esac
-                command="$a"
             done
-            a="${command#*/pl_backup/}"; a="${a%% *}"
-            case "$command" in
-                "find /data -mindepth 1 -delete && tar xzf /pl_backup/$a -C /data")
-                    rm -f "$SCENARIO_DIR"/volume/*
-                    command="tar xzf ./$a -C ../../../volume" ;;
-                *delete*|*"rm "*|*/data*) echo "refused to run: $command" >&2; return 1 ;;
-                "tar tzf /pl_backup/$a "*)
-                    command="$(printf '%s' "$command" | sed 's#/pl_backup/#./#g')" ;;
-                *) echo "refused to run: $command" >&2; return 1 ;;
-            esac
-            (cd "$folder" && bash -c "$GNU_TAR $command")
+            if [ "$command" = "$UNPACK" ]; then
+                rm -f "$SCENARIO_DIR"/volume/*
+                command='tar xzf "$1" -C ../../../volume'
+            elif [ "$command" != "$CHECK" ]; then
+                echo "refused to run: $*" >&2; return 1
+            fi
+            (cd "$folder" && bash -c "$GNU_TAR $command" _ "./${path#/pl_backup/}")
             return ;;
     esac
     return 0
@@ -192,27 +207,37 @@ def _need_gnu_tar() -> None:
         pytest.skip("GNU tar not available")
 
 
+def _ps1_quote(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
+
+
 def _scenarios(root: Path, suffix: str) -> list[Scenario]:
     scenarios = []
+    ps1 = suffix == ".ps1"
+    quote = _ps1_quote if ps1 else shlex.quote
+    check, unpack = map(quote, CONTAINER_COMMANDS[suffix])
     for name in [*SCENARIOS, *REHEARSALS]:
         sdir = _stage(root, name, suffix)
         script = (sdir / "repo" / "ops" / f"restore{suffix}").as_posix()
-        dump, state = ((sdir / "repo" / "data" / "backups" / f).as_posix() for f in _pair(STAMP))
+        dump, state = (quote((sdir / "repo" / "data" / "backups" / f).as_posix())
+                       for f in _pair(STAMP, name))
         mirror = (sdir / "mirror").as_posix()
-        if suffix == ".ps1":
-            setup = f"$global:Bash = '{BASH}'\n$global:GnuTar = '{_GNU_TAR}'\n{_PS1_STUB}\n$env:PSEUDOLIFE_BACKUP_MIRROR = '{mirror}'\n$env:PSEUDOLIFE_BACKUP_MIRROR_KEEP = $null"
-            invoke = f'& "{script}" -Apply -NoStart -BackupFile "{dump}"'
-            option = f' -StateArchive "{state}"'
-            apply = " -Apply -NoStart"
+        if ps1:
+            setup = (f"$global:Bash = '{BASH}'\n$global:GnuTar = {quote(_GNU_TAR)}\n"
+                     f"$global:Check = {check}\n$global:Unpack = {unpack}\n{_PS1_STUB}\n"
+                     f"$env:PSEUDOLIFE_BACKUP_MIRROR = '{mirror}'\n"
+                     "$env:PSEUDOLIFE_BACKUP_MIRROR_KEEP = $null")
+            invoke = f'& "{script}" -BackupFile {dump}'
+            option, apply = f" -StateArchive {state}", " -Apply -NoStart"
         else:
-            setup = f"export GNU_TAR='{_GNU_TAR}'\n{_SH_STUB}\nexport PSEUDOLIFE_BACKUP_MIRROR='{mirror}'"
-            invoke = f'bash "{script}" --apply --no-start --backup-file "{dump}"'
-            option = f' --state-archive "{state}"'
-            apply = " --apply --no-start"
+            setup = (f"export GNU_TAR={quote(_GNU_TAR)} CHECK={check} UNPACK={unpack}\n"
+                     f"{_SH_STUB}\nexport PSEUDOLIFE_BACKUP_MIRROR='{mirror}'")
+            invoke = f'bash "{script}" --backup-file {dump}'
+            option, apply = f" --state-archive {state}", " --apply --no-start"
         if not name.endswith("_database_only"):
             invoke += option
-        if name in REHEARSALS:
-            invoke = invoke.replace(apply, "")
+        if name not in REHEARSALS:
+            invoke += apply
         scenarios.append(Scenario(name, setup, invoke))
     return scenarios
 
@@ -251,15 +276,17 @@ def _volume(res) -> str:
 def test_a_restore_removes_no_backup(restore, name):
     res = restore[name]
     for folder in _folders(res):
-        for file in _pair(STAMP) + _pair(OTHER):
+        for file in _pair(STAMP, name) + _pair(OTHER, name):
             assert (folder / file).exists(), f"{folder.name}/{file} is gone" + res.detail()
 
 
-@pytest.mark.parametrize("name", ["old", "fresh"])
+@pytest.mark.parametrize("name", ["old", "fresh", *NAMES])
 def test_a_restore_puts_the_state_back(restore, name):
+    """Whatever the files are called: a name is never run as a command."""
     res = restore[name]
     assert res.returncode == 0, res.detail()
     assert _volume(res) == "restored", res.detail()
+    assert not list(res.dir.rglob("ran")), res.detail()
 
 
 @pytest.mark.parametrize("name", ["old_database_only", "fresh_database_only"])
@@ -293,10 +320,12 @@ def test_an_unreadable_state_archive_stops_before_anything_changes(restore, name
     assert not any("DROP DATABASE" in c or c.startswith("docker stop") for c in calls), res.detail()
 
 
-def test_a_rehearsal_passes_a_sound_archive(restore):
-    res = restore["rehearse_fresh"]
+@pytest.mark.parametrize("name", ["fresh", *NAMES])
+def test_a_rehearsal_passes_a_sound_archive(restore, name):
+    res = restore[f"rehearse_{name}"]
     assert res.returncode == 0 and "Rehearsal PASSED" in res.stdout, res.detail()
     assert _volume(res) == "live", res.detail()
+    assert not list(res.dir.rglob("ran")), res.detail()
 
 
 @pytest.mark.parametrize("name", DAMAGED)

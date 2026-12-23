@@ -10,5 +10,9 @@
   anything, so a missing or damaged one stops the restore while the bank and
   its state are still in place. A rehearsal uses the same check; before, it
   could pass a damaged archive.
+- A file name with spaces or other special characters, such as
+  `pseudolife_state-copy 2.tgz`, now works. Before, a restore with such a
+  state archive emptied the state folder and then stopped, and `restore.ps1`
+  called a file with `[` and `]` in its name missing.
 - `ops/backup.sh --no-rotate` and `ops/backup.ps1 -NoRotate` take a backup
   without removing older ones.

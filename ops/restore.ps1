@@ -73,26 +73,30 @@ if (-not $BackupFile) {
                "pass -BackupFile <path> to restore one anyway")
     }
 }
-if (-not (Test-Path $BackupFile) -or (Get-Item $BackupFile).Length -eq 0) {
+if (-not (Test-Path -LiteralPath $BackupFile) -or (Get-Item -LiteralPath $BackupFile).Length -eq 0) {
     throw "backup artifact missing or empty: $BackupFile"
 }
-Write-Host "==> Backup: $BackupFile ($([math]::Round((Get-Item $BackupFile).Length/1KB)) KB)"
+Write-Host "==> Backup: $BackupFile ($([math]::Round((Get-Item -LiteralPath $BackupFile).Length/1KB)) KB)"
 
 if ($StateArchive) {
-    if (-not (Test-Path $StateArchive) -or (Get-Item $StateArchive).Length -eq 0) {
+    if (-not (Test-Path -LiteralPath $StateArchive) -or (Get-Item -LiteralPath $StateArchive).Length -eq 0) {
         throw "state archive missing or empty: $StateArchive"
     }
-    Write-Host "==> State archive: $StateArchive ($([math]::Round((Get-Item $StateArchive).Length/1KB)) KB)"
+    Write-Host "==> State archive: $StateArchive ($([math]::Round((Get-Item -LiteralPath $StateArchive).Length/1KB)) KB)"
     # Read it to its end the way a real restore unpacks it, before anything
     # changes: by then /data has been emptied. tar accepts an archive cut
     # between two files, and an empty one, so its listing must also name a
-    # file and close with the end marker (GNU tar's -R prints it).
+    # file and close with the end marker (GNU tar's -R prints it). The path
+    # goes in as $1, never as part of the command, so any file name works.
+    # `set -f; IFS=` stands in for quotes around $1: PowerShell before 7.3
+    # drops double quotes inside a native command's argument.
     $img = docker inspect -f '{{.Config.Image}}' $DaemonContainer
     if ($LASTEXITCODE -ne 0) { throw "cannot inspect $DaemonContainer, whose image reads the state archive. Nothing was changed." }
-    $dir = (Get-Item $StateArchive).DirectoryName
+    $dir = (Get-Item -LiteralPath $StateArchive).DirectoryName
     $name = Split-Path $StateArchive -Leaf
     docker run --rm --entrypoint sh -v "${dir}:/pl_backup:ro" $img `
-        -c "tar tzf /pl_backup/$name > /dev/null && tar tzRf /pl_backup/$name | awk 'END { exit !(NR > 1 && /Block of NULs/) }'"
+        -c 'set -f; IFS=; tar tzf $1 > /dev/null && tar tzRf $1 | awk ''END { exit !(NR > 1 && /Block of NULs/) }''' `
+        _ "/pl_backup/$name"
     if ($LASTEXITCODE -ne 0) {
         throw "cannot read the state archive $StateArchive to its end in the daemon's image: it is damaged, or the container may not read it. Pass an intact archive, or leave out -StateArchive to restore the database alone. Nothing was changed."
     }
@@ -253,7 +257,7 @@ try {
             Write-Host "==> Restoring the state volume from $StateArchive..."
             docker run --rm --entrypoint sh --volumes-from $DaemonContainer `
                 -v "${dir}:/pl_backup:ro" $img `
-                -c "find /data -mindepth 1 -delete && tar xzf /pl_backup/$name -C /data"
+                -c 'set -f; IFS=; find /data -mindepth 1 -delete && tar xzf $1 -C /data' _ "/pl_backup/$name"
             if ($LASTEXITCODE -ne 0) { throw "STATE RESTORE FAILED; daemon left stopped. The pre-restore safety state tar is in data\backups." }
         }
 
