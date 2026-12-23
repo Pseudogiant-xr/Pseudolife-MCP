@@ -1436,17 +1436,13 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         rows[at].leave(line);
         report.rows = rows.iter().map(Row::public).collect();
         report.only_antigravity_left = true;
-        // A token typed for this entry stays: only its user can tell whether
-        // the file is still the one this run made.
-        let typed: String = created
-            .iter()
-            .map(|path| {
-                format!(
-                    " The token you typed is in {}: remove that file before you use its name again",
-                    path.display()
-                )
-            })
-            .collect();
+        // A token typed for this entry stays where it was put. The file may be
+        // somebody else's by now, so nobody is told to remove it.
+        let typed = if created.is_empty() {
+            ""
+        } else {
+            ". The next --read-token needs a file name that is not in use yet"
+        };
         return Ok(report.fail(
             EXIT_REFUSED,
             format!("{line}. No registration was written.{typed}{kept}"),
@@ -1653,8 +1649,9 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         Ok(again) => again
             .iter()
             .filter(|row| CLIENTS.contains(&row.client) && row.state == "change")
-            // Already reported, with what finishes it.
-            .filter(|row| row.client != antigravity::CLIENT || antigravity_left.is_none())
+            // For an entry this run was to write, its own look above has the
+            // last word: the file it was copied from may have changed since.
+            .filter(|row| row.client != antigravity::CLIENT || at.is_none())
             .map(|row| {
                 format!(
                     "{} {} ({})",

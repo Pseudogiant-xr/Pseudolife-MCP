@@ -434,8 +434,7 @@ fn pair(entry: &Value) -> (&str, &str) {
     )
 }
 
-/// The entry names a private copy of a file connect chose by itself: the
-/// client it belongs to may be set up for another bank later.
+/// The entry names a private copy of a file connect chose by itself.
 #[track_caller]
 fn borrowed(home: &Home, url: &str, file: &str, token: &str) {
     let entry = home.entry();
@@ -936,11 +935,12 @@ fn stop_before_antigravity(home: &Home, url: &str, args: &[&str]) -> Vec<String>
         .trim_end()
         .split_once("To finish it: pseudolife-mcp ")
         .unwrap();
-    // The paths of these homes hold no spaces.
-    command
-        .split_whitespace()
-        .map(|word| word.trim_matches('\'').to_owned())
-        .collect()
+    // The command, up to the note on where the code comes from.
+    let command = command
+        .split_once(" (")
+        .map_or(command, |(command, _)| command);
+    assert!(!command.contains("--token-file"), "{command}");
+    command.split_whitespace().map(str::to_owned).collect()
 }
 
 /// The others are written and Antigravity's step is not reached. Nothing is
@@ -991,27 +991,20 @@ fn the_named_command_finishes_a_run_that_stopped_before_antigravity() {
                 told.contains("  manual   antigravity registration"),
                 "{told}"
             );
-            if given {
-                // It names the file the user gave, never the entry's own.
-                assert!(
-                    told.contains(&format!("--token-file '{fresh}' --client antigravity")),
-                    "{told}"
-                );
-                assert!(!told.contains("the entry's own token"), "{told}");
-            } else {
-                assert!(
-                    told.contains("which sends the entry's own token to"),
-                    "{told}"
-                );
-            }
+            let (_, row) = told.split_once("manual   antigravity").unwrap();
+            assert!(
+                row.contains("--read-code --client antigravity") && !row.contains("--token-file"),
+                "{row}"
+            );
             assert_eq!(std::fs::read(home.config()).unwrap(), before);
             assert_eq!(bank.tokens(), sent);
             let mut named: Vec<&str> = command.iter().map(String::as_str).collect();
             named.push("--yes");
-            exits(&home.run(&named, ""), 0);
+            exits(&home.run(&named, "ABCD-EFGH-JKMN\n"), 0);
             let entry = home.entry();
-            let want = if given { &fresh } else { &own };
-            assert_eq!(pair(&entry), (bank.url.as_str(), want.as_str()), "{kind}");
+            let (url, file) = pair(&entry);
+            assert_eq!(url, bank.url, "{kind}");
+            assert!(file.ends_with("laptop.token"), "{kind}: {file}");
             let after = home.tree();
             exits(&home.connect(&bank.url, &["--yes"]), 0);
             assert_eq!(home.tree(), after, "{kind}");
@@ -1019,10 +1012,77 @@ fn the_named_command_finishes_a_run_that_stopped_before_antigravity() {
     }
 }
 
-/// A row that leaves an entry names only a file that exists and stays as it
-/// is: not one that this run would have made, nor one the installers rewrite.
+/// An entry nobody proved ours names another client's file. The same token in
+/// the file the user gives makes it no current entry.
 #[test]
-fn a_row_names_no_file_that_cannot_be_used_later() {
+fn an_unproven_entry_with_another_file_is_repaired_not_trusted() {
+    let bank = Daemon::start(true, &["fresh"]);
+    let home = Home::with_antigravity();
+    let theirs = home.token("gemini.token", "fresh");
+    let given = home.token("claude-code.token", "fresh");
+    let before = home.write_entry(&json!({"command": home.launcher(), "args": [], "env": {
+        "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+        URL: bank.url, FILE: theirs}}));
+    exits(
+        &home.connect(&bank.url, &["--token-file", &given, "--yes"]),
+        3,
+    );
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    let args = ["--token-file", &given, "--client", "antigravity", "--yes"];
+    exits(&home.connect(&bank.url, &args), 0);
+    borrowed(&home, &bank.url, &given, "fresh");
+}
+
+/// A bank without tokens cannot pair: its command works without a code.
+#[test]
+fn an_open_bank_is_finished_without_a_pairing_code() {
+    let bank = Daemon::start(false, &[]);
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    home.write_entry(&json!({"command": home.launcher(), "args": [], "env": {
+        "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+        URL: "http://127.0.0.1:9", FILE: own}}));
+    let left = home.connect(&bank.url, &["--yes"]);
+    exits(&left, 3);
+    let command = format!("pseudolife-mcp connect {} --client antigravity", bank.url);
+    assert!(
+        out(&left).contains(&command) && !out(&left).contains("--read-code"),
+        "{left:?}"
+    );
+    exits(
+        &home.connect(&bank.url, &["--client", "antigravity", "--yes"]),
+        0,
+    );
+    assert_eq!(pair(&home.entry()), (bank.url.as_str(), "(unset)"));
+    assert!(bank.tokens().is_empty());
+}
+
+/// The file a copy was taken from changes before the run ends: the entry and
+/// its copy are right, and the run says so.
+#[test]
+fn a_source_that_changes_after_the_write_disturbs_nothing() {
+    let bank = Daemon::start(true, &["fresh"]);
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    let fresh = home.token("claude-code.token", "fresh");
+    home.install("http://127.0.0.1:9", &own);
+    let (config, url, file) = (home.config(), bank.url.clone(), fresh.clone());
+    *bank.after_write.lock().unwrap() = Some(Box::new(move || {
+        if std::fs::read_to_string(&config).unwrap().contains(&url) {
+            std::fs::write(&file, "changed-token").unwrap();
+        }
+    }));
+    exits(
+        &home.connect(&bank.url, &["--token-file", &fresh, "--yes"]),
+        0,
+    );
+    borrowed(&home, &bank.url, &fresh, "fresh");
+}
+
+/// A row that leaves an entry names no token file, whatever this run was
+/// given: by the time somebody follows it the file may hold another token.
+#[test]
+fn a_row_names_no_token_file() {
     let bank = Daemon::start(true, &["fresh"]);
     let home = Home::with_antigravity();
     let own = home.token("own.token", "gravity");
@@ -1031,14 +1091,14 @@ fn a_row_names_no_file_that_cannot_be_used_later() {
         URL: "http://127.0.0.1:9", FILE: own}}));
     let new = home.0.join(".pseudolife-mcp").join("new.token");
     let new = new.to_str().unwrap();
-    let rewritten = home.token("claude-code.token", "fresh");
+    let managed = home.token("claude-code.token", "fresh");
     let usable = home.token("fresh.token", "fresh");
-    for (args, names) in [
-        (vec!["--read-token", "--token-file", new], None),
-        (vec!["--read-code", "--token-file", new], None),
-        (vec!["--read-code"], None),
-        (vec!["--token-file", &rewritten], None),
-        (vec!["--token-file", &usable], Some(&usable)),
+    for args in [
+        vec!["--read-token", "--token-file", new],
+        vec!["--read-code", "--token-file", new],
+        vec!["--read-code"],
+        vec!["--token-file", &managed],
+        vec!["--token-file", &usable],
     ] {
         let mut argv = vec!["connect", &bank.url, "--yes"];
         argv.extend(&args);
@@ -1046,14 +1106,10 @@ fn a_row_names_no_file_that_cannot_be_used_later() {
         exits(&left, 3);
         let told = out(&left);
         let (_, advice) = told.split_once("If it should use this bank: ").unwrap();
-        match names {
-            Some(file) => assert!(advice.contains(file.as_str()), "{args:?}: {advice}"),
-            None => assert!(
-                advice.contains("--read-code --client antigravity")
-                    && !advice.contains("--token-file"),
-                "{args:?}: {advice}"
-            ),
-        }
+        assert!(
+            advice.contains("--read-code --client antigravity") && !advice.contains("--token-file"),
+            "{args:?}: {advice}"
+        );
     }
     assert!(bank.tokens().is_empty());
 }
@@ -1077,8 +1133,8 @@ fn a_given_token_file_that_is_gone_is_no_current_entry() {
     assert_eq!(home.entry(), entry);
 }
 
-/// The run stops after the check of a file the installers rewrite, and an
-/// installer rewrites it. The command names what the bank accepted.
+/// The run stops after the check, and the given file changes. Following the
+/// command sends nothing of what the file holds then.
 #[test]
 fn the_named_command_never_sends_what_a_file_holds_later() {
     let bank = Daemon::start(true, &["fresh"]);
@@ -1091,15 +1147,15 @@ fn the_named_command_never_sends_what_a_file_holds_later() {
     // that it was to change, so the line on the screen has to.
     let args = ["--token-file", fresh.as_str(), "--yes"];
     let command = stop_before_antigravity(&home, &bank.url, &args);
-    std::fs::write(&fresh, "another-bank").unwrap();
+    std::fs::write(&fresh, "changed-token").unwrap();
     let mut named: Vec<&str> = command.iter().map(String::as_str).collect();
     named.push("--yes");
-    exits(&home.run(&named, ""), 0);
+    exits(&home.run(&named, "ABCD-EFGH-JKMN\n"), 0);
     let entry = home.entry();
     let (url, file) = pair(&entry);
     assert_eq!(url, bank.url);
-    assert_eq!(std::fs::read_to_string(file).unwrap(), "fresh");
-    assert_eq!(bank.tokens(), ["fresh"]);
+    assert!(file.ends_with("laptop.token"), "{file}");
+    assert!(!bank.tokens().contains(&"changed-token".to_owned()));
 }
 
 /// A file only Antigravity uses changes between the bank's two checks: what
@@ -1114,7 +1170,7 @@ fn a_given_token_file_that_changes_during_the_check_is_not_sent() {
     let before = std::fs::read(home.config()).unwrap();
     let file = fresh.clone();
     *bank.after_check.lock().unwrap() = Some(Box::new(move || {
-        std::fs::write(&file, "another-bank").unwrap();
+        std::fs::write(&file, "changed-token").unwrap();
     }));
     let changed = home.connect(&bank.url, &["--token-file", &fresh, "--yes"]);
     exits(&changed, 1);
@@ -1139,7 +1195,7 @@ fn a_token_file_that_changes_during_the_check_is_not_sent() {
     let before = std::fs::read(home.config()).unwrap();
     let file = own.clone();
     *bank.after_check.lock().unwrap() = Some(Box::new(move || {
-        std::fs::write(&file, "another-bank").unwrap();
+        std::fs::write(&file, "changed-token").unwrap();
     }));
     let changed = home.connect(&bank.url, &["--yes"]);
     exits(&changed, 1);
@@ -1201,10 +1257,10 @@ fn a_pairing_code_or_a_token_file_finishes_any_entry_of_ours() {
     assert!(!bank.tokens().contains(&"gravity".to_owned()));
 }
 
-/// The installers write a later bank's token into `claude-code.token` in
-/// place. An entry that named that file would send it to this bank.
+/// `claude-code.token` belongs to Claude Code's setup: Antigravity's entry
+/// gets its own copy.
 #[test]
-fn a_file_the_installers_rewrite_is_copied_and_never_named() {
+fn a_file_of_another_clients_setup_is_copied_and_never_named() {
     let bank = Daemon::start(true, &["claude"]);
     let home = Home::with_antigravity();
     let shared = home.token("claude-code.token", "claude");
@@ -1229,11 +1285,11 @@ fn a_file_the_installers_rewrite_is_copied_and_never_named() {
     let after = home.tree();
     exits(&home.connect(&bank.url, &given), 0);
     assert_eq!(home.tree(), after);
-    std::fs::write(&shared, "another-bank").unwrap();
+    std::fs::write(&shared, "changed-token").unwrap();
     assert_eq!(std::fs::read_to_string(copy).unwrap(), "claude");
 
     // The file an entry of ours names has become one of them, and nobody
-    // sends it to the target: whose token it holds now is not known.
+    // sends it to the target.
     #[cfg(unix)]
     {
         let home = Home::with_antigravity();
@@ -1244,7 +1300,7 @@ fn a_file_the_installers_rewrite_is_copied_and_never_named() {
         let left = home.connect(&bank.url, &["--yes"]);
         exits(&left, 3);
         assert!(
-            out(&left).contains("is one the installers rewrite"),
+            out(&left).contains("belongs to another client's setup"),
             "{left:?}"
         );
         assert_eq!(std::fs::read(home.config()).unwrap(), before);
@@ -1395,23 +1451,25 @@ fn a_late_save_is_finished_with_the_accepted_token() {
         exits(&output, 5);
         assert_eq!(std::fs::read(home.config()).unwrap(), old);
         *bank.after_write.lock().unwrap() = None;
-        // An installer has put another bank's token into its own file.
+        // The given file changes meanwhile.
         if name == "claude-code.token" {
-            std::fs::write(&fresh, "another-bank").unwrap();
+            std::fs::write(&fresh, "changed-token").unwrap();
         }
         let told = err(&output);
-        let (_, command) = told.trim_end().rsplit_once("pseudolife-mcp ").unwrap();
-        let mut named: Vec<&str> = command
-            .split_whitespace()
-            .map(|word| word.trim_matches('\''))
-            .collect();
+        let (_, command) = told
+            .trim_end()
+            .split_once("To put this bank's back: ")
+            .unwrap();
+        assert!(!command.contains("--token-file"), "{command}");
+        let (command, _) = command.split_once(" (").unwrap();
+        let mut named: Vec<&str> = command.split_whitespace().skip(1).collect();
         named.push("--yes");
-        exits(&home.run(&named, ""), 0);
+        exits(&home.run(&named, "ABCD-EFGH-JKMN\n"), 0);
         let entry = home.entry();
         let (url, file) = pair(&entry);
         assert_eq!(url, bank.url);
-        assert_eq!(std::fs::read_to_string(file).unwrap(), "fresh");
-        assert_eq!(bank.tokens(), ["fresh"]);
+        assert!(file.ends_with("laptop.token"), "{file}");
+        assert!(!bank.tokens().contains(&"changed-token".to_owned()));
     }
 }
 
@@ -1439,8 +1497,8 @@ fn clients_without_a_token_are_still_checked_beside_antigravity() {
     assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
 }
 
-/// A token typed for Antigravity alone and refused: the file stays and is
-/// named, because nothing proves that it is still the one this run made.
+/// A token typed for Antigravity alone and refused: the file stays, because
+/// nothing proves that it is still the one this run made.
 #[test]
 fn a_refused_new_token_can_be_given_again() {
     let bank = Daemon::start(true, &["fresh"]);
@@ -1463,7 +1521,7 @@ fn a_refused_new_token_can_be_given_again() {
         let refused = home.run(&args, "wrong\n");
         exits(&refused, 4);
         assert!(
-            err(&refused).contains(&format!("The token you typed is in {shown}")),
+            err(&refused).contains("needs a file name that is not in use yet"),
             "{refused:?}"
         );
         std::fs::remove_file(&file).unwrap();

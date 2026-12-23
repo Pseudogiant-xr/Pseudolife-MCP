@@ -39,15 +39,17 @@ pub(super) struct Plan {
     pair: Pair,
     /// The token file as this run was given it or found it.
     source: Option<PathBuf>,
-    /// The token file is another client's, or one the installers rewrite in
-    /// place. The entry gets a private copy, because one that named the file
-    /// would send a later bank's token to this one.
+    /// The token file is another client's, or managed by another client's
+    /// setup. The entry gets a private copy, so that it depends on no file but
+    /// its own.
     copied: bool,
     /// The copy, until the bank has accepted its token. Dropping the plan
     /// removes it; after that a printed command or the entry may name it.
     copy: Option<crate::setup::files::PrivateEdit>,
     /// Other registrations send the copied file to the target too.
     shared: bool,
+    /// The bank asks for a token.
+    needs_token: bool,
     /// The bank accepted what `pair` names, and this is the token.
     accepted: Option<Option<String>>,
 }
@@ -137,7 +139,7 @@ impl<'a> Others<'a> {
     }
 
     /// The token file this machine uses at the target, when every other
-    /// registration sends the same token there: one nobody rewrites, if there
+    /// registration sends the same token there: one no setup manages, if there
     /// is one.
     fn shared(&self, config: &Path) -> Option<PathBuf> {
         let mut files = Vec::new();
@@ -168,10 +170,15 @@ fn spelled_out(file: &str) -> Option<PathBuf> {
     crate::credentials::absolute_expanded(Path::new(file)).ok()
 }
 
-/// The command that takes the entry along with what it has. Nothing is
-/// remembered between runs: whoever runs it chooses that.
-fn as_it_is(ctx: &Ctx) -> String {
-    format!("pseudolife-mcp connect {} --client antigravity", ctx.url)
+/// The one command connect names for an entry it left: a new pairing. It
+/// names no token file, so it is right whenever somebody follows it. A bank
+/// without tokens cannot pair and needs none.
+fn finish_command(ctx: &Ctx, needs_token: bool) -> String {
+    if needs_token {
+        connect_command(&ctx.url, None)
+    } else {
+        format!("pseudolife-mcp connect {} --client antigravity", ctx.url)
+    }
 }
 
 /// The same origin. `localhost`, 127.0.0.1 and ::1 stay apart: another
@@ -192,7 +199,7 @@ fn gone(file: &Path) -> bool {
 }
 
 /// Whether an entry that names `file` already has what `given` holds: the
-/// same file, or the copy an earlier run took of one the installers rewrite.
+/// same file, or the copy an earlier run took of one that a setup manages.
 /// A file without a usable token holds nothing.
 fn holds(config: &Path, given: &Path, file: &Path) -> bool {
     (given == file || rewritten_in_place(config, given))
@@ -206,8 +213,7 @@ enum Whose {
     Given,
     /// The entry's own.
     Own,
-    /// Another client's, which nobody chose for this entry. That client may
-    /// be set up for another bank later, so the entry gets a copy.
+    /// Another client's, which nobody chose for this entry: it gets a copy.
     Borrowed,
 }
 
@@ -226,10 +232,6 @@ fn decide(
     needs_token: bool,
 ) -> Result<Decision, Refusal> {
     let given = ctx.token_file.as_ref().map(PathBuf::from);
-    // What a message can name: a file that is there, and will hold the same
-    // token when somebody follows the message.
-    let nameable = |file: &&Path| read_token(file).is_some() && !rewritten_in_place(config, file);
-    let named = given.as_deref().filter(nameable);
     let change = |file: Option<PathBuf>, whose: Whose| {
         Decision::Change(
             Pair {
@@ -247,13 +249,13 @@ fn decide(
         None if !needs_token => change(None, Whose::Given),
         None if !ctx.remote => Decision::Manual(format!(
             "it names no token file. `pseudolife-mcp update --clients-only` gives it this machine's; or name one: {}",
-            connect_command(&ctx.url, None)
+            finish_command(ctx, needs_token)
         )),
         None => match others.shared(config) {
             Some(file) => change(Some(file), Whose::Borrowed),
             None => Decision::Manual(format!(
                 "it names no token file, and the other registrations here share none to use. Give it one: {}",
-                connect_command(&ctx.url, None)
+                finish_command(ctx, needs_token)
             )),
         },
     };
@@ -268,20 +270,9 @@ fn decide(
             };
             if !here && !ctx.antigravity_named && !moved && !others.leave(ctx, &pair.url)? {
                 return Ok(Decision::Manual(format!(
-                    "it names {}, which no other registration here names, so it stays there. To move it too: {}{}",
+                    "it names {}, which no other registration here names, so it stays there. To move it too: {}",
                     pair.url,
-                    connect_command(&ctx.url, named),
-                    if named.is_some() || pair.file.is_none() {
-                        String::new()
-                    } else {
-                        // Its token is for the bank it names. Only the user
-                        // knows whether that bank is the one that moved.
-                        format!(
-                            ". If the bank it names is the one that moved: {}, which sends the entry's own token to {}",
-                            as_it_is(ctx),
-                            ctx.url
-                        )
-                    }
+                    finish_command(ctx, needs_token)
                 )));
             }
             match (&given, &pair.file) {
@@ -294,15 +285,15 @@ fn decide(
                         Decision::Manual(format!(
                             "its token file {} is missing. Give it another: {}",
                             file.display(),
-                            connect_command(&ctx.url, None)
+                            finish_command(ctx, needs_token)
                         ))
                     } else if here {
                         Decision::Current
                     } else if rewritten_in_place(config, file) && !others.send(file) {
                         Decision::Manual(format!(
-                            "its token file {} is one the installers rewrite, and no other registration here sends it to this bank, so it was not used. To move the entry: {}",
+                            "its token file {} belongs to another client's setup, and no other registration here sends it to this bank, so it was not used. To move the entry: {}",
                             file.display(),
-                            connect_command(&ctx.url, None)
+                            finish_command(ctx, needs_token)
                         ))
                     } else {
                         change(Some(file.clone()), Whose::Own)
@@ -317,12 +308,14 @@ fn decide(
             if here
                 && match (&given, &pair.file) {
                     (None, _) => true,
-                    (Some(given), Some(file)) => holds(config, given, file),
+                    // Only our own entries name copies: nothing says what
+                    // another file will hold later.
+                    (Some(given), Some(file)) => given == file && read_token(file).is_some(),
                     (Some(_), None) => false,
                 }
             {
                 Decision::Current
-            } else if ctx.antigravity_named && given.is_some() {
+            } else if ctx.antigravity_named && (given.is_some() || !needs_token) {
                 change(given.clone(), Whose::Given)
             } else if others.name(ctx, pair)? {
                 // Completed by hand with this machine's own connection: the
@@ -332,15 +325,9 @@ fn decide(
                     None => change(pair.file.clone(), Whose::Borrowed),
                 }
             } else {
-                // Its file is opened only when another client sends it.
-                let known = pair
-                    .file
-                    .as_deref()
-                    .filter(|file| others.send(file))
-                    .filter(nameable);
                 Decision::Manual(format!(
                     "it was not written by the installer, so its token file was not used. If it should use this bank: {}",
-                    connect_command(&ctx.url, named.or(known))
+                    finish_command(ctx, needs_token)
                 ))
             }
         }
@@ -483,6 +470,7 @@ pub(super) fn row(ctx: &Ctx, rows: &[Row], needs_token: bool) -> Result<Option<R
         copied: copy,
         copy: None,
         shared,
+        needs_token,
         accepted: None,
     });
     Ok(Some(found))
@@ -512,9 +500,8 @@ impl Plan {
         Ok((file.to_owned(), token))
     }
 
-    /// Take the private copy of a file others may rewrite, before the token
-    /// is checked: the check and the write then use the same bytes, whatever
-    /// happens to that file.
+    /// Take the private copy before the token is checked: the check and the
+    /// write then use the same bytes.
     pub(super) fn stage(&mut self) -> Result<(), String> {
         if !self.copied {
             return Ok(());
@@ -561,18 +548,9 @@ impl Plan {
         )
     }
 
-    /// The command that writes this pair in a later run. It names the file
-    /// with the token the bank accepted: the entry, or the file that token
-    /// came from, may hold another bank's by then. Without an accepted token,
-    /// or when that file holds another one now, it asks for a new one.
+    /// The command that finishes the entry in a later run.
     pub(super) fn command(&self, ctx: &Ctx) -> String {
-        match (&self.accepted, &self.pair.file) {
-            (Some(_), None) => as_it_is(ctx),
-            (Some(token), Some(file)) if read_token(file) == *token => {
-                connect_command(&ctx.url, Some(file))
-            }
-            _ => connect_command(&ctx.url, None),
-        }
+        finish_command(ctx, self.needs_token)
     }
 
     /// Why the entry this run wrote is not what it left, or `None`, read
@@ -603,7 +581,8 @@ impl Plan {
                         .to_owned()
                 } else {
                     format!(
-                        "something wrote another one. connect leaves an entry with settings of its own alone: check its command, address, token file and settings such as disabled in {file}"
+                        "something wrote another one. Check its command, address, token file and settings such as disabled in {file}. If it has no settings of its own and should use this bank: {}",
+                        self.command(ctx)
                     )
                 }
             }
@@ -737,6 +716,7 @@ mod tests {
                 copied: false,
                 copy: None,
                 shared: false,
+                needs_token: true,
                 accepted: Some(None),
             }
         }
