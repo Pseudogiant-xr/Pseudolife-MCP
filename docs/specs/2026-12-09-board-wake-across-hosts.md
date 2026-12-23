@@ -1527,7 +1527,7 @@ the send's response or in a `host_report` response (§4.4).
 | Held behind another send (§4.5) | `pending` | `held` | None. The text says a notice to this recipient is already in flight or has just been sent, and this ring follows if that notice does not start a turn that reads it |
 | The recipient is attached (§4.3) and `can_carry` holds for its own shim (§4.5) | `pending` | `recipient_executor` | None. The recipient's own session reads it before its turn ends, or rings it between turns |
 | No executor passes `can_carry` now (§4.5) | `no_path` | `host_unattended` | The fallback below |
-| The bank was restored and the recipient's own session has not attached since (#2576): any stored state, while the mail is unread | `no_path` | `host_unattended` | None. The text says why, and names no route. The mail waits for that session; tell the maintainer if it is urgent |
+| The bank was restored and the recipient's own session has not attached since (#2576): any stored state but `satisfied`, while the mail is unread and not expired | `no_path` | `host_unattended` | None. The text says why, and names no route. The mail waits for that session; tell the maintainer if it is urgent |
 | `failed` (three faults at the recipient's own shim) | `no_path` | `host_send_failed` | The fallback below |
 | `rejected` (thread gone or archived, or an id the CLI refuses) | `no_path` | `host_route_stale` | None that reaches the thread. The mail stays queued for the recipient's next session; tell the maintainer if it is urgent |
 | Capped | `capped` | `host_cap` | None |
