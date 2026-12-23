@@ -14648,7 +14648,8 @@ Without a client list, an unattended first install adds Antigravity when
 `~/.gemini/config` exists. A rerun adds it too, unless you chose the saved
 list yourself, by flag or at the prompt; then name it. The `all` alias
 selects Claude Code, Codex and Gemini CLI only. `pseudolife-mcp update`
-moves the client Antigravity runs, but never adds or changes the entry.
+never adds an entry. It completes or repairs one ([when the bank or its token
+changes](#when-the-bank-or-its-token-changes)).
 
 The entry sets `PSEUDOLIFE_WRITER_ID=antigravity`,
 `PSEUDOLIFE_MCP_NO_SPAWN=1`, `PSEUDOLIFE_MCP_DAEMON_URL` and, for a bank that
@@ -14662,86 +14663,74 @@ by hand.
 `PSEUDOLIFE_MCP_TOKEN_FILE` in the entry names the file in use:
 
 - **Bank on this machine:** `~/.pseudolife-mcp/antigravity-local.<id>.token`.
-  The installer writes it, with a new `<id>` each time. Leave the `.owner`
-  file beside it: the installer uses it to recognise its own token file.
+  The installer writes it, with a new `<id>` each time.
 - **Bank on another machine:** the file you gave as `--token-file`, or the
   one pairing wrote (`~/.pseudolife-mcp/antigravity.token` when Antigravity
   is the only client of that run).
+- **An entry that `update` or `connect` completed:** it can name the file your
+  other clients use. The bank then sees them as one principal.
+
+Leave the `antigravity-entry.*.owner` files in `~/.pseudolife-mcp` where they
+are. They show the installer, `update` and `connect` that Pseudolife wrote the
+entry.
 
 If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
 a token for the principal `antigravity` to that map. Without one, setup stops
 with "Configure a token for the antigravity principal."
 
-If you paired this machine again, set `PSEUDOLIFE_MCP_TOKEN_FILE` to the file
-that pairing wrote, even if the old file still exists. Then press refresh in
-Antigravity.
+### When the bank or its token changes
 
-If the bank's token changed and you did not pair again, open the file the entry
-names in a plain text editor, replace its whole content with the new token, and
-save it. Do not delete the file: another client may use it, and the installer
-does not always write it again. If the shim then refuses the file, see [its
-reason and fix](configuration.md#when-the-shim-refuses-its-token-file).
+You do not edit the entry or a token file. When Pseudolife wrote the entry,
+these commands change it:
 
-If the file is missing, do not create it by hand, because a new file may be
-readable by other accounts. On the bank's own host, rerun the installer with
-Antigravity in its client list; it writes a private one when the missing file
-was its own. Otherwise [pair this
-machine](remote-bank.md#adding-a-machine-invite-and-pair) and set
-`PSEUDOLIFE_MCP_TOKEN_FILE` to the file that pairing wrote.
+| What changed | What brings Antigravity along |
+| --- | --- |
+| The bank moved to another address | `pseudolife-mcp move` on the machine that runs it. On every other machine, `pseudolife-mcp connect <new url>` |
+| The token of a bank on this machine | Once the bank runs with the new token: `pseudolife-mcp update --clients-only`, or an installer rerun with Antigravity in its client list. If you named the token file yourself, use the installer rerun |
+| The token of a bank on another machine | [Pair again](remote-bank.md#adding-a-machine-invite-and-pair): `pseudolife-mcp connect <url> --read-code` |
+| The token file is missing | `pseudolife-mcp update --clients-only`. It needs the bank on this machine, or other clients that all use one bank and one token. Otherwise pair again |
+| Nothing, but the entry has only `PSEUDOLIFE_WRITER_ID` and `PSEUDOLIFE_MCP_NO_SPAWN`, as older versions of this guide showed it | The next `pseudolife-mcp update` adds the address and, where the bank needs one, the token file, under the same condition |
 
-On the bank's own host, an installer rerun refuses the entry as custom until
-the file holds the new token.
-
-### An entry with only two settings
-
-Older versions of this guide showed an entry with only
-`PSEUDOLIFE_WRITER_ID` and `PSEUDOLIFE_MCP_NO_SPAWN`. On its own that entry
-cannot reach a bank that needs a token or has another address. Rerun the
-installer once with Antigravity in its client list, client-only for a bank on
-another machine. It adds the missing settings. `pseudolife-mcp update` does
-not.
-
-### After the bank moves to another address
-
-`pseudolife-mcp move`, `connect` and an installer rerun all leave the address
-in an existing entry as it is. Do one of these:
-
-- **Edit the entry.** Set `PSEUDOLIFE_MCP_DAEMON_URL` to the new address,
-  such as `http://100.64.0.2:8765`. If the bank did not keep its tokens, also
-  set `PSEUDOLIFE_MCP_TOKEN_FILE` to the full path of a private file with a
-  token the new bank accepts.
-- **Let the installer write a new one.** Remove `pseudolife-memory` from
-  `mcpServers`, leave the other servers, and run the client-only installer:
-
-  ```bash
-  ops/install.sh --client-only --daemon-url <new url> --client antigravity --token-file <file>
-  ```
-
-Then press refresh in Antigravity. Never point a token file at a different
-bank.
+When a command cannot change the entry, it leaves it as it was and prints the
+reason and, if you need to act, what to run. After a change, restart Antigravity: until its MCP
+servers start again, it uses the old settings.
 
 ### An entry you customised
 
-The installer leaves such an entry alone and says "Custom entry preserved".
-Check these yourself:
+Pseudolife changes only an entry that it wrote: its own launcher, no
+arguments, no other key, and only the settings above. With your own command,
+argument, setting or token in it, the entry stays as it is. The installer
+then says "Custom entry preserved", `update` reports it as `left`, and
+`connect` as `manual`. You have nothing to do while Antigravity reaches your
+bank.
+
+If it does not, check these yourself:
 
 1. `command` is the installed launcher's full path
    (`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, written out in full,
    or `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows).
 2. `PSEUDOLIFE_MCP_DAEMON_URL` and `PSEUDOLIFE_MCP_TOKEN_FILE` are both set,
-   for the same bank.
+   for the same bank. For a new token, [pair this
+   machine](remote-bank.md#adding-a-machine-invite-and-pair) and name the file
+   that pairing wrote.
 
-To hand the entry back to the installer, remove `pseudolife-memory` from
-`mcpServers` and rerun it.
+To hand the entry back to Pseudolife, remove `pseudolife-memory` from
+`mcpServers`, leave the other servers, and rerun the installer with
+Antigravity in its client list.
+
+An entry you typed yourself with exactly these settings can be left alone
+too, because nothing shows that Pseudolife wrote it. The installer and
+`connect` then print the command that hands it over.
 
 ### Setup reports an interrupted recovery
 
 "Interrupted Antigravity recovery" means that an earlier change to
-`mcp_config.json` was cut short, so the installer cannot tell which version
-you want. The message names a folder, `.client-native-backup-<id>` in
-`~/.gemini/config`. Until you clear it, the installer does not touch the
-entry and `update` removes no old runtimes. If no other client is
-registered, `update` does not move the client either.
+`mcp_config.json` was cut short, for example by a crash. Pseudolife then
+stops, because only you can say which version you want. The message names a
+folder, `.client-native-backup-<id>` in `~/.gemini/config`. Until you clear
+it, the installer, `update` and `connect` leave the entry as it is, and
+`update` removes no old runtimes. If no other client is registered, `update`
+does not move the client either.
 
 1. Close Antigravity. Delete nothing.
 2. Copy the current `mcp_config.json`, if there is one, to another place.
@@ -16343,8 +16332,6 @@ pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, th
 owner-only `~/.pseudolife-mcp/<principal>.token` (never replacing an
 existing file), and sends the daemon only the token's SHA-256. The token
 never appears in a terminal, a chat, shell history or a network response.
-`connect` does not re-point [Google
-Antigravity](providers.md#after-the-bank-moves-to-another-address).
 `--read-code` reads the code from stdin instead of the command line. When
 an answer is lost on the way back, `pair` retries; if the outcome stays
 unknown, it keeps the token file and says so (exit 5), because the code may
@@ -16502,8 +16489,8 @@ Pair it: run `pseudolife-mcp invite <name>` on the daemon host, then give
 the code to the installer below (`--pairing-code` / `-PairingCode`, or
 pasted where it asks for the token), or, where the shim is installed, run
 `pseudolife-mcp pair <url> --read-code`, or `pseudolife-mcp connect <url>
---read-code` to also re-point the clients already registered, other than
-Google Antigravity ([Adding a machine](#adding-a-machine-invite-and-pair)).
+--read-code` to also re-point the clients already registered
+([Adding a machine](#adding-a-machine-invite-and-pair)).
 Pairing writes the token file for you. A token pasted or copied from the
 daemon's environment still works as the fallback, and the installer's closing
 lines then say how to pair if another machine uses the same token.
@@ -16593,10 +16580,9 @@ The registrars then create only what is still missing. Entries connect does
 not rewrite (a project-scoped Claude Code entry, for example) are named, for
 you to change by hand. A shim too old to have `connect` (one a running
 session kept in place) only gets a warning: that run leaves existing
-registrations as they are, as before. An existing [Google Antigravity
-entry](providers.md#after-the-bank-moves-to-another-address) for another
-address is also left as it is, with a warning that names it; that one is
-yours to change.
+registrations as they are, as before. A [Google Antigravity
+entry](providers.md#an-entry-you-customised) that you customised is also left
+as it is, and named.
 
 The installer takes one token file per run, so run it once per client, each
 with that client's own pairing code (one `pseudolife-mcp invite <name>` per
@@ -16735,9 +16721,9 @@ pseudolife-mcp connect http://100.64.0.2:8765 --dry-run   # the plan; writes not
 pseudolife-mcp connect http://100.64.0.2:8765             # asks once, then applies
 ```
 
-It finds the shim's registrations in Claude Code, Codex, Claude Desktop and
-Gemini CLI, and the copies the plugin hooks read (the `env` block
-of `~/.claude/settings.json`, and Codex's `~/.codex/pseudolife/connection.json`),
+It finds the shim's registrations in Claude Code, Codex, Claude Desktop,
+Gemini CLI and Google Antigravity, and the copies the plugin hooks read (the
+`env` block of `~/.claude/settings.json`, and Codex's `~/.codex/pseudolife/connection.json`),
 and reports each as `current`, `change`, `manual` (found but not written; the
 line says what to do) or `absent` (with the command that registers it;
 `connect` never creates a registration). Only the daemon URL, the token-file
@@ -16745,15 +16731,19 @@ path and, for a daemon on another machine, `PSEUDOLIFE_MCP_NO_SPAWN=1`
 change; the command, writer id and anything else in an entry stay as they
 are.
 
-`connect` does not read or change Google Antigravity's entry, and does not
-report it. Change that one yourself: [After the bank moves to another
-address](providers.md#after-the-bank-moves-to-another-address).
-
 Before writing anything it proves the target accepts every credential it
 would point there: the shim's owner-only check of each token file, an
 authenticated request, and an MCP handshake. A refusal exits 4 with nothing
 written. The writes are all or nothing: each file is backed up beside itself
 first, and if one write fails the files already written are restored.
+
+Google Antigravity's entry is written last and on its own. `connect` changes
+it only when Pseudolife wrote it ([which entries that
+is](providers.md#an-entry-you-customised)). If the target refuses that
+entry's token, the other clients still move, the entry stays complete on the
+old bank, and the report prints the command that finishes it (exit 5, or 4
+with nothing written when it was the only change). An entry for a third bank
+stays there unless you add `--client antigravity`.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.
@@ -16821,14 +16811,14 @@ first, and if one write fails the files already written are restored.
     - A scheduled task's settings (power and idle conditions, wake) and its
       other fields are not compared; re-creating a task resets them.
 - **Afterwards:** restart the sessions the report lists (and fully quit and
-  relaunch Claude Desktop when its entry changed). Each session gets a new
+  relaunch Claude Desktop when its entry changed; restart Google Antigravity
+  when its entry changed). Each session gets a new
   board address on the new URL.
 - **Rolling back:** run `connect` with the old URL, or restore the backups
   the report names.
 - **With the installer:** a client-only installer run (answer 2, or
   `--daemon-url`) runs `connect` for the clients it installs, so re-running
-  the installer against the new URL re-points them too. An existing Google
-  Antigravity entry is the exception.
+  the installer against the new URL re-points them too.
 
 `--yes` applies without asking (a run that is not interactive needs it),
 and `--json` prints one machine-readable report. Exit codes: 0 done or
@@ -16893,9 +16883,9 @@ The move, in order:
 5. Starts the target once and waits until `--target-url` serves the moved
    bank.
 6. Writes `/data/moved.json` into the stopped source: the commit point.
-7. Points this machine's clients at the target with `connect`. Google
-   Antigravity stays on the old address until [you change its
-   entry](providers.md#after-the-bank-moves-to-another-address).
+7. Points this machine's clients at the target with `connect`. If Google
+   Antigravity's entry could not follow, the move is still done, and it lists
+   the reason and the command under "finish by hand".
 
 **Before the commit point**, a failure or an interrupt rolls the move back.
 The target is proved stopped and gated before the source's fence lifts and
@@ -17296,8 +17286,7 @@ The order:
    those fails (a dropped ssh connection, say), the move exits 5 and lists
    each follow-up with its exact command.
 10. **Re-point this machine's clients** with `pseudolife-mcp connect
-    <target-url> --yes` (not [Google
-    Antigravity](providers.md#after-the-bank-moves-to-another-address)).
+    <target-url> --yes`.
 11. **Report**: the manual rollback, the `connect <target-url>` line for
     every other machine's principal, board leases still held (each with its
     `lease break` line), undelivered mail per old board address, the source
@@ -17381,8 +17370,7 @@ revoked token from an unknown one, so the line says only "refused". Fix it by
 pairing again: on the daemon host run `pseudolife-mcp invite <name>`, then on
 this machine `pseudolife-mcp connect <daemon-url> --read-code`, which pairs
 and repoints this machine's clients (`pair` alone leaves them on the refused
-token). New sessions pick it up. Google Antigravity is not among those
-clients: see [its token file](providers.md#antigravitys-token-file).
+token). New sessions pick it up. Restart Google Antigravity if you use it.
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another
