@@ -87,7 +87,14 @@ fn install_files(layout: &Layout, options: &Options) -> Result<Value> {
             install::activate_launcher(layout, &runtime.executable())?.commit();
             runtime
         }
-        None => install_archive(layout, &options.version, &source, &archive, sums)?,
+        None => install::install_archive_from(
+            layout,
+            &options.version,
+            &source,
+            Some(&options.archive.display().to_string()),
+            &archive,
+            sums,
+        )?,
     };
     Ok(
         json!({"state":"installed","runtime":runtime.path,"version":runtime.version,"launcher":layout.launcher}),
@@ -165,7 +172,7 @@ fn run_with(
                 let _ = emit(&json!({"state":"failed","detail":detail}).to_string());
             } else {
                 crate::stderrln!(
-                    "runtime install failed: {detail}; keep the archive and SHA256SUMS, then retry runtime install"
+                    "runtime install failed: {detail}; once that is fixed, run runtime install again (the archive and SHA256SUMS are still there)"
                 );
             }
             1

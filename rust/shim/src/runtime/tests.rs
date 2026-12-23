@@ -521,6 +521,7 @@ fn a_refused_archive_names_the_one_cause_it_found() {
     const LIMIT: u64 = 2 * 1024 * 1024;
     let over = LIMIT + 1;
     let nested = format!("pkg/{BINARY}");
+    let dotted = format!("./{BINARY}");
     let long = "x".repeat(200);
     let client = raw(BINARY, Regular, 0o755, 3, b"ELF");
     for (entries, cause) in [
@@ -542,7 +543,13 @@ fn a_refused_archive_names_the_one_cause_it_found() {
         ),
         (
             vec![raw(&nested, Regular, 0o755, 3, b"ELF")],
-            format!(r#"its entry "pkg/{BINARY}" is not at the archive's root"#),
+            format!(
+                r#"its entry "pkg/{BINARY}" has a path; the entry must be named {BINARY} alone"#
+            ),
+        ),
+        (
+            vec![raw(&dotted, Regular, 0o755, 3, b"ELF")],
+            format!(r#"its entry "./{BINARY}" has a path; the entry must be named {BINARY} alone"#),
         ),
         (
             vec![raw("README.md", Regular, 0o644, 2, b"hi"), client],
@@ -584,6 +591,21 @@ fn a_refused_archive_names_the_one_cause_it_found() {
             .unwrap_err()
             .starts_with("it is not a readable tar.gz archive (")
     );
+    // The reader's own error repeats the entry's name: it is escaped too.
+    let mut header = tar::Header::new_gnu();
+    header.as_mut_bytes()[..5].copy_from_slice(b"\x1bname");
+    header.set_entry_type(Regular);
+    header.set_size(0);
+    header.as_mut_bytes()[100..108].copy_from_slice(b"no mode\0");
+    header.set_cksum();
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(header.as_bytes()).unwrap();
+    encoder.write_all(&[0; 1024]).unwrap();
+    let error = install::unpack_tar(&encoder.finish().unwrap(), LIMIT).unwrap_err();
+    assert!(
+        error.starts_with("it is not a readable tar.gz archive (\"") && !error.contains('\x1b'),
+        "{error:?}"
+    );
 
     let options = zip::write::SimpleFileOptions::default();
     let body = vec![7; over as usize];
@@ -605,7 +627,9 @@ fn a_refused_archive_names_the_one_cause_it_found() {
         ),
         (
             name(&nested),
-            format!(r#"its entry "pkg/{BINARY}" is not at the archive's root"#),
+            format!(
+                r#"its entry "pkg/{BINARY}" has a path; the entry must be named {BINARY} alone"#
+            ),
         ),
         (
             name("README.md"),
@@ -615,9 +639,19 @@ fn a_refused_archive_names_the_one_cause_it_found() {
             name(&long),
             format!(r#"its entry "{}..." is not {BINARY}"#, &long[..120]),
         ),
+        // The directory names an extra entry in any place, before a body is
+        // read: the client beside it is over the limit here.
         (
             zip_of(|zip| {
-                for name in [BINARY, "README.md"] {
+                zip.start_file(BINARY, options).unwrap();
+                zip.write_all(&body).unwrap();
+                zip.start_file("README.md", options).unwrap();
+            }),
+            r#"it holds an additional entry "README.md""#.into(),
+        ),
+        (
+            zip_of(|zip| {
+                for name in ["README.md", BINARY] {
                     zip.start_file(name, options).unwrap();
                     zip.write_all(b"MZ").unwrap();
                 }
@@ -669,7 +703,7 @@ fn archive_links_traversal_extra_files_and_bombs_are_rejected() {
             "../pseudolife-mcp",
             Regular,
             0,
-            "is not at the archive's root",
+            "has a path; the entry must be named",
         ),
         (
             BINARY,
@@ -681,14 +715,27 @@ fn archive_links_traversal_extra_files_and_bombs_are_rejected() {
         let bytes = tar_gz(&[(name, kind, 0o755, size, b"")]);
         let digest = format!("{:x}", Sha256::digest(&bytes));
         let asset = install::archive_name("1.0.0").unwrap();
-        let error = install_archive(
-            &f.layout,
-            "1.0.0",
-            "fixture",
-            &bytes,
-            &format!("{digest}  {asset}\n"),
-        )
-        .unwrap_err();
+        let refused = |from| {
+            install::install_archive_from(
+                &f.layout,
+                "1.0.0",
+                "fixture",
+                from,
+                &bytes,
+                &format!("{digest}  {asset}\n"),
+            )
+            .unwrap_err()
+        };
+        let error = refused(None);
+        assert!(!error.contains("It came from"), "{error}");
+        let from = format!("https://github.com/x/{asset}");
+        assert_eq!(
+            refused(Some(&from)),
+            error.replace(
+                ". The archive of",
+                &format!(". It came from {from}. The archive of")
+            )
+        );
         assert!(
             error.starts_with(&format!(
                 "release archive refused, nothing was installed: its entry \"{name}\" {cause}"
