@@ -36,6 +36,8 @@ pub(crate) mod cause {
     pub const UNREACHABLE: &str = "unreachable";
     /// A 404 or 400 whose body names the model the call asked for.
     pub const MODEL_NOT_SERVED: &str = "model_not_served";
+    /// OpenAI refused the Codex CLI behind a shim the model.
+    pub const CODEX_REFUSED_MODEL: &str = "codex_refused_model";
     /// A CLI shim's `/health` answered `cli_error`.
     pub const CLI_ERROR: &str = "cli_error";
     /// Any other non-2xx answer.
@@ -56,7 +58,7 @@ pub(crate) mod cause {
 
     /// Every cause above, for the tests that must cover each one.
     #[cfg(test)]
-    pub const ALL: [&str; 14] = [
+    pub const ALL: [&str; 15] = [
         SIGNED_OUT,
         AUTH_REFUSED,
         CONNECTION_REFUSED,
@@ -64,6 +66,7 @@ pub(crate) mod cause {
         UNRESOLVED,
         UNREACHABLE,
         MODEL_NOT_SERVED,
+        CODEX_REFUSED_MODEL,
         CLI_ERROR,
         HTTP_ERROR,
         BAD_REPLY,
@@ -240,7 +243,7 @@ const MODEL_FILE_EXTENSIONS: [&str; 3] = [".gguf", ".bin", ".safetensors"];
 /// tilde, `./`, `../`, a drive letter or a `file:` scheme, holds a
 /// backslash, or ends in a model file's extension; an `org/model` id
 /// prints.
-fn nameable_model(model: &str) -> bool {
+pub(super) fn nameable_model(model: &str) -> bool {
     let b = model.as_bytes();
     let lower = model.to_ascii_lowercase();
     let drive =
@@ -252,6 +255,16 @@ fn nameable_model(model: &str) -> bool {
         || lower.starts_with("file:")
         || MODEL_FILE_EXTENSIONS.iter().any(|e| lower.ends_with(e))
         || drive)
+}
+
+/// Whether a shim's answer quotes OpenAI refusing its Codex CLI the model:
+/// both sentences it has for a CLI too old for the model, the second also
+/// for a plan without it.
+pub(super) fn codex_refused(detail: Option<&str>) -> bool {
+    detail.is_some_and(|line| {
+        line.contains("requires a newer version of Codex")
+            || line.contains("model is not supported when using Codex")
+    })
 }
 
 /// Where the upstream's own words are, when the record kept them: the
@@ -341,6 +354,9 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
                 "{s} does not serve {model}{serving}; set its model to one its /models lists ({model_setting})"
             )
         }
+        cause::CODEX_REFUSED_MODEL => format!(
+            "OpenAI refused the Codex CLI behind {s} the model{serving}; update the Codex CLI on the machine running the shim, as an older one is refused newer models, or if it is current set a model the ChatGPT plan has ({model_setting}){said}"
+        ),
         cause::CLI_ERROR => format!(
             "the CLI behind {s} returned an error the daemon could not classify{serving}; the CLI shim's log, on the machine running it, has the error{said}"
         ),

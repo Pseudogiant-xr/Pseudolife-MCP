@@ -9,6 +9,10 @@ fn listing(ids: &[&str], notes: Option<Value>) -> Vec<u8> {
     answer.to_string().into_bytes()
 }
 
+fn read(body: &[u8]) -> Served {
+    Served::read(body).unwrap()
+}
+
 /// What the 0.31.0 Codex shims, native and Python, list for a launch model.
 pub(in crate::dream) fn shim_0_31(launch: &str) -> Vec<u8> {
     let mut ids = vec![launch];
@@ -35,10 +39,10 @@ fn asked(served: &Served, model: &str) -> Option<&'static str> {
 
 #[test]
 fn an_older_codex_shim_is_asked_for_the_successor() {
-    let served = Served::read(&shim_0_31("gpt-5.6-terra"));
+    let served = read(&shim_0_31("gpt-5.6-terra"));
     // Any name that is not of its own family is answered with its launch
     // model, a Claude override left from before a switch included.
-    for alias in ["extractor", "bench", "judge", "claude-opus-5-5"] {
+    for alias in ["extractor", "bench", "judge", "claude-opus-5-5", "qwen", ""] {
         assert_eq!(asked(&served, alias), Some("gpt-6.1-terra"), "{alias}");
     }
     assert_eq!(asked(&served, "gpt-5.6-terra"), Some("gpt-6.1-terra"));
@@ -61,7 +65,7 @@ fn an_older_codex_shim_is_asked_for_the_successor() {
 
 #[test]
 fn an_older_shim_on_a_live_model_keeps_it_and_loses_only_the_retired_names() {
-    let served = Served::read(&shim_0_31("gpt-6.1-sol"));
+    let served = read(&shim_0_31("gpt-6.1-sol"));
     assert_eq!(asked(&served, "extractor"), None);
     assert_eq!(asked(&served, "gpt-5.6-sol"), Some("gpt-6.2-sol"));
     assert!(!served.launch_retired());
@@ -85,22 +89,24 @@ fn only_an_older_codex_shim_is_asked_for_another_model() {
         &this_release,
         br#"{"data": []}"#,
         br#"{"data": "extractor bench gpt-5.6-terra"}"#,
-        b"<html>",
+        b"{}",
     ] {
-        let served = Served::read(body);
+        let served = read(body);
         for model in ["extractor", "gpt-5.6-terra", "gpt-5.6-sol", "claude-opus-5"] {
             assert_eq!(asked(&served, model), None, "{model}");
             assert_eq!(served.note(model), None);
         }
         assert!(!served.launch_retired());
     }
-    let first = Served::read(&own_server).first;
+    // What is no JSON object is no list, so it settles nothing.
+    assert!(Served::read(b"<html>").is_none() && Served::read(b"[]").is_none());
+    let first = read(&own_server).first;
     assert_eq!(first.as_deref(), Some("gpt-5.6-terra"));
 }
 
 #[test]
 fn a_shim_s_own_note_is_passed_on() {
-    let served = Served::read(&listing(
+    let served = read(&listing(
         &["gpt-6.1-terra", "extractor", "bench"],
         Some(json!({"gpt-5.6-terra": "served by gpt-6.1-terra", "bench": 3})),
     ));
@@ -147,17 +153,34 @@ fn the_model_changes_and_the_rest_of_the_body_stays() {
     assert_eq!(with_model("[]", "gpt-6.1-terra"), None);
 }
 
+/// What is remembered says when to look, and an unclear answer or a late one
+/// never replaces what a list said.
 #[test]
-fn a_read_nobody_answered_leaves_what_the_shim_said() {
-    let url = "http://127.0.0.1:9/w266-keep/v1";
+fn a_remembered_list_only_says_when_to_ask() {
+    let url = "http://127.0.0.1:9/w266-remember/v1";
     let ttl = Duration::from_secs(300);
-    let old = Served::read(&shim_0_31("gpt-5.6-terra"));
-    assert!(known(url).is_none());
-    // A URL is the same endpoint with and without its last slash.
-    keep(&format!("{url}/"), Some(old), Instant::now(), ttl);
-    assert!(known(url).unwrap().launch_retired());
-    assert!(keep(url, None, Instant::now(), ttl).launch_retired());
-    // An answer without a list replaces it.
-    keep(url, Some(Served::default()), Instant::now(), ttl);
-    assert!(!known(url).unwrap().launch_retired());
+    let old = read(&shim_0_31("gpt-5.6-terra"));
+    let other = Served::default();
+    let start = Instant::now();
+    let later = |n: u64| start + Duration::from_millis(n);
+    let asks = |model: &str| ask_first(url, model);
+    // Nothing known: only the names a shim is set up with give a reason.
+    assert!(known(url).is_none() && asks("extractor") && asks("gpt-5.6-sol"));
+    assert!(!asks("qwen") && !asks("gpt-6.1-terra"));
+    // An older shim, with or without the URL's last slash: every name it
+    // would answer with its launch model.
+    remember(&format!("{url}/"), Some(&old), later(1), ttl);
+    assert!(known(url).unwrap().launch_retired() && asks("qwen"));
+    assert!(!asks("gpt-6.1-terra"));
+    // An unclear answer is no list, and leaves the reason to ask.
+    remember(url, None, later(2), ttl);
+    assert!(!known(url).unwrap().launch_retired() && asks("qwen"));
+    // Another server said so: no more asking while that is fresh.
+    remember(url, Some(&other), later(4), ttl);
+    assert!(!asks("qwen") && !asks("extractor"));
+    // A read that began before it and ends after it changes nothing.
+    remember(url, Some(&old), later(3), ttl);
+    assert!(!asks("extractor"));
+    remember(url, Some(&other), later(5), Duration::ZERO);
+    assert!(known(url).is_none() && asks("extractor") && !asks("qwen"));
 }

@@ -103,6 +103,7 @@ export function primaryModel(s: DreamerStatus): { model: string; alias: string }
 export function primaryHealth(s: DreamerStatus): { text: string; tone: "ok" | "danger" | "" } {
   if (s.primary_healthy === true) return { text: "Primary answering", tone: "ok" };
   if (s.primary_healthy === false) return { text: "Primary down", tone: "danger" };
+  if (s.fallback_url) return { text: "Not known yet (the next dream finds out)", tone: "" };
   return { text: "Not probed (no fallback configured)", tone: "" };
 }
 

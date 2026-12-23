@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::members_hint::{HintSlot, members_hint};
 use super::prompts;
-use super::served::{self, Served};
+use super::served::{self, Answered, Served};
 use crate::config::DreamConfig;
 use crate::pyjson;
 
@@ -37,9 +37,6 @@ pub const PROBE_RETRY_DELAY: f64 = 2.0;
 pub const ALIAS_MODEL_NAMES: [&str; 2] = ["extractor", "bench"];
 /// `_SERVED_MODEL_TTL` (`memory/dream.py:2140`).
 const SERVED_MODEL_TTL: f64 = 300.0;
-/// How long [`Compat::answers`] waits: a CLI call takes seconds and queues
-/// behind the one its shim is making.
-const ANSWERS_SECONDS: f64 = 60.0;
 /// `_AUTH_BODY_PEEK` (`memory/dream.py:1211`).
 const AUTH_BODY_PEEK: usize = 4096;
 /// The most of an extractor answer the daemon buffers. A chat completion of
@@ -851,6 +848,9 @@ impl ExtractorError {
         }
         match &self.cause {
             Cause::Http(_) if self.model_unserved.is_some() => cause::MODEL_NOT_SERVED,
+            Cause::Http(_) if super::stall_text::codex_refused(self.detail.as_deref()) => {
+                cause::CODEX_REFUSED_MODEL
+            }
             Cause::Http(_) => cause::HTTP_ERROR,
             Cause::Other(name) if READ_FAILURES.contains(&name.as_str()) => match self.read {
                 Some(ReadPart::Envelope) => cause::BAD_REPLY,
@@ -1616,6 +1616,18 @@ pub struct Compat {
     /// The daemon's other extractor keys, redacted from a quoted answer
     /// beside this endpoint's own (`knowing_keys`).
     known_keys: Vec<String>,
+    replied: Replied,
+}
+
+/// The model the last reply named. No part of what the extractor is, so two
+/// that differ only here are equal.
+#[derive(Clone, Default)]
+struct Replied(std::sync::Arc<Mutex<Option<String>>>);
+
+impl PartialEq for Replied {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl std::fmt::Debug for Compat {
@@ -1650,6 +1662,7 @@ impl Compat {
             system_prompt: prompts::SYSTEM_PROMPT.to_string(),
             events_prompt: prompts::EVENTS_SYSTEM_PROMPT.to_string(),
             known_keys: Vec::new(),
+            replied: Replied::default(),
         }
     }
 
@@ -1750,7 +1763,21 @@ impl Compat {
         let bytes = self.post(body).await?;
         let text = std::str::from_utf8(&bytes)
             .map_err(|_| Raised::other("UnicodeDecodeError", "'utf-8' codec can't decode"))?;
-        loads(text)
+        let data = loads(text)?;
+        let named = data.get("model").and_then(Value::as_str);
+        *self.replied.0.lock().expect("replied model") = named.map(str::to_string);
+        Ok(data)
+    }
+
+    /// The model a run records: the one that answered, when the set name is
+    /// one a shim answers with another (an alias, a retired id, or any name
+    /// an older Codex shim was asked for a successor under); else the set one.
+    pub(super) fn recorded_model(&self) -> String {
+        let replied = self.replied.0.lock().expect("replied model").clone();
+        replied
+            .filter(|m| served::may_be_retired(&self.model) || served::is_successor(m))
+            .filter(|m| !m.is_empty() && super::stall_text::nameable_model(m))
+            .unwrap_or_else(|| self.model.clone())
     }
 
     /// The raw bytes of a 2xx reply to the body, None on any failure: for
@@ -1762,27 +1789,31 @@ impl Compat {
 
     /// POST the body and read a 2xx reply's bytes. Every call the daemon
     /// makes to a model passes here, so here a retired one is asked for by
-    /// its successor when an older Codex shim would not do it itself.
+    /// its successor when an older Codex shim would not do it itself
+    /// (`served`): the list is read before the call when the name or the
+    /// endpoint gives a reason, else after the endpoint failed it.
     async fn post(&self, body: String) -> Result<Vec<u8>, Raised> {
-        let known = if served::may_be_retired(&self.model) {
-            Some(fetch_served(&self.base_url).await)
-        } else {
-            served::known(&self.base_url)
-        };
-        let retired = known.as_ref().and_then(|s| s.retired_for(&self.model));
-        let mut reply = self.send(&body, retired).await;
-        // A Codex shim answers a Claude name (an override left from before
-        // the switch to GPT) with its launch model too. An endpoint asked
-        // for one is asked what it is only after it failed.
-        if known.is_none()
-            && self.model.starts_with("claude-")
-            && matches!(&reply, Err(e) if matches!(e.cause, Cause::Http(500..=599)))
-            && let Some(retired) = fetch_served(&self.base_url).await.retired_for(&self.model)
-        {
-            reply = self.send(&body, Some(retired)).await;
+        let mut retired = None;
+        if served::ask_first(&self.base_url, &self.model) {
+            retired = self.retired_here().await;
         }
-        served::note_answered(&self.base_url, &self.model, reply.is_ok());
+        let mut reply = self.send(&body, retired).await;
+        let failed = matches!(&reply, Err(e) if matches!(e.cause, Cause::Http(500..=599)));
+        if failed && retired.is_none() && !served::served_as_named(&self.model) {
+            retired = self.retired_here().await;
+            if retired.is_some() {
+                reply = self.send(&body, retired).await;
+            }
+        }
+        let worked = reply.is_ok().then_some(Answered::Yes);
+        served::note_answered(&self.base_url, &self.model, worked);
         reply
+    }
+
+    /// The retired model this endpoint would run for this extractor's name,
+    /// by a list read now.
+    async fn retired_here(&self) -> Option<served::Retired> {
+        read_served(&self.base_url).await?.retired_for(&self.model)
     }
 
     /// POST the body as `no_redirect.urlopen` sends it, for `retired`'s
@@ -1835,16 +1866,29 @@ impl Compat {
         capped_body(resp, MAX_ANSWER_BODY).await
     }
 
-    /// Whether the endpoint answers this extractor's own model: what its last
-    /// call said, else one short call, as a shim's health check makes it.
-    async fn answers(&self) -> bool {
-        if let Some(worked) = served::answered(&self.base_url, &self.model) {
-            return worked;
+    /// Whether the endpoint answers this extractor's own model, and why not:
+    /// what its last call said, else one short call, as a shim's health check
+    /// makes it. It waits as long as a dream's call would, since it queues
+    /// behind the call the shim is making.
+    async fn answers(&self) -> Answered {
+        if let Some(said) = served::answered(&self.base_url, &self.model) {
+            return said;
         }
-        let mut short = self.clone();
-        short.timeout = short.timeout.min(ANSWERS_SECONDS);
-        let body = short.body("Reply with exactly: OK", "ping");
-        short.post(body).await.is_ok()
+        let body = self.body("Reply with exactly: OK", "ping");
+        let Err(raised) = self.post(body).await else {
+            return Answered::Yes;
+        };
+        let refused = matches!(raised.cause, Cause::Http(_));
+        let failed = raised.label("probe", true);
+        let (reason, error) = failed.classify();
+        let mut cause = ProbeCause::plain(reason, failed.stall_cause(), error);
+        cause.detail = failed.detail;
+        let said = Answered::No(cause);
+        // Only an answer is a no to remember; silence is asked again.
+        if refused {
+            served::note_answered(&self.base_url, &self.model, Some(said.clone()));
+        }
+        said
     }
 
     /// The judge request body (`_judge_request`, `memory/dream.py:1752-1800`):
@@ -2766,14 +2810,18 @@ pub async fn build_extractor_with_fallback_using(
             "no primary endpoint".to_string(),
         )),
     };
+    // An older Codex shim's `/health` tests its launch model. When that is
+    // retired the daemon asks the shim for the successor, so that is what has
+    // to answer, and what the record names when it does not.
     let cause = match (cause, r.primary_url.as_deref()) {
-        (Some(cause), Some(url)) if only_the_launch_model_failed(url, &cause).await => {
-            let primary = build_extractor_with(cfg, env);
-            let answers = match primary.as_compat() {
-                Some(primary) => primary.answers().await,
-                None => false,
-            };
-            (!answers).then_some(cause)
+        (Some(cause), Some(url)) if tests_a_retired_model(url, &cause, retry_delay).await => {
+            match build_extractor_with(cfg, env).as_compat() {
+                Some(primary) => match primary.answers().await {
+                    Answered::Yes => None,
+                    Answered::No(cause) => Some(cause),
+                },
+                None => Some(cause),
+            }
         }
         (cause, _) => cause,
     };
@@ -2783,7 +2831,15 @@ pub async fn build_extractor_with_fallback_using(
     let fallback_url = r.fallback_url.as_deref().unwrap_or("");
     let probe = PrimaryProbe {
         reason: cause.reason.to_string(),
-        cause: cause.cause.to_string(),
+        cause: match cause.cause {
+            // A shim's health check failed on what Codex itself said.
+            super::stall_text::cause::CLI_ERROR
+                if super::stall_text::codex_refused(cause.detail.as_deref()) =>
+            {
+                super::stall_text::cause::CODEX_REFUSED_MODEL.to_string()
+            }
+            cause => cause.to_string(),
+        },
         error: cause.error,
         detail: cause.detail,
         url: r
@@ -2837,11 +2893,19 @@ pub async fn build_extractor_with_fallback_using(
 }
 
 /// Whether a failed probe says nothing about the calls the daemon makes: an
-/// older Codex shim's `/health` tests its launch model, which is retired,
-/// while the daemon asks for its successor. Only its CLI's own error counts;
-/// a sign-in it needs, or no answer, fails every model.
-async fn only_the_launch_model_failed(url: &str, cause: &ProbeCause) -> bool {
-    cause.cause == super::stall_text::cause::CLI_ERROR && fetch_served(url).await.launch_retired()
+/// older Codex shim reports its CLI's own error for a retired launch model.
+/// Any other failure (a sign-in it needs, no answer) fails every model. The
+/// list is read now, and once more after `delay` when the answer is unclear.
+async fn tests_a_retired_model(url: &str, cause: &ProbeCause, delay: f64) -> bool {
+    if cause.cause != super::stall_text::cause::CLI_ERROR {
+        return false;
+    }
+    let mut list = read_served(url).await;
+    if let (None, Ok(delay)) = (&list, Duration::try_from_secs_f64(delay)) {
+        tokio::time::sleep(delay).await;
+        list = read_served(url).await;
+    }
+    list.is_some_and(|list| list.launch_retired())
 }
 
 /// The error [`build_extractor_with_fallback`] returns for settings no
@@ -3282,19 +3346,25 @@ pub async fn fetch_served_model(base_url: &str) -> Option<String> {
 }
 
 async fn fetch_served(base_url: &str) -> Served {
-    if let Some(served) = served::known(base_url) {
-        return served;
+    match served::known(base_url) {
+        Some(served) => served,
+        None => read_served(base_url).await.unwrap_or_default(),
     }
-    let started = Instant::now();
+}
+
+/// `GET {base_url}/models` now. `None` when the answer is unclear; a server
+/// that has no such page has an empty list.
+async fn read_served(base_url: &str) -> Option<Served> {
+    let asked = Instant::now();
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let answer = match get(&url, 1.5).await {
-        Ok((status, body)) if (200..300).contains(&status) => Some(Served::read(&body)),
-        // An endpoint without the list says so; only silence says nothing.
-        Ok(_) => Some(Served::default()),
-        Err(_) => None,
+    let list = match get(&url, 1.5).await {
+        Ok((status, body)) if (200..300).contains(&status) => Served::read(&body),
+        Ok((404 | 405 | 501, _)) => Some(Served::default()),
+        _ => None,
     };
     let ttl = Duration::from_secs_f64(SERVED_MODEL_TTL);
-    served::keep(base_url, answer, started, ttl)
+    served::remember(base_url, list.as_ref(), asked, ttl);
+    list
 }
 
 /// `data.get("data") or []`, then the first entry's truthy `id` as `str()`.
@@ -3317,10 +3387,14 @@ pub async fn status_extractor_fields(
     let r = resolve_endpoints(cfg);
     let has_fallback = r.has_fallback();
     let (served, note) = match (&r.primary_url, &r.primary_model) {
-        // An alias or a retired id: the only names a shim answers with
-        // another model. No other endpoint is asked.
-        (Some(url), Some(model)) if !url.is_empty() && served::may_be_retired(model) => {
-            let served = fetch_served(url).await;
+        // An alias or a retired id: the names a shim is set up with. For
+        // any other the endpoint is not asked, and what a call already
+        // learned of it is told.
+        (Some(url), Some(model)) if !url.is_empty() => {
+            let served = match served::may_be_retired(model) {
+                true => fetch_served(url).await,
+                false => served::known(url).unwrap_or_default(),
+            };
             let note = served.note(model);
             let alias = ALIAS_MODEL_NAMES.contains(&model.as_str());
             (served.first.filter(|_| alias), note)
@@ -3372,8 +3446,12 @@ pub async fn status_extractor_fields(
                 None => Some(true),
                 // The status makes no model call: what the last one said, or
                 // not known yet.
-                Some(cause) if only_the_launch_model_failed(url, &cause).await => {
-                    served::answered(url, r.primary_model.as_deref().unwrap_or(""))
+                Some(cause)
+                    if cause.cause == super::stall_text::cause::CLI_ERROR
+                        && fetch_served(url).await.launch_retired() =>
+                {
+                    let model = r.primary_model.as_deref().unwrap_or("");
+                    served::answered(url, model).map(|said| said == Answered::Yes)
                 }
                 Some(_) => Some(false),
             }
