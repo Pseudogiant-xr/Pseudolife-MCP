@@ -2236,6 +2236,110 @@ async fn t3_a_claim_for_a_revoked_recipient_does_not_launch() {
     assert_eq!(charged, 0, "a claim that did not launch costs nothing");
 }
 
+/// #2576, the advice: a receipt names a recipient's T3 thread, with the line
+/// to send there, only while its own session is back since the restore. One
+/// recipient is rung through its listener and one through T3 with a ring that
+/// failed; for both, the same replay named the thread before the restore, and
+/// a send names it again after the recipient attached. The Stop gate holds no
+/// turn open for the restored T3 mail either.
+#[tokio::test]
+#[ignore = "requires a disposable board database through board.boundary --t3-rings"]
+async fn t3_receipts_name_no_thread_of_a_restored_recipient() {
+    let f = Fixture::new();
+    f.service.ensure_init().await.unwrap();
+    let thread = "mcp:00000000-0000-4000-8000-000000000144";
+    let host = json!({"kind": "t3", "thread_id": thread, "env": ENV});
+    // On its listener: a route, no executor declared.
+    let (l, lh) = f.register("alice", "listener recipient", claude()).await;
+    let la = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('a'), "host": host}),
+            &lh,
+            "alice",
+        )
+        .await;
+    park_and_release(&f, &lh, &la, 'a').await;
+    let other = "mcp:00000000-0000-4000-8000-000000000145";
+    let (t, th, ta) = on_t3_path(&f, other, 'b').await;
+    park_and_release(&f, &th, &ta, 'b').await;
+    let (s, mut sh) = executor(&f, "advised-sender", 'c').await;
+    sh.remove(crate::board::dispatch::HOST_CLAIMS_HEADER);
+    f.call("send", mail(&l, "advice-l"), &sh, "alice").await;
+    f.call("send", mail(&t, "advice-t"), &sh, "alice").await;
+    f.rows(
+        "UPDATE coordination_wakes SET host_state='failed' WHERE recipient_agent_id=$1",
+        &[&t],
+    )
+    .await;
+    for (to, request, route) in [(&l, "advice-l", thread), (&t, "advice-t", other)] {
+        let named = f.call("send", mail(to, request), &sh, "alice").await;
+        assert_eq!(named["wake"]["host_thread_id"], json!(route), "{named}");
+    }
+    let held = f.gate(&t, 'b', Some(1), None, None).await;
+    assert_eq!(held["reason"], json!("t3_mail"), "{held}");
+
+    f.recover(&[&l, &t, &s]).await;
+    f.rebind(&s, &sh).await;
+    f.call(
+        "attach",
+        json!({"attachment_id": tag('d'), "executor": {"env": ENV}}),
+        &sh,
+        "alice",
+    )
+    .await;
+    let nameless = |sent: &Value| {
+        let wake = &sent["wake"];
+        assert_eq!(wake["decision"], json!("no_path"), "{sent}");
+        assert!(wake.get("host_thread_id").is_none(), "{sent}");
+        assert!(wake.get("host_env").is_none(), "{sent}");
+        assert_eq!(wake["fallback_paths"], json!([]), "{sent}");
+        assert!(!wake.to_string().contains("t3_thread_send"), "{sent}");
+    };
+    for rebound in [false, true] {
+        if rebound {
+            f.rebind(&l, &lh).await;
+            f.rebind(&t, &th).await;
+        }
+        for (to, request) in [(&l, "advice-l"), (&t, "advice-t")] {
+            nameless(&f.call("send", mail(to, request), &sh, "alice").await);
+        }
+    }
+    let fresh = f.call("send", mail(&l, "advice-new"), &sh, "alice").await;
+    nameless(&fresh);
+    assert!(
+        fresh["wake"]["fallback"]
+            .as_str()
+            .unwrap()
+            .starts_with(crate::board::wake::HOST_RESTORED),
+        "{fresh}"
+    );
+    let free = f.gate(&t, 'b', Some(1), None, None).await;
+    assert_eq!(free["gate"], json!("allow"), "{free}");
+
+    // Its own session attached and left: the ordinary advice again.
+    let back = f
+        .call(
+            "attach",
+            json!({"attachment_id": tag('e'), "host": host}),
+            &lh,
+            "alice",
+        )
+        .await;
+    f.call(
+        "detach",
+        json!({"attachment_id": tag('e'), "generation": back["generation"]}),
+        &lh,
+        "alice",
+    )
+    .await;
+    for request in ["advice-l", "advice-later"] {
+        let named = f.call("send", mail(&l, request), &sh, "alice").await;
+        assert_eq!(named["wake"]["host_env"], json!(ENV), "{named}");
+        assert_eq!(named["wake"]["host_thread_id"], json!(thread), "{named}");
+    }
+}
+
 /// §4.9 case 2: a ring whose originator's session ended while the recipient
 /// is detached has no carrier, so it is marked `unattended_at` and its
 /// receipt says `host_unattended` (near-miss: while the originator is still

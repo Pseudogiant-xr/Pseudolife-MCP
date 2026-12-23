@@ -64,6 +64,11 @@ pub const FALLBACK_PATHS_CLAUDE: [&str; 3] = [
 pub const HOST_UNATTENDED: &str = "Mail is queued for the recipient's next turn. Its T3 Code \
      session is not connected now (T3 Code releases an idle session two minutes after its turn \
      ends), and nothing on the board can start a turn in its thread.";
+/// A T3 Code row that is not back since a database restore
+/// (`t3::returned`): its receipts name no thread to write to (#2576).
+pub const HOST_RESTORED: &str = "Mail is queued. The bank was restored from a backup and the \
+     recipient's own session has not attached since, so the board does not ring its T3 Code \
+     thread. The mail waits for that session.";
 /// What the recipient's owner can do itself (§4.8): the fixed line, never
 /// peer text, because T3 delivers it as a user turn. The owner is a sender
 /// with the recipient row's own principal.
@@ -260,7 +265,8 @@ fn host_unattended(recipient: &AgentRow, owner: bool) -> Map<String, Value> {
     m.insert("reason".into(), json!("host_unattended"));
     m.insert("queued".into(), json!(true));
     m.insert("last_activity".into(), float_value(recipient.last_activity));
-    if owner {
+    let returned = super::t3::returned(recipient);
+    if owner && returned {
         m.insert(
             "fallback".into(),
             json!(format!("{HOST_UNATTENDED} {HOST_FALLBACK_OWNER}")),
@@ -269,9 +275,14 @@ fn host_unattended(recipient: &AgentRow, owner: bool) -> Map<String, Value> {
         m.insert("host_thread_id".into(), json!(recipient.host_thread_id));
         m.insert("host_env".into(), json!(recipient.host_env));
     } else {
+        let text = if returned {
+            HOST_UNATTENDED
+        } else {
+            HOST_RESTORED
+        };
         m.insert(
             "fallback".into(),
-            json!(format!("{HOST_UNATTENDED} {HOST_FALLBACK_OTHER}")),
+            json!(format!("{text} {HOST_FALLBACK_OTHER}")),
         );
         m.insert("fallback_paths".into(), json!([]));
     }
@@ -283,6 +294,8 @@ fn host_unattended(recipient: &AgentRow, owner: bool) -> Map<String, Value> {
 /// it over, or an attach without `host` cleared it), its ids would now start
 /// a turn in a session that reads a different mailbox, so the replay keeps
 /// the decision and gives the text a sender without ids gets (§4.8, §4.2).
+/// A recipient that is not back since a restore keeps its route but gets the
+/// same (`t3::returned`).
 pub fn replay_route(wake: &mut Value, recipient: Option<&AgentRow>) {
     let Some(m) = wake.as_object_mut() else {
         return;
@@ -293,17 +306,23 @@ pub fn replay_route(wake: &mut Value, recipient: Option<&AgentRow>) {
     let env = m.get("host_env").and_then(Value::as_str);
     let held = recipient.is_some_and(|r| {
         r.t3_admitted()
+            && super::t3::returned(r)
             && r.host_thread_id.as_deref() == Some(thread)
             && r.host_env.as_deref() == env
     });
     if held {
         return;
     }
+    let text = if recipient.is_some_and(|r| r.t3_admitted() && !super::t3::returned(r)) {
+        HOST_RESTORED
+    } else {
+        HOST_UNATTENDED
+    };
     m.remove("host_thread_id");
     m.remove("host_env");
     m.insert(
         "fallback".into(),
-        json!(format!("{HOST_UNATTENDED} {HOST_FALLBACK_OTHER}")),
+        json!(format!("{text} {HOST_FALLBACK_OTHER}")),
     );
     m.insert("fallback_paths".into(), json!([]));
 }

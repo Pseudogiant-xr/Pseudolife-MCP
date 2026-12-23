@@ -83,9 +83,6 @@ const NOTE_SATISFIED: &str = "The wake is no longer needed (the mail was read, t
 pub const HOST_UNATTENDED_2A: &str = "Mail is queued. No connected Pseudolife session can ring \
      this recipient's T3 Code thread now. The ring waits until one can: the recipient's own \
      session attaching, or a send from a session on its machine.";
-const HOST_RESTORED: &str = "Mail is queued. The bank was restored from a backup and the \
-     recipient's own session has not attached since, so the board does not ring its T3 Code \
-     thread. The mail waits for that session.";
 const HOST_SEND_FAILED: &str = "Mail is queued. The recipient's own session failed to send its \
      T3 Code notice three times, so the board no longer rings it through T3 Code until it \
      attaches again.";
@@ -473,7 +470,7 @@ pub fn receipt(
             "last_activity".into(),
             super::canon::float_value(recipient.last_activity),
         );
-        if owner && ids {
+        if owner && ids && t3::returned(recipient) {
             m.insert(
                 "fallback".into(),
                 json!(format!("{text} {}", wake::HOST_FALLBACK_OWNER)),
@@ -513,7 +510,7 @@ pub fn receipt(
         "satisfied" => with("not_needed", "host_satisfied", NOTE_SATISFIED),
         _ => {
             if !t3::returned(recipient) {
-                no_path("host_unattended", HOST_RESTORED, false)
+                no_path("host_unattended", wake::HOST_RESTORED, false)
             } else if held {
                 pending("held", NOTE_HELD)
             } else if ring.state == "not_started"
@@ -1459,7 +1456,7 @@ pub async fn gate(
     now: f64,
     events: &mut Vec<Event>,
 ) -> Result<Option<bool>> {
-    if !recipient.t3.ring_mode_t3 {
+    if !recipient.t3.ring_mode_t3 || !t3::returned(recipient) {
         return Ok(None);
     }
     let rings = apply_due(c, recipient, owners, now, events).await?;

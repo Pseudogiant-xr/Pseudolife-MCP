@@ -434,6 +434,13 @@ fn nobody_carries_for_a_restored_recipient_until_it_attaches() {
                 "{lifecycle} {credential:?}"
             );
         }
+        // A failed ring's receipt names the thread only once it is back.
+        let failed = receipt(&ring("failed"), false, Carriers::default(), &row, true, NOW);
+        assert_eq!(
+            failed.get("host_thread_id").is_some(),
+            returned,
+            "{failed:?}"
+        );
         let who = if returned {
             origin
         } else {
@@ -447,7 +454,7 @@ fn nobody_carries_for_a_restored_recipient_until_it_attaches() {
         assert_eq!(m["reason"], json!("host_unattended"), "{m:?}");
         assert!(m.get("host_thread_id").is_none() && m.get("host_env").is_none());
         assert_eq!(m["fallback_paths"], json!([]));
-        assert!(m["fallback"].as_str().unwrap().starts_with(HOST_RESTORED));
+        assert!(m["fallback"].as_str().unwrap().starts_with(wake::HOST_RESTORED));
     }
 }
 

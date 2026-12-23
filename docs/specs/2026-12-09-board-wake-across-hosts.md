@@ -1287,7 +1287,9 @@ nothing for a non-listening Claude row, sends a non-listening Codex row to
     attached with the credential the row holds now: after a database
     restore, a row that `coordination-recovery` revoked or rebound keeps its
     rings, and nobody else starts a turn for it until that session attaches.
-    The fence checks this again and answers `recipient_restored`;
+    The fence checks this again and answers `recipient_restored`. Until
+    then no receipt names the row's thread, whatever its ring's state or
+    mode, and the Stop gate holds no turn open for its T3 mail;
   - the attached recipient itself, on a heartbeat, while no turn is open
     (above). It may also claim while a turn is open once `now` reaches
     the latest of: the ring's due time plus 60 s, its own attachment's
