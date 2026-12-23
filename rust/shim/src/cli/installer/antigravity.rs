@@ -150,12 +150,44 @@ pub(in crate::cli) fn generated(config: &Path, file: &Path) -> bool {
 /// Whether our own installers write a new token into this file in place. An
 /// entry that names one would send a later bank's token to its own address.
 pub(in crate::cli) fn rewritten_in_place(config: &Path, file: &Path) -> bool {
-    file.starts_with(registrations::codex_home())
-        || store(config).is_ok_and(|store| {
-            ["claude-code", "claude-desktop", "gemini"]
-                .iter()
-                .any(|name| spelled(&store.join(format!("{name}.token"))) == spelled(file))
-        })
+    let clients = store(config).into_iter().flat_map(|store| {
+        ["claude-code", "claude-desktop", "gemini"].map(|name| store.join(format!("{name}.token")))
+    });
+    // Codex may be set up under another home later: any home's copy counts.
+    let codex = |path: &Path| {
+        let mut parts = path.iter().rev();
+        let mut is = |name: &str| {
+            parts
+                .next()
+                .is_some_and(|part| part.eq_ignore_ascii_case(name))
+        };
+        is("token") && is("pseudolife")
+    };
+    codex(file)
+        || std::fs::canonicalize(file).is_ok_and(|file| codex(&file))
+        || clients
+            .chain([crate::setup::codex::token_copy_path(
+                &registrations::codex_home(),
+            )])
+            .any(|path| same_file(&path, file))
+}
+
+/// Whether two paths open one file: through links, or in the spelling of a
+/// volume that ignores case.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let id = |path| {
+            std::fs::metadata(path)
+                .map(|info| (info.dev(), info.ino()))
+                .ok()
+        };
+        if id(a).is_some() && id(a) == id(b) {
+            return true;
+        }
+    }
+    spelled(a) == spelled(b) || crate::runtime::same_path(a, b)
 }
 
 fn receipt(config: &Path, pair: &Pair) -> Result<(PathBuf, Vec<u8>), String> {
@@ -340,8 +372,13 @@ impl Setup<'_> {
             }
             (Credential::Bank(Some(_)), None) | (Credential::File(_), None) => false,
             (Credential::File(chosen), Some(file)) => {
-                let same = spelled(chosen) == spelled(file);
-                (same || (owned && self.caller == Caller::Update)) && read_token(file).is_some()
+                let token = read_token(chosen);
+                token.is_some()
+                    && (spelled(chosen) == spelled(file)
+                        || (owned
+                            && generated(self.config, file)
+                            && rewritten_in_place(self.config, chosen)
+                            && read_token(file) == token))
             }
         }
     }
@@ -409,10 +446,16 @@ impl Setup<'_> {
             }
             Entry::Custom => return Err(left(CUSTOM)),
         }
+        // The entry gets a copy of a file that a later setup rewrites.
+        let copied = match &self.credential {
+            Credential::File(file) if rewritten_in_place(self.config, file) => read_token(file),
+            _ => None,
+        };
+        let copied = copied.map(|token| Credential::Bank(Some(token)));
         let mut token_file = None;
         let pair = Pair {
             url: self.url.to_owned(),
-            file: match &self.credential {
+            file: match copied.as_ref().unwrap_or(&self.credential) {
                 Credential::Bank(None) => None,
                 Credential::Bank(Some(token)) => {
                     crate::credentials::CredentialProvider::new(Some(token.clone()), None)

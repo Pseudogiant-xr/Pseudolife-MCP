@@ -216,6 +216,24 @@ fn an_entry_typed_in_our_form_stays_and_the_refusal_names_the_command() {
 }
 
 #[test]
+fn a_chosen_file_that_is_rewritten_later_is_copied() {
+    let home = Home::new();
+    std::fs::create_dir_all(home.path.join(".pseudolife-mcp")).unwrap();
+    let gemini = home.token(".pseudolife-mcp/gemini.token", "token-one");
+    let run = || home.run(Caller::Installer, OTHER, Credential::File(gemini.clone()));
+    assert_eq!(run(), Ok(Done::Registered));
+    assert_ne!(home.entry()["env"][FILE_KEY], json!(gemini));
+    assert_eq!(home.named_token().as_deref(), Some("token-one"));
+    let settled = home.bytes();
+    assert_eq!(run(), Ok(Done::Unchanged));
+    assert_eq!(home.bytes(), settled);
+    std::fs::write(&gemini, "token-two").unwrap();
+    assert_eq!(home.named_token().as_deref(), Some("token-one"));
+    assert_eq!(run(), Ok(Done::Repaired));
+    assert_eq!(home.named_token().as_deref(), Some("token-two"));
+}
+
+#[test]
 fn a_bank_that_gets_its_first_token_reaches_our_entry() {
     let home = Home::new();
     let open = || home.run(Caller::Installer, BANK, Credential::Bank(None));
@@ -315,6 +333,25 @@ fn a_token_file_that_our_installers_rewrite_is_recognised() {
         &config,
         &store.join("bank/laptop.token")
     ));
+    // Codex under another home, or another spelling on Windows and macOS.
+    assert!(rewritten_in_place(
+        &config,
+        &home.path.join("codex/PseudoLife/Token")
+    ));
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(home.path.join("dotfiles/pseudolife")).unwrap();
+        let real = home.token("dotfiles/pseudolife/token", "token-codex");
+        let linked = home.path.join("linked.token");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        assert!(rewritten_in_place(&config, &real));
+        assert!(rewritten_in_place(&config, &linked));
+        std::fs::create_dir_all(home.path.join("plain")).unwrap();
+        std::os::unix::fs::symlink(home.path.join("plain"), &store).unwrap();
+        let real = home.token("plain/gemini.token", "token-gemini");
+        assert!(rewritten_in_place(&config, &real));
+        std::fs::remove_file(&store).unwrap();
+    }
     home.install(BANK, "token-one").unwrap();
     let file = home.entry()["env"][FILE_KEY].as_str().unwrap().to_owned();
     assert!(generated(&config, Path::new(&file)));

@@ -1807,8 +1807,8 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
         url, elsewhere = (f"http://127.0.0.1:{server.server_port}" for server in (bank, other))
         docker = str(home / "missing-docker")
 
-        def update(expected=0):
-            result = subprocess.run([str(REAL), "update", "--clients-only", "--tag", version,
+        def update(expected=0, scope=("--clients-only",)):
+            result = subprocess.run([str(REAL), "update", *scope, "--tag", version,
                                      "--daemon-url", url, "--json"],
                                     env={**env, "PSEUDOLIFE_NATIVE_ARCHIVE_URL": url, "PSEUDOLIFE_DOCKER": docker},
                                     cwd=home, capture_output=True, text=True, timeout=300)
@@ -1843,8 +1843,12 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
             # A client machine: the address and file Gemini CLI uses.
             write(guide)
             assert update()["state"] == "completed"
-            assert entry_env() == {**guide, "PSEUDOLIFE_MCP_DAEMON_URL": url,
-                                   "PSEUDOLIFE_MCP_TOKEN_FILE": str(token)}
+            # Its own copy: the other client's file can change hands later.
+            copy = Path(entry_env()["PSEUDOLIFE_MCP_TOKEN_FILE"])
+            assert copy != token
+            held = copy.read_text(encoding="utf-8") == bank.secret
+            assert held
+            assert entry_env() == {**guide, "PSEUDOLIFE_MCP_DAEMON_URL": url, "PSEUDOLIFE_MCP_TOKEN_FILE": str(copy)}
             settled = config.read_bytes()
             assert update()["state"] == "current"
             assert config.read_bytes() == settled
@@ -1861,12 +1865,15 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
 
             script = tmp_path / "fake_docker.py"
             script.write_text(
-                "import json, sys\n"
+                "import json, os, sys\n"
                 f"container = json.loads(open({str(running)!r}, encoding='utf-8').read())\n"
+                "here = 'npipe:////./pipe/docker_engine' if sys.platform == 'win32' else 'unix:///run/docker.sock'\n"
                 "if sys.argv[1:] == ['inspect', 'pseudolife-mcp-daemon']:\n"
                 "    print(json.dumps(container))\n"
+                "elif sys.argv[1:3] == ['context', 'inspect']:\n"
+                f"    print('ssh://elsewhere' if os.path.exists({str(tmp_path / 'remote')!r}) else here)\n"
                 "elif sys.argv[1:3] == ['inspect', '-f']:\n"
-                "    print('{}' if 'Labels' in sys.argv[3] else 'fixture')\n"
+                "    print('{\"org.pseudolife.engine\": \"rust\"}' if 'Labels' in sys.argv[3] else 'fixture')\n"
                 "else:\n"
                 "    sys.exit('fake docker: unexpected call')\n", encoding="utf-8")
             if os.name == "nt":
@@ -1878,8 +1885,14 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
                 program.chmod(0o755)
             docker = str(program)
             serve(secrets.token_hex(24))
-            write(guide)
-            assert update()["state"] == "completed"
+            # An engine on another machine publishes its ports there.
+            (tmp_path / "remote").touch()
+            before, sent = write(guide), len(bank.credentials)
+            assert update()["state"] == "left"
+            assert config.read_bytes() == before and len(bank.credentials) == sent
+            (tmp_path / "remote").unlink()
+            # A plain update finishes it too when the daemon needs nothing.
+            assert update(scope=())["state"] == "completed"
             for change in (update, None):
                 previous = Path(entry_env()["PSEUDOLIFE_MCP_TOKEN_FILE"])
                 serve(secrets.token_hex(24))
