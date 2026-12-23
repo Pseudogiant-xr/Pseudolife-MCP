@@ -2449,6 +2449,129 @@ def test_a_timestamp_preserving_copy_after_the_checks_renames_back(env, targets_
     assert "written during the checks; renamed back" in out
 
 
+def _after_the_rename_aside(monkeypatch, act) -> None:
+    """Run ``act(aside)`` once the tool has renamed a dir aside: the moment
+    between its checks and its last look."""
+    real_rename = prune.os.rename
+
+    def rename(src, dst, *a, **kw):
+        real_rename(src, dst, *a, **kw)
+        if ".retention-" in os.path.basename(str(dst)):
+            act(Path(dst))
+
+    monkeypatch.setattr(prune.os, "rename", rename)
+
+
+def _copy_in(dst: Path, when: float) -> None:
+    """A copy as ``cp -a`` and ``rsync -a`` leave it: the file and the dir it
+    went into both carry the source's time, not the time of the copy."""
+    dst.write_bytes(b"the only copy")
+    for path in (dst, dst.parent):
+        os.utime(path, (when, when))
+
+
+@pytest.mark.parametrize("where", ["debug/deps/kept.bin", "kept.bin", "debug/deps/libthing.rlib"],
+                         ids=["into-a-subdir", "into-the-root", "over-a-file"])
+def test_a_copy_that_sets_the_dirs_time_back_is_seen(env, targets_root, monkeypatch, where):
+    """No time tells of this copy, so the last look compares what is there."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "archived-late", gone)
+    _after_the_rename_aside(monkeypatch, lambda aside: _copy_in(aside / where, _old() - 86400))
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert (target / where).read_bytes() == b"the only copy"
+    assert f"{where} in it arrived or was written during the checks; renamed back" in out
+    assert env.ledger_lines() == []
+
+
+def test_a_copy_in_the_clock_tick_of_the_checks_is_seen(env, targets_root, monkeypatch):
+    """#2558: a file system stamps a write with a clock that stands still for
+    up to 10 ms, so a write after the checks began can carry a time before."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "same-tick", gone)
+    began = []
+    real = prune.delete_target
+
+    def noting(path, **kw):
+        began.append(kw["checked_at"])
+        return real(path, **kw)
+
+    monkeypatch.setattr(prune, "delete_target", noting)
+    _after_the_rename_aside(monkeypatch, lambda aside: _copy_in(
+        aside / "debug" / "deps" / "kept.bin", began[0] - 0.003))
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert (target / "debug" / "deps" / "kept.bin").read_bytes() == b"the only copy"
+    assert "renamed back" in out
+
+
+def test_a_late_copy_into_one_profile_keeps_that_profile(env, targets_root, monkeypatch):
+    """A foreign entry makes the tool delete one profile at a time; each is
+    compared with its own part of what the checks saw, so the profile that
+    did not change still goes."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "one-profile", gone, age=None)
+    _profile(target, "release", gone)
+    (target / "notes.txt").write_text("mine\n", encoding="utf-8")
+    _backdate(target)
+
+    def copy(aside):
+        if aside.name.startswith(".release."):
+            _copy_in(aside / "deps" / "kept.bin", _old())
+
+    _after_the_rename_aside(monkeypatch, copy)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 1, out
+    assert (target / "release" / "deps" / "kept.bin").read_bytes() == b"the only copy"
+    assert not (target / "debug").exists()
+    assert "release: in use or access denied, skipped: deps/kept.bin in it arrived" in out
+
+
+@pytest.mark.parametrize("where, profiles", [
+    ("kept.bin", ()), ("debug/kept.bin", ()), ("debug/kept.bin", ("release",))],
+    ids=["at-the-root", "in-the-only-profile", "in-one-of-two-profiles"])
+def test_a_file_that_makes_part_of_the_target_foreign_keeps_all_of_it(env, targets_root, monkeypatch,
+                                                                      where, profiles):
+    """It lands after the checks and before the layout is read for the
+    delete. The new file itself was never deleted, but the rest went, or
+    nothing did, and the row and the ledger said the target was removed."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "turned-foreign", gone, age=None)
+    for name in profiles:
+        _profile(target, name, gone)
+    _backdate(target)
+    real = prune.delete_target
+
+    def copy_first(path, **kw):
+        _copy_in(target / where, _old())
+        return real(path, **kw)
+
+    monkeypatch.setattr(prune, "delete_target", copy_first)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert (target / where).exists()
+    assert all((target / name / "deps" / "libthing.rlib").exists() for name in ("debug", *profiles))
+    assert f"{where} in it arrived or was written during the checks" in out
+    assert env.ledger_lines() == []
+
+
+def test_a_file_that_leaves_during_the_checks_keeps_the_dir(env, targets_root, monkeypatch):
+    """Someone is at work in it, even when no time says so."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "taken-late", gone)
+
+    def take(aside):
+        taken = aside / "debug" / "deps" / "libthing.rlib"
+        taken.unlink()
+        os.utime(taken.parent, (_old(), _old()))
+
+    _after_the_rename_aside(monkeypatch, take)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert target.exists()
+    assert "debug/deps/libthing.rlib in it went away during the checks; renamed back" in out
+
+
 def test_named_scratch_rows_still_show_size_and_last_write(env):
     big = _scratch(env, "claude-session")
     (big / "data.bin").write_bytes(b"x" * 5000)

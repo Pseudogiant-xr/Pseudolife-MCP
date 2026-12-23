@@ -1,0 +1,3 @@
+### Fixed (2026-12-24 — the clean-up tool notices a file that is copied into a build folder while it checks it) [#2558]
+
+- `ops/prune_worktrees.py` looks at a cargo target once more just before it deletes it. That look compared times with the clock, so it missed a file that arrived in the same clock tick as the checks, on a drive whose clock differs, or by a copy that keeps the source's folder times (`cp -a`, `rsync -a`), and the file was deleted with the folder. It now compares what is in the folder with what the checks saw, keeps the whole target on any difference and names it. An unchanged target is still removed, also with `--target-grace-hours 0`.
