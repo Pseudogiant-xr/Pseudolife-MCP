@@ -465,20 +465,19 @@ mod tests {
         );
     }
 
-    fn test_dsn() -> Option<String> {
+    fn test_dsn() -> String {
         std::env::var("PL_W1A_TEST_DSN")
             .ok()
             .filter(|d| !d.is_empty())
+            .expect("PL_W1A_TEST_DSN must name a disposable bank")
     }
 
     /// Against a bank at v58 (PL_W1A_TEST_DSN): upserts move times forward
     /// and add counts, and the prune keeps the newest rows within retention.
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_write_batch_upserts_and_prunes() {
-        let Some(dsn) = test_dsn() else {
-            eprintln!("PL_W1A_TEST_DSN unset: skipping database test");
-            return;
-        };
+        let dsn = test_dsn();
         let (mut c, t) = crate::storage::connect(
             &crate::storage::parse_dsn(&dsn).unwrap(),
             std::time::Duration::from_secs(10),
@@ -491,10 +490,7 @@ mod tests {
             .unwrap()
             .and_then(|r| r.get::<_, Option<String>>(0))
             .is_some();
-        if !has {
-            eprintln!("rejected_bearers absent (bank below v58): skipping");
-            return;
-        }
+        assert!(has, "the bank has no rejected_bearers table (v58)");
         c.batch_execute(
             "DELETE FROM principal_activity WHERE principal LIKE 'w58-%'; \
              DELETE FROM rejected_bearers WHERE hash_prefix LIKE 'w58%'",

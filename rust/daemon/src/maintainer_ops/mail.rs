@@ -6,6 +6,9 @@ use tokio_postgres::Transaction;
 
 fn board_error(e: BoardError) -> Refusal {
     match e {
+        BoardError::Refused(r) if r.code == "recipient_superseded" => {
+            Refusal::Detail("recipient_superseded", r.detail.unwrap_or_default())
+        }
         BoardError::Refused(r) => refuse(
             match r.code.as_str() {
                 "instance_not_found" | "invalid_credential" => "_identity",
@@ -44,6 +47,7 @@ pub(super) async fn send(
         proof,
         identity,
         stamp,
+        false,
     )
     .await
 }
@@ -59,6 +63,7 @@ async fn board_send(
     proof: &Value,
     identity: &(String, String),
     stamp: (String, i64),
+    exact: bool,
 ) -> Outcome<Value> {
     let result = store
         .send_in(
@@ -82,6 +87,7 @@ async fn board_send(
                 claim: false,
                 probe_busy: false,
                 grant_fence: None,
+                exact,
             },
         )
         .await
@@ -139,6 +145,10 @@ pub(super) async fn repudiate(
                 proof,
                 identity,
                 stamp,
+                // The row that acknowledged the instruction is told, at its
+                // own address, even if its T3 thread has a later session
+                // (#2478): this mail stays there and is flagged to it.
+                true,
             )
             .await?,
         )

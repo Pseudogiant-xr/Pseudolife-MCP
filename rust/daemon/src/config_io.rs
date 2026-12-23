@@ -2,8 +2,10 @@
 //! (`web/config_io.py` `read_config`, `write_config`, `_coerce`,
 //! `config_path_for`, `_saved_file`, `_nested_set`).
 //!
-//! The knob table is Python's `KNOBS`, generated into
-//! `harness/goldens/config-knobs.json` (`gen_config_knobs.py`). A knob's
+//! The knob table's source is `config_io/config-knobs.json`. The same file
+//! holds the defaults, coercions, reads and writes expected of it, which
+//! `config_io_tests.rs` checks and, when asked, records
+//! (`harness/gen_config_knobs.py` runs that check). A knob's
 //! `value` is the running one: the value config.yaml set at load, as YAML
 //! typed it (Python's dataclasses keep it uncoerced), else this daemon's
 //! default for the setting. A restart knob whose saved value differs also
@@ -27,7 +29,7 @@ use serde_json::{Map, Value, json};
 use crate::config::{Config, Node, node_json};
 use crate::pyjson::{float_repr, number_text, py_str};
 
-const KNOBS_JSON: &str = include_str!("../harness/goldens/config-knobs.json");
+const KNOBS_JSON: &str = include_str!("config_io/config-knobs.json");
 
 /// One knob: its group and the metadata item `read_config` serves.
 pub(crate) struct Knob {

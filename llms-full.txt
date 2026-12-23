@@ -7154,13 +7154,17 @@ a whole number of days, default 90, and `0` keeps the log forever.
 
 `wake` caps the rings the daemon decides at send (schema v49; see
 [park records and the wake decision](#park-records-and-the-wake-decision)).
-A ring can start an unattended model turn, so every ring and Codex attention
-decision is bounded:
+A ring can start an unattended model turn, so rings and Codex attention
+decisions are limited. A lease grant rings for its one message; the caps in this
+section hold for the rest:
 
-- `per_recipient_per_hour` (20) counts every ring to one address. It is the
-  figure the Claude Code Stop hook already used.
+- `per_recipient_per_hour` (20) counts the rings to one address, except those
+  for a signed maintainer message, mail from the project's conductor or a
+  lease grant. It is the figure the Claude Code Stop hook already used; the
+  hook's own limit counts every wake.
 - `urgent_per_sender_per_hour` (6) bounds the `urgent` flag.
-- `nightly_total` (200) is a rolling day of rings across the bank.
+- `nightly_total` (200) is a rolling day of rings across the bank, with the
+  same exceptions.
 - `fan_out_stagger_seconds` (30) spaces the rings from one sender's burst.
 - `active_seconds` (60) is the window in which a recipient's own last board
   action makes ordinary mail `hinted` rather than rung.
@@ -7176,8 +7180,10 @@ sessions plus five individual follow-ups per hour. Explicit settings are
 preserved (see [Reopening a done park](#reopening-a-done-park)). Unparked
 Codex urgency takes capped attention first, with unknown host turn state.
 
-The values are whole numbers; a cap of 0 rings nobody (or never honours
-`urgent`), and `active_seconds` is at least 1. Over a cap the send answers
+The values are whole numbers; a cap of 0 stops the rings it counts (or never
+honours `urgent`), and `active_seconds` is at least 1. So with `nightly_total: 0`
+a signed maintainer message, the project's conductor and a lease grant still
+ring. Over a cap the send answers
 `capped` with the cap's name. A ring the board carries through T3 Code also
 passes a fixed cap of 12 notices an hour per session and per T3 thread
 (`capped`, reason `host_cap`; see [Sessions run in T3 Code](#sessions-run-in-t3-code)).
@@ -7189,7 +7195,8 @@ does nothing; it is no longer reported on `/health` or by `pseudolife-mcp
 doctor`.
 
 Wake is on by default and policy-gated (maintainer decision, 2026-09-28), so
-the caps are the guarantee, not the usual rate. `/health` reports the caps in
+the caps, with the exceptions above, are the guarantee, not the usual rate.
+`/health` reports the caps in
 force, and `pseudolife-mcp doctor` prints them beside each registered
 client's wake path: `stop_hook` for Claude Code, `doorbell` for Codex. Each
 path reads:
@@ -7372,7 +7379,11 @@ launches it with, so concurrent sessions never share one and `claude --resume
 lifetime: `/clear`, compaction or an in-session `/resume` keeps the running
 shim and its address. `claude --continue`, or `--resume` without an id, may
 launch the shim with the process's startup id instead of the resumed one, and
-the session then gets a new address.
+the session then gets a new address. So may T3 Code when it continues a
+thread on a fork of the session; there the board refuses mail to the
+earlier address with the new one and moves its waiting mail (see "A
+thread's earlier address" under [Sessions run in T3
+Code](#sessions-run-in-t3-code)).
 
 A state-backed address registers as resumable and is kept for seven days after
 its last activity or lease (longer while a retained message names it), so the
@@ -7560,9 +7571,11 @@ MCP can start a turn in a session that has gone idle, so the host has to.
 `pseudolife-mcp wait-mail` gives the host something to wake on: it blocks until
 the daemon rings this session for mail nothing has shown yet, prints the mail
 and exits. Plain mail never ends the wait (maintainer decision 2026-10-02):
-the daemon rings a parked session for mail that clears its need, or any
-idle session for `urgent` mail ([the wake decision](#park-records-and-the-wake-decision)),
-so park before you wait.
+the daemon rings a parked session for mail that clears its need, any
+idle session for `urgent` mail, and either for a signed maintainer message, mail
+from the project's conductor or a lease granted to it
+([the wake decision](#park-records-and-the-wake-decision)), so park before you
+wait.
 
 ```sh
 pseudolife-mcp wait-mail [--session-id ID | --digest PATH] [--timeout SECONDS] [--interval SECONDS]
@@ -8097,11 +8110,13 @@ it, and `action="release"` frees it or leaves its queue. `coordinator:<project>`
 says who is coordinating, for peers to read; it grants nothing, since any
 session can claim it (the operator's `conductor:` grant does). A `claim:` lease lasts
 a day between renewals, any other an hour. A claim is advisory: it tells peers,
-it blocks no edit. A queued session is not told when its turn comes: it sees
-the grant the next time it lists or claims, and must renew within the same
-300 s window. `memory_agents(action="list")` carries the held and queued leases
-(resource leases before claims, and `leases_truncated` when the page cut some
-off), and `memory_agents(action="update", status=..., expect=SECONDS)` gives a
+it blocks no edit. A queued session is told when its turn comes: the daemon
+sends it one message per grant, which rings it if it has a live wake path. It
+must renew within 300 s of the grant, or within its `ttl` if that is shorter.
+`memory_agents(action="list")` carries
+the held and queued leases (resource leases before claims, and
+`leases_truncated` when the page cut some off), and
+`memory_agents(action="update", status=..., expect=SECONDS)` gives a
 status an expected duration: past it the peer list marks the row
 `status_overdue`. Over REST these are the coordination actions `lease`
 (acquire, renew, or queue once), `release`, and `leases`, a listing that needs
@@ -8501,9 +8516,15 @@ Only then is the key active.
 
 Add more keys from Settings: an active key approves the new one, which waits
 24 hours before it can sign anything, and any older key can cancel it in
-that time. A key can revoke itself; only the host revokes an older key:
+that time. If the approving key is revoked before the new one is created, the
+approval counts for nothing and the new key is refused; a key it added earlier
+stays. A key can revoke itself; only the host revokes an older key:
 `pseudolife-mcp maintainer revoke <prefix>`, or `reset`, which revokes every
-key and reopens enrolment. `pseudolife-mcp maintainer list` shows them all.
+key and reopens enrolment. A revoked passkey cannot be enrolled in the same
+bank again, not even after `reset`: create a new one, on the same device if you
+like. (Restoring an older backup undoes a revocation, see
+[Maintainer passkeys across a restore](coordination-recovery.md#maintainer-passkeys-across-a-restore).)
+`pseudolife-mcp maintainer list` shows them all.
 An Ed25519 key of small order, a degenerate key no authenticator generates
 that would verify a forged signature over any message, is refused at
 enrolment and at every signature (`cose_key` in the daemon log), so such a
@@ -8800,8 +8821,10 @@ It is on by default since 2026-09-28 (before that, opt-in with
 coordination adapter is up (on by default with a bearer token, off with
 `PSEUDOLIFE_AGENT_COORDINATION=0`, which stays the master off switch). It
 rings only when the daemon decides a message should wake the task: the task
-is parked with a declared need and the message plausibly clears it, or an
-unparked task receives capped urgent mail with turn state unknown (see the
+is parked with a declared need and the message plausibly clears it, an
+unparked task receives capped urgent mail with turn state unknown, or the
+message is a signed one from the maintainer, from the project's conductor or
+says that a lease was granted to the task (see the
 `wake` caps under [Experimental agent coordination](#experimental-agent-coordination)).
 Set these in the Pseudolife MCP server's environment, next to
 `PSEUDOLIFE_AGENT_COORDINATION`, to turn it off or to name the CLI:
@@ -10132,10 +10155,77 @@ Pseudolife settings, and a T3 release can change them.
     reply): `nested_session` (a shim inside another session's tool shell),
     `duplicate_route` (another session holds the thread: an attached one,
     or one of another principal),
+    `superseded` (a newer session of the same principal took the thread
+    over; see "A thread's earlier address" below),
     `no_marker` (a Codex session), `not_resumable` (a session that would
     come back with a new board identity), `thread_id_shape` or `no_env_id`
     (T3's thread or environment id could not be read). Such a session keeps
-    today's receipts.
+    today's receipts. Beside `duplicate_route` and `superseded` the owner
+    also sees `host_refused_detail`, which says what it means and when it
+    clears.
+  - **A thread's earlier address** (#2478). When a newer session of the
+    same principal takes a thread over from a session that is no longer
+    attached (T3 Code continued the thread in a new Claude Code session,
+    for instance on a fork of it), the earlier row reads `superseded` to its
+    owner and holds no route; the thread's current session is the row of
+    that principal holding the thread now. Once the earlier row's
+    attachment has lapsed (at once after a clean detach, otherwise within
+    about a minute):
+    - a send to the earlier address is refused with `recipient_superseded`
+      and nothing is stored. A sender of the same principal is told the
+      address to use ("`<old>` was this T3 thread's earlier session; the
+      thread now runs as `<new>`, so send to `<new>`"); a sender of another
+      principal is told only the cause, because the link between the two
+      rows is not on its board list. The maintainer is told the address to
+      use when the Console lists the row's principal (an owner principal).
+      If no session holds the thread any more (the later session attached
+      without a T3 route, for instance resumed outside T3 Code), the send is
+      still refused, and every sender is told only that. A retry of a send
+      made before the refusal (the same `request_id`) still answers with its
+      receipt. The daemon's own notices and lease grants, and the
+      follow-up the maintainer's withdrawal of an instruction sends to the
+      address that acknowledged it, still reach the earlier address;
+    - unread mail waiting on the earlier address moves to the current
+      session at its next attach, heartbeat (every 20 seconds while it is
+      attached) or receive, in the order it was sent. `receive` shows it
+      with `addressed_to` set to the address the sender wrote, the
+      sender's `history` keeps that address, one acknowledgement settles
+      it, and a retry of the same send answers with a receipt naming where
+      it is now (a sender of another principal sees the address it wrote).
+      The current session's own `history` does not list moved mail, because
+      `history` goes by the address a message was sent to (#2499).
+      Mail from the maintainer (its passkey signature names the earlier
+      address) and the daemon's own notices stay on the earlier address,
+      and a copy of a request the thread already received (a fan-out that
+      reached the current session too, or a copy acknowledged on any of the
+      thread's addresses) is not moved again. While maintainer mail waits
+      there, the current session's attach, heartbeat and `receive` results
+      carry `earlier_address_mail`: for each such address, `agent_id`,
+      `maintainer_pending` and a `note` asking it to have the maintainer
+      resend that mail. A session sees it when it calls `receive`; its hooks
+      do not show it (#2487). The field goes when that mail is read, expires
+      or is withdrawn;
+    - a reply (`reply_to`) to mail from the earlier address may be sent to
+      the current session;
+    - a park whose `park_clear_by` names the earlier address may be cleared
+      by the current session, unless it is a `done` park, whose reopen
+      right stays with the exact address; no lease, conductor grant or
+      urgent allowance moves.
+    A row still inside its attachment keeps its mail and its sends until
+    its attachment lapses. A session that starts while the earlier one
+    still looks attached gets `duplicate_route` and takes the thread, and
+    the mail, at its next attach after the earlier attachment lapses. The
+    earlier session takes the thread back the same way: when it attaches on
+    the thread again and the newer session is no longer live, it is admitted
+    and reads its own address, and the newer row becomes the earlier one.
+    While the newer session is live, that attach gets `duplicate_route`
+    instead, and the board then no longer links the two addresses: the
+    session reads mail at its own address while it runs, and mail sent there
+    after it ends is accepted and waits there (#2499). A takeover is never
+    inferred for a Codex session, which holds no route, or across
+    principals, threads or environments. The earlier row is pruned after
+    seven days like any row, and not while unmoved mail names it; after that
+    a send to it reads `recipient_not_found`.
   - Parking such a session returns a `warning` saying when its mail will
     wait for its next turn (see [Park records](#park-records-and-the-wake-decision)).
   - The shim keeps the admitted route in a private file under
@@ -10318,7 +10408,9 @@ while you are away, in whatever permission mode the session runs; peer text
 still cannot grant approval. That is why wake is policy-gated: the daemon
 rings a session only while it is parked with a declared need that the message
 plausibly clears (the sender is the one it named, the message is tagged
-`clears=<need>`, or the sender set `urgent`), and never for chatter. Every
+`clears=<need>`, or the sender set `urgent`), and never for chatter. Only a
+signed maintainer message, mail from the project's conductor and a lease granted
+to the session ring it without that. Every
 wake spends tokens, and two sessions can keep waking each other, so wakes are
 also capped (below, and by the daemon's `wake` caps under
 [Experimental agent coordination](#experimental-agent-coordination)).
@@ -12043,7 +12135,9 @@ pair together and copy it off-disk.
 Options:
 
 - `--keep-days` defaults to 7. Docker rotation keeps or removes a dump and
-  its state archive together and always keeps the newest three pairs.
+  its state archive together and always keeps the newest three pairs, so 0
+  leaves those three. 0 does not mean "never delete": to keep every backup,
+  pass a large number such as `36500`.
 - For nonstandard names, pass `--container <postgres>` and
   `--daemon-container <daemon>`.
 - `--db`, `--user` and `--db-port` override the database identity
@@ -12306,6 +12400,14 @@ hour a daylight-saving change repeats) is refused with `a backup stamped
 <time> already exists in <directory>` and keeps nothing. Retry a second
 later, or give concurrent backups separate `--out` directories.
 
+**Rotation.** Each run removes this command's own files in the backup
+directory once they are older than `--keep-days` (default 7), and never the
+files it has just written. `--keep-days 0` therefore removes every earlier
+backup and keeps only the new one; to keep every backup, pass a large number
+such as `36500`. A negative number is refused before anything is written, also
+for a Docker bank. A run without a database rotates state archives only and
+leaves earlier dumps alone.
+
 **Permissions.** On Linux and macOS both files are created owner-only
 (`0600`), and a backup directory the run creates is `0700`; an existing
 directory keeps its mode.
@@ -12319,16 +12421,26 @@ the daemon's `config.yaml`, graph snapshots and any pre-v57 ChromaDB
 document store live only in that volume (the cortex, and ingested
 documents since v57, are in Postgres).
 
+- **Rotation.** `-KeepDays` / `--keep-days` (default 7) removes older
+  backups, never the files the run has just written. `-KeepDays 0` removes
+  every earlier backup; `--keep-days 0` in `backup.sh` counts whole days, so
+  it spares those less than a day old. To keep every backup, pass a large
+  number such as `36500`. A negative number is refused.
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
   carries both artifacts. `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
   `-MirrorKeep` / `--mirror-keep`) caps the mirror at the newest N files
-  per kind, which is handy for cloud-synced folders.
+  per kind by name, which is handy for cloud-synced folders. The complete
+  copy a run has just made always stays: beside N dumps with a tag in their
+  name (such as a migration's `pg18cut`), which sort above a date, the mirror
+  holds one more than N until you move or delete such a dump.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add
   `-StateArchive <pseudolife_state-*.tgz>` / `--state-archive` to also
   restore the state volume (opt-in, so a DB-only restore never clobbers
-  current state).
+  current state). A rehearsal and a real restore both read the state archive
+  to its end first and stop if it is damaged. The safety backup a real
+  restore takes removes no older backup, whatever its age.
 
 Each dump also gets a `pseudolife_manifest-<stamp>.json` beside it: the
 per-table row counts, read from the dump itself. The manifests drive a
@@ -13678,10 +13790,21 @@ nothing.
 The exemption has a limit: it keeps the mailboxes, not the sessions'
 addresses. A shim discards its saved adapter state when the bank URL changes,
 so every re-pointed session starts with a new address. Mail sent to an old
-address stays in the bank, undelivered. The move's report counts it per old
-address; to give an address back, follow `rebind` (step 5 of the restore
-procedure above). If you ever bring a moved bank's old host back alongside the
-new one, it is a second copy, and this procedure applies to it in full.
+address stays in the bank, undelivered, with one exception. When a Claude Code
+session that T3 Code runs attaches again in the same T3 thread under the same
+principal, it takes the thread over from its old address: unread mail from other
+sessions moves to the new address, where `receive` shows it with `addressed_to`,
+and a new send to the old address is refused, naming the new one to a sender of
+the same principal. Unless the old session detached, an attach within 45 seconds
+of the old address's last heartbeat is refused the thread, and the session takes
+it only at a later attach; the mail moves, and new sends are refused, from 60
+seconds after that heartbeat. Mail from the maintainer and the daemon's own
+notices stay at the old address in every case. See "A thread's earlier address"
+under [Sessions run in T3 Code](configuration.md#sessions-run-in-t3-code). The
+move's report counts what waited per old address at the move; to give an address
+back, follow `rebind` (step 5 of the restore procedure above). If you ever bring
+a moved bank's old host back alongside the new one, it is a second copy, and
+this procedure applies to it in full.
 
 ## The audit log across a restore
 

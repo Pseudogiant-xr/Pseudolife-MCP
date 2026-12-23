@@ -202,6 +202,7 @@ pub fn public_error(value: &str) -> Option<&'static str> {
         "queue_full",
         "rate_limited",
         "recipient_not_found",
+        "recipient_superseded",
         "request_conflict",
         "reserved_lease",
         "secret_like_body",
