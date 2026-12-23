@@ -2687,6 +2687,101 @@ async fn db_a_repeated_save_writes_one_lineage_row() {
     bank.close().await;
 }
 
+/// The save that renames a lesson is cancelled while its COMMIT is held, with
+/// a forget of the lesson's note waiting behind it. The forget changes nothing
+/// and asks to be called again. The COMMIT lands, the next call reads the bank,
+/// and one renamed row and one lineage row stand there, also after a further
+/// save. The forget then retires the lesson.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_cancelled_lesson_save_keeps_the_lesson_with_its_note() {
+    use crate::background::Duties;
+    const HOLD: i64 = 2488;
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let home = crate::stores::cortex::norm_key(MICRO);
+    bank.shadow
+        .exec(&format!(
+            "CREATE FUNCTION stored_name_held_commit() RETURNS trigger LANGUAGE plpgsql \
+             SET lock_timeout TO 0 AS \
+             $$ BEGIN PERFORM pg_advisory_xact_lock({HOLD}); RETURN NULL; END $$; \
+             CREATE CONSTRAINT TRIGGER stored_name_held_commit AFTER INSERT ON lessons \
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW \
+             EXECUTE FUNCTION stored_name_held_commit();"
+        ))
+        .await;
+    for (k, saved_between) in [false, true].into_iter().enumerate() {
+        let id = bank.note("the cancelled save's note", k + 1).await;
+        bank.learned(MICRO, OTHER_NAME, "measure", 1000.0, id).await;
+        let slot = crate::stores::cortex::slot_key(MICRO, "approach");
+        bank.ready.lessons.write(|s| s.dirty_slots.insert(slot));
+        bank.shadow
+            .exec(&format!("SELECT pg_advisory_lock({HOLD})"))
+            .await;
+        let svc = bank.shadow.service.clone();
+        let save = tokio::spawn(async move { svc.autosave().await.map_err(|e| format!("{e:?}")) });
+        // Its COMMIT is on the wire, and held.
+        loop {
+            assert!(!save.is_finished(), "the COMMIT was not held");
+            let held: bool = bank
+                .shadow
+                .side
+                .query_one(
+                    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' \
+                     AND objid = $1::bigint::oid AND NOT granted)",
+                    &[&HOLD],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            if held {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let (svc, ready) = (bank.shadow.service.clone(), bank.ready.clone());
+        let queued = tokio::spawn(async move {
+            let args = json!({"text": "the cancelled save's note"});
+            crate::forget_tools::forget(&svc, &ready, "memory", args.as_object().unwrap())
+                .await
+                .map_err(|e| format!("{e:?}"))
+        });
+        save.abort();
+        assert!(save.await.unwrap_err().is_cancelled());
+        let e = queued.await.unwrap().unwrap_err();
+        assert!(e.contains("bank_reread_pending"), "{e}");
+        bank.shadow
+            .exec(&format!("SELECT pg_advisory_unlock({HOLD})"))
+            .await;
+        bank.shadow.service.ensure_init_inner().await.unwrap();
+        if saved_between {
+            bank.lesson(MICRO, "measure", 3000.0).await;
+        }
+        assert_eq!(bank.under("lessons", OTHER_NAME).await, 0, "it landed");
+        assert_eq!(bank.under("lessons", &home).await, 1);
+        assert_eq!(
+            bank.lineage_under(&home).await,
+            [(json!([id]), 1000.0)],
+            "{saved_between}"
+        );
+        assert_eq!(bank.lesson_current(MICRO), ["measure"]);
+        let served = bank
+            .stands_without("the cancelled save's note", MICRO)
+            .await;
+        assert!(!served, "{saved_between}: served on");
+        bank.no_lessons().await;
+    }
+    bank.shadow
+        .exec(
+            "DROP TRIGGER stored_name_held_commit ON lessons; \
+             DROP FUNCTION stored_name_held_commit()",
+        )
+        .await;
+    bank.close().await;
+}
+
 /// A retired lesson's row is renamed too. `restore_slot` still finds its
 /// retirement when only the audit row is left of it, and the lesson it gives
 /// back goes with its note again.
