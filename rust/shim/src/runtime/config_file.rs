@@ -284,7 +284,18 @@ fn write_checked(
             fs::hard_link(&pending, &target).map_err(io_error)?;
             observed.clone()
         };
-        if read_optional(&target)?.as_deref() != Some(after) {
+        #[cfg(test)]
+        if let Some(save) = tests::AFTER_REPLACE.take() {
+            save();
+        }
+        let live = read_optional(&target)?;
+        if live.as_deref() != Some(after) {
+            // The exchange finished and its displaced file was the expected
+            // one, so a newer save in place leaves nothing to recover. A
+            // missing file still does.
+            if replacing && live.is_some() {
+                finish_replacement(&recovery, false)?;
+            }
             return Err(
                 "client configuration changed after the edit; newer content was preserved".into(),
             );

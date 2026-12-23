@@ -1209,7 +1209,7 @@ impl Update {
         let options = self.o.clone();
         let mut outcome = None;
         let mut shim_printed = false;
-        let report = if handoff::hands_off(repo, &self.o.handoff) {
+        let mut report = if handoff::hands_off(repo, &self.o.handoff) {
             let daemon_url = self.o.daemon_url.clone();
             // PowerShell runs a quoted path only after its call operator.
             let retry_program = std::env::current_exe()
@@ -1277,8 +1277,24 @@ impl Update {
             self.fold_handoff(report, outcome);
             return;
         }
+        // Last, so nothing here can hold up another client's step. A failed
+        // hand-off leaves it to the new runtime like the other steps.
+        if report.get("handoff").is_none()
+            && let Some(step) = self.antigravity()
+        {
+            report["antigravity"] = step;
+            report["ok"] = json!(clients::ladder_ok(&report));
+        }
         if !self.o.as_json {
-            for name in ["shim", "handoff", "plugin", "codex", "autostart", "tunnel"] {
+            for name in [
+                "shim",
+                "handoff",
+                "plugin",
+                "codex",
+                "autostart",
+                "tunnel",
+                "antigravity",
+            ] {
                 if name == "shim" && shim_printed {
                     continue;
                 }

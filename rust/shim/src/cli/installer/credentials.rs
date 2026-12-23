@@ -594,6 +594,7 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     let done = antigravity::Setup {
         config,
         launcher: Path::new(options.need("command")?),
+        layout: &crate::runtime::default_layout()?,
         url: &url,
         credential,
         base: match base {

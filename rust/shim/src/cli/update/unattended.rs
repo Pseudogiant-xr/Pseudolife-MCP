@@ -576,15 +576,19 @@ fn run_inner(
         .clients
         .as_ref()
         .map(|report| {
-            [("shim", "shim"), ("plugin", "plugin cache")]
-                .into_iter()
-                .filter_map(|(key, label)| {
-                    report[key]["state"]
-                        .as_str()
-                        .map(|state| format!("{label} {state}"))
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
+            [
+                ("shim", "shim"),
+                ("plugin", "plugin cache"),
+                ("antigravity", "Antigravity"),
+            ]
+            .into_iter()
+            .filter_map(|(key, label)| {
+                report[key]["state"]
+                    .as_str()
+                    .map(|state| format!("{label} {state}"))
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
         })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "clients not moved".into());

@@ -121,13 +121,41 @@ pub(in crate::cli) fn local_token_base(config: &Path) -> Result<PathBuf, String>
 }
 
 /// One spelling for a path the installers and the updater join differently
-/// (PowerShell passes `C:\home\.gemini/config\mcp_config.json`).
+/// (PowerShell passes `C:\\home\\.gemini/config\\mcp_config.json`).
 fn spelled(path: &Path) -> Result<String, String> {
-    path.components()
-        .collect::<PathBuf>()
+    let parts = path.components().collect::<PathBuf>();
+    let text = parts
         .to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "Antigravity's setup needs a Unicode home folder path.".to_owned())
+        .ok_or("Antigravity's setup needs a Unicode home folder path.")?;
+    Ok(if cfg!(windows) {
+        text.strip_prefix(r"\\?\").unwrap_or(text).to_lowercase()
+    } else {
+        text.to_owned()
+    })
+}
+
+/// Whether we generated this token file for Antigravity alone, so that a new
+/// token of the same bank may take its place.
+pub(in crate::cli) fn generated(config: &Path, file: &Path) -> bool {
+    let Ok(base) = local_token_base(config) else {
+        return false;
+    };
+    file.file_stem()
+        .and_then(|stem| Path::new(stem).extension())
+        .and_then(|id| id.to_str())
+        .and_then(|id| id.parse::<uuid::Uuid>().ok())
+        .is_some_and(|id| spelled(&base.with_extension(format!("{id}.token"))) == spelled(file))
+}
+
+/// Whether our own installers write a new token into this file in place. An
+/// entry that names one would send a later bank's token to its own address.
+pub(in crate::cli) fn rewritten_in_place(config: &Path, file: &Path) -> bool {
+    file.starts_with(registrations::codex_home())
+        || store(config).is_ok_and(|store| {
+            ["claude-code", "claude-desktop", "gemini"]
+                .iter()
+                .any(|name| spelled(&store.join(format!("{name}.token"))) == spelled(file))
+        })
 }
 
 fn receipt(config: &Path, pair: &Pair) -> Result<(PathBuf, Vec<u8>), String> {
@@ -148,7 +176,8 @@ fn receipt(config: &Path, pair: &Pair) -> Result<(PathBuf, Vec<u8>), String> {
 
 fn proven(config: &Path, pair: &Pair) -> bool {
     receipt(config, pair).is_ok_and(|(path, body)| {
-        crate::board::state::read(&path, 64 * 1024).is_ok_and(|held| held == body)
+        crate::credentials::reject_ancestor_redirects(&path).is_ok()
+            && crate::board::state::read(&path, 64 * 1024).is_ok_and(|held| held == body)
     })
 }
 
@@ -187,6 +216,8 @@ pub(in crate::cli) enum Caller {
 pub(in crate::cli) struct Setup<'a> {
     pub config: &'a Path,
     pub launcher: &'a Path,
+    /// Whose update lock keeps a prune away while the entry changes.
+    pub layout: &'a crate::runtime::Layout,
     pub url: &'a str,
     pub credential: Credential,
     /// The name the generated token files derive from.
@@ -247,19 +278,28 @@ pub(in crate::cli) fn inspect(config: &Path, launcher: &Path) -> Result<Entry, S
     ))
 }
 
+/// The command that points a hand-written entry at the bank at `url`: with
+/// the token file already chosen for it, else by pairing this machine.
+pub(in crate::cli) fn connect_command(url: &str, file: Option<&Path>) -> String {
+    match file {
+        Some(file) => format!(
+            "pseudolife-mcp connect {url} --token-file {} --client antigravity",
+            crate::cli::update::seams::quote(&file.to_string_lossy())
+        ),
+        None => format!(
+            "pseudolife-mcp connect {url} --read-code --client antigravity (pseudolife-mcp invite <name> on the bank's host prints the code)"
+        ),
+    }
+}
+
 impl Setup<'_> {
-    /// The command that gives a hand-written entry to this bank.
     fn connect(&self) -> String {
-        let token = match &self.credential {
-            Credential::File(file) => format!(
-                "--token-file {}",
-                crate::cli::update::seams::quote(&file.to_string_lossy())
-            ),
-            Credential::Bank(_) => "--read-token".to_owned(),
-        };
-        format!(
-            "pseudolife-mcp connect {} {token} --client antigravity",
-            self.url
+        connect_command(
+            self.url,
+            match &self.credential {
+                Credential::File(file) => Some(file),
+                Credential::Bank(_) => None,
+            },
         )
     }
 
@@ -381,8 +421,7 @@ impl Setup<'_> {
         entry["env"] = settings(&pair);
         let after = serde_json::to_vec_pretty(&data).map_err(failed)?;
         // Serialize publication with discovery through the last prune decision.
-        let layout = crate::runtime::default_layout().map_err(failed)?;
-        let _update = crate::runtime::UpdateLock::acquire(&layout).map_err(failed)?;
+        let _update = crate::runtime::UpdateLock::acquire(self.layout).map_err(failed)?;
         if files::read_config(config).map_err(failed)? != before {
             return Err(failed(
                 "Antigravity saved its configuration during setup. Nothing was changed. Retry.",
@@ -412,7 +451,14 @@ impl Setup<'_> {
                 edit.rollback()
                     .map_err(|undo| failed(format!("{error}. {undo}")))?;
             }
-            return Err(failed(error));
+            // The writer names its recovery files once it has started. Before
+            // that it refused the file itself (another owner, a hard link, a
+            // redirected folder), and its text says what the user has to fix.
+            return Err(if error.contains("; recovery files: ") {
+                failed(error)
+            } else {
+                left(error)
+            });
         }
         Ok(if fresh {
             Done::Registered

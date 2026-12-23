@@ -1,0 +1,403 @@
+use super::*;
+use crate::setup::files;
+use std::cell::RefCell;
+
+const BANK: &str = "http://127.0.0.1:8765";
+const REMOTE: &str = "https://bank.example.com";
+const OTHER: &str = "https://other.example.com";
+
+/// Banks that answer, with the token each accepts (`None`: no token needed),
+/// and every credential sent to them.
+#[derive(Default)]
+struct Banks {
+    known: Vec<(&'static str, Option<&'static str>)>,
+    sent: RefCell<Vec<(String, String)>>,
+}
+impl Banks {
+    fn new(known: &[(&'static str, Option<&'static str>)]) -> Self {
+        Self {
+            known: known.to_vec(),
+            sent: RefCell::default(),
+        }
+    }
+}
+impl Probe for Banks {
+    fn needs_token(&self, url: &str) -> Option<bool> {
+        let (_, token) = self.known.iter().find(|(known, _)| *known == url)?;
+        Some(token.is_some())
+    }
+    fn accepts(&self, url: &str, token: &str) -> bool {
+        self.sent.borrow_mut().push((url.into(), token.into()));
+        self.known
+            .iter()
+            .any(|(known, held)| *known == url && *held == Some(token))
+    }
+}
+
+struct Home {
+    path: PathBuf,
+    layout: runtime::Layout,
+}
+impl Home {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("antigravity-step-{}", uuid::Uuid::new_v4()));
+        crate::board::state::private_dir(&path).unwrap();
+        let path = std::fs::canonicalize(path).unwrap();
+        #[cfg(windows)]
+        let path = PathBuf::from(path.to_str().unwrap().trim_start_matches(r"\\?\"));
+        std::fs::create_dir_all(path.join(".gemini/config")).unwrap();
+        let layout = runtime::Layout {
+            root: path.join("runtimes"),
+            launcher: path.join("bin/pseudolife-mcp"),
+            user_bin: None,
+            user_path: false,
+        };
+        Self { path, layout }
+    }
+    fn config(&self) -> PathBuf {
+        self.path.join(".gemini/config/mcp_config.json")
+    }
+    fn write(&self, env: Value) {
+        let entry = json!({"command": self.layout.launcher, "args": [], "env": env});
+        self.write_entry(entry);
+    }
+    fn write_entry(&self, entry: Value) {
+        let data = json!({"mcpServers": {"other": {"command": "other"}, "pseudolife-memory": entry}, "keep": 1});
+        std::fs::write(self.config(), data.to_string()).unwrap();
+    }
+    fn guide(&self) {
+        self.write(json!({"PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1"}));
+    }
+    fn env(&self) -> Value {
+        let data: Value = serde_json::from_slice(&self.bytes()).unwrap();
+        assert_eq!(data["keep"], 1);
+        assert_eq!(data["mcpServers"]["other"]["command"], "other");
+        data["mcpServers"]["pseudolife-memory"]["env"].clone()
+    }
+    fn bytes(&self) -> Vec<u8> {
+        std::fs::read(self.config()).unwrap()
+    }
+    fn token(&self, name: &str, token: &str) -> PathBuf {
+        let path = self.path.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        files::create_exclusive(&path, token.as_bytes()).unwrap();
+        path
+    }
+    fn step(
+        &self,
+        local: Option<(&str, Option<&str>)>,
+        voices: &[(&str, &str, Option<&Path>)],
+        banks: &Banks,
+    ) -> (String, String) {
+        let local = || {
+            local.map(|(url, token)| {
+                Ok(Local {
+                    url: url.into(),
+                    token: token.map(str::to_owned),
+                })
+            })
+        };
+        let voices = || {
+            Ok(voices
+                .iter()
+                .map(|(who, url, file)| Voice {
+                    who: (*who).into(),
+                    url: (*url).into(),
+                    file: file.map(Path::to_path_buf),
+                    literal: false,
+                })
+                .collect())
+        };
+        let row = step(&self.config(), &self.layout, local, voices, banks).unwrap();
+        let text = |key: &str| row[key].as_str().unwrap().to_owned();
+        (text("state"), text("detail"))
+    }
+    /// The step leaves the entry byte for byte and sends no credential.
+    fn untouched(
+        &self,
+        local: Option<(&str, Option<&str>)>,
+        voices: &[(&str, &str, Option<&Path>)],
+        banks: &Banks,
+    ) -> String {
+        let before = self.bytes();
+        let (state, detail) = self.step(local, voices, banks);
+        assert_eq!(state, "left", "{detail}");
+        assert_eq!(self.bytes(), before);
+        assert!(banks.sent.borrow().is_empty());
+        assert!(!self.path.join(".pseudolife-mcp").exists());
+        detail
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[test]
+fn the_guides_entry_is_finished_from_the_bank_on_this_machine() {
+    let home = Home::new();
+    home.guide();
+    let banks = Banks::new(&[(BANK, Some("token-one"))]);
+    let local = Some((BANK, Some("token-one")));
+    // Another client's own token for the same bank is no contradiction.
+    let gemini = home.token("gemini.token", "token-gemini");
+    let voices = [(
+        "Gemini CLI",
+        "http://localhost:8765",
+        Some(gemini.as_path()),
+    )];
+    let (state, detail) = home.step(local, &voices, &banks);
+    assert_eq!(state, "completed", "{detail}");
+    let env = home.env();
+    assert_eq!(env["PSEUDOLIFE_MCP_DAEMON_URL"], BANK);
+    let file = PathBuf::from(env["PSEUDOLIFE_MCP_TOKEN_FILE"].as_str().unwrap());
+    assert_eq!(read_token(&file).as_deref(), Some("token-one"));
+    let settled = home.bytes();
+    assert_eq!(home.step(local, &voices, &banks).0, "current");
+    assert_eq!(home.bytes(), settled);
+}
+
+#[test]
+fn a_new_token_of_the_bank_on_this_machine_reaches_our_entry() {
+    let home = Home::new();
+    home.guide();
+    home.step(
+        Some((BANK, Some("token-one"))),
+        &[],
+        &Banks::new(&[(BANK, Some("token-one"))]),
+    );
+    let banks = Banks::new(&[(BANK, Some("token-two"))]);
+    let local = Some((BANK, Some("token-two")));
+    assert_eq!(home.step(local, &[], &banks).0, "repaired");
+    let file = home.env()["PSEUDOLIFE_MCP_TOKEN_FILE"].clone();
+    assert_eq!(
+        read_token(Path::new(file.as_str().unwrap())).as_deref(),
+        Some("token-two")
+    );
+    // Lost, then found again: a new file each time, never a refilled one.
+    std::fs::remove_file(file.as_str().unwrap()).unwrap();
+    assert_eq!(home.step(local, &[], &banks).0, "repaired");
+    assert_ne!(home.env()["PSEUDOLIFE_MCP_TOKEN_FILE"], file);
+}
+
+#[test]
+fn our_entry_keeps_its_spelling_of_the_address() {
+    let home = Home::new();
+    let pair = Pair {
+        url: "http://localhost:8765".into(),
+        file: Some(home.path.join("lost.token")),
+    };
+    entry::record(&home.config(), &pair).unwrap();
+    home.write(entry::settings(&pair));
+    let banks = Banks::new(&[
+        (BANK, Some("token-one")),
+        ("http://localhost:8765", Some("token-one")),
+    ]);
+    let file = home.token("bank.token", "token-one");
+    let voices = [("Codex", BANK, Some(file.as_path()))];
+    assert_eq!(home.step(None, &voices, &banks).0, "repaired");
+    assert_eq!(home.env()["PSEUDOLIFE_MCP_DAEMON_URL"], pair.url);
+    assert_eq!(home.step(None, &voices, &banks).0, "current");
+}
+
+#[test]
+fn a_token_file_the_user_chose_for_this_bank_is_kept() {
+    let home = Home::new();
+    let chosen = home.token("chosen.token", "token-mine");
+    let pair = Pair {
+        url: BANK.into(),
+        file: Some(chosen),
+    };
+    entry::record(&home.config(), &pair).unwrap();
+    home.write(entry::settings(&pair));
+    let before = home.bytes();
+    let banks = Banks::new(&[(BANK, Some("token-one"))]);
+    let (state, detail) = home.step(Some((BANK, Some("token-one"))), &[], &banks);
+    assert_eq!(state, "current", "{detail}");
+    assert_eq!(home.bytes(), before);
+}
+
+#[test]
+fn a_client_machine_uses_what_the_other_clients_agree_on() {
+    let home = Home::new();
+    home.guide();
+    let shared = home.token("bank.token", "token-shared");
+    let copy = home.token(".pseudolife-mcp/gemini.token", "token-shared");
+    let voices = [
+        ("Gemini CLI", REMOTE, Some(copy.as_path())),
+        ("Claude Code", REMOTE, Some(shared.as_path())),
+        ("Claude Desktop", REMOTE, None),
+    ];
+    let banks = Banks::new(&[(REMOTE, Some("token-shared"))]);
+    let (state, detail) = home.step(None, &voices, &banks);
+    assert_eq!(state, "completed", "{detail}");
+    assert_eq!(home.env()["PSEUDOLIFE_MCP_TOKEN_FILE"], json!(shared));
+    assert_eq!(home.step(None, &voices, &banks).0, "current");
+    // The file is gone while the other clients found a new one.
+    std::fs::remove_file(&shared).unwrap();
+    let voices = [("Gemini CLI", REMOTE, Some(copy.as_path()))];
+    assert_eq!(home.step(None, &voices, &banks).0, "repaired");
+    // Our installers rewrite Gemini's file in place, so it is never named.
+    let file = PathBuf::from(home.env()["PSEUDOLIFE_MCP_TOKEN_FILE"].as_str().unwrap());
+    assert_ne!(file, copy);
+    assert_eq!(read_token(&file).as_deref(), Some("token-shared"));
+}
+
+#[test]
+fn an_unknown_or_contradicted_bank_changes_nothing_and_names_one_command() {
+    let file = |home: &Home, name: &str, token: &str| home.token(name, token);
+    let banks = Banks::new(&[
+        (BANK, Some("token-one")),
+        (REMOTE, Some("token-r")),
+        (OTHER, Some("token-o")),
+    ]);
+    let home = Home::new();
+    home.guide();
+    let r = file(&home, "r.token", "token-r");
+    let o = file(&home, "o.token", "token-o");
+    let command = |detail: &str| assert!(detail.contains("pseudolife-mcp connect "), "{detail}");
+    // Nothing else on this machine names a bank.
+    command(&home.untouched(None, &[], &banks));
+    // Two clients name two banks.
+    let two = [
+        ("Gemini CLI", REMOTE, Some(r.as_path())),
+        ("Codex", OTHER, Some(o.as_path())),
+    ];
+    let detail = home.untouched(None, &two, &banks);
+    command(&detail);
+    assert!(
+        detail.contains("Gemini CLI") && detail.contains("Codex"),
+        "{detail}"
+    );
+    // A local bank still runs, but a client already moved to another one.
+    let moved = [("Codex", REMOTE, Some(r.as_path()))];
+    command(&home.untouched(Some((BANK, Some("token-one"))), &moved, &banks));
+    // One address, two tokens.
+    let second = file(&home, "r2.token", "token-second");
+    let split = [
+        ("Gemini CLI", REMOTE, Some(r.as_path())),
+        ("Codex", REMOTE, Some(second.as_path())),
+    ];
+    command(&home.untouched(None, &split, &banks));
+    // An address without a token file, and one whose file is gone.
+    command(&home.untouched(None, &[("Codex", REMOTE, None)], &banks));
+    let gone = home.path.join("gone.token");
+    command(&home.untouched(None, &[("Codex", REMOTE, Some(&gone))], &banks));
+}
+
+#[test]
+fn a_bank_that_refuses_or_does_not_answer_changes_nothing() {
+    let home = Home::new();
+    home.guide();
+    let before = home.bytes();
+    let file = home.token("r.token", "token-old");
+    let voices = [("Codex", REMOTE, Some(file.as_path()))];
+    let refusing = Banks::new(&[(REMOTE, Some("token-new"))]);
+    let (state, detail) = home.step(None, &voices, &refusing);
+    assert_eq!(state, "left", "{detail}");
+    let (state, detail) = home.step(None, &voices, &Banks::default());
+    assert_eq!(state, "failed", "{detail}");
+    assert!(
+        detail.contains("pseudolife-mcp update --clients-only"),
+        "{detail}"
+    );
+    assert_eq!(home.bytes(), before);
+    // A credential only ever went to the address its own client uses.
+    assert_eq!(
+        *refusing.sent.borrow(),
+        [(REMOTE.to_owned(), "token-old".to_owned())]
+    );
+}
+
+#[test]
+fn an_entry_that_is_not_ours_is_reported_and_left() {
+    let home = Home::new();
+    let file = home.token("r.token", "token-r");
+    let voices = [("Codex", REMOTE, Some(file.as_path()))];
+    let banks = Banks::new(&[(REMOTE, Some("token-r"))]);
+    let launcher = json!(home.layout.launcher);
+    let guide = json!({"PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1"});
+    let mut literal = guide.clone();
+    literal["PSEUDOLIFE_MCP_TOKEN"] = json!("token-r");
+    let mut address = guide.clone();
+    address["PSEUDOLIFE_MCP_DAEMON_URL"] = json!(REMOTE);
+    for entry in [
+        json!({"command": home.path.join("bin/other"), "args": [], "env": guide}),
+        json!({"command": launcher, "args": ["serve"], "env": guide}),
+        json!({"command": launcher, "args": [], "env": guide, "disabled": true}),
+        json!({"command": launcher, "args": [], "env": literal}),
+        json!({"command": launcher, "args": [], "env": address}),
+        json!({"serverUrl": REMOTE}),
+    ] {
+        home.write_entry(entry);
+        home.untouched(None, &voices, &banks);
+    }
+}
+
+#[test]
+fn a_machine_without_an_entry_has_no_row() {
+    let home = Home::new();
+    let none = |home: &Home| {
+        step(
+            &home.config(),
+            &home.layout,
+            || panic!("Docker was asked"),
+            || panic!("other clients were read"),
+            &Banks::default(),
+        )
+        .is_none()
+    };
+    assert!(none(&home));
+    std::fs::write(home.config(), r#"{"mcpServers": {"other": {}}}"#).unwrap();
+    assert!(none(&home));
+}
+
+#[test]
+fn only_a_port_this_machines_container_publishes_is_its_bank() {
+    let running = |ip: &str, port: &str| {
+        json!({
+            "NetworkSettings": {"Ports": {"8765/tcp": [{"HostIp": ip, "HostPort": port}]}},
+            "Config": {"Env": ["PSEUDOLIFE_MCP_TOKEN=single", "PSEUDOLIFE_MCP_TOKENS=mine:antigravity,x:codex"]},
+        })
+    };
+    let found = |ip: &str, port: &str, url: &str| {
+        local(&running(ip, port), url).map(|bank| {
+            let bank = bank.unwrap();
+            assert_eq!(bank.token.as_deref(), Some("mine"));
+            bank.url
+        })
+    };
+    assert_eq!(found("127.0.0.1", "8765", BANK).as_deref(), Some(BANK));
+    // `localhost` may reach a program the container does not publish to.
+    let named = found("127.0.0.1", "8765", "http://localhost:8765");
+    assert_eq!(named.as_deref(), Some(BANK));
+    assert_eq!(found("0.0.0.0", "8765", BANK).as_deref(), Some(BANK));
+    assert_eq!(found("127.0.0.1", "8765", "http://[::1]:8765"), None);
+    assert_eq!(found("127.0.0.1", "9000", BANK), None);
+    assert_eq!(found("192.0.2.4", "8765", BANK), None);
+    assert_eq!(found("127.0.0.1", "8765", REMOTE), None);
+    assert!(local(&json!({"NetworkSettings": {"Ports": {}}}), BANK).is_none());
+}
+
+#[test]
+fn a_registration_names_its_own_bank_or_the_one_it_inherits() {
+    let read = |item: Value, ambient: Option<&str>| {
+        voice("codex", &item, ambient).map(|voice| (voice.url, voice.file.is_some()))
+    };
+    let own = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": REMOTE, "PSEUDOLIFE_MCP_TOKEN_FILE": "/t"}});
+    assert_eq!(read(own, Some(OTHER)), Ok((REMOTE.into(), true)));
+    let bare = json!({"command": "x"});
+    assert_eq!(read(bare.clone(), Some(OTHER)), Ok((OTHER.into(), false)));
+    assert_eq!(read(bare, None), Ok((BANK.into(), false)));
+    let http = json!({"type": "http", "url": "https://bank.example.com/mcp"});
+    assert_eq!(read(http, None), Ok((REMOTE.into(), false)));
+    let odd = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": "${BANK}"}});
+    assert!(read(odd, None).is_err());
+    assert!(read(json!({"type": "http"}), None).is_err());
+    assert!(same_bank("http://localhost:8765", BANK));
+    assert!(same_bank("https://BANK.example.com:443", REMOTE));
+    assert!(!same_bank("http://[::1]:8765", BANK));
+    assert!(!same_bank("http://127.0.0.1:8766", BANK));
+    assert!(!same_bank("http://bank.example.com", REMOTE));
+}

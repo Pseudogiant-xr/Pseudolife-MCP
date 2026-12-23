@@ -1,5 +1,11 @@
 use super::*;
 
+type Hook = Option<Box<dyn FnOnce()>>;
+thread_local! {
+    /// What another program does between the replacement and its check.
+    pub(super) static AFTER_REPLACE: std::cell::Cell<Hook> = const { std::cell::Cell::new(None) };
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
@@ -228,6 +234,29 @@ fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one()
     restore_displaced(&path, &previous, b"after").unwrap();
     assert_eq!(fs::read(path).unwrap(), b"later save");
     assert_eq!(fs::read(previous).unwrap(), b"earlier save");
+}
+
+#[test]
+fn a_save_right_after_the_replacement_leaves_nothing_to_recover() {
+    let f = Fixture::new();
+    let path = f.0.join("mcp_config.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    AFTER_REPLACE.set(Some(Box::new({
+        let path = path.clone();
+        move || fs::write(&path, b"later save").unwrap()
+    })));
+    let error = write_antigravity(&path, b"before", b"after").unwrap_err();
+    assert!(error.contains("newer content was preserved"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"later save");
+    assert_eq!(fs::read(f.recovery().join("previous")).unwrap(), b"before");
+    check_antigravity_recovery(&path).unwrap();
+    // A file that vanished is no save: that still needs its user.
+    AFTER_REPLACE.set(Some(Box::new({
+        let path = path.clone();
+        move || fs::remove_file(&path).unwrap()
+    })));
+    write_antigravity(&path, b"later save", b"after").unwrap_err();
+    assert!(check_antigravity_recovery(&path).is_err());
 }
 
 #[test]
