@@ -861,7 +861,9 @@ def test_the_command_line_names_the_shipped_recording_and_the_ways_to_fix_it(tmp
     assert dep.main(["--expect", "pseudolife-stdio", "--", "cargo", "check"]) == 1
     err = capsys.readouterr().err
     assert err.count("FAIL") == 1 and RECORDING in err
-    assert "beside the code" in err and "#[cfg(test)]" in err and "SHIPPED_DATA" in err
+    assert "beside the code" in err and "#[cfg(test)]" in err
+    # An entry for a file that only some builds read would fail the others.
+    assert "that every build of the package reads, can be named with the reason in SHIPPED_DATA" in err
     assert "CodeQL" not in err
 
 

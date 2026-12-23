@@ -780,9 +780,9 @@ def main(argv: list[str] | None = None) -> int:
              "a shipped program is built from test or evaluation data, so a cleanup of that "
              "folder would break it or change what it serves: keep a file the program needs beside "
              "the code that embeds it (as rust/daemon/src/mcp/tools.jsonl is), read test data only "
-             "in a #[cfg(test)] module, stop a build script watching a file it does not read, or, "
-             "if the file must stay where it is, name it with the reason in SHIPPED_DATA in "
-             "ops/codeql_depinfo.py"),
+             "in a #[cfg(test)] module, or stop a build script watching a file it does not read. "
+             "Only a file that must stay where it is, and that every build of the package reads, "
+             "can be named with the reason in SHIPPED_DATA in ops/codeql_depinfo.py"),
             (report.unused_exceptions,
              "delete the entry from SHIPPED_DATA in ops/codeql_depinfo.py; if only some builds of "
              "the package read the file (one platform, feature or profile), keep it beside the code "
