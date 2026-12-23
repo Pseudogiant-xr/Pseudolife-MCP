@@ -185,6 +185,7 @@ fn antigravity_retries_marker_cleanup_before_restarting_publication() {
         &path,
         b"before",
         b"after",
+        || Ok(()),
         || {
             MARKER_READER.set(Some(reader(&f.recovery().join(INTENT))));
             opened = true;

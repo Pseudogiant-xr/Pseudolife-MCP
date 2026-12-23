@@ -726,15 +726,24 @@ fn an_open_bank_gets_no_entry_that_could_inherit_a_token() {
     let voices = [("Gemini CLI", BANK, Some(gone.as_path()))];
     let (state, detail) = home.step(Some((BANK, None)), &voices, &banks);
     assert_eq!(state, "current", "{detail}");
-    for (local, voices) in [
-        (Some((port, None)), vec![]),
-        (None, vec![("Gemini CLI", REMOTE, None)]),
+    // An open bank here gets a token, one elsewhere a token and a pairing.
+    for (local, voices, hint) in [
+        (Some((port, None)), vec![], "run the update again"),
+        (None, vec![("Gemini CLI", REMOTE, None)], "--read-code"),
     ] {
         let (state, detail) = home.step(local, &voices, &banks);
         assert_eq!(state, "left", "{detail}");
-        assert!(detail.contains("Give this bank a token"), "{detail}");
-        assert!(!detail.contains("--read-code"), "{detail}");
+        assert!(
+            detail.contains("Changing daemon bearer settings"),
+            "{detail}"
+        );
+        assert!(detail.contains(hint), "{detail}");
     }
+    // `localhost` can be another bank than the one the guide's entry reaches.
+    let named = "http://localhost:8765";
+    let voices = [("Gemini CLI", named, None)];
+    let both = Banks::new(&[(named, None), (BANK, None)]);
+    assert_eq!(home.step(None, &voices, &both).0, "left");
     assert_eq!(home.bytes(), before);
     assert!(banks.sent.borrow().is_empty());
 }
