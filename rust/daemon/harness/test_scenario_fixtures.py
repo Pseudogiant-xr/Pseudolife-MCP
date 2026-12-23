@@ -83,33 +83,18 @@ def test_a_harness_daemon_keeps_the_callers_cpu_precision_and_no_other_setting(m
 
 # --- banks on the disposable PostgreSQL ---------------------------------------
 
-def _quietly(action, what):
-    """``action()``. pytest prints the arguments of a failing call, and a test
-    must not print the address of its bank, so a failure is named without them."""
-    failure = None
-    try:
-        return action()
-    except Exception as error:
-        failure = type(error).__name__
-    return pytest.fail(f"{what}: {failure}", pytrace=False)
-
-
 @pytest.fixture
-def bank(monkeypatch):
-    """The DSN of a new, empty bank in the route harness's own slice, safe to
-    print: libpq reads the rest of the login from the environment."""
-    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+def bank():
+    """The DSN of a new, empty bank in the route harness's own slice."""
     if not pgdisposable.LOGIN_FILE.exists():
         database_gate.unavailable("no disposable-bank login here",
                                   "create it once on the daemon host with `pseudolife-mcp test-login "
                                   "create`, or point PSEUDOLIFE_TEST_PG_LOGIN_FILE at it")
     name = run.pg.name(run.pg.PREFIX + "fixtures")
     try:
-        parts = conninfo_to_dict(_quietly(lambda: run.pg.create(name), "no disposable bank"))
-        monkeypatch.setenv("PGPASSWORD", parts.pop("password"))
-        yield make_conninfo(**parts)
+        yield run.pg.create(name)
     finally:
-        _quietly(lambda: run.pg.drop(name), f"{name} was not dropped")
+        run.pg.drop(name)
 
 
 def _tables(dsn) -> list[str]:
@@ -128,8 +113,12 @@ def test_a_partly_filled_bank_is_refused_and_a_fresh_one_is_seeded(bank):
             w2d_seed_rows.replay(bank, _capture(SCHEMA))
         assert _tables(bank) == ["entries"]
         conn.execute("DROP TABLE entries")
-    w2d_seed_rows.replay(bank, _capture(SCHEMA))
+    captured = _capture(SCHEMA)
+    captured["tables"]["meta"].append({"key": "captured_only", "value": 7})
+    w2d_seed_rows.replay(bank, captured)
     assert {"entries", "facts", "meta"} <= set(_tables(bank))
+    with psycopg.connect(bank) as conn:
+        assert conn.execute("SELECT value FROM meta WHERE key = 'captured_only'").fetchone() == (7,)
 
 
 def test_a_dump_reads_every_tables_columns_and_key_in_order(bank):
