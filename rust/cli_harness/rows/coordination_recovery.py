@@ -75,7 +75,8 @@ def _url(name):
     if user != "pseudolife_test":
         raise RuntimeError("recovery fixtures require the disposable test login")
     host = os.environ.get("PSEUDOLIFE_TEST_PG_HOST_PORT", "127.0.0.1:5433")
-    return f"postgresql://{quote(user)}:{quote(password, safe='')}@{host}/{name}"
+    from . import _bank
+    return _bank.redacted(f"postgresql://{quote(user)}:{quote(password, safe='')}@{host}/{name}")
 
 
 def _admin():

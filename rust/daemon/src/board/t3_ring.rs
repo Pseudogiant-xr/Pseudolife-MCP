@@ -478,8 +478,17 @@ pub fn receipt(
                 "fallback_paths".into(),
                 json!(wake::FALLBACK_PATHS_HOST_OWNER),
             );
-            m.insert("host_thread_id".into(), json!(recipient.host_thread_id));
-            m.insert("host_env".into(), json!(recipient.host_env));
+            // A superseded row keeps its ids only to name its thread's
+            // current session (#2478); a receipt names no route it lost.
+            let held = !super::succession::superseded(recipient);
+            m.insert(
+                "host_thread_id".into(),
+                json!(recipient.host_thread_id.as_ref().filter(|_| held)),
+            );
+            m.insert(
+                "host_env".into(),
+                json!(recipient.host_env.as_ref().filter(|_| held)),
+            );
         } else {
             m.insert(
                 "fallback".into(),
