@@ -538,7 +538,8 @@ fn an_entry_that_is_not_the_installers_is_left_as_it_is_and_its_token_stays_home
         Daemon::start(true, &["gravity"]),
         Daemon::start(true, &["claude"]),
     );
-    let customise: [(&str, fn(&mut Value)); 6] = [
+    type Edit = fn(&mut Value);
+    let customise: [(&str, Edit); 6] = [
         ("an argument", |e| e["args"] = json!(["--verbose"])),
         ("another command", |e| e["command"] = json!("/opt/mine")),
         ("a client setting", |e| e["disabled"] = json!(false)),
