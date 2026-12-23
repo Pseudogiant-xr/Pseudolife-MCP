@@ -160,7 +160,9 @@ pub(super) fn run(args: &[String]) -> u8 {
             ),
             "check-token-file" => check_token_file(Path::new(options.need("path")?)),
             "write-token-file" => write_token_file(Path::new(options.need("path")?)),
-            "antigravity" => antigravity(&options).unwrap_or_else(failed),
+            "antigravity" => {
+                antigravity(&options).unwrap_or_else(|why| failed(antigravity_recovery(why)))
+            }
             "gemini-guard" => gemini_guard(Path::new(options.need("config")?)),
             "verify-token-file" => {
                 let url = options.need("daemon-url")?;
@@ -593,6 +595,20 @@ fn managed_local(base: &Path, value: &Value, config: &Path, url: &str) -> Option
     (receipt == local_receipt(config, url, &path).ok()?).then_some(path)
 }
 
+/// Antigravity's entry is not ours to change, and may well work as it is.
+const CUSTOM_ENTRY: &str = "Custom entry preserved. Nothing to do if Antigravity reaches your bank. Otherwise remove the pseudolife-memory entry from ~/.gemini/config/mcp_config.json and run the installer again";
+
+/// What the installers print when the step stops.
+fn antigravity_recovery(why: String) -> String {
+    if why.starts_with(CUSTOM_ENTRY) {
+        return why;
+    }
+    format!(
+        "{}. Check ~/.gemini/config/mcp_config.json, then rerun.",
+        why.trim_end_matches('.')
+    )
+}
+
 fn antigravity(options: &Options) -> Result<Value, String> {
     let config = Path::new(options.need("config")?);
     let launcher = options.need("command")?;
@@ -607,7 +623,7 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     registrations::check_antigravity_recovery(config)?;
     let before = crate::setup::files::read_config(config).map_err(|e| e.to_string())?;
     let mut data = match &before {
-        Some(bytes) => registrations::json_bytes(bytes)?,
+        Some(bytes) => registrations::antigravity_json(config, bytes)?,
         None => json!({}),
     };
     let servers = data
@@ -625,10 +641,18 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     let entry = servers
         .entry(SERVER)
         .or_insert_with(|| json!({"command": launcher, "args": [], "env": guide}));
-    let custom = "Custom entry preserved. Check its command and set PSEUDOLIFE_MCP_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE together for the intended bank.";
+    let supplied = options.get("token-file");
+    let custom = &match supplied {
+        // A pairing code is spent by now, and this file exists.
+        Some(file) if !file.is_empty() => format!(
+            "{CUSTOM_ENTRY}, with --token-file {} (PowerShell: -TokenFile) in place of a pairing code or --read-token.",
+            crate::cli::update::seams::quote(file)
+        ),
+        _ => format!("{CUSTOM_ENTRY}."),
+    };
+    let custom = custom.as_str();
     let command = entry["command"].as_str().ok_or(custom)?;
     let settings = entry["env"].as_object().ok_or(custom)?;
-    let supplied = options.get("token-file");
     let local = if supplied.is_none() {
         principal_token("antigravity")?
     } else {
@@ -727,7 +751,9 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     let _update = crate::runtime::UpdateLock::acquire(&crate::runtime::default_layout()?)?;
     if let Some(edit) = edit.as_mut() {
         if crate::setup::files::read_config(config).map_err(|e| e.to_string())? != before {
-            return Err(custom.into());
+            return Err(
+                "Antigravity saved its configuration during setup. Nothing was changed.".into(),
+            );
         }
         edit.commit_missing().map_err(|e| e.to_string())?;
         let receipt = edit.path().with_extension("owner");

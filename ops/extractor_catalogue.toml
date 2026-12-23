@@ -1,12 +1,12 @@
 # The dream extractor's modes and dreamer models: the one list a person edits.
 #
 # ops/gen_extractor_catalogue.py writes from this file every block between a
-# pair of `extractor catalogue` marker comments: the installers' lists, menus
-# and -Extractor ValidateSet (ops/install-native.sh, ops/install-native.ps1,
-# ops/install.ps1), the shim autostart scripts' help and defaults, the mode
+# pair of `extractor catalogue` marker comments: the installers' lists, menus,
+# retired ids and -Extractor ValidateSet (ops/install-native.sh,
+# ops/install-native.ps1, ops/install.ps1), the shim autostart scripts' help and defaults, the mode
 # table and model list of docs/guide/dreaming.md, the Console's dreamer menu
 # (frontend/src/lib/dreamer.ts), and the native shims' /models lists, launch
-# defaults and installer mode list. After an edit here, run
+# defaults, default effort, retired ids and installer mode list. After an edit here, run
 #
 #     python ops/gen_extractor_catalogue.py
 #
@@ -60,13 +60,13 @@ guide_sidecar = "automatic fallback"
 
 [[extractor.mode]]
 id = "openai-only"
-menu = "Codex CLI shim only; sidecar never built (ladder-measured; dreams pause when the shim is down)"
+menu = "Codex CLI shim only; sidecar never built (not yet measured on the extraction ladder; dreams pause when the shim is down)"
 guide_primary = "a GPT model through the Codex CLI shim (ChatGPT plan)"
 guide_sidecar = "never built"
 
 [[extractor.mode]]
 id = "openai-fallback"
-menu = "Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (ladder-measured at parity with the Claude ceiling — see docs/guide/dreaming.md)"
+menu = "Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (not yet measured on the extraction ladder — see docs/guide/dreaming.md)"
 guide_primary = "a GPT model through the Codex CLI shim (ChatGPT plan)"
 guide_sidecar = "automatic fallback"
 
@@ -89,12 +89,19 @@ guide_sidecar = "automatic fallback"
 # console: the Console's dreamer menu. menu: the installers' menu note.
 # guide: the guide's entry, as wrapped there. autostart_note: what the
 # autostart scripts' help says after the list; {installer} is the platform's
-# installer.
+# installer. default_effort: the reasoning effort the shims run the default
+# model at when neither a request nor their own settings chose one.
+#
+# A retired model leaves every list. [[family.<name>.retired]] keeps its id,
+# the successor the shims serve in its place wherever it is still set (a
+# flag, ops/.env, a request), and the provider's retirement date.
 
 [family.claude]
-default = "claude-opus-5-5"
-# Maintainer decision: claude-opus-5-5 promoted on 2026-09-29.
-default_decision = "claude-opus-5-5 promoted 2026-09-29 on the paired extraction-ladder gate, with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json)"
+default = "claude-opus-5-6"
+default_effort = "high"
+# Maintainer decision, 2026-12-23: an exception to the measured-first rule.
+# The earlier decision's evidence stays: claude-opus-5-5, promoted 2026-09-29.
+default_decision = "claude-opus-5-6 at high effort promoted 2026-12-23 by the maintainer as an exception to the measured-first rule: its extraction-ladder run is pending. Before it, claude-opus-5-5 promoted 2026-09-29 on the paired extraction-ladder gate, with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json)"
 # The Claude shims' /models lists name this model first, as they did before
 # claude-opus-5-5 joined; the rest follow in the order below.
 shims_first = "claude-opus-5"
@@ -103,39 +110,48 @@ autostart_note = '''
 claude-* id passes to the shim unchanged)'''
 
 [[family.claude.model]]
+id = "claude-opus-5-6"
+label = "Opus 5.6"
+console = "the default since 23 December 2026, run at high effort — not yet measured on the extraction ladder"
+menu = "the default since 23 December 2026, run at high effort (not yet measured on the extraction ladder)"
+guide = '''
+the default since 2026-12-23, run at high reasoning effort.
+Not yet measured on the extraction ladder.'''
+
+[[family.claude.model]]
 id = "claude-opus-5-5"
 label = "Opus 5.5"
-console = "recommended — clears the extraction-ladder gate with no regression against Opus 5"
-menu = "recommended: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+console = "the previous default — clears the extraction-ladder gate with no regression against Opus 5"
+menu = "the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
 guide = '''
-the default. It clears the extraction-ladder gate with
-no regression against Opus 5
+the previous default, from 2026-09-29 until 2026-12-23.
+It clears the extraction-ladder gate with no regression against Opus 5
 (`evals/results/ladder-opus55-paired-verdict-threshold.json`,
 2026-09-28).'''
 
 [[family.claude.model]]
 id = "claude-opus-5"
 label = "Opus 5"
-console = "the earlier default — chosen over Sonnet on 2026-08-02 (best measured)"
-menu = "the earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+console = "an earlier default — chosen over Sonnet on 2026-08-02 (best measured)"
+menu = "an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
 guide = '''
-the previous default, until 2026-09-29. The 2026-08-02 judged
+an earlier default, until 2026-09-29. The 2026-08-02 judged
 comparison that chose Opus over Sonnet (best measured extraction quality) ran on it
 (`evals/results/dreamer-choice-verdict.json`).'''
 
 [[family.claude.model]]
 id = "claude-sonnet-5-5"
 label = "Sonnet 5.5"
-console = "balanced"
-menu = "balanced"
-guide = "balanced."
+console = "the previous Sonnet"
+menu = "the previous Sonnet"
+guide = "the previous Sonnet."
 
 [[family.claude.model]]
 id = "claude-sonnet-5"
 label = "Sonnet 5"
-console = "the earlier Sonnet"
-menu = "the earlier Sonnet"
-guide = "the earlier Sonnet."
+console = "an earlier Sonnet"
+menu = "an earlier Sonnet"
+guide = "an earlier Sonnet."
 
 [[family.claude.model]]
 id = "claude-haiku-5-5"
@@ -154,54 +170,76 @@ guide = "the earlier Haiku."
 [[family.claude.model]]
 id = "claude-fable-5-1"
 label = "Fable 5.1"
-console = "most capable tier"
-menu = "most capable tier"
-guide = "the most capable tier."
+console = "the previous Fable"
+menu = "the previous Fable"
+guide = "the previous Fable."
 
 [[family.claude.model]]
 id = "claude-fable-5"
 label = "Fable 5"
-console = "the earlier Fable"
-menu = "the earlier Fable"
-guide = "the earlier Fable."
+console = "an earlier Fable"
+menu = "an earlier Fable"
+guide = "an earlier Fable."
+
+[[family.claude.model]]
+id = "claude-sonnet-5-6"
+label = "Sonnet 5.6"
+console = "balanced — extraction unmeasured here"
+menu = "balanced (extraction quality unmeasured)"
+guide = "balanced, extraction unmeasured."
+
+[[family.claude.model]]
+id = "claude-fable-5-2"
+label = "Fable 5.2"
+console = "most capable tier — extraction unmeasured here"
+menu = "most capable tier (extraction quality unmeasured)"
+guide = "the most capable tier, extraction unmeasured."
 
 [family.openai]
-default = "gpt-5.6-terra"
-# Maintainer decision: no ladder run has measured an OpenAI model's
-# extraction; Terra is only the Codex shim's balanced default.
-default_decision = "gpt-5.6-terra stays the balanced default until a ladder run measures GPT-6"
+default = "gpt-6.1-terra"
+# Maintainer decision, 2026-12-23: an exception to the measured-first rule,
+# because OpenAI retires the previous default gpt-5.6-terra from Codex that
+# day and names this successor. No ladder run has measured an OpenAI model's
+# extraction.
+default_decision = "gpt-6.1-terra promoted 2026-12-23 by the maintainer as an exception to the measured-first rule: OpenAI retires gpt-5.6-terra from Codex that day and names it as the successor; its extraction-ladder run is pending"
 autostart_note = '''
 (the list {installer} offers; the GPT-6 ids were
 accepted by the Codex CLI on 2026-09-29, gpt-6.1-sol on 2026-11-08 by
-Codex CLI 0.165.0; any other id passes to the shim unchanged)'''
+Codex CLI 0.165.0, and gpt-6.2-sol, gpt-6.1-terra and gpt-6.3-astra on
+2026-12-23 by Codex CLI 0.179.0; the shim serves gpt-6.1-terra and
+gpt-6.2-sol for gpt-5.6-terra and gpt-5.6-sol, which OpenAI retires from
+Codex on 2026-12-23; any other id passes to the shim unchanged)'''
 
-[[family.openai.model]]
-id = "gpt-5.6-sol"
-label = "Sol"
-console = "OpenAI flagship — unmeasured here"
-menu = "flagship (unmeasured)"
-guide = "flagship."
-
-[[family.openai.model]]
+[[family.openai.retired]]
 id = "gpt-5.6-terra"
-label = "Terra"
-console = "OpenAI balanced — unmeasured here"
-menu = "balanced default (extraction quality unmeasured)"
-guide = "the default, balanced."
+successor = "gpt-6.1-terra"
+retired_on = "2026-12-23"
+
+[[family.openai.retired]]
+id = "gpt-5.6-sol"
+successor = "gpt-6.2-sol"
+retired_on = "2026-12-23"
+
+[[family.openai.model]]
+id = "gpt-6.1-terra"
+label = "GPT-6.1 Terra"
+console = "OpenAI GPT-6.1 fast and efficient, the default since 23 December 2026 — unmeasured here"
+menu = "GPT-6.1 fast and efficient, the default since 23 December 2026 (not yet measured on the extraction ladder)"
+guide = "the default since 2026-12-23, GPT-6.1 fast and efficient."
 
 [[family.openai.model]]
 id = "gpt-5.6-luna"
 label = "Luna"
-console = "OpenAI fastest — unmeasured here"
-menu = "fastest / lightest on plan usage (unmeasured)"
-guide = "fastest, lightest on plan usage."
+console = "OpenAI GPT-5.6 fastest — unmeasured here"
+menu = "GPT-5.6 fastest / lightest on plan usage (unmeasured)"
+guide = "GPT-5.6 fastest, lightest on plan usage."
 
 [[family.openai.model]]
 id = "gpt-6-sol"
 label = "GPT-6 Sol"
-console = "OpenAI GPT-6 flagship — unmeasured here"
-menu = "GPT-6 flagship (unmeasured)"
-guide = "GPT-6 flagship."
+console = "OpenAI GPT-6 for everyday work — unmeasured here"
+menu = "GPT-6 for everyday work (unmeasured)"
+guide = "GPT-6 for everyday work."
 
 [[family.openai.model]]
 id = "gpt-6-luna"
@@ -213,6 +251,20 @@ guide = "GPT-6 fastest, lightest."
 [[family.openai.model]]
 id = "gpt-6.1-sol"
 label = "GPT-6.1 Sol"
-console = "OpenAI GPT-6.1 flagship — unmeasured here"
-menu = "GPT-6.1 flagship (unmeasured)"
-guide = "GPT-6.1 flagship."
+console = "OpenAI GPT-6.1 for everyday work — unmeasured here"
+menu = "GPT-6.1 for everyday work (unmeasured)"
+guide = "GPT-6.1 for everyday work."
+
+[[family.openai.model]]
+id = "gpt-6.2-sol"
+label = "GPT-6.2 Sol"
+console = "OpenAI GPT-6.2 for everyday work — unmeasured here"
+menu = "GPT-6.2 for everyday work (unmeasured)"
+guide = "GPT-6.2 for everyday work."
+
+[[family.openai.model]]
+id = "gpt-6.3-astra"
+label = "GPT-6.3 Astra"
+console = "OpenAI GPT-6.3 most capable tier — unmeasured here"
+menu = "GPT-6.3 most capable tier (unmeasured)"
+guide = "GPT-6.3 most capable tier."

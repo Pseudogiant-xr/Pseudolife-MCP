@@ -83,7 +83,8 @@ export function gaugePct(value: number | null | undefined, threshold: number | n
 /** Dream-status fields about the extractor that the shared DreamStatus type omits. */
 export interface ExtractorStatus {
   extractor_mode?: string;
-  primary_healthy?: boolean;
+  /** null beside a fallback: an older Codex shim cannot say it, and no call has yet. */
+  primary_healthy?: boolean | null;
   primary_url?: string | null;
   fallback_url?: string | null;
   last_dream_extractor?: { which?: string; base_url?: string | null } | null;
@@ -101,6 +102,7 @@ export interface Chip {
  * fallback warns; a down primary is danger (holding when the mode is
  * primary, else dreaming on the fallback); a healthy primary whose last
  * dream still ran on the fallback warns until a dream lands on the primary.
+ * A primary whose health is not known yet is never called healthy.
  */
 export function extractorChip(d: ExtractorStatus | null | undefined): Chip | null {
   if (!d) return null;
@@ -115,12 +117,17 @@ export function extractorChip(d: ExtractorStatus | null | undefined): Chip | nul
       ? { text: "extractor primary down, dreams holding", tone: "danger", title: `The primary${primary} is unreachable and the mode is primary, so dreams wait until it returns.` }
       : { text: "extractor primary down, on the fallback", tone: "danger", title: `The primary${primary} is unreachable, so dreams use the fallback.` };
   }
+  const known = d.primary_healthy === true;
   if (d.last_dream_extractor?.which === "fallback") {
+    const now = known ? "is healthy now, but the" : "is not known to answer yet, and the";
     return {
       text: "last dream ran on the fallback",
       tone: "warn",
-      title: `The primary${primary} is healthy now, but the most recent dream ran on the fallback; the next dream probes the primary again.`,
+      title: `The primary${primary} ${now} most recent dream ran on the fallback; the next dream probes the primary again.`,
     };
+  }
+  if (!known) {
+    return { text: "extractor primary not known yet", tone: "", title: `The next dream finds out whether the primary${primary} answers.` };
   }
   return { text: "extractor primary healthy", tone: "ok", title: d.primary_url ?? undefined };
 }

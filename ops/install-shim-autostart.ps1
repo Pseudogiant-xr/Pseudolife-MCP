@@ -32,9 +32,10 @@
 # or edit the file and run `python ops\shim_autostart.py restart claude`,
 # which stops every claude_shim.py on that port this account may stop.
 # >>> extractor catalogue: help >>>
-#   Claude models: claude-opus-5-5 (default), claude-opus-5, claude-sonnet-5-5,
-#   claude-sonnet-5, claude-haiku-5-5, claude-haiku-4-5, claude-fable-5-1,
-#   claude-fable-5 (the list ops\install.ps1 offers; any other
+#   Claude models: claude-opus-5-6 (default), claude-opus-5-5, claude-opus-5,
+#   claude-sonnet-5-5, claude-sonnet-5, claude-haiku-5-5, claude-haiku-4-5,
+#   claude-fable-5-1, claude-fable-5, claude-sonnet-5-6, claude-fable-5-2 (the
+#   list ops\install.ps1 offers; any other
 #   claude-* id passes to the shim unchanged)
 # <<< extractor catalogue: help <<<
 #
@@ -42,7 +43,10 @@
 # 127.0.0.1 for the daemon's dream pass (primary extractor; the in-stack E4B
 # container is the fallback — see docs/superpowers/specs/
 # 2026-07-11-sonnet-sidecar-cutover-design.md). Requires a logged-in CLI.
-# -Model default is claude-opus-5-5 since 2026-09-29: it clears the
+# -Model default is claude-opus-5-6 since 2026-12-23, which the shim runs at
+# high effort unless a request or its settings name another; the maintainer
+# chose it, and it is not yet measured on the extraction ladder.
+# claude-opus-5-5 was the default from 2026-09-29: it clears the
 # paired extraction-ladder gate with no regression against claude-opus-5
 # (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28).
 # claude-opus-5 was the default from the 2026-08-02 same-harness comparison
@@ -69,7 +73,7 @@ param(
     [string]$NativeTaskName = "",
     [int]$Port = 8082,
     # >>> extractor catalogue: default >>>
-    [string]$Model = "claude-opus-5-5",
+    [string]$Model = "claude-opus-5-6",
     # <<< extractor catalogue: default <<<
     [string]$PromptFile = "evals\prompts\sonnet_extractor_v5.md",
     [string]$LogFile = "$env:USERPROFILE\.pseudolife-mcp\claude-shim.log",

@@ -56,7 +56,7 @@ def test_env_file_parsing_accepts_export_quotes_and_comments(tmp_path):
 
 def test_settings_come_from_defaults_then_env_then_flags(repo):
     defaults = sa.resolve("claude", repo)
-    assert defaults["model"] == "claude-opus-5-5" and defaults["port"] == "8082"
+    assert defaults["model"] == "claude-opus-5-6" and defaults["port"] == "8082"
     assert defaults["prompt_file"] == str(repo / "evals" / "prompts" / "sonnet_extractor_v5.md")
     assert defaults["python"] == sa.sys.executable and defaults["host"] == "127.0.0.1"
     assert "cli" not in defaults              # a CLI on PATH is the shim's own lookup, never passed as --cli
@@ -95,12 +95,12 @@ def test_the_runners_defaults_are_the_installers_defaults():
 def test_the_shim_command_lines(repo):
     claude = sa.shim_argv("claude", repo, sa.resolve("claude", repo, {"cli": "/opt/claude"}))
     assert claude == [sa.sys.executable, str(repo / "evals" / "claude_shim.py"), "--host", "127.0.0.1",
-                      "--port", "8082", "--model", "claude-opus-5-5",
+                      "--port", "8082", "--model", "claude-opus-5-6",
                       "--system-prompt-file", str(repo / "evals" / "prompts" / "sonnet_extractor_v5.md"),
                       "--cli", "/opt/claude"]
     codex = sa.shim_argv("codex", repo, sa.resolve("codex", repo))
     assert codex == [sa.sys.executable, str(repo / "evals" / "codex_shim.py"), "--host", "127.0.0.1",
-                     "--port", "8086", "--model", "gpt-5.6-terra", "--health-ttl", "1800"]
+                     "--port", "8086", "--model", "gpt-6.1-terra", "--health-ttl", "1800"]
     assert "--system-prompt-file" not in codex        # the codex shim runs the production prompt
 
 
@@ -136,10 +136,10 @@ def test_config_with_unchanged_settings_leaves_the_file_untouched(repo):
     started after the file was last written, so a rewrite of the same bytes
     would make every second rerun restart a healthy shim."""
     import os
-    path, _ = sa.write_config(repo, "codex", {"model": "gpt-5.6-terra", "port": "8086"})
+    path, _ = sa.write_config(repo, "codex", {"model": "gpt-6.1-terra", "port": "8086"})
     os.utime(path, (1_000_000_000, 1_000_000_000))
-    sa.write_config(repo, "codex", {"model": "gpt-5.6-terra", "port": "8086"})
-    sa.write_config(repo, "codex", {"model": "gpt-5.6-terra"})
+    sa.write_config(repo, "codex", {"model": "gpt-6.1-terra", "port": "8086"})
+    sa.write_config(repo, "codex", {"model": "gpt-6.1-terra"})
     assert path.stat().st_mtime == 1_000_000_000
     # A real change is still written.
     sa.write_config(repo, "codex", {"model": "gpt-6-sol"})
