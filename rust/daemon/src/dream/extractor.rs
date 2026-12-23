@@ -5060,7 +5060,10 @@ mod tests {
                 let chat = |key| ("/v1/chat/completions".to_string(), key);
                 let (asked, fallback_asked) = (sent(&asked), sent(&fallback_asked));
                 assert!(asked.contains(&("/health".into(), THE_KEY)), "{label}");
-                assert!(asked.iter().all(|(_, a)| *a == THE_KEY), "{label}: {asked:?}");
+                assert!(
+                    asked.iter().all(|(_, a)| *a == THE_KEY),
+                    "{label}: {asked:?}"
+                );
                 if serving == "primary" {
                     assert_eq!(asked.last(), Some(&chat(THE_KEY)), "{label}");
                     assert_eq!(fallback_asked, [], "{label}");
