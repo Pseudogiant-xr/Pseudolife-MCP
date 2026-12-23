@@ -344,6 +344,19 @@ async fn configure_credential_file_with_check(
         literal,
         write,
     };
+    // The saved connection and the token copy belong to one bank. The
+    // installers clear a connection left for another address beforehand.
+    if plan.literal.is_some() {
+        let saved = connection_path(&plan.home);
+        if let Some((named, _)) = read_connection(&saved)?
+            && !crate::cli::is_bank(&named, &plan.url)
+        {
+            return Err(SetupError::detail(format!(
+                "Codex's saved connection {saved:?} names {named}, not {}. Remove that file, then rerun the installer. Nothing was changed.",
+                plan.url
+            )));
+        }
+    }
     let applied = apply_replace(client, cwd, plan).await?;
     let mut report = json!({"credential_file_configured":true,"credential_file_path":target,"daemon_url":url,
         "connection_configured":true,"migrated_literal":migrated,"backup":applied.report()["backup"],"connection_backup":applied.report()["connection_backup"]});
@@ -491,6 +504,27 @@ mod tests {
                 Some(CredentialCheckFailure::Refused)
             );
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_saved_for_another_address_stops_the_setup_before_a_write() {
+        let home = Home::new();
+        let (saved, copy) = (connection_path(&home.0), token_copy_path(&home.0));
+        std::fs::create_dir(saved.parent().unwrap()).unwrap();
+        crate::board::state::atomic_create(&copy, b"synthetic-held").unwrap();
+        for (named, stops) in [("https://bank.example.com", true), (URL, false)] {
+            let _ = std::fs::remove_file(&saved);
+            let earlier = connection_bytes(named, &copy.to_string_lossy());
+            crate::board::state::atomic_create(&saved, &earlier).unwrap();
+            let result = home.configure(async |_, _| Ok(StatusCode::OK)).await;
+            assert_eq!(result.is_err(), stops, "{named}");
+            if let Err(error) = result {
+                assert!(error.to_string().contains("Remove that file"), "{error}");
+                assert_eq!(std::fs::read(&saved).unwrap(), earlier);
+                assert_eq!(std::fs::read(&copy).unwrap(), b"synthetic-held");
+            }
+        }
+        assert_eq!(std::fs::read(&copy).unwrap(), TOKEN.as_bytes());
     }
 
     async fn check_last_failure(reply: Result<StatusCode, ProbeFailure>, reason: &str) {

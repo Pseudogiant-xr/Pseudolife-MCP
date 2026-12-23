@@ -393,6 +393,44 @@ def test_existing_claude_code_registration_gains_the_credential_in_place(tmp_pat
     assert "carries none" not in _output(proc)
 
 
+def test_a_registration_moved_to_another_bank_meanwhile_gets_no_token_and_no_such_hint(tmp_path):
+    ps = _PowerShell(tmp_path)
+    claude_json = _existing_claude_json(ps)
+    data = json.loads(claude_json.read_text(encoding="utf-8"))
+    data["mcpServers"]["pseudolife-memory"]["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] = "http://bank.example.com:8765"
+    claude_json.write_text(json.dumps(data), encoding="utf-8")
+    before = claude_json.read_bytes()
+    existing = "Type: stdio\nCommand: pseudolife-mcp\nEnvironment:\n  PSEUDOLIFE_MCP_NO_SPAWN=1"
+    proc, calls = _wire(ps, "claude", token_file=str(ps.home / "claude-code.token"), existing=existing,
+                        claude_json=claude_json)
+    said = _output(proc)
+    assert proc.returncode == 0, said
+    assert _adds(calls) == [] and claude_json.read_bytes() == before
+    assert "carries none" not in said
+    line, = [line for line in said.splitlines() if "connected to the bank at http://bank.example.com:8765" in line]
+    assert "--read-code --client claude-code" in line
+
+
+@pytest.mark.parametrize("address", ["${THIS_BANK:-http://127.0.0.1:8765}", "${NOT_SET_HERE}"])
+def test_a_registration_with_a_reference_is_not_called_another_banks(address, tmp_path):
+    ps = _PowerShell(tmp_path)
+    claude_json = _existing_claude_json(ps)
+    data = json.loads(claude_json.read_text(encoding="utf-8"))
+    data["mcpServers"]["pseudolife-memory"]["env"].update(
+        PSEUDOLIFE_MCP_TOKEN_FILE=str(ps.home / "claude-code.token"),
+        PSEUDOLIFE_MCP_DAEMON_URL=address)
+    claude_json.write_text(json.dumps(data), encoding="utf-8")
+    existing = ("Type: stdio\nCommand: pseudolife-mcp\nEnvironment:\n  PSEUDOLIFE_MCP_NO_SPAWN=1\n"
+                "  PSEUDOLIFE_MCP_TOKEN_FILE=x")
+    proc, _ = _wire(ps, "claude", token_file=str(ps.home / "claude-code.token"), existing=existing,
+                    claude_json=claude_json)
+    said = _output(proc)
+    assert proc.returncode == 0 and "connected to" not in said, said
+    known = "THIS_BANK" in address
+    assert ("STATE=present-upgraded" if known else "STATE=failed") in proc.stdout, said
+    assert ("Fix that entry, then rerun the installer" in said) != known
+
+
 def test_existing_custom_claude_code_registration_gets_the_manual_fix(tmp_path):
     ps = _PowerShell(tmp_path)
     claude_json = _existing_claude_json(ps)

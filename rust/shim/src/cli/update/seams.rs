@@ -365,6 +365,26 @@ pub(super) fn health_json(url: &str, timeout: u64, follow: bool) -> Option<Value
     let result: Value = serde_json::from_slice(&reply.body).ok()?;
     result.is_object().then_some(result)
 }
+/// One GET that ends within 20 seconds however slowly the reply arrives, for
+/// a step that must not hold up an unattended run: the status and the JSON
+/// body (null when it is not JSON). Redirects are not followed.
+pub(super) fn bounded_get(url: &str, target: &str, token: Option<&str>) -> Option<(u16, Value)> {
+    let authorization = token.map(|token| format!("Bearer {token}"));
+    block_on(async {
+        let request = super::super::hook_http::get(
+            url,
+            target,
+            authorization.as_deref().map(str::as_bytes),
+            Duration::from_secs(10),
+            false,
+        );
+        let reply = tokio::time::timeout(Duration::from_secs(20), request)
+            .await
+            .ok()??;
+        let body = serde_json::from_slice(&reply.body).unwrap_or(Value::Null);
+        Some((reply.status, body))
+    })
+}
 pub(crate) fn authenticated_read(url: &str, token: &str) -> bool {
     let authorization = format!("Bearer {token}");
     let Some(reply) = daemon_get(

@@ -558,8 +558,82 @@ fn settings_row(ctx: &Ctx, registration: &Row) -> Result<Row, Refusal> {
 /// old server name.
 fn legacy_desktop_note() -> String {
     format!(
-        "the entry's old name {SERVER}: the Desktop registrar moves it to {DESKTOP_SERVER} (rerun ops/install.* with --client claude-desktop and PSEUDOLIFE_SHIM_ENGINE=native); re-run connect after that"
+        "The installer renames it to {DESKTOP_SERVER} (rerun ops/install.* with --client claude-desktop and PSEUDOLIFE_SHIM_ENGINE=native)"
     )
+}
+
+fn old_desktop_note(ctx: &Ctx, tokens: bool) -> String {
+    format!(
+        "an entry under the old name {SERVER}, left as it is. {}. To move it to this bank: pseudolife-mcp connect {}{} --client claude-desktop",
+        legacy_desktop_note(),
+        crate::cli::installer::antigravity::argument(&ctx.url),
+        if tokens { " --read-code" } else { "" }
+    )
+}
+
+/// Claude Desktop's entry under its old name changes only in a run whose
+/// `--client` names Claude Desktop and that brings it a login. A bank without
+/// `tokens` needs none, and the entry then gets the address alone. The entry's
+/// own login is never read.
+pub(super) fn old_desktop(
+    ctx: &Ctx,
+    rows: &mut [Row],
+    clients: &str,
+    tokens: bool,
+) -> Result<(), Refusal> {
+    let named = clients
+        .split(',')
+        .any(|name| pyjson::py_strip(name) == "claude-desktop");
+    let note = old_desktop_note(ctx, true);
+    for row in rows.iter_mut().filter(|row| row.detail == note) {
+        if !tokens {
+            row.detail = old_desktop_note(ctx, false);
+        }
+        if !named || (tokens && ctx.token_file.is_none()) {
+            continue;
+        }
+        let path = PathBuf::from(row.file.as_deref().unwrap_or_default());
+        let (data, _) = data_of(files::read_json(&path)?);
+        let entry = servers_of(&data).and_then(|servers| pyjson::get(servers, SERVER));
+        let entry = entry.filter(|entry| is_shim(entry)).and_then(J::as_dict);
+        let Some((entry, env)) = entry.and_then(|entry| {
+            let env = pyjson::get(entry, "env").and_then(J::as_dict)?;
+            (get_str(env, "PSEUDOLIFE_WRITER_ID") == Some("claude-desktop")).then_some((entry, env))
+        }) else {
+            continue;
+        };
+        let login = [FILE_KEY, TOKEN_KEY];
+        let mut bare = entry.clone();
+        let mut rest = env.clone();
+        rest.retain(|(key, _)| !login.contains(&key.as_str()));
+        pyjson::set(&mut bare, "env", J::Dict(rest));
+        let mut found = json_registration(ctx, "claude-desktop", &path, SERVER, &bare)?;
+        let Some(spec) = &mut found.json else {
+            continue;
+        };
+        if !tokens {
+            spec.edits.retain(|(key, _)| !login.contains(&key.as_str()));
+            found.credential = Some(None);
+        }
+        for key in login {
+            if pyjson::has(env, key) && !spec.edits.iter().any(|(edited, _)| edited == key) {
+                spec.edits.push((key.to_owned(), None));
+            }
+        }
+        spec.edits
+            .retain(|(key, new)| new.is_none() || get_str(env, key) != new.as_deref());
+        found.state = if spec.edits.is_empty() {
+            "current"
+        } else {
+            "change"
+        };
+        found.changes = changes(env, &spec.edits)?;
+        found.notes.push(format!(
+            "keeps the entry's old name {SERVER}; the installer renames it to {DESKTOP_SERVER} in the configuration it writes for Claude Desktop"
+        ));
+        *row = found;
+    }
+    Ok(())
 }
 
 fn desktop_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
@@ -598,8 +672,13 @@ fn desktop_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
                 "registration",
                 Some(&path),
                 Some(SERVER),
-                if own {
-                    legacy_desktop_note()
+                if own && is_shim(legacy) {
+                    old_desktop_note(ctx, true)
+                } else if own {
+                    format!(
+                        "an entry under the old name {SERVER}, left as it is. {}",
+                        legacy_desktop_note()
+                    )
                 } else {
                     format!(
                         "a {SERVER} entry the Desktop registrar did not write (its env does not set PSEUDOLIFE_WRITER_ID=claude-desktop); left as it is"

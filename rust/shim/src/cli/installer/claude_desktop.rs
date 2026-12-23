@@ -36,7 +36,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const USAGE: &str = "usage: pseudolife-mcp installer claude-desktop --command ABSOLUTE_PATH [--writer-id ID] [--daemon-url URL] [--token-file PATH | --default-token-file PATH] [--token-from-env VAR] [--tokens-from-env VAR] [--config PATH] [--dry-run] [--skip-shim-check] [--json]";
+pub(super) const USAGE: &str = "usage: pseudolife-mcp installer claude-desktop --command ABSOLUTE_PATH [--writer-id ID] [--daemon-url URL | --this-bank URL] [--token-file PATH | --default-token-file PATH] [--token-from-env VAR] [--tokens-from-env VAR] [--config PATH] [--dry-run] [--skip-shim-check] [--json]";
 
 pub(super) const SERVER: &str = "pseudolife-desktop";
 /// The entry's name before 2026-09-25, and Claude Code's per-session name.
@@ -52,6 +52,7 @@ const MANAGED_ENV: [&str; 4] = [
 ];
 const FILE_KEY: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
 const LITERAL_KEY: &str = "PSEUDOLIFE_MCP_TOKEN";
+const URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
 /// What a client able to read a token file names in its `--help`.
 pub(super) const TOKEN_FILE_MARKER: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
 const PROBE_CREDENTIAL_ENV: [&str; 3] = [
@@ -71,6 +72,11 @@ pub(super) struct Options {
     pub command: String,
     pub writer_id: String,
     pub daemon_url: String,
+    /// No `--daemon-url` was given: a bank on this machine, as the installers
+    /// register it. An entry of another bank then stays as it is.
+    pub local: bool,
+    /// The address an install uses for that bank, which an entry may name.
+    pub this_bank: Option<String>,
     pub token_file: Option<String>,
     pub default_token_file: Option<String>,
     pub token_from_env: Option<String>,
@@ -115,6 +121,10 @@ pub(super) fn parse(arguments: &[String]) -> Result<Option<Options>, String> {
                 repeated(url.is_some())?;
                 url = Some(value("--daemon-url")?);
             }
+            "--this-bank" => {
+                repeated(options.this_bank.is_some())?;
+                options.this_bank = Some(value("--this-bank")?);
+            }
             "--token-file" => {
                 repeated(options.token_file.is_some())?;
                 options.token_file = Some(value("--token-file")?);
@@ -155,6 +165,7 @@ pub(super) fn parse(arguments: &[String]) -> Result<Option<Options>, String> {
     }
     options.command = command.ok_or("--command is required")?;
     options.writer_id = writer.unwrap_or_else(|| DEFAULT_WRITER_ID.into());
+    options.local = url.is_none();
     options.daemon_url = url.unwrap_or_else(|| DEFAULT_DAEMON_URL.into());
     Ok(Some(options))
 }
@@ -276,10 +287,56 @@ fn written_by_us(entry: &Value) -> bool {
     entry["env"]["PSEUDOLIFE_WRITER_ID"] == DEFAULT_WRITER_ID
 }
 
+fn names_nothing(value: &Value) -> bool {
+    value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty())
+}
+
+/// What an entry's client logs in with: its token file, else its token. An
+/// HTTP entry's headers are none, because the client does not read them.
+fn login(entry: &Value) -> Option<(&'static str, &Value)> {
+    [FILE_KEY, LITERAL_KEY]
+        .into_iter()
+        .map(|key| (key, &entry["env"][key]))
+        .find(|(_, value)| !names_nothing(value))
+}
+
+/// Whether two logins are one: the same setting, else the same token as the
+/// client reads it. One that cannot be read is not known to be the same.
+fn same_login(a: (&str, &Value), b: (&str, &Value)) -> bool {
+    let token = |(key, value): (&str, &Value)| {
+        let text = value.as_str()?.to_owned();
+        if key == FILE_KEY {
+            file_token(&text).ok()
+        } else {
+            Some(text)
+        }
+    };
+    a == b || token(a).is_some_and(|first| token(b) == Some(first))
+}
+
+/// The line for a configuration whose entries under the old and the new name
+/// log in with two tokens: which one to keep is the user's to say, and both
+/// entries work until then.
+pub(super) fn two_logins(config: &Value, bank: &str) -> Option<String> {
+    let servers = &config["mcpServers"];
+    let old = Some(&servers[LEGACY_SERVER]).filter(|entry| written_by_us(entry))?;
+    if same_login(login(old)?, login(&servers[SERVER])?) {
+        return None;
+    }
+    Some(format!(
+        "Claude Desktop has two entries that log in with different tokens, {LEGACY_SERVER} and {SERVER}, so it was left as it is. To give both one token: pseudolife-mcp connect {} --read-code --client claude-desktop (pseudolife-mcp invite <new name> on the bank's machine prints the code), then rerun the installer.",
+        super::antigravity::argument(bank)
+    ))
+}
+
 /// Move an entry this step wrote as `pseudolife-memory` to [`SERVER`]. The
 /// [`SERVER`] entry wins where both set a key; the notes name any dropped
 /// env key, never a value. `foreign` reports an entry someone else wrote.
-fn migrate_legacy(config: &Map<String, Value>, dry_run: bool) -> Result<Migrated, Refusal> {
+fn migrate_legacy(
+    config: &Map<String, Value>,
+    bank: &str,
+    dry_run: bool,
+) -> Result<Migrated, Refusal> {
     let Some(servers) = config.get("mcpServers").and_then(Value::as_object) else {
         return Ok((config.clone(), vec![], false));
     };
@@ -299,31 +356,68 @@ fn migrate_legacy(config: &Map<String, Value>, dry_run: bool) -> Result<Migrated
                 "mcpServers.{SERVER} is not a JSON object; refusing to rewrite it"
             ));
         };
-        let target_env = match target.get("env") {
-            None | Some(Value::Null) => Map::new(),
-            Some(Value::Object(env)) => env.clone(),
-            Some(_) => {
-                return refuse(format!(
-                    "mcpServers.{SERVER}.env is not a JSON object; refusing to rewrite it"
-                ));
-            }
+        let target = target.clone();
+        if !matches!(
+            target.get("env"),
+            None | Some(Value::Null | Value::Object(_))
+        ) {
+            return refuse(format!(
+                "mcpServers.{SERVER}.env is not a JSON object; refusing to rewrite it"
+            ));
+        }
+        let mut combined = moved.as_object().cloned().unwrap_or_default();
+        let env = |entry: &Map<String, Value>| {
+            let env = entry.get("env").and_then(Value::as_object);
+            env.cloned().unwrap_or_default()
         };
-        let moved_env = moved["env"].as_object().cloned().unwrap_or_default();
-        // A managed key other than the token file is rewritten every run,
-        // so a conflict there loses nothing worth naming.
-        conflicts = moved_env
+        let (mut env, mut target_env) = (env(&combined), env(&target));
+        if env.get(URL_KEY).is_some_and(names_nothing) {
+            env.shift_remove(URL_KEY);
+        }
+        let url = |env: &Map<String, Value>| {
+            let named = env.get(URL_KEY).and_then(Value::as_str);
+            named.unwrap_or(DEFAULT_DAEMON_URL).to_owned()
+        };
+        // Desktop loads both: entries of two banks are not merged into one.
+        // Without an address it is an entry of the usual local bank. Two
+        // addresses can be this install's one bank.
+        let (old, new) = (url(&env), url(&target_env));
+        let one = |a: &str, b: &str| super::client_bank::is_bank(a, b);
+        if (login(&moved).is_some() || env.contains_key(URL_KEY))
+            && !one(&old, &new)
+            && !(one(&old, bank) && one(&new, bank))
+        {
+            return refuse(format!(
+                "mcpServers.{LEGACY_SERVER} and mcpServers.{SERVER} name different banks, so they were left as they are. To move both to one bank: pseudolife-mcp connect <its address> --read-code --client claude-desktop, then rerun the installer"
+            ));
+        }
+        if let Some(line) = two_logins(&Value::Object(config.clone()), bank) {
+            return refuse(line);
+        }
+        // One login is left. In a file it stays there.
+        let logins = [login(&servers[SERVER]), login(&moved)];
+        let kept = logins
+            .into_iter()
+            .flatten()
+            .min_by_key(|(key, _)| *key != FILE_KEY);
+        let kept = kept.map(|(key, value)| (key.to_owned(), value.clone()));
+        for env in [&mut env, &mut target_env] {
+            env.retain(|key, _| key != FILE_KEY && key != LITERAL_KEY);
+        }
+        // A managed key is rewritten every run, so a conflict there loses
+        // nothing worth naming.
+        conflicts = env
             .iter()
             .filter(|(key, value)| {
                 target_env.get(*key).is_some_and(|other| other != *value)
-                    && (!MANAGED_ENV.contains(&key.as_str()) || key.as_str() == FILE_KEY)
+                    && !MANAGED_ENV.contains(&key.as_str())
             })
             .map(|(key, _)| key.clone())
             .collect();
         conflicts.sort();
-        let mut env = moved_env;
         env.extend(target_env);
-        let mut combined = moved.as_object().cloned().unwrap_or_default();
-        combined.extend(target.clone());
+        env.extend(kept);
+        combined.extend(target);
         combined.insert("env".into(), Value::Object(env));
         moved = Value::Object(combined);
     }
@@ -752,7 +846,11 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
     outcome.lines.push(format!("config: {}", path.display()));
 
     let (raw, existing) = load(&path)?;
-    let (config, mut notes, foreign) = migrate_legacy(&existing, options.dry_run)?;
+    let (config, mut notes, foreign) = migrate_legacy(
+        &existing,
+        options.this_bank.as_ref().unwrap_or(&options.daemon_url),
+        options.dry_run,
+    )?;
     if foreign {
         outcome.warnings.push(foreign_warning(&path));
     }
@@ -774,6 +872,30 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
         return refuse(format!(
             "mcpServers.{SERVER} is not a JSON object; refusing to rewrite it"
         ));
+    }
+    let bank = options.this_bank.as_ref().unwrap_or(&options.daemon_url);
+    // The address the entry gets is one that was compared: its own when it
+    // names this bank, else the usual one where the bank answers there, else
+    // the one this install uses.
+    let mut address = bank.clone();
+    if options.local && super::client_bank::Bank::new(bank).is(DEFAULT_DAEMON_URL) {
+        address = DEFAULT_DAEMON_URL.to_owned();
+    }
+    if options.local && before.is_object() {
+        let named = match existing_env.get("PSEUDOLIFE_MCP_DAEMON_URL") {
+            None => Some(DEFAULT_DAEMON_URL),
+            Some(named) => named.as_str(),
+        };
+        let named = named.filter(|url| super::client_bank::Bank::new(bank).is(url));
+        let Some(named) = named else {
+            return refuse(format!(
+                "Claude Desktop's entry names another bank, and its token file belongs to that one; it was left as it is. To move it to this bank: pseudolife-mcp connect {} --read-code --client claude-desktop (pseudolife-mcp invite <new name> on this machine prints the code)",
+                super::antigravity::argument(bank)
+            ));
+        };
+        if existing_env.contains_key("PSEUDOLIFE_MCP_DAEMON_URL") {
+            address = named.to_owned();
+        }
     }
     let existing_file = existing_env
         .get(FILE_KEY)
@@ -884,7 +1006,7 @@ fn register_inner(options: &Options, host: &Host, outcome: &mut Outcome) -> Resu
     let entry = build_entry(
         &options.command,
         &options.writer_id,
-        &options.daemon_url,
+        &address,
         credential.token_file.as_deref(),
     );
     let merged = merge_config(&config, &entry, credential.drop_literal)

@@ -1534,6 +1534,16 @@ function Test-PairingCode([string]$value) {
     $code = ("$value".Trim() -replace '-', '').ToUpperInvariant().Replace('O', '0').Replace('I', '1').Replace('L', '1')
     return ($code -cmatch '^[0-9A-HJKMNP-TV-Z]{12}$')
 }
+function Assert-NewClientTokenFile {
+    # A token file belongs to one bank, so the new one needs its own path.
+    $freeReport = Invoke-NativeHelper credentials client-bank --token-file $script:TokenFile --daemon-url $DaemonUrl
+    $freeReport = try { ($freeReport -join "`n") | ConvertFrom-Json } catch { $null }
+    if ($freeReport.status -ne "here") {
+        $freeReason = @($freeReport.message, $freeReport.recovery) | Where-Object { $_ } | Select-Object -First 1
+        if (-not $freeReason) { $freeReason = "whether another entry uses $($script:TokenFile) could not be checked. Rerun the installer" }
+        throw "client-only install: $freeReason"
+    }
+}
 function Assert-ClientTokenFile {
     # The shim's own check of the token file, on every OS: an owner-only
     # regular file (the ACL on Windows, mode bits on POSIX), no link, one
@@ -1560,12 +1570,14 @@ function Invoke-ClientOnlyPreflight {
     if ($script:PairingCode) {
         # pair never replaces a file: refused here, before any code is spent.
         if (Test-Path -LiteralPath $script:TokenFile) {
-            throw "client-only install: pairing creates the token file, and it already exists: $($script:TokenFile). Pass -TokenFile with a new path, or remove it first"
+            throw "client-only install: pairing creates the token file, and it already exists: $($script:TokenFile). Pass -TokenFile with a new path"
         }
+        Assert-NewClientTokenFile
     } elseif ($ReadToken) {
         if (Test-Path -LiteralPath $script:TokenFile) {
-            throw "client-only install: -ReadToken creates the token file, and it already exists: $($script:TokenFile). Drop -ReadToken to use it, or remove it first"
+            throw "client-only install: -ReadToken creates the token file, and it already exists: $($script:TokenFile). Drop -ReadToken to use it, or pass -TokenFile with a new path"
         }
+        Assert-NewClientTokenFile
         if (-not $interactive -and -not [Console]::IsInputRedirected) {
             throw "Unattended -ReadToken needs redirected stdin; pipe the credential, or use -TokenFile with an existing file. Nothing changed."
         }
@@ -1582,6 +1594,7 @@ function Invoke-ClientOnlyPreflight {
             Step "That is a pairing code: the token file $($script:TokenFile) is created by pairing, once the shim is installed."
         } else {
             $script:nativeHostChanging = $true
+            Assert-NewClientTokenFile
             $tokenReport = "$tokenValue" | Invoke-NativeHelper credentials write-token-file --path $script:TokenFile
             $tokenValue = $null
             if ("$(Get-HelperStatus $tokenReport)" -ne "written") {
@@ -1639,10 +1652,48 @@ function Invoke-ClientOnlyPreflight {
     }
 }
 # <<< client-only preflight <<<
+function Get-EnvValue($name) {
+    if (Test-Path $envFile) {
+        $line = Get-Content $envFile | Where-Object { $_ -match "^$name=" } | Select-Object -Last 1
+        if ($line) { return $line.Substring($name.Length + 1) }
+    }
+    return $null
+}
+# >>> bank address >>>
+# Where this machine's bank is published, for the steps that compare an
+# app's address with it. A client-only install has no such bank.
+$env:PSEUDOLIFE_INSTALLER_PORTS = $null
+function Get-LocalBankUrl {
+    # The address this machine's apps get for its bank.
+    $url = if ($DaemonUrl) { $DaemonUrl } else { Get-EnvValue "PSEUDOLIFE_MCP_DAEMON_URL" }
+    if ($url) { return $url }
+    return "http://127.0.0.1:8765"
+}
+function Assert-BankAddress([string]$Address) {
+    $ports = try {
+        $PSNativeCommandUseErrorActionPreference = $false
+        docker inspect -f '{{json .NetworkSettings.Ports}}' pseudolife-mcp-daemon 2>$null
+    } catch { $null }
+    $env:PSEUDOLIFE_INSTALLER_PORTS = "$ports"
+    $addressReport = try {
+        $PSNativeCommandUseErrorActionPreference = $false
+        (Invoke-NativeHelper credentials client-bank --daemon-url $Address) -join "`n" | ConvertFrom-Json
+    } catch { $null }
+    if ($addressReport.status -eq "here") { return }
+    $addressReason = if ($addressReport.recovery) { "$($addressReport.recovery)" }
+                     else { "Whether a bank installed here answers at $Address could not be checked. Rerun the installer." }
+    [Console]::Error.WriteLine($addressReason)
+    exit 1
+}
+# <<< bank address <<<
 Step "Preflight..."
 if ($ClientOnly) {
     Invoke-ClientOnlyPreflight
 } else {
+    # The usual address is checked once the bank is up; another one now.
+    if ((Get-LocalBankUrl) -notin "http://127.0.0.1:8765", "http://localhost:8765") {
+        Assert-BankAddress (Get-LocalBankUrl)
+    }
     # Missing client tools are reported after the host prerequisites. Do
     # not change the standalone preflight's CLI checks.
     $preflightClients = @($clients | Where-Object {
@@ -1996,13 +2047,6 @@ if ($codexShimMode -and -not $Model) {
 
 # -- 4. volumes (respect names overridden in an existing ops/.env) --------------
 # >>> volumes >>>
-function Get-EnvValue($name) {
-    if (Test-Path $envFile) {
-        $line = Get-Content $envFile | Where-Object { $_ -match "^$name=" } | Select-Object -Last 1
-        if ($line) { return $line.Substring($name.Length + 1) }
-    }
-    return $null
-}
 if (-not $ClientOnly) {
     $resolvedVolumes = @(Invoke-NativeHelper volume-names --repo $repo --env-file $envFile)
     if ($LASTEXITCODE -ne 0 -or $resolvedVolumes.Count -ne 2) { throw "Could not resolve Docker volumes; check ops/.env with ops/preflight-native.ps1 and rerun." }
@@ -2336,6 +2380,45 @@ if (-not $ClientOnly) {
 # From here on every mode changes client configuration (plugin, hooks,
 # instructions, registrations).
 $script:nativeHostChanging = $true
+# >>> client banks >>>
+# A client belongs to one bank: its registration holds the address and names
+# the file with that bank's token. Before the first write to any client, a
+# local install asks the native client's client-bank step (the one place that
+# decides) for each one. A client connected to another bank leaves this run:
+# registration, token file and hook settings stay as they are, and its line
+# says how to move it. One whose configuration cannot be read is skipped
+# with the reason. A client-only install names its bank itself, and its
+# connect step moves what is already registered.
+$script:leftClients = @()
+$script:unreadClients = [ordered]@{}
+function Select-ClientsOfThisBank {
+    $kept = @()
+    $bankUrl = Get-LocalBankUrl
+    Assert-BankAddress $bankUrl
+    foreach ($provider in $clients) {
+        # Antigravity's own step decides for its entry; generic has none.
+        if ($provider -notin "claude", "claude-desktop", "codex", "gemini") { $kept += $provider; continue }
+        $name = if ($provider -eq "claude") { "claude-code" } else { $provider }
+        $report = try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            (Invoke-NativeHelper credentials client-bank --client $name --daemon-url $bankUrl) -join "`n" | ConvertFrom-Json
+        } catch { $null }
+        if ($report.cleared) { Step $report.cleared }
+        if ($report.status -eq "here") { $kept += $provider; continue }
+        if ($report.status -eq "elsewhere") {
+            $script:leftClients += $provider
+            Step $report.message
+            continue
+        }
+        $reason = if ($report.recovery) { "$($report.recovery)" }
+                  else { "$name was left as it is: which bank it uses could not be checked. Rerun the installer." }
+        $script:unreadClients[$provider] = $reason
+        Write-Warning $reason
+    }
+    $script:clients = $kept
+}
+if (-not $ClientOnly) { Select-ClientsOfThisBank }
+# <<< client banks <<<
 # >>> claude plugin >>>
 # The plugin is the third install beside the daemon and the shim, and the
 # only one that needed two commands typed inside Claude Code. Installing it
@@ -2849,6 +2932,7 @@ function Invoke-ClientOnlyPair {
         exit 1
     }
     $shim = $script:shimInstallPath
+    Assert-NewClientTokenFile
     try {
         $global:LASTEXITCODE = 0
         $pairOutput = "$($script:PairingCode)" | & $shim pair $DaemonUrl --read-code --token-file $script:TokenFile --json
@@ -2948,6 +3032,11 @@ foreach ($selectedClient in $clients) {
         $installerUrl = if ($DaemonUrl) { $DaemonUrl } else { Get-EnvValue "PSEUDOLIFE_MCP_DAEMON_URL" }
         if (-not $installerUrl) { $installerUrl = "http://127.0.0.1:8765" }
         try {
+            if ($ClientOnly) {
+                $leftover = Invoke-NativeHelper credentials client-leftover --client codex --daemon-url $installerUrl --token-file $TokenFile
+                $leftover = try { ($leftover -join "`n") | ConvertFrom-Json } catch { $null }
+                if ($leftover.cleared) { Step $leftover.cleared }
+            }
             $credentialArgs = @("codex-credentials")
             if ($installerToken) {
                 $credentialArgs += "--installer-token-stdin"
@@ -3351,7 +3440,7 @@ function Get-ClientTokenFile([string]$principal) {
     $env:PSEUDOLIFE_INSTALLER_TOKEN = Get-DesktopTokenSource
     $env:PSEUDOLIFE_INSTALLER_TOKENS = Get-DesktopTokensSource
     try {
-        $clientOutput = Invoke-NativeHelper credentials token-file --principal $principal --path $target
+        $clientOutput = Invoke-NativeHelper credentials token-file --principal $principal --path $target --daemon-url $clientDaemonUrl
     } finally {
         $env:PSEUDOLIFE_INSTALLER_TOKEN = $null
         $env:PSEUDOLIFE_INSTALLER_TOKENS = $null
@@ -3397,6 +3486,10 @@ if ((($hookState["claude"] -eq "plugin") -or $ClientOnly) -and $claudeTokenFile 
             }
         }
         { $_ -in "kept", "unchanged" } { }
+        "elsewhere" {
+            $script:clientHookSettingsWarning = "Claude Code's hooks were not connected to the bank at ${clientDaemonUrl}: $claudeHookSettings names another bank."
+            Write-Warning $script:clientHookSettingsWarning
+        }
         default {
             $script:clientHookSettingsWarning = "Hook credentials were not written. Set the daemon URL and token file in the env block of $claudeHookSettings as shown above."
             Write-Warning "Could not give the Claude Code hooks the token file ($($settingsOutput -join ' ')). Set PSEUDOLIFE_MCP_TOKEN_FILE=$claudeTokenFile and PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl in the env block of $claudeHookSettings."
@@ -3434,7 +3527,7 @@ function Install-SelectedClient([string]$selectedClient) {
         if ($agReport.status -in "registered", "repaired", "unchanged") {
             Step "Google Antigravity: $($agReport.status)"
         } else {
-            Write-ClientSetupFailure antigravity "$($agReport.recovery) Check ~/.gemini/config/mcp_config.json, then rerun."
+            Write-ClientSetupFailure antigravity "$($agReport.recovery)"
         }
         return
     }
@@ -3454,6 +3547,7 @@ function Install-SelectedClient([string]$selectedClient) {
         }
         $desktopArgs = @("--command", $script:shimInstallPath, "--writer-id", "claude-desktop")
         $desktopTokenFile = Get-DesktopTokenFile
+        if (-not $ClientOnly) { $desktopArgs += @("--this-bank", $clientDaemonUrl) }
         if ($ClientOnly) {
             # The operator's file as it is: a remote daemon's token is never copied.
             $desktopArgs += @("--daemon-url", $clientDaemonUrl, "--token-file", $TokenFile)
@@ -3887,6 +3981,25 @@ function Install-SelectedClient([string]$selectedClient) {
                         Step "Claude Code registration: added the board token file, daemon URL and state directory in place. Restart Claude Code sessions to load them."
                     }
                     "unchanged" { $claudeCredentialOk = $true }
+                    "elsewhere" {
+                        # Not this bank's address as it is written. The check of
+                        # the client banks reads references too: its line, unless
+                        # the entry is this bank's, and no token for one that is not.
+                        $report = if (-not $ClientOnly) {
+                            try {
+                                $PSNativeCommandUseErrorActionPreference = $false
+                                (Invoke-NativeHelper credentials client-bank --client claude-code --daemon-url $clientDaemonUrl) -join "`n" | ConvertFrom-Json
+                            } catch { $null }
+                        }
+                        if ("$($report.status)" -ne "here") {
+                            $claudeCredentialOk = $true
+                            if ($report.message) {
+                                Step $report.message
+                            } elseif (-not $ClientOnly) {
+                                Write-ClientSetupFailure "claude" $(if ($report.recovery) { "$($report.recovery)" } else { "Claude Code was left as it is: which bank it uses could not be checked. Rerun the installer." })
+                            }
+                        }
+                    }
                 }
             }
             if ((-not $claudeCredentialOk) -and $claudeTokenFile -and ($existingClaude -notmatch 'PSEUDOLIFE_MCP_TOKEN')) {
@@ -4307,6 +4420,26 @@ foreach ($selectedClient in $clients) {
         }
     }
 }
+# >>> left clients >>>
+function Get-ClientLabel([string]$Provider) {
+    switch ($Provider) {
+        "claude" { "Claude Code" }
+        "claude-desktop" { "Claude Desktop" }
+        "codex" { "OpenAI Codex" }
+        "gemini" { "Gemini CLI" }
+    }
+}
+foreach ($leftClient in $script:leftClients) {
+    Write-Host ""
+    Write-Host "  $(Get-ClientLabel $leftClient)"
+    Write-Host "    [-] Left as it is        see its line above"
+}
+foreach ($leftClient in $script:unreadClients.Keys) {
+    Write-Host ""
+    Write-Host "  $(Get-ClientLabel $leftClient)"
+    Write-Host "    [!] Left as it is        its configuration could not be read - see the warning above"
+}
+# <<< left clients <<<
 Write-Host ""
 # Whether `pseudolife-mcp` in a new terminal reaches the launcher (the user
 # PATH step in Install-ShimOnce).
@@ -4623,7 +4756,11 @@ function Get-ClientCompletionReasons([string]$Provider, [string]$ConnectionFailu
 }
 $clientWarnings = @(Get-ClientSetupWarnings)
 $failedRequests = @()
-foreach ($provider in $clients) {
+$settledClients = @($clients)
+if ($script:unreadClients) { $settledClients += @($script:unreadClients.Keys) }
+foreach ($provider in $settledClients) {
+    $connectionFailure = $script:clientSetupFailures[$provider]
+    if ($script:unreadClients -and $script:unreadClients.Contains($provider)) { $connectionFailure = $script:unreadClients[$provider] }
     $label = switch ($provider) {
         "claude" { "Claude Code" }
         "claude-desktop" { "Claude Desktop" }
@@ -4631,7 +4768,7 @@ foreach ($provider in $clients) {
         "antigravity" { "Google Antigravity" }
         "gemini" { "Gemini CLI" }
     }
-    foreach ($reason in Get-ClientCompletionReasons $provider $script:clientSetupFailures[$provider]) {
+    foreach ($reason in Get-ClientCompletionReasons $provider $connectionFailure) {
         $reason = $reason -replace '[\r\n]+', ' '
         if ($requestedClients -contains $provider) {
             $failedRequests += "Requested client setup incomplete ($label). $reason"
@@ -4657,6 +4794,7 @@ Write-Host "Done. First session: tell your coding agent to remember something."
 # <<< client setup result <<<
 } finally {
     Remove-NativeStage
+    $env:PSEUDOLIFE_INSTALLER_PORTS = $null
     # An exit after the run's first change to the host (an exit, an error or
     # Ctrl-C) says the run stopped part way; nothing is undone.
     if ($script:nativeHostChanging -and -not $script:nativeRunDone -and -not $script:nativePartWaySaid) {

@@ -799,26 +799,39 @@ impl Update {
             self.o.origin != options::Origin::Saved,
         )
     }
-    pub fn daemon_present(&self) -> Result<bool> {
-        // `update_cli`: `if not which(self.docker) and self.docker == "docker"`
-        // is a client install; `which` finds only an absolute PATH entry's
-        // docker, never one in the current directory.
-        if self.docker == "docker"
-            && crate::cli::program_lookup::find_program_path("docker").is_none()
-        {
-            return Ok(false);
-        }
-        let (code, out) = self.docker_call(&["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]);
+    /// `update_cli`: `if not which(self.docker) and self.docker == "docker"`
+    /// is a client install; `which` finds only an absolute PATH entry's
+    /// docker, never one in the current directory.
+    pub(crate) fn docker_installed(&self) -> bool {
+        self.docker != "docker" || crate::cli::program_lookup::find_program_path("docker").is_some()
+    }
+    /// Whether the engine that `options` name has the daemon's container;
+    /// `None` when it did not say.
+    pub(crate) fn container_at(&self, options: &[&str]) -> Option<bool> {
+        let call = [options, &["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]].concat();
+        let (code, mut out) = self.docker_call(&call);
         if code == 0 {
-            return Ok(true);
+            return Some(true);
+        }
+        // For a container it does not know, Docker prints an empty line and
+        // puts the reason on stderr, which `docker_call` drops for the line.
+        if out.trim().is_empty() {
+            let call: Vec<_> = call.iter().map(|arg| arg.to_string()).collect();
+            out = self.command_stderr(&call, None, 60).1;
         }
         // Missing Docker and a confirmed absent container both mean a native
         // client install. An unavailable Docker engine never means absence.
-        if out.contains("missing executable")
+        let absent = out.contains("missing executable")
             || out.to_ascii_lowercase().contains("no such object")
-            || out.to_ascii_lowercase().contains("no such container")
-        {
+            || out.to_ascii_lowercase().contains("no such container");
+        absent.then_some(false)
+    }
+    pub fn daemon_present(&self) -> Result<bool> {
+        if !self.docker_installed() {
             return Ok(false);
+        }
+        if let Some(present) = self.container_at(&[]) {
+            return Ok(present);
         }
         if reqwest::Url::parse(&self.o.daemon_url)
             .ok()
@@ -1209,7 +1222,7 @@ impl Update {
         let options = self.o.clone();
         let mut outcome = None;
         let mut shim_printed = false;
-        let report = if handoff::hands_off(repo, &self.o.handoff) {
+        let mut report = if handoff::hands_off(repo, &self.o.handoff) {
             let daemon_url = self.o.daemon_url.clone();
             // PowerShell runs a quoted path only after its call operator.
             let retry_program = std::env::current_exe()
@@ -1277,8 +1290,24 @@ impl Update {
             self.fold_handoff(report, outcome);
             return;
         }
+        // Last, so nothing here can hold up another client's step. A failed
+        // hand-off leaves it to the new runtime like the other steps.
+        if report.get("handoff").is_none()
+            && let Some(step) = self.antigravity()
+        {
+            report["antigravity"] = step;
+            report["ok"] = json!(clients::ladder_ok(&report));
+        }
         if !self.o.as_json {
-            for name in ["shim", "handoff", "plugin", "codex", "autostart", "tunnel"] {
+            for name in [
+                "shim",
+                "handoff",
+                "plugin",
+                "codex",
+                "autostart",
+                "tunnel",
+                "antigravity",
+            ] {
                 if name == "shim" && shim_printed {
                     continue;
                 }
@@ -1291,6 +1320,18 @@ impl Update {
                 }
             }
         }
+        self.finish_client_steps(report);
+    }
+    /// The Antigravity step on a host whose daemon needs no update.
+    pub(crate) fn antigravity_alone(&mut self) {
+        let Some(step) = self.antigravity() else {
+            return;
+        };
+        if !self.o.as_json {
+            print_row("antigravity", &step);
+        }
+        let mut report = json!({"antigravity": step});
+        report["ok"] = json!(clients::ladder_ok(&report));
         self.finish_client_steps(report);
     }
     fn client_steps_only(&self) -> bool {

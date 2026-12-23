@@ -1061,6 +1061,34 @@ pub fn read_connection(path: &Path) -> Result<Option<(String, String)>, SetupErr
     Ok(Some((url, token)))
 }
 
+/// Sets a saved connection aside for a new one, as a private backup beside
+/// it; the backup's path.
+pub(crate) fn set_aside_connection(path: &Path) -> Result<PathBuf, SetupError> {
+    let changed = SetupError(
+        "The managed Codex connection file changed during setup or could not be moved; retry setup.",
+    );
+    read_connection(path)?.ok_or_else(|| changed.clone())?;
+    let backup = path.with_file_name(format!(
+        "connection.json.bak-pseudolife-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    files::move_exclusive(path, &backup).map_err(|_| changed)?;
+    files::sync_parent(path)?;
+    Ok(backup)
+}
+
+/// The token file a saved connection names, in lowercase, whatever keeps the
+/// rest of it from being used; empty when it names none.
+pub(crate) fn connection_file(path: &Path) -> String {
+    crate::runtime::registrations::read_optional(path)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| decode64(value["token_file"].as_str()?))
+        .unwrap_or_default()
+        .to_lowercase()
+}
+
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 fn encode64(bytes: &[u8]) -> String {
     let mut out = String::new();

@@ -2,8 +2,11 @@
 //! `ops/install.sh` and `ops/install.ps1` after they installed the native
 //! client. Not listed in `--help`: people run the installers, not these.
 //! Nothing here starts an interpreter, pip or pipx.
+pub(in crate::cli) mod antigravity;
 mod claude_desktop;
-mod codex_config;
+mod client_bank;
+pub(crate) use client_bank::is_bank;
+pub(in crate::cli) mod codex_config;
 mod codex_hooks;
 mod codex_token_copy;
 pub(in crate::cli) mod credentials;
@@ -37,7 +40,8 @@ const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--cl
 /// connect's plan as before; so did `engine foreign`, whose usage error (exit 2)
 /// the native installers read as no answer, leaving the refusal to `prepare`.
 /// Level 6 added `postgres`, stage 7's whole stack start (issue #2363).
-/// Level 7 adds Antigravity registration and repair.
+/// Level 7 adds Antigravity registration and repair, and `credentials
+/// client-bank`, asked before a client is set up.
 pub const INSTALLER_PROTOCOL: u32 = 7;
 const CLIENTS: [&str; 4] = ["claude-code", "claude-desktop", "codex", "gemini"];
 

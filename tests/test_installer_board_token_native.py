@@ -337,6 +337,47 @@ def test_existing_claude_code_registration_gains_the_credential_in_place(bash, t
 
 
 @BASH
+def test_a_registration_moved_to_another_bank_meanwhile_gets_no_token_and_no_such_hint(bash, tmp_path):
+    shell = _Shell(bash, tmp_path)
+    claude_json = shell.home / ".claude.json"
+    env = {"PSEUDOLIFE_WRITER_ID": "claude-code", "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+           "PSEUDOLIFE_MCP_DAEMON_URL": "http://bank.example.com:8765"}
+    claude_json.write_text(json.dumps({"mcpServers": {"pseudolife-memory": {
+        "type": "stdio", "command": "pseudolife-mcp", "args": [], "env": env}}}), encoding="utf-8")
+    before = claude_json.read_bytes()
+    existing = "Type: stdio\nCommand: pseudolife-mcp\nEnvironment:\n  PSEUDOLIFE_MCP_NO_SPAWN=1"
+    proc, calls = _wire(shell, "claude", token_file=shell.path(shell.home / "claude-code.token"),
+                        existing=existing, claude_json=claude_json)
+    said = proc.stdout + proc.stderr
+    assert proc.returncode == 0, said
+    assert _adds(calls) == [] and claude_json.read_bytes() == before
+    assert "carries none" not in said
+    line, = [line for line in said.splitlines() if "connected to the bank at http://bank.example.com:8765" in line]
+    assert "--read-code --client claude-code" in line
+
+
+@BASH
+@pytest.mark.parametrize("address", ["${THIS_BANK:-http://127.0.0.1:8765}", "${NOT_SET_HERE}"])
+def test_a_registration_with_a_reference_is_not_called_another_banks(bash, address, tmp_path):
+    shell = _Shell(bash, tmp_path)
+    claude_json = shell.home / ".claude.json"
+    env = {"PSEUDOLIFE_WRITER_ID": "claude-code", "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+           "PSEUDOLIFE_MCP_TOKEN_FILE": str(shell.home / "claude-code.token"),
+           "PSEUDOLIFE_MCP_DAEMON_URL": address}
+    claude_json.write_text(json.dumps({"mcpServers": {"pseudolife-memory": {
+        "type": "stdio", "command": "pseudolife-mcp", "args": [], "env": env}}}), encoding="utf-8")
+    existing = ("Type: stdio\nCommand: pseudolife-mcp\nEnvironment:\n  PSEUDOLIFE_MCP_NO_SPAWN=1\n"
+                "  PSEUDOLIFE_MCP_TOKEN_FILE=x")
+    proc, _ = _wire(shell, "claude", token_file=shell.path(shell.home / "claude-code.token"),
+                    existing=existing, claude_json=claude_json)
+    said = proc.stdout + proc.stderr
+    assert proc.returncode == 0 and "connected to" not in said, said
+    known = "THIS_BANK" in address
+    assert ("STATE=present-upgraded/" if known else "STATE=failed/") in proc.stdout, said
+    assert ("Fix that entry, then rerun the installer" in said) != known
+
+
+@BASH
 def test_a_registration_already_on_the_native_launcher_still_gains_the_credential(bash, tmp_path):
     """The native step reports a registration that already runs the launcher
     as current; the credential repair must still run for it (Codex review,

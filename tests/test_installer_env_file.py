@@ -18,6 +18,7 @@ import stat
 
 import pytest
 
+from tests.installer_fragments import _between
 from tests.test_installer_client_only_native import BASH, ROOT, _Shell
 
 CRLF = b"PSEUDOLIFE_BANK_VOLUME=custom-bank\r\nPSEUDOLIFE_STATE_VOLUME=custom-state\r\n"
@@ -50,6 +51,7 @@ def _mode(path: Path) -> int:
 
 def _install(shell: _Shell, env: Path, *blocks: str, client_only: str = ""):
     return shell.run(f"env_file='{shell.path(env)}'\nCLIENT_ONLY='{client_only}'\n"
+                     + _between("ops/install-native.sh", "get_env() {", "\n") + "\n"
                      + "resolve_installer_volumes() { get_env PSEUDOLIFE_BANK_VOLUME; get_env PSEUDOLIFE_STATE_VOLUME; }\n"
                      + "".join(_block("install-native.sh", b) for b in blocks))
 

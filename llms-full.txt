@@ -13869,10 +13869,14 @@ differently, and what the entry carries because of it:
   The registrar renames an entry it wrote under the old name, recognised by
   `PSEUDOLIFE_WRITER_ID=claude-desktop` in its `env`, and keeps its other
   settings: hand-added `env` keys, a configured token-file path, a literal
-  token to migrate. When both names exist, `pseudolife-desktop` wins
-  wherever both set a key, the old entry fills the gaps, and the output
-  names the `env` keys whose old values were dropped (names, never values),
-  apart from the settings the registrar rewrites on every run.
+  token to migrate. When both names exist and log in with the same token, or
+  only one of them has a token, they become one entry: `pseudolife-desktop`
+  wins wherever both set another key, the old entry fills the gaps, and the
+  output names the `env` keys whose old values were dropped (names, never
+  values), apart from the settings the registrar rewrites on every run. With
+  two different tokens the registrar changes nothing and prints the
+  `pseudolife-mcp connect` command that gives both entries one token; rerun
+  the installer after it.
 
   A `pseudolife-memory` entry the registrar did not write is left untouched
   and reported on every run, and `pseudolife-desktop` is written beside it,

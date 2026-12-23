@@ -1048,6 +1048,11 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             ),
         ));
     }
+    let tokens = auth != Some(J::Bool(false));
+    discover::old_desktop(&ctx, &mut rows, &client_value, tokens)?;
+    if !args.dry_run {
+        tokens_sendable(&rows, token_file.as_deref())?;
+    }
     let version = pyjson::get(&health_dict, "version").cloned();
     let version_shown = match &version {
         Some(value) if value.truthy() => value.py_str()?,
@@ -1113,8 +1118,15 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             return Ok(report.fail(
                 EXIT_NOTHING,
                 format!(
-                    "no registration connect can write was found for {names}: {} manual action (listed above).{unpaired}",
-                    places(manual)
+                    "no registration connect can write was found for {names}: {} manual action (listed above).{}{unpaired}",
+                    places(manual),
+                    if rows.iter().any(|row| {
+                        row.client == "claude-desktop" && row.key.as_deref() == Some(SERVER)
+                    }) {
+                        " Nothing was written."
+                    } else {
+                        ""
+                    }
                 ),
             ));
         }
@@ -1271,6 +1283,12 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
                 ));
             }
         };
+        if discover::old_desktop(&ctx, &mut rows, &client_value, tokens).is_err() {
+            return Ok(report.fail(
+                EXIT_REFUSED,
+                format!("Claude Desktop's entry could not be read again after pairing. Nothing was written.{kept}"),
+            ));
+        }
         report.rows = rows.iter().map(Row::public).collect();
     }
 

@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "fa11b84c551362b1",
+  "fingerprint": "5ba1f128331ae8ae",
+  "reason": "Selection only: rust/ci/parity_scope.py maps a change under rust/shim/src/cli/installer to update's rows, because update now shares the installer's Antigravity entry code. No step, suite, shard, include or setup changes, and an integration batch or master push that reaches every suite runs the same shards at the same cost. A batch whose only shim change is the installer now also runs the existing w1c-doctor, w1c-connection and w1c-connect shards, which the measured minutes already include."
+}
