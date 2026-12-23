@@ -307,8 +307,8 @@ type CommandProbe = fn(&[String]) -> (i32, String);
 pub(crate) type CommandScript = Box<dyn Fn(&[String]) -> (i32, String) + Send + Sync>;
 
 pub(crate) struct Update {
-    /// Why the clients' registrations gave no address, for a later error.
-    no_address: Option<String>,
+    /// What the clients' registrations named, for a later error.
+    clients_say: Option<String>,
     #[cfg(test)]
     clients_probe: Option<Named>,
     pub o: Options,
@@ -605,7 +605,7 @@ impl Update {
             handover_port: 5432,
             ownership_changes: vec![],
             archive_with_helper: false,
-            no_address: None,
+            clients_say: None,
             #[cfg(test)]
             clients_probe: None,
             tunnel_probe: tunnel_guard::probe,
@@ -877,12 +877,7 @@ impl Update {
             return tier;
         }
         if !self.o.clients_only {
-            // A silent Docker may hold the bank, and a check asks no bank.
-            return if tier.is_err() || self.o.check {
-                tier
-            } else {
-                self.address_from_clients(tier)
-            };
+            return self.address_from_clients(tier);
         }
         // A local container wins. Only the client health probe needs the
         // saved origin. Never import a credential or change the process env.
@@ -921,24 +916,21 @@ impl Update {
     /// clients name. Otherwise everything stays as it was, and the error that
     /// follows says what was found.
     fn address_from_clients(&mut self, tier: Result<String>) -> Result<String> {
-        match self.clients_address() {
+        // A silent Docker may hold the bank. A check and a daemon update act
+        // on no client, so what the clients name does not concern them.
+        if tier.is_err() || self.o.check || self.o.daemon_only {
+            return tier;
+        }
+        self.clients_say = Some(match self.clients_address() {
             Named::One(url) => {
-                let known = crate::cli::installer::antigravity::same_bank(
-                    &url,
-                    crate::daemon_url::DEFAULT_URL,
-                );
-                if known || (tier.is_err() && crate::daemon_url::is_loopback(&url)) {
-                    return tier;
-                }
+                let say = format!("The clients on this machine name {url}");
                 self.o.daemon_url = url;
                 self.o.origin = options::Origin::Saved;
-                Ok("client".into())
+                say
             }
-            Named::Not(found) => {
-                self.no_address = Some(found);
-                tier
-            }
-        }
+            Named::Not(found) => found,
+        });
+        tier
     }
     fn clients_address(&self) -> Named {
         #[cfg(test)]
@@ -1448,7 +1440,7 @@ impl Update {
         let health = self.daemon_health();
         let target = client_release_target(health.as_ref(), self.o.tag.as_deref()).map_err(
             |mut error| {
-                if let Some(found) = self.no_address.as_ref().filter(|_| health.is_none()) {
+                if let Some(found) = self.clients_say.as_ref().filter(|_| health.is_none()) {
                     error.message = format!("{}. {found}", error.message);
                 }
                 error

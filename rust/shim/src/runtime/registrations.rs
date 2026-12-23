@@ -495,15 +495,18 @@ pub fn find_selected_registrations(selected: impl Fn(&str) -> bool) -> Result<Ve
     })?;
     Ok(found)
 }
+/// The file with Claude Code's registrations.
+pub(crate) fn claude_registrations() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(home)
+        .join(".claude.json")
+}
 /// The Pseudolife entry of each `selected` client as its file holds it, an
 /// HTTP registration included.
 pub(crate) fn visit_entries(selected: &dyn Fn(&str) -> bool, visit: &mut Visit) -> Result<()> {
     if selected("claude-code") {
-        let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(home)
-            .join(".claude.json");
-        json_entries("claude-code", &claude, &[SERVER], visit)?;
+        json_entries("claude-code", &claude_registrations(), &[SERVER], visit)?;
     }
     if selected("claude-desktop") {
         for path in desktop_files()? {

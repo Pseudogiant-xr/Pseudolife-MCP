@@ -2,7 +2,6 @@
 //! update that was given none. Only addresses are read, never a token, and the
 //! address found gets the same unauthenticated release question as any other.
 use super::read_json;
-use crate::cli::installer::antigravity::same_bank;
 use crate::runtime::registrations;
 use crate::setup::codex;
 use serde_json::Value;
@@ -48,6 +47,16 @@ pub(super) fn address(item: &Value) -> Result<Option<String>, ()> {
         .ok_or(())
 }
 
+/// Claude Code's registrations for single projects, which its own file holds
+/// too. `update` moves none of them, but one can name another bank.
+fn projects(claude: &Value) -> impl Iterator<Item = &Value> {
+    let projects = claude["projects"].as_object();
+    projects
+        .into_iter()
+        .flat_map(|projects| projects.values())
+        .filter_map(|project| project["mcpServers"].get(registrations::SERVER))
+}
+
 /// Every client's name and the address its registration names. Antigravity's
 /// entry is left out: `update` itself completes that one.
 fn found() -> Result<Vec<(String, Option<String>)>, String> {
@@ -59,6 +68,12 @@ fn found() -> Result<Vec<(String, Option<String>)>, String> {
         found.push((who, url));
         Ok(())
     })?;
+    for item in projects(&read_json(&registrations::claude_registrations())?) {
+        let url = address(item).map_err(|()| {
+            "the address in a project's Claude Code registration cannot be read".to_owned()
+        })?;
+        found.push(("Claude Code in one project".to_owned(), url));
+    }
     let settings = read_json(&registrations::claude_config_dir().join("settings.json"))?;
     if let Some(url) = settings["env"]["PSEUDOLIFE_MCP_DAEMON_URL"].as_str() {
         let url = crate::daemon_url::validate(url)
@@ -81,8 +96,14 @@ fn agreed(found: Result<Vec<(String, Option<String>)>, String>) -> Named {
     let Some(first) = found.iter().find_map(|(_, url)| url.clone()) else {
         return Named::Not("No client on this machine names an address".to_owned());
     };
-    let agrees = |url: &Option<String>| url.as_deref().is_some_and(|url| same_bank(url, &first));
-    if found.iter().all(|(_, url)| agrees(url)) {
+    // `localhost` is not 127.0.0.1 here: another program can hold the same
+    // port on the other address family, and nothing has asked either yet.
+    let origin = |url: &str| reqwest::Url::parse(url).ok().map(|url| url.origin());
+    let same = |url: &str| origin(url).is_some_and(|url| Some(url) == origin(&first));
+    if found
+        .iter()
+        .all(|(_, url)| url.as_deref().is_some_and(same))
+    {
         return Named::One(first);
     }
     let named: Vec<_> = found
@@ -125,8 +146,13 @@ mod tests {
         // A tunnel is an address like any other.
         let tunnel = "http://127.0.0.1:9000";
         assert_eq!(list(&[("Codex", Some(tunnel))]), Named::One(tunnel.into()));
+        let alias = "http://localhost:9000";
         for (items, parts) in [
             (vec![("Codex", Some(A)), ("Gemini CLI", Some(B))], [A, B]),
+            (
+                vec![("Codex", Some(tunnel)), ("Gemini CLI", Some(alias))],
+                [tunnel, alias],
+            ),
             (
                 vec![("Codex", Some(A)), ("Gemini CLI", None)],
                 [A, "Gemini CLI no address"],
@@ -141,6 +167,21 @@ mod tests {
             assert!(matches!(list(&nobody), Named::Not(why) if why.starts_with("No client")));
         }
         assert!(matches!(agreed(Err("x".into())), Named::Not(_)));
+    }
+
+    #[test]
+    fn a_project_of_claude_codes_counts() {
+        let entry = json!({"command": "x"});
+        let claude = json!({"mcpServers": {registrations::SERVER: {"command": "own"}}, "projects": {
+            "/a": {"mcpServers": {registrations::SERVER: entry}},
+            "/b": {"mcpServers": {"other": {}}},
+            "/c": {},
+            "/d": null,
+        }});
+        assert_eq!(projects(&claude).collect::<Vec<_>>(), [&entry]);
+        for none in [json!(null), json!({"projects": []})] {
+            assert_eq!(projects(&none).count(), 0);
+        }
     }
 
     #[test]
