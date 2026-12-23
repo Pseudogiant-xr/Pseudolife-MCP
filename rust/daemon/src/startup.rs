@@ -109,24 +109,23 @@ impl StartupState {
         }
     }
 
-    /// The state with the canonical rows it was checked against, read from
-    /// the bank again: what the startup goldens record.
+    /// The state, with the bank's canonical rows as startup checks them,
+    /// read again: what the startup goldens record. The rows show the
+    /// reading, not what this state took from them (`shadow_tests.rs` does).
     #[cfg(test)]
     pub async fn dump(&self, client: &Client) -> Result<Value> {
         let clock = self.clock_state();
         let mut rows = Vec::new();
         for table in ["facts", "world_facts", "lessons"] {
             let mut kept = Vec::new();
-            if !(table == "world_facts" && crate::mutants::active("startup-skip-world")) {
-                let vector = "embedding::real[]";
-                canonical_rows(client, table, vector, |mut row, v: Option<Vec<f32>>| {
-                    let wide = v.map(|v| v.into_iter().map(f64::from).collect::<Vec<_>>());
-                    row["embedding"] = json!(wide);
-                    kept.push(row);
-                    Ok(())
-                })
-                .await?;
-            }
+            let vector = "embedding::real[]";
+            canonical_rows(client, table, vector, |mut row, v: Option<Vec<f32>>| {
+                let wide = v.map(|v| v.into_iter().map(f64::from).collect::<Vec<_>>());
+                row["embedding"] = json!(wide);
+                kept.push(row);
+                Ok(())
+            })
+            .await?;
             rows.push(kept);
         }
         Ok(
@@ -402,9 +401,6 @@ pub(crate) fn stale_cortex_dims(cortex: &Checked, dim: usize) -> Vec<usize> {
 
 /// The world cortex's canonical `world_facts` rows, checked.
 pub(crate) async fn world_rows(client: &Client) -> Result<Checked> {
-    if crate::mutants::active("startup-skip-world") {
-        return Ok(Checked::default());
-    }
     checked(client, "world_facts")
         .await
         .context("world cortex hydration failed")

@@ -239,12 +239,12 @@ The resident startup seam reuses the same storage test executable:
 python rust/daemon/harness/startup_ci.py --out startup-parity.json
 ```
 
-It compares complete entry, episode, canonical-store and identity snapshots
-with whole database state after hydration/restart. The separate clock cell
+It compares complete entry, episode and identity snapshots, the canonical
+rows as startup reads them, and whole database state after hydration/restart. The separate clock cell
 uses the existing tiny CPU ONNX fixture to drive the actual native service:
 loaded stores survive a malformed late clock, the next init retries only the
 clock, and healthy calls skip reseeding. Required loader failures still
-abandon all stores. Eight source mutants cover these boundaries, including
+abandon all stores. Nine source mutants cover these boundaries, including
 an abandoned writer transaction before seating. No real model is downloaded.
 The fixture requires the pinned ONNX packages used by the embedding CI row.
 CI reuses the schema step's selected executable with `--no-build`.
