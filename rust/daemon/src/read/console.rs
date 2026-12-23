@@ -26,7 +26,8 @@ use crate::read::cortex_search::{
 };
 use crate::read::search_route::{list, py_float, py_int};
 use crate::service::{Ready, Service};
-use crate::stores::cortex::{CortexRecord, SlotKey, norm_key};
+use crate::stores::cortex::{CortexRecord, CortexStore, SlotKey, norm_key};
+use crate::stores::lessons::{LessonRecord, LessonStore};
 
 /// The GET registrations this module answers.
 pub(crate) const PATHS: &[&str] = &[
@@ -91,7 +92,11 @@ fn non_negative(n: i64) -> usize {
 /// `ConsoleRoutes._limited`: the first `limit` rows, and how many exist.
 fn limited(rows: Vec<Value>, limit: i64) -> Value {
     let total = rows.len();
-    let entries: Vec<Value> = rows.into_iter().take(non_negative(limit)).collect();
+    page(rows.into_iter().take(non_negative(limit)).collect(), total)
+}
+
+/// `_limited`'s answer for rows already cut to the page.
+fn page(entries: Vec<Value>, total: usize) -> Value {
     json!({"count": entries.len(), "total": total,
            "truncated": entries.len() < total, "entries": entries})
 }
@@ -188,10 +193,7 @@ async fn answer(
             s_param(q, "attribute"),
         )),
         "/api/world" => Ok(limited(world_dump(svc, ready), i_param(q, "limit", 500))),
-        "/api/lessons" => Ok(limited(
-            lessons_dump(ready, LESSONS_DUMP_LIMIT).await?,
-            i_param(q, "limit", 500),
-        )),
+        "/api/lessons" => lessons_page(ready, i_param(q, "limit", 500)).await,
         "/api/sources" => Ok(list_sources(ready)),
         "/api/recent" => recent(svc, ready, q).await,
         "/api/chain" => {
@@ -242,8 +244,8 @@ fn db_error(e: anyhow::Error) -> String {
     format!("{e:#}")
 }
 
-/// `ConsoleRoutes` asks `lessons_dump` for this many rows before `_limited`,
-/// and `_overview` as many lessons and episodes.
+/// The most lessons `/api/lessons` and `_overview` count (`ConsoleRoutes`
+/// asks `lessons_dump` for this many rows), and the most episodes.
 const LESSONS_DUMP_LIMIT: usize = 100_000;
 
 /// `GET /api/agents` outside `view=coordination`:
@@ -268,9 +270,7 @@ async fn overview(svc: &Arc<Service>, ready: &Ready) -> Value {
         .unwrap_or_else(|_| json!({}));
     let facts = facts_dump(svc, ready).await.unwrap_or_default();
     let world = world_dump(svc, ready);
-    let lessons = lessons_dump(ready, LESSONS_DUMP_LIMIT)
-        .await
-        .unwrap_or_default();
+    let lessons = lessons_count(ready).await.unwrap_or_default();
     let episodes = episode_list(ready, LESSONS_DUMP_LIMIT as i64).await;
     let sources = list_sources(ready);
     let tags = list_tags(ready).unwrap_or_else(|| json!({"tags": [], "total": 0}));
@@ -342,7 +342,7 @@ async fn overview(svc: &Arc<Service>, ready: &Ready) -> Value {
             "facts_by_origin": by_origin,
             "world": world.len(),
             "world_stale": world_stale,
-            "lessons": lessons.len(),
+            "lessons": lessons,
             "episodes": count_of(&episodes, "episodes"),
             "sources": count_of(&sources, "sources"),
             "tags": count_of(&tags, "tags"),
@@ -755,25 +755,49 @@ fn world_dump(svc: &Service, ready: &Ready) -> Vec<Value> {
     rows.into_iter().map(Value::Object).collect()
 }
 
-/// `service.lessons_dump(limit)` (`service.py:5485-5493`): current lessons
-/// sorted by `(task.lower(), aspect.lower())`, the first `limit`, each
-/// annotated for re-verification. `_ensure_init` first mirrors lessons a
-/// forget's cascade retired.
-async fn lessons_dump(ready: &Ready, limit: usize) -> Result<Vec<Value>, String> {
+/// The lessons and the facts of one moment: the write lock is held only to
+/// mirror the lessons a forget's cascade retired (`_ensure_init` does that
+/// first) and to take both snapshots, never while a caller sorts or reads
+/// the graph, because every search and save waits on it.
+async fn lessons_and_facts(ready: &Ready) -> Result<(Arc<LessonStore>, Arc<CortexStore>), String> {
     let _ws = ready.write.lock().await;
     crate::forget_tools::ensure_lessons_refreshed(ready).await?;
-    let snap = ready.lessons.snapshot();
-    let mut rows: Vec<Map<String, Value>> = snap
-        .current_records()
+    Ok((ready.lessons.snapshot(), ready.cortex.snapshot()))
+}
+
+/// `service.lessons_dump` (`service.py:5485-5493`) through `_limited`:
+/// current lessons sorted by `(task.lower(), aspect.lower())`, the first
+/// `limit`, each annotated for re-verification.
+///
+/// The annotation reads the facts of the snapshot and, for a name no fact
+/// has, the graph as it is when its statement runs. A write in between can
+/// touch the facts or the graph. Either one alone leaves an answer that was
+/// true at some moment; both within that gap can show or miss one row's
+/// `re_verify` hint until the page is loaded again. Nothing is stored from
+/// this read, and `memory_lesson_search` and the briefing, which agents act
+/// on, still annotate under the lock.
+async fn lessons_page(ready: &Ready, limit: i64) -> Result<Value, String> {
+    let (lessons, cortex) = lessons_and_facts(ready).await?;
+    let mut current: Vec<&LessonRecord> = lessons.current_records().collect();
+    current.sort_by_cached_key(|r| (r.entity.to_lowercase(), r.attribute.to_lowercase()));
+    current.truncate(LESSONS_DUMP_LIMIT);
+    let total = current.len();
+    let mut rows: Vec<Map<String, Value>> = current
+        .into_iter()
+        .take(non_negative(limit))
         .map(crate::lesson_tools::record_to_dict)
         .collect();
-    rows.sort_by_cached_key(|d| (lower(d, "task"), lower(d, "aspect")));
-    rows.truncate(limit);
-    let cortex = ready.cortex.snapshot();
-    crate::lesson_tools::annotate_staleness(ready.storage.client(), &cortex, &mut rows)
+    drop(lessons);
+    crate::lesson_tools::annotate_staleness(ready.storage.client(), cortex, &mut rows)
         .await
         .map_err(|e| format!("{e:#}"))?;
-    Ok(rows.into_iter().map(Value::Object).collect())
+    Ok(page(rows.into_iter().map(Value::Object).collect(), total))
+}
+
+/// How many lessons `lessons_page` has, for the overview.
+async fn lessons_count(ready: &Ready) -> Result<usize, String> {
+    let (lessons, _) = lessons_and_facts(ready).await?;
+    Ok(lessons.current_records().count().min(LESSONS_DUMP_LIMIT))
 }
 
 /// `service.list_sources` (`service.py:2324-2345`): resident entries per

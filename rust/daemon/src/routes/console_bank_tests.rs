@@ -22,6 +22,7 @@ use serde_json::{Map, Value, json};
 use crate::config::{Config, DaemonEnv};
 use crate::embed::Embedder;
 use crate::http::{App, handle};
+use crate::read::fact_get::alias_tests::call;
 use crate::service::{Ready, Service};
 
 const DREAM: &str = "/api/dream/run";
@@ -498,4 +499,273 @@ async fn console_reads() {
         get(&open, &provenance("-1".into())).await,
         (500, json!({"error": "LIMIT must not be negative"}))
     );
+}
+
+/// `n` current lessons, `Task <first>` on, asserted long before any fact of
+/// the test, each about a name of its own that neither the facts nor the
+/// graph knows; written to PostgreSQL, then read back into the resident
+/// store.
+async fn add_lessons(ready: &Ready, first: i32, n: i32) {
+    let db = ready.storage.client();
+    db.execute(
+        "INSERT INTO lessons (entity, attribute, entity_norm, attribute_norm, value, about, \
+         status, confidence, origin, asserted_at, last_confirmed) \
+         SELECT 'Task '||i, 'approach', 'task-'||i, 'approach', 'Lesson '||i, 'Stranger '||i, \
+         'current', 0.7, 'agent', 1700000000, 1700000000 FROM generate_series($1::int, $2::int) i",
+        &[&first, &(first + n - 1)],
+    )
+    .await
+    .unwrap();
+    let lessons = crate::stores::lessons::hydrate(db).await.unwrap();
+    ready.lessons.write(|s| *s = lessons);
+}
+
+/// How many times statements of the daemon's session have read the graph's
+/// two name tables. With the session's index and nested-loop plans off, a
+/// statement reads each table it names once, however many names it asks for.
+async fn name_table_reads(ready: &Ready) -> i64 {
+    let db = ready.storage.client();
+    db.batch_execute("SELECT pg_stat_force_next_flush()")
+        .await
+        .unwrap();
+    db.query_one(
+        "SELECT sum(seq_scan + coalesce(idx_scan, 0))::bigint FROM pg_stat_user_tables \
+         WHERE relname IN ('entities', 'entity_aliases')",
+        &[],
+    )
+    .await
+    .unwrap()
+    .get(0)
+}
+
+/// Issue #2549: opening the Lessons page or the Overview on a bank with
+/// many lessons ran one graph query for each. A page reads the graph as
+/// often on a bank with 2,000 lessons as on one with 10, a page that holds
+/// all 2,000 no more often than a page of five, and the overview counts the
+/// lessons without looking one up.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_lessons_page_reads_the_graph_as_often_whatever_the_number_of_lessons() {
+    let (svc, ready) = bank(|_| {}).await;
+    let app = app(&svc, None);
+    // Without a fact there is nothing to compare a lesson with, and no lookup.
+    call(
+        &app,
+        "memory_fact_set",
+        json!({"entity": "Ledger", "attribute": "tier", "value": "gold"}),
+    )
+    .await;
+    ready
+        .storage
+        .client()
+        .batch_execute(
+            "SET enable_indexscan = off; SET enable_indexonlyscan = off; \
+             SET enable_bitmapscan = off; SET enable_nestloop = off",
+        )
+        .await
+        .unwrap();
+    let reads = async |uri: &str| {
+        let before = name_table_reads(&ready).await;
+        let (status, body) = get(&app, uri).await;
+        assert_eq!(status, 200, "{uri}: {body}");
+        (name_table_reads(&ready).await - before, body)
+    };
+    const PAGE: &str = "/api/lessons?limit=5";
+    const OVERVIEW: &str = "/api/overview";
+    let (overview_without, _) = reads(OVERVIEW).await;
+    add_lessons(&ready, 1, 10).await;
+    let (few, page) = reads(PAGE).await;
+    assert_eq!((&page["count"], &page["total"]), (&json!(5), &json!(10)));
+    assert!(
+        few > 0,
+        "the page looked no name up: the count proves nothing"
+    );
+    let (overview_few, _) = reads(OVERVIEW).await;
+    add_lessons(&ready, 11, 1990).await;
+    let (many, page) = reads(PAGE).await;
+    assert_eq!((&page["count"], &page["total"]), (&json!(5), &json!(2000)));
+    let (all, page) = reads("/api/lessons?limit=2000").await;
+    assert_eq!(page["count"], 2000);
+    let (overview_many, body) = reads(OVERVIEW).await;
+    assert_eq!(body["counts"]["lessons"], 2000);
+    assert_eq!(
+        (many, all, overview_few, overview_many),
+        (few, few, overview_without, overview_without),
+        "reads of the name tables: five of 2,000 lessons, all 2,000, the overview with 10 and \
+         with 2,000 lessons; expected: five of 10 lessons, the overview without a lesson"
+    );
+}
+
+/// Issue #2549: while a Lessons page reads the graph, the write lock is
+/// free, so the searches and saves that take it do not wait for the page.
+/// Another session locks the graph's `entities` table; once the page's
+/// statement waits for it, the lock must be available, and the page still
+/// answers when the table is let go.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_lessons_page_leaves_the_write_lock_free_while_it_reads_the_graph() {
+    let (svc, ready) = bank(|_| {}).await;
+    let app = app(&svc, None);
+    call(
+        &app,
+        "memory_fact_set",
+        json!({"entity": "Ledger", "attribute": "tier", "value": "gold"}),
+    )
+    .await;
+    add_lessons(&ready, 1, 10).await;
+    let (other, connection) = tokio_postgres::connect(&fixture_dsn(), tokio_postgres::NoTls)
+        .await
+        .unwrap();
+    let connection = tokio::spawn(connection);
+    other
+        .batch_execute("BEGIN; LOCK TABLE entities IN ACCESS EXCLUSIVE MODE")
+        .await
+        .unwrap();
+    let page = tokio::spawn({
+        let app = app.clone();
+        async move { get(&app, "/api/lessons?limit=5").await }
+    });
+    let waiting = async || {
+        other
+            .query_one(
+                "SELECT count(*) FROM pg_locks \
+                 WHERE relation = 'entities'::regclass AND NOT granted",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get::<_, i64>(0)
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while waiting().await == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the page never asked the graph for a name"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let free = ready.write.try_lock().is_ok();
+    assert_eq!(waiting().await, 1, "the page stopped waiting too early");
+    other.batch_execute("COMMIT").await.unwrap();
+    let (status, body) = page.await.unwrap();
+    assert_eq!((status, &body["count"]), (200, &json!(5)), "{body}");
+    drop(other);
+    connection.await.unwrap().unwrap();
+    assert!(
+        free,
+        "the page held the write lock while it waited for the graph"
+    );
+}
+
+/// What a page says of its lessons, whichever way it looks the names up: a
+/// name that has facts itself, one that is an entity's alias, one that is an
+/// alias and also another entity's own name (that entity's, which has no
+/// facts), a name nobody knows, the task where a lesson is about nothing,
+/// two lessons about one name, and a lesson confirmed after the change. A
+/// shorter page is the start of the longer one with the same total, and
+/// `memory_lesson_search` marks the same lessons.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_lessons_page_marks_the_lessons_whose_facts_changed() {
+    let (svc, ready) = bank(|_| {}).await;
+    let app = app(&svc, None);
+    call(
+        &app,
+        "memory_fact_set",
+        json!({"entity": "Ledger", "attribute": "tier", "value": "gold"}),
+    )
+    .await;
+    let db = ready.storage.client();
+    db.batch_execute(
+        "INSERT INTO entities (canonical, display, created_at) \
+         VALUES ('quiet-host', 'Quiet Host', 0); \
+         INSERT INTO entity_aliases (alias, entity_id) \
+         SELECT a, e.id FROM entities e, unnest(ARRAY['the-book', 'caf\u{e9}', 'quiet-host']) a \
+         WHERE e.canonical = 'ledger'",
+    )
+    .await
+    .unwrap();
+    // (task, about, confirmed, marked). Tasks sort as they are listed here,
+    // whatever their case.
+    let changed = "facts about @ changed since this lesson";
+    let cases: [(&str, Option<&str>, f64, Option<&str>); 10] = [
+        ("a direct", Some("Ledger"), 1.7e9, Some("Ledger")),
+        ("B alias", Some(" The Book "), 1.7e9, Some("The Book")),
+        ("c same alias", Some("the_book"), 1.7e9, Some("the_book")),
+        ("D accent", Some("Caf\u{c9}"), 1.7e9, Some("Caf\u{c9}")),
+        ("e shadowed", Some("Quiet Host"), 1.7e9, None),
+        ("F stranger", Some("Nobody"), 1.7e9, None),
+        ("g separators", Some("--"), 1.7e9, None),
+        ("H confirmed since", Some("The Book"), 1e10, None),
+        ("ledger", None, 1.7e9, Some("ledger")),
+        ("The Book", Some(""), 1.7e9, Some("The Book")),
+    ];
+    // Every lesson carries one vector, that of the text searched for below.
+    const TEXT: &str = "memory cache document partition";
+    store(&svc, &ready, TEXT).await;
+    // Stored in reverse, so the order is the page's own.
+    for (task, about, confirmed, _) in cases.iter().rev() {
+        let norm = crate::stores::cortex::norm_key(task);
+        db.execute(
+            "INSERT INTO lessons (entity, attribute, entity_norm, attribute_norm, value, about, \
+             status, confidence, asserted_at, last_confirmed, embedding) \
+             SELECT $1, 'approach', $2, 'approach', 'x', $3, 'current', 0.7, 1.7e9, $4, \
+             embedding FROM entries LIMIT 1",
+            &[task, &norm, about, confirmed],
+        )
+        .await
+        .unwrap();
+    }
+    let lessons = crate::stores::lessons::hydrate(db).await.unwrap();
+    ready.lessons.write(|s| *s = lessons);
+
+    let (status, all) = get(&app, "/api/lessons").await;
+    assert_eq!(status, 200, "{all}");
+    let told = |answer: &Value| -> Vec<(String, Value, Value)> {
+        let entries = answer["entries"].as_array().unwrap().iter();
+        entries
+            .map(|e| {
+                (
+                    e["task"].as_str().unwrap().to_string(),
+                    e["re_verify"].clone(),
+                    e["re_verify_reason"].clone(),
+                )
+            })
+            .collect()
+    };
+    let mut want: Vec<(String, Value, Value)> = cases
+        .iter()
+        .map(|(task, _, _, marked)| match marked {
+            Some(name) => (
+                task.to_string(),
+                json!(true),
+                json!(changed.replace('@', name)),
+            ),
+            None => (task.to_string(), Value::Null, Value::Null),
+        })
+        .collect();
+    assert_eq!(told(&all), want);
+    assert_eq!(
+        (&all["count"], &all["total"], &all["truncated"]),
+        (&json!(10), &json!(10), &json!(false))
+    );
+    let (_, start) = get(&app, "/api/lessons?limit=4").await;
+    assert_eq!(
+        (&start["count"], &start["total"], &start["truncated"]),
+        (&json!(4), &json!(10), &json!(true))
+    );
+    assert_eq!(
+        start["entries"].as_array().unwrap()[..],
+        all["entries"].as_array().unwrap()[..4]
+    );
+    let found = call(
+        &app,
+        "memory_lesson_search",
+        json!({"query": TEXT, "top_k": 10}),
+    )
+    .await;
+    let mut found = told(&found);
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    want.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(found, want, "memory_lesson_search");
 }
