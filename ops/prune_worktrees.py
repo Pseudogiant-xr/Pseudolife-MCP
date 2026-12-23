@@ -45,6 +45,7 @@ configured by default. Runbook: docs/dev/worktree-retention.md.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import json
 import math
@@ -715,22 +716,119 @@ def evaluate_cache(path: str, *, grace_days: float | None, now: float,
     return v
 
 
-def _rmtree(path: str) -> None:
-    """``shutil.rmtree`` that clears the read-only bit Windows puts on git's
-    object files, then retries that one entry. The tree was scanned first
-    and holds no link, and this runs only inside the renamed-aside copy."""
-    def retry(func, entry, exc):
-        # Only Windows marks files read-only in a way that blocks deletion,
-        # and never through a link (one made after the scan).
-        if sys.platform != "win32" or is_link(os.lstat(entry)):
-            raise exc if isinstance(exc, BaseException) else exc[1]
-        os.chmod(entry, stat.S_IWRITE | stat.S_IREAD)
-        func(entry)
+def _remove(func, entry: str, fd: int | None) -> bool:
+    """``os.unlink`` or ``os.rmdir`` of ``entry`` (in the open dir ``fd``, if
+    any). False when a dir is not empty."""
+    try:
+        try:
+            func(entry, dir_fd=fd)
+        except PermissionError:
+            # Windows alone marks files read-only in a way that blocks this
+            # (git's object files are).
+            if sys.platform != "win32" or is_link(os.lstat(entry)):
+                raise
+            os.chmod(entry, stat.S_IWRITE | stat.S_IREAD)
+            func(entry)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+            return False
+        raise
+    return True
 
-    if sys.version_info >= (3, 12):
-        shutil.rmtree(path, onexc=retry)
+
+# Deleting through open dirs, as shutil.rmtree does where it can, so a dir
+# swapped for a link is never followed.
+_BY_FD = os.scandir in os.supports_fd and {os.open, os.unlink, os.rmdir} <= os.supports_dir_fd
+
+
+@contextlib.contextmanager
+def _held(path: str):
+    """Hold the dir ``path`` open so that nobody can rename it, delete it or
+    put a link in its place: what Windows has instead of `_BY_FD`. A link
+    that is there already raises NotADirectoryError. Elsewhere it only does
+    that."""
+    if sys.platform != "win32":
+        if is_link(os.lstat(path)):
+            raise NotADirectoryError(errno.ENOTDIR, "it became a link", path)
+        yield
+        return
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                     wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    # FILE_LIST_DIRECTORY, shared for reading only, of an existing dir
+    # (FILE_FLAG_BACKUP_SEMANTICS) and never of what a link leads to
+    # (FILE_FLAG_OPEN_REPARSE_POINT).
+    handle = kernel32.CreateFileW(path, 0x1, 0x1, None, 3, 0x02000000 | 0x00200000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if is_link(os.lstat(path)):
+            raise NotADirectoryError(errno.ENOTDIR, "it became a link", path)
+        yield
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _delete_seen(at: str, seen: dict[str, tuple], rel: str = "", fd: int | None = None) -> str | None:
+    """Delete what ``seen`` lists under the dir ``at`` (open as ``fd``, if
+    given, else held by the caller), as it lists it, and nothing else.
+    Returns the first entry that stayed because the checks did not see it
+    so: a file they never saw is never deleted, whenever and however it
+    arrived. The change time is not compared: it moves when another link of
+    a file is deleted, and cargo links its outputs."""
+    stayed = None
+    with os.scandir(at if fd is None else fd) as it:
+        entries = list(it)
+    for entry in entries:
+        inner = f"{rel}/{entry.name}" if rel else entry.name
+        where = os.path.join(at, entry.name) if fd is None else entry.name
+        known = seen.get(inner, ())
+        try:
+            st = entry.stat(follow_symlinks=False)
+            if known == ("dir",) and stat.S_ISDIR(st.st_mode) and not is_link(st):
+                if fd is None:
+                    with _held(where):
+                        left = _delete_seen(where, seen, inner)
+                else:
+                    sub = os.open(where, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                    try:
+                        left = _delete_seen("", seen, inner, sub)
+                    finally:
+                        os.close(sub)
+                if left is None and not _remove(os.rmdir, where, fd):
+                    left = inner                 # something arrived behind the listing
+                stayed = stayed or left
+            elif known[:3] == (stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns):
+                _remove(os.unlink, where, fd)
+            else:
+                stayed = stayed or inner
+        except FileNotFoundError:
+            continue
+        except NotADirectoryError:               # swapped for a link behind the listing
+            stayed = stayed or inner
+    return stayed
+
+
+def _delete_tree(root: str, seen: dict[str, tuple]) -> str | None:
+    """`_delete_seen` for a whole dir, and the dir itself once it is empty."""
+    if _BY_FD:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            stayed = _delete_seen("", seen, "", fd)
+        finally:
+            os.close(fd)
     else:
-        shutil.rmtree(path, onerror=retry)
+        with _held(_long(root)):
+            stayed = _delete_seen(_long(root), seen)
+    if stayed is None and not _remove(os.rmdir, _long(root), None):
+        stayed = "an entry"
+    return stayed
 
 
 def _newest_dir_fresh(root: str) -> float:
@@ -801,7 +899,10 @@ def delete_cache(path: str, *, seen: dict[str, tuple],
     the copy is renamed back and kept. With ``checked_at`` (when those
     checks began) a time after it and a process using the dir, listed before
     the rename and after it, keep it too. If renaming back fails, nothing is
-    deleted and the error says where the copy is."""
+    deleted and the error says where the copy is.
+
+    The delete itself takes only what ``seen`` lists, so what arrives after
+    the last look stays, under the dir's own name."""
     parent, name = os.path.split(os.path.abspath(path))
     trash = os.path.join(parent, f".{name}.retention-{os.getpid()}-{int(time.time())}")
     if checked_at is not None:
@@ -835,10 +936,22 @@ def delete_cache(path: str, *, seen: dict[str, tuple],
     if why:
         return stuck or f"in use or access denied, skipped: {why}; renamed back"
     try:
-        _rmtree(_long(trash))
-    except OSError as exc:
-        return f"deleted in part; the rest stays at {trash}: {exc.strerror or exc}"
-    return None
+        if is_link(os.lstat(trash)):
+            return (f"kept aside at {trash}, nothing deleted: it became a link after the last "
+                    "look; look at it before you remove it")
+        stayed = _delete_tree(trash, seen)
+    except (OSError, RecursionError) as exc:
+        # The walk calls itself per level, so about 1000 nested dirs end it.
+        return f"deleted in part; the rest stays at {trash}: {getattr(exc, 'strerror', None) or exc}"
+    if stayed is None:
+        return None
+    try:
+        os.rename(trash, path)
+        _touch(path)
+    except OSError:
+        path = trash
+    return (f"deleted in part: {stayed} in it arrived or was written during the delete "
+            f"and was kept, at {path}")
 
 
 # --- cargo targets, standalone clones, scratch dirs -------------------------
@@ -1492,7 +1605,10 @@ def delete_target(path: str, *, checked_at: float, seen: dict[str, tuple],
                 # Nothing was deleted: say where the folder is, write no ledger line.
                 return "kept aside, nothing deleted: " + "; ".join(errors)
             return "in use or access denied, skipped: " + "; ".join(errors)
-        return "deleted in part (cargo's markers kept, so a later sweep finishes it): " + "; ".join(errors)
+        # A profile that was skipped whole is judged again; one that went in
+        # part is not cargo's any more, and stays.
+        again = "" if any(": deleted in part" in e for e in errors) else ", so a later sweep finishes it"
+        return f"deleted in part (cargo's markers kept{again}): " + "; ".join(errors)
     return None
 
 
@@ -2648,8 +2764,8 @@ def run_owner(args, cfg: dict) -> int:
                 rc = 1
             if err:
                 rc = 1
-            said.append(f"removed cache {cache.path} ({human(cache.bytes)})"
-                        + (f"; {err}" if err else "")
+            said.append((f"cache {cache.path} {err}" if err else
+                         f"removed cache {cache.path} ({human(cache.bytes)})")
                         + (f"; {cache.note}" if cache.note else ""))
     else:
         said.append("no cache dir given (--cache-dir or CARGO_TARGET_DIR)")

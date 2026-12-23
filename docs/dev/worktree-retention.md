@@ -190,9 +190,8 @@ a root, whatever the configuration says.
     - a new link or mount point;
     - a process using it (the list is taken before the scan, so the scan is
       the last step before the delete).
-  - This look finds what is there when it passes. A file that lands in a
-    folder it has already passed, or while the dir is being deleted, is
-    deleted with the dir (issue #2573).
+  - This look finds what is there when it passes. What arrives behind it is
+    kept by the delete itself (next rule).
   - A dir put back starts its waiting period again: the tool gives it the
     present time, because the next run may find no other sign of what
     arrived. Owner mode has no waiting period, and by then the worktree is
@@ -206,6 +205,16 @@ a root, whatever the configuration says.
 - **Rename aside, then delete.**
   - A candidate is renamed to `.<name>.retention-<pid>-<epoch-seconds>` in
     its own parent, then deleted.
+  - The delete takes only what the last checks saw, as they saw it. What
+    arrives later, even while the delete runs, stays with the dirs above it
+    under the dir's own name. The row then says `deleted in part`, names the
+    first such entry and where it is, and the run exits 1. Two limits: a
+    process that already has a file open loses what it writes after that file
+    was deleted (Linux and macOS), and nothing can be seen in the instant
+    between comparing a file and deleting it.
+  - A dir that is swapped for a link or junction meanwhile is not followed.
+    Linux and macOS delete through open dirs; Windows holds each dir open so
+    that it cannot be renamed or replaced while the delete is in it.
   - A delete that stops part-way leaves that dir, and the row says
     `partial` and names it. No later run finishes it: remove it by hand
     after a look.

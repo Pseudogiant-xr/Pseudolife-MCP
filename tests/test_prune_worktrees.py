@@ -9,6 +9,7 @@ listing used by owner mode is faked.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import re
@@ -1111,10 +1112,14 @@ def test_failed_prune_is_reported(env, monkeypatch):
 def test_partial_cache_delete_is_recorded_as_partial(env, monkeypatch):
     env.cache("old-slice")
 
-    def stops_midway(path, *a, **kw):
-        raise PermissionError(5, "Access is denied", str(path))
+    real_unlink = prune.os.unlink
 
-    monkeypatch.setattr(prune.shutil, "rmtree", stops_midway)
+    def stops_midway(path, *a, **kw):
+        if os.path.basename(path) == "lib.rlib":
+            raise PermissionError(5, "Access is denied", str(path))
+        return real_unlink(path, *a, **kw)
+
+    monkeypatch.setattr(prune.os, "unlink", stops_midway)
     rc, out = run(env, "--apply")
     assert rc == 1, out
     assert "deleted in part" in out and "1 partial (see rows)" in out
@@ -2673,6 +2678,191 @@ def test_a_kept_dir_waits_again(env, targets_root, monkeypatch, kind):
     _backdate(folder)                         # nobody came for it
     rc, out = sweep(env, "--apply")
     assert rc == 0 and not (folder / "debug").exists(), out
+
+
+def _after_the_last_look(monkeypatch, act) -> None:
+    """Run ``act(aside)`` between the last look and the delete."""
+    real_look = prune._why_kept
+
+    def look(trash, *a):
+        why = real_look(trash, *a)
+        act(Path(trash))
+        return why
+
+    monkeypatch.setattr(prune, "_why_kept", look)
+
+
+@pytest.mark.parametrize("moment", ["behind-the-last-look", "during-the-delete"])
+@pytest.mark.parametrize("kind", ["target", "cache"])
+def test_a_file_that_arrives_after_the_last_look_stays(env, targets_root, monkeypatch, kind, moment):
+    """No look can see it, so the delete takes only what the checks saw."""
+    if kind == "target":
+        folder = _target(env, "late", env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs")
+        args = {"argv": ("--apply",), "how": run_targets}
+    else:
+        folder = env.cache("late")
+        args = {"argv": ("--apply",), "how": run}
+    where = "debug/.fingerprint/kept.bin" if kind == "target" else "debug/new/kept.bin"
+    arrived = []
+
+    def copy(aside: Path) -> None:
+        arrived.append(aside)
+        (aside / where).parent.mkdir(exist_ok=True)
+        _copy_in(aside / where, _old())
+
+    if moment == "behind-the-last-look":
+        _after_the_last_look(monkeypatch, copy)
+    else:
+        real_unlink = prune.os.unlink
+        aside_dirs = []
+        _after_the_rename_aside(monkeypatch, aside_dirs.append)
+
+        def unlink(path, *a, **kw):
+            if aside_dirs and not arrived:
+                copy(aside_dirs[0])
+            return real_unlink(path, *a, **kw)
+
+        monkeypatch.setattr(prune.os, "unlink", unlink)
+    rc, out = args["how"](env, *args["argv"])
+    assert rc == 1 and arrived, out
+    assert (folder / where).read_bytes() == b"the only copy"
+    assert "deleted in part" in out and os.path.normcase(f"was kept, at {folder}") in os.path.normcase(out), out
+    [line] = env.ledger_lines()
+    assert (line["complete"], line["state"]) == (False, "partial")
+    assert not (folder / "debug" / "deps" / "libthing.rlib").exists()
+    assert not (folder / "debug" / "lib.rlib").exists()
+
+
+def test_a_file_written_during_the_delete_stays(env, monkeypatch):
+    """One the checks saw, but not as it is now."""
+    cache = env.cache("rewritten")
+    _after_the_last_look(monkeypatch, lambda aside: (aside / "debug" / "lib.rlib").write_bytes(b"new results"))
+    rc, out = run(env, "--apply")
+    assert rc == 1, out
+    assert (cache / "debug" / "lib.rlib").read_bytes() == b"new results"
+    assert "debug/lib.rlib in it arrived or was written during the delete" in out
+
+
+def test_owner_mode_does_not_call_a_cache_removed_that_is_still_there(env, monkeypatch):
+    wt = env.add("mine", age=False)
+    cache = env.cache("slice")
+    _after_the_last_look(monkeypatch, lambda aside: _copy_in(aside / "debug" / "kept.bin", _old()))
+    monkeypatch.chdir(wt)
+    rc, out = run(env, "--mine", "--cache-dir", str(cache), "--apply", roots=False)
+    assert rc == 1 and (cache / "debug" / "kept.bin").exists(), out
+    assert "removed cache" not in out and "deleted in part: debug/kept.bin" in out
+
+
+def test_a_profile_deleted_in_part_promises_no_later_sweep(env, targets_root, monkeypatch):
+    """What is left of it is not cargo's any more, so no sweep finishes it."""
+    gone = env.tmp / "gone" / "lib.rs"
+    target = _target(env, "part-profile", gone, age=None)
+    _profile(target, "release", gone)
+    (target / "notes.txt").write_text("mine\n", encoding="utf-8")
+    _backdate(target)
+    _after_the_last_look(monkeypatch, lambda aside: _copy_in(aside / "deps" / "kept.bin", _old())
+                         if aside.name.startswith(".release.") else None)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 1, out
+    assert (target / "release" / "deps" / "kept.bin").exists() and not (target / "debug").exists()
+    assert "deleted in part (cargo's markers kept): release: deleted in part: deps/kept.bin" in out
+    assert "a later sweep" not in out
+
+
+def test_linked_outputs_go_together(env, targets_root):
+    """The near miss: cargo links a profile's outputs to deps, and deleting
+    one link changes the other's change time."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "linked", gone, age=None)
+    exe = target / "debug" / "app"
+    os.link(target / "debug" / "deps" / "libthing.rlib", exe)
+    (target / "debug" / "app.d").write_text(f"{exe}: {gone}\n", encoding="utf-8")
+    _backdate(target)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert not target.exists(), out
+
+
+def test_a_tree_too_deep_to_walk_is_partial_and_the_sweep_goes_on(env, monkeypatch):
+    env.cache("a-deep")
+    after = env.cache("b-plain")
+    real = prune._delete_tree
+
+    def too_deep(root, seen):
+        if "a-deep" in root:
+            raise RecursionError("maximum recursion depth exceeded")
+        return real(root, seen)
+
+    monkeypatch.setattr(prune, "_delete_tree", too_deep)
+    rc, out = run(env, "--apply")
+    assert rc == 1, out
+    assert "deleted in part; the rest stays at" in out and "maximum recursion depth" in out
+    assert not after.exists()
+    assert sorted(line["complete"] for line in env.ledger_lines()) == [False, True]
+
+
+def test_a_dir_that_became_a_link_is_not_deleted_through(env, monkeypatch):
+    cache = env.cache("relocated")
+    moved = env.tmp / "moved"
+
+    def relocate(aside):
+        os.rename(aside, moved)
+        if not _junction(aside, moved):
+            pytest.skip("this platform could not create a junction or symlink")
+
+    _after_the_last_look(monkeypatch, relocate)
+    rc, out = run(env, "--apply")
+    assert rc == 1, out
+    assert (moved / "debug" / "lib.rlib").exists()
+    assert "nothing deleted: it became a link after the last look" in out
+    assert env.ledger_lines() == []
+
+
+def test_a_subdir_swapped_for_a_link_is_not_deleted_through(env, monkeypatch):
+    """Between the listing that shows a dir and the step into it."""
+    cache, moved = env.cache("relocated"), env.tmp / "moved"
+    asides, swapped, real = [], [], prune.os.scandir
+
+    def scandir(at="."):
+        if not asides or swapped:
+            return real(at)
+        with real(at) as it:
+            entries = list(it)
+        for entry in entries:
+            entry.stat(follow_symlinks=False)        # as the walk may know it already
+        os.rename(asides[0] / "debug", moved)
+        swapped.append(_junction(asides[0] / "debug", moved))
+        return contextlib.nullcontext(iter(entries))
+
+    _after_the_last_look(monkeypatch, asides.append)
+    monkeypatch.setattr(prune.os, "scandir", scandir)
+    rc, out = run(env, "--apply")
+    if swapped == [False]:
+        pytest.skip("this platform could not create a junction or symlink")
+    assert rc == 1 and swapped, out
+    assert (moved / "lib.rlib").exists(), out
+    assert "debug in it arrived or was written during the delete" in out
+    assert _is_link(str(cache / "debug"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="POSIX deletes through open dirs instead")
+def test_a_held_dir_cannot_be_moved_or_replaced(tmp_path):
+    folder, other = tmp_path / "held", tmp_path / "other"
+    (folder / "sub").mkdir(parents=True)
+    with prune._held(str(folder)):
+        for change in (lambda: os.rename(folder, other), lambda: os.rename(tmp_path, f"{tmp_path}-2")):
+            with pytest.raises(PermissionError):
+                change()
+        (folder / "arrives.bin").write_bytes(b"others can still write in it")
+        assert sorted(os.listdir(folder)) == ["arrives.bin", "sub"]
+        os.unlink(folder / "arrives.bin")
+        os.rmdir(folder / "sub")
+    os.rename(folder, other)
+    if not _junction(folder, other):
+        pytest.skip("this platform could not create a junction")
+    with pytest.raises(NotADirectoryError):
+        with prune._held(str(folder)):
+            pass
 
 
 @pytest.mark.parametrize("kind", ["target", "cache"])
