@@ -2324,7 +2324,7 @@ async fn db_the_repair_keeps_a_lesson_another_note_supports() {
 /// which retired by stored name; "self" the copy its start set aside.
 type History<'h> = (&'h str, &'h [(&'h str, &'h str, f64, f64)], bool);
 
-const HISTORIES: [History<'static>; 33] = [
+const HISTORIES: [History<'static>; 36] = [
     (
         "written again with its list or fact, its old row forgotten",
         &[
@@ -2605,6 +2605,33 @@ const HISTORIES: [History<'static>; 33] = [
         &[
             ("", "other removed", 3000.0, 2500.0),
             (GREEK_NAME, "current", 0.0, 1000.0),
+        ],
+        false,
+    ),
+    (
+        "given again in the moment it was replaced, and that note forgotten",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "replaced", 2000.0, 1000.0),
+            ("", "other note", 3000.0, 2000.0),
+        ],
+        true,
+    ),
+    (
+        "set aside as replaced by itself, the row that did it tidied away",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "self", 2000.0, 1000.0),
+        ],
+        true,
+    ),
+    (
+        "rolled back, then put up again as a question and rejected",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "ended", 2000.0, 1000.0),
+            (GREEK_NAME, "other waiting", 0.0, 2500.0),
+            ("", "other ended", 3000.0, 2500.0),
         ],
         false,
     ),
