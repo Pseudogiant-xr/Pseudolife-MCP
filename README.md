@@ -245,9 +245,10 @@ definitions, and verifies execution. If verification fails, the same
 approval allows the standing memory block as a fallback; setup reports the
 remaining repair step.
 
-The installer sets up no hooks for Gemini CLI and generic agents, and offers
-them the standing block. Claude Desktop and Google Antigravity get neither;
-the server's own short instructions guide them.
+The installer sets up no hooks for Gemini CLI and generic agents. It appends
+the standing block to their global instructions file instead
+(`--instructions skip` prevents that). Claude Desktop and Google Antigravity
+get neither; the server's own short instructions guide them.
 
 The related flags:
 
@@ -1403,9 +1404,10 @@ or use Google Antigravity itself, which connects to the same bank via
 [the providers guide](docs/guide/providers.md#gemini-cli).
 
 **Any other MCP-capable agent** (Cursor, Windsurf, Zed, Copilot CLI, …) —
-add the generic `mcpServers` entry to that tool's MCP config (`ops/install.sh
---client generic` prints a stdio and an HTTP shape, neither with the
-token-file line below, which a token-gated daemon needs):
+add the generic `mcpServers` entry to that tool's MCP config (with `generic`
+beside your other apps in its `--client` list, the installer prints a stdio and
+an HTTP shape, neither with the token-file line below, which a token-gated
+daemon needs):
 
 ```json
 {

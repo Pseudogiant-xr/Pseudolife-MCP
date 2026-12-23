@@ -47,12 +47,11 @@ they do not enforce semantic compliance with every memory instruction:
 3. **Standing instructions file** — the full memory-loop block
    (`examples/CLAUDE.memory.md`) appended to the agent's global context
    file. For Gemini CLI and generic agents this supplies the full policy,
-   without a live briefing, so the installer offers the append. An unattended
-   run appends it unless you pass `--instructions skip`. Codex's
-   automatic-memory approval also covers this fallback if hook verification
-   fails. Unattended Codex setup requires explicit `--codex-hook-trust yes`
-   for that combined approval; `--instructions skip` always prevents a
-   standing-file edit.
+   without a live briefing, so the installer appends it, and does not always
+   ask first. Codex's automatic-memory approval also covers this fallback if
+   hook verification fails. Unattended Codex setup requires explicit
+   `--codex-hook-trust yes` for that combined approval;
+   `--instructions skip` always prevents a standing-file edit.
 4. **SessionStart hooks** — a concise memory guide and bounded daemon-served
    briefing, plus an independent coordination check-in instruction. The memory
    briefing keeps complete items and reports omissions; detailed guidance stays
@@ -566,8 +565,10 @@ any value you set yourself and approves no other tool; Codex approves per
 tool, so this also covers sending board mail
 ([details](configuration.md#codex-cli-and-desktop)).
 
-These commands are for a new installation. On an existing one, rerun the
-installer as you installed it and add only the Codex flags.
+These commands set up a new installation with Codex alone. On an existing one,
+rerun the installer as you installed it, name every app you use in `--client`,
+and add the flags that follow `--client codex` here. `--instructions append`
+then applies to each listed app that has a standing file.
 
 ```bash
 # Full unattended setup with automatic memory approved:
@@ -900,16 +901,15 @@ and fact writes round-tripped, writes attributed as writer `antigravity`.
 (every provider): it makes the shim wait for the compose container instead
 of spawning a host fallback that can shadow the real bank after a reboot.
 
-Gemini CLI has no hook system that can inject session context, so the
-standing file supplies the policy: the installer offers to append the block
-to `~/.gemini/GEMINI.md` (Gemini's default context file on a stock install;
-it also reads `AGENTS.md` where that has been configured as the context
-file name).
+The installer sets up no hooks for Gemini CLI, so the standing file supplies
+the policy: the installer appends the block to `~/.gemini/GEMINI.md`
+(Gemini's default context file on a stock install; it also reads `AGENTS.md`
+where that has been configured as the context file name).
 
 ## Other MCP agents (Cursor, Windsurf, Zed, Copilot CLI, …)
 
-`--client generic` prints two `mcpServers` shapes, plus the usual config
-homes per tool:
+With `generic` beside your other apps in its `--client` list, the installer
+prints two `mcpServers` shapes, plus the usual config homes per tool:
 
 - **stdio shim**: per-session identity. It needs the `pseudolife-mcp` client
   on `PATH` or by its full path in `"command"`: the native client the
@@ -944,11 +944,10 @@ the token itself. A local install that wires only `--client generic` writes
 no token file for it: reuse another client's file, or pair one.
 
 These agents get the tools and the server `instructions` field. There is no
-hook layer to wire, so pair the config with a standing `AGENTS.md` block
-(the installer offers a consent-gated append to a path you choose, or
-`--agents-file <path>` non-interactively). Writes arrive as the neutral
-`mcp-client` writer unless you set `PSEUDOLIFE_WRITER_ID` in the server's
-`env`.
+hook layer to wire, so the installer appends the standing block to
+`~/AGENTS.md`, or to the file you name (`--agents-file <path>`). Writes
+arrive as the neutral `mcp-client` writer unless you set
+`PSEUDOLIFE_WRITER_ID` in the server's `env`.
 
 ## The AGENTS.md standard
 
