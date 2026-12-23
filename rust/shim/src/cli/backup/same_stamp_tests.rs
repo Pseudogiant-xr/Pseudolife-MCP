@@ -287,7 +287,7 @@ fn a_backup_directory_written_by_0_27_0_still_rotates_beside_new_backups() {
     let pruned = rotate_before(&out, cutoff, true, TS).unwrap();
     assert_eq!(pruned, old.map(|name| super::args::join(&out, name)));
     assert_eq!(names(&out), pair_names());
-    // Even a cutoff in the future (`--keep-days` below 0) spares this run's
+    // Even a cutoff in the future (a clock set back) spares this run's
     // pair; the next run's stamp no longer does.
     let cutoff = super::now_seconds() + 86400.0;
     assert!(rotate_before(&out, cutoff, true, TS).unwrap().is_empty());

@@ -20,7 +20,7 @@ param(
     [string]$Db = "pseudolife_memory",
     [string]$User = "pseudolife",
     [string]$OutDir = "",
-    [int]$KeepDays = 7,
+    [ValidateRange(0, [int]::MaxValue)][int]$KeepDays = 7,
     # Off-disk mirror (2026-07-02 review P2): backups on the same physical
     # disk as the bank die with it. Point this (or the env var) at a folder
     # on ANOTHER disk / synced share. Mirror failure warns, never throws —

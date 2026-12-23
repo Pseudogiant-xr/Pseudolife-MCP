@@ -57,6 +57,9 @@ done
 case "$MIRROR_KEEP" in
     ''|*[!0-9]*) echo "--mirror-keep must be a non-negative integer" >&2; exit 2 ;;
 esac
+case "$KEEP_DAYS" in
+    ''|*[!0-9.]*) echo "--keep-days must be 0 or more, got '$KEEP_DAYS'" >&2; exit 2 ;;
+esac
 case "$MAX_ROW_DROP_PERCENT" in
     ''|*[!0-9]*) echo "--max-row-drop-percent must be an integer 0-100" >&2; exit 2 ;;
 esac
@@ -69,9 +72,8 @@ mkdir -p "$OUT_DIR"
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 out="$OUT_DIR/pseudolife_memory-$stamp.sql.gz"
-# This run's own files, which no rotation below may remove: a negative
-# --keep-days makes them old enough, and a tagged mirror dump sorts above
-# their stamp.
+# This run's own files, which no rotation below may remove: a tagged mirror
+# dump sorts above their stamp.
 own="*-$stamp.*"
 
 echo "Dumping $DB from container $CONTAINER -> $out"
