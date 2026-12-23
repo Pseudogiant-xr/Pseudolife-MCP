@@ -517,6 +517,35 @@ impl Bank {
             .await;
     }
 
+    /// The rows 0.28.0 to 0.29.0 left of a fact and a list, beside those they
+    /// wrote under today's name: the old ones under `name`, given `status` by
+    /// a forget; the member "beta" removed since; and the older of two current
+    /// rows set aside at a start, as replaced by its own value.
+    async fn left_retired(&self, entity: &str, name: &str, status: &str) {
+        let columns = self.copied_columns("facts").await;
+        self.shadow
+            .exec(&format!(
+                "INSERT INTO facts (entity_norm, value, {columns}) SELECT '{name}', value, \
+                 {columns} FROM facts WHERE entity = '{entity}'"
+            ))
+            .await;
+        self.remove(entity, "beta").await;
+        let home = crate::stores::cortex::norm_key(entity);
+        self.shadow
+            .exec(&format!(
+                "INSERT INTO facts (entity_norm, value, {columns}) SELECT '{home}', value, \
+                 {columns} FROM facts WHERE entity_norm = '{name}' AND value = 'beta'; \
+                 INSERT INTO facts (entity_norm, value, {columns}) SELECT '{home}-x', value, \
+                 {columns} FROM facts WHERE entity_norm = '{name}' AND value = 'value'; \
+                 UPDATE facts SET entity_norm = '{home}', status = 'superseded', \
+                 superseded_by_value = value, superseded_at = last_confirmed \
+                 WHERE entity_norm = '{home}-x'; \
+                 UPDATE facts SET {status}, superseded_at = last_confirmed + 100 \
+                 WHERE entity_norm = '{name}'"
+            ))
+            .await;
+    }
+
     /// The ids of the entity's rows.
     async fn ids(&self, table: &str, entity: &str) -> Vec<i64> {
         self.shadow
@@ -2174,6 +2203,84 @@ async fn db_the_repair_keeps_a_lesson_another_note_supports() {
     bank.close().await;
 }
 
+/// The same for a fact and a list member. The versions 0.28.0 to 0.29.0 retired
+/// every row under a stored name whose linked notes were all forgotten, and
+/// went on serving the rows they had written under today's name. Those stay
+/// while a note linked to today's name is live as those versions counted it,
+/// so not a superseded one. In doubt they stay forgotten: when the link stands
+/// under a name another fact shares, or the old row was retired otherwise.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_the_repair_keeps_a_fact_another_note_supports() {
+    const BY_NOTE: &str = "status = 'retired', superseded_by_value = 'forgotten source entry 7'";
+    const OTHERWISE: &str = "status = 'retired', superseded_by_value = NULL";
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let home = crate::stores::cortex::norm_key(MICRO);
+    let (micro, greek) = ((MICRO, GREEK_NAME), (GREEK, OTHER_NAME));
+    for (k, ((entity, old_name), old_rows, note, linked_to, stands)) in [
+        (micro, BY_NOTE, "there", home.as_str(), true),
+        (micro, BY_NOTE, "superseded", &home, false),
+        (micro, BY_NOTE, "gone", &home, false),
+        (micro, OTHERWISE, "there", &home, false),
+        // The note of the Greek fact, whose name Python gave both.
+        (micro, BY_NOTE, "there", GREEK_NAME, false),
+        // And the micro fact's note, whose row still stands under that name.
+        (greek, BY_NOTE, "there", GREEK_NAME, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let case = format!("{entity}, {old_rows}, note {note}, under {linked_to}");
+        if entity == GREEK {
+            bank.set(MICRO, "replaced").await;
+            bank.shadow
+                .exec(&format!(
+                    "UPDATE facts SET entity_norm = '{GREEK_NAME}', status = 'superseded', \
+                     superseded_by_value = 'value', superseded_at = last_confirmed"
+                ))
+                .await;
+            bank.restart().await;
+        }
+        bank.set(entity, "value").await;
+        bank.add(entity, "alpha").await;
+        bank.add(entity, "beta").await;
+        bank.left_retired(entity, old_name, old_rows).await;
+        let id = bank.note("the second note", k + 1).await;
+        bank.shadow
+            .exec(&format!(
+                "INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
+                 VALUES ('{linked_to}', 'target', {id}, 1), ('{linked_to}', 'uses', {id}, 1)"
+            ))
+            .await;
+        match note {
+            "gone" => bank.shadow.exec("DELETE FROM entries").await,
+            "superseded" => {
+                bank.shadow
+                    .exec("UPDATE entries SET superseded_at = 2500")
+                    .await
+            }
+            _ => {}
+        }
+        for written in [false, true] {
+            bank.restart().await;
+            let want: &[&str] = if stands { &["alpha"] } else { &[] };
+            assert_eq!(bank.members(entity), want, "{case}, {written}");
+            assert_eq!(bank.value(entity).is_some(), stands, "{case}, {written}");
+            bank.autosave().await;
+        }
+        assert!(bank.clean());
+        assert_eq!(bank.under("facts", OTHER_NAME).await, 0, "{case}");
+        bank.shadow
+            .exec("DELETE FROM facts; DELETE FROM entries")
+            .await;
+        bank.restart().await;
+    }
+    bank.close().await;
+}
+
 /// Two lessons whose lineage stands under one stored name, alike in text or
 /// in time but not in both: each goes with its own note, and the other stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2331,11 +2438,14 @@ async fn db_the_repair_keeps_every_value() {
     bank.remove(MICRO, "alpha").await;
     bank.forget("world", ASCII).await;
     bank.lesson(MICRO, "measure 3", 3000.0).await;
-    // A lesson one of whose rows was retired with its note.
+    // A lesson and facts one of whose rows was retired with its note.
     bank.shadow
         .exec(&format!(
             "UPDATE lessons SET status = 'retired', superseded_at = 4000, \
              superseded_by_value = 'source_forgotten' WHERE entity = '{ASCII}' \
+             AND status = 'current' AND entity_norm <> '{ASCII_NAME}'; \
+             UPDATE facts SET status = 'retired', superseded_at = last_confirmed + 1, \
+             superseded_by_value = 'forgotten source entry 1' WHERE entity = '{ASCII}' \
              AND status = 'current' AND entity_norm <> '{ASCII_NAME}'"
         ))
         .await;

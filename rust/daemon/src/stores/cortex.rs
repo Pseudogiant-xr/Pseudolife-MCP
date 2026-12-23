@@ -618,6 +618,68 @@ fn check_dimension(id: i64, embedding: Option<&[f32]>, dim: usize) -> Result<()>
     Ok(())
 }
 
+/// What a retired fact's `superseded_by_value` starts with when a forget of
+/// its note retired it (`forget_tools`), in every version.
+const NOTE_FORGOTTEN: &str = "forgotten source entry ";
+
+/// The facts and list members a forget by note retired in one row and rightly
+/// left current in another, by record index, with a time just after that
+/// retirement: `lessons::still_supported` for the versions 0.28.0 to 0.29.0.
+/// Those retired every current row under a stored name once all notes linked
+/// to that name were forgotten. The row they had written under today's name
+/// went on being served, and a note linked to that name still supports it. So
+/// that row stays, while such a note is live as those versions counted it: in
+/// the bank and not superseded.
+///
+/// In doubt the fact stays forgotten, since a link holds only a name and a
+/// note. It counts under the fact's own name of today only, and not when a
+/// row of another entity stands under that name, whose note it may be. Nor
+/// does it bring back a record someone removed or rejected, or replaced by
+/// another value (at each start those versions set the older of two current
+/// rows aside as replaced by the same value, which nobody did).
+async fn still_linked(client: &Client, records: &[CortexRecord]) -> Result<HashMap<usize, f64>> {
+    fn key(r: &CortexRecord) -> (&str, &str, &str, &str, u64) {
+        let at = r.asserted_at.to_bits();
+        (&r.entity, &r.attribute, &r.value, &r.kind, at)
+    }
+    let by = |r: &CortexRecord| r.superseded_by_value.clone().unwrap_or_default();
+    let by_note = |r: &CortexRecord| r.status == "retired" && by(r).starts_with(NOTE_FORGOTTEN);
+    let mut retired: HashMap<_, f64> = HashMap::new();
+    for r in records.iter().filter(|r| by_note(r)) {
+        let at = retired.entry(key(r)).or_default();
+        *at = at.max(r.superseded_at.unwrap_or(0.0));
+    }
+    for r in records.iter().filter(|r| r.status != "current") {
+        let set_aside = r.status == "superseded" && by(r) == r.value;
+        if !by_note(r) && !set_aside {
+            retired.remove(&key(r));
+        }
+    }
+    let mut out = HashMap::new();
+    for (i, r) in records.iter().enumerate() {
+        let (true, Some(at)) = (r.status == "current", retired.get(&key(r))) else {
+            continue;
+        };
+        let own = r.entity_norm == r.key.0 && r.attribute_norm == r.key.1;
+        let shared = |o: &CortexRecord| o.entity_norm == r.key.0 && o.key.0 != r.key.0;
+        if !own || records.iter().any(shared) {
+            continue;
+        }
+        let live = client
+            .query_opt(
+                "SELECT 1 FROM memory_traces t JOIN entries e ON e.id = t.entry_id \
+                 WHERE t.entity_norm = $1 AND t.attribute_norm = $2 \
+                 AND e.superseded_at IS NULL LIMIT 1",
+                &[&r.key.0, &r.key.1],
+            )
+            .await?;
+        if live.is_some() {
+            out.insert(i, at.next_up());
+        }
+    }
+    Ok(out)
+}
+
 async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
     let rows = client
         .query(
@@ -691,10 +753,12 @@ async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
     // What an earlier version left beside rows it did not find (#2485) is
     // put right here, before the indexes: each slot changed is dirty, so
     // the next save writes it.
+    let linked = still_linked(client, &records).await?;
     let (copies, mut changed) = older_copies(
         &records
             .iter()
-            .map(|r| Loaded {
+            .enumerate()
+            .map(|(i, r)| Loaded {
                 slot: &r.key,
                 at_home: r.key.0 == r.entity_norm && r.key.1 == r.attribute_norm,
                 entity: &r.entity,
@@ -704,7 +768,7 @@ async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
                 asserted_at: r.asserted_at,
                 last_confirmed: r.last_confirmed,
                 superseded_at: r.superseded_at,
-                restored_at: None,
+                restored_at: linked.get(&i).copied(),
             })
             .collect::<Vec<_>>(),
     );
