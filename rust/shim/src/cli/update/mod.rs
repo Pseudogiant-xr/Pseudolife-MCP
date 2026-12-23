@@ -803,19 +803,21 @@ impl Update {
     /// is a client install; `which` finds only an absolute PATH entry's
     /// docker, never one in the current directory.
     pub(crate) fn docker_installed(&self) -> bool {
-        if self.docker == "docker" {
-            return crate::cli::program_lookup::find_program_path("docker").is_some();
-        }
-        // A program named for this run (a test's, a contributor's).
-        !Path::new(&self.docker).is_absolute() || Path::new(&self.docker).exists()
+        self.docker != "docker" || crate::cli::program_lookup::find_program_path("docker").is_some()
     }
     /// Whether the engine that `options` name has the daemon's container;
     /// `None` when it did not say.
     pub(crate) fn container_at(&self, options: &[&str]) -> Option<bool> {
         let call = [options, &["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]].concat();
-        let (code, out) = self.docker_call(&call);
+        let (code, mut out) = self.docker_call(&call);
         if code == 0 {
             return Some(true);
+        }
+        // For a container it does not know, Docker prints an empty line and
+        // puts the reason on stderr, which `docker_call` drops for the line.
+        if out.trim().is_empty() {
+            let call: Vec<_> = call.iter().map(|arg| arg.to_string()).collect();
+            out = self.command_stderr(&call, None, 60).1;
         }
         // Missing Docker and a confirmed absent container both mean a native
         // client install. An unavailable Docker engine never means absence.
