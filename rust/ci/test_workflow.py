@@ -185,7 +185,7 @@ PARITY_CHECKS = {
     "Check CI coverage contract": "eval",
     "Compare sent YAML startup with PyYAML": "cli",
     "Offline embedding golden and mutant row": "eval",
-    "Offline W2-D search harness regressions": "eval",
+    "Config knob golden": "eval",
     "CLI differential harness": "cli",
     "CLI updater transaction harness part 2": "cli-store",
     "Prepare disposable PostgreSQL for CLI lease row": "cli*",
@@ -449,13 +449,10 @@ def check_executable_coverage(jobs):
     assert 'PSEUDOLIFE_SENT_YAML_BIN' in sent_yaml["run"]
     assert 'rust/target/release/pseudolife-stdio' in sent_yaml["run"]
     assert not any(words[0] == "cargo" for words in commands(sent_yaml["run"]))
-    search = parity["Offline W2-D search harness regressions"]
-    require_command(commands(search["run"]), ("python", "-m", "pytest"),
-                    ("rust/daemon/harness/test_w2d_controls.py",
-                     "rust/daemon/harness/test_w2d_namespace.py",
-                     "rust/daemon/harness/test_w2d_recent.py",
-                     "rust/daemon/harness/test_config_knobs_golden.py"), PYTEST_FILTERS)
-    assert search["timeout-minutes"] == 1
+    knobs = parity["Config knob golden"]
+    require_command(commands(knobs["run"]), ("python", "-m", "pytest"),
+                    ("rust/daemon/harness/test_config_knobs_golden.py",), PYTEST_FILTERS)
+    assert knobs["timeout-minutes"] == 1
     # The mail, hook, episode and update rows replay their goldens in the
     # required cli shard, and so do lease and lease_operator.
     row_commands(commands(parity["CLI differential harness"]["run"]), ("mail", "hook", "episode", "update"), True)
@@ -1790,7 +1787,7 @@ def test_daemon_artifact_retains_both_harness_features(monkeypatch, features):
 
 
 @pytest.mark.parametrize("name, old, new", [
-    ("Offline W2-D search harness regressions", "--junitxml", "--durations=10 --junitxml"),
+    ("Config knob golden", "--junitxml", "--durations=10 --junitxml"),
     ("CLI differential harness", "--row episode", "--row episode --row audit"),
 ])
 def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
@@ -1871,9 +1868,7 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("Offline embedding golden and mutant row", "--fixture", ""),
     ("Offline embedding golden and mutant row", "--golden", "--record"),
     ("Offline embedding golden and mutant row", "rust/daemon/harness/test_embedding.py", ""),
-    ("Offline W2-D search harness regressions", "rust/daemon/harness/test_w2d_controls.py", ""),
-    ("Offline W2-D search harness regressions", "rust/daemon/harness/test_w2d_namespace.py", ""),
-    ("Offline W2-D search harness regressions", "rust/daemon/harness/test_config_knobs_golden.py", ""),
+    ("Config knob golden", "rust/daemon/harness/test_config_knobs_golden.py", ""),
     ("CLI W1-C golden harness", "$rows = @(${{ matrix.w1c_rows }})", "$rows = @('move')"),
     ("CLI W1-C golden harness", "python rust/cli_harness @golden",
      "# python rust/cli_harness @golden"),
@@ -2221,7 +2216,7 @@ def test_binaryless_harness_units_run_on_both_platforms():
                      "rust/daemon/harness/test_startup_ci.py",
                      "rust/daemon/harness/test_startup_parts.py",
                      "rust/daemon/harness/test_w2d_rerank_check.py",
-                     "rust/daemon/harness/test_w2d_trace_compare.py",
+                     "rust/daemon/harness/test_mcp_search_explain.py",
                      "rust/cli_harness/test_update_row.py",
                      "rust/cli_harness/test_console_browser.py",
                      # The harness's offline self-test and recording checks

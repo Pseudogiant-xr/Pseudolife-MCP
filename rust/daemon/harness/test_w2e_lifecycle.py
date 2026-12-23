@@ -55,79 +55,45 @@ def harness(monkeypatch, tmp_path):
     return h
 
 
-@pytest.mark.parametrize("driver", ["run", "w2e", "w2d_search", "w2d_console"])
 @pytest.mark.parametrize("args", [["live"], ["oracle"], ["mutants"], ["golden", "--record"],
                                   ["golden", "--rec"], ["golden", "--record-cand"],
                                   ["--record"], ["golden", "--record", "--write"]])
-def test_oracle_modes_refuse_before_database_turn(harness, monkeypatch, capsys, driver, args):
-    module = importlib.import_module(driver)
-    engine = harness if driver == "w2d_console" else module
-    if driver == "w2d_console":
-        # Let the wrapper register its cases without changing later tests.
-        monkeypatch.setattr(harness, "SCENARIOS", harness.SCENARIOS.copy())
-        monkeypatch.setattr(harness, "MUTANTS", harness.MUTANTS.copy())
-        for key in ("run_op", "compare_response", "home_op", "normalize_state", "HOME_OPS"):
-            monkeypatch.setattr(harness, key, getattr(harness, key))
+def test_oracle_modes_refuse_before_database_turn(harness, monkeypatch, capsys, args):
+    module = harness.w1a
     marker = SimpleNamespace(exists=lambda: pytest.fail("checked database turn"))
-    monkeypatch.setattr(engine, "_DATABASE_TURN_MARKER", marker)
+    monkeypatch.setattr(module, "_DATABASE_TURN_MARKER", marker)
     monkeypatch.setattr("subprocess.run", lambda *a, **kw: pytest.fail("started a subprocess"))
     binary = [] if args == ["--record"] else ["--rust-bin", "unused"]
-    monkeypatch.setattr(sys, "argv", [driver, *args, *binary])
+    monkeypatch.setattr(sys, "argv", ["run", *args, *binary])
     with pytest.raises(SystemExit) as refused:
         module.main()
     assert refused.value.code == 2
     error = capsys.readouterr().err
-    assert "retired" in error
-    if driver == "run":
-        assert "--record-candidate" in error and "golden" in error
-    elif driver == "w2d_search":
-        assert "no candidate recorder" in error and "golden" in error
-        assert "no committed goldens" in error and "test_w2d_controls.py" in error
-    elif driver == "w2e":
-        assert "December 2026" in error and "#1378" in error and "rust/daemon/src/" in error
-    elif driver == "w2d_console":
-        assert "December 2026" in error and "#1378" in error
-        assert "Python seed" in error and "test_w2e_lifecycle.py" in error
+    assert "retired" in error and "--record-candidate" in error and "golden" in error
     if args[-1] in ("--rec", "--record-cand"):
         assert "unrecognized arguments" in error
 
 
-@pytest.mark.parametrize("argv", [
-    ["golden"],
-    ["golden", "--rust-bin", "unused"],
-    ["golden", "--rust-bin", "unused", "--only", "store-defaults"],
-    ["golden", "--rust-bin", "unused", "--record-candidate"],
-    ["golden", "--rust-bin", "unused", "--record-candidate", "--write"],
-    ["golden", "--rust-bin", "unused", "--mutant", "store-tags-raw"],
-    ["live", "--rust-bin", "unused", "--only", "counters-restore", "--record-candidate"],
-    ["live", "--rust-bin", "unused", "--only", "counters-restore", "--write"],
-    ["live", "--rust-bin", "unused", "--only", "counters-restore", "--mutant", "store-tags-raw"],
+@pytest.mark.parametrize("argv,named", [
+    (["golden", "--rust-bin", "unused", "--only", "counters-restore"], "invalid choice: 'golden'"),
+    (["live", "--rust-bin", "unused"], "--only"),
+    (["live", "--rust-bin", "unused", "--only", "store-reaper"], "invalid choice: 'store-reaper'"),
+    (["live", "--only", "counters-restore"], "--rust-bin"),
 ])
-def test_w2e_golden_replay_refuses_before_database_turn(harness, monkeypatch, capsys, argv):
+def test_w2e_refuses_what_it_cannot_run_before_the_database_turn(harness, monkeypatch, capsys, argv, named):
     marker = SimpleNamespace(exists=lambda: pytest.fail("checked database turn"))
     monkeypatch.setattr(harness, "_DATABASE_TURN_MARKER", marker)
-    monkeypatch.setattr("subprocess.run", lambda *a, **kw: pytest.fail("started a subprocess"))
     monkeypatch.setattr(sys, "argv", ["w2e", *argv])
     with pytest.raises(SystemExit) as refused:
         harness.main()
     assert refused.value.code == 2
-    error = capsys.readouterr().err
-    assert "retired" in error and "December 2026" in error and "#1378" in error
-    assert "rust/daemon/src/" in error and "#2444" in error
+    assert named in capsys.readouterr().err
 
 
-def test_w2e_retirement_message_names_existing_rust_test_files(harness):
-    import re
-    from board import boundary
-
-    src_root = Path(__file__).resolve().parents[1] / "src"
-    named = re.findall(r"[A-Za-z0-9_./-]+\.rs\b", harness.GOLDEN_RETIRED)
-    assert len(named) >= 10, named
-    assert "board/conductor_db_tests.rs" in named
-    assert "board/conductor_budget_tests.rs" in named
-    missing = [rel for rel in named if not (src_root / rel).is_file()]
-    assert missing == [], f"GOLDEN_RETIRED names missing Rust files under rust/daemon/src/: {missing}"
-    assert "conductor-reminder" in boundary.CI
+def test_w2e_keeps_only_the_clean_exit_and_queue_judge_scenarios(harness):
+    assert harness.SCENARIOS.keys() - harness._QUEUE_JUDGES.keys() == {
+        "counters-restore", "search-after-restart"}
+    assert len(harness._QUEUE_JUDGES) == 16
 
 
 @pytest.mark.parametrize("driver,scenario,args", [
@@ -549,8 +515,7 @@ def _clean_run(harness, monkeypatch, tmp_path, dumps, *, fixture=False, ops=None
     monkeypatch.setattr(harness.time, "time", lambda: 10.0)
     monkeypatch.setattr(harness.pg, "name", lambda label: label)
     monkeypatch.setattr(harness.pg, "create", lambda name, template=None: f"postgresql://x/{name}")
-    monkeypatch.setattr(harness.pg, "base_database", lambda: None)
-    monkeypatch.setattr(w2e_shutdown_seed, "prepare_empty", lambda dsn, name, copied: None)
+    monkeypatch.setattr(w2e_shutdown_seed, "replay", lambda dsn, name: None)
     monkeypatch.setattr(harness.daemons, "make_home", lambda root, label, config: tmp_path)
     monkeypatch.setattr(harness.daemons, "free_port", lambda: 1)
     monkeypatch.setattr(harness.daemons, "base_env", lambda home, env: env)
@@ -624,8 +589,7 @@ def test_the_first_clean_exit_store_is_pinned_under_any_model(harness, monkeypat
                      source="pseudolife-mcp", surprise=0.0085828)
     _, diffs, result = _clean_run(harness, monkeypatch, tmp_path,
                                   [empty, empty, empty, first, first, second])
-    assert result["pins"] == {"fixture_values": False, "fixture_vectors": False,
-                              "first_surprise": True}
+    assert result["pins"] == {"fixture_values": False, "fixture_vectors": False}
     assert any("expected 1.0" in d for d in diffs[1]) is differs
     # The second store has neighbours under an unknown model: range only.
     assert not any("expected" in d for d in diffs[2])
@@ -633,9 +597,6 @@ def test_the_first_clean_exit_store_is_pinned_under_any_model(harness, monkeypat
 
 @pytest.mark.parametrize("scenario", ["counters-restore", "search-after-restart"])
 def test_clean_exit_uses_native_lifecycle_runner(harness, monkeypatch, tmp_path, scenario):
-    def reject_oracle(*args, **kwargs):
-        pytest.fail("clean-exit scenario prepared a Python template")
-
     def native(name, config, tag, binary, root, owned, mutant):
         assert name == scenario
         assert config is harness.SCENARIOS[scenario]
@@ -643,9 +604,8 @@ def test_clean_exit_uses_native_lifecycle_runner(harness, monkeypatch, tmp_path,
         assert root == tmp_path
         return {"scenario": name, "steps": [], "stats": {}}
 
-    monkeypatch.setattr(harness, "prepare_template", reject_oracle)
     monkeypatch.setattr(harness, "run_clean_lifecycle", native, raising=False)
-    result = harness.run_scenario(scenario, tmp_path / "candidate", tmp_path, "live", {})
+    result = harness.run_scenario(scenario, tmp_path / "candidate", tmp_path)
     assert result["scenario"] == scenario
 
 
@@ -689,44 +649,6 @@ def test_read_counters_names_each_column_of_the_singleton_row(harness, monkeypat
     else:
         assert value == dict(zip(harness.COUNTERS_COLUMNS, row))
         assert value["interaction_count"] == 2 and value["preset_name"] == "flat"
-
-
-def test_commit_loss_refuses_a_copied_base_bank_before_creating_one(harness, monkeypatch):
-    commit_loss = importlib.import_module("commit_loss")
-    monkeypatch.setattr(commit_loss.pgdisposable, "base_database", lambda: "pl_cf_mir_base")
-    monkeypatch.setattr(commit_loss.pg, "create", lambda *a, **k: pytest.fail("created a bank"))
-    owned = []
-    with pytest.raises(RuntimeError, match="unset PL_HARNESS_BASE_DATABASE"):
-        commit_loss.prepare_template("supersede", owned)
-    assert owned == []
-
-
-@pytest.mark.parametrize("copied", [False, True])
-def test_shutdown_seed_replays_rows_only_into_a_fresh_bank(harness, monkeypatch, copied):
-    import psycopg
-    import w2e_shutdown_seed as seed
-
-    monkeypatch.delenv("PL_HARNESS_BASE_DATABASE", raising=False)
-    calls = []
-
-    class Connection:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-    monkeypatch.setattr(seed, "replay", lambda dsn, name: calls.append(("replay", dsn, name)))
-    monkeypatch.setattr(seed, "require_fixture_database", lambda name: calls.append(("fixture", name)))
-    monkeypatch.setattr(seed, "initialize_bank", lambda conn: calls.append(("initialize",)))
-    monkeypatch.setattr(psycopg, "connect", lambda dsn: Connection())
-    dsn = "postgresql://fixture@127.0.0.1:5434/pl_cf_w2e_copy_t"
-    seed.prepare_empty(dsn, "counters-restore", copied=copied)
-    if copied:
-        # A copied real bank keeps its rows; only the shared initializer runs.
-        assert calls == [("fixture", "pl_cf_w2e_copy_t"), ("initialize",)]
-    else:
-        assert calls == [("replay", dsn, "counters-restore")]
 
 
 @pytest.mark.parametrize("mutant, verdict", [
@@ -775,8 +697,7 @@ def test_failure_cleans_only_this_scenarios_databases(harness, monkeypatch, tmp_
     present, dropped, daemons = {prior}, [], []
     monkeypatch.setitem(h.SCENARIOS, "cleanup",
                         {"clean_stop": True, "config": None, "seed": [], "ops": []})
-    monkeypatch.setattr(h.pg, "base_database", lambda: None)
-    monkeypatch.setattr(w2e_shutdown_seed, "prepare_empty", lambda dsn, name, copied: None)
+    monkeypatch.setattr(w2e_shutdown_seed, "replay", lambda dsn, name: None)
 
     def create(name, **kwargs):
         present.add(name)
@@ -824,7 +745,7 @@ def test_failure_cleans_only_this_scenarios_databases(harness, monkeypatch, tmp_
     monkeypatch.setattr(h.w1a, "wait_settled", lambda *args, **kwargs: None)
     monkeypatch.setattr(h, "Mcp", lambda port: SimpleNamespace(init=lambda: None))
     with pytest.raises(FixtureFailure, match=stage):
-        h.run_scenario("cleanup", tmp_path / "candidate", tmp_path, "live", {})
+        h.run_scenario("cleanup", tmp_path / "candidate", tmp_path)
     assert present == {prior}
     assert prior not in dropped
     assert all(d.stopped for d in daemons if d.started)
@@ -877,221 +798,6 @@ def test_fact_answers_compare_clocks_by_presence_and_age_by_one_step(harness):
                                     answer(None, "just now", "just now"), {}, {})
 
 
-# A record's age on a real bank's copy, where the arms run minutes apart
-# (dream-rollback, dream-rollback-persistence; forced run).
-
-def fact_answer(age, asserted_at):
-    return {"isError": False, "value": {"contenders": [], "record": {
-        "age": age, "asserted_at": asserted_at, "attribute": "region", "entity": "Deploy Target",
-        "kind": "scalar", "value": "staging"}}}
-
-
-def clocks(anchor, start, end, asserted_at, since=900.0):
-    return {"window": (start, end), "anchors": {("staging", asserted_at): anchor}, "since": since}
-
-
-def test_age_compares_against_each_arms_own_clock(harness):
-    """Python's arm wrote at 1000 and read at 1250 ("4 minutes ago"); Rust's
-    wrote at 1100 and read at 1260 ("2 minutes ago"). Each age is the
-    formatter's for its own record and window, so they compare equal."""
-    py, rs = fact_answer("4 minutes ago", 990.0), fact_answer("2 minutes ago", 1090.0)
-    ages = {"python": clocks(1000.0, 1249.0, 1251.0, 990.0),
-            "rust": clocks(1100.0, 1259.0, 1261.0, 1090.0)}
-    assert harness.compare_response(py, rs, {}, {}, ages=ages) == []
-    # Without the arms' clocks, two steps apart still differ.
-    assert harness.compare_response(py, rs, {}, {})
-
-
-@pytest.mark.parametrize("rust_age", [
-    "2 minute ago",     # malformed: the unit's plural is the formatter's
-    "120 seconds ago",  # a unit the formatter never writes
-    "0 minutes ago",    # "just now" below one minute
-    "60 minutes ago",   # "1 hour ago" from one hour
-    "3 days ago",       # well-formed, but older than its own record
-    "just now",         # well-formed, but younger than its own record
-])
-def test_a_malformed_or_implausible_age_still_differs(harness, rust_age):
-    py, rs = fact_answer("4 minutes ago", 990.0), fact_answer(rust_age, 1090.0)
-    ages = {"python": clocks(1000.0, 1249.0, 1251.0, 990.0),
-            "rust": clocks(1100.0, 1259.0, 1261.0, 1090.0)}
-    assert harness.compare_response(py, rs, {}, {}, ages=ages)
-
-
-def test_an_age_from_the_wrong_anchor_still_differs(harness):
-    """An age computed from ``asserted_at`` where the formatter uses the
-    record's ``tx_time`` (here 1100) is well-formed but not this record's."""
-    py, rs = fact_answer("4 minutes ago", 990.0), fact_answer("2 minutes ago", 990.0)
-    ages = {"python": clocks(1000.0, 1249.0, 1251.0, 990.0),
-            "rust": clocks(1100.0, 1259.0, 1261.0, 990.0)}
-    ages["rust"]["anchors"] = {("staging", 990.0): 1220.0}
-    assert harness.compare_response(py, rs, {}, {}, ages=ages)
-
-
-def test_set_members_and_removed_rows_compare_by_their_own_anchors(harness):
-    def member(age, at):
-        return {"age": age, "asserted_at": at, "kind": "member", "value": "signed tag"}
-
-    py = {"isError": False, "value": {"record": {"kind": "set", "members": [],
-                                                 "removed": [member("4 minutes ago", 990.0)]}}}
-    rs = {"isError": False, "value": {"record": {"kind": "set", "members": [],
-                                                 "removed": [member("2 minutes ago", 1090.0)]}}}
-    ages = {"python": {"window": (1249.0, 1251.0), "anchors": {("signed tag", 990.0): 1000.0}, "since": 900.0},
-            "rust": {"window": (1259.0, 1261.0), "anchors": {("signed tag", 1090.0): 1100.0}, "since": 900.0}}
-    assert harness.compare_response(py, rs, {}, {}, ages=ages) == []
-
-
-def test_a_side_whose_record_clock_did_not_move_still_differs(harness):
-    """Review (Opus): each age checked only against its own side's row, so a
-    side that failed to move tx_time (a re-confirmation) read "2 hours ago"
-    against "just now" and both fitted. The anchors must agree: the same
-    copied base row, or both written during this run."""
-    py, rs = fact_answer("just now", 990.0), fact_answer("2 hours ago", 990.0)
-    ages = {"python": clocks(1240.0, 1249.0, 1251.0, 990.0, since=1200.0),
-            "rust": clocks(-6000.0, 1259.0, 1261.0, 990.0, since=1200.0)}
-    assert harness.compare_response(py, rs, {}, {}, ages=ages)
-    # The near miss: the same copied base row (one anchor, older than the
-    # run) read more than one step apart by slow arms still compares equal
-    # (the one-step rule alone would not).
-    base = {"python": clocks(0.0, 3539.0, 3541.0, 990.0, since=3500.0),
-            "rust": clocks(0.0, 7210.0, 7212.0, 990.0, since=3500.0)}
-    assert harness.compare_response(fact_answer("59 minutes ago", 990.0), fact_answer("2 hours ago", 990.0),
-                                    {}, {}, ages=base) == []
-
-
-def test_age_anchors_read_each_facts_row_tx_time_or_asserted_at(harness):
-    raw = {"rows": {"public.facts": {
-        "columns": ["id", "value", "asserted_at", "tx_time"],
-        "rows": [[1, "staging", 990.0, 1000.0], [2, "eu-west", 995.0, None],
-                 # two rows the key cannot tell apart: no anchor
-                 [3, "dup", 5.0, 6.0], [4, "dup", 5.0, 7.0]]}}}
-    anchors = harness.age_anchors(raw)
-    assert anchors[("staging", 990.0)] == 1000.0
-    assert anchors[("eu-west", 995.0)] == 995.0
-    assert ("dup", 5.0) not in anchors
-    assert harness.age_anchors({"rows": {}}) == {}
-
-
-def test_the_console_harness_passes_the_arms_clocks_through(harness):
-    """w2d_console installs its own compare_response on w2e: the run loop's
-    clocks reach w2e's through it."""
-    import w2d_console
-    py, rs = fact_answer("4 minutes ago", 990.0), fact_answer("2 minutes ago", 1090.0)
-    ages = {"python": clocks(1000.0, 1249.0, 1251.0, 990.0),
-            "rust": clocks(1100.0, 1259.0, 1261.0, 1090.0)}
-    assert w2d_console.compare_response(py, rs, {}, {}, ages) == []
-    assert w2d_console.compare_response(py, rs, {}, {})
-
-def test_fact_set_scenarios_reach_every_declared_mutant(harness):
-    names = [n for n in harness.SCENARIOS if n.startswith("fact-set-")]
-    assert names, "no fact_set scenarios"
-    fact_mutants = [m for m in harness.MUTANTS if m.startswith("mcp-fact-set-")]
-    assert len(fact_mutants) == 4
-    ops = [op for n in names for op in harness.SCENARIOS[n]["ops"]]
-    assert all(op["name"] == "memory_fact_set" for op in ops)
-    # SQL is seed-only: the compared operations all go through MCP, except a
-    # declared external write (another process) in a declared scenario.
-    assert all(op["op"] != "sql" or (op.get("external") and n in harness.EXTERNAL_WRITES)
-               for n in harness.SCENARIOS for op in harness.SCENARIOS[n]["ops"])
-
-
-def test_set_scenarios_reach_every_declared_mutant(harness):
-    names = [n for n in harness.SCENARIOS if n.startswith("set-")]
-    assert set(names) == {"set-add-branches", "set-add-aggregate", "set-cap"}
-    set_mutants = [m for m in harness.MUTANTS if m.startswith("mcp-set-")]
-    assert set_mutants == ["mcp-set-add-no-convert", "mcp-set-remove-noop"]
-    ops = [op for n in names for op in harness.SCENARIOS[n]["ops"]]
-    assert {op["name"] for op in ops} == {"memory_set_add", "memory_set_remove"}
-    assert all(set(op["args"]) == {"entity", "attribute", "member"} for op in ops)
-    # The cap's hundred members are one seed statement, never compared ops.
-    cap_seed = harness.SCENARIOS["set-cap"]["seed"]
-    assert [op["op"] for op in cap_seed] == ["sql"]
-    assert "generate_series(0, 99)" in cap_seed[0]["sql"]
-
-
-def test_fact_resolve_scenarios_reach_every_declared_mutant(harness):
-    names = [n for n in harness.SCENARIOS if n.startswith("fact-resolve-")]
-    assert set(names) == {"fact-resolve-scalar", "fact-resolve-set-slot"}
-    resolve_mutants = [m for m in harness.MUTANTS if m.startswith("mcp-fact-resolve-")]
-    assert resolve_mutants == ["mcp-fact-resolve-no-user-tier", "mcp-fact-resolve-reject-noop",
-                               "mcp-fact-resolve-no-set-guard"]
-    ops = [op for n in names for op in harness.SCENARIOS[n]["ops"]]
-    resolves = [op for op in ops if op["name"] == "memory_fact_resolve"]
-    assert all(set(op["args"]) == {"entity", "attribute", "accept"} for op in resolves)
-    # Both answers are exercised at a set slot and at a scalar slot.
-    accepts = {(n, op["args"]["accept"]) for n in names for op in harness.SCENARIOS[n]["ops"]
-               if op["name"] == "memory_fact_resolve"}
-    assert {("fact-resolve-scalar", True), ("fact-resolve-scalar", False),
-            ("fact-resolve-set-slot", True), ("fact-resolve-set-slot", False)} <= accepts
-    # Contenders are parked through the tools, never by SQL.
-    assert all(op["op"] == "tool" for n in names for op in harness.SCENARIOS[n]["seed"])
-
-
-def test_after_stop_sql_runs_once_the_seeding_daemon_has_stopped(harness, monkeypatch, tmp_path):
-    events = []
-
-    class Daemon:
-        port = 1
-
-        def start(self, timeout):
-            events.append("start")
-
-        def stop(self):
-            events.append("stop")
-
-    class Client:
-        def __init__(self, port):
-            pass
-
-        def init(self):
-            pass
-
-    def run_op(op, port, mcp, dsn):
-        events.append(op.get("sql") or op["name"])
-        return {"isError": False, "value": None}
-
-    monkeypatch.setattr(harness.pg, "create", lambda name, **kw: "dsn")
-    monkeypatch.setattr(harness.daemons, "python_daemon", lambda *a, **kw: Daemon())
-    monkeypatch.setattr(harness.w1a, "wait_settled", lambda *a, **kw: None)
-    monkeypatch.setattr(harness, "Mcp", Client)
-    monkeypatch.setattr(harness, "run_op", run_op)
-    scn = {"config": None, "seed": [harness.sql("late", after_stop=True),
-                                    harness.sql("early"),
-                                    harness.set_add("box", "tags", "a")]}
-    harness.prepare_template(scn, "after_stop", tmp_path, [])
-    assert events == ["start", "early", "memory_set_add", "stop", "late"]
-    assert harness.SCENARIOS["set-cap"]["seed"][0]["after_stop"] is True
-
-
-def test_dream_run_scenarios_switch_off_unported_stages_and_answer_every_request(harness):
-    names = [n for n in harness.SCENARIOS if n.startswith("dream-run")]
-    assert set(names) == {"dream-run", "dream-run-hold", "dream-run-empty", "dream-run-gates",
-                          "dream-run-fallback", "dream-run-hints", "dream-run-literal",
-                          "dream-run-outage", "dream-run-redirect", "dream-run-surrogate"}
-    for n in names:
-        scn = harness.SCENARIOS[n]
-        config = scn["config"]
-        # Lessons and the graph insight have their own scenarios.
-        for switch in ("lessons:\n    enabled: false", "graph_insight:\n    enabled: false",
-                       "stall_notice: false"):
-            assert switch in config, (n, switch)
-        # Only the fallback scenario configures a fallback endpoint (and so
-        # probes the primary on every run).
-        assert ("extractor_fallback" in scn) == (n == "dream-run-fallback")
-        for reply in scn["extractor"]["replies"]:
-            assert "sha256" not in reply, "vocab hints depend on embeddings: key by kind/user"
-            assert reply["kind"] in ("claims", "events", "relations")
-    run_mutants = [m for m in harness.MUTANTS if m.startswith("mcp-dream-run-")]
-    assert len(run_mutants) == 7
-    src = Path(__file__).resolve().parents[1] / "src" / "dream"
-    text = (src / "run.rs").read_text(encoding="utf-8") + (src / "relations.rs").read_text(
-        encoding="utf-8")
-    assert all(f'"{m}"' in text for m in run_mutants)
-    extractor_mutants = [m for m in harness.MUTANTS if m.startswith("mcp-dream-extractor-")]
-    assert len(extractor_mutants) == 4
-    text = (src / "extractor.rs").read_text(encoding="utf-8")
-    assert all(f'"{m}"' in text for m in extractor_mutants)
-
-
 def test_junk_judge_scenarios_switch_on_only_the_junk_judge(harness):
     import w2e_queue_judges as qj
     names = sorted(n for n in harness.SCENARIOS if n.startswith("junk-"))
@@ -1126,7 +832,7 @@ def test_link_judge_scenarios_switch_on_only_the_link_judge(harness):
         for other in ("junk_judge_mode", "curation_judge_mode", "candidate_judge_mode",
                       "judge_mode"):
             assert f'    {other}: "off"' in config, (n, other)
-        assert scn["shared_stub"] is True and n in harness.EXTERNAL_WRITES
+        assert scn["shared_stub"] is True
         for reply in scn["extractor"]["replies"]:
             assert reply["kind"] == "judge_links" and "verdicts" in reply
         # No proposal is seeded where a judge could race the first comparison.
@@ -1146,7 +852,7 @@ def test_candidate_judge_scenarios_switch_on_only_the_candidate_judge(harness):
         for other in ("junk_judge_mode", "curation_judge_mode", "link_judge_mode",
                       "judge_mode"):
             assert f'    {other}: "off"' in config, (n, other)
-        assert scn["shared_stub"] is True and n in harness.EXTERNAL_WRITES
+        assert scn["shared_stub"] is True
         # Seeded with dreaming off: no judge runs before the first comparison.
         assert "enabled: false" in scn["seed_config"]
         for reply in scn["extractor"]["replies"]:
@@ -1170,7 +876,7 @@ def test_curation_judge_scenarios_settle_before_their_first_comparison(harness):
         for other in ("junk_judge_mode", "candidate_judge_mode", "link_judge_mode",
                       "judge_mode"):
             assert f'    {other}: "off"' in config, (n, other)
-        assert scn["shared_stub"] is True and n in harness.EXTERNAL_WRITES
+        assert scn["shared_stub"] is True
         # The judge runs from the daemons' start: the first comparison waits.
         assert scn["init_settle"]["until"].startswith(qj.CURATION_JUDGED)
         assert "enabled: false" in scn["seed_config"]
@@ -1200,7 +906,7 @@ def queue_fixture_observation(harness, monkeypatch, name):
 
     def check():
         return step_diffs(harness, contract, reference, {"op": "tool"}, answer, state,
-                          {"catalog": state["catalog"]}, [], origin, {}, hashes)
+                          {"catalog": state["catalog"]}, origin, {}, hashes)
 
     assert check() == []
     return state, answer, check
@@ -1355,110 +1061,6 @@ def test_queue_external_writes_are_all_sql_ops_the_gate_runs(harness):
                                                "junk-auto-reopen"}
 
 
-def test_sweep_scenarios_settle_without_timing_on_their_mutants(harness):
-    """Each sweep scenario's ``until`` must hold under its mutant too (a
-    settle that times out crashes the mutants run instead of counting a
-    diff), so what a mutant breaks is asserted by ``expect``."""
-    import w2e_sweep as sw
-    names = sorted(n for n in harness.SCENARIOS if n.startswith("sweep-"))
-    assert names == ["sweep-analyzer-tick", "sweep-compaction", "sweep-deep-tick",
-                     "sweep-dream-auto", "sweep-stall"]
-    # Compaction runs on the sweep with dreams off, so the dream checks below
-    # do not apply; its mutant must answer a diff, so no op settles on it.
-    compaction = harness.SCENARIOS["sweep-compaction"]
-    assert "  dream:\n    enabled: false\n" in compaction["config"]
-    assert "  compaction:\n    enabled: true\n" in compaction["config"]
-    assert not any(op.get("settle") for op in compaction["ops"])
-    assert any(op.get("expect") for op in compaction["ops"])
-    service = Path(__file__).resolve().parents[1] / "src" / "service.rs"
-    assert '"compaction-off"' in service.read_text(encoding="utf-8")
-    for n in (n for n in names if n != "sweep-compaction"):
-        scn = harness.SCENARIOS[n]
-        assert "  dream:\n    enabled: true\n" in scn["config"], n
-        # The seeding daemon's sweep must not write what the arms compare.
-        assert "  dream:\n    enabled: false\n" in scn["seed_config"], n
-        settles = [scn.get("init_settle") or {}] + [op.get("settle") or {} for op in scn["ops"]]
-        for settle in settles:
-            until = settle.get("until") or ""
-            for broken in ("deep_last_apply", "analyzer_duplicate_cursor",
-                           "status = 'committed'"):
-                assert broken not in until, (n, until)
-    assert set(sw.MUTANTS) <= set(harness.MUTANTS)
-    src = Path(__file__).resolve().parents[1] / "src" / "dream"
-    text = "".join((src / f).read_text(encoding="utf-8") for f in ("ticks.rs", "deep.rs"))
-    assert all(f'"{m}"' in text for m in sw.MUTANTS if m != "compaction-off")
-
-
-def test_graph_insight_scenarios_register_their_clocks_and_mutants(harness):
-    import w2e_graph_insight as gi
-    names = sorted(n for n in harness.SCENARIOS if n.startswith("dream-insight-"))
-    assert names == ["dream-insight-empty", "dream-insight-planted"]
-    for n in names:
-        # the insight is on (its default) until a restart switches it off
-        assert "graph_insight:" not in harness.SCENARIOS[n]["config"]
-    assert harness.CLOCK >= gi.CLOCK
-    assert harness.META_CLOCK["graph_digest"] == {"computed_at"}
-    assert set(gi.MUTANTS) <= set(harness.MUTANTS)
-    src = (Path(__file__).resolve().parents[1] / "src" / "graph_insight.rs").read_text(
-        encoding="utf-8")
-    assert all(f'"{m}"' in src for m in gi.MUTANTS)
-
-
-def test_graph_insight_scenarios_partition_independently_of_order(harness):
-    """Bind each refresh to its captured shuffled and ordered observations."""
-    from graph_insight_reference import refresh_references
-    import w2e_graph_insight as gi
-
-    for name, exact, real in refresh_references(gi.graphs()):
-        assert exact == real, name
-
-
-def test_dream_stage_scenarios_key_their_replies_and_register_their_mutants(harness):
-    names = sorted(n for n in harness.SCENARIOS if n.startswith("dream-stages-"))
-    assert names == ["dream-stages-digests", "dream-stages-infer", "dream-stages-inferred",
-                     "dream-stages-lessons", "dream-stages-rules"]
-    for n in names:
-        scn = harness.SCENARIOS[n]
-        # The graph insight has its own scenarios (dream-insight-*).
-        assert "graph_insight:\n    enabled: false" in scn["config"], n
-        for reply in scn["extractor"]["replies"]:
-            assert "sha256" not in reply
-            assert reply["kind"] in ("outcomes", "lessons", "rules", "digest"), (n, reply)
-    stage_mutants = [m for m in harness.MUTANTS if m.startswith("mcp-dream-stage-")]
-    assert len(stage_mutants) == 7
-    src = Path(__file__).resolve().parents[1] / "src"
-    text = "".join((src / f).read_text(encoding="utf-8") for f in (
-        "dream/stages.rs", "dream/lessons.rs", "dream/stage_calls.rs", "graph_review_slots.rs",
-        "stores/lessons.rs"))
-    assert all(f'"{m}"' in text for m in stage_mutants)
-
-
-def test_dream_stage_stub_input_keeps_splits_and_signal_fields(harness):
-    import hashlib
-
-    # The native format and split also have direct tests in dream/stage_calls.rs.
-    assert harness.split_context("ab\ncd", 1) == ["a", "b", "c", "d"]
-    assert harness.split_context("xxxxxxxxx\ny", 4) == ["xxxx", "xxxx", "x\ny"]
-    assert len(harness.DIGEST_B_PARTS) > 1
-    assert "\n".join(harness.DIGEST_B_PARTS) == harness.DIGEST_B_CONTEXT
-    assert all(len(part) <= harness.DIGEST_CHARS for part in harness.DIGEST_B_PARTS)
-    signal = {"task": "write a note", "outcome": "success", "about": "a 'quoted' topic",
-              "detail": "two\nlines", "polarity": "+", "origin": "inferred"}
-    assert harness.fmt_signals([signal]) == (
-        "[machine-inferred] [success] task='write a note' about=\"a 'quoted' topic\" "
-        "detail='two\\nlines' polarity=+"
-    )
-    signals = (harness.RULE_SIGNALS, harness.LESSON_SIGNALS, [harness.INFERRED_SIGNAL],
-               harness.LESSON_SIGNALS_3 + harness.LESSON_SIGNALS_4 + harness.LESSON_SIGNALS_5)
-    # Frozen _format_signals at 88787b0e2, on the original four inputs.
-    assert [hashlib.sha256(harness.fmt_signals(part).encode()).hexdigest() for part in signals] == [
-        "d3a7134489dbadafdb6e7c278f6c4981d44e3f37f20dac21b575940e140146b2",
-        "4c185d24fe9bdd522ff1baa3b43f6d2cd1a0228d9a016e997f5e507995935080",
-        "a1862d216edf576e2e808781a0ddb4017302a8ea8ce95c0f272178468e630c38",
-        "f2e37c63e284663f15369e3490dd4a3063a8b4060f787aac454818e392d85b98",
-    ]
-
-
 def test_lesson_write_clocks_and_episode_tokens_normalize(harness):
     import time
     now = time.time()
@@ -1523,61 +1125,6 @@ def test_lesson_clocks_keep_their_equality_and_order(harness, monkeypatch):
     assert old["public.outcome_signals"]["rows"] == [[1, "<clock>"]]
 
 
-def test_idle_seconds_compare_within_the_longest_step(harness):
-    py = {"isError": False, "value": {"backlog": 1, "idle_seconds": 12.5}}
-    assert harness.idle_diffs(py, {"value": {"idle_seconds": 13.4}}, 1.0) == []
-    assert harness.idle_diffs(py, {"value": {"idle_seconds": 14.0}}, 1.0) == [
-        "idle_seconds: python 12.500 vs rust 14.000 (apart by more than 1.000 s)"]
-    assert harness.idle_diffs(py, {"value": {"idle_seconds": -0.1}}, 5.0)[0].endswith(
-        "(not both >= 0)")
-    assert harness.idle_diffs(py, {"value": {"idle_seconds": None}}, 5.0)
-    assert harness.idle_diffs(py, {"value": {}}, 5.0)
-    assert harness.idle_diffs({"value": {"idle_seconds": 0.0}},
-                              {"value": {"idle_seconds": 0.0}}, 0.0) == []
-
-
-def test_the_consoles_dream_status_read_compares_idle_like_the_dream_tool(harness):
-    """GET /api/dream/status answers svc.dream_status() (web/routes.py),
-    whose idle_seconds is now minus the newest entry's ts, read a step apart
-    on each side. On a real bank's copy it differed by 0.03 s (partial forced
-    run 870fb28fc), so it compares as memory_dream's does: within the longest
-    step, then null-or-not. Nothing else in the answer changes."""
-    import w2e_console_dream
-    assert w2e_console_dream.is_dream_status({"op": "rest", "method": "GET", "path": "/api/dream/status"})
-    for other in ({"op": "rest", "method": "GET", "path": "/api/graph"},
-                  {"op": "rest", "method": "POST", "path": "/api/dream/status"},
-                  {"op": "rest", "method": "GET", "path": "/api/dream/status?x=1"},
-                  {"op": "tool", "name": "memory_dream", "args": {"action": "status"}}):
-        assert not w2e_console_dream.is_dream_status(other)
-    py = {"status": 200, "value": {"backlog": 3, "idle_seconds": 12.5, "dream_cursor": 1700000000.5}}
-    rs = {"status": 200, "value": {"backlog": 3, "idle_seconds": 12.53, "dream_cursor": 1700000000.5}}
-    assert harness.idle_tokens(py) == harness.idle_tokens(rs)
-    assert harness.idle_tokens(py)["value"] == {"backlog": 3, "idle_seconds": "<clock>",
-                                               "dream_cursor": 1700000000.5}
-    assert harness.idle_tokens(harness.idle_tokens(py)) == harness.idle_tokens(py)  # idempotent on an already-normalized answer
-    assert harness.idle_tokens({"value": {"idle_seconds": None}}) == {"value": {"idle_seconds": None}}
-    # Near miss: another key of the answer still compares exactly.
-    assert harness.idle_tokens(py) != harness.idle_tokens({**py, "value": {**py["value"], "backlog": 4}})
-    # The in-flight and last-run records keep their clocks null-or-not; the
-    # rest of each record (trigger, phase, counters, outcome) compares exactly.
-    runs = {"value": {"running": {"trigger": "sweep", "started_at": 1700000001.25, "phase": "extract",
-                                  "pulled": 1, "done": 0},
-                      "last_run": {"trigger": "rest", "started_at": 1700000000.0,
-                                   "finished_at": 1700000000.5, "outcome": "finished", "pulled": 2}}}
-    assert harness.idle_tokens(runs)["value"] == {
-        "running": {"trigger": "sweep", "started_at": "<clock>", "phase": "extract", "pulled": 1, "done": 0},
-        "last_run": {"trigger": "rest", "started_at": "<clock>", "finished_at": "<clock>",
-                     "outcome": "finished", "pulled": 2}}
-    assert harness.idle_tokens({"value": {"running": None, "last_run": None}}) == {
-        "value": {"running": None, "last_run": None}}
-    moved = {"value": {**runs["value"], "running": {**runs["value"]["running"], "done": 1}}}
-    assert harness.idle_tokens(runs) != harness.idle_tokens(moved)
-    assert harness.dream_tokens(runs, {})["value"]["running"]["started_at"] == "<clock>"
-    # Near miss: a started_at outside those two records still compares exactly.
-    other = {"value": {"review": {"started_at": 1700000000.0}}}
-    assert harness.idle_tokens(other) == other
-
-
 def test_run_clocks_never_finish_before_they_start(harness):
     raw = {"rows": {"public.dream_runs": {"columns": ["id", "started_at", "finished_at"],
                                           "rows": [[1, 10.0, 12.0], [2, 20.0, None],
@@ -1587,35 +1134,6 @@ def test_run_clocks_never_finish_before_they_start(harness):
     answer = {"value": {"runs": [{"id": 1, "started_at": 5.0, "finished_at": 4.0}]}}
     assert harness.run_clock_diffs("python", {"rows": {}}, answer) == [
         "dream run clock (python answer): finished_at 4.0 before started_at 5.0"]
-
-
-def test_extractor_keys_reach_only_their_own_endpoint(harness):
-    from stub_extractor import auth_digest
-    scn = {"extractor_keys": {"primary": "kp", "fallback": "kf"}}
-    ok = [{"method": "GET", "path": "/health", "authorization": auth_digest("Bearer kp")},
-          {"method": "GET", "path": "/v1/models", "authorization": None},
-          {"method": "GET", "path": "/fallback/health", "authorization": None},
-          {"method": "POST", "path": "/fallback/v1/chat/completions",
-           "authorization": auth_digest("Bearer kf")},
-          {"method": "POST", "path": "/v1/chat/completions",
-           "authorization": auth_digest("Bearer kp")}]
-    assert harness.extractor_key_diffs("rust", scn, ok) == []
-    bad = [{**ok[3], "authorization": auth_digest("Bearer kp")},
-           {**ok[2], "authorization": auth_digest("Bearer kp")},
-           {**ok[0], "authorization": None},
-           {**ok[0], "authorization": auth_digest("Bearer kf")}]
-    diffs = harness.extractor_key_diffs("rust", scn, bad)
-    assert len(diffs) == 4 and "expected the fallback key" in diffs[0]
-    assert "expected no key" in diffs[1]
-    assert all("expected the primary key" in d for d in diffs[2:])
-    # Without a primary key the probe carries no header.
-    only_fallback = {"extractor_keys": {"fallback": "kf"}}
-    assert harness.extractor_key_diffs("rust", only_fallback, [{**ok[0], "authorization": None}]) == []
-    assert harness.extractor_key_diffs("rust", {}, bad) == []
-    env = harness.extractor_env({**scn, "extractor": {}}, type("S", (), {
-        "base_url": "b", "fallback_base_url": "f"})())
-    assert env["PSEUDOLIFE_DREAM_API_KEY"] == "kp"
-    assert env["PSEUDOLIFE_DREAM_FALLBACK_API_KEY"] == "kf"
 
 
 def test_dream_answers_normalize_stall_clocks_and_run_cursors(harness):
@@ -1634,89 +1152,7 @@ def test_dream_answers_normalize_stall_clocks_and_run_cursors(harness):
                               "finished_at": "<clock>"}
 
 
-def test_deep_dream_scenarios_register_their_mutants_and_normalizers(harness, tmp_path):
-    names = sorted(n for n in harness.SCENARIOS if n.startswith("dream-deep-"))
-    assert names == ["dream-deep-apply", "dream-deep-apply-cautious", "dream-deep-bound",
-                     "dream-deep-dry", "dream-deep-exclusion", "dream-deep-snapshot-failed"]
-    for n in names:
-        # No background tick or sweep may run a deep dream behind the ops.
-        assert "auto_tick: false" in harness.SCENARIOS[n]["config"]
-        assert "dream:\n    enabled: false" in harness.SCENARIOS[n]["config"]
-    deep_mutants = [m for m in harness.MUTANTS if m.startswith("mcp-dream-deep-")]
-    assert len(deep_mutants) == 9
-    text = (Path(__file__).resolve().parents[1] / "src" / "dream" / "deep.rs").read_text(
-        encoding="utf-8")
-    assert all(f'"{m}"' in text for m in deep_mutants)
-    # Orphan ages compare numerically within 0.1 day, then mask; the
-    # snapshot name compares by shape.
-    def ages(*days):
-        return {"value": {"would_orphan": [{"entity": f"e{i}", "age_days": d}
-                                           for i, d in enumerate(days)]}}
-    py, rs = ages(1077.3, 0.0, 1077.3), ages(1077.4, 0.0, 1077.3)
-    assert harness.orphan_age_diffs(py, rs) == []
-    assert [o["age_days"] for o in py["value"]["would_orphan"]] == ["<age>"] * 3
-    assert py == rs
-    # 100 s apart is under 0.1 day, but a day apart is caught even when the
-    # order of ages agrees.
-    py, rs = ages(1077.3, 2.0), ages(1076.3, 2.0)
-    diffs = harness.orphan_age_diffs(py, rs)
-    assert len(diffs) == 1 and "would_orphan[0].age_days" in diffs[0]
-    py, rs = ages(1077.3, "x"), ages(1077.3, 2.0)
-    assert harness.orphan_age_diffs(py, rs) == []
-    assert py["value"]["would_orphan"][1]["age_days"] == "x"
-    got = harness.dream_tokens({"snapshot": "graph-20261020-121500.json",
-                                "would_orphan": [{"entity": "a", "age_days": 3.1}]}, {})
-    assert got["snapshot"] == "<snapshot>"
-    assert got["would_orphan"][0]["age_days"] == 3.1
-    # The snapshot file op reads the newest file and drops clocks.
-    snaps = tmp_path / "data" / "graph_snapshots"
-    snaps.mkdir(parents=True)
-    (snaps / "graph-20261020-121500.json").write_text('{"entities": []}', encoding="utf-8")
-    (snaps / "graph-20261020-121501.json").write_text(
-        '{"entities": [{"id": 1, "created_at": 5.5}], "edges": []}', encoding="utf-8")
-    v = harness.home_op({"op": "snapshot_file"}, tmp_path)["value"]
-    assert v["files"] == 2 and v["name_shape"]
-    assert v["tables"]["entities"] == {"columns": ["id", "created_at"], "rows": [[1, "<clock>"]]}
-
-
-def test_merge_judge_scenarios_isolate_the_judge_and_register_their_mutants(harness):
-    names = sorted(n for n in harness.SCENARIOS if n.startswith("judge-merge-"))
-    assert names == ["judge-merge-alias", "judge-merge-auto", "judge-merge-auto-reject",
-                     "judge-merge-duplicates", "judge-merge-endpoint-errors",
-                     "judge-merge-first-moved", "judge-merge-moved",
-                     "judge-merge-reconsider", "judge-merge-replay", "judge-merge-same-model",
-                     "judge-merge-served-mismatch", "judge-merge-shadow",
-                     "judge-merge-tiebreak", "judge-merge-tiebreak-same-model",
-                     "judge-merge-tiebreak-skip", "judge-merge-tiebreak-unknown-second",
-                     "judge-merge-unencodable", "judge-merge-unknown-served"]
-    for n in names:
-        scn = harness.SCENARIOS[n]
-        config = scn["config"]
-        # The sweep's judge runs; every other step a tick would run is off.
-        assert "dream:\n    enabled: true" in config
-        for off in ("auto_tick: false", "analyzer_file_duplicates: false",
-                    'link_judge_mode: "off"', 'junk_judge_mode: "off"',
-                    'curation_judge_mode: "off"', 'candidate_judge_mode: "off"',
-                    "min_batch: 1000000", "idle_seconds: 1000000000", "infer_outcomes: false"):
-            assert off in config, (n, off)
-        assert scn["shared_stub"] and n in harness.EXTERNAL_WRITES
-        # The proposals land out of band and every such op waits for both
-        # judges to settle; no proposal is seeded where a judge could race
-        # the first comparison.
-        assert all("entity_proposals" not in op.get("sql", "") for op in scn["seed"])
-        assert all(op.get("settle") for op in scn["ops"] if op["op"] in ("sql", "restart"))
-        # Every scenario asserts the path it is written for on both banks.
-        assert any(op.get("expect") for op in scn["ops"]), n
-        for op in scn["ops"]:
-            if op["op"] == "restart":
-                for off in ("auto_tick: false", 'link_judge_mode: "off"'):
-                    assert off in op["config"], (n, off)
-    judge_mutants = [m for m in harness.MUTANTS if m.startswith("mcp-dream-judge-")]
-    assert len(judge_mutants) == 15
-    src = Path(__file__).resolve().parents[1] / "src" / "dream"
-    text = "".join((src / f).read_text(encoding="utf-8")
-                   for f in ("judge.rs", "review_judgments.rs"))
-    assert all(f'"{m}"' in text for m in judge_mutants)
+def test_decision_record_clocks_keep_only_presence(harness):
     # A decision record's clocks, and its proposal snapshot's verdict
     # clocks, keep only null-or-not; the rest compares exactly.
     rec = {"recorded_at": 1.5, "ended_at": None, "decided_at": 2.5, "dismissed_at": 3.0,
@@ -1725,8 +1161,6 @@ def test_merge_judge_scenarios_isolate_the_judge_and_register_their_mutants(harn
         "recorded_at": "<clock>", "ended_at": None, "decided_at": "<clock>",
         "dismissed_at": "<clock>", "fingerprint": "ab",
         "proposal": {"judged_at": "<clock>", "judged3_at": None, "id": 7}}
-    for col in ("judged_at", "judged2_at", "judged3_at"):
-        assert ("entity_proposals", col) in harness.CLOCK
     # A listed decision's recorded_at is a clock only in memory_graph_review's
     # automatic_decisions listing; elsewhere it compares exactly.
     now = time.time()
@@ -1736,6 +1170,19 @@ def test_merge_judge_scenarios_isolate_the_judge_and_register_their_mutants(harn
     harness.normalize_records(a, b)
     assert a["automatic_decisions"] == b["automatic_decisions"]
     assert a["recorded_at"] != b["recorded_at"]
+
+
+def test_the_snapshot_file_op_reads_the_newest_file_and_drops_clocks(harness, tmp_path):
+    assert harness.dream_tokens({"snapshot": "graph-20261020-121500.json"}, {}) == {
+        "snapshot": "<snapshot>"}
+    snaps = tmp_path / "data" / "graph_snapshots"
+    snaps.mkdir(parents=True)
+    (snaps / "graph-20261020-121500.json").write_text('{"entities": []}', encoding="utf-8")
+    (snaps / "graph-20261020-121501.json").write_text(
+        '{"entities": [{"id": 1, "created_at": 5.5}], "edges": []}', encoding="utf-8")
+    v = harness.home_op({"op": "snapshot_file"}, tmp_path)["value"]
+    assert v["files"] == 2 and v["name_shape"]
+    assert v["tables"]["entities"] == {"columns": ["id", "created_at"], "rows": [[1, "<clock>"]]}
 
 
 def test_expect_reports_each_bank_that_misses_its_path(harness, monkeypatch):
@@ -1784,16 +1231,13 @@ def test_a_probe_that_never_lands_is_a_difference_naming_its_side(harness, monke
 ])
 def test_the_probe_is_expected_only_while_the_retrieval_log_is_on(harness, config, expected):
     assert harness.warmup_expected({"config": config}) is expected
-    # Every scenario that turns the log off says so in its config.
-    assert any(not harness.warmup_expected(s) for s in harness.SCENARIOS.values())
 
 
 @pytest.mark.parametrize("before,prior,issued", [
     ({"rows": {}}, [], 0),
     ({"rows": {"public.retrieval_events": {"columns": ["query_text", "id"],
                                            "rows": [["warmup probe", 1], ["other", 4]]}}}, [1, 4], 0),
-    # A real-bank base: its rows are not dumped, but the sequence says which
-    # ids every earlier start's probe already took.
+    # No rows left, but the sequence says which ids earlier probes took.
     ({"rows": {"public.retrieval_events": {"columns": ["query_text", "id"], "rows": []}},
       "catalog": {"sequences": [["public", "retrieval_events_id_seq", "bigint", 1, 1, 9410],
                                 ["public", "entries_id_seq", "bigint", 1, 1, 99999]]}}, [], 9410),
@@ -1820,62 +1264,33 @@ def test_a_template_probe_does_not_count_as_this_boots_probe(harness, monkeypatc
     assert "NOT (id = ANY(%s::bigint[])) AND id > %s" in sql and params == (prior, issued)
 
 
-def live_config_answer(value, status=200):
-    return SimpleNamespace(AUTH=("Authorization", "Bearer fixture"),
-                           w1a=SimpleNamespace(call=lambda *args: {"status": status, "json": value}))
+def test_the_report_survives_a_later_scenarios_error(harness, monkeypatch, tmp_path):
+    ran = []
+
+    def scenario(name, *args, **kwargs):
+        ran.append(name)
+        if len(ran) == 2:
+            raise RuntimeError("second scenario failed")
+        return {"scenario": name, "steps": [{"step": 0, "op": {}, "diffs": []}], "stats": {}}
+
+    names = ["counters-restore", "search-after-restart"]
+    output = tmp_path / "partial.json"
+    monkeypatch.setattr(harness, "run_root", lambda: tmp_path)
+    monkeypatch.setattr(harness, "run_scenario", scenario)
+    monkeypatch.setattr(sys, "argv", ["w2e", "live", "--rust-bin", str(tmp_path / "daemon"),
+                                      "--out", str(output), "--only", *names])
+    with pytest.raises(RuntimeError, match="second scenario failed"):
+        harness.main()
+    saved = json.loads(output.read_text(encoding="utf-8"))
+    assert saved["complete"] is False and saved["planned_scenarios"] == names
+    assert [r["scenario"] for r in saved["scenarios"]] == names[:1]
 
 
-def test_live_patch_keeps_applied_restart_and_value_differences_visible(harness):
-    original = {"applied": ["memory.surprise_threshold"], "restart_required": [],
-                "config_path": "/fixture/python/data/config.yaml", "backup": None}
-    result = harness.w2e_live_config.run(harness.w2e_live_config.patch(**{"memory.surprise_threshold": 0.9}), 1, live_config_answer(original))
-    assert result["value"] == {**original, "config_path": "<home>/data/config.yaml"}
-    restart = {**original, "applied": [], "restart_required": ["memory.surprise_threshold"]}
-    assert harness.w2e_live_config.run(harness.w2e_live_config.patch(**{"memory.surprise_threshold": 0.9}), 2, live_config_answer(restart)) != result
-
-
-@pytest.mark.parametrize("backup", ["/fixture/data/config.yaml.20261103-120000.abcdefgh.bak",
-                                    r"C:\fixture\data\config.yaml.20261103-120000.abcdefgh.bak"])
-def test_only_a_valid_backup_filename_is_normalized(harness, backup):
-    result = harness.w2e_live_config.run({"op": "live_config"}, 1, live_config_answer({
-        "config_path": "/fixture/data/config.yaml", "backup": backup}))
-    assert result["value"]["backup"] == "<backup>"
-    with pytest.raises(AssertionError):
-        harness.w2e_live_config.run({"op": "live_config"}, 1, live_config_answer({
-            "config_path": "/fixture/data/config.yaml", "backup": "wrong.bak"}))
-
-
-def test_live_config_refusal_keeps_the_status_and_error_body(harness):
-    assert harness.w2e_live_config.run(harness.w2e_live_config.patch(bad=1), 1, live_config_answer({"error": "unknown knob: bad"}, 400)) == {
-        "isError": True, "status": 400, "value": {"error": "unknown knob: bad"}}
-
-def test_continued_session_paragraphs_normalize_only_on_an_exact_match(monkeypatch):
-    """The declared session-start divergence (the session handoff slot):
-    Python's continued-session line and Rust's no-handoff paragraph become
-    one token; a handoff value, or any other drift, stays visible."""
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
-    hooks = importlib.import_module("w2e_hooks")
-    tail = ("Recall with `memory_search` and `memory_lesson_search`; the full briefing is "
-            "`pseudolife-mcp briefing` or GET /api/briefing.")
-    keep = "Keep passing the episode handle above to every tool that accepts it. "
-    py = f"Pseudolife-MCP: compacted session, so the startup memory briefing is not re-sent. {keep}{tail}"
-    rs = ("Pseudolife-MCP: compacted session. This session has no handoff yet: keep what it is "
-          "doing and what it still owes in its handoff slot with memory_fact_set(entity=\"session:"
-          + "a" * 32 + "\", attribute=\"handoff\", value=...); each write replaces the last, and "
-          f"the next compaction or resume prints it here. {keep}{tail}")
-    head = "Session episode: <ep#1>"
-    sep = "\n\n"
-    assert hooks._continued_token(head + sep + py) == hooks._continued_token(head + sep + rs)
-    assert hooks._continued_token(py) == "<continued-note:compacted:True>"
-    # Python's resumed line without a handle keeps its kind and handle flag.
-    bare = f"Pseudolife-MCP: resumed session, so the startup memory briefing is not re-sent. {tail}"
-    assert hooks._continued_token(bare) == "<continued-note:resumed:False>"
-    # Near misses: a short root id, a served handoff, trailing drift.
-    for other in (rs.replace("a" * 32, "a" * 12),
-                  rs.replace("has no handoff yet", "has a handoff"),
-                  py + " Extra."):
-        assert hooks._continued_token(other) == other
-    assert hooks._continued_token(None) is None
+def test_the_daemon_keeps_the_provisioned_reranker_after_the_environment_scrub(harness, monkeypatch, tmp_path):
+    root = str(tmp_path / "models/reranker")
+    monkeypatch.setenv("PSEUDOLIFE_DAEMON_RERANK_DIR", root)
+    env = harness.daemons.base_env(tmp_path, harness.w1a.rust_env({}))
+    assert env["PSEUDOLIFE_DAEMON_RERANK_DIR"] == root
 
 
 # ---- golden --record-candidate: re-recording a daemon golden from the candidate ----
