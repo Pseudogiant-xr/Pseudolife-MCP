@@ -27,8 +27,8 @@ const override = (extra: Partial<Knob> = {}): Knob => ({
   ...extra,
 });
 
-function card(modelKnob: Knob | undefined): string {
-  return render(DreamerCard, { props: { status, modelKnob, blocked: false, onsaved: () => {} } }).body;
+function card(modelKnob: Knob | undefined, clearNote = ""): string {
+  return render(DreamerCard, { props: { status, modelKnob, clearNote, blocked: false, onsaved: () => {} } }).body;
 }
 
 /** The opening tag that holds `needle`. */
@@ -72,6 +72,14 @@ describe("the Dreamer card", () => {
     expect(textOf(html, "dreamer-timing")).toMatch(/counts from the next dream, without a restart/);
     expect(html).not.toContain("dreamer-model-waits");
     expect(tag(html, 'aria-labelledby="dreamer-model-label"')).toContain('aria-describedby="dreamer-timing"');
+  });
+
+  it("says before the click that Default would leave dreams without an extractor", () => {
+    const html = card(override(), "no extractor");
+    expect(textOf(html, "dreamer-model-clear")).toMatch(/"Default" leaves dreams without an extractor/);
+    expect(tag(html, 'title="Clear the override')).toContain('aria-describedby="dreamer-model-clear"');
+    expect(card(override())).not.toContain("dreamer-model-clear");
+    expect(card(override({ restart: true, saved: null }), "no extractor")).not.toContain("dreamer-model-clear");
   });
 
   it("gives the field for another model the same descriptions, and keeps its button focusable", () => {

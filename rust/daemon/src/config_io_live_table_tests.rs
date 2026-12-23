@@ -615,11 +615,41 @@ async fn switching_dreaming_on_over_an_unusable_interval_is_refused() {
         std::fs::write(by_hand.dir.join("config.yaml"), yaml).unwrap();
         let (status, answer) = send(&by_hand, "POST", &json!({switch: true})).await;
         assert_eq!(status, 400, "{switch}: {answer}");
+        assert_eq!(
+            answer["error"],
+            "memory.dream.sweep_interval_seconds is not a number in config.yaml, which was \
+             edited after this daemon started; correct it there, or save a number other than \
+             the running one for it first"
+        );
         let file = std::fs::read_to_string(by_hand.dir.join("config.yaml")).unwrap();
         assert_eq!(file, yaml, "{switch}");
         // A save about something else is not held up by it.
         let (status, answer) = send(&by_hand, "POST", &json!({"memory.top_k": 9})).await;
         assert_eq!(status, 200, "{switch}: {answer}");
+    }
+    // Switching off is never held up, also while the other switch keeps the
+    // sweep on: it leaves the next start no worse than it was.
+    let on = good.replace("enabled: false", "enabled: true");
+    for (switch, other) in [
+        ("memory.dream.enabled", "memory.retrieval_log.enabled"),
+        ("memory.retrieval_log.enabled", "memory.dream.enabled"),
+    ] {
+        let by_hand = daemon("interval-off", &on);
+        std::fs::write(by_hand.dir.join("config.yaml"), on.replace("60", "10m")).unwrap();
+        let (status, answer) = send(&by_hand, "POST", &json!({switch: false})).await;
+        assert_eq!(status, 200, "{switch}: {answer}");
+        // The retrieval log's switch waits for a restart.
+        let waits = knob(switch).unwrap().restart();
+        let field = if waits { "saved" } else { "value" };
+        assert_eq!(read(&by_hand, switch).await[field], false, "{switch}");
+        // One off and the other on in the same save switches the sweep on.
+        let swap = json!({switch: false, other: true});
+        let (status, answer) = send(&by_hand, "POST", &swap).await;
+        assert_eq!(status, 400, "{switch}: {answer}");
+        // The step the refusal names.
+        let number = json!({"memory.dream.sweep_interval_seconds": 61});
+        assert_eq!(send(&by_hand, "POST", &number).await.0, 200, "{switch}");
+        assert_eq!(send(&by_hand, "POST", &swap).await.0, 200, "{switch}");
     }
     // Both in one save, or the number first, are fine.
     let both = json!({"memory.dream.enabled": true, "memory.dream.sweep_interval_seconds": 60});

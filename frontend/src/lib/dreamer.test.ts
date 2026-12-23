@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DreamerStatus, Knob } from "./api/config";
+import type { DreamerStatus, Knob, KnobGroup } from "./api/config";
 import type { Health } from "./api/types";
 import {
   chosen,
+  clearedModelNote,
   customEffort,
   customModel,
   DREAMER_EFFORTS,
@@ -91,6 +92,33 @@ describe("dreamer card facts", () => {
     expect(customModel("claude-opus-5")).toBe("");
     expect(customEffort("max")).toBe("max");
     expect(customEffort("high")).toBe("");
+  });
+
+  // `config` with a URL and no model there: the override is the only model.
+  it("does not call a cleared model safe when no other one is named", () => {
+    const at = (name: string, value: unknown): Knob => ({ path: `memory.dream.${name}`, type: "string", restart: false, value });
+    const groups = (source: string, model: string | null, override: string | null = "m"): KnobGroup[] => [
+      {
+        name: "Extractor",
+        knobs: [
+          at("extractor_source", source),
+          at("extractor_base_url", "http://x/v1"),
+          at("extractor_model", model),
+          at("extractor_model_override", override),
+        ],
+      },
+    ];
+    const note = clearedModelNote(groups("config", null));
+    expect(note).toMatch(/dreams have no extractor/);
+    // Another model is named, the environment may name one, or nothing changes.
+    for (const g of [groups("config", "small"), groups("env", null), groups("config", null, null)]) expect(clearedModelNote(g)).toBe("");
+
+    const cleared = { applied: [OVERRIDE_PATH], restart_required: [] };
+    const said = pickMessage("model", null, cleared, status({ extractor_source: "config" }), null, note);
+    expect(said).toEqual({ text: `Dreamer model cleared. ${note}`, tone: "warn" });
+    expect(pickMessage("model", "m2", cleared, status({ extractor_source: "config" }), null, note).text).toMatch(/name m2\.$/);
+    expect(pickMessage("model", null, cleared, status({ extractor_source: "config" }), null).text).toMatch(/the model of the endpoint settings\.$/);
+    expect(pickMessage("model", null, cleared, status({ extractor_source: "env" }), null).text).toMatch(/If those name no model, dreams extract no facts/);
   });
 
   it("says from when a pick counts only when the daemon took it over", () => {

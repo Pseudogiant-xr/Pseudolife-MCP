@@ -4,9 +4,9 @@
 // keeps them in step with the installers, the shims and the dreaming guide:
 // edit the catalogue, not them.
 
-import type { ConfigWriteResult, DreamerStatus, Knob } from "./api/config";
+import type { ConfigWriteResult, DreamerStatus, Knob, KnobGroup } from "./api/config";
 import type { Health } from "./api/types";
-import type { SaveNote } from "./config";
+import { endpointNote, endpointNoteFor, type SaveNote } from "./config";
 import { pendingRestart, restartStep } from "./restart";
 
 // GPT-5.6 and GPT-6 families: served per request by the Codex CLI shim
@@ -105,7 +105,10 @@ function named(kind: Kind, v: Pick): string {
  * when the daemon says it took the setting over, and then only what the pick
  * decides: what a request to the primary endpoint names. Which endpoint a
  * dream uses (the primary may be down) and which model answers is not up to
- * it; in `fallback` mode the primary is not asked at all.
+ * it; in `fallback` mode the primary is not asked at all. `clearNote` is what
+ * a cleared model leaves behind when the endpoint settings name none
+ * (`clearedModelNote`); while the environment may name one, the page cannot
+ * know, and says what follows if it does not.
  */
 export function pickMessage(
   kind: Kind,
@@ -113,6 +116,7 @@ export function pickMessage(
   r: ConfigWriteResult,
   s: DreamerStatus | null,
   health: Health | null | undefined,
+  clearNote = "",
 ): SaveNote {
   const v = norm(value);
   const path = kind === "model" ? OVERRIDE_PATH : EFFORT_PATH;
@@ -130,6 +134,8 @@ export function pickMessage(
       tone: "ok",
     };
   }
+  const clearsModel = kind === "model" && !v;
+  if (clearsModel && clearNote) return { text: `${what} cleared. ${clearNote}`, tone: "warn" };
   const names =
     kind === "model"
       ? `name ${v ?? "the model of the endpoint settings"}`
@@ -137,9 +143,17 @@ export function pickMessage(
         ? `ask for ${v} effort`
         : "name no effort, so the endpoint's own default counts";
   return {
-    text: `${what} ${v ? "saved" : "cleared"}: from the next dream on, requests to the primary endpoint ${names}.`,
+    text: `${what} ${v ? "saved" : "cleared"}: from the next dream on, requests to the primary endpoint ${names}.${
+      clearsModel && s?.extractor_source !== "config" ? " If those name no model, dreams extract no facts until one is set." : ""
+    }`,
     tone: "ok",
   };
+}
+
+/** What clearing the model override would leave dreams without; "" when the endpoint settings do without it. */
+export function clearedModelNote(groups: KnobGroup[]): string {
+  const note = endpointNoteFor(groups, { [OVERRIDE_PATH]: null });
+  return note === endpointNote(groups, {}) ? "" : note;
 }
 
 /** The card's line for a pick that waits for a restart, or "" when none does. */

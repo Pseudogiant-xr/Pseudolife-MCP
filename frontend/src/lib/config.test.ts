@@ -8,7 +8,8 @@ import {
   coerce,
   controlDraft,
   diffRows,
-  environmentNote,
+  endpointNote,
+  endpointNoteFor,
   fmtKnobValue,
   groupAnchor,
   needsRestart,
@@ -306,19 +307,24 @@ describe("save outcome", () => {
 
   describe("while the environment owns the endpoint settings", () => {
     const at = (path: string, value: unknown): Knob => ({ path, type: "string", restart: false, value });
-    const extractor = (source: string): KnobGroup[] => [
-      {
-        name: "Extractor",
-        knobs: [
-          at("memory.dream.extractor_source", source),
-          at("memory.dream.extractor_model", null),
-          at("memory.dream.extractor_timeout_seconds", 240),
-          at("memory.dream.extractor_model_override", null),
-        ],
-      },
-    ];
-    const save = (source: string, patch: Record<string, unknown>) =>
-      saveMessage({ applied: Object.keys(patch), restart_required: [] }, extractor(source), container, patch).text;
+    // The endpoint is filled in here too, unless a case empties it.
+    const extractor = (source: string, here: Record<string, unknown> = {}): KnobGroup[] => {
+      const values = {
+        extractor_source: source,
+        extractor_base_url: "http://x/v1",
+        extractor_model: "small",
+        extractor_model_override: null,
+        extractor_timeout_seconds: 240,
+        extractor_mode: "auto",
+        fallback_base_url: null,
+        fallback_model: null,
+        ...here,
+      };
+      return [{ name: "Extractor", knobs: Object.entries(values).map(([name, value]) => at(`memory.dream.${name}`, value)) }];
+    };
+    const empty = { extractor_base_url: null, extractor_model: null };
+    const save = (source: string, patch: Record<string, unknown>, here: Record<string, unknown> = {}) =>
+      saveMessage({ applied: Object.keys(patch), restart_required: [] }, extractor(source, here), container, patch).text;
 
     it("says that a set variable wins, and how to use the saved value", () => {
       const said = save("env", { "memory.dream.extractor_timeout_seconds": 30 });
@@ -340,10 +346,59 @@ describe("save outcome", () => {
     });
 
     it("says it before the save too", () => {
-      expect(environmentNote(extractor("env"), {})).toMatch(/variable that is set wins/);
-      expect(environmentNote(extractor("config"), {})).toBe("");
-      expect(environmentNote(extractor("env"), { "memory.dream.extractor_source": "config" })).toBe("");
-      expect(environmentNote([], {})).toBe("");
+      expect(endpointNote(extractor("env"), {})).toMatch(/variable that is set wins/);
+      expect(endpointNote(extractor("config"), {})).toBe("");
+      expect(endpointNote(extractor("env"), { "memory.dream.extractor_source": "config" })).toBe("");
+      expect(endpointNote([], {})).toBe("");
+      // The daemon reads any other word in the file as `env`.
+      expect(endpointNote(extractor("environment"), {})).toMatch(/variable that is set wins/);
+    });
+
+    // A Docker install names its endpoint in the environment alone. Under
+    // `config` that is ignored, and a dream without an extractor goes
+    // through its memories all the same.
+    it("sends nobody to \"config\" before an endpoint is filled in here", () => {
+      const before = endpointNote(extractor("env", empty), {});
+      const after = save("env", { "memory.dream.extractor_timeout_seconds": 30 }, empty);
+      for (const said of [before, after]) {
+        expect(said).toMatch(/"config" ignores the variables, so fill in the endpoint URL and the model here before you switch/);
+        expect(said).not.toMatch(/Set the settings source to "config"/);
+      }
+      expect(endpointNote(extractor("env"), {})).toMatch(/Set the settings source to "config", which ignores the variables/);
+    });
+
+    it("warns of a save that leaves dreams without an extractor, before and after it", () => {
+      const source = (to: string) => ({ "memory.dream.extractor_source": to });
+      const none = /dreams have no extractor: they go through new memories without extracting facts/;
+      for (const [from, patch, here] of [
+        ["env", source("config"), empty],
+        ["env", { ...source("config"), "memory.dream.extractor_model": "m" }, empty],
+        ["config", { "memory.dream.extractor_base_url": null }, {}],
+        ["config", { "memory.dream.extractor_model": null }, {}],
+        ["config", { "memory.dream.extractor_model_override": null }, { extractor_model: null, extractor_model_override: "m" }],
+        // A fallback is no help in this mode, nor to an endpoint without a model.
+        ["config", { "memory.dream.extractor_model": null }, { fallback_base_url: "http://y/v1", fallback_model: "f" }],
+        ["config", { "memory.dream.extractor_mode": "primary" }, { ...empty, fallback_base_url: "http://y/v1", fallback_model: "f" }],
+      ] as [string, Record<string, unknown>, Record<string, unknown>][]) {
+        expect(endpointNoteFor(extractor(from, here), patch), JSON.stringify(patch)).toMatch(none);
+        const r = saveMessage({ applied: Object.keys(patch), restart_required: [] }, extractor(from, here), container, patch);
+        expect(r.text, JSON.stringify(patch)).toMatch(none);
+        expect(r.tone).toBe("warn");
+      }
+      expect(endpointNoteFor(extractor("config"), { "memory.dream.extractor_mode": "fallback" })).toMatch(/every dream fails/);
+    });
+
+    it("does not warn while a dream has an extractor, or of a save about something else", () => {
+      const fallback = { fallback_base_url: "http://y/v1", fallback_model: "f" };
+      const both = { "memory.dream.extractor_source": "config", "memory.dream.extractor_base_url": "http://x/v1", "memory.dream.extractor_model": "m" };
+      expect(endpointNoteFor(extractor("env", empty), both)).toBe("");
+      expect(save("env", both, empty)).toBe("Settings saved: 3 in use from now on.");
+      expect(endpointNoteFor(extractor("env", { ...empty, ...fallback }), { "memory.dream.extractor_source": "config" })).toBe("");
+      expect(endpointNoteFor(extractor("config", { extractor_model: null, extractor_model_override: "m" }), { "memory.dream.extractor_mode": "primary" })).toBe("");
+      expect(endpointNoteFor(extractor("config", { ...fallback, extractor_mode: "fallback" }), { "memory.dream.extractor_model": null })).toBe("");
+      // No extractor on purpose, and a save that does not touch it.
+      expect(endpointNoteFor(extractor("config", empty), { "memory.top_k": 9 })).toBe("");
+      expect(endpointNoteFor(extractor("env"), { "memory.dream.extractor_model_override": "m" })).toBe("");
     });
   });
 

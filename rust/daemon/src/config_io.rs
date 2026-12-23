@@ -788,15 +788,13 @@ fn write_config_inner(
         (service, next, applied)
     });
     let text = yaml_dump::safe_dump(&Node::Map(existing));
-    if next.is_some()
-        && coerced
-            .iter()
-            .any(|(path, _)| SWEEP_SWITCHES.contains(path))
-        && let Some(reason) = unusable_interval(next.as_ref().map(|(_, next, _)| next), &text)
+    if let Some((_, next, _)) = &next
+        && coerced.iter().any(|(path, value)| {
+            SWEEP_SWITCHES.contains(path) && node_value(value) == Value::Bool(true)
+        })
+        && let Some(refusal) = unusable_interval(next, &text)
     {
-        return Err(WriteError::Invalid(format!(
-            "{reason}; save a number for it first"
-        )));
+        return Err(WriteError::Invalid(refusal));
     }
 
     let parent = match cfg_path.parent() {
@@ -859,16 +857,23 @@ fn write_config_inner(
 /// The knobs that switch the sweep on.
 const SWEEP_SWITCHES: [&str; 2] = ["memory.dream.enabled", "memory.retrieval_log.enabled"];
 
-/// Why a save that switches the sweep on cannot stand: the interval the
-/// daemon would run with (`next`), or the one it would start with (`text`,
-/// the file as this save writes it), is no number. A start checks the
-/// interval only while a switch is on, so one can lie there unnoticed until
-/// then, from before the start or from a hand edit since. A file with another
-/// fault is not this check's business.
-fn unusable_interval(next: Option<&Config>, text: &str) -> Option<&'static str> {
+/// Why a save that switches the sweep on cannot stand, and what to do: the
+/// interval the daemon would run with (`next`), or the one it would start
+/// with (`text`, the file as this save writes it), is no number. A start
+/// checks the interval only while a switch is on, so one can lie there
+/// unnoticed until then, from before the start or from a hand edit since. Of
+/// the latter the Console shows nothing, and it sends no value that equals the
+/// running one. A file with another fault is not this check's business.
+fn unusable_interval(next: &Config, text: &str) -> Option<String> {
     let refusal = crate::config_check::sweep_refusal;
-    next.and_then(refusal)
-        .or_else(|| refusal(&crate::config::load_str(text).ok()?))
+    if let Some(reason) = refusal(next) {
+        return Some(format!("{reason}; save a number for it first"));
+    }
+    let reason = refusal(&crate::config::load_str(text).ok()?)?;
+    Some(format!(
+        "{reason} in config.yaml, which was edited after this daemon started; correct it \
+         there, or save a number other than the running one for it first"
+    ))
 }
 
 /// Set the live knobs of a save in `config`, each as `config::load` reads it

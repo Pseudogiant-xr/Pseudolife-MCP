@@ -14,7 +14,10 @@
 - **The Extractor group says when the environment wins.** While its settings
   source is `env`, a `PSEUDOLIFE_DREAM_*` variable that is set, as the Docker
   installs set most of them, overrides the endpoint settings saved there. The
-  Console now says so beside them, in the review and after the save.
+  Console now says so beside them, in the review and after the save. It also
+  warns when a save would leave dreams without an extractor, because they then
+  go through new memories without extracting facts: the source set to `config`
+  with no endpoint URL or model filled in, or the last model name cleared.
 - **Every other setting is marked "restart required"**, because the daemon
   only reads it at its start (31 settings said "live" before; Retrieval,
   Reranker, Cortex and Recall among them). The Console says so before the

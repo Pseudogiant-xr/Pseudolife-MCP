@@ -326,9 +326,13 @@ A saved change counts from the next dream; one that is already running
 finishes with the settings it started with, and so does a judge. (The
 **Dream** and **Deep dream** groups work the same way; [which other settings
 need a restart](configuration.md#connection--deployment-env-vars) is in the
-configuration guide.) Flip the group's "Settings source" switch to `config`
-first (while it is `env`, the default, the `PSEUDOLIFE_DREAM_*` variables
-below own the settings and the panel's values are ignored). The API keys
+configuration guide.) While the group's "Settings source" is `env`, the
+default, a `PSEUDOLIFE_DREAM_*` variable below that is set wins over the
+panel's value, and the Docker installs set the endpoint and its model that
+way. To use the panel's values instead, fill in the endpoint URL and the model
+there and set the source to `config`, in one save: `config` ignores the
+variables, and without an endpoint and a model in the panel dreams run as
+Tier 0, going through new memories without extracting facts. The API keys
 (primary and fallback) are not on the panel either way: each comes from its
 env variable, else from `memory.dream.extractor_api_key` /
 `memory.dream.fallback_api_key` in the daemon's config file. The *model
@@ -671,7 +675,8 @@ ignores it and caches as before.
 
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
    force a side. The Console's Extractor panel switches it too, without a
-   restart, once its settings source is `config`.
+   restart, once its settings source is `config` and both endpoints are filled
+   in there.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:

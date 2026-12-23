@@ -33,6 +33,7 @@
     status,
     modelKnob,
     effortKnob,
+    clearNote = "",
     blocked,
     onsaved,
   }: {
@@ -40,6 +41,8 @@
     /** The override and the effort as GET /api/config serves them. */
     modelKnob?: Knob;
     effortKnob?: Knob;
+    /** What "Default" would leave dreams without (`clearedModelNote`). */
+    clearNote?: string;
     /** The knob editor has unsaved edits. */
     blocked: boolean;
     onsaved: () => void;
@@ -53,6 +56,7 @@
   const timing = $derived(pickTiming([modelKnob, effortKnob]));
   const modelWaits = $derived(waitingPick("model", status, modelKnob, health));
   const effortWaits = $derived(waitingPick("effort", status, effortKnob, health));
+  const clearWarning = $derived(model && clearNote ? 'The endpoint settings name no model, so "Default" leaves dreams without an extractor. Fill in the model in the Extractor group first.' : "");
   const primary = $derived(primaryModel(status));
   const answering = $derived(primaryHealth(status));
   const last = $derived(status.last_dream_extractor ?? null);
@@ -85,7 +89,7 @@
         return;
       }
       // The daemon's answer decides what the page may promise.
-      const said = pickMessage(kind, value, r, status, health);
+      const said = pickMessage(kind, value, r, status, health, clearNote);
       toast(said.text, said.tone, said.tone === "warn" ? 15000 : 6000);
       onsaved();
     } catch (e) {
@@ -177,6 +181,7 @@
         aria-pressed={model === null}
         title="Clear the override: requests name the model of the endpoint settings"
         aria-disabled={busy !== null}
+        aria-describedby={clearWarning ? "dreamer-model-clear" : undefined}
         onclick={() => pick("model", null)}>Default</button
       >
       {#each DREAMER_MODELS as m (m.id)}
@@ -186,6 +191,7 @@
       {/each}
     </div>
     {#if modelWaits}<p class="warn-line" id="dreamer-model-waits"><InlineCode text={modelWaits} /></p>{/if}
+    {#if clearWarning}<p class="warn-line" id="dreamer-model-clear"><InlineCode text={clearWarning} /></p>{/if}
     {#if note}
       <p class="caption">{DREAMER_MODELS.find((m) => m.id === model)?.label}: {note}</p>
     {:else if model}

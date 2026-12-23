@@ -56,7 +56,9 @@ commands).
   new value. One that is already running finishes with the settings it started
   with, a judge switched from `auto` to `off` included. Two things to know:
   while the Extractor group's settings source is `env`, a `PSEUDOLIFE_DREAM_*`
-  variable that is set wins over the endpoint settings saved there; and
+  variable that is set wins over the endpoint settings saved there, and
+  before you switch the source to `config` the endpoint URL and the model have
+  to be filled in there ([why](dreaming.md#upgrading-the-extractor--bigger-local-models)); and
   switching dreaming off stops the periodic check, while a session that closes
   and a dream you start yourself still run.
 - **Restart required:** every other setting (Retrieval, Reranker, Cortex,

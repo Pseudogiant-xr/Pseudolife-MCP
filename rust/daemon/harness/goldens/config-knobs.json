@@ -824,7 +824,7 @@
     "label": "Dreamer model override",
     "type": "string",
     "restart": false,
-    "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+    "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
     "suggestions": [
      "claude-opus-5-6",
      "claude-opus-5-5",
@@ -875,7 +875,7 @@
      "config"
     ],
     "restart": false,
-    "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here."
+    "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts."
    }
   },
   {
@@ -885,7 +885,7 @@
     "label": "Endpoint base URL",
     "type": "string",
     "restart": false,
-    "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+    "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
     "format": "url",
     "suggestions": [
      "http://host.docker.internal:8082/v1",
@@ -904,7 +904,7 @@
     "label": "Model name",
     "type": "string",
     "restart": false,
-    "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+    "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
     "suggestions": [
      "extractor",
      "claude-opus-5-5",
@@ -926,7 +926,7 @@
     "max": 3600.0,
     "step": 10.0,
     "restart": false,
-    "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config."
+    "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set."
    }
   },
   {
@@ -940,7 +940,7 @@
     "max": 32768,
     "step": 128,
     "restart": false,
-    "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config."
+    "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set."
    }
   },
   {
@@ -956,7 +956,7 @@
      "fallback"
     ],
     "restart": false,
-    "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config."
+    "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set."
    }
   },
   {
@@ -966,7 +966,7 @@
     "label": "Fallback base URL",
     "type": "string",
     "restart": false,
-    "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+    "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
     "format": "url",
     "suggestions": [
      "http://pseudolife-extractor:8081/v1",
@@ -981,7 +981,7 @@
     "label": "Fallback model",
     "type": "string",
     "restart": false,
-    "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+    "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
     "suggestions": [
      "extractor"
     ]
@@ -2511,7 +2511,7 @@
         "label": "Dreamer model override",
         "type": "string",
         "restart": false,
-        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
         "suggestions": [
          "claude-opus-5-6",
          "claude-opus-5-5",
@@ -2558,7 +2558,7 @@
          "config"
         ],
         "restart": false,
-        "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here.",
+        "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts.",
         "value": "env"
        },
        {
@@ -2566,7 +2566,7 @@
         "label": "Endpoint base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://host.docker.internal:8082/v1",
@@ -2583,7 +2583,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -2603,7 +2603,7 @@
         "max": 3600.0,
         "step": 10.0,
         "restart": false,
-        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config.",
+        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 240.0
        },
        {
@@ -2615,7 +2615,7 @@
         "max": 32768,
         "step": 128,
         "restart": false,
-        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config.",
+        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 2048
        },
        {
@@ -2629,7 +2629,7 @@
          "fallback"
         ],
         "restart": false,
-        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config.",
+        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": "auto"
        },
        {
@@ -2637,7 +2637,7 @@
         "label": "Fallback base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://pseudolife-extractor:8081/v1",
@@ -2650,7 +2650,7 @@
         "label": "Fallback model",
         "type": "string",
         "restart": false,
-        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor"
         ],
@@ -3627,7 +3627,7 @@
         "label": "Dreamer model override",
         "type": "string",
         "restart": false,
-        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
         "suggestions": [
          "claude-opus-5-6",
          "claude-opus-5-5",
@@ -3674,7 +3674,7 @@
          "config"
         ],
         "restart": false,
-        "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here.",
+        "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts.",
         "value": "env"
        },
        {
@@ -3682,7 +3682,7 @@
         "label": "Endpoint base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://host.docker.internal:8082/v1",
@@ -3699,7 +3699,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -3719,7 +3719,7 @@
         "max": 3600.0,
         "step": 10.0,
         "restart": false,
-        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config.",
+        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 240.0
        },
        {
@@ -3731,7 +3731,7 @@
         "max": 32768,
         "step": 128,
         "restart": false,
-        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config.",
+        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 2048
        },
        {
@@ -3745,7 +3745,7 @@
          "fallback"
         ],
         "restart": false,
-        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config.",
+        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": "auto"
        },
        {
@@ -3753,7 +3753,7 @@
         "label": "Fallback base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://pseudolife-extractor:8081/v1",
@@ -3766,7 +3766,7 @@
         "label": "Fallback model",
         "type": "string",
         "restart": false,
-        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor"
         ],
@@ -4741,7 +4741,7 @@
         "label": "Dreamer model override",
         "type": "string",
         "restart": false,
-        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
         "suggestions": [
          "claude-opus-5-6",
          "claude-opus-5-5",
@@ -4788,7 +4788,7 @@
          "config"
         ],
         "restart": false,
-        "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here.",
+        "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts.",
         "value": "env"
        },
        {
@@ -4796,7 +4796,7 @@
         "label": "Endpoint base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://host.docker.internal:8082/v1",
@@ -4813,7 +4813,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -4833,7 +4833,7 @@
         "max": 3600.0,
         "step": 10.0,
         "restart": false,
-        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config.",
+        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 240.0
        },
        {
@@ -4845,7 +4845,7 @@
         "max": 32768,
         "step": 128,
         "restart": false,
-        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config.",
+        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 2048
        },
        {
@@ -4859,7 +4859,7 @@
          "fallback"
         ],
         "restart": false,
-        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config.",
+        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": "auto"
        },
        {
@@ -4867,7 +4867,7 @@
         "label": "Fallback base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://pseudolife-extractor:8081/v1",
@@ -4880,7 +4880,7 @@
         "label": "Fallback model",
         "type": "string",
         "restart": false,
-        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor"
         ],
@@ -5855,7 +5855,7 @@
         "label": "Dreamer model override",
         "type": "string",
         "restart": false,
-        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the endpoint's own default.",
+        "help": "Model-only override for the primary extractor — wins over BOTH env and config ownership, so the dreamer model can be switched without re-owning the endpoint wiring. Any model id the wired endpoint serves works here (LM Studio/Ollama/vLLM model names included). The Claude CLI shim honours claude-* names per request and the Codex CLI shim gpt-* names; the fallback sidecar is never affected. Empty = the model the endpoint settings name; without one there, dreams have no extractor.",
         "suggestions": [
          "claude-opus-5-6",
          "claude-opus-5-5",
@@ -5902,7 +5902,7 @@
          "config"
         ],
         "restart": false,
-        "help": "Who owns the endpoint settings: env = PSEUDOLIFE_DREAM_* vars (compose/ops contract) override; config = the values below win and env vars are ignored. Switch to config to edit here.",
+        "help": "Who names the endpoint: env = a PSEUDOLIFE_DREAM_* variable that is set wins over the value below (the Docker installs set the endpoint and its model that way); config = only the values below count and the variables are ignored. Fill in the endpoint URL and the model before you switch to config, or in the same save: without them dreams have no extractor and go through new memories without extracting facts.",
         "value": "env"
        },
        {
@@ -5910,7 +5910,7 @@
         "label": "Endpoint base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint — any server speaking the protocol works. From inside the container the host machine is host.docker.internal (Claude CLI shim = :8082; Codex CLI shim = :8086; sidecar = pseudolife-extractor:8081; LM Studio = :1234; Ollama = :11434). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://host.docker.internal:8082/v1",
@@ -5927,7 +5927,7 @@
         "label": "Model name",
         "type": "string",
         "restart": false,
-        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. Effective only when settings source = config.",
+        "help": "Model id the endpoint expects — any name the endpoint serves works (the bundled sidecar serves \"extractor\"; LM Studio/Ollama use their loaded-model names). Against the Claude CLI shim (:8082) a claude-* name — or the Codex CLI shim (:8086) a gpt-* name — switches the served model per request; pick the dreamer here without restarting anything. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor",
          "claude-opus-5-5",
@@ -5947,7 +5947,7 @@
         "max": 3600.0,
         "step": 10.0,
         "restart": false,
-        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. Effective only when settings source = config.",
+        "help": "Hard timeout per extractor call. CPU sidecars need generous headroom (E4B ≈ 480s); GPU endpoints can go much lower. While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 240.0
        },
        {
@@ -5959,7 +5959,7 @@
         "max": 32768,
         "step": 128,
         "restart": false,
-        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). Effective only when settings source = config.",
+        "help": "Output budget per extractor call (truncated JSON parses to fewer/zero claims). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": 2048
        },
        {
@@ -5973,7 +5973,7 @@
          "fallback"
         ],
         "restart": false,
-        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). Effective only when settings source = config.",
+        "help": "auto = use the primary endpoint, fall back to the fallback endpoint when the primary probe fails; primary = never fall back (outages hold consolidation); fallback = skip the primary entirely (sovereign-only override). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "value": "auto"
        },
        {
@@ -5981,7 +5981,7 @@
         "label": "Fallback base URL",
         "type": "string",
         "restart": false,
-        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). Effective only when settings source = config.",
+        "help": "OpenAI-compatible /v1 endpoint used when the primary is unreachable (or mode = fallback), for example the bundled sidecar (pseudolife-extractor:8081) or the Codex CLI shim (host.docker.internal:8086). Empty disables selection entirely — single-extractor behavior. It never receives the primary's API key: a fallback that needs one reads PSEUDOLIFE_DREAM_FALLBACK_API_KEY (env-only). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "format": "url",
         "suggestions": [
          "http://pseudolife-extractor:8081/v1",
@@ -5994,7 +5994,7 @@
         "label": "Fallback model",
         "type": "string",
         "restart": false,
-        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). Effective only when settings source = config.",
+        "help": "Model id the fallback endpoint expects (the bundled sidecar serves \"extractor\"). While the settings source is env, its PSEUDOLIFE_DREAM_* variable wins when it is set.",
         "suggestions": [
          "extractor"
         ],

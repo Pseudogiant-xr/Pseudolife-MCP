@@ -19,20 +19,20 @@
     backupName,
     buildPatch,
     diffRows,
-    environmentNote,
+    endpointNote,
+    endpointNoteFor,
     groupAnchor,
     needsRestart,
     pendingEdits,
     rowState,
     saveMessage,
-    savesUnderEnvironment,
     SOURCE_PATH,
     withDraft,
     type DiffRow,
     type Draft,
     type Drafts,
   } from "../lib/config";
-  import { EFFORT_PATH, OVERRIDE_PATH } from "../lib/dreamer";
+  import { clearedModelNote, EFFORT_PATH, OVERRIDE_PATH } from "../lib/dreamer";
   import { actionError, explainError } from "../lib/errors";
   import { fmtNum, plural } from "../lib/format";
   import { toast } from "../lib/overlay.svelte";
@@ -94,7 +94,7 @@
   const pending = $derived(config ? pendingEdits(config.groups, drafts) : { edits: [], invalid: [] });
   const unsaved = $derived(pending.edits.length + pending.invalid.length > 0);
   const restart = $derived(needsRestart(pending.edits));
-  const byEnvironment = $derived(config ? environmentNote(config.groups, buildPatch(pending.edits)) : "");
+  const endpoint = $derived(config ? endpointNote(config.groups, buildPatch(pending.edits)) : "");
   const editedIn = $derived.by(() => {
     const byGroup = new Map<string, number>();
     for (const g of config?.groups ?? []) {
@@ -149,14 +149,14 @@
   let reviewOpen = $state(false);
   // The patch is frozen when the review opens: what the modal lists is
   // exactly what Save sends.
-  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; restart: boolean; environment: string } | null>(null);
+  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; restart: boolean; endpoint: string } | null>(null);
   let saving = $state(false);
 
   function openReview() {
     if (!pending.edits.length || pending.invalid.length) return;
     const patch = buildPatch(pending.edits);
-    const environment = config && savesUnderEnvironment(config.groups, patch) ? environmentNote(config.groups, patch) : "";
-    review = { rows: diffRows(pending.edits), patch, restart, environment };
+    const note = config ? endpointNoteFor(config.groups, patch) : "";
+    review = { rows: diffRows(pending.edits), patch, restart, endpoint: note };
     reviewOpen = true;
   }
 
@@ -224,6 +224,7 @@
         status={dream}
         modelKnob={knobAt(OVERRIDE_PATH)}
         effortKnob={knobAt(EFFORT_PATH)}
+        clearNote={config ? clearedModelNote(config.groups) : ""}
         blocked={unsaved}
         onsaved={refresh}
       />
@@ -256,8 +257,8 @@
           <h2 id="{groupAnchor(g.name)}-title" class="panel-title" tabindex="-1">{g.name}</h2>
           <span class="meta">{plural(g.knobs.length, "knob")}</span>
         </div>
-        {#if byEnvironment && g.knobs.some((k) => k.path === SOURCE_PATH)}
-          <p class="warn-line by-environment"><InlineCode text={byEnvironment} /></p>
+        {#if endpoint && g.knobs.some((k) => k.path === SOURCE_PATH)}
+          <p class="warn-line endpoint-note"><InlineCode text={endpoint} /></p>
         {/if}
         {#each g.knobs as k (k.path)}
           <KnobRow knob={k} {drafts} row={rowState(k, drafts)} onchange={(d) => setDraft(k, d)} />
@@ -318,8 +319,8 @@
         </tbody>
       </table>
     </div>
-    {#if review.environment}
-      <p class="warn-line restart-step"><InlineCode text={review.environment} /></p>
+    {#if review.endpoint}
+      <p class="warn-line restart-step"><InlineCode text={review.endpoint} /></p>
     {/if}
     {#if review.restart}
       <p class="warn-line restart-step"><InlineCode text={"After the save, the settings marked restart wait. " + restartStep(store.health.data)} /></p>
@@ -343,7 +344,7 @@
     font-size: 12.5px;
     color: var(--warn);
   }
-  .by-environment {
+  .endpoint-note {
     padding: 0 22px 12px;
   }
   .restart-step {
