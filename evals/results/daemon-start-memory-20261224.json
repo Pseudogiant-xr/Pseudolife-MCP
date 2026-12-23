@@ -1,0 +1,109 @@
+{
+ "measured": "2026-12-24",
+ "before": {
+  "commit": "2c4aef0e181ee102adcea076748e23b66628310d",
+  "binary_sha256": "e1727f2e66c9f9bcf9fa8b0051fad721862eb57b5f04c3145b92490ba33436b7"
+ },
+ "after": {
+  "source_tree": "65a60e79a6ee2e2bcc862ace5ee2aa324cc6ed6f",
+  "note": "The change of this file's own commit, before its two source files were formatted.",
+  "binary_sha256": "366b5f8675ede881a347f50cb8ddc744e1319bfdd85e95f229db415b91bfd564"
+ },
+ "machine": "Linux dev box, 8 virtual CPUs, 20 GiB, shared hypervisor",
+ "bank": "The synthetic bank of pull request 2501 (seed 1533) with the row counts of rust/daemon/harness/profile-bank.json: 7,000 notes, 16,000 facts, 6,500 lessons, 530 world facts, 17,000 entities, 11,000 edges. Nothing in it comes from a real bank.",
+ "method": "Release builds of the daemon with the pinned embedding and reranker models, ONNX Runtime 1.27.0, MALLOC_ARENA_MAX=2 as in the compose file, a disposable PostgreSQL without a network, dreams off, no calls beside health checks. Ten starts in the order listed, all on the same bank. ready_s is the time from the process start until /health says ready, polled every 0.1 s. Private memory is RssAnon and peak is VmHWM from /proc, in MB of 10^6 bytes. The daemon trims its heap for the first time 60 s after its start. A compile ran beside run 1, so its start time is left out of the summary.",
+ "summary": {
+  "before": {
+   "private_35s_mb": 5004,
+   "private_65s_mb": 4886,
+   "peak_mb": 5139,
+   "ready_median_s": 17.95,
+   "ready_range_s": [
+    15.8,
+    18.4
+   ]
+  },
+  "after": {
+   "private_35s_mb": 2358,
+   "private_65s_mb": 2231,
+   "peak_mb": 2436,
+   "ready_median_s": 11.8,
+   "ready_range_s": [
+    11.6,
+    13.1
+   ]
+  }
+ },
+ "runs": [
+  {
+   "run": 1,
+   "build": "before",
+   "ready_s": 22.4,
+   "build_running_beside": true,
+   "private_35s_mb": 5024,
+   "private_65s_mb": 4888,
+   "peak_mb": 5063
+  },
+  {
+   "run": 2,
+   "build": "after",
+   "ready_s": 11.8,
+   "private_35s_mb": 2393,
+   "private_65s_mb": 2231,
+   "peak_mb": 2436
+  },
+  {
+   "run": 3,
+   "build": "after",
+   "ready_s": 11.7,
+   "private_35s_mb": 2323,
+   "private_65s_mb": 2231,
+   "peak_mb": 2366
+  },
+  {
+   "run": 4,
+   "build": "before",
+   "ready_s": 18.4,
+   "private_35s_mb": 4984,
+   "private_65s_mb": 4885,
+   "peak_mb": 5024
+  },
+  {
+   "run": 5,
+   "build": "before",
+   "ready_s": 18.3,
+   "peak_mb": 5034
+  },
+  {
+   "run": 6,
+   "build": "after",
+   "ready_s": 11.9,
+   "peak_mb": 2429
+  },
+  {
+   "run": 7,
+   "build": "after",
+   "ready_s": 13.1,
+   "peak_mb": 2364
+  },
+  {
+   "run": 8,
+   "build": "before",
+   "ready_s": 15.8,
+   "peak_mb": 5025
+  },
+  {
+   "run": 9,
+   "build": "before",
+   "ready_s": 17.6,
+   "peak_mb": 5139
+  },
+  {
+   "run": 10,
+   "build": "after",
+   "ready_s": 11.6,
+   "peak_mb": 2373
+  }
+ ],
+ "raw_rows_sha256": "b4c9041048f91f6141e7fc2721ee25ee84e9386d53cf6e3f1ab6040a698f004f"
+}

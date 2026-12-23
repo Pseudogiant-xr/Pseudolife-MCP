@@ -877,3 +877,41 @@ async fn db_compaction_stops_after_a_save_loses_its_commit() {
     drop((world, lessons, ready));
     shadow.close().await;
 }
+
+/// The shadow's clock follows the newest stamp of every canonical store: a
+/// refresh takes a reloaded store's own and keeps the others'.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_refresh_reseeds_the_clock_from_each_store() {
+    use crate::shadow::tests::canonical_row;
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let shadow = Shadow::open(&dsn, &model).await;
+    for (table, stamp) in [("facts", 100), ("world_facts", 90), ("lessons", 80)] {
+        shadow.exec(&canonical_row(table, 1, (stamp, 1))).await;
+    }
+    let ready = shadow.service.ensure_init().await.unwrap();
+    assert_eq!(ready.startup.clock_state().hlc_highwater, (100, 1));
+    drop(ready);
+    for (change, expected) in [
+        (canonical_row("world_facts", 2, (200, 2)), (200, 2)),
+        (canonical_row("lessons", 2, (300, 3)), (300, 3)),
+        (canonical_row("facts", 2, (400, 4)), (400, 4)),
+        // The reloaded store's stamp falls back and the kept ones show.
+        ("DELETE FROM facts WHERE hlc_phys = 400".into(), (300, 3)),
+        ("DELETE FROM lessons WHERE hlc_phys = 300".into(), (200, 2)),
+        (
+            "DELETE FROM world_facts WHERE hlc_phys = 200".into(),
+            (100, 1),
+        ),
+        ("DELETE FROM facts".into(), (90, 1)),
+        ("DELETE FROM world_facts".into(), (80, 1)),
+    ] {
+        shadow.exec(&change).await;
+        let ready = shadow.service.refresh_writer_session().await.unwrap();
+        let clock = ready.startup.clock_state();
+        assert!(!clock.hlc_reseed_pending, "{change}");
+        assert_eq!(clock.hlc_highwater, expected, "{change}");
+    }
+    shadow.close().await;
+}

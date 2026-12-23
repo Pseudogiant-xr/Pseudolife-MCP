@@ -9,14 +9,36 @@ use tokio_postgres::Client;
 /// The loaded inputs are shared (`Arc`), so the read-only shadow's
 /// incremental refresh can build a successor that replaces only the tables
 /// that changed.
+///
+/// The canonical rows are not kept: the stores (`crate::stores`) hydrate
+/// their own, and after startup only the newest clock stamps are read. Kept
+/// as JSON, a row cost 125 KB for its 1,024-number vector, where a note's
+/// row costs 10 KB (release build, 11,515 rows, 24 December 2026).
 pub struct StartupState {
     pub episodes: Arc<Vec<Value>>,
     pub current_episode: Option<String>,
-    pub cortex: Arc<Vec<Value>>,
-    pub world: Arc<Vec<Value>>,
-    pub lessons: Arc<Vec<Value>>,
+    pub stamps: RowStamps,
     pub metadata: Arc<Value>,
     clock: RwLock<StartupClock>,
+}
+
+/// A hybrid clock reading, `(physical, logical)`; `(0, 0)` is none.
+pub(crate) type Stamp = (i64, i64);
+
+/// The newest row stamp of each canonical store, as loaded.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RowStamps {
+    pub cortex: Stamp,
+    pub world: Stamp,
+    pub lessons: Stamp,
+}
+
+/// What startup reads from a canonical table: every row checked, none kept.
+#[derive(Debug, Default)]
+pub(crate) struct Checked {
+    pub newest: Stamp,
+    /// The lengths of the non-null vectors.
+    pub dims: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -30,17 +52,13 @@ impl StartupState {
     pub fn from_parts(
         episodes: Arc<Vec<Value>>,
         current_episode: Option<String>,
-        cortex: Arc<Vec<Value>>,
-        world: Arc<Vec<Value>>,
-        lessons: Arc<Vec<Value>>,
+        stamps: RowStamps,
         metadata: Arc<Value>,
     ) -> StartupState {
         StartupState {
             episodes,
             current_episode,
-            cortex,
-            world,
-            lessons,
+            stamps,
             metadata,
             clock: RwLock::new(StartupClock {
                 hlc_highwater: (0, 0),
@@ -68,10 +86,7 @@ impl StartupState {
         })
         .await?;
         let durable: Value = row.map(|row| row.get(0)).unwrap_or(Value::Null);
-        let hlc_highwater = highwater(
-            &[&self.cortex[..], &self.world[..], &self.lessons[..]],
-            &durable,
-        )?;
+        let hlc_highwater = highwater(self.stamps, &durable)?;
         *self.clock.write().expect("startup clock lock") = StartupClock {
             hlc_highwater,
             hlc_reseed_pending: false,
@@ -85,9 +100,7 @@ impl StartupState {
         StartupState {
             episodes: Arc::default(),
             current_episode: None,
-            cortex: Arc::default(),
-            world: Arc::default(),
-            lessons: Arc::default(),
+            stamps: RowStamps::default(),
             metadata: Arc::new(Value::Null),
             clock: RwLock::new(StartupClock {
                 hlc_highwater: (0, 0),
@@ -96,43 +109,55 @@ impl StartupState {
         }
     }
 
-    #[allow(dead_code)] // Read/write slices adopt this snapshot at their seam.
-    pub fn dump(&self) -> Value {
+    /// The state with the canonical rows it was checked against, read from
+    /// the bank again: what the startup goldens record.
+    #[cfg(test)]
+    pub async fn dump(&self, client: &Client) -> Result<Value> {
         let clock = self.clock_state();
-        json!({"episodes": *self.episodes, "current_episode": self.current_episode,
-               "cortex": *self.cortex, "world": *self.world, "lessons": *self.lessons,
+        let mut rows = Vec::new();
+        for table in ["facts", "world_facts", "lessons"] {
+            let mut kept = Vec::new();
+            if !(table == "world_facts" && crate::mutants::active("startup-skip-world")) {
+                let vector = "embedding::real[]";
+                canonical_rows(client, table, vector, |mut row, v: Option<Vec<f32>>| {
+                    let wide = v.map(|v| v.into_iter().map(f64::from).collect::<Vec<_>>());
+                    row["embedding"] = json!(wide);
+                    kept.push(row);
+                    Ok(())
+                })
+                .await?;
+            }
+            rows.push(kept);
+        }
+        Ok(
+            json!({"episodes": *self.episodes, "current_episode": self.current_episode,
+               "cortex": rows[0], "world": rows[1], "lessons": rows[2],
                "metadata": *self.metadata,
                "hlc_highwater": [clock.hlc_highwater.0, clock.hlc_highwater.1],
-               "hlc_reseed_pending": clock.hlc_reseed_pending})
+               "hlc_reseed_pending": clock.hlc_reseed_pending}),
+        )
     }
 }
 
-fn highwater(records: &[&[Value]], durable: &Value) -> Result<(i64, i64)> {
+/// A canonical row's clock stamp; a null or zero physical part is none.
+fn stamp(row: &Value) -> Result<Stamp> {
+    let part = |key: &str| match &row[key] {
+        Value::Null => Some(0),
+        value => value.as_i64(),
+    };
+    let physical = part("hlc_phys").context("invalid record clock physical stamp")?;
+    if physical == 0 {
+        return Ok((0, 0));
+    }
+    let logical = part("hlc_logical").context("invalid record clock logical stamp")?;
+    Ok((physical, logical))
+}
+
+fn highwater(rows: RowStamps, durable: &Value) -> Result<Stamp> {
     if crate::mutants::active("startup-hlc-zero") {
         return Ok((0, 0));
     }
-    let mut best = (0, 0);
-    for rows in records {
-        for row in *rows {
-            let physical = if row["hlc_phys"].is_null() {
-                0
-            } else {
-                row["hlc_phys"]
-                    .as_i64()
-                    .context("invalid record clock physical stamp")?
-            };
-            if physical != 0 {
-                let logical = if row["hlc_logical"].is_null() {
-                    0
-                } else {
-                    row["hlc_logical"]
-                        .as_i64()
-                        .context("invalid record clock logical stamp")?
-                };
-                best = best.max((physical, logical));
-            }
-        }
-    }
+    let mut best = rows.cortex.max(rows.world).max(rows.lessons).max((0, 0));
     if !durable.is_null() {
         let parts = durable
             .as_array()
@@ -229,38 +254,44 @@ pub async fn metadata(client: &Client) -> Result<Value> {
     Ok(Value::Object(values))
 }
 
-async fn canonical_rows(client: &Client, table: &str) -> Result<Vec<Value>> {
+/// Each row of a canonical table in id order, as the JSON the loader checks
+/// (never its vector), with `vector`, an expression over the vector column.
+async fn canonical_rows<V: for<'a> tokio_postgres::types::FromSql<'a>>(
+    client: &Client,
+    table: &str,
+    vector: &str,
+    mut each: impl FnMut(Value, V) -> Result<()>,
+) -> Result<()> {
     // table is selected by this module, never a caller's SQL identifier.
     let columns = match table {
         "facts" => {
             "id, entity, attribute, entity_norm, attribute_norm, value, polarity, status, confidence, \
             origin, support, provenance, asserted_at, last_confirmed, supersedes_value, superseded_by_value, \
-            superseded_at, embedding, entity_id, object_entity_id, freshness_class, kind, value_norm, stance, \
+            superseded_at, entity_id, object_entity_id, freshness_class, kind, value_norm, stance, \
             authority, distortion_tolerance, tx_time, valid_time, hlc_phys, hlc_logical, writer_id, session_id, version"
         }
         "world_facts" => {
             "id, entity, attribute, entity_norm, attribute_norm, value, polarity, status, confidence, \
             origin, support, provenance, asserted_at, last_confirmed, supersedes_value, superseded_by_value, \
-            superseded_at, embedding, source_url, source_quote, retrieved_at, freshness_class, content_hash, \
+            superseded_at, source_url, source_quote, retrieved_at, freshness_class, content_hash, \
             source_doc_id, tx_time, valid_time, hlc_phys, hlc_logical, writer_id, session_id, version"
         }
         "lessons" => {
             "id, entity, attribute, entity_norm, attribute_norm, value, about, polarity, outcome, status, \
             confidence, origin, support, provenance, asserted_at, last_confirmed, supersedes_value, \
-            superseded_by_value, superseded_at, embedding, entity_id, object_entity_id, tx_time, valid_time, \
+            superseded_by_value, superseded_at, entity_id, object_entity_id, tx_time, valid_time, \
             hlc_phys, hlc_logical, writer_id, session_id, version"
         }
         _ => unreachable!("startup table is fixed by the caller"),
     };
     let sql = format!(
-        "SELECT to_jsonb(t) - 'embedding', embedding::real[], confidence::text \
-                       FROM (SELECT {columns} FROM {table}) t ORDER BY id"
+        "SELECT to_jsonb(t) - 'measured', measured, confidence::text \
+                       FROM (SELECT {columns}, {vector} AS measured FROM {table}) t ORDER BY id"
     );
-    let mut values = Vec::new();
     let rows = crate::txn::with_client(client, |client| client.query(&sql, &[])).await?;
     for row in rows {
         let mut data: Value = row.try_get(0)?;
-        let embedding: Option<Vec<f32>> = row.try_get(1)?;
+        let vector: V = row.try_get(1)?;
         let confidence: String = row.try_get(2)?;
         // psycopg's text-format REAL decoder parses the server's shortest
         // decimal as a Python double; binary float32 promotion differs.
@@ -289,15 +320,6 @@ async fn canonical_rows(client: &Client, table: &str) -> Result<Vec<Value>> {
                 data[field] = Value::from(number);
             }
         }
-        data["embedding"] = match embedding {
-            Some(vector) => Value::Array(
-                vector
-                    .into_iter()
-                    .map(|v| Value::from(f64::from(v)))
-                    .collect(),
-            ),
-            None => Value::Null,
-        };
         if data["version"].is_null() || data["version"] == 0 {
             data["version"] = Value::from(1);
         }
@@ -309,9 +331,21 @@ async fn canonical_rows(client: &Client, table: &str) -> Result<Vec<Value>> {
                 bail!("invalid {table}.{field}");
             }
         }
-        values.push(data);
+        each(data, vector)?;
     }
-    Ok(values)
+    Ok(())
+}
+
+async fn checked(client: &Client, table: &str) -> Result<Checked> {
+    let mut found = Checked::default();
+    let length = "array_length(embedding::real[], 1)";
+    canonical_rows(client, table, length, |row, dims: Option<i32>| {
+        found.newest = found.newest.max(stamp(&row)?);
+        found.dims.extend(dims.map(|n| n as usize));
+        Ok(())
+    })
+    .await?;
+    Ok(found)
 }
 
 /// The `episodes` rows in start order, and the open episode the newest
@@ -350,43 +384,35 @@ pub(crate) async fn episode_rows(client: &Client) -> Result<(Vec<Value>, Option<
     Ok((episodes, current_episode))
 }
 
-/// The cortex's canonical `facts` rows.
-pub(crate) async fn cortex_rows(client: &Client) -> Result<Vec<Value>> {
-    canonical_rows(client, "facts")
+/// The cortex's canonical `facts` rows, checked.
+pub(crate) async fn cortex_rows(client: &Client) -> Result<Checked> {
+    checked(client, "facts")
         .await
         .context("cortex hydration failed")
 }
 
 /// The lengths of the non-null cortex vectors that do not fit `dim`
 /// (NULL cortex vectors are permitted).
-pub(crate) fn stale_cortex_dims(cortex: &[Value], dim: usize) -> Vec<usize> {
+pub(crate) fn stale_cortex_dims(cortex: &Checked, dim: usize) -> Vec<usize> {
     if crate::mutants::active("startup-skip-cortex-dims") {
         return Vec::new();
     }
-    cortex
-        .iter()
-        .filter_map(|row| {
-            row["embedding"]
-                .as_array()
-                .map(Vec::len)
-                .filter(|length| *length != dim)
-        })
-        .collect()
+    cortex.dims.iter().copied().filter(|n| *n != dim).collect()
 }
 
-/// The world cortex's canonical `world_facts` rows.
-pub(crate) async fn world_rows(client: &Client) -> Result<Vec<Value>> {
+/// The world cortex's canonical `world_facts` rows, checked.
+pub(crate) async fn world_rows(client: &Client) -> Result<Checked> {
     if crate::mutants::active("startup-skip-world") {
-        return Ok(vec![]);
+        return Ok(Checked::default());
     }
-    canonical_rows(client, "world_facts")
+    checked(client, "world_facts")
         .await
         .context("world cortex hydration failed")
 }
 
-/// The lesson store's canonical `lessons` rows.
-pub(crate) async fn lesson_rows(client: &Client) -> Result<Vec<Value>> {
-    canonical_rows(client, "lessons")
+/// The lesson store's canonical `lessons` rows, checked.
+pub(crate) async fn lesson_rows(client: &Client) -> Result<Checked> {
+    checked(client, "lessons")
         .await
         .context("lesson hydration failed")
 }
@@ -411,9 +437,11 @@ pub async fn hydrate(
     Ok(StartupState::from_parts(
         Arc::new(episodes),
         current_episode,
-        Arc::new(cortex),
-        Arc::new(world),
-        Arc::new(lessons),
+        RowStamps {
+            cortex: cortex.newest,
+            world: world.newest,
+            lessons: lessons.newest,
+        },
         Arc::new(metadata),
     ))
 }
@@ -437,17 +465,27 @@ mod tests {
 
     #[test]
     fn highwater_includes_every_store_and_the_durable_coordination_clock() {
-        let cortex = vec![json!({"hlc_phys": 100, "hlc_logical": 2})];
-        let world = vec![json!({"hlc_phys": 101, "hlc_logical": 0})];
-        let lessons = vec![json!({"hlc_phys": 101, "hlc_logical": 3})];
-        assert_eq!(
-            highwater(&[&cortex, &world, &lessons], &json!([102, 0])).unwrap(),
-            (102, 0)
-        );
-        assert_eq!(
-            highwater(&[&cortex, &world, &lessons], &Value::Null).unwrap(),
-            (101, 3)
-        );
+        let rows = RowStamps {
+            cortex: (100, 2),
+            world: (101, 0),
+            lessons: (101, 3),
+        };
+        assert_eq!(highwater(rows, &json!([102, 0])).unwrap(), (102, 0));
+        assert_eq!(highwater(rows, &Value::Null).unwrap(), (101, 3));
+    }
+
+    #[test]
+    fn a_row_without_a_physical_stamp_has_none() {
+        for (row, expected) in [
+            (json!({"hlc_phys": 101, "hlc_logical": 3}), (101, 3)),
+            (json!({"hlc_phys": 101, "hlc_logical": null}), (101, 0)),
+            (json!({"hlc_phys": 0, "hlc_logical": 9}), (0, 0)),
+            (json!({"hlc_phys": null, "hlc_logical": 9}), (0, 0)),
+        ] {
+            assert_eq!(stamp(&row).unwrap(), expected, "{row}");
+        }
+        assert!(stamp(&json!({"hlc_phys": 1.5})).is_err());
+        assert!(stamp(&json!({"hlc_phys": 1, "hlc_logical": "2"})).is_err());
     }
 
     #[test]
@@ -461,7 +499,7 @@ mod tests {
             json!([1.5, 0]),
             json!(["1", 0]),
         ] {
-            assert!(highwater(&[], &value).is_err(), "{value}");
+            assert!(highwater(RowStamps::default(), &value).is_err(), "{value}");
         }
     }
 
@@ -505,7 +543,7 @@ mod tests {
         {
             Ok((bank, startup)) => match startup.reseed(storage.client()).await {
                 Ok(()) => {
-                    let mut output = json!({"ok": true, "startup": startup.dump(), "entries": bank.entries_dump()});
+                    let mut output = json!({"ok": true, "startup": startup.dump(storage.client()).await.unwrap(), "entries": bank.entries_dump()});
                     let case = std::env::var("PL_PGS_CASE").unwrap_or_default();
                     if matches!(
                         case.as_str(),
@@ -539,7 +577,7 @@ mod tests {
                     output
                 }
                 Err(error) => json!({"ok": false, "error": format!("{error:#}"),
-                        "retained": {"startup": startup.dump(), "entries": bank.entries_dump()}}),
+                        "retained": {"startup": startup.dump(storage.client()).await.unwrap(), "entries": bank.entries_dump()}}),
             },
             Err(error) => {
                 let mut output = json!({"ok": false, "error": format!("{error:#}")});

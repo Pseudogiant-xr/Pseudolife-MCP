@@ -10814,3 +10814,47 @@ def test_the_prompt_cache_record_shows_what_each_setting_did():
     assert all(u["cache_creation_input_tokens"] == u["cache_read_input_tokens"] == 0 for u in off)
     default = [c["usage"]["cache_creation"] for c in settings["default"]["calls"]]
     assert all(c["ephemeral_1h_input_tokens"] > 0 for c in default)
+
+
+# -- the daemon's memory and start time on a filled bank (2026-12-24) ------
+# Ten starts of the daemon before and after startup stopped keeping the
+# canonical rows. The summary is recomputed from the runs beside it.
+START_MEMORY = RESULTS + "daemon-start-memory-20261224.json"
+_START_MEMORY_ROWS = "b4c9041048f91f6141e7fc2721ee25ee84e9386d53cf6e3f1ab6040a698f004f"
+
+
+def _start_memory_gb(build: str) -> Callable[[dict], float]:
+    """Mean private memory 35 s after the daemon was ready."""
+    def value(d):
+        held = [r["private_35s_mb"] for r in d["runs"] if r["build"] == build and "private_35s_mb" in r]
+        return sum(held) / len(held) / 1000
+    return value
+
+
+def _start_ready_s(build: str) -> Callable[[dict], float]:
+    """Median start time, without the run that shared the machine with a compile."""
+    def value(d):
+        return _alloc_median(r["ready_s"] for r in d["runs"]
+                             if r["build"] == build and not r.get("build_running_beside"))
+    return value
+
+
+_START_MEMORY = "the daemon held 5.0 GB before and 2.4 GB now"
+_START_READY = "was ready after 18.0 seconds before and 11.8 seconds now"
+for _cid, _needle, _value, _stated in (
+        ("start-memory-before", _START_MEMORY, _start_memory_gb("before"), 5.0),
+        ("start-memory-after", _START_MEMORY, _start_memory_gb("after"), 2.4),
+        ("start-ready-before", _START_READY, _start_ready_s("before"), 18.0),
+        ("start-ready-after", _START_READY, _start_ready_s("after"), 11.8)):
+    CLAIMS.append(Claim(id=_cid, doc=CHANGELOG, needle=_needle, artifacts=(START_MEMORY,),
+                        value=_value, stated=_stated, places=1, raw_rows_sha256=_START_MEMORY_ROWS))
+
+
+def test_the_start_memory_record_names_its_raw_rows_and_sums_up_its_runs():
+    record = _load_artifact(START_MEMORY)
+    assert record["raw_rows_sha256"] == _START_MEMORY_ROWS
+    for build in ("before", "after"):
+        runs = [r for r in record["runs"] if r["build"] == build]
+        assert len(runs) == 5
+        assert record["summary"][build]["peak_mb"] == max(r["peak_mb"] for r in runs)
+        assert record["summary"][build]["ready_median_s"] == round(_start_ready_s(build)(record), 2)

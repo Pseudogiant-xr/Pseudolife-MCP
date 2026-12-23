@@ -820,3 +820,34 @@ async fn db_pending_flat_migration_refuses_the_refresh() {
     }
     fx.close().await;
 }
+
+/// One canonical row with a full-size vector and a clock stamp, for the
+/// facts, world_facts and lessons tables alike.
+pub(crate) fn canonical_row(table: &str, n: usize, hlc: (i64, i32)) -> String {
+    format!(
+        "INSERT INTO {table} (entity, attribute, entity_norm, attribute_norm, value, status, \
+                              confidence, asserted_at, last_confirmed, embedding, hlc_phys, hlc_logical) \
+             VALUES ('e{n}', 'a', 'e{n}', 'a', 'v', 'current', 1, 5, 5, \
+                     array_fill(0.123456789::real, ARRAY[{DIM}])::vector, {}, {});",
+        hlc.0, hlc.1
+    )
+}
+
+/// Startup checks every canonical row and keeps none: the stores hold them.
+/// Kept as JSON, these 96 rows took about 9 MB.
+#[tokio::test]
+async fn db_startup_state_keeps_no_canonical_rows() {
+    let Some(dsn) = test_dsn() else { return };
+    let _guard = DB.lock().await;
+    let fx = Fixture::open(&dsn, flat()).await;
+    for table in ["facts", "world_facts", "lessons"] {
+        for n in 0..32 {
+            fx.exec(&canonical_row(table, n, (100 + n as i64, 0))).await;
+        }
+    }
+    let (_, startup) = fx.resident_with(async {}).await;
+    assert_eq!(startup.stamps.lessons, (131, 0), "the rows were read");
+    let held = crate::test_alloc::held_by(startup);
+    assert!(held < 96 * 1024, "startup holds {held} bytes for 96 rows");
+    fx.close().await;
+}
