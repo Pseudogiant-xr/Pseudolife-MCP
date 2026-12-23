@@ -2,7 +2,7 @@
   "schema": 1,
   "workflow": "rust.yml",
   "job": "parity-checks",
-  "before": "fa11b84c551362b1",
+  "before": "40d3542c66db518d",
   "fingerprint": "c1bd45968cf0eb23",
   "reason": "Moves work inside one shard: the 42 database tests (#2504) leave the Linux cli-startup shard's startup part 2 for a step of their own in the same shard, with a 10-minute limit and a result file of its own (#2557), so an older check that hangs no longer hides them. Same tests, same two executables, same server, one more pytest start (about a second): the shard's price of 13.4 minutes, which already holds them, stays. No other shard's steps changed; Windows is unchanged."
 }
