@@ -123,6 +123,10 @@ fn splitting_every_time(
     scored
 }
 
+fn bits(scored: Vec<(usize, f64)>) -> Vec<(usize, u64)> {
+    scored.into_iter().map(|(i, s)| (i, s.to_bits())).collect()
+}
+
 fn bank_of(texts: impl IntoIterator<Item = String>) -> Bank {
     let entry = |(i, text): (usize, String)| Entry {
         id: i as i64 + 1,
@@ -153,9 +157,6 @@ fn asking(question: &str) -> Params {
 /// return makes the whole answer equal.
 #[test]
 fn scores_equal_those_of_splitting_every_note_bit_for_bit() {
-    let bits = |scored: Vec<(usize, f64)>| -> Vec<(usize, u64)> {
-        scored.into_iter().map(|(i, s)| (i, s.to_bits())).collect()
-    };
     let mut r = Seeded(26);
     let (mut hits, mut ties, mut cut, mut wordless, mut longer) = (0, 0, 0, 0, 0);
     for round in 0..4000 {
@@ -284,7 +285,9 @@ fn answer(bank: &Bank, question: &str) -> Value {
 }
 
 /// Compare what the daemon would answer now with what a freshly loaded bank
-/// answers. Returns how many answers used a note's words.
+/// answers, and its word scores with those of splitting every note now: words
+/// kept outside a bank could be stale in both. Returns how many answers used
+/// a note's words.
 async fn assert_answers_like_a_fresh_bank(f: &Fixture, after: &str) -> usize {
     let client = f.ready.storage.client();
     let dim = f.ready.bank.read().unwrap().dim;
@@ -297,6 +300,7 @@ async fn assert_answers_like_a_fresh_bank(f: &Fixture, after: &str) -> usize {
     assert_eq!(ids(&resident), ids(&fresh), "after {after}");
     // The vectors are not in question here, and their rounding may differ.
     fresh.matrix.copy_from_slice(&resident.matrix);
+    let all: Vec<usize> = (0..resident.entries.len()).collect();
     let mut used = 0;
     for question in [
         "deploy staging port",
@@ -306,6 +310,12 @@ async fn assert_answers_like_a_fresh_bank(f: &Fixture, after: &str) -> usize {
         let now = answer(&resident, question);
         used += usize::from(now["trace"]["bm25"]["raw_hits"].as_u64() > Some(0));
         assert_eq!(now, answer(&fresh, question), "{question:?} after {after}");
+        let (n, k1, b) = (all.len(), 1.5, 0.75);
+        assert_eq!(
+            bits(bm25_score(&resident, &all, question, k1, b, n)),
+            bits(splitting_every_time(&resident, &all, question, k1, b, n)),
+            "{question:?} split again after {after}"
+        );
     }
     used
 }
