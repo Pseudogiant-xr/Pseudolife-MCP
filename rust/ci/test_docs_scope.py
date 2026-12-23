@@ -333,6 +333,45 @@ def test_ordinary_docs_pull_request_keeps_the_fast_lanes(repo, tmp_path, generat
     assert not selected_lanes("rust.yml", RUST_JOBS, "pull_request", {"full": "false", "rust": "false"})
 
 
+READER = 'fn guide() { read(Path::new(env!("CARGO_MANIFEST_DIR")).join("%s")) }\n'
+
+
+@pytest.mark.parametrize("literal, runs", [
+    ("../../docs/guide/dreaming.md", True),
+    ("../../docs/guide", True),
+    ("../../docs/", True),
+    ("docs/guide/dreaming.md", True),
+    # Near misses: the whole checkout, another guide, and a message that only
+    # names the guide, as many errors do.
+    ("../..", False),
+    ("../../docs/guide/configuration.md", False),
+    ("see docs/guide/dreaming.md (Models)", False),
+])
+@pytest.mark.parametrize("lane", ["docs", "legacy"])
+def test_a_document_a_rust_source_reads_runs_the_rust_job(repo, literal, runs, lane):
+    # A change to one line of the dreaming guide broke a Rust test that no
+    # job of the pull request ran (issue #2186).
+    root, _, commit = repo
+    (root / "rust/daemon/src").mkdir(parents=True)
+    (root / "rust/daemon/src/guide_tests.rs").write_text(READER % literal, encoding="utf-8")
+    commit()
+    head = commit("docs/guide/dreaming.md")
+    env = {"EVENT_NAME": "pull_request", "HEAD_REF": "docs/example", "GITHUB_SHA": head}
+    outputs = docs_scope.rust_scope(env, docs=lane == "docs")
+    assert outputs == (False, runs)
+    # The Rust job alone runs, and the required Parity checks judge it.
+    lanes = selected_lanes("rust.yml", RUST_JOBS, "pull_request",
+                           {"full": "false", "rust": str(outputs[1]).lower(), "docs": str(not outputs[1]).lower()})
+    assert ("rust" in lanes) is runs and not {"candidate", "parity-checks"} & lanes
+
+
+def test_the_rust_sources_read_the_dreaming_guide():
+    # Every other document is named only in messages today. A new reader is
+    # found by the rule; it shows here so its cost is chosen, not a surprise.
+    documents = docs_scope.git("ls-files", "docs/guide", "docs/dev", "examples", "README.md").splitlines()
+    assert docs_scope.rust_reads(documents) == ["docs/guide/dreaming.md"]
+
+
 @pytest.mark.parametrize("paths, docs_lane, legacy", [
     (["evals/README.md"], True, False),
     (["evals/RUST-DRIVERS.md", "llms-full.txt"], True, False),

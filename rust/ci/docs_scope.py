@@ -151,6 +151,32 @@ def pull_request_skips_rust(paths: list[str], regular: bool, *, docs_lane: bool 
     return bool(paths) and regular and documentation_only(paths, allow_generated_census=True)
 
 
+def rust_reads(paths: Iterable[str]) -> list[str]:
+    """The documents among ``paths`` that a Rust source reads from the
+    checkout, as the dreaming guide's test does (issue #2186). A pull request
+    that changes one runs the Rust job, whatever else is documentation.
+
+    Read from the sources, so a new reader needs no entry here: a string
+    literal in a .rs file under rust/ that ends in ``../<path>``, or in
+    ``../<folder>`` for a folder above it, or that is exactly ``<path>`` (for
+    a document in a folder; "README.md" alone names many a fixture's own
+    file). A path put together from smaller pieces is not seen."""
+    found = []
+    for path in paths:
+        folders = [str(parent) for parent in PurePosixPath(path).parents][:-1]
+        literals = [f'../{path}"', *(f'../{folder}{end}' for folder in folders for end in ('"', '/"'))]
+        if folders:
+            literals.append(f'"{path}"')
+        scan = subprocess.run(["git", "grep", "-q", "-F", "-f", "-", "--", ":(glob)rust/**/*.rs"],
+                              cwd=ROOT, input=("\n".join(literals) + "\n").encode("utf-8"),
+                              capture_output=True, timeout=45)
+        if scan.returncode not in (0, 1):
+            raise ValueError("could not search the Rust sources for the changed documents")
+        if scan.returncode == 0:
+            found.append(path)
+    return found
+
+
 def rust_docs_accepts(path: str) -> bool:
     """Whether a batch of Rust and documentation may change this path."""
     if not plain_path(path):
@@ -400,7 +426,11 @@ def report_census(env: Mapping[str, str]) -> None:
 
 
 def rust_scope(env: Mapping[str, str], *, docs: bool | None = None) -> tuple[bool, bool]:
-    """Return whether to run full lanes and whether to run Rust lanes."""
+    """Return whether to run full lanes and whether to run Rust lanes.
+
+    A pull request of documents alone skips the Rust lanes unless a Rust
+    source reads one of them (`rust_reads`). The master push of such a change
+    still skips them: its pull request ran them, and the nightly does."""
     event = env.get("EVENT_NAME")
     try:
         if docs is None:
@@ -410,7 +440,10 @@ def rust_scope(env: Mapping[str, str], *, docs: bool | None = None) -> tuple[boo
             if event == "push":
                 report_census(env)
                 return True, False
-            return bool(env.get("HEAD_REF", "").startswith(BATCH_PREFIX)), False
+            read = rust_reads(pull_request_changes(env)[0])
+            if read:
+                print(f"The Rust job runs: a Rust source reads {', '.join(read)}")
+            return bool(env.get("HEAD_REF", "").startswith(BATCH_PREFIX)), bool(read)
         if event == "pull_request":
             base = "HEAD^1"
         elif event == "merge_group" and env.get("MERGE_GROUP_BASE_REF") == MASTER:
@@ -428,7 +461,7 @@ def rust_scope(env: Mapping[str, str], *, docs: bool | None = None) -> tuple[boo
             # test selection failed, so only the narrower rule may skip.
             skips = (pull_request_skips_rust(paths, regular, docs_lane=False) if event == "pull_request"
                      else regular and documentation_only(paths, allow_generated_census=True))
-            return not ordinary, not skips
+            return not ordinary, not skips or bool(rust_reads(filter(is_documentation_path, paths)))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
         print(f"Rust scope unavailable: {error}", file=sys.stderr)
     return True, True
