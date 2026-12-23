@@ -1960,13 +1960,15 @@ path in the container. The path in the container says what it is:
 If you cannot tell which line is the bank, do not start step 3.
 
 Steps 5 and 6 delete `volume` lines only. A `bind` line is a folder on this
-machine and has no volume name. To erase a bank or state kept that way,
-delete that folder yourself after step 3, and only if nothing else uses it.
+machine and has no volume name, so these steps leave it in place. Docker
+Desktop may print its path in another form than your system uses. If you want
+to erase it later, look up the folder before step 3, in the Compose or `.env`
+file that deployed the bank.
 
-If the last command of step 3 still prints names, those containers were not
-part of that Compose project, or `~` holds a Compose file of its own. Run
-`docker stop <names>`, then `docker rm <names>`. Neither command deletes a
-volume.
+If the last command of step 3 still prints names, stop before step 5. Those
+containers are not part of that Compose project, so find out what they are
+first. `pseudolife-mcp-daemon-migrate-flat` is a data migration that has not
+been cleaned up.
 
 If a stack manager deployed the containers, remove the stack there instead of
 running `docker compose`, and keep its volumes. If you gave the Compose

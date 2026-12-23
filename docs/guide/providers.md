@@ -911,22 +911,21 @@ If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
 a token for the principal `antigravity` to that map. Without one, setup stops
 with "Configure a token for the antigravity principal."
 
-After the bank's token changes, write the new token into the file the entry
-names. The command asks for the token and does not show it:
+After the bank's token changes, open the file the entry names in a plain text
+editor, replace its whole content with the new token, and save it. Do not
+delete the file: another client may use it, and the installer does not always
+write it again. If the shim then refuses the file, see [its reason and
+fix](configuration.md#when-the-shim-refuses-its-token-file).
 
-```bash
-( umask 077; read -rs -p "token: " t; printf '%s\n' "$t" > "<file the entry names>" )
-```
+If the file is missing, do not create it by hand, because a new file may be
+readable by other accounts. On the bank's own host, rerun the installer with
+Antigravity in its client list; it writes a private one when the missing file
+was its own. Otherwise [pair this
+machine](remote-bank.md#adding-a-machine-invite-and-pair) and set
+`PSEUDOLIFE_MCP_TOKEN_FILE` to the file that pairing wrote.
 
-```powershell
-Read-Host "token" -MaskInput | Set-Content "<file the entry names>"   # PowerShell 7
-```
-
-Do not delete the file: another client may use it, and the installer does not
-always write it again. If you paired this machine again, set
-`PSEUDOLIFE_MCP_TOKEN_FILE` to the new file instead. On the bank's own host,
-an installer rerun refuses the entry as custom until the file holds the new
-token.
+On the bank's own host, an installer rerun refuses the entry as custom until
+the file holds the new token.
 
 ### An entry with only two settings
 
