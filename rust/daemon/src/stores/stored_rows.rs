@@ -340,16 +340,33 @@ pub struct Loaded<'r> {
 pub type RecordKey = (SlotKey, String, u64);
 
 /// When each world fact or lesson was last restored after a forget, from the
-/// audit row a restore writes with it (`store_decisions`, only read here). A
-/// restore makes the record current again and clears `superseded_at`, which
-/// leaves no time of its own on the row. The slot is computed from the
-/// audited text, since the audit row too may be under another stored name.
+/// audit row a restore writes with it ([`decided`]). A restore makes the
+/// record current again and clears `superseded_at`, which leaves no time of
+/// its own on the row.
 pub async fn restores(c: &Client, store: &str) -> Result<HashMap<RecordKey, f64>> {
+    let mut out: HashMap<RecordKey, f64> = HashMap::new();
+    for (record, at) in decided(c, store, "restore", None).await? {
+        let last = out.entry(record).or_insert(at);
+        *last = last.max(at);
+    }
+    Ok(out)
+}
+
+/// The records of a store that an audit row (`store_decisions`, only read
+/// here) says were decided on so, each with the time. The slot is computed
+/// from the audited text, since the audit row too may be under another
+/// stored name.
+pub async fn decided(
+    c: &Client,
+    store: &str,
+    action: &str,
+    by: Option<&str>,
+) -> Result<Vec<(RecordKey, f64)>> {
     let rows = crate::txn::with_client(c, |c| async move {
         c.query(
             "SELECT record, decided_at FROM store_decisions \
-             WHERE store = $1 AND action = 'restore'",
-            &[&store],
+             WHERE store = $1 AND action = $2 AND ($3::text IS NULL OR decided_by = $3)",
+            &[&store, &action, &by],
         )
         .await
     })
@@ -358,7 +375,7 @@ pub async fn restores(c: &Client, store: &str) -> Result<HashMap<RecordKey, f64>
         "lesson" => ("task", "aspect", "lesson"),
         _ => ("entity", "attribute", "value"),
     };
-    let mut out: HashMap<RecordKey, f64> = HashMap::new();
+    let mut out = Vec::new();
     for r in &rows {
         let (Some(Value::Object(record)), Some(at)) = (r.get(0), r.get::<_, Option<f64>>(1)) else {
             continue;
@@ -372,10 +389,7 @@ pub async fn restores(c: &Client, store: &str) -> Result<HashMap<RecordKey, f64>
         ) else {
             continue;
         };
-        let last = out
-            .entry((slot_key(e, a), v.to_string(), asserted.to_bits()))
-            .or_insert(at);
-        *last = last.max(at);
+        out.push(((slot_key(e, a), v.to_string(), asserted.to_bits()), at));
     }
     Ok(out)
 }

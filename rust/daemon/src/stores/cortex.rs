@@ -638,6 +638,10 @@ const NOTE_FORGOTTEN: &str = "forgotten source entry ";
 /// another name has a character in today's name that its fold never leaves
 /// in one. Another build's fold may.
 ///
+/// It counts only for a row confirmed since the retired one was, as the claim
+/// that wrote the link did. And it names a list, not a member: another
+/// member's note says nothing about this one, so the note has to name it.
+///
 /// Nor does a link bring back a record someone removed or rejected, or
 /// replaced by another value (at each start those versions set the older of
 /// two current rows aside as replaced by the same value, which nobody did).
@@ -648,10 +652,11 @@ async fn still_linked(client: &Client, records: &[CortexRecord]) -> Result<HashM
     }
     let by = |r: &CortexRecord| r.superseded_by_value.clone().unwrap_or_default();
     let by_note = |r: &CortexRecord| r.status == "retired" && by(r).starts_with(NOTE_FORGOTTEN);
-    let mut retired: HashMap<_, f64> = HashMap::new();
+    let mut retired: HashMap<_, (f64, f64)> = HashMap::new();
     for r in records.iter().filter(|r| by_note(r)) {
-        let at = retired.entry(key(r)).or_default();
+        let (at, confirmed) = retired.entry(key(r)).or_default();
         *at = at.max(r.superseded_at.unwrap_or(0.0));
+        *confirmed = confirmed.max(r.last_confirmed);
     }
     for r in records.iter().filter(|r| r.status != "current") {
         let set_aside = r.status == "superseded" && by(r) == r.value;
@@ -661,26 +666,46 @@ async fn still_linked(client: &Client, records: &[CortexRecord]) -> Result<HashM
     }
     let mut out = HashMap::new();
     for (i, r) in records.iter().enumerate() {
-        let (true, Some(at)) = (r.status == "current", retired.get(&key(r))) else {
+        let (true, Some((at, confirmed))) = (r.status == "current", retired.get(&key(r))) else {
             continue;
         };
         let here = |o: &CortexRecord| o.entity_norm == r.key.0 && o.attribute_norm == r.key.1;
-        if !here(r) || records.iter().any(|o| here(o) && o.key != r.key) {
+        if r.last_confirmed <= *confirmed
+            || !here(r)
+            || records.iter().any(|o| here(o) && o.key != r.key)
+        {
             continue;
         }
-        let live = client
-            .query_opt(
-                "SELECT 1 FROM memory_traces t JOIN entries e ON e.id = t.entry_id \
-                 WHERE t.entity_norm = $1 AND t.attribute_norm = $2 \
-                 AND e.superseded_at IS NULL LIMIT 1",
+        let notes = client
+            .query(
+                "SELECT e.text FROM memory_traces t JOIN entries e ON e.id = t.entry_id \
+                 WHERE t.entity_norm = $1 AND t.attribute_norm = $2 AND e.superseded_at IS NULL",
                 &[&r.key.0, &r.key.1],
             )
             .await?;
-        if live.is_some() {
+        if notes
+            .iter()
+            .any(|n| r.kind != "member" || names(n.get(0), &r.value))
+        {
             out.insert(i, at.next_up());
         }
     }
     Ok(out)
+}
+
+/// Whether a note names a list member. Case is folded as a member's key folds
+/// it. A member of several words has to stand there as it is written, with the
+/// same spaces, and one that is only part of a longer word does not count. A
+/// note that says it in other words does not name it, and one that names it
+/// for any reason does.
+fn names(note: &str, member: &str) -> bool {
+    use super::cortex_write::norm_value;
+    let (note, member) = (norm_value(note), norm_value(member));
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    !member.is_empty()
+        && note.match_indices(&member).any(|(i, m)| {
+            !word(note[..i].chars().next_back()) && !word(note[i + m.len()..].chars().next())
+        })
 }
 
 async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {

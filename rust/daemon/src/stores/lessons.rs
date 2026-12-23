@@ -17,8 +17,8 @@ use tokio_postgres::Client;
 
 use crate::stores::cortex::{SlotKey, dot_f32, norm_key, slot_key, unit_f32};
 use crate::stores::stored_rows::{
-    Live, Loaded, RecordKey, Saved, StoredRows, Table, clear, leftovers, older_copies, restores,
-    without,
+    Live, Loaded, RecordKey, Saved, StoredRows, Table, clear, decided, leftovers, older_copies,
+    restores, without,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -638,7 +638,7 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
     };
     let supported = match at_home.iter().all(|home| *home) {
         true => Default::default(),
-        false => still_supported(client, &records).await?,
+        false => still_supported(client, &records, &at_home).await?,
     };
     let restored_at = |r: &LessonRecord| {
         let record = (r.key.clone(), r.value.clone(), r.asserted_at.to_bits());
@@ -702,14 +702,33 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
 ///
 /// Only a retirement for a forgotten note gives way. With a row of the record
 /// that was forgotten by name, replaced or rejected, the row touched last
-/// stands as always.
+/// stands as always. The row's own mark does not tell them apart: a restore
+/// leaves it there, and a later forget by name does not change it. The audit
+/// row a forget by note writes with it does, for the same record and time.
+///
+/// And only the row under today's own name stays, the one that version wrote
+/// and served. So nothing returns that the user had stopped seeing.
 async fn still_supported(
     client: &Client,
     records: &[LessonRecord],
+    at_home: &[bool],
 ) -> Result<HashMap<RecordKey, f64>> {
     let key = |r: &LessonRecord| (r.key.clone(), r.value.clone(), r.asserted_at.to_bits());
-    let by_note = |r: &LessonRecord| {
+    let marked = |r: &LessonRecord| {
         r.status == "retired" && r.superseded_by_value.as_deref() == Some(SOURCE_FORGOTTEN)
+    };
+    if !records.iter().any(marked) {
+        return Ok(HashMap::new());
+    }
+    let cascade = decided(client, "lesson", "retire", Some("source_cascade")).await?;
+    let cascade: HashSet<(RecordKey, u64)> = cascade
+        .into_iter()
+        .map(|(record, at)| (record, at.to_bits()))
+        .collect();
+    let by_note = |r: &LessonRecord| {
+        marked(r)
+            && r.superseded_at
+                .is_some_and(|at| cascade.contains(&(key(r), at.to_bits())))
     };
     let mut retired: HashMap<RecordKey, f64> = HashMap::new();
     for r in records.iter().filter(|r| by_note(r)) {
@@ -723,7 +742,8 @@ async fn still_supported(
         retired.remove(&key(r));
     }
     let mut out = HashMap::new();
-    for r in records.iter().filter(|r| r.status == "current") {
+    let served = records.iter().zip(at_home);
+    for (r, _) in served.filter(|(r, home)| r.status == "current" && **home) {
         let Some((record, at)) = retired.get_key_value(&key(r)) else {
             continue;
         };

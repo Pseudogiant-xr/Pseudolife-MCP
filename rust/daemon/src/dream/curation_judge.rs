@@ -1153,6 +1153,37 @@ async fn apply_slot_duplicate(
     }
 }
 
+/// [`apply_slot_duplicate`] as a test calls it: two current lessons judged
+/// duplicates, the one at `keep` kept.
+#[cfg(test)]
+pub(crate) async fn fold_for_test(
+    ready: &Ready,
+    keep: &str,
+    lose: &str,
+) -> Result<bool, ToolError> {
+    let staged = Staged::of(ready, Store::Lesson);
+    let side = |task: &str| {
+        let slot = crate::stores::cortex::slot_key(task, "approach");
+        staged.snapshot(staged.current_index()[&slot])
+    };
+    let ev = capture_pair_evidence(Store::Lesson, &side(keep)?, &side(lose)?).expect("two slots");
+    let (client, binding) = (ready.storage.client(), json!({pair_id(&ev): {}}));
+    in_txn(client, |c| async move {
+        rj::set_meta(c, BINDINGS_META, &binding).await
+    })
+    .await?;
+    let verdict = json!({"verdict": "duplicate", "keep": "a"});
+    apply_slot_duplicate(
+        client,
+        ready,
+        &ev,
+        verdict.as_object().expect("a row"),
+        None,
+        true,
+    )
+    .await
+}
+
 // ── the tick ─────────────────────────────────────────────────────────────
 
 /// A pair's memoised verdict as the replay rebuilds it (`verdict`, `keep`,

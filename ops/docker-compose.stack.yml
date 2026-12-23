@@ -16,7 +16,8 @@
 # never moves a bank back; a redeploy with a new release's file recreates
 # PostgreSQL on that release's image, on the same volume.
 # At its first start a new daemon may put stored rows right: it deletes only
-# duplicate rows, and older values stay as history.
+# duplicate rows (two spellings of one list member count as duplicates), and
+# older values stay as history.
 # An existing bank moves to it with pseudolife-mcp update, never by
 # redeploying this file over a Python stack: docs/guide/install-and-move.md.
 name: pseudolife-mcp
