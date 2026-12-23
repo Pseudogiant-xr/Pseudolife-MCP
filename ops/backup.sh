@@ -293,45 +293,80 @@ if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
 fi
 
 # Off-disk mirror (opt-in; --keep-days retention, or newest-N per kind with
-# --mirror-keep). Mirrors every artifact: the DB dump, the state tar, and the
-# manifest (last, so a manifest never lands without its dump). A held gate
-# still copies — it only skips the pruning.
+# --mirror-keep). A dump's name there is the sign that its set is whole: the
+# state tar, the manifest and the dump are copied as .part and checked, and
+# only then renamed, the dump last. A run that fails before that changes
+# nothing there. A held gate still copies; it only skips the rotation.
 if [ -n "$MIRROR_DIR" ]; then
-    whole() { # $1 = artifact path; whether its mirror copy has its size
-        [ "$(wc -c < "$MIRROR_DIR/$(basename "$1")")" -eq "$(wc -c < "$1")" ]
+    mirror_set=("$manifest_out" "$out")
+    if [ -s "$state_out" ]; then mirror_set=("$state_out" "${mirror_set[@]}"); fi
+    whole() { # $1 = artifact path, $2 = name on the mirror; whether it is there with its size
+        { [ -f "$MIRROR_DIR/$2" ] && [ "$(wc -c < "$MIRROR_DIR/$2")" -eq "$(wc -c < "$1")" ]; } 2>/dev/null
     }
-    mirror_one() { # $1 = artifact path; returns non-zero on copy/verify failure
-        cp "$1" "$MIRROR_DIR/" 2>/dev/null && whole "$1" \
-            && echo "Mirrored to $MIRROR_DIR/$(basename "$1")"
+    renamed() { whole "$1" "$2" && [ ! -e "$MIRROR_DIR/$2.part" ]; }
+    clear_old_parts() { # what a killed run left: exactly our names, from an earlier day by our own clock
+        local f day
+        local part_re='^pseudolife_(memory-[0-9]{8}-[0-9]{6}\.sql\.gz|state-[0-9]{8}-[0-9]{6}\.tgz|manifest-[0-9]{8}-[0-9]{6}\.json)\.part$'
+        for f in "$MIRROR_DIR"/pseudolife_*.part; do
+            if [[ ${f##*/} =~ $part_re ]]; then
+                day="${f##*/pseudolife_}"; day="${day#*-}"; day="${day%%-*}"
+                [ "$day" -ge "${stamp%-*}" ] || rm -f "$f" 2>/dev/null || true
+            fi
+        done
     }
-    mirror_ok=1
-    if mkdir -p "$MIRROR_DIR" 2>/dev/null; then
-        mirror_one "$out" || mirror_ok=0
-        if [ -s "$state_out" ]; then
-            mirror_one "$state_out" || mirror_ok=0
-        fi
-        mirror_one "$manifest_out" || mirror_ok=0
+    same_folder=0
+    mirror_the_set() { # non-zero when the set could not be confirmed on the mirror
+        local a n wait
+        mkdir -p "$MIRROR_DIR" 2>/dev/null || return 1
+        # The backup folder itself, under whatever path, shows the first file at once.
+        n="$(basename "$out").part"
+        { : > "$MIRROR_DIR/$n"; } 2>/dev/null || return 1
+        if [ -e "$OUT_DIR/$n" ]; then same_folder=1; return 1; fi
+        if [ "$NO_ROTATE" -eq 0 ]; then clear_old_parts; fi
+        for a in "${mirror_set[@]}"; do
+            n="$(basename "$a").part"
+            cp "$a" "$MIRROR_DIR/$n" 2>/dev/null && whole "$a" "$n" || return 1
+        done
+        for a in "${mirror_set[@]}"; do
+            n="$(basename "$a")"
+            # Judged by what is there, not by mv's answer: over a network the
+            # reply can get lost. Tried again, because a virus scanner or a
+            # sync client can hold a new file for some seconds.
+            for wait in 0 2 8; do
+                sleep "$wait"
+                mv -f "$MIRROR_DIR/$n.part" "$MIRROR_DIR/$n" 2>/dev/null || true
+                if renamed "$a" "$n"; then break; fi
+            done
+            renamed "$a" "$n" || return 1
+            echo "Mirrored to $MIRROR_DIR/$n"
+        done
+    }
+    if mirror_the_set; then
         if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
             for pat in 'pseudolife_memory-.*\.sql\.gz' 'pseudolife_state-.*\.tgz' 'pseudolife_manifest-.*\.json'; do
                 if [ "$MIRROR_KEEP" -gt 0 ]; then
-                    ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r \
-                        | tail -n +$((MIRROR_KEEP + 1)) | while IFS= read -r f; do
-                            # This run's complete copy stays. Not told by cp: with
-                            # the backup folder as the mirror, cp fails.
-                            # shellcheck disable=SC2254  # $own is a pattern
-                            case "$f" in $own) if whole "$OUT_DIR/$f"; then continue; fi ;; esac
-                            rm -f "$MIRROR_DIR/$f"
-                        done || true
-                fi
+                    ls -1 "$MIRROR_DIR" | sed -n "/^$pat\$/p" | sort -r | tail -n +$((MIRROR_KEEP + 1))
+                else
+                    find "$MIRROR_DIR" -maxdepth 1 -mtime +"$KEEP_DAYS" | sed -n "s|^.*/\($pat\)\$|\1|p"
+                fi | while IFS= read -r f; do
+                    # shellcheck disable=SC2254  # $own is a pattern
+                    case "$f" in $own) continue ;; esac
+                    # A state tar or manifest goes with its dump, never before it.
+                    n="pseudolife_memory-${f#*-}"; n="${n%.tgz}"
+                    case "$f" in pseudolife_memory-*) ;; *) [ ! -e "$MIRROR_DIR/${n%.json}.sql.gz" ] || continue ;; esac
+                    rm -f "$MIRROR_DIR/$f"
+                done || echo "WARNING: could not remove older backups from the mirror" >&2
             done
-            if [ "$MIRROR_KEEP" -eq 0 ]; then
-                find "$MIRROR_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
-            fi
         fi
     else
-        mirror_ok=0
+        for a in "${mirror_set[@]}"; do rm -f "$MIRROR_DIR/$(basename "$a").part" 2>/dev/null || true; done
+        if [ "$same_folder" -eq 1 ]; then
+            echo "WARNING: the mirror $MIRROR_DIR is the backup folder itself; nothing was mirrored" >&2
+        else
+            newest="$(ls -1 "$MIRROR_DIR" 2>/dev/null | grep -E "$legacy_re" | sort | tail -n 1 || true)"
+            echo "WARNING: backup mirror failed (primary backup is safe): this run's files could not be confirmed in $MIRROR_DIR. No older backup was removed there; its newest dump is ${newest:-unknown}." >&2
+        fi
     fi
-    [ "$mirror_ok" -eq 1 ] || echo "WARNING: backup mirror failed (primary backup is safe)" >&2
 fi
 
 # Record this backup inside the daemon, where /health reports it as

@@ -5394,12 +5394,20 @@ documents since v57, are in Postgres).
   it spares those less than a day old. To keep every backup, pass a large
   number such as `36500`. A negative number is refused.
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
-  carries both artifacts. `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
+  carries the dump, the state archive and the manifest.
+  `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
   `-MirrorKeep` / `--mirror-keep`) caps the mirror at the newest N files
   per kind by name, which is handy for cloud-synced folders. The complete
   copy a run has just made always stays: beside N dumps with a tag in their
   name (such as a migration's `pg18cut`), which sort above a date, the mirror
   holds one more than N until you move or delete such a dump.
+  The files are copied with `.part` at the end of their names, checked and
+  then renamed, the dump last, so a dump under its normal name is complete
+  and the mirror must allow renaming. A run that fails there (a full drive, a
+  share that drops out) prints a warning, removes no older backup and still
+  exits 0, because the backup in `data\backups\` is safe. With no room for
+  one more backup, every run warns until you free some space. A mirror that
+  is the backup folder itself is skipped.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add

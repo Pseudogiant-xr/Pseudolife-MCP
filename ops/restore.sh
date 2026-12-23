@@ -91,7 +91,7 @@ if [ -n "$STATE_ARCHIVE" ]; then
     img="$(docker inspect -f '{{.Config.Image}}' "$DAEMON_CONTAINER")" \
         || { echo "cannot inspect $DAEMON_CONTAINER, whose image reads the state archive. Nothing was changed." >&2; exit 1; }
     dir="$(cd "$(dirname "$STATE_ARCHIVE")" && pwd)"
-    name="$(basename "$STATE_ARCHIVE")"
+    name="${STATE_ARCHIVE##*/}"
     if ! docker run --rm --entrypoint sh -v "$dir:/pl_backup:ro" "$img" \
         -c 'tar tzf "$1" > /dev/null && tar tzRf "$1" | awk "END { exit !(NR > 1 && /Block of NULs/) }"' \
         _ "/pl_backup/$name"; then

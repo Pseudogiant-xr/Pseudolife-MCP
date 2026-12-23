@@ -304,43 +304,92 @@ if ($rotation -ne "held" -and -not $NoRotate) {
 }
 
 # Off-disk mirror (opt-in; KeepDays retention, or newest-N per kind with
-# -MirrorKeep). Mirrors every artifact: the DB dump, the state tar, and the
-# manifest (last, so a manifest never lands without its dump). A held gate
-# still copies — it only skips the pruning.
+# -MirrorKeep). A dump's name there is the sign that its set is whole: the
+# state tar, the manifest and the dump are copied as .part and checked, and
+# only then renamed, the dump last. A run that fails before that changes
+# nothing there. A held gate still copies; it only skips the rotation.
 if ($MirrorDir) {
-    $kept = @() # this run's complete copies, which the rotation below leaves alone
+    $mirrorSet = @($manifestOut, $out)
+    if ((Test-Path $stateOut) -and (Get-Item $stateOut).Length -gt 0) { $mirrorSet = @($stateOut) + $mirrorSet }
+    function Test-Whole($artifact, $copy) { # whether the copy is there with the artifact's size
+        (Test-Path -LiteralPath $copy) -and (Get-Item -LiteralPath $copy).Length -eq (Get-Item -LiteralPath $artifact).Length
+    }
+    function Get-MirrorPath($artifact) { Join-Path $MirrorDir (Split-Path $artifact -Leaf) }
+    $onMirror = $false
+    $sameFolder = $false
     try {
         New-Item -ItemType Directory -Force -Path $MirrorDir | Out-Null
-        $artifacts = @($out)
-        if (Test-Path $stateOut) { $artifacts += $stateOut }
-        $artifacts += $manifestOut
-        foreach ($a in $artifacts) {
-            Copy-Item $a $MirrorDir -Force
-            $m = Join-Path $MirrorDir (Split-Path $a -Leaf)
-            if ((Test-Path $m) -and (Get-Item $m).Length -eq (Get-Item $a).Length) {
-                Write-Host "Mirrored to $m"
-                $kept += Split-Path $a -Leaf
-            } else {
-                Write-Warning "mirror copy missing or size mismatch: $m"
-            }
+        # The backup folder itself, under whatever path, shows the first file at once.
+        New-Item -ItemType File -Force -Path "$(Get-MirrorPath $out).part" | Out-Null
+        $sameFolder = Test-Path -LiteralPath "$out.part"
+        if ($sameFolder) { throw "the mirror is the backup folder itself" }
+        if (-not $NoRotate) {
+            # What a killed run left: exactly our names, from an earlier day by our own clock.
+            $partName = '^pseudolife_(?:memory-(\d{8})-\d{6}\.sql\.gz|state-(\d{8})-\d{6}\.tgz|manifest-(\d{8})-\d{6}\.json)\.part$'
+            try {
+                Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_*.part" |
+                    Where-Object { $_.Name -match $partName -and [int]"$($Matches[1])$($Matches[2])$($Matches[3])" -lt [int]$stamp.Substring(0, 8) } |
+                    Remove-Item -Force -ErrorAction SilentlyContinue
+            } catch { } # they only take space
         }
-        if ($rotation -ne "held" -and -not $NoRotate) {
+        foreach ($a in $mirrorSet) {
+            $m = Get-MirrorPath $a
+            Copy-Item -LiteralPath $a -Destination "$m.part" -Force
+            if (-not (Test-Whole $a "$m.part")) { throw "the copy $m.part is not complete" }
+        }
+        foreach ($a in $mirrorSet) {
+            $m = Get-MirrorPath $a
+            # Judged by what is there, not by Move-Item's answer: over a
+            # network the reply can get lost. Tried again, because a virus
+            # scanner or a sync client can hold a new file for some seconds.
+            $renamed = $false
+            foreach ($wait in 0, 2, 8) {
+                Start-Sleep $wait
+                $answer = "no error was reported"
+                try { Move-Item -LiteralPath "$m.part" -Destination $m -Force } catch { $answer = "$_" }
+                $renamed = (Test-Whole $a $m) -and -not (Test-Path -LiteralPath "$m.part")
+                if ($renamed) { break }
+            }
+            if (-not $renamed) { throw "could not rename $m.part ($answer)" }
+            Write-Host "Mirrored to $m"
+        }
+        $onMirror = $true
+    } catch {
+        $reason = "$_"
+        $mirrorSet | ForEach-Object { Remove-Item -LiteralPath "$(Get-MirrorPath $_).part" -Force -ErrorAction SilentlyContinue }
+        if ($sameFolder) {
+            Write-Warning "the mirror $MirrorDir is the backup folder itself; nothing was mirrored"
+        } else {
+            $newest = try {
+                (Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_memory-*.sql.gz" |
+                    Where-Object { $_.Name -match '^pseudolife_memory-\d{8}-\d{6}\.sql\.gz$' } | Sort-Object Name | Select-Object -Last 1).Name
+            } catch { }
+            if (-not $newest) { $newest = "unknown" }
+            Write-Warning ("backup mirror failed (primary backup is safe): $reason. This run's files could not be " +
+                "confirmed in $MirrorDir. No older backup was removed there; its newest dump is $newest.")
+        }
+    }
+    if ($onMirror -and $rotation -ne "held" -and -not $NoRotate) {
+        try {
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
-                if ($MirrorKeep -gt 0) {
-                    Get-ChildItem $MirrorDir -Filter $pat |
-                        Sort-Object Name -Descending | Select-Object -Skip $MirrorKeep |
-                        Where-Object { $_.Name -notin $kept } |
-                        Remove-Item -Force
+                $older = Get-ChildItem -LiteralPath $MirrorDir -Filter $pat
+                $older = if ($MirrorKeep -gt 0) {
+                    $older | Sort-Object Name -Descending | Select-Object -Skip $MirrorKeep
                 } else {
-                    Get-ChildItem $MirrorDir -Filter $pat |
-                        Where-Object { $_.Name -notin $kept -and $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
-                        Remove-Item -Force
+                    $older | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) }
+                }
+                foreach ($f in @($older)) {
+                    if ($f.Name -like $own) { continue }
+                    # A state tar or manifest goes with its dump, never before it.
+                    $dump = $f.Name -replace '^pseudolife_[a-z]+-(.*)\.(tgz|json)$', 'pseudolife_memory-$1.sql.gz'
+                    if ($dump -ne $f.Name -and (Test-Path -LiteralPath (Join-Path $MirrorDir $dump))) { continue }
+                    Remove-Item -LiteralPath $f.FullName -Force
                 }
             }
+        } catch {
+            Write-Warning "could not remove older backups from the mirror: $_"
         }
-    } catch {
-        Write-Warning "backup mirror failed (primary backup is safe): $_"
     }
 }
 
