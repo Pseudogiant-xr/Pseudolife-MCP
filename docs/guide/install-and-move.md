@@ -564,7 +564,8 @@ ops/install.sh --client-only --client codex \
 Choose `--client claude`, `--client gemini`, or a comma-separated list as
 needed. On a remote client, use its reachable daemon URL and redeem an
 invite, or supply its own private token file. To repoint clients that are
-already registered (connect does not create missing registrations):
+already registered (connect does not create missing registrations, and does not
+change Google Antigravity's entry):
 
 ```bash
 pseudolife-mcp connect http://127.0.0.1:8765 \
