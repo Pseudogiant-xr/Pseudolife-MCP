@@ -1467,21 +1467,16 @@ def _unfolded_reason(base_sha: str, m: Member, stack: StackParent | None = None)
     unfolded = sorted(_fragments(lines[0]))
     if not unfolded:
         return None
-    # One order of steps that is right wherever the fragment comes from.
-    # Merging master forward brings all but what only the open batch has.
-    onto, wait = BASE, ""
-    if stack:
-        onto = f"the open batch #{stack.number}"
-        theirs = sorted(set(unfolded) - _fragments(stack.master) - _fragments(m.sha))
-        if theirs:
-            wait = f"once #{stack.number} has landed, which alone has {', '.join(theirs[:3])}, "
+    onto = f"the open batch #{stack.number}" if stack else BASE
+    # A fact this build has checked (_open_stack_parent), not advice: which
+    # fragment came from where is not worked out.
+    fact = f". The open batch #{stack.number} had not landed on {BASE} when this build began" if stack else ""
     return (f"it is a release cut, but merging it onto {onto} leaves "
             f"{len(unfolded)} changelog fragment(s) unfolded "
             f"({', '.join(unfolded[:3])}{', ...' if len(unfolded) > 3 else ''}), "
-            f"so the release would ship changes its notes do not describe; {wait}merge "
-            f"{BASE} forward (resolving any conflict), run `python ops/assemble_changelog.py` again, "
-            "move what it folds into the cut's version section, rerun the cut's pinned tests, "
-            "then re-apply the label")
+            "so the release would ship changes its notes do not describe; merge "
+            f"{BASE} forward, run `python ops/assemble_changelog.py` again, "
+            f"rerun the cut's pinned tests, then re-apply the label{fact}")
 
 
 def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None = None) -> list[Member]:

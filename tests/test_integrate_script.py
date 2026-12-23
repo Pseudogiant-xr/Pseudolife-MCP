@@ -8063,9 +8063,8 @@ def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, ca
         line = next(line for line in out.splitlines() if line.startswith("  dropped #11: "))
         assert (f"merging it onto the open batch #900 leaves 1 changelog fragment(s) "
                 f"unfolded ({fragment_c})") in line, line
-        # Only what the batch alone has needs it to land first.
-        assert (f"once #900 has landed, which alone has {fragment_c}, merge master" in line) == (extra == "batch"), line
-        assert ("once #900" in line) == (extra == "batch") and "merge master forward" in line, line
+        assert "merge master forward, run `python ops/assemble_changelog.py` again" in line, line
+        assert "The open batch #900 had not landed on master when this build began" in line, line
         assert "merged #11 " not in out
     else:
         assert "#11 is a release cut; it is batched alone" in out and "merged #11 " in out, out
@@ -8087,8 +8086,7 @@ def test_a_fragment_master_edited_after_the_fold_is_unfolded(world, capsys):
     out = capsys.readouterr().out
     line = next(line for line in out.splitlines() if line.startswith("  dropped #10: "))
     assert f"unfolded ({FRAGMENT_A})" in line, line
-    assert "merge master forward (resolving any conflict), run" in line, line
-    assert "into the cut's version section" in line, line
+    assert "merge master forward, run" in line and "open batch" not in line, line
     assert "merged #11 " in out, out
 
 
