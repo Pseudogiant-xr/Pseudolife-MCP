@@ -1,0 +1,12 @@
+# The Rust workflow's daemon-image job binds the runner's model cache
+# (W3J_MODELS_CACHE, which that job's steps set) as the daemon's models
+# volume, so a cached model tree is read without a download. It is tracked
+# here, outside ops/, so it never ships, and rust/daemon/container_inputs.py
+# lists it so that changing it builds and runs the image again.
+volumes:
+  models:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${W3J_MODELS_CACHE}

@@ -12,7 +12,7 @@ EXACT_INPUTS = {
     "evals/prompts/sonnet_extractor_v5.md",
     "rust/Cargo.toml", "rust/Cargo.lock", "ops/Dockerfile.daemon-rust",
     "ops/provision-daemon-models.sh",
-    "ops/docker-compose.rust.yml", ".github/workflows/rust.yml",
+    "ops/docker-compose.rust.yml", ".github/workflows/rust.yml", "rust/ci/compose-model-cache.yml",
 }
 
 
