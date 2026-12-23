@@ -689,24 +689,44 @@ async fn forget_after_merge(app: &crate::http::App, tag: &str, order: [usize; 2]
     fails
 }
 
-/// A joined edge behaves like any dreamed edge that has both sources, also
-/// when one of the two had lost its last source without a forget.
-async fn a_note_already_gone_holds_nothing(app: &crate::http::App) -> Vec<String> {
+/// A joined edge behaves like any dreamed edge with the sources it has, also
+/// when one of the notes is replaced or evicted. Only a note evicted before
+/// the merge differs: it left no row, so its edge has no recorded source and
+/// the joined one keeps none.
+async fn a_note_that_ends_without_a_forget(app: &crate::http::App) -> Vec<String> {
+    const REPLACE: &str = "UPDATE entries SET superseded_at = 2 WHERE id = $1";
+    const EVICT: &str = "DELETE FROM entries WHERE id = $1";
     let mut fails = Vec::new();
     let ready = app.service.ensure_init().await.unwrap();
     let c = ready.storage.client();
-    for (tag, ends, first, last) in [
+    for (tag, end, before, first, last) in [
         (
-            "replaced",
-            "UPDATE entries SET superseded_at = 2 WHERE id = $1",
+            "early replaced",
+            REPLACE,
+            true,
             "The orchard gate was painted by the miller's niece.",
             "Eleven barometers were shipped north without packing lists.",
         ),
         (
-            "evicted",
-            "DELETE FROM entries WHERE id = $1",
+            "late replaced",
+            REPLACE,
+            false,
+            "A blue kite is stuck in the poplar behind the school.",
+            "Payroll moves to the second Tuesday from next spring.",
+        ),
+        (
+            "early evicted",
+            EVICT,
+            true,
             "Nobody has tuned the chapel organ since the flood.",
             "A second ledger lists the winter coal by street.",
+        ),
+        (
+            "late evicted",
+            EVICT,
+            false,
+            "Three divers mapped the wreck before the storm season.",
+            "The bakery on Quarry Lane stopped selling rye bread.",
         ),
     ] {
         let notes = [store_note(app, first).await, store_note(app, last).await];
@@ -716,22 +736,45 @@ async fn a_note_already_gone_holds_nothing(app: &crate::http::App) -> Vec<String
         twin(c, folded, peer, dreamed(&[0]), &notes).await;
         let joined = twin(c, kept, peer, dreamed(&[1]), &notes).await;
         let single = twin(c, apart, peer, dreamed(&[0, 1]), &notes).await;
+        if before {
+            sql_exec(c, end, &[&notes[0]]).await;
+        }
         let id = entity_prop(c, "merge", folded, Some(kept), false).await;
         let args = json!({"action": "accept_merge", "proposal_id": id});
         let out = call(app, "memory_graph_review", args).await;
         assert_eq!(out["accepted"], json!(true), "{out}");
-        sql_exec(c, ends, &[&notes[0]]).await;
-        let before = (live(c, joined).await, live(c, single).await);
+        if !before {
+            sql_exec(c, end, &[&notes[0]]).await;
+        }
+        let unknown = before && end == EVICT;
+        let want = match (unknown, end) {
+            (true, _) => Vec::new(),
+            (false, EVICT) => vec![notes[1]],
+            _ => notes.to_vec(),
+        };
+        let have = sources(c, joined).await;
+        let named = decisions(c)
+            .await
+            .iter()
+            .filter_map(|d| d["reason"].as_str())
+            .filter(|r| r.starts_with(&format!("edge #{joined} ")))
+            .count();
+        if have != want || named != usize::from(unknown) {
+            fails.push(format!(
+                "{tag}: sources {have:?}, want {want:?}; {named} record(s)"
+            ));
+        }
+        let was = (live(c, joined).await, live(c, single).await);
         let mut args = Map::new();
         args.insert("text".into(), json!(last));
         crate::forget_tools::delete(&app.service, &ready, &args)
             .await
             .unwrap();
-        let after = (live(c, joined).await, live(c, single).await);
-        if (before, after) != ((true, true), (false, false)) {
+        let is = (live(c, joined).await, live(c, single).await);
+        if (was, is) != ((true, true), (unknown, false)) {
             fails.push(format!(
-                "{tag}: the joined edge and an edge with both sources were live {before:?}, \
-                 then {after:?}"
+                "{tag}: the joined edge and an edge with both sources were live {was:?}, \
+                 then {is:?}"
             ));
         }
     }
@@ -747,7 +790,7 @@ async fn a_forget_after_a_merge_does_what_it_would_have_done_before_it() {
     let app = fixture_app().await;
     let mut fails = forget_after_merge(&app, "alpha", [0, 1]).await;
     fails.extend(forget_after_merge(&app, "omega", [1, 0]).await);
-    fails.extend(a_note_already_gone_holds_nothing(&app).await);
+    fails.extend(a_note_that_ends_without_a_forget(&app).await);
     assert!(
         fails.is_empty(),
         "{} failure(s):\n{}",

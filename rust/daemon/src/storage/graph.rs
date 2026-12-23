@@ -372,9 +372,10 @@ pub use super::merge_queue::{Guards, MergeCause};
 /// folded one is deleted (#2280). The rule: after the merge, a forget does
 /// what it would have done to the two edges before it, so it retires the
 /// survivor's edge only when it would have retired both. The joined edge
-/// behaves like any `agent` edge that has both sources, also when one of the
-/// two had lost its last current source without a forget (superseded, or
-/// evicted at capacity).
+/// behaves like any `agent` edge with the sources it has: one that was
+/// superseded, before the merge or after it, or is evicted after it, no
+/// longer holds it. One evicted before the merge left no row, so its edge
+/// is one with no evidence, as below.
 ///
 /// - Origin: the stronger, `user` over `action` over anything else over
 ///   `agent`, since a forget retires only an `agent` edge. (An upsert ranks
