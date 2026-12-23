@@ -171,54 +171,53 @@ fn measured_key(t: &str) -> Option<&str> {
     .then_some(t)
 }
 
-/// The measured keys of `s` as it states them, in groups. Number tokens with
-/// nothing but one character or unspaced punctuation between them are one
-/// number ("2026-12-11", "2-1", "1.2.2", "one hundred one") and one group;
-/// every other key is a group of its own.
-fn measured_groups(s: &str) -> Vec<Vec<&str>> {
-    let numeric =
-        |t: &str| t.bytes().any(|b| b.is_ascii_digit()) || ECHO_QUANTITY_WORDS.contains(&t);
-    let mut groups: Vec<Vec<&str>> = Vec::new();
-    let (mut rest, mut after_number) = (s, false);
-    while let Some(start) = rest.find(|c: char| c.is_ascii_alphanumeric()) {
-        let (gap, tail) = rest.split_at(start);
-        let end = tail
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .unwrap_or(tail.len());
-        let (token, next) = tail.split_at(end);
-        let number = numeric(token);
-        if let Some(key) = measured_key(token) {
-            let joined = after_number
-                && number
-                && (gap.chars().count() == 1 || !gap.contains(char::is_whitespace));
-            match groups.last_mut().filter(|_| joined) {
-                Some(group) => group.push(key),
-                None => groups.push(vec![key]),
-            }
-        }
-        (rest, after_number) = (next, number);
-    }
-    groups
+/// The measured keys of `s` in the order it states them, each with where its
+/// token stands.
+fn measured(s: &str) -> Vec<(&str, std::ops::Range<usize>)> {
+    s.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter_map(|t| {
+            let start = t.as_ptr() as usize - s.as_ptr() as usize;
+            Some((measured_key(t)?, start..start + t.len()))
+        })
+        .collect()
 }
 
-/// Whether `new` holds `cur`'s measured keys in `cur`'s order, so that a
-/// date or a score whose parts change places is a change (#2357). `cur` may
-/// say a group again that `new` says once ("room 5 on floor 5" for "room
-/// 5"); the first time it says one, and any part of a longer number, `new`
-/// must say it too.
+/// Whether `new` states `cur`'s numbers, dates, units and frequencies as
+/// `cur` does: its measured keys are how `cur`'s begin, in the same order, so
+/// a date or a score whose parts change places is a change (#2357). `cur` may
+/// go on with keys `new` has said ("desk 5" for "desk 5, near the lift on
+/// floor 5"), unless that makes the last number a longer one ("1.2" for
+/// "1.2.2", "one hundred" for "one hundred and one"). A repeat before another
+/// key is a change too: skipping it could hide one.
 fn same_measures_in_order(new: &str, cur: &str) -> bool {
-    let new = measured_groups(new).concat();
-    let mut rest = new.as_slice();
-    let mut said = std::collections::BTreeSet::new();
-    for group in measured_groups(cur) {
-        if let Some(tail) = rest.strip_prefix(group.as_slice()) {
-            rest = tail;
-        } else if !said.contains(&group) {
-            return false;
-        }
-        said.insert(group);
+    let (new, keys) = (measured(new), measured(cur));
+    if keys.len() < new.len() || new.iter().zip(&keys).any(|(n, c)| n.0 != c.0) {
+        return false;
     }
-    rest.is_empty()
+    let (same, more) = keys.split_at(new.len());
+    let (Some((_, last)), Some((_, next))) = (same.last(), more.first()) else {
+        return more.is_empty();
+    };
+    let said: std::collections::BTreeSet<&str> = same.iter().map(|(k, _)| *k).collect();
+    more.iter().all(|(k, _)| said.contains(k))
+        && !(is_number(&cur[last.clone()])
+            && is_number(&cur[next.clone()])
+            && one_number(&cur[last.end..next.start]))
+}
+
+/// Whether a token is a number or part of one, not a unit or a date word.
+fn is_number(t: &str) -> bool {
+    t.bytes().any(|b| b.is_ascii_digit()) || ECHO_QUANTITY_WORDS.contains(&t)
+}
+
+/// Whether two numbers with `gap` between them are parts of one: no space
+/// ("1.2"), only space ("1 000"), "and", or a spaced sign ("2 - 1").
+fn one_number(gap: &str) -> bool {
+    !gap.contains(char::is_whitespace)
+        || matches!(
+            gap.trim(),
+            "" | "and" | "-" | "\u{2013}" | "\u{2014}" | "/" | ":" | "\u{d7}"
+        )
 }
 
 /// A negating contraction ("doesn't"): "n't", with either the ASCII or the
@@ -1719,6 +1718,14 @@ mod tests {
                 "Lost to Chelsea 2-1 at home with 2 injured",
             ),
             (
+                "Chelsea score 1 - 2; Leeds score 1 - 2",
+                "Chelsea score 1 - 2; Leeds score 2 - 1 with 2 players injured",
+            ),
+            (
+                "Runs 5 km on Monday, 10 km on Friday and Sunday",
+                "Runs 5 km on Monday, 10 km on Friday and 5 km on Sunday",
+            ),
+            (
                 "Runs 10 km in 5 minutes",
                 "Runs 5 km in 10 minutes, then rests 5 minutes",
             ),
@@ -1737,12 +1744,24 @@ mod tests {
                 "Pinned to release 1.2.2 here for now",
             ),
             (
-                "Budget is one hundred dollars",
-                "Budget is one hundred and one dollars in total",
+                "Pinned to release 3 here",
+                "Pinned to release 3.3 here for now",
             ),
             (
-                "Budget is 1 000 dollars",
-                "Budget is 1 000 000 dollars in total",
+                "Guests number one hundred",
+                "Guests number one hundred and one at the last count",
+            ),
+            (
+                "One room costs one hundred dollars",
+                "One room costs one hundred and one dollars a night",
+            ),
+            (
+                "The budget is 1 000",
+                "The budget is 1 000 000 in total",
+            ),
+            (
+                "Lost to Chelsea 2 - 1",
+                "Lost to Chelsea 2 - 1 - 1 in the end",
             ),
             // A number the current value has once, stated a second time.
             (
@@ -1793,7 +1812,7 @@ mod tests {
                 "Alice sits at desk 5 on floor 5",
                 "Alice sits at desk 5 on floor 5 by the window",
             ),
-            // A number only the longer value repeats.
+            // A number only the longer value repeats, after all the others.
             (
                 "Alice sits at desk 5",
                 "Alice sits at desk 5, near the lift on floor 5",
@@ -1803,8 +1822,12 @@ mod tests {
                 "Meeting is due 2026-11-12, so book the room for 2026-11-12",
             ),
             (
-                "Runs 5 km on Monday and Friday",
-                "Runs 5 km on Monday and 5 km on Friday",
+                "Lost to Chelsea 2-1 at home",
+                "Lost to Chelsea 2-1 at home with 2 injured",
+            ),
+            (
+                "Release 1.2.2 shipped today",
+                "Release 1.2.2 shipped today, 2 fixes",
             ),
         ] {
             assert!(is_compression_echo(new, cur), "{new:?} vs {cur:?}");
@@ -1812,8 +1835,8 @@ mod tests {
     }
 
     /// Order decides, not meaning: a shorter value that names the same day
-    /// and hour the other way round replaces the longer one, which stays in
-    /// the slot's history.
+    /// and hour the other way round, or leaves out a repeat before another
+    /// number, replaces the longer one, which stays in the slot's history.
     #[test]
     fn a_shorter_value_that_only_moves_a_date_phrase_is_not_an_echo() {
         for (new, cur) in [
@@ -1824,6 +1847,10 @@ mod tests {
             (
                 "Due December 11, 2026",
                 "Due on 11 December 2026 at the office",
+            ),
+            (
+                "Runs 5 km on Monday and Friday",
+                "Runs 5 km on Monday and 5 km on Friday",
             ),
         ] {
             assert!(!is_compression_echo(new, cur), "{new:?} vs {cur:?}");
