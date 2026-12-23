@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -447,6 +448,31 @@ def test_database_urls_still_refuse_the_owner_login(monkeypatch):
     monkeypatch.setattr(pg_defaults, "default_login", lambda: ("pseudolife", "fixture"))
     with pytest.raises(RuntimeError, match="test login only"):
         _bank.url(_bank.name("pl_cf_guard"))
+
+
+SECRET = "Synthetic-1726-pw"
+
+
+@pytest.fixture
+def secret_login(monkeypatch):
+    monkeypatch.setattr(_bank, "_login", lambda: ("pseudolife_test", SECRET))
+
+
+@pytest.mark.parametrize("row", ["maintainer", "invite", "audit"])
+def test_a_case_never_shows_the_address_it_carries(secret_login, tmp_path, row):
+    """#1726: pytest shows a failing case, and the environment its arm runs
+    with, by their repr; the child still gets the real address."""
+    import importlib
+
+    from rust.cli_harness import core
+
+    cases = importlib.import_module(f"rust.cli_harness.rows.{row}").cases()
+    carrying = [case for case in cases if SECRET in (case.env.get("PSEUDOLIFE_MCP_DATABASE_URL") or "")]
+    assert len(carrying) > 5
+    for case in carrying:
+        assert SECRET not in repr(case) and SECRET not in case.id, case.id
+        env = core._environment(case, core.Arm("rust", tmp_path / "home", tmp_path), core.Target("rust", []))
+        assert SECRET in env["PSEUDOLIFE_MCP_DATABASE_URL"] and SECRET not in repr(env), case.id
 
 
 def test_name_allocator_keeps_long_labels_distinct_and_stable():

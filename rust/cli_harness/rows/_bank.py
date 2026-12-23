@@ -50,12 +50,22 @@ def _host_port() -> str:
     return os.environ.get("PSEUDOLIFE_TEST_PG_HOST_PORT", "127.0.0.1:5433")
 
 
-def url(name: str) -> str:
+def redacted(dsn: str) -> str:
+    """``dsn`` as the string it is, whose ``repr`` hides the password: pytest
+    shows a failing case and every frame's arguments."""
+    from tests.pg_defaults import RedactedUrl  # noqa: PLC0415 (the tests' own)
+    return RedactedUrl(dsn)
+
+
+def url(name: str, query: str = "") -> str:
+    """The bank's URL, with ``query`` as its options. Never append to the
+    result: that gives a plain string, which shows the password again."""
     NAMES.require_process()
     if not _NAME.match(name):
         raise ValueError(f"disposable database names start with pl_cf_: {name!r}")
     user, password = _login()
-    return f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/{name}"
+    return redacted(f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/{name}"
+                    + (f"?{query}" if query else ""))
 
 
 def _connect(name: str, autocommit: bool = True):
@@ -72,7 +82,7 @@ def _admin():
     import psycopg  # noqa: PLC0415
     user, password = _login()
     return psycopg.connect(
-        f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/postgres",
+        redacted(f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/postgres"),
         connect_timeout=5, autocommit=True)
 
 

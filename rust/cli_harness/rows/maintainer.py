@@ -607,5 +607,5 @@ def cases() -> list[core.Case]:
         defer("defer-no-dsn", "rich", ["list"], dsn=False,
               env={"PATH": "{HOME}" + os.sep + "no-bin"}, programs=("docker",)),
         defer("defer-dsn-option", "rich", ["list"], env={
-            "PSEUDOLIFE_MCP_DATABASE_URL": _bank.url(ARM_DB) + "?application_name=x"}),
+            "PSEUDOLIFE_MCP_DATABASE_URL": _bank.url(ARM_DB, "application_name=x")}),
     ]
