@@ -215,61 +215,55 @@ def _sweep(proc: Path, *, during: str = ":", on_kill: str = ":", first: str = ":
     return log.read_text(encoding="utf-8")
 
 
-def _stat(pid: int, *, memory: int = 4096, at: int = 7000) -> str:
-    """/proc/<pid>/stat; the command name holds a space and a parenthesis, as
-    a real one may. ``at`` is where the environment lies, 0 inside exec."""
-    fields = ["S"] + ["1"] * 19 + [str(memory)] + ["1"] * 26 + [str(at), str(at and at + 50), "0"]
-    return f"{pid} (a b) c) {' '.join(fields)}\n"
-
-
-def _process(proc: Path, pid: int, environ: bytes, **fields) -> None:
-    """One entry of a made-up /proc."""
+def _process(proc: Path, pid: int, environ: bytes, *, memory: int = 4096, at: int = 7000) -> None:
+    """One entry of a made-up /proc; the command name holds a space and a
+    parenthesis, as a real one may. ``at`` is where the environment lies, 0
+    inside exec."""
     (proc / str(pid)).mkdir(parents=True)
     (proc / str(pid) / "environ").write_bytes(environ)
     (proc / str(pid) / "cmdline").write_bytes(b"sleep\x00300\x00")
-    (proc / str(pid) / "stat").write_text(_stat(pid, **fields), encoding="ascii")
+    fields = ["S"] + ["1"] * 19 + [str(memory)] + ["1"] * 26 + [str(at), str(at and at + len(environ)), "0"]
+    (proc / str(pid) / "stat").write_text(f"{pid} (a b) c) {' '.join(fields)}\n", encoding="ascii")
+
+
+def _becomes(proc: Path, pid: int, read: bytes, environ: bytes, *, at: int = 7000) -> str:
+    """Shell that lets the sweep's first read of ``pid`` get ``read`` and no
+    more, and makes it another process before that read ends. The sweep
+    waits in the read, so no clock decides whether it saw the first state."""
+    fifo, later = proc / str(pid) / "environ", proc.parent / "later"
+    fifo.unlink()
+    os.mkfifo(fifo)
+    _process(later, pid, environ, at=at)
+    (later / "read").write_bytes(read)
+    return (f"exec 3> '{fifo}'; cat '{later}/read' >&3; mv '{later}/{pid}/environ' '{fifo}'; "
+            f"mv '{later}/{pid}/stat' '{proc}/{pid}/stat'; exec 3>&-")
 
 
 MARKED = b"HOME=/x\x00PSEUDOLIFE_SUITE_RUN_ID=this-run\x00"
 
 
 @_LINUX_ONLY
-def test_the_sweep_finds_a_child_that_is_inside_exec(tmp_path):
-    """A process that starts another program has no environment to read for a
-    moment. Read once, it was taken for a stranger and outlived the run."""
+@pytest.mark.parametrize("before, read, after", [
+    (0, b"", 7000), (7000, b"HOME=/x\x00", 9000), (7000, b"HOME=/x\x00", 7000), (7000, b"HOME=/x\x00PSEUDO", 7000)],
+    ids=["nothing-yet", "cut-short", "cut-short-same-address", "cut-inside-the-marker"])
+def test_the_sweep_finds_a_child_that_is_inside_exec(tmp_path, before, read, after):
+    """A process that starts another program has no environment for a moment,
+    and a read that goes on just then is cut short. Such a process was taken
+    for a stranger's and outlived the run."""
     proc = tmp_path / "proc"
     _process(proc, 41, b"HOME=/x\x00")                       # the near miss: someone else's
-    _process(proc, 42, b"", at=0)
-    _process(tmp_path / "later", 42, MARKED)
-    arrives = " ; ".join(f"mv '{tmp_path}/later/42/{name}' '{proc}/42/{name}'" for name in ("environ", "stat"))
-    assert _sweep(proc, during=f"sleep 0.4; {arrives}") == "-TERM 42\n"
-
-
-@_LINUX_ONLY
-def test_the_sweep_does_not_trust_a_read_that_exec_cut_short(tmp_path):
-    """Exec takes the old memory away in the middle of a read: some entries
-    came, the marker did not, and the process looked like a stranger's."""
-    proc = tmp_path / "proc"
-    _process(proc, 42, b"")
-    (proc / "42" / "environ").unlink()
-    os.mkfifo(proc / "42" / "environ")                       # opens once the sweep reads it
-    _process(tmp_path / "later", 42, MARKED, at=9000)
-    during = (f"exec 3> '{proc}/42/environ'; mv '{tmp_path}/later/42/environ' '{proc}/42/environ'; "
-              f"mv '{tmp_path}/later/42/stat' '{proc}/42/stat'; printf 'HOME=/x\\0' >&3; exec 3>&-")
-    assert _sweep(proc, during=during) == "-TERM 42\n"
+    _process(proc, 42, MARKED if before else b"", at=before)
+    assert _sweep(proc, during=_becomes(proc, 42, read, MARKED, at=after)) == "-TERM 42\n"
 
 
 @_LINUX_ONLY
 def test_the_sweep_asks_again_right_before_it_signals(tmp_path):
-    """A look can take a second; a pid that was reused meanwhile is a
-    stranger's."""
+    """The look found the marker; then the process exited and its pid was
+    reused."""
     proc = tmp_path / "proc"
-    _process(proc, 41, b"", at=0)                            # keeps the look going
     _process(proc, 42, MARKED)
     _process(proc, 43, MARKED)
-    stranger = tmp_path / "environ"
-    stranger.write_bytes(b"HOME=/x\x00")
-    assert _sweep(proc, during=f"sleep 0.4; mv '{stranger}' '{proc}/42/environ'") == "-TERM 43\n"
+    assert _sweep(proc, during=_becomes(proc, 42, MARKED, b"HOME=/x\x00")) == "-TERM 43\n"
 
 
 @_LINUX_ONLY

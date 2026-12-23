@@ -892,12 +892,13 @@ read_stat() {
 # yet. While a process starts another program (exec), its old memory goes and
 # the new one has no environment at first, so a read finds nothing or stops
 # half-way (24 December 2026: 247 of 400 detached children read empty once,
-# 102 of 300 were cut short). A "no" is certain only if the environment has an
-# address (fields 50 and 51) and still the one it had before the read. A
-# zombie or a kernel thread has no memory (field 23). Reads /proc without
-# forking, so no helper of the sweep's own carries the marker while it scans.
+# 102 of 300 were cut short). A "no" is certain only if every byte was read:
+# as many as lie between the environment's start and end (fields 50 and 51),
+# with the start where it was before the read. A zombie or a kernel thread
+# has no memory (field 23). Reads /proc without forking, so no helper of the
+# sweep's own carries the marker while it scans.
 carries_marker() {
-    local entry at marker="PSEUDOLIFE_SUITE_RUN_ID=$PSEUDOLIFE_SUITE_RUN_ID"
+    local LC_ALL=C entry="" at bytes=0 marker="PSEUDOLIFE_SUITE_RUN_ID=$PSEUDOLIFE_SUITE_RUN_ID"
     local -a fields=()
     read_stat "$1"
     at="${fields[47]:-0}"
@@ -905,10 +906,13 @@ carries_marker() {
     # gone, or is one this user may not look into.
     while IFS= read -r -d '' entry; do
         if [[ "$entry" == "$marker" ]]; then return 0; fi
+        (( bytes += ${#entry} + 1 ))
     done 2>/dev/null < "/proc/$1/environ" || return 1
+    (( bytes += ${#entry} ))                 # what follows the last NUL
     read_stat "$1"
     [[ "${fields[20]:-0}" == 0 ]] && return 1
-    [[ "${fields[48]:-0}" != 0 && "${fields[47]}" == "$at" ]] && return 1
+    [[ "${fields[48]:-0}" != 0 && "${fields[47]}" == "$at" ]] \
+        && (( fields[48] - fields[47] == bytes )) && return 1
     return 2
 }
 
