@@ -301,10 +301,12 @@ fn decide(
             let asked = ctx.antigravity_named || (ctx.leaving.is_none() && others.0.is_empty());
             // By the command for this client alone: no other client vouches
             // there for a file that a setup manages.
+            // The file is not opened for a bank without tokens.
             let usable = || {
-                pair.file.as_deref().is_some_and(|file| {
-                    !rewritten_in_place(config, file) && read_token(file).is_some()
-                })
+                needs_token
+                    && pair.file.as_deref().is_some_and(|file| {
+                        !rewritten_in_place(config, file) && read_token(file).is_some()
+                    })
             };
             if !here && !left && !asked {
                 return Ok(Decision::Manual(format!(
