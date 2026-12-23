@@ -245,9 +245,9 @@ definitions, and verifies execution. If verification fails, the same
 approval allows the standing memory block as a fallback; setup reports the
 remaining repair step.
 
-Gemini CLI and generic agents have no hooks and are offered the standing
-block. Claude Desktop and Google Antigravity have no hooks either and get no
-standing block; the server's own short instructions guide them.
+The installer sets up no hooks for Gemini CLI and generic agents, and offers
+them the standing block. Claude Desktop and Google Antigravity get neither;
+the server's own short instructions guide them.
 
 The related flags:
 
@@ -1897,8 +1897,9 @@ check `docker logs pseudolife-mcp-daemon`).
   Desktop-launched shim holds no credential: Desktop sanitizes the
   environment, so put `PSEUDOLIFE_MCP_TOKEN_FILE` in the entry's `env` (see
   Claude Desktop under [Wire into your coding
-  agent](#wire-into-your-coding-agent)) or re-run `ops/install.* --client
-  claude-desktop`, then fully quit and relaunch. On the Windows Store build
+  agent](#wire-into-your-coding-agent)) or re-run the installer with
+  `claude-desktop` and every other app you use in its `--client` list, then
+  fully quit and relaunch. On the Windows Store build
   the file lives under
   `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`. If the
   entry already carries `PSEUDOLIFE_MCP_TOKEN_FILE` and still 401s, the
@@ -1984,15 +1985,15 @@ For step 4, two apps need an edit of their own file:
   `claude_desktop_config.json` ([where it is](#wire-into-your-coding-agent)).
   Also remove `pseudolife-memory` there if its `env` sets
   `PSEUDOLIFE_WRITER_ID` to `claude-desktop`: older installers used that name.
-  Then quit and relaunch the app.
+  Then fully quit and relaunch the app.
 - **Google Antigravity:** remove only `pseudolife-memory` from `mcpServers` in
   `~/.gemini/config/mcp_config.json`.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, and `data/backups` in
 a checkout. They stay until you delete them too. If `ops/migrate-pg18.ps1` once
-moved this bank to PostgreSQL 18, the PostgreSQL 16 volume also still holds the
-bank as it was then. Step 2 does not show that volume and these steps never
-delete it; `docker volume ls` lists it.
+moved this bank to PostgreSQL 18, it kept the PostgreSQL 16 volume with the
+bank as it was then. These steps leave that volume in place, unless step 2
+names it; `docker volume ls` lists it.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with

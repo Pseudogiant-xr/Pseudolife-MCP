@@ -201,8 +201,9 @@ and v4 stay in the tree as the gates' pre arms; `sonnet_extractor_v3.md` is
 an unrelated, never-adopted 2026-08-02 lineage.
 
 Existing installs pick v5 up when the shim is restarted on the new file:
-set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in `ops/.env` (the autostart task
-and unit read it at every start), then restart the shim. For an autostart
+set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in the shim's settings file
+(`ops/.env` for an autostart that an installer made; the task and unit read it
+at every start), then restart the shim. For an autostart
 the native client registered, that is `systemctl --user restart` on Linux
 and, on Windows, a rerun of the `pseudolife-mcp extractor-shim
 install-autostart` command the first line of that file's shim block names
@@ -758,6 +759,22 @@ request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-6.2-sol` / `gpt-6.3-astra` live,
 exactly like the Claude presets.
 
+Extraction quality: the `terra` and `luna` ladder rungs
+(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
+Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra
+and Luna at parity with the Claude ceiling rungs on the extraction bench —
+see the ceiling-probe table in `evals/README.md` for the numbers and the
+single-run caveats. Those are single-run probes, not the paired gate that
+chose `claude-opus-5-5`, and no other OpenAI model's extraction has been
+measured, the default `gpt-6.1-terra` included. (The shim is also live-verified — smoke-tested
+2026-08-31 against codex-cli 0.151.0-alpha on a free ChatGPT tier: health
+warm-up, a production-prompt extraction, and a per-request model switch all
+pass.)
+
+No shim is required for any endpoint that already speaks
+`/v1/chat/completions`: a hosted OpenAI API key or any local runtime works
+directly via the env triple in the previous sections.
+
 ### After an update of the Codex CLI
 
 The shim looks for the Codex CLI once, when it starts, and keeps that path. An
@@ -775,22 +792,6 @@ these:
 3. on Windows, the newest `codex.exe` under
    `%LOCALAPPDATA%\OpenAI\Codex\bin\`, where the official installer puts each
    version in a folder of its own.
-
-Extraction quality: the `terra` and `luna` ladder rungs
-(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
-Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra
-and Luna at parity with the Claude ceiling rungs on the extraction bench —
-see the ceiling-probe table in `evals/README.md` for the numbers and the
-single-run caveats. Those are single-run probes, not the paired gate that
-chose `claude-opus-5-5`, and no other OpenAI model's extraction has been
-measured, the default `gpt-6.1-terra` included. (The shim is also live-verified — smoke-tested
-2026-08-31 against codex-cli 0.151.0-alpha on a free ChatGPT tier: health
-warm-up, a production-prompt extraction, and a per-request model switch all
-pass.)
-
-No shim is required for any endpoint that already speaks
-`/v1/chat/completions`: a hosted OpenAI API key or any local runtime works
-directly via the env triple in the previous sections.
 
 ## Reasoning effort — the dreamer's thinking budget
 

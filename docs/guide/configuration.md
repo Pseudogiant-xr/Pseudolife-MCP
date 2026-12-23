@@ -4800,11 +4800,10 @@ icacls <file> /inheritance:r /grant:r "%USERNAME%:F"
 from a normal shell, not an elevated one (an elevated shell's new file is
 owned by Administrators and fails the owner-only check). On the daemon's
 own host you can instead delete the file and rerun the installer
-(`ops/install.sh --client <clients>`, or `ops\install.ps1 -Client
-"<clients>"` on Windows) with `PSEUDOLIFE_MCP_TOKEN` set in its environment.
-Name every app you use, because the list replaces the saved one. The
-installer writes a missing file owner-only, but refuses to rewrite an
-existing file that is not already owner-only. A client-only install never
+(`ops/install.sh`, or `ops\install.ps1` on Windows) with
+`PSEUDOLIFE_MCP_TOKEN` set in its environment: it writes a missing file
+owner-only, but refuses to rewrite an existing file that is not already
+owner-only. A client-only install never
 writes the file; it uses the one you supplied.
 
 Pseudolife's own token-file writer (the installer, Codex setup, the Claude

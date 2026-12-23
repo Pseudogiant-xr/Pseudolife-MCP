@@ -46,13 +46,13 @@ they do not enforce semantic compliance with every memory instruction:
    automatic.
 3. **Standing instructions file** — the full memory-loop block
    (`examples/CLAUDE.memory.md`) appended to the agent's global context
-   file. For hook-less providers this supplies the full policy, without a
-   live briefing, so the installer recommends the append — but never writes a
-   standing file without consent: an interactive prompt, or an explicit
-   `--instructions append` / `--agents-file`. Codex's automatic-memory
-   approval also covers this fallback if hook verification fails. Unattended
-   Codex setup requires explicit `--codex-hook-trust yes` for that combined
-   approval; `--instructions skip` always prevents a standing-file edit.
+   file. For Gemini CLI and generic agents this supplies the full policy,
+   without a live briefing, so the installer offers the append. An unattended
+   run appends it unless you pass `--instructions skip`. Codex's
+   automatic-memory approval also covers this fallback if hook verification
+   fails. Unattended Codex setup requires explicit `--codex-hook-trust yes`
+   for that combined approval; `--instructions skip` always prevents a
+   standing-file edit.
 4. **SessionStart hooks** — a concise memory guide and bounded daemon-served
    briefing, plus an independent coordination check-in instruction. The memory
    briefing keeps complete items and reports omissions; detailed guidance stays
@@ -167,10 +167,10 @@ Claude Code reads `CLAUDE.md`, not `AGENTS.md` — see
 
 ## Claude Desktop
 
-`--client claude-desktop` writes the stdio-shim entry into
-`claude_desktop_config.json` — Desktop has no `mcp add`. The native client
-does the merge as `pseudolife-mcp installer claude-desktop`, which the
-installers run. It also runs by hand with `--command <absolute shim path>`
+`claude-desktop` in the installer's `--client` list writes the stdio-shim
+entry into `claude_desktop_config.json` — Desktop has no `mcp add`. The
+native client does the merge as `pseudolife-mcp installer claude-desktop`,
+which the installers run. It also runs by hand with `--command <absolute shim path>`
 (`--dry-run` prints the resolved path and entry). What Desktop does
 differently, and what the entry carries because of it:
 
@@ -566,10 +566,11 @@ any value you set yourself and approves no other tool; Codex approves per
 tool, so this also covers sending board mail
 ([details](configuration.md#codex-cli-and-desktop)).
 
+These commands are for a new installation. On an existing one, rerun the
+installer as you installed it and add only the Codex flags.
+
 ```bash
-# Full unattended setup with automatic memory approved (on an existing
-# installation, rerun the installer as you installed it, adding
-# --codex-hook-trust yes):
+# Full unattended setup with automatic memory approved:
 ops/install.sh --extractor sidecar --client codex --codex-hook-trust yes
 # Standing instructions only:
 ops/install.sh --extractor sidecar --client codex --codex-hooks skip --instructions append

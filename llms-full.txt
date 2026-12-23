@@ -992,9 +992,9 @@ definitions, and verifies execution. If verification fails, the same
 approval allows the standing memory block as a fallback; setup reports the
 remaining repair step.
 
-Gemini CLI and generic agents have no hooks and are offered the standing
-block. Claude Desktop and Google Antigravity have no hooks either and get no
-standing block; the server's own short instructions guide them.
+The installer sets up no hooks for Gemini CLI and generic agents, and offers
+them the standing block. Claude Desktop and Google Antigravity get neither;
+the server's own short instructions guide them.
 
 The related flags:
 
@@ -2644,8 +2644,9 @@ check `docker logs pseudolife-mcp-daemon`).
   Desktop-launched shim holds no credential: Desktop sanitizes the
   environment, so put `PSEUDOLIFE_MCP_TOKEN_FILE` in the entry's `env` (see
   Claude Desktop under [Wire into your coding
-  agent](#wire-into-your-coding-agent)) or re-run `ops/install.* --client
-  claude-desktop`, then fully quit and relaunch. On the Windows Store build
+  agent](#wire-into-your-coding-agent)) or re-run the installer with
+  `claude-desktop` and every other app you use in its `--client` list, then
+  fully quit and relaunch. On the Windows Store build
   the file lives under
   `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`. If the
   entry already carries `PSEUDOLIFE_MCP_TOKEN_FILE` and still 401s, the
@@ -2731,15 +2732,15 @@ For step 4, two apps need an edit of their own file:
   `claude_desktop_config.json` ([where it is](#wire-into-your-coding-agent)).
   Also remove `pseudolife-memory` there if its `env` sets
   `PSEUDOLIFE_WRITER_ID` to `claude-desktop`: older installers used that name.
-  Then quit and relaunch the app.
+  Then fully quit and relaunch the app.
 - **Google Antigravity:** remove only `pseudolife-memory` from `mcpServers` in
   `~/.gemini/config/mcp_config.json`.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, and `data/backups` in
 a checkout. They stay until you delete them too. If `ops/migrate-pg18.ps1` once
-moved this bank to PostgreSQL 18, the PostgreSQL 16 volume also still holds the
-bank as it was then. Step 2 does not show that volume and these steps never
-delete it; `docker volume ls` lists it.
+moved this bank to PostgreSQL 18, it kept the PostgreSQL 16 volume with the
+bank as it was then. These steps leave that volume in place, unless step 2
+names it; `docker volume ls` lists it.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with
@@ -4733,8 +4734,9 @@ and v4 stay in the tree as the gates' pre arms; `sonnet_extractor_v3.md` is
 an unrelated, never-adopted 2026-08-02 lineage.
 
 Existing installs pick v5 up when the shim is restarted on the new file:
-set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in `ops/.env` (the autostart task
-and unit read it at every start), then restart the shim. For an autostart
+set `PSEUDOLIFE_CLAUDE_SHIM_PROMPT_FILE` in the shim's settings file
+(`ops/.env` for an autostart that an installer made; the task and unit read it
+at every start), then restart the shim. For an autostart
 the native client registered, that is `systemctl --user restart` on Linux
 and, on Windows, a rerun of the `pseudolife-mcp extractor-shim
 install-autostart` command the first line of that file's shim block names
@@ -5290,6 +5292,22 @@ request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-6.2-sol` / `gpt-6.3-astra` live,
 exactly like the Claude presets.
 
+Extraction quality: the `terra` and `luna` ladder rungs
+(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
+Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra
+and Luna at parity with the Claude ceiling rungs on the extraction bench —
+see the ceiling-probe table in `evals/README.md` for the numbers and the
+single-run caveats. Those are single-run probes, not the paired gate that
+chose `claude-opus-5-5`, and no other OpenAI model's extraction has been
+measured, the default `gpt-6.1-terra` included. (The shim is also live-verified — smoke-tested
+2026-08-31 against codex-cli 0.151.0-alpha on a free ChatGPT tier: health
+warm-up, a production-prompt extraction, and a per-request model switch all
+pass.)
+
+No shim is required for any endpoint that already speaks
+`/v1/chat/completions`: a hosted OpenAI API key or any local runtime works
+directly via the env triple in the previous sections.
+
 ### After an update of the Codex CLI
 
 The shim looks for the Codex CLI once, when it starts, and keeps that path. An
@@ -5307,22 +5325,6 @@ these:
 3. on Windows, the newest `codex.exe` under
    `%LOCALAPPDATA%\OpenAI\Codex\bin\`, where the official installer puts each
    version in a folder of its own.
-
-Extraction quality: the `terra` and `luna` ladder rungs
-(`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
-Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra
-and Luna at parity with the Claude ceiling rungs on the extraction bench —
-see the ceiling-probe table in `evals/README.md` for the numbers and the
-single-run caveats. Those are single-run probes, not the paired gate that
-chose `claude-opus-5-5`, and no other OpenAI model's extraction has been
-measured, the default `gpt-6.1-terra` included. (The shim is also live-verified — smoke-tested
-2026-08-31 against codex-cli 0.151.0-alpha on a free ChatGPT tier: health
-warm-up, a production-prompt extraction, and a per-request model switch all
-pass.)
-
-No shim is required for any endpoint that already speaks
-`/v1/chat/completions`: a hosted OpenAI API key or any local runtime works
-directly via the env triple in the previous sections.
 
 ## Reasoning effort — the dreamer's thinking budget
 
@@ -11784,11 +11786,10 @@ icacls <file> /inheritance:r /grant:r "%USERNAME%:F"
 from a normal shell, not an elevated one (an elevated shell's new file is
 owned by Administrators and fails the owner-only check). On the daemon's
 own host you can instead delete the file and rerun the installer
-(`ops/install.sh --client <clients>`, or `ops\install.ps1 -Client
-"<clients>"` on Windows) with `PSEUDOLIFE_MCP_TOKEN` set in its environment.
-Name every app you use, because the list replaces the saved one. The
-installer writes a missing file owner-only, but refuses to rewrite an
-existing file that is not already owner-only. A client-only install never
+(`ops/install.sh`, or `ops\install.ps1` on Windows) with
+`PSEUDOLIFE_MCP_TOKEN` set in its environment: it writes a missing file
+owner-only, but refuses to rewrite an existing file that is not already
+owner-only. A client-only install never
 writes the file; it uses the one you supplied.
 
 Pseudolife's own token-file writer (the installer, Codex setup, the Claude
@@ -14042,13 +14043,13 @@ they do not enforce semantic compliance with every memory instruction:
    automatic.
 3. **Standing instructions file** — the full memory-loop block
    (`examples/CLAUDE.memory.md`) appended to the agent's global context
-   file. For hook-less providers this supplies the full policy, without a
-   live briefing, so the installer recommends the append — but never writes a
-   standing file without consent: an interactive prompt, or an explicit
-   `--instructions append` / `--agents-file`. Codex's automatic-memory
-   approval also covers this fallback if hook verification fails. Unattended
-   Codex setup requires explicit `--codex-hook-trust yes` for that combined
-   approval; `--instructions skip` always prevents a standing-file edit.
+   file. For Gemini CLI and generic agents this supplies the full policy,
+   without a live briefing, so the installer offers the append. An unattended
+   run appends it unless you pass `--instructions skip`. Codex's
+   automatic-memory approval also covers this fallback if hook verification
+   fails. Unattended Codex setup requires explicit `--codex-hook-trust yes`
+   for that combined approval; `--instructions skip` always prevents a
+   standing-file edit.
 4. **SessionStart hooks** — a concise memory guide and bounded daemon-served
    briefing, plus an independent coordination check-in instruction. The memory
    briefing keeps complete items and reports omissions; detailed guidance stays
@@ -14163,10 +14164,10 @@ Claude Code reads `CLAUDE.md`, not `AGENTS.md` — see
 
 ## Claude Desktop
 
-`--client claude-desktop` writes the stdio-shim entry into
-`claude_desktop_config.json` — Desktop has no `mcp add`. The native client
-does the merge as `pseudolife-mcp installer claude-desktop`, which the
-installers run. It also runs by hand with `--command <absolute shim path>`
+`claude-desktop` in the installer's `--client` list writes the stdio-shim
+entry into `claude_desktop_config.json` — Desktop has no `mcp add`. The
+native client does the merge as `pseudolife-mcp installer claude-desktop`,
+which the installers run. It also runs by hand with `--command <absolute shim path>`
 (`--dry-run` prints the resolved path and entry). What Desktop does
 differently, and what the entry carries because of it:
 
@@ -14562,10 +14563,11 @@ any value you set yourself and approves no other tool; Codex approves per
 tool, so this also covers sending board mail
 ([details](configuration.md#codex-cli-and-desktop)).
 
+These commands are for a new installation. On an existing one, rerun the
+installer as you installed it and add only the Codex flags.
+
 ```bash
-# Full unattended setup with automatic memory approved (on an existing
-# installation, rerun the installer as you installed it, adding
-# --codex-hook-trust yes):
+# Full unattended setup with automatic memory approved:
 ops/install.sh --extractor sidecar --client codex --codex-hook-trust yes
 # Standing instructions only:
 ops/install.sh --extractor sidecar --client codex --codex-hooks skip --instructions append
