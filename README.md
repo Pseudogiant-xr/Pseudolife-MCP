@@ -1914,7 +1914,9 @@ check `docker logs pseudolife-mcp-daemon`).
 1. Remove the MCP registration (`claude mcp remove pseudolife-memory` /
    `codex mcp remove pseudolife-memory`).
 2. Run `pip uninstall pseudolife-mcp`.
-3. If you also want the bank gone, delete the per-user data directory:
+3. If you have installed the Docker tier since then, stop here and leave the
+   data directory in place: it can also hold the native client and backups.
+   Otherwise, if you also want the bank gone, delete the per-user data directory:
    `%LOCALAPPDATA%\pseudolife-mcp` on Windows,
    `~/.local/share/pseudolife-mcp` on Linux,
    `~/Library/Application Support/pseudolife-mcp` on macOS, or wherever
@@ -1927,33 +1929,46 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Write down the names of your volumes. Step 5 needs them, and step 3
-#    removes the containers that know them.
+# 2. Print the names of your volumes and write them down. Read the notes below
+#    before step 3, which removes the containers that know these names.
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
 # 3. Stop and remove the containers (volumes survive this).
 docker compose -f ops/docker-compose.yml down
-# 4. Remove the MCP registration.
+# 4. Remove the MCP registration. For Google Antigravity, remove only
+#    pseudolife-memory from mcpServers in ~/.gemini/config/mcp_config.json.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
 # 5. Only when you're sure: delete the data volumes (THIS is the memory).
 docker volume rm <bank volume from step 2> <state volume from step 2>
 # 6. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
-docker volume rm pseudolife-mcp_pseudolife_rust_models
+docker volume rm <models volume from step 2>
 ```
 
-In the output of step 2, the bank is the line that ends in
-`/var/lib/postgresql` or `/var/lib/postgresql/data`, and the state is the line
-that ends in `/data` alone. The names are usually `pseudolife-mcp-bank` and
-`pseudolife-mcp-state`, but not on every install. If the bank's line starts
-with `bind`, the bank is in a folder of your own, and these steps leave it
-there. `ops/migrate-pg18.ps1` moved the bank to a new volume and kept the old
-one as a copy, which step 2 does not list: `docker volume ls` shows it.
+Step 2 prints one line for each volume or folder: its type, its name and its
+path in the container. The path says what it is:
 
-If the containers are already gone, step 2 cannot name the volumes. Then look
-in `ops/.env`: `PSEUDOLIFE_BANK_VOLUME` and `PSEUDOLIFE_STATE_VOLUME` name them,
-and without those lines they have the usual names. Do not delete a volume if you
-are not sure what it holds.
+- `/var/lib/postgresql` or `/var/lib/postgresql/data`: the bank;
+- `/data`: the daemon's state;
+- `/models`: the model cache.
+
+Delete only volumes that step 2 named. Skip steps 5 and 6, and leave every
+volume in place, if:
+
+- step 2 shows an error, or no line for the bank or for the state;
+- step 2 shows a line for both bank paths;
+- you are not sure about a line.
+
+A line that starts with `bind` is a folder of your own. These steps leave it in
+place.
+
+If the containers are already gone, start them again with the same Compose
+command and settings that you installed with, then repeat step 2. If you cannot,
+leave the volumes in place.
+
+Backups also hold the memory: `~/.pseudolife-mcp/backups`, and `data/backups` in
+a checkout. They stay until you delete them too. These steps also leave the old
+bank volume that `ops/migrate-pg18.ps1` kept.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with

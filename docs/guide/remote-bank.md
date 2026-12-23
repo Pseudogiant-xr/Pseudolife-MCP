@@ -431,7 +431,9 @@ Antigravity](providers.md#gemini-cli) ([Adding a
 machine](#adding-a-machine-invite-and-pair)). Pairing writes the token
 file for you. A token pasted or copied from the daemon's environment still
 works as the fallback, and the installer's closing lines then say how to
-pair if another machine uses the same token.
+pair if another machine uses the same token. Those lines do not cover Google
+Antigravity: to give it a token of its own, follow steps 1 to 3 in [its
+section](providers.md#gemini-cli).
 
 ### The token file
 
