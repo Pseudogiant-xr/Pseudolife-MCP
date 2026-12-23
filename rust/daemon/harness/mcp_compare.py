@@ -617,7 +617,12 @@ def open_lists(port):
 
 def config_lists(port):
     """PSEUDOLIFE_WRITER_ID keys the default principal's tier; the default tier
-    and tier map parse leniently (the retired mcp_run.py --config2)."""
+    and tier map parse leniently. For --config2, start both daemons with the
+    tokens above and
+      PSEUDOLIFE_WRITER_ID=writer-m
+      PSEUDOLIFE_MCP_TOOLSET=" Bogus "
+      PSEUDOLIFE_MCP_TIER_MAP=" Alice : Minimal ,bad,:core,writer-m:minimal,bob:huge,bob:core, x:y:z"
+    """
     out = []
     for who, extra in [("default", {}), ("default", {"X-PL-Writer": "writer-x"}),
                        ("alice", {}), ("bob", {}), ("carol", {})]:
