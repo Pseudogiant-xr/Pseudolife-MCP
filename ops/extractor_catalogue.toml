@@ -1,0 +1,270 @@
+# The dream extractor's modes and dreamer models: the one list a person edits.
+#
+# ops/gen_extractor_catalogue.py writes from this file every block between a
+# pair of `extractor catalogue` marker comments: the installers' lists, menus,
+# retired ids and -Extractor ValidateSet (ops/install-native.sh,
+# ops/install-native.ps1, ops/install.ps1), the shim autostart scripts' help and defaults, the mode
+# table and model list of docs/guide/dreaming.md, the Console's dreamer menu
+# (frontend/src/lib/dreamer.ts), and the native shims' /models lists, launch
+# defaults, default effort, retired ids and installer mode list. After an edit here, run
+#
+#     python ops/gen_extractor_catalogue.py
+#
+# A copy where a marker cannot go, or would be seen, is kept by hand (prose,
+# --help text, JSON, the Python shims). `--steps` lists those with everything
+# else adding a model takes, in order. tests/test_extractor_model_lists.py
+# fails while any copy, written or kept by hand, differs from this file.
+#
+# A real new Claude or OpenAI release joins its family below as an option.
+# It becomes the family's default only after a measured extraction-ladder run,
+# recorded in that family's default_decision (CLAUDE.md, "Extractor model and
+# mode lists"). Menu and Console text may not hold " $ ` or \, nor a
+# typographic double quote, which the installers' strings would expand or end at.
+
+[extractor]
+# The order the installers' interactive menu offers the modes in, and the
+# mode Enter picks there.
+menu_order = ["claude-only", "claude-fallback", "sidecar", "openai-fallback",
+              "openai-only", "endpoint", "endpoint-fallback"]
+menu_enter = "sidecar"
+
+# The model-era spellings (2026-07-14 to 2026-09-28): still accepted, as
+# deprecated aliases, and listed nowhere as modes.
+[extractor.aliases]
+sonnet-only = "claude-only"
+sonnet-fallback = "claude-fallback"
+codex-only = "openai-only"
+codex-fallback = "openai-fallback"
+
+# The modes, in the order of the installers' lists and -Extractor
+# ValidateSet and the guide's table. menu: the interactive menu's note.
+# guide_primary, guide_sidecar: the guide's table columns.
+
+[[extractor.mode]]
+id = "sidecar"
+menu = "bundled local CPU model (no Claude plan needed, works for everyone; ~11.8 GB image)"
+guide_primary = "the bundled CPU sidecar"
+guide_sidecar = "built and run"
+
+[[extractor.mode]]
+id = "claude-only"
+menu = "lightest: Claude CLI shim only; sidecar never built (~11.8 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
+guide_primary = "a Claude model through the Claude CLI shim (Max plan)"
+guide_sidecar = "never built"
+
+[[extractor.mode]]
+id = "claude-fallback"
+menu = "Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus the ~11.8 GB image)"
+guide_primary = "a Claude model through the Claude CLI shim (Max plan)"
+guide_sidecar = "automatic fallback"
+
+[[extractor.mode]]
+id = "openai-only"
+menu = "Codex CLI shim only; sidecar never built (not yet measured on the extraction ladder; dreams pause when the shim is down)"
+guide_primary = "a GPT model through the Codex CLI shim (ChatGPT plan)"
+guide_sidecar = "never built"
+
+[[extractor.mode]]
+id = "openai-fallback"
+menu = "Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (not yet measured on the extraction ladder — see docs/guide/dreaming.md)"
+guide_primary = "a GPT model through the Codex CLI shim (ChatGPT plan)"
+guide_sidecar = "automatic fallback"
+
+[[extractor.mode]]
+id = "endpoint"
+menu = "any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); sidecar never built"
+guide_primary = "any OpenAI-compatible server you name"
+guide_sidecar = "never built"
+
+[[extractor.mode]]
+id = "endpoint-fallback"
+menu = "that server primary, sidecar auto-fallback (~11.8 GB image)"
+guide_primary = "any OpenAI-compatible server you name"
+guide_sidecar = "automatic fallback"
+
+# The dreamer models of each CLI shim family. The entries' order is the
+# Console's and the native shims' /models lists'; the installers' lists and
+# menus, the autostart help and the guide name the default first, then the
+# rest in this order. A new model goes at the end of its family. label and
+# console: the Console's dreamer menu. menu: the installers' menu note.
+# guide: the guide's entry, as wrapped there. autostart_note: what the
+# autostart scripts' help says after the list; {installer} is the platform's
+# installer. default_effort: the reasoning effort the shims run the default
+# model at when neither a request nor their own settings chose one.
+#
+# A retired model leaves every list. [[family.<name>.retired]] keeps its id,
+# the successor the shims serve in its place wherever it is still set (a
+# flag, ops/.env, a request), and the provider's retirement date.
+
+[family.claude]
+default = "claude-opus-5-6"
+default_effort = "high"
+# Maintainer decision, 2026-12-23: an exception to the measured-first rule.
+# The earlier decision's evidence stays: claude-opus-5-5, promoted 2026-09-29.
+default_decision = "claude-opus-5-6 at high effort promoted 2026-12-23 by the maintainer as an exception to the measured-first rule: its extraction-ladder run is pending. Before it, claude-opus-5-5 promoted 2026-09-29 on the paired extraction-ladder gate, with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json)"
+# The Claude shims' /models lists name this model first, as they did before
+# claude-opus-5-5 joined; the rest follow in the order below.
+shims_first = "claude-opus-5"
+autostart_note = '''
+(the list {installer} offers; any other
+claude-* id passes to the shim unchanged)'''
+
+[[family.claude.model]]
+id = "claude-opus-5-6"
+label = "Opus 5.6"
+console = "the default since 23 December 2026, run at high effort — not yet measured on the extraction ladder"
+menu = "the default since 23 December 2026, run at high effort (not yet measured on the extraction ladder)"
+guide = '''
+the default since 2026-12-23, run at high reasoning effort.
+Not yet measured on the extraction ladder.'''
+
+[[family.claude.model]]
+id = "claude-opus-5-5"
+label = "Opus 5.5"
+console = "the previous default — clears the extraction-ladder gate with no regression against Opus 5"
+menu = "the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+guide = '''
+the previous default, from 2026-09-29 until 2026-12-23.
+It clears the extraction-ladder gate with no regression against Opus 5
+(`evals/results/ladder-opus55-paired-verdict-threshold.json`,
+2026-09-28).'''
+
+[[family.claude.model]]
+id = "claude-opus-5"
+label = "Opus 5"
+console = "an earlier default — chosen over Sonnet on 2026-08-02 (best measured)"
+menu = "an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+guide = '''
+an earlier default, until 2026-09-29. The 2026-08-02 judged
+comparison that chose Opus over Sonnet (best measured extraction quality) ran on it
+(`evals/results/dreamer-choice-verdict.json`).'''
+
+[[family.claude.model]]
+id = "claude-sonnet-5-5"
+label = "Sonnet 5.5"
+console = "the previous Sonnet"
+menu = "the previous Sonnet"
+guide = "the previous Sonnet."
+
+[[family.claude.model]]
+id = "claude-sonnet-5"
+label = "Sonnet 5"
+console = "an earlier Sonnet"
+menu = "an earlier Sonnet"
+guide = "an earlier Sonnet."
+
+[[family.claude.model]]
+id = "claude-haiku-5-5"
+label = "Haiku 5.5"
+console = "fastest / lightest on plan usage"
+menu = "fastest / lightest on plan usage"
+guide = "fastest, lightest on plan usage."
+
+[[family.claude.model]]
+id = "claude-haiku-4-5"
+label = "Haiku 4.5"
+console = "the earlier Haiku"
+menu = "the earlier Haiku"
+guide = "the earlier Haiku."
+
+[[family.claude.model]]
+id = "claude-fable-5-1"
+label = "Fable 5.1"
+console = "the previous Fable"
+menu = "the previous Fable"
+guide = "the previous Fable."
+
+[[family.claude.model]]
+id = "claude-fable-5"
+label = "Fable 5"
+console = "an earlier Fable"
+menu = "an earlier Fable"
+guide = "an earlier Fable."
+
+[[family.claude.model]]
+id = "claude-sonnet-5-6"
+label = "Sonnet 5.6"
+console = "balanced — extraction unmeasured here"
+menu = "balanced (extraction quality unmeasured)"
+guide = "balanced, extraction unmeasured."
+
+[[family.claude.model]]
+id = "claude-fable-5-2"
+label = "Fable 5.2"
+console = "most capable tier — extraction unmeasured here"
+menu = "most capable tier (extraction quality unmeasured)"
+guide = "the most capable tier, extraction unmeasured."
+
+[family.openai]
+default = "gpt-6.1-terra"
+# Maintainer decision, 2026-12-23: an exception to the measured-first rule,
+# because OpenAI retires the previous default gpt-5.6-terra from Codex that
+# day and names this successor. No ladder run has measured an OpenAI model's
+# extraction.
+default_decision = "gpt-6.1-terra promoted 2026-12-23 by the maintainer as an exception to the measured-first rule: OpenAI retires gpt-5.6-terra from Codex that day and names it as the successor; its extraction-ladder run is pending"
+autostart_note = '''
+(the list {installer} offers; the GPT-6 ids were
+accepted by the Codex CLI on 2026-09-29, gpt-6.1-sol on 2026-11-08 by
+Codex CLI 0.165.0, and gpt-6.2-sol, gpt-6.1-terra and gpt-6.3-astra on
+2026-12-23 by Codex CLI 0.179.0; the shim serves gpt-6.1-terra and
+gpt-6.2-sol for gpt-5.6-terra and gpt-5.6-sol, which OpenAI retires from
+Codex on 2026-12-23; any other id passes to the shim unchanged)'''
+
+[[family.openai.retired]]
+id = "gpt-5.6-terra"
+successor = "gpt-6.1-terra"
+retired_on = "2026-12-23"
+
+[[family.openai.retired]]
+id = "gpt-5.6-sol"
+successor = "gpt-6.2-sol"
+retired_on = "2026-12-23"
+
+[[family.openai.model]]
+id = "gpt-6.1-terra"
+label = "GPT-6.1 Terra"
+console = "OpenAI GPT-6.1 fast and efficient, the default since 23 December 2026 — unmeasured here"
+menu = "GPT-6.1 fast and efficient, the default since 23 December 2026 (not yet measured on the extraction ladder)"
+guide = "the default since 2026-12-23, GPT-6.1 fast and efficient."
+
+[[family.openai.model]]
+id = "gpt-5.6-luna"
+label = "Luna"
+console = "OpenAI GPT-5.6 fastest — unmeasured here"
+menu = "GPT-5.6 fastest / lightest on plan usage (unmeasured)"
+guide = "GPT-5.6 fastest, lightest on plan usage."
+
+[[family.openai.model]]
+id = "gpt-6-sol"
+label = "GPT-6 Sol"
+console = "OpenAI GPT-6 for everyday work — unmeasured here"
+menu = "GPT-6 for everyday work (unmeasured)"
+guide = "GPT-6 for everyday work."
+
+[[family.openai.model]]
+id = "gpt-6-luna"
+label = "GPT-6 Luna"
+console = "OpenAI GPT-6 fastest — unmeasured here"
+menu = "GPT-6 fastest / lightest (unmeasured)"
+guide = "GPT-6 fastest, lightest."
+
+[[family.openai.model]]
+id = "gpt-6.1-sol"
+label = "GPT-6.1 Sol"
+console = "OpenAI GPT-6.1 for everyday work — unmeasured here"
+menu = "GPT-6.1 for everyday work (unmeasured)"
+guide = "GPT-6.1 for everyday work."
+
+[[family.openai.model]]
+id = "gpt-6.2-sol"
+label = "GPT-6.2 Sol"
+console = "OpenAI GPT-6.2 for everyday work — unmeasured here"
+menu = "GPT-6.2 for everyday work (unmeasured)"
+guide = "GPT-6.2 for everyday work."
+
+[[family.openai.model]]
+id = "gpt-6.3-astra"
+label = "GPT-6.3 Astra"
+console = "OpenAI GPT-6.3 most capable tier — unmeasured here"
+menu = "GPT-6.3 most capable tier (unmeasured)"
+guide = "GPT-6.3 most capable tier."

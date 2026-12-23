@@ -52,6 +52,9 @@ const RESOLVED_CHOICES: [&str; 3] = [
     "INSTRUCTIONS_GENERIC",
     "GENERIC_TARGET_B64",
 ];
+// The extractor modes, written from ops/extractor_catalogue.toml by
+// ops/gen_extractor_catalogue.py.
+// >>> extractor catalogue: installer modes >>>
 const MODES: [&str; 7] = [
     "sidecar",
     "claude-only",
@@ -61,6 +64,7 @@ const MODES: [&str; 7] = [
     "endpoint",
     "endpoint-fallback",
 ];
+// <<< extractor catalogue: installer modes <<<
 const READ_FAILED: &str = "Cannot read installer records. Repeat the original installer flags or restore the original ops/.env, then rerun.";
 const CHECK_FAILED: &str =
     "Cannot check installer state. Check docker info and git status in this checkout, then rerun.";

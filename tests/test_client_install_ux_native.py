@@ -254,6 +254,47 @@ def test_completion_lists_separate_failures_in_order(tmp_path, shell):
     ]
 
 
+@pytest.mark.parametrize("shell", INSTALLER_SHELLS, ids=lambda name: Path(name).name)
+def test_an_antigravity_step_without_a_report_is_a_failure(tmp_path, shell):
+    """A client that stops without a word has set nothing up."""
+    if shell == "powershell":
+        runner = _PowerShell(tmp_path)
+        path = "ops/install-native.ps1"
+        start, end = ('    if ($selectedClient -eq "antigravity") {\n', '    if ($selectedClient -eq "claude-desktop") {\n')
+        setup = (
+            "$clients = @('antigravity'); $requestedClients = $clients; $hookState = @{}; $instrState = @{}\n"
+            f"$antigravityHome = '{_q(runner.home)}'; $antigravityDir = Join-Path $antigravityHome '.gemini/config'\n"
+            "$Transport = 'shim'; $ClientOnly = $false; $clientDaemonUrl = 'http://127.0.0.1:9'\n"
+            "$script:shimInstallPath = 'pseudolife-mcp'\n"
+            "function Install-ShimOnce { $true }\n"
+            "function Get-DesktopTokenSource { }\nfunction Get-DesktopTokensSource { }\n"
+            "function Invoke-NativeHelper { $global:LASTEXITCODE = 137 }\n"
+        )
+        opening, closing = "function Install-Fixture([string]$selectedClient) {\n", "}\nInstall-Fixture antigravity\n"
+    else:
+        runner = _Shell(shell, tmp_path)
+        path = "ops/install-native.sh"
+        start, end = ('    if [ "$selected_client" = antigravity ]; then\n', '    if [ "$selected_client" = claude-desktop ]; then\n')
+        setup = (
+            "CLIENTS=antigravity REQUESTED_CLIENTS=antigravity TRANSPORT=shim CLIENT_ONLY=''\n"
+            "CLIENT_DAEMON_URL=http://127.0.0.1:9 SHIM_OK=1 SHIM_PATH=pseudolife-mcp\n"
+            "ensure_shim() { :; }\ndesktop_token_source() { :; }\ndesktop_tokens_source() { :; }\n"
+            "native_helper() { [ \"$1\" != credentials ] || return 137; cat >/dev/null; return 1; }\n"
+        )
+        opening, closing = "for selected_client in antigravity; do\n", "done\n"
+    (runner.home / ".gemini/config").mkdir(parents=True)
+    source = _read(path)
+    step = source[source.index(start):source.index(end)]
+    proc = runner.run(
+        "\n".join(_marker_block(source, "client registration state")) + "\n"
+        + "\n".join(_marker_block(source, "client registration helpers")) + "\n" + setup + opening + step + closing
+        + "\n".join(_marker_block(source, "client setup result")) + "\n"
+    )
+    assert proc.returncode == 5, proc.stdout + proc.stderr
+    assert "Requested client setup incomplete (Google Antigravity). The native client stopped" in proc.stderr
+    assert "Done." not in proc.stdout
+
+
 def _stage(path, start, end):
     return _read(path).split(start, 1)[1].split("\n", 1)[1].split(end, 1)[0]
 

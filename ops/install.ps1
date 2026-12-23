@@ -10,9 +10,11 @@
 # documents them.
 param(
     # The modes, and the deprecated spellings the extractor modes block maps.
+    # >>> extractor catalogue: validate set >>>
     [ValidateSet("", "sidecar", "claude-only", "claude-fallback", "openai-only",
                  "openai-fallback", "endpoint", "endpoint-fallback",
                  "sonnet-only", "sonnet-fallback", "codex-only", "codex-fallback")]
+    # <<< extractor catalogue: validate set <<<
     [string]$Extractor = "",
     # Checked by the extractor modes block: an endpoint mode takes any name.
     [string]$Model = "",
