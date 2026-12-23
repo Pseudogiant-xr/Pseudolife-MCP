@@ -377,6 +377,25 @@ pub fn json_bytes(bytes: &[u8]) -> Result<Value> {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     serde_json::from_slice(bytes).map_err(|_| "client configuration is not valid JSON".into())
 }
+/// How long an empty file must have been left alone to be empty on purpose. A
+/// save that empties the file and fills it again takes a fraction of this.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Antigravity's `mcp_config.json`, just read from `path`. Antigravity leaves
+/// it empty until the first server is added: such a file holds no settings.
+/// One that was touched a moment ago can be a save in progress, and another
+/// app's can be a damaged one: `json_bytes` refuses both.
+pub(crate) fn antigravity_json(path: &Path, bytes: &[u8]) -> Result<Value> {
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let settled = || {
+        let touched = fs::metadata(path).and_then(|file| file.modified());
+        touched.is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= SETTLED))
+    };
+    if text.trim_ascii().is_empty() && settled() {
+        return Ok(json!({}));
+    }
+    json_bytes(bytes)
+}
 fn json_registrations(
     client: &str,
     path: PathBuf,
@@ -386,7 +405,11 @@ fn json_registrations(
     let Some(bytes) = read_optional(&path)? else {
         return Ok(());
     };
-    let data = json_bytes(&bytes)?;
+    let data = if client == "antigravity" {
+        antigravity_json(&path, &bytes)?
+    } else {
+        json_bytes(&bytes)?
+    };
     if !data.is_object() {
         return Err("client configuration must be a JSON object".into());
     }
