@@ -185,6 +185,9 @@ a root, whatever the configuration says.
     - a new link or mount point;
     - a process using it (the list is taken before the scan, so the scan is
       the last step before the delete).
+  - This look finds what is there when it passes. A file that lands in a
+    folder it has already passed, or while the dir is being deleted, is
+    deleted with the dir (issue #2573).
   - The next run judges a kept target again. A copy that keeps old file and
     folder times does not restart its waiting period.
   - If putting it back fails, nothing is deleted and no ledger line is

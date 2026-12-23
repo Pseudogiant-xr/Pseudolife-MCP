@@ -2519,12 +2519,23 @@ def test_a_late_copy_into_one_profile_keeps_that_profile(env, targets_root, monk
         if aside.name.startswith(".release."):
             _copy_in(aside / "deps" / "kept.bin", _old())
 
-    _after_the_rename_aside(monkeypatch, copy)
-    rc, out = run_targets(env, "--apply")
+    with monkeypatch.context() as late:
+        _after_the_rename_aside(late, copy)
+        rc, out = run_targets(env, "--apply")
     assert rc == 1, out
     assert (target / "release" / "deps" / "kept.bin").read_bytes() == b"the only copy"
     assert not (target / "debug").exists()
     assert "release: in use or access denied, skipped: deps/kept.bin in it arrived" in out
+    # The next sweep: the partial delete itself restarted the waiting period.
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0 and "in grace period" in out, out
+    assert (target / "release" / "deps" / "kept.bin").exists()
+    # Once that is over the profile goes, and what is not cargo's stays.
+    _backdate(target)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert not (target / "release").exists() and (target / "notes.txt").exists()
+    assert [line["complete"] for line in env.ledger_lines()] == [False, True]
 
 
 @pytest.mark.parametrize("where, profiles", [
