@@ -842,13 +842,13 @@ created); the token itself never goes on the command line.
 
 If you migrated to **Google Antigravity**, open it once to create
 `~/.gemini/config`. Gemini CLI is optional. For a bank on this computer, run
-the installer of release 0.32.0 or newer, with the default `shim` transport.
-Name every app you use, because the list replaces the saved one. For example,
-with Claude Code, Codex and Antigravity:
+the installer of release 0.32.0 or newer. Antigravity needs the `shim`
+transport. Name every app you use, because the list replaces the saved one. For
+example, with Claude Code, Codex and Antigravity:
 
 ```bash
-ops/install.sh --client claude,codex,antigravity
-# Windows: ops\install.ps1 -Client "claude,codex,antigravity"
+ops/install.sh --transport shim --client claude,codex,antigravity
+# Windows: ops\install.ps1 -Transport shim -Client "claude,codex,antigravity"
 ```
 
 For a bank on another computer, use step 2 below. Without a client list, an
@@ -871,7 +871,9 @@ address changed:
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added
    settings of your own to the entry, keep a copy of it.
-2. **Bank on this computer:** run the installer as above. If you deployed the
+2. **Bank on this computer:** run the installer as above. If you keep a token
+   map of your own (`PSEUDOLIFE_MCP_TOKENS`), add a token for `antigravity` to
+   it first. If you deployed the
    bank with your own Compose stack, use [its client
    command](install-and-move.md#deploy-and-connect-clients) with
    `--client antigravity` and a token file that the bank still accepts.

@@ -2664,8 +2664,9 @@ check `docker logs pseudolife-mcp-daemon`).
 1. Remove the MCP registration (`claude mcp remove pseudolife-memory` /
    `codex mcp remove pseudolife-memory`).
 2. Run `pip uninstall pseudolife-mcp`.
-3. If you have installed the Docker tier since then, stop here and leave the
-   data directory in place: it can also hold the native client and backups.
+3. If you have installed Pseudolife again since then (the Docker tier, or only
+   the client), stop here and leave the data directory in place: it can also
+   hold the native client and backups.
    Otherwise, if you also want the bank gone, delete the per-user data directory:
    `%LOCALAPPDATA%\pseudolife-mcp` on Windows,
    `~/.local/share/pseudolife-mcp` on Linux,
@@ -2707,14 +2708,14 @@ volume in place, if:
 
 - step 2 shows an error, or no line for the bank or for the state;
 - step 2 shows a line for both bank paths;
+- two lines show the same volume;
 - you are not sure about a line.
 
 A line that starts with `bind` is a folder of your own. These steps leave it in
 place.
 
-If the containers are already gone, start them again with the same Compose
-command and settings that you installed with, then repeat step 2. If you cannot,
-leave the volumes in place.
+If the containers are already gone, step 2 cannot name the volumes. Leave them
+in place: they cost only disk space.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, and `data/backups` in
 a checkout. They stay until you delete them too. These steps also leave the old
@@ -5308,10 +5309,12 @@ extractor request as `reasoning_effort`:
 Empty (the default) means the field is never sent, and the shim decides as
 above. The fallback sidecar never receives it, same rule as the
 model-only override. Both shims also take a `--reasoning-effort` launch
-flag (`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
-`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT` in `ops/.env`) for a pinned default
-without touching daemon config. A request's value wins over the launch flag,
-and the launch flag over the default model's `high`.
+flag for a pinned default without touching daemon config. A native
+autostart also reads it from `ops/.env`
+(`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
+`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. A
+request's value wins over the launch flag, and the launch flag over the
+default model's `high`.
 
 ## Cadence — quiescence-gated, daemon-only
 
@@ -14634,13 +14637,13 @@ created); the token itself never goes on the command line.
 
 If you migrated to **Google Antigravity**, open it once to create
 `~/.gemini/config`. Gemini CLI is optional. For a bank on this computer, run
-the installer of release 0.32.0 or newer, with the default `shim` transport.
-Name every app you use, because the list replaces the saved one. For example,
-with Claude Code, Codex and Antigravity:
+the installer of release 0.32.0 or newer. Antigravity needs the `shim`
+transport. Name every app you use, because the list replaces the saved one. For
+example, with Claude Code, Codex and Antigravity:
 
 ```bash
-ops/install.sh --client claude,codex,antigravity
-# Windows: ops\install.ps1 -Client "claude,codex,antigravity"
+ops/install.sh --transport shim --client claude,codex,antigravity
+# Windows: ops\install.ps1 -Transport shim -Client "claude,codex,antigravity"
 ```
 
 For a bank on another computer, use step 2 below. Without a client list, an
@@ -14663,7 +14666,9 @@ address changed:
 1. Remove `pseudolife-memory` from `mcpServers` in
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added
    settings of your own to the entry, keep a copy of it.
-2. **Bank on this computer:** run the installer as above. If you deployed the
+2. **Bank on this computer:** run the installer as above. If you keep a token
+   map of your own (`PSEUDOLIFE_MCP_TOKENS`), add a token for `antigravity` to
+   it first. If you deployed the
    bank with your own Compose stack, use [its client
    command](install-and-move.md#deploy-and-connect-clients) with
    `--client antigravity` and a token file that the bank still accepts.
