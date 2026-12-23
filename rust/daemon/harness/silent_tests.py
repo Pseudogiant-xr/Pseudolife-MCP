@@ -100,7 +100,6 @@ KNOWN = {
     "by hand: a golden, a timing or a comparison with captured data": (
         "dream::run::stall_tests::dump_the_golden_answers",
         "graph_insight::tests::graph_insight_bank_scale_timing",
-        "read::cortex_search::tests::differential_cases_from_harness",
         "read::rerank::tests::rerank_dump",
         "slots::tests::full_docs_corpus",
     ),
