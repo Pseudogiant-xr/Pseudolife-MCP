@@ -337,6 +337,7 @@ fn a_receipt_does_not_depend_on_the_spelling_of_its_paths() {
         url: BANK.into(),
         file: pair.file.as_deref().map(spelling),
     };
-    assert_ne!(pair, other);
+    // `Path` compares by component, so only the text differs.
+    assert_ne!(settings(&pair), settings(&other));
     assert!(proven(&spelling(&home.config()), &other));
 }
