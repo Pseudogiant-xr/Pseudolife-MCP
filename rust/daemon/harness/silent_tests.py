@@ -11,12 +11,21 @@
   (``unselected``, over the names the test executables list themselves, in
   startup_ci.py part 2 on Linux, so in every batch).
 
-What stays open, by decision (#2504, 23 December 2026): a bank variable that is not called
-``*_DSN`` or ``*DATABASE_URL``, or whose name is put together at run time; a
-test that gives up early for want of something other than a bank; a new test
-that takes one of the ``OLD`` variables through a fixture that has it. The
-second rule covers the daemon's and the client's unit tests, as built on
-Linux.
+What stays open, by decision (#2504, 23 and 24 December 2026):
+
+* A bank variable not called ``*_DSN`` or ``*DATABASE_URL``, one whose name is
+  put together at run time or written as a raw string (``var(r"X_DSN")``), and
+  the product's own ``PSEUDOLIFE_MCP_DATABASE_URL``.
+* A test that gives up early for want of something other than a bank.
+* A new test that takes one of the ``OLD`` variables through a fixture that has
+  it, or whose read replaces an old one in the same file: ``OLD`` counts reads.
+* The other way round, ``.envs([("X_DSN", dsn)])`` is refused although it only
+  gives a child its bank: write ``.env("X_DSN", dsn)``.
+* The second rule covers the unit tests of the daemon and of the client's
+  library, as built on Linux: not those of the client program itself
+  (``argv.rs``), integration tests or tests ignored only on Windows. It goes by
+  name, so a client test with the full name of a selected daemon test counts as
+  selected.
 """
 from __future__ import annotations
 
@@ -34,7 +43,13 @@ LEXEME = re.compile(
 # Not the product's own PSEUDOLIFE_MCP_DATABASE_URL: no test takes a bank from it.
 BANK = re.compile(r'"(\w+_DSN|(?!PSEUDOLIFE_MCP_)\w*DATABASE_URL)"')
 READ = re.compile(r"\bvar(?:_os)?\(\s*$")
-PANICS = re.compile(r"\s*\)\s*(?:\.ok\(\)\s*|\.filter\([^;{}]*?\)\s*(?=\.))*\.(?:expect\(|unwrap\(\))")
+# What stands between a call's brackets, up to four more pairs deep.
+INSIDE = r"[^()]*"
+for _ in range(4):
+    INSIDE = rf"(?:[^()]|\({INSIDE}\))*"
+# The read itself panics, at most behind `.ok()` and `.filter(..)`. A panic inside
+# another call, as in `.map(|d| open(&d).unwrap())`, never sees a missing bank.
+PANICS = re.compile(rf"\s*\)\s*(?:\.ok\(\)\s*|\.filter\({INSIDE}\)\s*)*\.(?:expect\(|unwrap\(\))")
 # Given to a child, cleared, or looked for in a text.
 MENTION = re.compile(r"(?:\.(?:env|env_remove|contains|expect)|\bremove_var)\(\s*$")
 
