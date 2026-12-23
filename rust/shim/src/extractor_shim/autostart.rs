@@ -258,8 +258,25 @@ fn registration_images(
     (native, serving.unwrap_or_else(|| current.to_owned()))
 }
 
+/// `--help` anywhere, or `-h` where the provider or an option can stand.
+/// After an option that takes a value, `-h` is that value.
+fn asks_for_help(args: &[OsString]) -> bool {
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        if arg == "-h" {
+            return true;
+        }
+        at += if at == 0 || arg == "--replace-sibling" {
+            1
+        } else {
+            2
+        };
+    }
+    args.iter().any(|a| a == "--help")
+}
+
 pub(super) fn install(args: &[OsString], remove: bool) -> Result<(), Failure> {
-    if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
+    if args.is_empty() || asks_for_help(args) {
         println!(
             "usage: pseudolife-mcp extractor-shim install-autostart claude|codex [--env-file PATH] [--repo PATH] [--name NAME] [--native-exe PATH] [--replace-sibling] [--startup-timeout SECONDS] [--task-logon-type Interactive|S4U] [shim settings]\nDefault config: ~/.pseudolife-mcp/extractor-shims.env. Settings include --cli, --model, --host, --port, --prompt-file, --health-ttl and --log. An explicit --repo reads that checkout's ops/.env. Without --native-exe the registration runs the stable pseudolife-mcp launcher when this client is installed, so it follows updates, and this executable otherwise (a checkout build). Registration requires systemd --user on Linux. On Windows it registers a task for this user only and needs no elevation; a task of the same name registered from an elevated PowerShell is never re-registered: when it already runs this action it is restarted with the new settings, otherwise nothing changes and the error names the one elevated command that removes it. S4U is an explicit local-only task principal for unattended hosts, and Windows lets only an elevated PowerShell register it."
         );
@@ -1382,6 +1399,20 @@ mod launcher_tests {
 #[cfg(test)]
 mod help_tests {
     use super::*;
+
+    #[test]
+    fn a_short_help_flag_after_an_option_is_its_value() {
+        for (args, help) in [
+            (&["claude", "--env-file", "-h"][..], false),
+            (&["claude", "--name", "a.service", "--env-file", "-h"], false),
+            (&["claude", "--replace-sibling", "-h"], true),
+            (&["claude", "--name", "a.service", "-h"], true),
+            (&["claude", "--name", "a.service"], false),
+        ] {
+            let words: Vec<OsString> = args.iter().map(OsString::from).collect();
+            assert_eq!(asks_for_help(&words), help, "{args:?}");
+        }
+    }
 
     /// Both spellings end before a setting is read or a registration is
     /// looked for, whichever place the flag has.
