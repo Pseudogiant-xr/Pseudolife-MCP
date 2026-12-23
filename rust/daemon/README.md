@@ -48,21 +48,11 @@ python rust/daemon/harness/run.py golden --rust-bin <path to pseudolife-daemon> 
 
 It creates `pl_cf_w1a_*` databases on the bench PostgreSQL through the test
 login (`~/.pseudolife-mcp/test-pg.env`; any other name is refused), starts the
-daemon on a disposable home per scenario, compares every response by value with
-the recording in `harness/goldens/` and exits non-zero on any difference. The
-recordings hold no raw bodies or machine paths; vectors, large bodies and
-catalogs are digests. It compares bank state where the bank starts empty, and
-for a seeded one only where the scenario asks for it (`golden_db_state`),
-because a seeded template carries run-specific values. Without `--only` it runs
-every scenario; `trust-bind` then needs a debug build with the feature
-`mutants`, and recordings that no CI job replays may be out of date.
-Golden mode skips the scenarios whose own steps it cannot replay:
-`lease-held`, `reaper`, `null-embedding`, `unconstrained-dims`, `db-lost` and
-`stamped`, and the five `session-*` ones and `sweep-recovery`. Those last six
-and `sweep-pruning` check the daemon against a contract of their own:
-`run.py live --only <names>` runs them, and `run.py mutants --only <names>`
-runs them with deliberate breaks. For any other scenario, and without `--only`,
-both modes refuse, because they compared the daemon with the Python one.
+daemon on a disposable home per scenario, compares every response with the
+recording in `harness/goldens/` and exits non-zero on any difference. `--only`
+names the scenarios; the docstring of `run.py` says what is compared and which
+modes there are. `UNREPLAYED_SCENARIOS` in `rust/ci/inventory.py` lists the
+scenarios no CI job runs. Their recordings may be out of date.
 `run.py golden --record-candidate` re-records `run.py` goldens from the Rust
 candidate through that same replay path (a dry run unless `--write`; see
 [`rust/DEV.md`](../DEV.md)). The 42 w2e scenario recordings and `w2e.py

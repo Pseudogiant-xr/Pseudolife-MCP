@@ -2274,7 +2274,7 @@ def main() -> int:
             scn.ci_fixture = args.fixture
             scn.settle_with_search = args.settle_with_search
             if mode == "golden" and type(scn).timeline is not Scenario.timeline and not scn.golden_replay:
-                # Timing fixtures without replay require both live arms.
+                # Its own steps have no replay.
                 print(f"[{n}] live-only: skipped in golden mode", flush=True)
                 continue
             started = time.monotonic()

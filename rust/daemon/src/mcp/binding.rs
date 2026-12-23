@@ -4,9 +4,9 @@
 //!
 //! The per-tool parameter table (`binding.json`) was generated from each
 //! argument model's pydantic-core schema, and this binder was compared with
-//! the Python one over a generated corpus; both scripts left with the Python
-//! daemon. Messages are pydantic's own sentences
-//! (`exc.errors(include_input=False)`), never echoing a value.
+//! the Python one over a generated corpus while that daemon existed. Messages
+//! are pydantic's own sentences (`exc.errors(include_input=False)`), never
+//! echoing a value.
 
 use super::{as_of, difflib, py_loads, validation};
 use serde_json::{Map, Number, Value, json};
