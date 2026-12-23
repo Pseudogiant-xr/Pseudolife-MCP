@@ -37,6 +37,106 @@ fn help_aliases_ignore_trailing_arguments_before_daemon_attachment() {
     }
 }
 
+/// Asking for help never registers or removes a service, wherever the flag
+/// stands and whatever stands beside it. Both services are registered in a
+/// disposable home with a stand-in `systemctl`, and the same command without
+/// the flag removes them at the end, so an empty result would not pass.
+#[cfg(target_os = "linux")]
+#[test]
+fn help_for_the_autostart_commands_changes_nothing() {
+    use std::{collections::BTreeMap, fs, os::unix::fs as unix, path::Path};
+    fn files(dir: &Path, found: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path, found);
+            } else if !path.is_symlink() {
+                found.insert(path.display().to_string(), fs::read(&path).unwrap());
+            }
+        }
+    }
+    let home = std::env::temp_dir().join(format!("autostart-help-{}", uuid::Uuid::new_v4()));
+    let (bin, units) = (home.join("bin"), home.join(".config/systemd/user"));
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&units).unwrap();
+    for tool in ["bash", "rm"] {
+        unix::symlink(Path::new("/bin").join(tool), bin.join(tool)).unwrap();
+    }
+    let systemctl = bin.join("systemctl");
+    fs::write(&systemctl, "#!/bin/sh\necho \"$@\" >> \"$HOME/calls\"\n").unwrap();
+    fs::set_permissions(&systemctl, unix::PermissionsExt::from_mode(0o755)).unwrap();
+    let services = [
+        ("claude", units.join("pseudolife-sonnet-shim.service")),
+        ("codex", units.join("pseudolife-codex-shim.service")),
+    ];
+    for &(provider, ref unit) in &services {
+        fs::write(unit, provider).unwrap();
+    }
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pseudolife-stdio"))
+            .arg("extractor-shim")
+            .args(args)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &bin)
+            .current_dir(&home)
+            .output()
+            .unwrap()
+    };
+    let state = || {
+        let mut found = BTreeMap::new();
+        files(&home, &mut found);
+        found
+    };
+    let before = state();
+    for command in ["install-autostart", "uninstall-autostart"] {
+        for &(provider, _) in &services {
+            for help in ["-h", "--help"] {
+                let mut forms = vec![vec![help], vec![help, provider], vec![provider, help]];
+                for word in ["--replace-sibling", "--dry-run", "--name=x"] {
+                    forms.push(vec![provider, word, help]);
+                    forms.push(vec![provider, help, word]);
+                }
+                for option in [
+                    "--env-file",
+                    "--repo",
+                    "--name",
+                    "--native-exe",
+                    "--startup-timeout",
+                    "--task-logon-type",
+                    "--cli",
+                    "--model",
+                    "--host",
+                    "--port",
+                    "--log",
+                    "--emulate-tools",
+                ] {
+                    // In the place of the value, after it, and before both.
+                    forms.push(vec![provider, option, help]);
+                    forms.push(vec![provider, option, "1", help]);
+                    forms.push(vec![provider, help, option, "1"]);
+                }
+                for form in forms {
+                    let args = [&[command][..], &form].concat();
+                    let output = run(&args);
+                    let said = String::from_utf8_lossy(&output.stdout);
+                    assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+                    assert!(
+                        said.starts_with("usage: pseudolife-mcp extractor-shim install-autostart"),
+                        "{args:?}: {said}"
+                    );
+                    assert!(state() == before, "{args:?} changed something");
+                }
+            }
+        }
+    }
+    for &(provider, ref unit) in &services {
+        let output = run(&["uninstall-autostart", provider]);
+        assert!(output.status.success() && !unit.exists(), "{output:?}");
+    }
+    fs::remove_dir_all(&home).unwrap();
+}
+
 #[test]
 fn the_retired_tunnel_is_not_in_the_overview() {
     // The tunnel command was retired: the overview lists no `tunnel` entry,

@@ -7,5 +7,11 @@
   (`pseudolife-mcp`) for the rest. Starting the daemon with no argument, or
   with `serve`, works as before.
 - `pseudolife-mcp shim --help` and `channel --help` print the client's
-  overview instead of a usage error, and `extractor-shim install-autostart`
-  and `uninstall-autostart` accept `-h` as well as `--help`.
+  overview instead of a usage error.
+- **Asking for help no longer removes a service.** `pseudolife-mcp
+  extractor-shim uninstall-autostart claude --dry-run -h` took the `-h` for
+  the value of the word before it and removed the registered extractor
+  service, because only `--help` counted as a request for help. Now either
+  flag, wherever it stands, prints the help and changes nothing. This holds
+  for `install-autostart` and `uninstall-autostart`, and for the Claude and
+  the Codex service.
