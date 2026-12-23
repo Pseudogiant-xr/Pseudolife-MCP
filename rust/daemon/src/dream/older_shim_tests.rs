@@ -31,10 +31,6 @@ enum Cli {
 struct Server {
     /// The next `/models` answers; the last one stays.
     lists: Vec<(u16, Vec<u8>)>,
-    /// A proxy in front asks for the key `k`, also for `/models`.
-    locked: bool,
-    /// It sends `/models` on to this URL.
-    moved: Option<String>,
     launch: Option<&'static str>,
     cli: Cli,
 }
@@ -66,8 +62,6 @@ fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpo
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let server = Arc::new(Mutex::new(Server {
         lists: vec![(list.0, list.1.to_vec())],
-        locked: false,
-        moved: None,
         launch,
         cli,
     }));
@@ -82,12 +76,8 @@ fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpo
             }
             let (status, answer, wait) = answer(&state, &seen, &line, &body);
             std::thread::sleep(Duration::from_millis(wait));
-            let to = match status {
-                308 => format!("Location: {}\r\n", String::from_utf8_lossy(&answer)),
-                _ => String::new(),
-            };
             let head = format!(
-                "HTTP/1.1 {status} X\r\n{to}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 answer.len()
             );
             let _ = stream.write_all(head.as_bytes());
@@ -108,19 +98,8 @@ fn answer(
     let json = |status: u16, body: Value| (status, body.to_string().into_bytes(), 0);
     if line.starts_with("GET /v1/models") {
         seen.lock().unwrap().push("GET /models".into());
-        let head = line.to_ascii_lowercase() + "\r\n";
-        if head.contains("authorization:") {
+        if line.to_ascii_lowercase().contains("authorization:") {
             seen.lock().unwrap().push("with the key".into());
-        }
-        if server.locked && !head.contains("authorization: bearer k\r\n") {
-            return json(401, json!({"detail": "no key"}));
-        }
-        if let Some(to) = server
-            .moved
-            .as_ref()
-            .filter(|_| line.starts_with("GET /v1/models "))
-        {
-            return (308, to.clone().into_bytes(), 0);
         }
         let list = match server.lists.len() {
             1 => server.lists[0].clone(),
@@ -273,32 +252,40 @@ async fn any_name_an_older_shim_does_not_know_reaches_the_successor() {
     }
 }
 
-/// The list is asked for once, with the key the calls carry, which reaches no
-/// other server.
+/// An endpoint with an API key is asked for exactly the model that is set,
+/// whatever lists itself there: a proxy may send the calls that carry the key
+/// to another server. The key goes with no other request.
 #[tokio::test]
-async fn a_shim_behind_a_proxy_that_asks_for_a_key_is_known_too() {
-    let keyed = |url: &str| Compat::new(url, "extractor", Some("k".into()), 64, 10.0, None);
-    for locked in [false, true] {
+async fn an_endpoint_with_a_key_is_never_taken_for_an_older_shim() {
+    let sidecar = endpoint(NO_PAGE, None, Cli::Works);
+    for name in ["extractor", "gpt-5.6-terra", "qwen"] {
         let shim = older_shim(Cli::Works);
-        shim.now(|s| s.locked = locked);
-        dream(&keyed(&shim.url)).await.unwrap();
-        assert_eq!(shim.seen(), ["GET /models", "with the key", TERRA[1]]);
+        // Known to be one from the calls of an endpoint without a key.
+        dream(&calls(&shim.url, "extractor")).await.unwrap();
+        shim.seen();
+        let keyed = Compat::new(&shim.url, name, Some("k".into()), 64, 10.0, None);
+        assert!(dream(&keyed).await.is_err());
+        assert_eq!(shim.seen(), [format!("{name} -> gpt-5.6-terra")]);
+        let mut cfg = config(&shim.url, name, Some(&sidecar.url));
+        cfg.extractor_api_key = Some("k".into());
+        assert_eq!(build(&cfg).await.1, "fallback");
+        assert_eq!(shim.seen(), Vec::<String>::new());
+        // The status says what the list says, and promises nothing.
+        let shown = status_extractor_fields(&cfg, None).await;
+        assert!(!shown.contains_key("primary_model_note"), "{name}");
+        assert_eq!(shown["primary_healthy"], false);
+        let served = &shown["primary_model_served"];
+        assert_eq!(
+            served,
+            &json!((name == "extractor").then_some("gpt-5.6-terra"))
+        );
+        assert_eq!(keyed.served_model().await.as_deref(), Some("gpt-5.6-terra"));
+        // A new list is read without the key.
+        let fresh = older_shim(Cli::Works);
+        cfg.extractor_base_url = Some(fresh.url.clone());
+        let _ = status_extractor_fields(&cfg, None).await;
+        assert!(!fresh.seen().contains(&"with the key".to_string()));
     }
-    // Sent on within the same server, the key goes along.
-    let moved = older_shim(Cli::Works);
-    moved.now(|s| (s.locked, s.moved) = (true, Some("/v1/models/".into())));
-    dream(&keyed(&moved.url)).await.unwrap();
-    let seen = moved.seen();
-    assert_eq!(seen.last().unwrap(), TERRA[1]);
-    assert_eq!(seen.iter().filter(|s| *s == "with the key").count(), 2);
-    // Sent on to another, it does not, and the answer stays unclear.
-    let other = older_shim(Cli::Works);
-    let away = endpoint(NO_PAGE, None, Cli::Works);
-    let to = format!("{}/models", other.url);
-    away.now(|s| (s.locked, s.moved) = (true, Some(to)));
-    dream(&keyed(&away.url)).await.unwrap();
-    assert_eq!(other.seen(), Vec::<String>::new());
-    assert_eq!(away.seen().last().unwrap(), "extractor -> extractor");
 }
 
 /// An unclear answer to `/models` changes nothing and settles nothing.
@@ -621,6 +608,36 @@ async fn a_codex_cli_too_old_for_the_successor_is_named_as_the_cause() {
     let queue = json!({"error": "queue full", "help": sentence}).to_string();
     let nested = json!({"error": {"message": sentence}}).to_string();
     assert!(!codex_refused(queue.as_bytes()) && codex_refused(nested.as_bytes()));
+}
+
+/// The rest of a long error answer is looked at for a second in all, however
+/// it trickles in or breaks off, and what came before it stands.
+#[tokio::test]
+async fn the_rest_of_a_long_error_answer_holds_nothing_up() {
+    for breaks_off in [false, true] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            request(&mut stream);
+            let head = b"HTTP/1.1 500 X\r\nContent-Length: 1000000\r\n\r\n";
+            let _ = stream.write_all(head);
+            let _ = stream.write_all(&[b'a'; AUTH_BODY_PEEK + 1]);
+            // Pieces far closer together than the limit, for 20 seconds.
+            for _ in 0..if breaks_off { 0 } else { 200 } {
+                std::thread::sleep(Duration::from_millis(100));
+                if stream.write_all(b"b").is_err() {
+                    return;
+                }
+            }
+        });
+        let client = http_client(Duration::from_secs(60), false).ok().unwrap();
+        let answer = client.get(url).send().await.unwrap();
+        let started = Instant::now();
+        let read = peek_body(answer).await;
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(read.starts_with(&[b'a'; AUTH_BODY_PEEK + 1]));
+    }
 }
 
 /// The dream status passes on a shim's own sentence about the model it is

@@ -484,7 +484,10 @@ When a retired model is the primary extractor's, the dream status
 (`primary_model_note`, shown on the Console's **Dreamer** card) names both
 models and the date; this release's shim also says it in `/health` (`note`)
 and in its log at start. A model of the same name on a server of your own is
-that server's and is left alone.
+that server's and is left alone. So is every endpoint with an API key: with
+`PSEUDOLIFE_DREAM_API_KEY` set, the daemon asks for exactly the model that is
+set and does not look for an older shim. A Codex CLI shim needs no key, so
+take one left from an earlier endpoint out of `ops/.env`.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so

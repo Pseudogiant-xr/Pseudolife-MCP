@@ -79,6 +79,8 @@ pub(super) struct Served {
     /// The first listed id, which a shim answers its aliases with; its
     /// successor when the daemon asks an older Codex shim for that instead.
     pub first: Option<String>,
+    /// The first listed id as it is.
+    listed: Option<String>,
     /// What a shim says about names it answers with another model.
     notes: Map<String, Value>,
     /// The launch model of a Codex CLI shim from before the retirements.
@@ -86,15 +88,15 @@ pub(super) struct Served {
 }
 
 impl Served {
-    /// `None` when the body has no `data` array or carries an error of any
-    /// form, so is no list: an error a proxy sends with a 200 says nothing
+    /// `None` when the body has no `data` array or an `error` field, whatever
+    /// is in it, so is no list: an error a proxy sends with a 200 says nothing
     /// about the server.
     pub(super) fn read(body: &[u8]) -> Option<Self> {
         let first = super::extractor::served_id(body);
         let Ok(Value::Object(mut answer)) = serde_json::from_slice::<Value>(body) else {
             return None;
         };
-        if answer.get("error").is_some_and(|error| !error.is_null()) {
+        if answer.contains_key("error") {
             return None;
         }
         let ids: Vec<&str> = answer
@@ -110,6 +112,7 @@ impl Served {
         let older = !answer.contains_key("model_notes")
             && ALIASES.iter().all(|alias| ids.contains(alias))
             && ids.iter().any(|id| Retired::find(id).is_some());
+        let listed = first.clone();
         let older_codex_shim = first.clone().filter(|_| older);
         let first = match older_codex_shim.as_deref().and_then(Retired::find) {
             Some(gone) => Some(gone.successor.to_string()),
@@ -121,9 +124,20 @@ impl Served {
         };
         Some(Served {
             first,
+            listed,
             notes,
             older_codex_shim,
         })
+    }
+
+    /// The same list of an endpoint that is not to be taken for an older
+    /// shim: what it says itself, and nothing the daemon would do.
+    pub(super) fn as_listed(self) -> Self {
+        Served {
+            first: self.listed.clone(),
+            older_codex_shim: None,
+            ..self
+        }
     }
 
     /// The retired model an older Codex shim would ask OpenAI for when the
@@ -171,24 +185,6 @@ pub(super) fn with_model(body: &str, model: &str) -> Option<String> {
 // status and the judges' observed model, and says whether a call has a
 // reason to read a new one first.
 
-/// Whom a call reaches: a proxy may send two keys at one URL to two servers,
-/// so nothing learned under one is told of the other. Has no `Debug`, as it
-/// holds the key.
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) struct Route {
-    pub url: String,
-    pub key: Option<String>,
-}
-
-impl Route {
-    pub(super) fn new(base_url: &str, key: Option<&str>) -> Self {
-        Route {
-            url: base_url.trim_end_matches('/').to_string(),
-            key: key.map(str::to_string),
-        }
-    }
-}
-
 struct Remembered {
     served: Served,
     asked: Instant,
@@ -200,15 +196,15 @@ struct Remembered {
     older: bool,
 }
 
-fn remembered() -> &'static Mutex<HashMap<Route, Remembered>> {
-    static CACHE: OnceLock<Mutex<HashMap<Route, Remembered>>> = OnceLock::new();
+fn remembered() -> &'static Mutex<HashMap<String, Remembered>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Remembered>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// The endpoint's last answer while it is fresh; no request.
-pub(super) fn known(route: &Route) -> Option<Served> {
+pub(super) fn known(base_url: &str) -> Option<Served> {
     let cache = remembered().lock().expect("served cache");
-    let last = cache.get(route)?;
+    let last = cache.get(base_url.trim_end_matches('/'))?;
     (last.asked.elapsed() < last.ttl).then(|| last.served.clone())
 }
 
@@ -216,12 +212,12 @@ pub(super) fn known(route: &Route) -> Option<Served> {
 /// answers any name but its own family's with its launch model, so once one
 /// was seen every such name does; else only the aliases and the retired ids,
 /// unless a fresh list already said that this is another server.
-pub(super) fn ask_first(route: &Route, model: &str) -> bool {
+pub(super) fn ask_first(base_url: &str, model: &str) -> bool {
     if served_as_named(model) {
         return false;
     }
     let cache = remembered().lock().expect("served cache");
-    match cache.get(route) {
+    match cache.get(base_url.trim_end_matches('/')) {
         Some(last) if last.older => true,
         Some(last) if last.clear && last.asked.elapsed() < last.ttl => false,
         _ => may_be_retired(model),
@@ -237,13 +233,14 @@ pub(super) fn served_as_named(model: &str) -> bool {
 /// now stands: the read's own answer, or that of a read begun later that has
 /// answered since, because the server may have changed in between.
 pub(super) fn remember(
-    route: &Route,
+    base_url: &str,
     list: Option<Served>,
     asked: Instant,
     ttl: Duration,
 ) -> Option<Served> {
     let mut cache = remembered().lock().expect("served cache");
-    let last = cache.get(route);
+    let key = base_url.trim_end_matches('/').to_string();
+    let last = cache.get(&key);
     if let Some(later) = last.filter(|last| last.asked > asked) {
         return later.clear.then(|| later.served.clone());
     }
@@ -263,7 +260,7 @@ pub(super) fn remember(
             older: last.is_some_and(|last| last.older),
         },
     };
-    cache.insert(route.clone(), entry);
+    cache.insert(key, entry);
     list
 }
 
@@ -275,8 +272,8 @@ pub(super) enum Answered {
     No(super::extractor::ProbeCause),
 }
 
-/// The last word per route and model name, and when it was said.
-type Answers = Mutex<HashMap<(Route, String), (Answered, Instant)>>;
+/// The last word per endpoint and model name, and when it was said.
+type Answers = Mutex<HashMap<(String, String), (Answered, Instant)>>;
 
 fn answers() -> &'static Answers {
     static CACHE: OnceLock<Answers> = OnceLock::new();
@@ -286,12 +283,15 @@ fn answers() -> &'static Answers {
 /// Note what a call said. A failed ordinary call only takes back a yes
 /// (`None`): why it failed says too little to give up the shim, so the next
 /// choice asks.
-pub(super) fn note_answered(route: &Route, model: &str, said: Option<Answered>) {
+pub(super) fn note_answered(base_url: &str, model: &str, said: Option<Answered>) {
+    let key = (
+        base_url.trim_end_matches('/').to_string(),
+        model.to_string(),
+    );
     let older = {
         let cache = remembered().lock().expect("served cache");
-        cache.get(route).is_some_and(|last| last.older)
+        cache.get(&key.0).is_some_and(|last| last.older)
     };
-    let key = (route.clone(), model.to_string());
     let mut cache = answers().lock().expect("answers");
     match said.filter(|_| older) {
         Some(said) => cache.insert(key, (said, Instant::now())),
@@ -300,9 +300,9 @@ pub(super) fn note_answered(route: &Route, model: &str, said: Option<Answered>) 
 }
 
 /// The last word on `model`, while it is recent enough to stand.
-pub(super) fn answered(route: &Route, model: &str) -> Option<Answered> {
+pub(super) fn answered(base_url: &str, model: &str) -> Option<Answered> {
     let cache = answers().lock().expect("answers");
-    let (said, at) = cache.get(&(route.clone(), model.to_string()))?;
+    let (said, at) = cache.get(&(base_url.trim_end_matches('/').into(), model.into()))?;
     let ttl = match said {
         Answered::Yes => YES_TTL,
         Answered::No(_) => NO_TTL,
