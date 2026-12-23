@@ -4,6 +4,8 @@
 #[cfg(test)]
 extern crate self as pseudolife_stdio;
 
+pub mod bank_address;
+pub mod bank_store;
 pub mod board;
 pub mod cache;
 pub mod cli;
