@@ -235,8 +235,12 @@ problem than the limitation it hides.
    member, `memory_fact_set` to replace a value (history kept; check that the
    answer's `action` is `superseded`), or
    `memory_forget(scope="fact", ...)` to delete the slot with its history.
-   Dream edges extracted before schema v51 carry no evidence rows and are
-   not retired by the cascade.
+   Dream edges with no recorded source are not retired by the cascade:
+   those extracted before schema v51, those whose note did not hold both
+   names as the edge writes them, and those a merge of two entities joined
+   from such an edge and one with a source (a `moved` row in
+   `merge_decisions` then names its notes). Retract what is poisoned with
+   `memory_graph_unrelate`.
 5. **If a dream did it, roll the pass back** —
    `memory_dream(action="runs")` to find it, then
    `memory_dream(action="rollback")`, which restores each touched slot's

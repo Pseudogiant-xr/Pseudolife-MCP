@@ -168,8 +168,8 @@ async fn whole_or_not_at_all(
     );
 }
 
-/// The statements a merge accept makes, in no particular order.
-const MERGE_STEPS: [(&str, &str); 16] = [
+/// Every kind of write a merge accept makes, in no particular order.
+const MERGE_STEPS: [(&str, &str); 17] = [
     ("INSERT", "merge_decisions"),
     ("DELETE", "entity_proposals"),
     ("INSERT", "entity_proposals"),
@@ -180,6 +180,7 @@ const MERGE_STEPS: [(&str, &str); 16] = [
     ("DELETE", "edges"),
     ("UPDATE", "edges"),
     ("INSERT", "edge_evidence"),
+    ("DELETE", "edge_evidence"),
     ("UPDATE", "facts"),
     ("UPDATE", "lessons"),
     ("INSERT", "entity_aliases"),
@@ -193,8 +194,31 @@ const MERGE_STEPS: [(&str, &str); 16] = [
 async fn a_merge_accept_that_breaks_at_any_step_changes_nothing() {
     let app = fixture_app().await;
     let ready = app.service.ensure_init().await.unwrap();
-    let s = seed(ready.storage.client(), "brk", false).await;
+    let c = ready.storage.client();
+    let s = seed(c, "brk", false).await;
+    // Two dreamed edges to join, one with a recorded source and one without:
+    // the merge writes a record of that source, then deletes it.
+    let text = "The brk lighthouse keeper logs the tide in a green book.";
+    let note = store_note(&app, text).await;
+    let peer = entity(c, "Lapwing brk weir").await;
+    let gone = twin(c, s.folded, peer, dreamed(&[0]), &[note]).await;
+    let kept = twin(c, s.survivor, peer, dreamed(&[]), &[]).await;
     whole_or_not_at_all(&app, "accept_merge", s.accepted, s.folded, &MERGE_STEPS).await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    assert!(sources(c, kept).await.is_empty() && live(c, kept).await);
+    let named = decisions(c)
+        .await
+        .into_iter()
+        .filter_map(|d| d["reason"].as_str().map(str::to_string))
+        .filter(|r| r.starts_with(&format!("edge #{kept} ")))
+        .collect::<Vec<_>>();
+    assert!(
+        named.len() == 1
+            && named[0].contains(&format!("joined with edge #{gone} "))
+            && named[0].contains(&format!("(entries {note})")),
+        "{named:?}"
+    );
 }
 
 #[tokio::test]
@@ -216,7 +240,8 @@ async fn a_junk_accept_that_breaks_at_any_step_changes_nothing() {
 }
 
 /// The database connection dies in the middle of a merge accept, as it does
-/// when the daemon is killed: the bank holds nothing of it.
+/// when the daemon is killed: the bank holds nothing of it, and the same
+/// daemon then accepts the same proposal, once.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_merge_accept_cut_off_in_the_middle_changes_nothing() {
@@ -273,8 +298,34 @@ async fn a_merge_accept_cut_off_in_the_middle_changes_nothing() {
     assert!(out.is_err(), "an accept that was cut off answered {out:?}");
     let differ = changed(&before, &rows(&side).await.unwrap());
     assert!(differ.is_empty(), "left changes in {differ:?}");
+    // The daemon's own connection was the one cut; it learns of it shortly
+    // after the statement's error.
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while !c.is_closed() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the daemon's connection was cut");
+    // Ends the wait too: the lock goes with its session.
     drop(side);
     side_io.await.unwrap().unwrap();
+    let out = call(
+        &app,
+        "memory_graph_review",
+        json!({"action": "accept_merge", "proposal_id": s.accepted}),
+    )
+    .await;
+    assert_eq!(out["accepted"], json!(true), "{out}");
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    let records: Vec<Value> = decisions(c)
+        .await
+        .into_iter()
+        .filter(|d| d["proposal_id"] == json!(s.accepted) && d["status"] == "accepted")
+        .collect();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert!(!entity_exists(c, s.folded).await && entity_exists(c, s.survivor).await);
 }
 
 /// The near miss (spec RV12): a merge whose target is gone fails nothing, so
@@ -444,6 +495,27 @@ async fn sources(c: &Client, edge: i64) -> Vec<i64> {
     .collect()
 }
 
+/// Store a note and answer its entry id.
+async fn store_note(app: &crate::http::App, text: &str) -> i64 {
+    call(app, "memory_store", json!({"text": text})).await;
+    let ready = app.service.ensure_init().await.unwrap();
+    let bank = ready.bank.read().expect("bank lock");
+    let stored = bank.entries.iter().find(|e| e.text == text).map(|e| e.id);
+    stored.expect("the note was stored")
+}
+
+/// The entity a merge folds and the one it keeps.
+async fn sides(c: &Client, tag: &str) -> (i64, i64) {
+    let folded = entity(c, &format!("Avocet {tag} pier")).await;
+    let kept = entity(c, &format!("Whimbrel {tag} mole")).await;
+    // More evidence on the kept side: it decides which entity survives.
+    for n in 0..4 {
+        let hub = entity(c, &format!("Hub {tag} number {n}")).await;
+        edge(c, kept, hub).await;
+    }
+    (folded, kept)
+}
+
 /// One pair, joined by the merge, beside the same pair left alone.
 struct Joined {
     what: String,
@@ -463,20 +535,11 @@ async fn forget_after_merge(app: &crate::http::App, tag: &str, order: [usize; 2]
     ];
     let mut notes = Vec::new();
     for text in &texts {
-        call(app, "memory_store", json!({"text": text})).await;
-        let bank = ready.bank.read().expect("bank lock");
-        let stored = bank.entries.iter().find(|e| e.text == *text).map(|e| e.id);
-        notes.push(stored.expect("the note was stored"));
+        notes.push(store_note(app, text).await);
     }
-    let folded = entity(c, &format!("Avocet {tag} pier")).await;
-    let kept = entity(c, &format!("Whimbrel {tag} mole")).await;
+    let (folded, kept) = sides(c, tag).await;
     let apart_a = entity(c, &format!("Sanderling {tag} quay")).await;
     let apart_b = entity(c, &format!("Turnstone {tag} dock")).await;
-    // More evidence on the kept side: it decides which entity survives.
-    for n in 0..4 {
-        let hub = entity(c, &format!("Hub {tag} number {n}")).await;
-        edge(c, kept, hub).await;
-    }
     let mut joined = Vec::new();
     for (n, (name, f, t)) in PAIRS.iter().enumerate() {
         for out in [true, false] {
@@ -626,6 +689,55 @@ async fn forget_after_merge(app: &crate::http::App, tag: &str, order: [usize; 2]
     fails
 }
 
+/// A joined edge behaves like any dreamed edge that has both sources, also
+/// when one of the two had lost its last source without a forget.
+async fn a_note_already_gone_holds_nothing(app: &crate::http::App) -> Vec<String> {
+    let mut fails = Vec::new();
+    let ready = app.service.ensure_init().await.unwrap();
+    let c = ready.storage.client();
+    for (tag, ends, first, last) in [
+        (
+            "replaced",
+            "UPDATE entries SET superseded_at = 2 WHERE id = $1",
+            "The orchard gate was painted by the miller's niece.",
+            "Eleven barometers were shipped north without packing lists.",
+        ),
+        (
+            "evicted",
+            "DELETE FROM entries WHERE id = $1",
+            "Nobody has tuned the chapel organ since the flood.",
+            "A second ledger lists the winter coal by street.",
+        ),
+    ] {
+        let notes = [store_note(app, first).await, store_note(app, last).await];
+        let (folded, kept) = sides(c, tag).await;
+        let apart = entity(c, &format!("Sanderling {tag} quay")).await;
+        let peer = entity(c, &format!("Peer {tag}")).await;
+        twin(c, folded, peer, dreamed(&[0]), &notes).await;
+        let joined = twin(c, kept, peer, dreamed(&[1]), &notes).await;
+        let single = twin(c, apart, peer, dreamed(&[0, 1]), &notes).await;
+        let id = entity_prop(c, "merge", folded, Some(kept), false).await;
+        let args = json!({"action": "accept_merge", "proposal_id": id});
+        let out = call(app, "memory_graph_review", args).await;
+        assert_eq!(out["accepted"], json!(true), "{out}");
+        sql_exec(c, ends, &[&notes[0]]).await;
+        let before = (live(c, joined).await, live(c, single).await);
+        let mut args = Map::new();
+        args.insert("text".into(), json!(last));
+        crate::forget_tools::delete(&app.service, &ready, &args)
+            .await
+            .unwrap();
+        let after = (live(c, joined).await, live(c, single).await);
+        if (before, after) != ((true, true), (false, false)) {
+            fails.push(format!(
+                "{tag}: the joined edge and an edge with both sources were live {before:?}, \
+                 then {after:?}"
+            ));
+        }
+    }
+    fails
+}
+
 /// The rule: after a merge, forgetting a note does to the joined edge what
 /// it would have done to the two edges before it, so the edge goes only when
 /// both would have gone.
@@ -635,6 +747,7 @@ async fn a_forget_after_a_merge_does_what_it_would_have_done_before_it() {
     let app = fixture_app().await;
     let mut fails = forget_after_merge(&app, "alpha", [0, 1]).await;
     fails.extend(forget_after_merge(&app, "omega", [1, 0]).await);
+    fails.extend(a_note_already_gone_holds_nothing(&app).await);
     assert!(
         fails.is_empty(),
         "{} failure(s):\n{}",
