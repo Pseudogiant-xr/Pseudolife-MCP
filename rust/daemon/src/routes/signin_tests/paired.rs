@@ -1,8 +1,9 @@
 //! A second machine, and the browser it signs in, on the test bank: the
 //! machine posts its pairing code to `/api/pair` as `pseudolife-mcp pair`
 //! does, asks `/api/console/link` for a sign-in link with its own token, and
-//! the browser redeems that at `/api/console/session`. These are the old
-//! scenarios `pairing` and the paired half of `console-signin` (#2547).
+//! the browser redeems that at `/api/console/session`. The tests check what the
+//! scenarios `pairing` and the paired half of `console-signin` of `run.py`
+//! check, which CI does not run (part of #2547).
 //!
 //! What must never happen, and what each test tries: a code that works
 //! twice, late, at another address or for another machine; a revoked machine
@@ -322,7 +323,12 @@ async fn db_a_dead_code_pairs_nothing_and_the_answer_does_not_say_why() {
             (200, json!(name)),
             "{what}: put right, the same request pairs"
         );
-        assert!(admitted(&app, token).await, "{what}: put right");
+        refresh(&dsn, &app).await;
+        assert_eq!(
+            app.store.lookup(&sha(token)).as_deref(),
+            Some(name),
+            "{what}: put right"
+        );
     }
     clean(&c, name).await;
 }
@@ -376,8 +382,8 @@ async fn db_two_machines_racing_for_one_code_pair_one() {
 // -- the browser a paired machine signs in ------------------------------------------
 
 /// A paired machine's link signs a browser in as that machine, never as the
-/// operator: it reads, changes no settings, and sees and ends its own
-/// machine's browsers only. A daemon that starts later still knows it.
+/// operator: it reads, changes no settings, and neither sees nor ends the
+/// operator's browser. A daemon that starts later still knows it.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_paired_machine_signs_a_browser_in_as_itself() {
@@ -597,8 +603,9 @@ async fn db_a_machine_paired_anew_or_revoked_takes_its_browsers_with_it() {
     // Paired anew (`invite --replace`): the old token and its browser are out
     // with the answer, before any refresh.
     invite(&c, name, codes[1]).await;
+    refresh(&dsn, &app).await;
     assert!(
-        admitted(&app, browsers[0]).await,
+        admitted(&app, machines[0]).await && admitted(&app, browsers[0]).await,
         "an invitation ends nothing"
     );
     assert_eq!(pair(&app, codes[1], machines[1]).await.0, 200);
@@ -610,7 +617,8 @@ async fn db_a_machine_paired_anew_or_revoked_takes_its_browsers_with_it() {
     assert!(admitted(&app, machines[1]).await && admitted(&app, browsers[1]).await);
     assert!(!admitted(&app, machines[0]).await && !admitted(&app, browsers[0]).await);
 
-    // Revoked on the daemon's host: out with the daemon's next look.
+    // Revoked on the daemon's host, by the daemon's own copy of what
+    // `pseudolife-mcp revoke` writes: out with the daemon's next look.
     let (mut host, _ht) = db_connect(&dsn).await;
     assert!(crate::principals::revoke(&mut host, name).await.unwrap());
     refresh(&dsn, &app).await;

@@ -1,10 +1,12 @@
 //! What a passkey challenge is good for, on the test bank: the browser gets
 //! the hash of the payload the daemon will check, and one browser signs in on
-//! it, once, in time and at the Console's address. This closes the gaps of the
-//! old scenario `console-passkey-signin` (#2547) in the challenge itself, the
+//! it, once, in time and at the Console's address. The tests check what
+//! `console-passkey-signin` of `run.py`, which CI does not run, checks beyond
+//! the tests beside this file (part of #2547): the challenge itself, the
 //! swapped token and a machine that is gone.
 //!
-//! A refused sign-in gets one answer whatever was wrong with it.
+//! A refused sign-in gets one answer whatever was wrong with it. Only who
+//! signs with a good key for a machine that is gone is told so (409).
 
 use super::*;
 use crate::console_sessions::wall_now;
@@ -69,8 +71,8 @@ async fn signed_in(app: &Arc<App>, token: &str) -> bool {
 /// The three challenges a Console signs around signing in (sign in, bind the
 /// key, revoke the key) carry the SHA-256 of their own payload, base64url
 /// without padding: what the daemon compares the signature with. They name
-/// the passkeys' host and the keys that may answer, a key without a sign-in
-/// too where it can be bound or revoked, and no two are the same.
+/// the passkeys' host and offer the active keys, to sign in only those that
+/// have a sign-in, and no two are the same.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_the_browser_gets_the_hash_of_the_payload_to_sign() {
@@ -133,8 +135,9 @@ async fn db_the_browser_gets_the_hash_of_the_payload_to_sign() {
 }
 
 /// A challenge signs in the browser it was issued to, once, within its two
-/// minutes, at the Console's address. Everything else gets the same refusal,
-/// signs nobody in and leaves the challenge good for its own browser.
+/// minutes, at the Console's address, with a key that is still good. All else
+/// gets the same refusal, signs nobody in and leaves the challenge good for
+/// its own browser.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_challenge_is_for_one_browser_once_in_time_and_at_one_address() {
@@ -143,7 +146,8 @@ async fn db_a_challenge_is_for_one_browser_once_in_time_and_at_one_address() {
     let mut soft = Soft::new("one-browser", 1);
     seed_key(&c, &soft, Some("default")).await;
     let (mine, other) = ("challenge-my-browser", "challenge-other-browser");
-    forget(&c, &[mine, other]).await;
+    let third = "challenge-third-browser";
+    forget(&c, &[mine, other, third]).await;
     let app = app(&dsn, true, vec![], true);
     let (status, issued) = challenge(&app, mine).await;
     assert_eq!(status, 200, "{issued}");
@@ -234,7 +238,25 @@ async fn db_a_challenge_is_for_one_browser_once_in_time_and_at_one_address() {
     .unwrap();
     assert_eq!(post(ORIGIN, &body).await, refusal, "a second time");
     assert_eq!(count(&c, SESSIONS_OF, &sha(mine)).await, 0);
-    forget(&c, &[other]).await;
+
+    // The key is revoked after its challenge was issued. Active again, the
+    // same request signs in, so nothing else refused it.
+    let (status, issued) = challenge(&app, third).await;
+    assert_eq!(status, 200, "{issued}");
+    let body = signed(&issued, &mut soft, ORIGIN);
+    let set_state = "UPDATE maintainer_passkeys SET state = $2 WHERE credential_id = $1";
+    c.execute(set_state, &[&soft.id(), &"revoked"])
+        .await
+        .unwrap();
+    assert_eq!(post(ORIGIN, &body).await, refusal, "a revoked key");
+    assert_eq!(count(&c, SESSIONS_OF, &sha(third)).await, 0);
+    assert!(!signed_in(&app, third).await);
+    c.execute(set_state, &[&soft.id(), &"active"])
+        .await
+        .unwrap();
+    let (status, _, out) = post(ORIGIN, &body).await;
+    assert_eq!(status, 200, "{out}");
+    forget(&c, &[other, third]).await;
 }
 
 /// A key that signs in as a paired machine stops with it: once the machine is
