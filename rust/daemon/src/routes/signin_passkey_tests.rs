@@ -847,10 +847,14 @@ async fn db_a_key_with_no_sign_in_principal_names_the_recovery() {
     seed_key(&c, &soft, None).await;
     let app = app(&dsn, true, vec![], true);
     // The page reads the same answer, so it offers the same way out.
+    let id = soft.id();
     let signs_in_as = async || {
         let (status, _, out) = call(&app, bearer("GET", "/api/maintainer", ENV_TOKEN, None)).await;
         assert_eq!(status, 200, "{out}");
-        out["passkeys"][0]
+        let keys = out["passkeys"].as_array().expect("a list of keys");
+        // The bank may hold other tests' keys: this one, not the first.
+        let key = keys.iter().find(|k| k["credential_id"] == json!(id));
+        key.expect("this test's key")
             .get("signs_in_as")
             .expect("served for every key")
             .clone()
