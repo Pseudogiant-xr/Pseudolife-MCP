@@ -6,8 +6,9 @@ test-only file reaches a product build relies on (tests/test_codeql_depinfo.py).
 It never reads its version, which a release cut does not move. And it stays
 functions and tables, so neither program's settings can hide in it.
 
-The lists below name what the library may use, not what it may not: a new
-name fails until somebody has decided that it stays inside the rules.
+The lists below name what the library uses, not what it may not: a new name
+fails until somebody has decided that it stays inside the rules. None of them
+brings a file or a variable from outside into a build of the library.
 """
 from pathlib import Path
 import re
@@ -19,17 +20,19 @@ LIBRARY = ROOT / "rust/shared"
 PACKAGES = {"regex", "serde_json", "sha2", "unicode-casefold", "unicode-normalization"}
 # Of std: modules without files, network, processes, environment or clock. Of
 # std::io only the error names, and of std::sync only a table built once.
-MODULES = "borrow|cmp|collections|fmt|iter|ops|str"
-MACROS = "assert|assert_eq|assert_ne|concat|format|include_str|json|matches|unreachable|vec|write"
-ATTRIBUTES = r"cfg\(test\)\]|derive\(|forbid\(unsafe_code\)\]|inline\]|must_use\]|path = |test\]"
+MODULES = "fmt|iter"
+MACROS = "assert|assert_eq|format|json|matches|write"
+# A path only for the library's tests, and only inside its folder (taken_in).
+ATTRIBUTES = r"cfg\(test\)\]|forbid\(unsafe_code\)\]|path = |test\]"
 OUTSIDE = re.compile(
     rf"\bstd\b(?!::(?:(?:{MODULES}|io)\b|sync::LazyLock\b))\S*"
-    r"|\bio::(?!(?:self|Error|ErrorKind|Result)\b)\S*|\bio(?:::self)? as\b"
+    r"|\bio::(?!(?:Error|Result)\b)\S*|\bio as\b"
     rf"|\b(?!(?:{MACROS})!)\w+!(?!=)"
     rf"|#!?\[(?!{ATTRIBUTES})[^\]]*\]?"
     r"|(?<!#\[cfg\(test\)\] )#\[path\b")
-LITERAL = re.compile(r"""r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\[^']+|[^'\\])'|//[^\n]*|/\*.*?\*/""", re.S)
+LITERAL = re.compile(r"""r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.[^']*|[^'\\])'|//[^\n]*|/\*.*?\*/""", re.S)
 GROUP = re.compile(r"([\w:]+)::\{([^{}]*)\}")
+TAKEN_IN = re.compile(r'(?:#\[path = |\binclude(?:_str|_bytes)?!\(\s*)"([^"]+)"')
 
 
 def outside(text):
@@ -39,8 +42,18 @@ def outside(text):
     while GROUP.search(code):  # use a::{b, c::{d, e}} names a::b, a::c::d and a::c::e
         code = GROUP.sub(lambda found: ", ".join(
             f"{found[1]}::{name.strip()}" for name in found[2].split(",") if name.strip()), code)
-    found = OUTSIDE.search(code)
+    found = OUTSIDE.search(code.replace("::self", ""))
     return found and found[0]
+
+
+def taken_in(sources):
+    """The sources, the files they take in by name, and what those take in."""
+    files = [path.resolve() for path in sources]
+    for path in files:  # it grows while it runs
+        if path.suffix == ".rs":
+            found = [(path.parent / name).resolve() for name in TAKEN_IN.findall(path.read_text(encoding="utf-8"))]
+            files.extend(target for target in dict.fromkeys(found) if target not in files)
+    return files
 
 
 def manifest_fault(manifest):
@@ -49,7 +62,7 @@ def manifest_fault(manifest):
     return next((fault for fault, found in {
         "a table besides package and dependencies": set(manifest) != {"package", "dependencies"},
         "a build script": "build" in package,
-        "a package not in PACKAGES": set(packages) != PACKAGES,
+        "packages other than PACKAGES": set(packages) != PACKAGES,
         "a dependency with settings of its own": any(
             value != {"workspace": True} for value in packages.values()),
         "a version that moves": package["version"] != "0.1.0",
@@ -83,6 +96,16 @@ def test_the_library_is_functions_and_tables():
     assert "#![forbid(unsafe_code)]" in (LIBRARY / "src/lib.rs").read_text(encoding="utf-8")
 
 
+def test_the_library_and_its_tests_take_in_files_of_their_folder_only(tmp_path):
+    files = taken_in((LIBRARY / "src").rglob("*.rs"))
+    assert (LIBRARY / "float_repr_powers.tsv").resolve() in files
+    assert [str(path) for path in files if not path.is_relative_to(LIBRARY.resolve())] == []
+    assert not [str(path) for path in LIBRARY.rglob("*") if path.is_symlink()]
+    (tmp_path / "lib.rs").write_text('#[cfg(test)]\n#[path = "cases.rs"]\nmod cases;', encoding="utf-8")
+    (tmp_path / "cases.rs").write_text('const A: &str = include_str!(\n    "../shim/a.tsv");', encoding="utf-8")
+    assert taken_in([tmp_path / "lib.rs"])[-1] == (tmp_path / "../shim/a.tsv").resolve()
+
+
 def test_the_rule_refuses_what_it_names_and_not_its_neighbours():
     for text in ("use std::fs;", "use std::{fmt::Write as _, fs, io};",
                  "use std::{\n    fmt,\n    process::Command,\n};", "use std::{fs, path::Path};",
@@ -93,15 +116,17 @@ def test_the_rule_refuses_what_it_names_and_not_its_neighbours():
                  "std::time::SystemTime::now()", "use std::sync::Mutex;", 'let a = "http://x"; std::fs::read(a)',
                  "let quote = '\"'; std::fs::read(a); let other = '\"';", 'r#"a " b"#; std::fs::read(a)',
                  'concat!("x/", env!("CARGO_PKG_VERSION"))', 'option_env!("HOME")', 'include!("../x.rs");',
+                 'const HELP: &str = include_str!("../../shim/src/cli_help.txt");',
+                 "matches!(c, '\\''|'\"' if ok); std::fs::read(a); let b = '\"';",
                  'println!("{x}")', '#[cfg(feature = "x")]', '#[cfg(any(test, feature = "x"))]',
                  '#[cfg_attr(test, path = "x.rs")]', '#[path = "../native_provision.rs"]\npub mod native_provision;'):
         assert outside(text), text
     for text in ("use std::{fmt::Write as _, io};", "use std::io::{self, Error};", 'io::Error::other("std::fs")',
-                 "use std::fmt::Write;", "use std::collections::BTreeMap;", "use std::sync::LazyLock;",
+                 "use std::fmt::{self, Write};", "use std::sync::LazyLock;",
                  "// std::fs is not for this library", "/* env!(x) */", 'r"//" + "std::env"', "if a != b {}",
                  "#[cfg(test)]\nmod tests {}",
                  '#[cfg(test)]\n// The cases.\n#[path = "../float_repr_cases.rs"]\nmod cases;',
-                 "#[derive(Clone, Copy)]", "#![forbid(unsafe_code)]", "fn a<'a>(b: &'a str) -> &'a str { b }"):
+                 "#![forbid(unsafe_code)]", "fn a<'a>(b: &'a str) -> &'a str { b }"):
         assert outside(text) is None, text
 
 
