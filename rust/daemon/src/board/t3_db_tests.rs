@@ -753,7 +753,7 @@ async fn t3_takeover_moves_the_old_holders_rings_to_the_listener() {
     // A newer row of the same principal takes the route over: the old
     // holder's mode is withdrawn and its ring moves to the listener with its
     // token cleared (ruling q10 b).
-    let (_, nh) = f.register("alice", "newer", claude()).await;
+    let (n, nh) = f.register("alice", "newer", claude()).await;
     let newer = f
         .call(
             "attach",
@@ -783,9 +783,17 @@ async fn t3_takeover_moves_the_old_holders_rings_to_the_listener() {
         .await,
         "host_report_refused"
     );
-    // A replay of the send now reports the listener path, not a T3 ring.
+    // The old holder was released, so its unread mail moved to the newer
+    // row with the takeover (#2478), and a replay of the send says so: no
+    // T3 ring, and the message's mailbox is the newer row's.
     let replay = f.call("send", mail(&r, "takeover-one"), &sh, "alice").await;
-    assert_eq!(replay["wake"]["route"], json!("listener"), "{replay}");
+    assert_eq!(replay["recipient_agent_id"], json!(n), "{replay}");
+    assert_eq!(
+        replay["wake"]["reason"],
+        json!("moved_to_successor"),
+        "{replay}"
+    );
+    assert!(replay["wake"].get("route").is_none(), "{replay}");
 }
 
 #[tokio::test]

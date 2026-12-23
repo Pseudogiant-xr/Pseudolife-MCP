@@ -17,6 +17,7 @@ pub mod mail;
 pub mod mcp;
 pub mod notice;
 pub mod store;
+pub mod succession;
 pub mod t3;
 pub mod t3_ring;
 pub mod text;
@@ -32,6 +33,8 @@ pub(crate) mod fixture_dsn;
 mod host_db_tests;
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod succession_db_tests;
 #[cfg(test)]
 mod t3_db_tests;
 
