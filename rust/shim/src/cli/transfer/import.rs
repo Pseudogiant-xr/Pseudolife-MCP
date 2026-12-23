@@ -41,6 +41,8 @@ const BACKFILL: &str = "INSERT INTO memory_trace_invalidations \
 /// daemon counts ids up one by one, so a longer number is no id it gave out,
 /// and moving the sequence near the bigint limit would leave a bank that can
 /// store nothing. A dated event's id has no foreign key and the same bound.
+/// A bank whose numbering was moved to the bound from outside, by an edited
+/// archive or a caller's text there, is not followed beyond it.
 /// An error here would refuse an archive that imports today, so the type is
 /// asked for by name: jsonpath's lax mode unwraps one level of a nested list
 /// for the filter and another for the comparison, and without it a list
