@@ -571,36 +571,6 @@ pub fn configured_setting(env_file: &std::path::Path, provider: &str, key: &str)
         .filter(|v| !v.is_empty())
 }
 
-/// What happens to a Codex shim still run by the Python runner of the
-/// checkout `repo`: a checkout older than the retired-model table asks
-/// OpenAI for the retired model its settings (or its old default) name, so
-/// its dreams stop on that date. A checkout that has the table serves the
-/// successor, but not from a shim started before it was updated, which its
-/// files cannot show. `None` when nothing retired is asked for.
-pub fn retired_python_runner(repo: &std::path::Path) -> Option<String> {
-    let set = configured_setting(&repo.join("ops/.env"), "codex", "MODEL");
-    // The default every release up to 0.31.0 ran when none was set.
-    let gone = Retired::find(set.as_deref().unwrap_or("gpt-5.6-terra"))?;
-    let current = std::fs::read_to_string(repo.join("evals/codex_shim.py"))
-        .is_ok_and(|text| text.contains("\nRETIRED = {"));
-    Some(if current {
-        gone.unserved_until_replaced()
-    } else {
-        gone.unserved()
-    })
-}
-
-/// The same for a registration that names its model in `action`.
-pub fn retired_in(action: &str) -> Option<String> {
-    Retired::all()
-        .find(|gone| {
-            action
-                .split(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)))
-                .any(|word| word == gone.id)
-        })
-        .map(|gone| gone.unserved())
-}
-
 /// Synchronous dispatch keeps this mode outside the MCP runtime and its bank.
 pub fn dispatch_if_requested(args: &[OsString]) {
     if args.first().is_some_and(|a| a == "extractor-shim") {

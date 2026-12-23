@@ -49,6 +49,7 @@ GUIDE = "docs/guide/dreaming.md"
 CONSOLE = "frontend/src/lib/dreamer.ts"
 KNOBS = "rust/daemon/harness/goldens/config-knobs.json"
 NATIVE = "rust/shim/src/extractor_shim/config.rs"
+DAEMON = "rust/daemon/src/dream/served.rs"
 AUTOSTART = {"claude": "ops/install-shim-autostart", "openai": "ops/install-codex-shim-autostart"}
 
 
@@ -330,6 +331,8 @@ MARKED: dict[tuple[str, str], tuple[Callable, Callable]] = {
     (NATIVE, "default effort"): (lambda only: re.findall(
         rf'\("({MODEL})", "([a-z]+)"\)', only(r"const EFFORTS: [^=]*= &\[([^\]]*)\];")), _efforts_want),
     (NATIVE, "retired models"): (lambda only: re.findall(
+        rf'\("({MODEL})", "({MODEL})", "([^"]+)"\)', only(r"const RETIRED: [^=]*= &\[([^\]]*)\];")), _retired_want),
+    (DAEMON, "retired models"): (lambda only: re.findall(
         rf'\("({MODEL})", "({MODEL})", "([^"]+)"\)', only(r"const RETIRED: [^=]*= &\[([^\]]*)\];")), _retired_want),
     (NATIVE, "managed claude default"): (_line(r'Kind::Claude if managed => "([^"]+)"'), _default(claude)),
     (NATIVE, "codex default"): (_line(r'Kind::Codex => "([^"]+)"'), _default(openai)),

@@ -463,6 +463,7 @@ class Block:
 SH, PS, GUIDE = "ops/install-native.sh", "ops/install-native.ps1", "docs/guide/dreaming.md"
 CONSOLE = "frontend/src/lib/dreamer.ts"
 NATIVE_SHIM = "rust/shim/src/extractor_shim/config.rs"
+DAEMON_RETIRED = "rust/daemon/src/dream/served.rs"
 KNOBS = "rust/daemon/harness/goldens/config-knobs.json"
 
 
@@ -513,6 +514,7 @@ FILES: dict[str, tuple[Block, ...]] = {
             default_line, "claude", '                Kind::Claude if managed => "<default>",')),
         Block("codex default", "//", partial(default_line, "openai", '                Kind::Codex => "<default>",')),
     ),
+    DAEMON_RETIRED: (Block("retired models", "//", rust_retired),),
     "rust/shim/src/cli/installer/state.rs": (Block("installer modes", "//", rust_modes),),
 }
 

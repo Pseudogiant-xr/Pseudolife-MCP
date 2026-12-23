@@ -462,33 +462,25 @@ or `claude-fable-5-2` either; the Claude CLI accepted them on 2026-12-23
 (Claude Code 2.1.355).
 
 **Retired models.** OpenAI retires `gpt-5.6-terra` and `gpt-5.6-sol` from
-Codex on 23 December 2026 at 20:00 UTC. The Codex CLI shim serves
-`gpt-6.1-terra` and `gpt-6.2-sol` in their place wherever one is still set
-(`--model`, `ops/.env`, the systemd unit or scheduled task that reads it,
-the Console's override, a judge's model). `pseudolife-mcp update` restarts
-the shim the installer registered, so that host keeps dreaming with no edit.
-A shim from 0.31.0 or earlier that is still running asks for the retired
-model until it is replaced. `update` does not replace one you start by hand
-(on macOS, every one) or registered with your own `--name`:
+Codex on 23 December 2026 at 20:00 UTC. `gpt-6.1-terra` and `gpt-6.2-sol`
+serve in their place wherever one is still set (`--model`, `ops/.env`, the
+systemd unit or scheduled task that reads it, the Console's override, a
+judge's model). `pseudolife-mcp update` on the machine that runs the daemon
+is all it takes: no setting to edit and no shim to restart.
 
-1. After the update, `pseudolife-mcp version` must name the new release. If
-   it does not, rerun the installer: `update` installs the client only where
-   an MCP registration or a default autostart uses it.
-2. A shim you start by hand: stop it, and start it again with that
-   `pseudolife-mcp`.
-3. A registration with your own `--name`: leave it running, and run
-   `pseudolife-mcp extractor-shim install-autostart codex` with its `--name`
-   and its `--env-file` or `--repo`, without a `--native-exe`. On Windows,
-   repeat its `--task-logon-type`; an `S4U` task needs a PowerShell run as
-   administrator. Its other settings stay in that file. The command replaces
-   the running shim itself. If it reports a failure, fix the cause it names
-   and run it again: until it succeeds, dreams may keep failing.
+- The Codex CLI shim of this release serves the successor itself.
+- A shim from an earlier release may keep running, whatever started it: its
+  autostart, one under your own `--name`, the Python runner, or you by hand.
+  The daemon recognises it by its `/models` list and asks it for the
+  successor by name. In the `openai-fallback` mode such a shim's `/health`
+  still tests the retired model, so the daemon asks the successor for one
+  short reply before it would turn to the fallback.
 
-The shim's `/health` (`note`) names both models and the date, and so does its
-log at start when its settings name a retired model. So does the dream status
-when it is the primary extractor's model (`primary_model_note`, shown on the
-Console's **Dreamer** card). A model of the same name on an `endpoint` server
-is that server's own and is left alone.
+When a retired model is the primary extractor's, the dream status
+(`primary_model_note`, shown on the Console's **Dreamer** card) names both
+models and the date; this release's shim also says it in `/health` (`note`)
+and in its log at start. A model of the same name on a server of your own is
+that server's and is left alone.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so

@@ -25,6 +25,7 @@ use serde_json::{Map, Value, json};
 
 use super::members_hint::{HintSlot, members_hint};
 use super::prompts;
+use super::served::{self, Served};
 use crate::config::DreamConfig;
 use crate::pyjson;
 
@@ -36,6 +37,9 @@ pub const PROBE_RETRY_DELAY: f64 = 2.0;
 pub const ALIAS_MODEL_NAMES: [&str; 2] = ["extractor", "bench"];
 /// `_SERVED_MODEL_TTL` (`memory/dream.py:2140`).
 const SERVED_MODEL_TTL: f64 = 300.0;
+/// How long [`Compat::answers`] waits: a CLI call takes seconds and queues
+/// behind the one its shim is making.
+const ANSWERS_SECONDS: f64 = 60.0;
 /// `_AUTH_BODY_PEEK` (`memory/dream.py:1211`).
 const AUTH_BODY_PEEK: usize = 4096;
 /// The most of an extractor answer the daemon buffers. A chat completion of
@@ -1756,9 +1760,38 @@ impl Compat {
         self.post(body).await.ok()
     }
 
-    /// POST the body as `no_redirect.urlopen` sends it and read a 2xx
-    /// reply's bytes.
+    /// POST the body and read a 2xx reply's bytes. Every call the daemon
+    /// makes to a model passes here, so here a retired one is asked for by
+    /// its successor when an older Codex shim would not do it itself.
     async fn post(&self, body: String) -> Result<Vec<u8>, Raised> {
+        let known = if served::may_be_retired(&self.model) {
+            Some(fetch_served(&self.base_url).await)
+        } else {
+            served::known(&self.base_url)
+        };
+        let retired = known.as_ref().and_then(|s| s.retired_for(&self.model));
+        let mut reply = self.send(&body, retired).await;
+        // A Codex shim answers a Claude name (an override left from before
+        // the switch to GPT) with its launch model too. An endpoint asked
+        // for one is asked what it is only after it failed.
+        if known.is_none()
+            && self.model.starts_with("claude-")
+            && matches!(&reply, Err(e) if matches!(e.cause, Cause::Http(500..=599)))
+            && let Some(retired) = fetch_served(&self.base_url).await.retired_for(&self.model)
+        {
+            reply = self.send(&body, Some(retired)).await;
+        }
+        served::note_answered(&self.base_url, &self.model, reply.is_ok());
+        reply
+    }
+
+    /// POST the body as `no_redirect.urlopen` sends it, for `retired`'s
+    /// successor when one is given.
+    async fn send(&self, body: &str, retired: Option<served::Retired>) -> Result<Vec<u8>, Raised> {
+        let asked = retired.map_or(self.model.as_str(), |gone| gone.successor);
+        let body = retired
+            .and_then(|gone| served::with_model(body, gone.successor))
+            .unwrap_or_else(|| body.to_string());
         let timeout = Duration::try_from_secs_f64(self.timeout)
             .map_err(|_| Raised::other("ValueError", "Timeout value must be positive"))?;
         let url = format!("{}/chat/completions", self.base_url);
@@ -1796,10 +1829,22 @@ impl Compat {
                 .cloned()
                 .collect();
             raised.detail = answer_detail(&peek, &keys);
-            raised.model_unserved = model_unserved(code, &peeked, &self.model);
+            raised.model_unserved = model_unserved(code, &peeked, asked);
             return Err(raised);
         }
         capped_body(resp, MAX_ANSWER_BODY).await
+    }
+
+    /// Whether the endpoint answers this extractor's own model: what its last
+    /// call said, else one short call, as a shim's health check makes it.
+    async fn answers(&self) -> bool {
+        if let Some(worked) = served::answered(&self.base_url, &self.model) {
+            return worked;
+        }
+        let mut short = self.clone();
+        short.timeout = short.timeout.min(ANSWERS_SECONDS);
+        let body = short.body("Reply with exactly: OK", "ping");
+        short.post(body).await.is_ok()
     }
 
     /// The judge request body (`_judge_request`, `memory/dream.py:1752-1800`):
@@ -2721,6 +2766,17 @@ pub async fn build_extractor_with_fallback_using(
             "no primary endpoint".to_string(),
         )),
     };
+    let cause = match (cause, r.primary_url.as_deref()) {
+        (Some(cause), Some(url)) if only_the_launch_model_failed(url, &cause).await => {
+            let primary = build_extractor_with(cfg, env);
+            let answers = match primary.as_compat() {
+                Some(primary) => primary.answers().await,
+                None => false,
+            };
+            (!answers).then_some(cause)
+        }
+        (cause, _) => cause,
+    };
     let Some(cause) = cause else {
         return Ok((build_extractor_with(cfg, env), "primary", None));
     };
@@ -2778,6 +2834,14 @@ pub async fn build_extractor_with_fallback_using(
         "fallback",
         Some(probe),
     ))
+}
+
+/// Whether a failed probe says nothing about the calls the daemon makes: an
+/// older Codex shim's `/health` tests its launch model, which is retired,
+/// while the daemon asks for its successor. Only its CLI's own error counts;
+/// a sign-in it needs, or no answer, fails every model.
+async fn only_the_launch_model_failed(url: &str, cause: &ProbeCause) -> bool {
+    cause.cause == super::stall_text::cause::CLI_ERROR && fetch_served(url).await.launch_retired()
 }
 
 /// The error [`build_extractor_with_fallback`] returns for settings no
@@ -3210,52 +3274,31 @@ fn fallback_warning_text(mode: &str, primary_usable: bool) -> &'static str {
     }
 }
 
-/// What `GET {base_url}/models` says: the first model id, and the notes a
-/// CLI shim gives for names it answers with another model (`model_notes`).
-#[derive(Clone, Default)]
-struct Served {
-    first: Option<String>,
-    notes: Map<String, Value>,
-}
-
-type ServedCache = Mutex<HashMap<String, (Served, Instant)>>;
-
-fn served_cache() -> &'static ServedCache {
-    static CACHE: std::sync::OnceLock<ServedCache> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 /// `fetch_served_model` (`memory/dream.py:2143-2166`): the first model id
-/// of `GET {base_url}/models`, cached per URL for five minutes, failures
-/// included.
+/// of `GET {base_url}/models`, which is what a shim answers its aliases
+/// with; cached per URL for five minutes, a read nobody answered for less.
 pub async fn fetch_served_model(base_url: &str) -> Option<String> {
     fetch_served(base_url).await.first
 }
 
 async fn fetch_served(base_url: &str) -> Served {
-    if let Some((served, at)) = served_cache().lock().expect("served cache").get(base_url)
-        && at.elapsed().as_secs_f64() < SERVED_MODEL_TTL
-    {
-        return served.clone();
+    if let Some(served) = served::known(base_url) {
+        return served;
     }
     let started = Instant::now();
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let served = match get(&url, 1.5).await {
-        Ok((status, body)) if (200..300).contains(&status) => Served {
-            first: served_id(&body),
-            notes: served_notes(&body),
-        },
-        _ => Served::default(),
+    let answer = match get(&url, 1.5).await {
+        Ok((status, body)) if (200..300).contains(&status) => Some(Served::read(&body)),
+        // An endpoint without the list says so; only silence says nothing.
+        Ok(_) => Some(Served::default()),
+        Err(_) => None,
     };
-    served_cache()
-        .lock()
-        .expect("served cache")
-        .insert(base_url.to_string(), (served.clone(), started));
-    served
+    let ttl = Duration::from_secs_f64(SERVED_MODEL_TTL);
+    served::keep(base_url, answer, started, ttl)
 }
 
 /// `data.get("data") or []`, then the first entry's truthy `id` as `str()`.
-fn served_id(body: &[u8]) -> Option<String> {
+pub(super) fn served_id(body: &[u8]) -> Option<String> {
     let data = crate::mcp::py_loads::loads(&String::from_utf8_lossy(body))?;
     let entries = data.as_object()?.get("data").filter(|v| truthy(v))?;
     let first = match entries {
@@ -3266,17 +3309,6 @@ fn served_id(body: &[u8]) -> Option<String> {
     Some(py_str(id))
 }
 
-/// The answer's `model_notes` object, `{model name: sentence}`.
-fn served_notes(body: &[u8]) -> Map<String, Value> {
-    match serde_json::from_slice::<Value>(body) {
-        Ok(Value::Object(mut answer)) => match answer.remove("model_notes") {
-            Some(Value::Object(notes)) => notes,
-            _ => Map::new(),
-        },
-        _ => Map::new(),
-    }
-}
-
 /// `_status_extractor_fields` (`memory/dream.py:2250-2275`), in its key order.
 pub async fn status_extractor_fields(
     cfg: &DreamConfig,
@@ -3285,18 +3317,13 @@ pub async fn status_extractor_fields(
     let r = resolve_endpoints(cfg);
     let has_fallback = r.has_fallback();
     let (served, note) = match (&r.primary_url, &r.primary_model) {
-        (Some(url), Some(model))
-            if !url.is_empty() && ALIAS_MODEL_NAMES.contains(&model.as_str()) =>
-        {
+        // An alias or a retired id: the only names a shim answers with
+        // another model. No other endpoint is asked.
+        (Some(url), Some(model)) if !url.is_empty() && served::may_be_retired(model) => {
             let served = fetch_served(url).await;
-            (served.first, served.notes.get(model).cloned())
-        }
-        // A concrete GPT id: only the Codex CLI shim answers one with another
-        // model, and it says so in the same list.
-        (Some(url), Some(model))
-            if !url.is_empty() && (model.starts_with("gpt-") || model.starts_with("codex-")) =>
-        {
-            (None, fetch_served(url).await.notes.get(model).cloned())
+            let note = served.note(model);
+            let alias = ALIAS_MODEL_NAMES.contains(&model.as_str());
+            (served.first.filter(|_| alias), note)
         }
         _ => (None, None),
     };
@@ -3306,7 +3333,7 @@ pub async fn status_extractor_fields(
     m.insert("primary_model".into(), json!(r.primary_model));
     m.insert("primary_model_served".into(), json!(served));
     // Only when the endpoint serves another model than the one set.
-    if let Some(note) = note.filter(Value::is_string) {
+    if let Some(note) = note {
         m.insert("primary_model_note".into(), note);
     }
     m.insert(
@@ -3340,7 +3367,17 @@ pub async fn status_extractor_fields(
         Some(_) if has_fallback && crate::mutants::active("mcp-dream-status-no-probe") => {
             Some(true)
         }
-        Some(url) if has_fallback && !url.is_empty() => Some(probe_endpoint(url, 2.0).await),
+        Some(url) if has_fallback && !url.is_empty() => {
+            match probe_endpoint_cause(url, 2.0, &[]).await {
+                None => Some(true),
+                // The status makes no model call: what the last one said, or
+                // not known yet.
+                Some(cause) if only_the_launch_model_failed(url, &cause).await => {
+                    served::answered(url, r.primary_model.as_deref().unwrap_or(""))
+                }
+                Some(_) => Some(false),
+            }
+        }
         _ => None,
     };
     m.insert("primary_healthy".into(), json!(healthy));
@@ -3349,53 +3386,13 @@ pub async fn status_extractor_fields(
 }
 
 #[cfg(test)]
+#[path = "older_shim_tests.rs"]
+mod older_shim_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-
-    /// The dream status passes on the endpoint's own sentence about the
-    /// model it is set to ask for, and has no such field otherwise.
-    #[tokio::test]
-    async fn the_status_says_when_the_endpoint_serves_another_model() {
-        let body = br#"{"object": "list", "data": [{"id": "gpt-6.1-terra"}],
-            "model_notes": {"gpt-5.6-terra": "served by gpt-6.1-terra", "extractor": "moved"}}"#;
-        let url = "http://127.0.0.1:9/w266-notes/v1";
-        served_cache().lock().unwrap().insert(
-            url.into(),
-            (
-                Served {
-                    first: served_id(body),
-                    notes: served_notes(body),
-                },
-                Instant::now(),
-            ),
-        );
-        let status = async |model: &str| {
-            let cfg = DreamConfig {
-                extractor_source: "config".into(),
-                extractor_base_url: Some(url.into()),
-                extractor_model: Some("extractor".into()),
-                extractor_model_override: Some(model.into()),
-                extractor_mode: "primary".into(),
-                ..Default::default()
-            };
-            status_extractor_fields(&cfg, None).await
-        };
-        let retired = status("gpt-5.6-terra").await;
-        assert_eq!(retired["primary_model_note"], "served by gpt-6.1-terra");
-        assert_eq!(retired["primary_model_served"], Value::Null);
-        let alias = status("extractor").await;
-        assert_eq!(alias["primary_model_note"], "moved");
-        assert_eq!(alias["primary_model_served"], "gpt-6.1-terra");
-        assert!(
-            !status("gpt-6.1-terra")
-                .await
-                .contains_key("primary_model_note")
-        );
-        // An endpoint without notes, and an answer that is not JSON.
-        assert!(served_notes(br#"{"data": []}"#).is_empty());
-        assert!(served_notes(b"<html>").is_empty());
-    }
 
     #[tokio::test]
     async fn answers_are_read_whole_up_to_the_cap_and_refused_past_it() {

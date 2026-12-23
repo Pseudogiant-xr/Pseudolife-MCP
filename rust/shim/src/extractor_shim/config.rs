@@ -115,20 +115,6 @@ impl Retired {
     pub fn find(model: &str) -> Option<Self> {
         Self::all().find(|gone| gone.id == model)
     }
-    /// What an older shim that still asks for it does.
-    pub fn unserved(&self) -> String {
-        format!(
-            "it still asks OpenAI for {}, whose retirement date in Codex is {}, so its dreams stop then",
-            self.id, self.on
-        )
-    }
-    /// The same for a shim that may have started before its checkout knew.
-    pub fn unserved_until_replaced(&self) -> String {
-        format!(
-            "a shim it started before this checkout was updated still asks OpenAI for {}, whose retirement date in Codex is {}, until it is replaced",
-            self.id, self.on
-        )
-    }
     /// The one sentence the shim's log, `/health` and `/models` say.
     pub fn note(&self) -> String {
         format!(
