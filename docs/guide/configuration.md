@@ -4504,7 +4504,8 @@ code. Not moved:
   whose apps use a daemon at another address, a lite folder you did not name
   is usually an old one, so `invite`, `maintainer`, `lease`, `board-audit` and
   `telemetry report` name that address and send you to the daemon's host
-  instead. If a daemon container runs on such a computer too, `invite`,
+  first; move the folder only if it is the bank you still use and it was never
+  moved. If a daemon container runs on such a computer too, `invite`,
   `maintainer` and `lease` run in it, and one line on stderr says which bank
   that is. `maintainer setup` is for the daemon's own computer.
 - `pseudolife-mcp serve`: it does not run the memory daemon, which is the
