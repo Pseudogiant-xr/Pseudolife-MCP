@@ -329,6 +329,8 @@ fn left(text: impl Into<String>) -> Refusal {
     Refusal::Left(text.into())
 }
 
+const CHANGED: &str =
+    "Antigravity's entry or its token changed during this update, so it was not written.";
 const CUSTOM: &str = "Custom entry preserved: it has its own command, arguments or settings. Nothing to do if Antigravity reaches your bank. To use the installer's entry instead, remove pseudolife-memory from ~/.gemini/config/mcp_config.json and rerun the installer with Antigravity selected.";
 
 /// A token file's current token, read the way the shim reads it.
@@ -439,9 +441,7 @@ impl Setup<'_> {
             .ok_or_else(|| left("Expected an mcpServers object."))?;
         let whose = classify(servers.get(SERVER), config, self.launcher);
         if self.seen.is_some_and(|seen| !seen.still(&whose)) {
-            return Err(failed(
-                "Antigravity's entry changed during this update, so it was not written.",
-            ));
+            return Err(failed(CHANGED));
         }
         let fresh = whose == Entry::Absent;
         if fresh && self.caller == Caller::Update {
@@ -530,6 +530,10 @@ impl Setup<'_> {
             before_write();
             retry_sharing(|| {
                 registrations::check_antigravity_recovery(config)?;
+                // Between tries, too: the user can put a new token in place.
+                if self.seen.is_some_and(|seen| !seen.still(&whose)) {
+                    return Err(CHANGED.to_owned());
+                }
                 registrations::write_antigravity(
                     config,
                     before.as_deref().unwrap_or_default(),
@@ -550,11 +554,13 @@ impl Setup<'_> {
             // The writer names its recovery files once it has started. Before
             // that it refused the file itself (another owner, a hard link, a
             // redirected folder), and its text says what the user has to fix.
-            return Err(if error.contains("; recovery files: ") {
-                failed(error)
-            } else {
-                left(error)
-            });
+            return Err(
+                if error == CHANGED || error.contains("; recovery files: ") {
+                    failed(error)
+                } else {
+                    left(error)
+                },
+            );
         }
         Ok(if fresh {
             Done::Registered

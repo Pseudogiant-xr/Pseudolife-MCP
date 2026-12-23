@@ -274,6 +274,43 @@ fn a_save_at_the_write_wins_and_a_retry_finishes() {
     assert_eq!(home.named_token().as_deref(), Some("token-one"));
 }
 
+/// The user can put a new token in the file while the entry is being written.
+#[test]
+fn a_token_that_arrives_just_before_the_write_keeps_the_entry() {
+    let home = Home::new();
+    let chosen = home.token("chosen.token", "token-old");
+    home.run(Caller::Installer, BANK, Credential::File(chosen.clone()))
+        .unwrap();
+    let before = home.bytes();
+    let files = home.files();
+    let config = home.config();
+    let seen = Seen {
+        entry: inspect(&config, &home.layout.launcher).unwrap(),
+        token: Some(Some("token-old".into())),
+    };
+    let result = Setup {
+        config: &config,
+        launcher: &home.layout.launcher,
+        layout: &home.layout,
+        url: BANK,
+        credential: Credential::Bank(Some("token-other".into())),
+        base: local_token_base(&config).unwrap(),
+        caller: Caller::Update,
+        seen: Some(&seen),
+    }
+    .apply_with(|| std::fs::write(&chosen, "token-new").unwrap());
+    assert_eq!(result, Err(Refusal::Failed(CHANGED.into())));
+    assert_eq!(home.bytes(), before);
+    assert_eq!(home.named_token().as_deref(), Some("token-new"));
+    // The unused copy is gone again; its receipt names a file nobody has.
+    let left: Vec<_> = home
+        .files()
+        .into_iter()
+        .filter(|n| !files.contains(n))
+        .collect();
+    assert!(left.iter().all(|name| name.ends_with(".owner")), "{left:?}");
+}
+
 /// Every step that survives an interruption before the entry is written.
 #[test]
 fn an_interruption_before_the_write_leaves_the_old_entry_and_a_repeat_finishes() {

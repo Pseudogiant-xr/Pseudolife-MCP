@@ -57,6 +57,8 @@ enum Held {
 /// there is none: that matters only to a bank that asks for one.
 struct Known {
     url: String,
+    /// The bank of this machine's own container.
+    own: bool,
     token: Result<String, Missing>,
 }
 
@@ -332,25 +334,30 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
         ));
     }
     let url = url.to_owned();
+    let own = local.is_some();
     Ok(match local.map(|local| local.token) {
         Some(Ok(Some(token))) => Known {
             url,
+            own,
             token: Ok(token),
         },
         // Never another client's token when this bank gives each its own.
         Some(Err(why)) => Known {
             token: Err(unknown(why, &url)),
             url,
+            own,
         },
         Some(Ok(None)) | None => match shared_token(&voices, &url) {
             // A token goes only to the address its own registration names.
             Ok((url, token)) => Known {
                 url,
+                own,
                 token: Ok(token),
             },
             Err(why) => Known {
                 token: Err(unknown(why, &url)),
                 url,
+                own,
             },
         },
     })
@@ -406,7 +413,18 @@ fn checked(known: &Known, probe: &dyn Probe) -> Result<Credential, Missing> {
     let url = &known.url;
     let unanswered = || Missing::Unanswered(unanswered(url));
     if !probe.needs_token(url).ok_or_else(unanswered)? {
-        return Ok(Credential::Bank(None));
+        // An entry without a token file takes one from Antigravity's own
+        // environment. That token was meant for the bank the entry reaches
+        // today, so an open bank anywhere else must not get it.
+        if known.own || same_bank(url, crate::daemon_url::DEFAULT_URL) {
+            return Ok(Credential::Bank(None));
+        }
+        return Err(unknown(
+            format!(
+                "the bank at {url} asks for no token, and Antigravity could then send it one from its environment"
+            ),
+            url,
+        ));
     }
     let token = known.token.as_ref().map_err(Clone::clone)?;
     match probe.accepts(url, token) {

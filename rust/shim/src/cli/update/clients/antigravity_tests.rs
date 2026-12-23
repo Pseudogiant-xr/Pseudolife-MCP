@@ -691,6 +691,19 @@ fn an_open_bank_needs_nobodys_token() {
     assert_eq!(home.step(Some((BANK, None)), &voices, &banks).0, "current");
 }
 
+/// An entry without a token file inherits the one in Antigravity's environment.
+#[test]
+fn an_open_bank_elsewhere_gets_no_entry_that_could_inherit_a_token() {
+    let home = Home::new();
+    home.guide();
+    let before = home.bytes();
+    let voices = [("Gemini CLI", REMOTE, None)];
+    let (state, detail) = home.step(None, &voices, &Banks::new(&[(REMOTE, None)]));
+    assert_eq!(state, "left", "{detail}");
+    assert!(detail.contains("asks for no token"), "{detail}");
+    assert_eq!(home.bytes(), before);
+}
+
 #[test]
 fn a_bank_that_does_not_answer_is_not_called_current() {
     let home = Home::new();
