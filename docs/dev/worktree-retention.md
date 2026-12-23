@@ -31,8 +31,8 @@ python ops/prune_worktrees.py --mine --cache-dir <dir> --apply
   own slice with `--cache-dir` instead.
 - Every worktree check below applies except the grace period. A cache dir
   has no age check. Instead, no running process may name it on its command
-  line. Where the process list cannot be read, that check is skipped and
-  the output says so.
+  line. Where the process list cannot be read whole, only the processes
+  that can be seen count, and the output says so.
 - Any failed check refuses the whole run, names the reason and changes
   nothing. The cache dir is refused, too, when it is or contains a
   configured cache root, contains a worktree, sits inside another
@@ -149,7 +149,9 @@ a root, whatever the configuration says.
   an executable from inside it (the CIM `ExecutablePath` on Windows,
   `/proc/<pid>/exe` on Linux). On Linux, no process may work in it either.
   When the process list cannot be read, or `/proc` hides other users'
-  processes (`hidepid`), nothing is removed. A process whose command line
+  processes (`hidepid`), nothing is removed. Every `hidepid` value but `0`
+  and `off` counts as hiding, and so does a mount list that cannot be read
+  or names no `/proc`. A process whose command line
   and executable both live elsewhere, or one the sweep cannot see (an
   elevated Windows process), is not seen. On Windows the rename aside then
   fails while any file inside is open, which keeps it.

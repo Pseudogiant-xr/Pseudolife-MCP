@@ -521,7 +521,14 @@ def cargo_pins(places: list[str], exclude: list[str]) -> dict[str, str]:
 
 def list_processes() -> list[tuple[int, int, str]] | None:
     """(pid, ppid, command line) for every process, or None when this host
-    cannot list command lines."""
+    cannot list command lines or /proc hides other users' processes."""
+    if os.path.isdir("/proc/self") and _proc_hides_others():
+        return None
+    return visible_processes()
+
+
+def visible_processes() -> list[tuple[int, int, str]] | None:
+    """The processes this user can see, whether or not that is all of them."""
     try:
         if sys.platform == "win32":
             shell = shutil.which("pwsh") or shutil.which("powershell")
@@ -543,8 +550,6 @@ def list_processes() -> list[tuple[int, int, str]] | None:
                     out.append((int(parts[0]), int(parts[1]), parts[2]))
             return out or None
         if os.path.isdir("/proc/self"):
-            if _proc_hides_others():
-                return None             # other users' processes are invisible
             out = []
             for name in os.listdir("/proc"):
                 if not name.isdigit():
@@ -577,19 +582,27 @@ def list_processes() -> list[tuple[int, int, str]] | None:
 
 
 def _proc_hides_others() -> bool:
-    """True when /proc is mounted with hidepid, so a listing would show only
-    this user's processes and look like nobody else uses anything."""
+    """True unless /proc is known to show everyone's processes: mounted with
+    hidepid, a listing shows only this user's and looks like nobody else
+    uses anything. Every value but ``0`` and ``off`` counts as hiding, a
+    later kernel's too, and so does a mount list that does not say."""
+    shown = False
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as fh:
+        with open(MOUNTINFO, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 fields = line.split()
-                if len(fields) > 4 and fields[4] == "/proc":
-                    opts = line.rsplit(" - ", 1)[-1]
-                    if re.search(r"hidepid=(1|2|invisible|noaccess)", opts):
-                        return True
+                if len(fields) > 5 and fields[4] == "/proc":
+                    shown = True
+                    # The mount's own options and, last on the line, the file
+                    # system's; never the source's free text between them.
+                    for option in f"{fields[5]},{fields[-1]}".split(","):
+                        key, _, value = option.partition("=")
+                        if key == "hidepid" and value not in ("0", "off"):
+                            return True
     except OSError:
-        pass
-    return False
+        # Only Linux has this file, and only Linux has hidepid.
+        return sys.platform.startswith("linux")
+    return not shown
 
 
 def _fold(text: str) -> str:
@@ -650,14 +663,15 @@ def evaluate_cache(path: str, *, grace_days: float | None, now: float,
     v.passed.append("no-reparse-points")
     if grace_days is None:
         procs = list_processes()
+        # A process that can be seen counts, also when others are hidden.
+        pid = process_naming(path, procs if procs is not None else visible_processes() or [])
+        if pid is not None:
+            v.failure = f"in use by process {pid}"
+            return v
         if procs is None:
             v.note = "process check unavailable; skipped"
             v.passed.append("process-check-unavailable")
         else:
-            pid = process_naming(path, procs)
-            if pid is not None:
-                v.failure = f"in use by process {pid}"
-                return v
             v.passed.append("no-process-names-it")
     elif now - v.newest < grace_days * DAY:
         v.failure = (f"in grace period (last write {(now - v.newest) / DAY:.1f} days "
@@ -2177,7 +2191,8 @@ def run_sweep(args, cfg: dict) -> int:
 
     procs = list_processes() if (target_norm or clone_norm or scratch_norm) else None
     if (target_norm or clone_norm or scratch_norm) and procs is None:
-        print("note: the process list cannot be read here, so no target is removed")
+        print("note: this host does not show every process (the list cannot be read, or /proc "
+              "is mounted with hidepid), so no target is removed")
     if target_norm and not pins:
         pins = current_pins()
     def borrowed() -> dict[str, str]:
