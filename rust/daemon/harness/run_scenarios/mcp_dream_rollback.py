@@ -18,10 +18,8 @@ def register(harness):
         env = {"PSEUDOLIFE_MCP_TOKEN": harness.T_DEFAULT}
         golden_replay = True
         config_yaml = "memory:\n  dream:\n    enabled: false\n"
-        # The seeded committed run's id; the failed run is the next one. On
-        # an empty bank 1, as the golden records; on a copy of a real bank
-        # (PL_HARNESS_BASE_DATABASE) one past the bank's own runs, so that
-        # the seeded runs are the latest and no call reverts a real run.
+        # The seeded committed run's id, as the golden records it; the failed
+        # run is the next one.
         first_run = 1
 
         def prepare_home(self, home):

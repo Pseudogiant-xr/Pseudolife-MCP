@@ -6472,7 +6472,7 @@ def test_every_pytest_path_of_the_rust_job_is_in_the_rust_harness():
     in the batch's local harness run, which has the bench login hosted
     runners lack, so its database cases run somewhere routinely."""
     paths = _rust_job_pytest_paths()
-    assert "rust/daemon/harness/mirror/test_seed.py" in paths  # the parse found the steps
+    assert "rust/daemon/harness/board/test_boundary.py" in paths  # the parse found the steps
     missing = sorted(set(paths) - set(integrate.RUST_HARNESS))
     assert missing == [], f"add to RUST_HARNESS in ops/integrate.py: {missing}"
 

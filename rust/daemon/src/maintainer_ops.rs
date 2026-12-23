@@ -87,6 +87,9 @@ const CHALLENGE_FIELDS: [(&str, &[&str]); 10] = [
 #[derive(Debug)]
 enum Refusal {
     Code(&'static str, &'static str),
+    /// A refusal whose detail the Console shows: a send to a T3 thread's
+    /// earlier address names the thread's current one (#2478).
+    Detail(&'static str, String),
     Board(BoardError),
 }
 
@@ -132,6 +135,10 @@ pub(crate) async fn route(
                     Err(Refusal::Code(code, check)) => {
                         eprintln!("maintainer route refused: {code} ({check})");
                         Ok(json!({"_refused": code}))
+                    }
+                    Err(Refusal::Detail(code, detail)) => {
+                        eprintln!("maintainer route refused: {code}");
+                        Ok(json!({"_refused": code, "_detail": detail}))
                     }
                     Err(Refusal::Board(e)) => Err(e),
                 }
@@ -683,6 +690,8 @@ async fn challenge(
 #[cfg(test)]
 mod conductor_authority_db_tests;
 #[cfg(test)]
+mod succession_db_tests;
+#[cfg(test)]
 #[path = "maintainer_ops_tests.rs"]
 mod tests;
 
@@ -884,6 +893,10 @@ async fn action_route(
                             eprintln!("maintainer route refused: {code} ({check})");
                             Ok(json!({"_refused":code}))
                         }
+                        Err(Refusal::Detail(code, detail)) => {
+                            eprintln!("maintainer route refused: {code}");
+                            Ok(json!({"_refused": code, "_detail": detail}))
+                        }
                         Err(Refusal::Board(e)) => Err(e),
                     }
                 })
@@ -892,7 +905,8 @@ async fn action_route(
         match answer {
             Ok(mut v) => {
                 if let Some(code) = v.get("_refused").and_then(Value::as_str) {
-                    return refusal(code, None);
+                    let detail = v.get("_detail").and_then(Value::as_str);
+                    return refusal(code, detail.map(|d| ("detail", d)));
                 }
                 if let Some(out) = v.as_object_mut() {
                     if let Some(Value::Array(ids)) = out.remove("_notify") {

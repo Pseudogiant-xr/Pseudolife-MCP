@@ -278,7 +278,7 @@ server. Use the same lease and board checks as above.
    Keep the container on `--network none`, with no published ports or
    persistent mounts. Verify only loopback is present before startup.
 2. Before `cell prime`, validate the authorized plain SQL dump with
-   `mirror.seed.dump_complete`. Create the no-login role
+   `profile_bank_copy.dump_complete`. Create the no-login role
    `pseudolife_shadow` through the helper on `postgres`. Stream the
    decompressed dump to `psql -X -v ON_ERROR_STOP=1 --single-transaction
    -U pseudolife -p 15436 -d profile -f -` via `docker exec -i` on
@@ -286,7 +286,7 @@ server. Use the same lease and board checks as above.
    version other than 62 or a table set different from the artifact.
    Record database size and all counts locally before cleanup.
 3. In `profile`, execute the SQL returned by
-   `mirror.seed.credential_sql(secrets.token_hex(32))` using a fresh
+   `profile_bank_copy.credential_sql(secrets.token_hex(32))` using a fresh
    in-process secret. Truncate `client_sessions` and all six
    `coordination_*` tables together. Remove the `coordination_bank_id`
    key from `meta`. Check that credential verification succeeded and
