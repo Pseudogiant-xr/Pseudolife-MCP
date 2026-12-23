@@ -68,6 +68,8 @@ import gzip
 import json
 import os
 import re
+import sys
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -154,12 +156,19 @@ MIRROR_SCENARIOS: dict[str, tuple[int | None, int | None]] = {
 # mirror starts with a dump and a state tar from 30 days ago and one from an
 # hour ago; a name ending in ``_tagged`` also stages a mirror dump whose name
 # sorts above every stamp.
-OWN_FILES_SCENARIOS: dict[str, tuple[float | str, int | None]] = {
+OWN_FILES_SCENARIOS: dict[str, tuple[float | str, float | str | None]] = {
     "own_keep_0": (0, None),
     "own_keep_negative": (-7, None),
     "own_keep_negative_fraction": (-0.4, None),
     "own_keep_signed": ("+7", None),
     "own_keep_1": (1, None),
+    "own_keep_half": (0.5, None),
+    # An empty text, and a variable nobody set.
+    "own_refused_keep_empty": ("", None),
+    "own_refused_keep_unset": ("$null", None),  # in PowerShell; bash has no such value
+    "own_refused_mirror_empty": (7, ""),
+    "own_refused_mirror_unset": (7, "$null"),
+    "own_refused_mirror_fraction": (7, 1.5),
     "own_mirror_keep_1_tagged": (7, 1),
     # The mirror is the backup folder itself.
     "own_same_folder_tagged": (7, 1),
@@ -613,6 +622,10 @@ export -f docker
 '''
 
 
+def _ps1_value(value: object) -> str:
+    return "''" if value == "" else str(value)
+
+
 def _ps1_scenarios(root: Path) -> list[Scenario]:
     scenarios = []
     for name, (sql, fail_dump) in INTEGRITY_SCENARIOS.items():
@@ -634,9 +647,9 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
         artifact, out_dir, mirror = _stage_own_files(root, name)
         setup = _ps1_setup(artifact, env_keep=None, fail_dump=False,
                            daemon_data=out_dir.parent / "daemon_data")
-        args = f'-OutDir "{out_dir}" -MirrorDir "{mirror}" -KeepDays {keep_days}'
+        args = f'-OutDir "{out_dir}" -MirrorDir "{mirror}" -KeepDays {_ps1_value(keep_days)}'
         if mirror_keep is not None:
-            args += f" -MirrorKeep {mirror_keep}"
+            args += f" -MirrorKeep {_ps1_value(mirror_keep)}"
         scenarios.append(Scenario(name, setup, f'& "{BACKUP_PS1}" {args}'))
     for name, (fault, keep) in {**MIRROR_FAULTS, **{n: ("", k) for n, k in MIRROR_CASES.items()}}.items():
         artifact, out_dir, mirror = _stage_mirror(root, name)
@@ -666,6 +679,10 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
     return scenarios
 
 
+def _sh_value(value: object) -> str:
+    return "" if value == "$null" else str(value)
+
+
 def _sh_scenarios(root: Path) -> list[Scenario]:
     scenarios = []
     for name, (sql, fail_dump) in INTEGRITY_SCENARIOS.items():
@@ -690,9 +707,9 @@ def _sh_scenarios(root: Path) -> list[Scenario]:
         setup = _sh_setup(artifact, env_keep=None, fail_dump=False,
                           daemon_data=out_dir.parent / "daemon_data")
         args = (f'--out-dir "{out_dir.as_posix()}" '
-                f'--mirror-dir "{mirror.as_posix()}" --keep-days {keep_days}')
+                f'--mirror-dir "{mirror.as_posix()}" --keep-days "{_sh_value(keep_days)}"')
         if mirror_keep is not None:
-            args += f" --mirror-keep {mirror_keep}"
+            args += f' --mirror-keep "{_sh_value(mirror_keep)}"'
         scenarios.append(Scenario(
             name, setup, f'bash "{BACKUP_SH.as_posix()}" {args}'))
     for name, (fault, keep) in {**MIRROR_FAULTS, **{n: ("", k) for n, k in MIRROR_CASES.items()}}.items():
@@ -885,7 +902,7 @@ def _earlier_and_own(directory: Path) -> tuple[set[str], set[str]]:
 
 
 @pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS
-                                  if not any(w in n for w in ("negative", "same_folder"))])
+                                  if not any(w in n for w in ("negative", "refused", "same_folder", "half"))])
 def test_a_run_never_removes_the_files_it_wrote(backup, name):
     """``-KeepDays 0``, and a mirror count filled by dumps whose names sort
     above every stamp, used to remove this run's files too, after printing
@@ -914,10 +931,32 @@ def test_a_negative_keep_days_is_refused_before_anything_changes(backup, name):
     """-7, typed for 7, removed every earlier backup in both folders. So does
     -0.4, which PowerShell rounds to 0."""
     res, out_dir, mirror = backup(name)
-    assert res.returncode != 0 and "must be 0 or more, got -" in res.stderr.replace("'", ""), res.detail()
+    assert res.returncode != 0 and "0 or more, got -" in res.stderr.replace("'", ""), res.detail()
     for directory in (out_dir, mirror):
         names = {p.name for p in directory.iterdir()}
         assert names == _kinds(AGED_STAMP) | _kinds(LATER_STAMP), directory.name + res.detail()
+
+
+@pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS if "refused" in n])
+def test_a_value_that_is_no_number_for_the_option_is_refused(backup, name):
+    """Before anything is written, and the message names the option."""
+    res, out_dir, mirror = backup(name)
+    option = "MirrorKeep mirror-keep" if "mirror" in name else "KeepDays keep-days"
+    said = " ".join(res.stderr.split())
+    assert res.returncode != 0 and "must be" in said and any(o in said for o in option.split()), res.detail()
+    for directory in (out_dir, mirror):
+        names = {p.name for p in directory.iterdir()}
+        assert names == _kinds(AGED_STAMP) | _kinds(LATER_STAMP), directory.name + res.detail()
+
+
+def test_keep_days_takes_a_fraction(backup):
+    """Half a day spares the hour-old files. macOS's find takes whole days only."""
+    res, out_dir, mirror = backup("own_keep_half")
+    refused = "whole number" in res.stderr
+    assert res.returncode == 0 or (refused and sys.platform == "darwin"), res.detail()
+    for directory in (out_dir, mirror):
+        earlier, _ = _earlier_and_own(directory)
+        assert earlier == _kinds(LATER_STAMP) | (_kinds(AGED_STAMP) if refused else set()), directory.name + res.detail()
 
 
 def test_a_number_with_a_plus_sign_still_works(backup):
