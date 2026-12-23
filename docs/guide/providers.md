@@ -872,10 +872,9 @@ address changed:
    `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added
    settings of your own to the entry, keep a copy of it.
 2. **Bank on this computer:** run the installer as above. If you keep a token
-   map of your own (`PSEUDOLIFE_MCP_TOKENS`), add a token for `antigravity` to
-   it first. If you deployed the
-   bank with your own Compose stack, use [its client
-   command](install-and-move.md#deploy-and-connect-clients) with
+   map of your own (`PSEUDOLIFE_MCP_TOKENS`), it needs one token for
+   `antigravity`. If you deployed the bank with your own Compose stack, use
+   [its client command](install-and-move.md#deploy-and-connect-clients) with
    `--client antigravity` and a token file that the bank still accepts.
 
    **Bank on another computer:** run `pseudolife-mcp invite <new-name>` there,
