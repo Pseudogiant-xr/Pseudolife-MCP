@@ -671,10 +671,9 @@ authenticated request, and an MCP handshake. A refusal exits 4 with nothing
 written. The writes are all or nothing: each file is backed up beside itself
 first, and if one write fails the files already written are restored.
 
-Google Antigravity's entry is written last and on its own. If it did not
-follow, the report says why, whether the other clients were changed, and what
-to run. An entry [you customised](providers.md#an-entry-you-customised) is
-never changed.
+Google Antigravity's entry is the exception: it is written last and on its own,
+so it can stay behind after the other clients have moved, and the report then
+says so and what to run.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.

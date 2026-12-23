@@ -917,28 +917,25 @@ entry.
 If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
 a token for the principal `antigravity` to that map and rerun the installer.
 Without one, the installer stops with "Configure a token for the antigravity
-principal." If Antigravity already has an entry, you can [pair
-it](#when-the-bank-or-its-token-changes) instead.
+principal."
 
 ### When the bank or its token changes
 
-You do not edit the entry or a token file. These commands change an entry that
-Pseudolife wrote. The last row is for an older entry that you typed:
+You do not edit the entry or a token file.
 
-| What changed | What brings Antigravity along |
-| --- | --- |
-| The bank moved to another address | `pseudolife-mcp move` on the machine that runs it. On every other machine, `pseudolife-mcp connect <new url>`, which moves the other clients there too |
-| The token of a bank on this machine | Once the bank runs with the new token: `pseudolife-mcp update --clients-only`, or an installer rerun with Antigravity in its client list. |
-| The token of a bank on another machine | Pair Antigravity under a new name that no other client uses: `pseudolife-mcp invite <new name>` on the bank's machine, then `pseudolife-mcp connect <url> --read-code --client antigravity` here. If your other clients lost access too, [pair the machine again](remote-bank.md#troubleshooting) instead |
-| The token file is missing | `pseudolife-mcp update --clients-only`. It needs the bank on this machine, or other clients that all use one bank and one token. Otherwise pair Antigravity, as in the row above |
-| Nothing, but the entry has only `PSEUDOLIFE_WRITER_ID` and `PSEUDOLIFE_MCP_NO_SPAWN`, as older versions of this guide showed it | The next `pseudolife-mcp update` adds the address and, where the bank needs one, the token file, under the same condition. Otherwise pair Antigravity, as above |
+- **The bank moved to another address:** `pseudolife-mcp move` takes the entry
+  along on the machine that runs it. On every other machine, run
+  `pseudolife-mcp connect <new url>`, which moves the other clients there too.
+  If the entry stays behind, the output says why and what to run.
+- **Anything else** (a changed or refused token, a missing token file, an old
+  entry with only `PSEUDOLIFE_WRITER_ID` and `PSEUDOLIFE_MCP_NO_SPAWN`):
+  `pseudolife-mcp update --clients-only` repairs the entry, or leaves it as it
+  is and prints the reason and, if you need to act, what to run.
 
 `connect` shows its plan and asks before it writes. Read the plan first: on
 Windows it can also change the address in your user environment, which other
-programs use. When a command cannot change the entry, it leaves it as it was
-and prints the reason and, if you need to act, what to run. After a change,
-restart Antigravity: until its MCP servers start again, it uses the old
-settings.
+programs use. After a change, restart Antigravity: until its MCP servers start
+again, it uses the old settings.
 
 ### An entry you customised
 
