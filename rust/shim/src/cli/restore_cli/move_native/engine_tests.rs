@@ -2401,6 +2401,16 @@ fn a_move_killed_right_after_its_commit_names_what_it_left() {
             outcome.message
         );
     }
+    // An address with brackets is one word in every shell.
+    let mut odd = record;
+    odd.source.health_url = "http://[::1]:8765".into();
+    odd.target_url = "http://[::1]:9200".into();
+    let line = engine::repoint_line(&odd, "x");
+    assert!(
+        line.starts_with("pseudolife-mcp connect \"http://[::1]:9200\" ")
+            && line.contains(" --leaving \"http://[::1]:8765\" --yes"),
+        "{line}"
+    );
 }
 
 /// The number of the first call named `what` after call `from`, in a move

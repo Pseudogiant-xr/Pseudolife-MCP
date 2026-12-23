@@ -442,6 +442,9 @@ fn pair(entry: &Value) -> (&str, &str) {
     )
 }
 
+/// The bank at the address most of these entries name has moved.
+const MOVED: [&str; 3] = ["--yes", "--leaving", "http://127.0.0.1:9"];
+
 /// The entry names a private copy of a file connect chose by itself.
 #[track_caller]
 fn borrowed(home: &Home, url: &str, file: &str, token: &str) {
@@ -584,14 +587,14 @@ fn a_token_the_new_bank_refuses_leaves_the_old_pair_and_the_others_move() {
 
     // The command it names finishes the job, and asked alone about the
     // entry's own token connect refuses with nothing written.
-    let alone = home.connect(&new.url, &["--client", "antigravity", "--yes"]);
+    let args = ["--client", "antigravity", "--yes", "--leaving", &old.url];
+    let alone = home.connect(&new.url, &args);
     exits(&alone, 4);
     assert!(
         err(&alone).contains("No registration was written"),
         "{alone:?}"
     );
-    let args = ["--client", "antigravity", "--yes", "--json"];
-    let alone = home.connect(&new.url, &args);
+    let alone = home.connect(&new.url, &[&args[..], &["--json"]].concat());
     exits(&alone, 4);
     let alone: Value = serde_json::from_slice(&alone.stdout).unwrap();
     assert_eq!(alone["only_antigravity_left"], true);
@@ -890,7 +893,7 @@ fn a_save_during_the_run_is_kept_and_a_changed_entry_is_left() {
         *bank.before_write.lock().unwrap() = Some(hook);
     };
     save(|data| data["mcpServers"]["late"] = json!({"command": "late", "disabled": true}));
-    exits(&home.connect(&bank.url, &["--yes"]), 0);
+    exits(&home.connect(&bank.url, &MOVED), 0);
     assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
     assert_eq!(
         home.json()["mcpServers"]["late"],
@@ -906,7 +909,7 @@ fn a_save_during_the_run_is_kept_and_a_changed_entry_is_left() {
         data["mcpServers"][SERVER]["args"] = json!(["mine"]);
         std::fs::write(&config, data.to_string()).unwrap();
     }));
-    let changed = home.connect(&bank.url, &["--yes"]);
+    let changed = home.connect(&bank.url, &MOVED);
     exits(&changed, 1);
     assert!(
         err(&changed).contains("its entry changed after the plan was shown"),
@@ -1089,6 +1092,21 @@ fn the_retry_of_a_lost_pairing_changes_no_other_client() {
         let retry = format!("connect <url>{says} --leaving {away} --token-file ");
         assert!(err(&all).contains(&retry), "{all:?}");
     }
+    // An address with brackets is one word in every shell.
+    let bracketed = [
+        "connect",
+        &bank.url,
+        "--read-code",
+        "--yes",
+        "--leaving",
+        "http://[::1]:9",
+    ];
+    let quoted = home.run(&bracketed, "ABCD-EFGH-JKMN\n");
+    exits(&quoted, 4);
+    assert!(
+        err(&quoted).contains("connect <url> --leaving \"http://[::1]:9\" --token-file "),
+        "{quoted:?}"
+    );
     // A file name is no template.
     let odd = home
         .0
@@ -1372,7 +1390,7 @@ fn a_token_file_that_changes_during_the_check_is_not_sent() {
     *bank.after_check.lock().unwrap() = Some(Box::new(move || {
         std::fs::write(&file, "changed-token").unwrap();
     }));
-    let changed = home.connect(&bank.url, &["--yes"]);
+    let changed = home.connect(&bank.url, &MOVED);
     exits(&changed, 1);
     assert!(
         err(&changed).contains("its token file changed after it was checked"),
@@ -1522,6 +1540,84 @@ fn a_move_takes_only_the_moved_banks_entry() {
     exits(&home.connect(&new.url, &["--leaving", "nowhere"]), 2);
 }
 
+/// Nothing says that the bank at the typed address is the entry's own at a new
+/// one, so the entry's token is not sent there. Both ways on are named, and
+/// each works as printed.
+#[test]
+fn an_entrys_token_is_offered_only_to_the_bank_that_moved() {
+    let away = "http://127.0.0.1:9";
+    for args in [&["--yes"][..], &["--yes", "--client", "antigravity"]] {
+        let bank = Daemon::start(true, &["gravity"]);
+        let home = Home::with_antigravity();
+        let own = home.token("own.token", "gravity");
+        home.install(away, &own);
+        let before = home.tree();
+        let left = home.connect(&bank.url, args);
+        exits(&left, 3);
+        let told = out(&left);
+        let same = format!(
+            "pseudolife-mcp connect {} --client antigravity --leaving {away} (",
+            bank.url
+        );
+        let other = format!(
+            "pseudolife-mcp connect {} --read-code --client antigravity (",
+            bank.url
+        );
+        assert!(told.contains(&same) && told.contains(&other), "{told}");
+        assert_eq!(home.tree(), before);
+        assert!(bank.tokens().is_empty(), "{:?}", bank.tokens());
+
+        // Another bank: a new token for it, and the old one stays home.
+        let pairing = [
+            "connect",
+            &bank.url,
+            "--read-code",
+            "--client",
+            "antigravity",
+            "--yes",
+        ];
+        exits(&home.run(&pairing, "ABCD-EFGH-JKMN\n"), 0);
+        assert_eq!(pair(&home.entry()).0, bank.url);
+        assert!(!bank.tokens().contains(&"gravity".to_owned()));
+
+        // The same bank at a new address: the entry's own token goes along.
+        home.install(away, &own);
+        let moved = ["--client", "antigravity", "--leaving", away, "--yes"];
+        exits(&home.connect(&bank.url, &moved), 0);
+        assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+    }
+}
+
+/// `move` names the bank by one spelling of its address and the entry by
+/// another. They can be two banks, so the entry stays, and the command that
+/// takes it along without a new token is named.
+#[test]
+fn an_entry_under_another_spelling_of_the_moved_address_names_its_own() {
+    let bank = Daemon::start(true, &["gravity"]);
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    home.install("http://localhost:9", &own);
+    let before = home.tree();
+    let left = home.connect(&bank.url, &[&MOVED[..], &["--json"]].concat());
+    exits(&left, 3);
+    let command = format!(
+        "pseudolife-mcp connect {} --client antigravity --leaving http://localhost:9 (",
+        bank.url
+    );
+    assert!(out(&left).contains(&command), "{left:?}");
+    assert_eq!(home.tree(), before);
+    assert!(bank.tokens().is_empty());
+    let args = [
+        "--client",
+        "antigravity",
+        "--leaving",
+        "http://localhost:9",
+        "--yes",
+    ];
+    exits(&home.connect(&bank.url, &args), 0);
+    assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+}
+
 /// The entry is written, and Antigravity's user or another program puts a
 /// different one there before the run ends: that is not a finished move.
 #[test]
@@ -1569,7 +1665,7 @@ fn an_entry_replaced_right_after_the_write_is_reported() {
             }
             std::fs::write(&config, data.to_string()).unwrap();
         }));
-        let output = home.connect(&bank.url, &["--yes", "--json"]);
+        let output = home.connect(&bank.url, &[&MOVED[..], &["--json"]].concat());
         exits(&output, 5);
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["only_antigravity_left"], true);

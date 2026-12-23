@@ -1322,6 +1322,7 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             selection.push_str(&format!(" --client {named}"));
         }
         if let Some(leaving) = &ctx.leaving {
+            let leaving = crate::cli::installer::antigravity::argument(leaving);
             selection.push_str(&format!(" --leaving {leaving}"));
         }
         let paired = match crate::cli::pairing::redeem_for_connect(
@@ -1543,7 +1544,7 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         let plan = rows[at].antigravity.as_ref().expect("its change row");
         if antigravity_left.is_none() {
             match plan.apply(antigravity_token.as_deref()) {
-                Ok(backup) => rows[at].backup = Some(show(&backup)),
+                Ok(backup) => rows[at].backup = backup.as_deref().map(show),
                 Err(cause) => antigravity_left = Some(plan.left(&ctx, &cause)),
             }
         }

@@ -14,7 +14,7 @@
 use super::discover::{self, Ctx, Row};
 use super::{Cred, DEFAULT_URL, FILE_KEY, Refusal, SERVER, URL_KEY, check_token_file, paths, url};
 use crate::cli::installer::antigravity::{
-    Entry, Pair, classify, connect_command, local_token_base, read_token, record,
+    Entry, Pair, argument, classify, connect_command, local_token_base, read_token, record,
     rewritten_in_place, settings,
 };
 use crate::cli::installer::codex_config::retry_sharing;
@@ -177,7 +177,33 @@ fn finish_command(ctx: &Ctx, needs_token: bool) -> String {
     if needs_token {
         connect_command(&ctx.url, None)
     } else {
-        format!("pseudolife-mcp connect {} --client antigravity", ctx.url)
+        format!(
+            "pseudolife-mcp connect {} --client antigravity",
+            argument(&ctx.url)
+        )
+    }
+}
+
+/// The command for an entry at `old` whose own bank now answers at the
+/// target: only the user knows that, and then its token goes along.
+fn same_bank_command(ctx: &Ctx, old: &str) -> String {
+    format!(
+        "pseudolife-mcp connect {} --client antigravity --leaving {} (it takes the entry's token along)",
+        argument(&ctx.url),
+        argument(old)
+    )
+}
+
+/// What moves an entry at `old` that this run leaves there.
+fn ways_on(ctx: &Ctx, old: &str, needs_token: bool) -> String {
+    let command = finish_command(ctx, needs_token);
+    if needs_token {
+        format!(
+            "If the same bank now answers at the new address: {}. If this is another bank: {command}",
+            same_bank_command(ctx, old)
+        )
+    } else {
+        format!("To move it too: {command}")
     }
 }
 
@@ -264,15 +290,19 @@ fn decide(
         Entry::Guide => without_file(),
         Entry::Installed(pair) => {
             let here = pair.url == ctx.url;
-            let moved = match &ctx.leaving {
-                Some(leaving) => same_address(leaving, &pair.url)?,
-                None => others.0.is_empty(),
-            };
-            if !here && !ctx.antigravity_named && !moved && !others.leave(ctx, &pair.url)? {
+            // The bank the entry names is the one that moves: the user or
+            // `move` says so, or another client leaves the same address.
+            let left = others.leave(ctx, &pair.url)?
+                || match &ctx.leaving {
+                    Some(leaving) => same_address(leaving, &pair.url)?,
+                    None => false,
+                };
+            let asked = ctx.antigravity_named || (ctx.leaving.is_none() && others.0.is_empty());
+            if !here && !left && !asked {
                 return Ok(Decision::Manual(format!(
-                    "it names {}, which no other registration here names, so it stays there. To move it too: {}",
+                    "it names {}, which no other registration here names, so it stays there. {}",
                     pair.url,
-                    finish_command(ctx, needs_token)
+                    ways_on(ctx, &pair.url, needs_token)
                 )));
             }
             match (&given, &pair.file) {
@@ -311,8 +341,17 @@ fn decide(
                             file.display(),
                             finish_command(ctx, needs_token)
                         ))
-                    } else {
+                    } else if left {
                         change(Some(file.clone()), Whose::Own)
+                    } else {
+                        // The typed address can be another bank's, and a
+                        // token it was sent cannot be taken back.
+                        Decision::Manual(format!(
+                            "its token is for {}, so it was not sent to {}. {}",
+                            pair.url,
+                            ctx.url,
+                            ways_on(ctx, &pair.url, needs_token)
+                        ))
                     }
                 }
                 (None, None) if here && !needs_token => Decision::Current,
@@ -610,8 +649,8 @@ impl Plan {
     }
 
     /// Write the pair. `verified` is the token the target accepted, for an
-    /// entry that names a token file. Returns the backup.
-    pub(super) fn apply(&self, verified: Option<&str>) -> Result<PathBuf, String> {
+    /// entry that names a token file. Returns the backup, if this step wrote.
+    pub(super) fn apply(&self, verified: Option<&str>) -> Result<Option<PathBuf>, String> {
         self.apply_with(verified, || {})
     }
 
@@ -631,7 +670,7 @@ impl Plan {
         &self,
         verified: Option<&str>,
         mut before_write: impl FnMut(),
-    ) -> Result<PathBuf, String> {
+    ) -> Result<Option<PathBuf>, String> {
         // The order of the installer's own step: setup lock, recovery,
         // read, decide, update lock, receipt, write.
         let _setup = crate::setup::files::TransactionLock::acquire_for(&self.config, "Antigravity")
@@ -642,13 +681,20 @@ impl Plan {
         loop {
             attempt += 1;
             let (before, mut data) = read(&self.config)?;
-            if entry_of(&data) != self.entry {
+            let entry = entry_of(&data);
+            let done = entry == self.written();
+            if !done && entry != self.entry {
                 return Err("its entry changed after the plan was shown".to_owned());
             }
             if let Some(verified) = verified
                 && self.token()?.1 != verified
             {
                 return Err("its token file changed after it was checked".to_owned());
+            }
+            if done {
+                // Antigravity saved the file again with the new entry in it.
+                record(&self.config, &self.pair)?;
+                return Ok(None);
             }
             data["mcpServers"][SERVER] = self.written();
             let after = serde_json::to_vec_pretty(&data).map_err(|error| error.to_string())?;
@@ -661,17 +707,22 @@ impl Plan {
             }) {
                 Ok(backup) => {
                     return if self.stands() {
-                        Ok(backup)
+                        Ok(Some(backup))
                     } else {
                         Err("Antigravity saved another entry right after the write".to_owned())
                     };
                 }
                 Err(cause) => cause,
             };
+            let settled = check_antigravity_recovery(&self.config).is_ok();
+            if settled && self.stands() {
+                // Its save came after ours and holds the new entry.
+                return Ok(None);
+            }
             // Antigravity saved the file in between and its save stands: put
             // the pair into that newer file. Anything else is reported.
-            let saved = check_antigravity_recovery(&self.config).is_ok()
-                && read(&self.config).is_ok_and(|(now, _)| now != before && now != after);
+            let saved =
+                settled && read(&self.config).is_ok_and(|(now, _)| now != before && now != after);
             if !saved || attempt >= ATTEMPTS {
                 return Err(cause);
             }
@@ -781,6 +832,22 @@ mod tests {
         assert_eq!(data["mcpServers"][SERVER]["args"], json!(["mine"]));
         assert_eq!(data["mcpServers"][SERVER]["env"], plan.entry["env"]);
 
+        // A save that already holds the new entry is what this step wants.
+        let fixture = Fixture::new();
+        let plan = fixture.plan();
+        let config = plan.config.clone();
+        let wanted = plan.written();
+        plan.apply_with(None, || {
+            save(&config, |data| {
+                data["mcpServers"][SERVER] = wanted.clone();
+                data["late"] = json!(true);
+            });
+        })
+        .unwrap();
+        let (_, data) = read(&plan.config).unwrap();
+        assert_eq!(entry_of(&data), plan.written());
+        assert_eq!(data["late"], json!(true));
+
         // A client that never stops saving ends the step, not the machine.
         let fixture = Fixture::new();
         let plan = fixture.plan();
@@ -878,6 +945,30 @@ mod tests {
         assert_eq!(spelled_out("t.token"), None);
         let full = home.join("t.token");
         assert_eq!(spelled_out(full.to_str().unwrap()), Some(full));
+    }
+
+    #[test]
+    fn a_printed_address_is_one_word_in_every_shell() {
+        let ctx = |url: &str| Ctx {
+            url: url.to_owned(),
+            remote: false,
+            token_file: None,
+            clients: vec![CLIENT],
+            antigravity_named: true,
+            leaving: None,
+            layout: None,
+        };
+        let odd = ctx("http://[::1]:9200");
+        let quoted = "connect \"http://[::1]:9200\" ";
+        for needs_token in [true, false] {
+            assert!(finish_command(&odd, needs_token).contains(quoted));
+        }
+        let same = same_bank_command(&odd, "http://[::1]:9");
+        assert!(same.contains(quoted) && same.contains("--leaving \"http://[::1]:9\""));
+        let plain = same_bank_command(&ctx(NEW), OLD);
+        assert!(plain.starts_with(&format!(
+            "pseudolife-mcp connect {NEW} --client antigravity --leaving {OLD} ("
+        )));
     }
 
     #[test]

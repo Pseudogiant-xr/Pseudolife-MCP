@@ -2035,7 +2035,8 @@ fn planned_follow_ups(record: &Record) -> Vec<String> {
     steps
 }
 
-fn repoint_line(record: &Record, detail: &str) -> String {
+pub(super) fn repoint_line(record: &Record, detail: &str) -> String {
+    use crate::cli::installer::antigravity::argument as word;
     let argument = if record.carried_identities {
         "<a file holding a carried source token>".to_owned()
     } else {
@@ -2044,11 +2045,11 @@ fn repoint_line(record: &Record, detail: &str) -> String {
     let leaving = if record.source.health_url.is_empty() {
         String::new()
     } else {
-        format!(" --leaving {}", record.source.health_url)
+        format!(" --leaving {}", word(&record.source.health_url))
     };
     format!(
         "pseudolife-mcp connect {} --token-file {argument}{leaving} --yes   # {detail}",
-        record.target_url
+        word(&record.target_url)
     )
 }
 

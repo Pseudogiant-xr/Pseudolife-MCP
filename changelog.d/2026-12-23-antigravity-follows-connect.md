@@ -10,5 +10,9 @@
   follow, for example because the new bank does not accept its token, it stays
   complete on the old address and the output names the one command that
   finishes it.
+- Antigravity's token goes to a new address only when its bank is the one that
+  moved: `move` says so, or another client leaves the same address, or you name
+  the old address with `--leaving`. Otherwise the entry stays and the output
+  names both ways on, for the same bank and for another one.
 - An entry you customised is left exactly as it is and named once, with what to
   set. Its token is not read or sent anywhere.
