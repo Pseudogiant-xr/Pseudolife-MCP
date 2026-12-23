@@ -469,7 +469,10 @@ judge's model). `pseudolife-mcp update` on the machine that runs the daemon
 is all Pseudolife needs: no setting to edit and no shim to restart, except
 where an API key is set (below). OpenAI asks for Codex CLI 0.159.0 or later
 for `gpt-6.1-terra`; if it refuses the installed CLI a model, the dream-stall
-line says so and names the update.
+line says so and names the update. Start the shim again after you update the
+CLI: one that is already running can stay on the old one, as on Windows,
+where the official installer puts each version in a folder of its own. An
+autostart does that when you restart the computer and sign in.
 
 - The Codex CLI shim of this release serves the successor itself.
 - A shim from an earlier release may keep running, whatever started it: its
@@ -505,8 +508,10 @@ for a shim from an earlier release that keeps running.
   place of `gpt-5.6-terra`, `gpt-6.2-sol` in place of `gpt-5.6-sol`. The
   primary's model is on the Console's **Dreamer** card, a judge's under
   `memory.deep_dream`. In the `openai-fallback` mode dreams stay on the
-  fallback while the shim's `/health` fails, or while the gateway refuses
-  `/health` without the key: the daemon's health check carries none.
+  fallback while the shim's `/health` fails, so start the shim again with the
+  successor as its own model too (`--model`). They also stay there while the
+  gateway refuses `/health` without the key: the daemon's health check
+  carries none.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so
@@ -802,9 +807,12 @@ Empty (the default) means the field is never sent, and the shim decides as
 above. The fallback sidecar never receives it, same rule as the
 model-only override. Both shims also take a `--reasoning-effort` launch
 flag for a pinned default without touching daemon config. A native
-autostart also reads it from `ops/.env`
+autostart also reads it from its settings file
 (`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
-`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. A
+`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. That
+file is `ops/.env` for an autostart that an installer made. For one you made
+with `install-autostart`, it is the `--env-file` you gave, the `ops/.env` of
+your `--repo`, or without either `~/.pseudolife-mcp/extractor-shims.env`. A
 request's value wins over the launch flag, and the launch flag over the
 default model's `high`.
 
