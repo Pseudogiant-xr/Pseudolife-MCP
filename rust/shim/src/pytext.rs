@@ -1,6 +1,7 @@
 //! Python's spelling of the text this client writes, compares and hashes.
 //! Files, answers and audit rows were first written by Python, so these must
-//! give CPython's bytes. Every command uses the ones here.
+//! give CPython's bytes. Every command uses the ones here, except that `move`'s
+//! refusals keep their own space test: their file may use no other module.
 use std::fmt::Write as _;
 
 /// `repr()` of a Python float: `nan`, `inf`, `-inf`, or the shortest digits

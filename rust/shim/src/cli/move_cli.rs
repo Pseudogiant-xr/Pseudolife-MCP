@@ -5,7 +5,6 @@
 //! the established early refusals. The native transaction handles accepted
 //! move arguments. This module does no I/O beyond writing its answer to
 //! stdout or stderr (`tests/cli_move_contract.rs` scans it for that).
-use crate::pytext::py_space;
 use std::{
     ffi::OsString,
     io::{self, ErrorKind, Write},
@@ -128,6 +127,13 @@ struct Args<'a> {
     deployment_paths: Vec<&'a str>,
 }
 
+/// Python's `str.isspace`: Unicode `White_Space` plus the four information
+/// separators U+001C..U+001F. A copy of `pytext.rs`'s, because this file may
+/// use no other module of the client (`tests/cli_move_contract.rs`).
+fn py_isspace(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
 /// Each option once, a value as the next argument. A value that starts with
 /// `-`, a joined `--opt=value`, an abbreviation, a repeat, a positional or a
 /// missing value returns `None`: the native parsers and `usage_problem`
@@ -170,7 +176,7 @@ fn parse(arguments: &[String]) -> Option<Args<'_>> {
 fn origin(url: &str) -> Origin {
     use Origin::{Invalid, Unsure, Valid};
     // Any whitespace or C0 character fails the oracle's last check.
-    if url.chars().any(|c| py_space(c) || c < ' ') {
+    if url.chars().any(|c| py_isspace(c) || c < ' ') {
         return Invalid;
     }
     // urlsplit's scheme is the text before the first ':' (lowercased).
@@ -296,7 +302,7 @@ pub(super) fn decide(arguments: &[String], context: &Context) -> Decision {
         Some(Origin::Valid) | None => {}
     }
     // A value starting with '-' never gets here: parse() deferred it.
-    if to.is_empty() || to.chars().any(py_space) {
+    if to.is_empty() || to.chars().any(py_isspace) {
         return Decision::Refuse(BAD_TO.to_owned());
     }
     // Under --json the native transaction parser answers this one, with
@@ -635,6 +641,24 @@ mod tests {
 
     fn plain() -> Context {
         Context { utf8_argv: true }
+    }
+
+    #[test]
+    fn isspace_matches_python_over_every_code_point() {
+        // [c for c in range(0x110000) if chr(c).isspace()] on CPython 3.11.
+        let python: Vec<u32> = [
+            0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x85, 0xa0, 0x1680,
+        ]
+        .into_iter()
+        .chain(0x2000..=0x200a)
+        .chain([0x2028, 0x2029, 0x202f, 0x205f, 0x3000])
+        .collect();
+        let rust: Vec<u32> = (0..=0x10ffff_u32)
+            .filter_map(char::from_u32)
+            .filter(|c| py_isspace(*c))
+            .map(u32::from)
+            .collect();
+        assert_eq!(rust, python);
     }
 
     #[test]
