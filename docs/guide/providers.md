@@ -17,6 +17,7 @@ run.
 | Claude Code | stdio shim / HTTP | SessionStart hook or plugin | UserPromptSubmit hook | `~/.claude/CLAUDE.md` |
 | Claude Desktop | stdio shim (entry written to `claude_desktop_config.json`) | — | — | — (server `instructions` only) |
 | OpenAI Codex | stdio shim / HTTP | SessionStart hook (trust required\*) | UserPromptSubmit hook | `~/.codex/AGENTS.md` |
+| Google Antigravity | stdio shim (entry written to `~/.gemini/config/mcp_config.json`) | — | — | — (server `instructions` only) |
 | Gemini CLI | stdio shim / HTTP | — | — | `~/.gemini/GEMINI.md` |
 | Other MCP agent | stdio / HTTP (pasted config) | — | — | `AGENTS.md` (your path) |
 
@@ -543,9 +544,9 @@ for existing installations and rotation behavior.
 After a successful fresh Codex registration, the installer supplies missing
 startup and tool budgets of 240 seconds and marks memory as required. Explicit
 settings and existing registrations are preserved. If saving these defaults
-fails, setup reports the remaining step: rerun the installer with
-`--client codex` (it runs `pseudolife-mcp installer codex-runtime-defaults`),
-then retry the Codex task.
+fails, setup reports the remaining step: rerun the installer with `codex` in
+its `--client` list (it runs `pseudolife-mcp installer
+codex-runtime-defaults`), then retry the Codex task.
 
 | Setting | Installer flag |
 |---|---|
@@ -966,9 +967,9 @@ holdout — it reads `CLAUDE.md` — but a `CLAUDE.md` whose **first line is
 
 Each first-class provider's shim registration carries its own
 `PSEUDOLIFE_WRITER_ID` (`claude-code` / `claude-desktop` / `codex` /
-`gemini`), which the shim forwards as the `X-PL-Writer` header — so a
-shared bank can tell which agent wrote what, and toolset tiers can be keyed
-per client. HTTP registrations cannot carry env; there the daemon-side
+`gemini` / `antigravity`), which the shim forwards as the `X-PL-Writer`
+header — so a shared bank can tell which agent wrote what, and toolset tiers
+can be keyed per client. HTTP registrations cannot carry env; there the daemon-side
 default in `ops/.env` applies (the installer sets it to the single selected provider's id, or the
 neutral `mcp-client` for multi-provider and generic installs). Details:
 [session identity](configuration.md#session-identity) and

@@ -469,7 +469,8 @@ judge's model). `pseudolife-mcp update` on the machine that runs the daemon
 is all Pseudolife needs: no setting to edit and no shim to restart, except
 where an API key is set (below). OpenAI asks for Codex CLI 0.159.0 or later
 for `gpt-6.1-terra`; if it refuses the installed CLI a model, the dream-stall
-line says so and names the update.
+line says so and names the update. If the line stays after the update, the
+shim may [still run the old CLI](#after-an-update-of-the-codex-cli).
 
 - The Codex CLI shim of this release serves the successor itself.
 - A shim from an earlier release may keep running, whatever started it: its
@@ -755,10 +756,25 @@ Either way the shim honours a concrete `gpt-*` or `codex-*` name per
 request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
 `gpt-6.2-sol` / `gpt-6.3-astra` live,
-exactly like the Claude presets. On Windows the shim
-finds the official installer's `codex.exe` on its own (the
-`%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\` layout is off PATH and rotates
-on auto-update — the shim re-resolves the newest at every start).
+exactly like the Claude presets.
+
+### After an update of the Codex CLI
+
+The shim looks for the Codex CLI once, when it starts, and keeps that path. An
+update that replaces the program in place needs nothing more. When the update
+put it in another folder, start the shim again; an autostart does that when
+you restart the computer and sign in. At its start the shim takes the first of
+these:
+
+1. the path it was given: `--cli`, then `PSEUDOLIFE_CODEX_SHIM_CLI` in its
+   settings file (`ops/.env` for an autostart that an installer made), then
+   `PSEUDOLIFE_SHIM_CODEX_CLI` in its environment. A Linux autostart writes the
+   path into the settings file. If the CLI has moved since, correct it there:
+   the shim does not start while the path names a missing program;
+2. a `codex` on `PATH`, even when a newer one is installed elsewhere;
+3. on Windows, the newest `codex.exe` under
+   `%LOCALAPPDATA%\OpenAI\Codex\bin\`, where the official installer puts each
+   version in a folder of its own.
 
 Extraction quality: the `terra` and `luna` ladder rungs
 (`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen
@@ -802,9 +818,12 @@ Empty (the default) means the field is never sent, and the shim decides as
 above. The fallback sidecar never receives it, same rule as the
 model-only override. Both shims also take a `--reasoning-effort` launch
 flag for a pinned default without touching daemon config. A native
-autostart also reads it from `ops/.env`
+autostart also reads it from its settings file
 (`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
-`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. A
+`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. That
+file is `ops/.env` for an autostart that an installer made. One you made with
+`install-autostart` reads the `--env-file` you gave, else the `ops/.env` of its
+`--repo`, else `~/.pseudolife-mcp/extractor-shims.env`. A
 request's value wins over the launch flag, and the launch flag over the
 default model's `high`.
 

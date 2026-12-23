@@ -20,7 +20,7 @@ backups. Part of the [user guide](../../README.md#documentation).
 | `PSEUDOLIFE_MCP_TRUST_BIND` | _(unset)_ | Set `1` to allow a non-loopback bind without a token when the boundary is external (containerized, loopback-published). The compose daemon sets this; never set it for a host daemon. |
 | `PSEUDOLIFE_MCP_DATA_DIR` | `./data` (cwd-relative) | Holds `config.yaml` and the daemon's state; pre-v57 files left here (such as a ChromaDB document store) are imported by the release update, not by the daemon. The Docker tier's compose file sets it to `/data`, the daemon's state volume. |
 | `PSEUDOLIFE_MCP_CONFIG` | `<data_dir>/config.yaml` if present, else built-ins | Override MIRAS / embedding / memory config. |
-| `PSEUDOLIFE_WRITER_ID` | `unknown` | Identifies this writer on every canonical write (schema v11). The shim forwards it as the `X-PL-Writer` header; the compose daemon defaults to `mcp-client`, and the installer pins `claude-code` / `claude-desktop` / `codex` / `gemini` / `mcp-client` in `ops/.env` per the selected `--client`. Existing installs that predate the client selector should set `PSEUDOLIFE_WRITER_ID=claude-code` in `ops/.env` to keep their writer identity (and any `PSEUDOLIFE_MCP_TIER_MAP` keyed on it) stable. |
+| `PSEUDOLIFE_WRITER_ID` | `unknown` | Identifies this writer on every canonical write (schema v11). The shim forwards it as the `X-PL-Writer` header; the compose daemon defaults to `mcp-client`, and the installer pins `claude-code` / `claude-desktop` / `codex` / `gemini` / `antigravity` / `mcp-client` in `ops/.env` per the selected `--client`. Existing installs that predate the client selector should set `PSEUDOLIFE_WRITER_ID=claude-code` in `ops/.env` to keep their writer identity (and any `PSEUDOLIFE_MCP_TIER_MAP` keyed on it) stable. |
 | `PSEUDOLIFE_MCP_SHARED_HOST` | _(unset)_ | Set `1` on a stdio shim launcher serving multiple cloud/ChatGPT/Dot conversations without a supported per-conversation binding. It registers no board address and refuses mailbox operations, while memory and awareness calls remain available. Writer IDs `claude-desktop` and `tunnel` always use this guard. The operator setting takes precedence over Codex metadata and channel mode; it does not authenticate a caller. See [Delivery and recovery](#delivery-and-recovery). |
 | `PSEUDOLIFE_MCP_AUTOSAVE_SECONDS` | `30` | Interval of the daemon's autosave loop, which saves the counters, access counts and any canonical change whose own save failed (entries write through at each call regardless). |
 | `PSEUDOLIFE_MALLOC_TRIM_SECONDS` | `60` | Daemon on Linux/glibc only (the Docker tier): how often a background thread calls `malloc_trim(0)` to hand back heap memory glibc keeps after embedder encode bursts. Measured 2026-09-23 with four persistent worker threads, 1,007-1,433 MiB of it was still resident at idle with the fp32 embedder (897-1,476 MiB bf16), and a trim took a median 7 ms with no measurable slowdown of the next encode (`evals/results/allocator-trim-pool-20260923.json`, `allocator-trim-probe-20260923.json`, `allocator-trim-latency-20260923.json`). It lowers what the daemon holds after a burst, not the peak of the burst itself. `0` disables. |
@@ -524,7 +524,8 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    call, so a rotation needs no restart), `PSEUDOLIFE_MCP_DAEMON_URL` and
    `PSEUDOLIFE_AGENT_STATE_DIR` (`~/.pseudolife-mcp/claude-code-agents`, which
    keeps a resumed session's board address), and Gemini CLI with the first two.
-   Codex and Claude Desktop get their own credential files, as before.
+   Codex, Claude Desktop and Google Antigravity get their own credential
+   files.
 4. With the Claude Code plugin, it sets `PSEUDOLIFE_MCP_TOKEN_FILE` and
    `PSEUDOLIFE_MCP_DAEMON_URL` in the `env` block of `~/.claude/settings.json`.
    The plugin's hooks read the Claude Code process environment, not the MCP
@@ -4798,12 +4799,13 @@ icacls <file> /inheritance:r /grant:r "%USERNAME%:F"
 
 from a normal shell, not an elevated one (an elevated shell's new file is
 owned by Administrators and fails the owner-only check). On the daemon's
-own host you can instead delete the file and rerun the installer for that
-client (`ops/install.sh --client <client>`, or `ops\install.ps1 -Client
-<client>` on Windows) with `PSEUDOLIFE_MCP_TOKEN` set in its environment:
-it writes a missing file owner-only, but refuses to rewrite an existing
-file that is not already owner-only. A client-only install never writes
-the file; it uses the one you supplied.
+own host you can instead delete the file and rerun the installer
+(`ops/install.sh --client <clients>`, or `ops\install.ps1 -Client
+"<clients>"` on Windows) with `PSEUDOLIFE_MCP_TOKEN` set in its environment.
+Name every app you use, because the list replaces the saved one. The
+installer writes a missing file owner-only, but refuses to rewrite an
+existing file that is not already owner-only. A client-only install never
+writes the file; it uses the one you supplied.
 
 Pseudolife's own token-file writer (the installer, Codex setup, the Claude
 Desktop registration, unattended updates) replaces only an existing file
@@ -4998,8 +5000,8 @@ through the stdio shim) or pass explicit tier-2 `episode` handles on its
 writes. The installer's shim mode wires **Codex** through the shim by
 default (2026-07-19), and **Gemini CLI** the same way (2026-08-29); each
 first-class provider's registration also carries its own
-`PSEUDOLIFE_WRITER_ID` (`claude-code` / `codex` / `gemini`) so a shared
-bank attributes writes per agent (see
+`PSEUDOLIFE_WRITER_ID` (`claude-code` / `claude-desktop` / `codex` /
+`gemini` / `antigravity`) so a shared bank attributes writes per agent (see
 [the providers guide](providers.md)). ChatGPT connectors and other
 direct-HTTP clients still hit the tier-3 leak.
 

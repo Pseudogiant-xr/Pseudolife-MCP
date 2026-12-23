@@ -127,9 +127,9 @@ The bank with the bundled extractor, external volumes, health-checked
 services, and backup/rollback tooling. It requires:
 
 - Docker, with the compose v2 and buildx plugins;
-- at least one MCP-capable coding agent. Claude Code, Codex, and Gemini CLI
-  are wired end-to-end; anything else gets paste-ready config
-  ([provider matrix](docs/guide/providers.md)).
+- at least one MCP-capable coding agent. The installer registers Claude Code,
+  Claude Desktop, Codex, Gemini CLI and Google Antigravity; anything else
+  gets paste-ready config ([provider matrix](docs/guide/providers.md)).
 
 For Portainer, Dockge, Komodo or a plain compose folder, use the
 [supported external-stack path](docs/guide/install-and-move.md#running-under-portainer-or-another-stack-manager);
@@ -245,8 +245,9 @@ definitions, and verifies execution. If verification fails, the same
 approval allows the standing memory block as a fallback; setup reports the
 remaining repair step.
 
-Hook-less providers (Gemini CLI and generic agents) are offered the
-standing block.
+Gemini CLI and generic agents have no hooks and are offered the standing
+block. Claude Desktop and Google Antigravity have no hooks either and get no
+standing block; the server's own short instructions guide them.
 
 The related flags:
 
@@ -353,7 +354,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags. Name every app you use: the list replaces the saved one |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -1263,10 +1264,12 @@ For a token-protected daemon, add a `headers` key to that Claude JSON entry:
 token itself in the file, which the stdio shim's token file avoids.
 
 **Claude Desktop** (the app, including its Cowork and Code sessions) — the
-installer writes the entry for you:
+installer writes the entry for you. On the bank's own computer, name your
+other apps too, because the list replaces the saved one. For example, with
+Claude Code:
 
 ```bash
-ops/install.sh --client claude-desktop      # Windows: ops\install.ps1 -Client claude-desktop
+ops/install.sh --client claude,claude-desktop      # Windows: ops\install.ps1 -Client "claude,claude-desktop"
 ```
 
 Desktop has no `mcp add`; its servers live in `claude_desktop_config.json`
@@ -1937,9 +1940,9 @@ check `docker logs pseudolife-mcp-daemon`).
 #    before step 3, which removes the containers that know these names.
 docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
 # 3. Stop and remove the containers (volumes survive this).
-docker compose -f ops/docker-compose.yml down
-# 4. Remove the MCP registration. For Google Antigravity, remove only
-#    pseudolife-memory from mcpServers in ~/.gemini/config/mcp_config.json.
+docker compose -p pseudolife-mcp down
+# 4. Remove the MCP registrations. Claude Desktop and Google Antigravity have
+#    no command for it: see below.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
@@ -1970,9 +1973,26 @@ place.
 If the containers are already gone, step 2 cannot name the volumes. Leave them
 in place: they cost only disk space.
 
+Step 3 removes the containers by the name of their Compose project. If you
+chose another name, use it after `-p` (`docker compose ls -a` lists the names).
+If a stack manager deployed the bank, remove the stack there instead and keep
+its volumes.
+
+For step 4, two apps need an edit of their own file:
+
+- **Claude Desktop:** remove `pseudolife-desktop` from `mcpServers` in
+  `claude_desktop_config.json` ([where it is](#wire-into-your-coding-agent)).
+  Also remove `pseudolife-memory` there if its `env` sets
+  `PSEUDOLIFE_WRITER_ID` to `claude-desktop`: older installers used that name.
+  Then quit and relaunch the app.
+- **Google Antigravity:** remove only `pseudolife-memory` from `mcpServers` in
+  `~/.gemini/config/mcp_config.json`.
+
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, and `data/backups` in
-a checkout. They stay until you delete them too. These steps also leave the old
-bank volume that `ops/migrate-pg18.ps1` kept.
+a checkout. They stay until you delete them too. If `ops/migrate-pg18.ps1` once
+moved this bank to PostgreSQL 18, the PostgreSQL 16 volume also still holds the
+bank as it was then. Step 2 does not show that volume and these steps never
+delete it; `docker volume ls` lists it.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with
