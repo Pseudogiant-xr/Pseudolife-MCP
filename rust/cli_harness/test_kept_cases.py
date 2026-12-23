@@ -279,7 +279,7 @@ LINUX_ONLY = {"export-output-loop", *(name for name in AUDIT if name.startswith(
 # differently), and the row's seven Windows-only cases.
 
 _ROTATION = "help: --keep-days rotates this tool's own backups older than N days (default 7)"
-_REFUSED = "guide: a negative number is refused before anything is written; "
+_REFUSED = "every file as it was before the run; the sentence and exit 2 have no source but #2567"
 _DUMP_FIRST = "guide: a database URL means pg_dump and the data directory; no dump, no backup"
 
 BACKUP = {
@@ -291,13 +291,14 @@ BACKUP = {
     "file-mode-out-dot": "the source tree without its own backups directory; --out . is where the command runs",
     "file-mode-out-relative": "the source tree; a relative --out counts from where the command runs",
     "file-mode-out-absolute-keep-half-day": "the source tree; " + _ROTATION + ", half a day here",
-    "file-mode-keep-one-minute": "the source tree; " + _ROTATION + ", a minute here, so the new archive stays",
+    "file-mode-keep-one-minute": "the source tree; " + _ROTATION + ", a minute here, so the fresh archive stays",
     "file-mode-empty-data-dir": "an empty data directory gives an empty archive, not a failure",
     "file-mode-stdout-closed":
         "the source tree; exit 120 is what CPython gave for a closed stdout, and not 1, which would say failed",
-    "file-mode-keep-zero": "the source tree; guide: 0 removes every earlier backup and keeps only the new one",
-    "file-mode-keep-negative": _REFUSED + "every file as it was before the run",
-    "file-mode-keep-nan": _REFUSED + "so is a value that is no number (#2567); every file as it was before the run",
+    "file-mode-keep-zero":
+        "the source tree; guide: 0 keeps only the new backup, and a run without a database leaves dumps alone",
+    "file-mode-keep-negative": "guide: a negative number is refused before anything is written; " + _REFUSED,
+    "file-mode-keep-nan": _REFUSED + ", and neither has the refusal itself",
     "file-mode-keep-infinity": _ROTATION + "; nothing is older than that",
     "member-kinds-roundtrip": "the source tree, against the archive as Python's tarfile extracts it",
     "dsn-path": "the dump restored with psql into a second bank and every table compared; " + _DUMP_FIRST,
@@ -546,7 +547,7 @@ def _starting_point(case) -> tuple[core.Arm, dict, dict]:
 def _expect(case, *, root="bank", output=None, shown=None, dump=False, rotated=True, fresh=False,
             restored=False) -> dict:
     """A backup that succeeds: its archive and dump, what it rotated out, and
-    everything else as it was. ``fresh``: the archive made just before goes too."""
+    everything else as it was. ``fresh``: the row's fresh archive, dated 2999, goes too."""
     arm, files, modes = _starting_point(case)
     output = output or f"{root}/backups"
     created = output not in files
@@ -681,7 +682,7 @@ def test_backup_case(candidate, backup_cases, case_id):
             f'database "{backup.ABSENT_DB}" does not exist') + r"\s*", said), said
         observed["stderr"] = expected["stderr"]
     if expected["exit"] == 2:
-        # The usage before the reason is pinned with the help text.
+        # Compared from the reason on: test_backup.py pins the usage before it.
         usage, reason, said = core.decode(raw, "stderr").rpartition(REFUSED.encode())
         if usage.startswith(b"usage: pseudolife-mcp backup "):
             observed["stderr"] = base64.b64encode(reason + said).decode()
