@@ -182,6 +182,93 @@ fn an_unavailable_engine_still_blocks_an_implicit_local_update() {
 }
 
 #[test]
+fn an_update_without_an_address_takes_the_one_its_clients_name() {
+    const REMOTE: &str = "https://bank.example.com";
+    const TUNNEL: &str = "http://127.0.0.1:9000";
+    let home = seams::private_scratch("client-address").unwrap();
+    let run = |clients_only, origin, docker: &'static str, named: Named| {
+        let mut update = Update::new(Options {
+            clients_only,
+            origin,
+            daemon_url: crate::daemon_url::DEFAULT_URL.into(),
+            ..Options::default()
+        });
+        update.docker = "docker-fixture".into();
+        update.command_script = Some(Box::new(move |_| match docker {
+            "container" => (0, "id".into()),
+            other => (1, other.into()),
+        }));
+        update.clients_probe = Some(named);
+        let tier = update.release_tier(Some(home.as_os_str())).ok();
+        (tier, update.o.daemon_url.clone(), update.o.origin)
+    };
+    let one = |url: &str| Named::One(url.into());
+    let absent = "No such object";
+    let default = crate::daemon_url::DEFAULT_URL.to_owned();
+    for clients_only in [true, false] {
+        for url in [REMOTE, TUNNEL] {
+            let (tier, used, origin) =
+                run(clients_only, options::Origin::Default, absent, one(url));
+            assert_eq!((tier.as_deref(), used.as_str()), (Some("client"), url));
+            assert_eq!(origin, options::Origin::Saved);
+        }
+        // Everything else stays as it was.
+        for (origin, docker, named, tier) in [
+            (
+                options::Origin::Explicit,
+                absent,
+                one(REMOTE),
+                Some("client"),
+            ),
+            (
+                options::Origin::Default,
+                "container",
+                one(REMOTE),
+                Some("docker"),
+            ),
+            (
+                options::Origin::Default,
+                absent,
+                Named::Not("two".into()),
+                Some("client"),
+            ),
+            (
+                options::Origin::Default,
+                absent,
+                one(&default),
+                Some("client"),
+            ),
+            // A silent Docker can hold a bank on this machine.
+            (
+                options::Origin::Default,
+                "engine unavailable",
+                one(TUNNEL),
+                None,
+            ),
+        ] {
+            let (found, used, kept) = run(clients_only, origin, docker, named);
+            assert_eq!(found.as_deref(), tier);
+            assert_eq!((used, kept), (default.clone(), origin));
+        }
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn an_update_without_an_address_says_what_the_clients_name() {
+    let mut update = Update::new(Options {
+        clients_only: true,
+        origin: options::Origin::Default,
+        ..Options::default()
+    });
+    update.health_probe = Some(|| None);
+    update.no_address = Some("Two banks: A, B".into());
+    let error = update.update_client_machine().unwrap_err();
+    assert!(error.message.contains("--daemon-url"), "{error}");
+    assert!(error.message.ends_with("Two banks: A, B"), "{error}");
+}
+
+#[test]
 fn client_origin_never_displaces_local_or_explicit_authority() {
     let home = seams::private_scratch("client-origin").unwrap();
     fs::create_dir(home.join("pseudolife")).unwrap();

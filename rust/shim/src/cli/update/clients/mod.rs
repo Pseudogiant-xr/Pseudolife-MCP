@@ -1,4 +1,5 @@
 //! Native client update ladder; user approvals remain user-owned.
+pub(super) mod address;
 mod antigravity;
 mod autostart;
 #[cfg(test)]

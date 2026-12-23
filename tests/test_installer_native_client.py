@@ -1807,9 +1807,9 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
         url, elsewhere = (f"http://127.0.0.1:{server.server_port}" for server in (bank, other))
         docker = {}  # No Docker: the environment has no PATH.
 
-        def update(expected=0, scope=("--clients-only",)):
-            result = subprocess.run([str(REAL), "update", *scope, "--tag", version,
-                                     "--daemon-url", url, "--json"],
+        def update(expected=0, scope=("--clients-only",), address=True):
+            result = subprocess.run([str(REAL), "update", *scope, "--tag", version, "--json",
+                                     *(("--daemon-url", url) if address else ())],
                                     env={**env, "PSEUDOLIFE_NATIVE_ARCHIVE_URL": url, **docker},
                                     cwd=home, capture_output=True, text=True, timeout=300)
             assert result.returncode == expected, result.stdout + result.stderr
@@ -1890,8 +1890,11 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
             assert config.read_bytes() == settled
             # Docker for other work, without the bank's container.
             docker = {"PSEUDOLIFE_DOCKER": str(program)}
-            write(guide)
-            assert update()["state"] == "completed"
+            for scope in (("--clients-only",), ()):
+                write(guide)
+                assert update(scope=scope)["state"] == "completed"
+                # Without an address: the one its clients name.
+                assert update(scope=scope, address=False)["state"] == "current"
             # The bank's own host: the token its container runs with.
             gemini.unlink()
             serve(secrets.token_hex(24))

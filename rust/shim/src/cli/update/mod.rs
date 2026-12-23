@@ -18,6 +18,7 @@ mod unattended;
 mod windows_job;
 
 use super::lease::lock as os_lock;
+use clients::address::Named;
 pub(crate) use clients::stale_hook_approval_notice;
 pub(crate) use options::Options;
 use seams::{Environment, compose_args, compose_environment, display, stamp, tree_state};
@@ -306,6 +307,10 @@ type CommandProbe = fn(&[String]) -> (i32, String);
 pub(crate) type CommandScript = Box<dyn Fn(&[String]) -> (i32, String) + Send + Sync>;
 
 pub(crate) struct Update {
+    /// Why the clients' registrations gave no address, for a later error.
+    no_address: Option<String>,
+    #[cfg(test)]
+    clients_probe: Option<Named>,
     pub o: Options,
     pub report: Report,
     pub docker: String,
@@ -600,6 +605,9 @@ impl Update {
             handover_port: 5432,
             ownership_changes: vec![],
             archive_with_helper: false,
+            no_address: None,
+            #[cfg(test)]
+            clients_probe: None,
             tunnel_probe: tunnel_guard::probe,
             tunnel_checked: false,
             tunnel_refused: None,
@@ -865,11 +873,16 @@ impl Update {
             return Ok("client".into());
         }
         let tier = self.detect_tier();
-        if !self.o.clients_only
-            || self.o.origin != options::Origin::Default
-            || matches!(&tier, Ok(t) if t == "docker")
-        {
+        if self.o.origin != options::Origin::Default || matches!(&tier, Ok(t) if t == "docker") {
             return tier;
+        }
+        if !self.o.clients_only {
+            // A silent Docker may hold the bank, and a check asks no bank.
+            return if tier.is_err() || self.o.check {
+                tier
+            } else {
+                self.address_from_clients(tier)
+            };
         }
         // A local container wins. Only the client health probe needs the
         // saved origin. Never import a credential or change the process env.
@@ -888,7 +901,7 @@ impl Update {
             codex::resolved_path(&path).map_err(|_| UpdateError::usage(
                 "The saved Codex connection path is broken or unavailable. Restore the target or retry with --daemon-url http(s)://<host>:<port> for the intended daemon. Nothing was changed",
             ))?;
-            return tier;
+            return self.address_from_clients(tier);
         };
         let origin = codex::validated_daemon_url(&url).map_err(|_| invalid())?;
         let parsed = reqwest::Url::parse(&origin).map_err(|_| invalid())?;
@@ -903,6 +916,40 @@ impl Update {
         self.o.daemon_url = origin;
         self.o.origin = options::Origin::Saved;
         Ok("client".into())
+    }
+    /// For a client machine that was given no address: the one address all its
+    /// clients name. Otherwise everything stays as it was, and the error that
+    /// follows says what was found.
+    fn address_from_clients(&mut self, tier: Result<String>) -> Result<String> {
+        match self.clients_address() {
+            Named::One(url) => {
+                let known = crate::cli::installer::antigravity::same_bank(
+                    &url,
+                    crate::daemon_url::DEFAULT_URL,
+                );
+                if known || (tier.is_err() && crate::daemon_url::is_loopback(&url)) {
+                    return tier;
+                }
+                self.o.daemon_url = url;
+                self.o.origin = options::Origin::Saved;
+                Ok("client".into())
+            }
+            Named::Not(found) => {
+                self.no_address = Some(found);
+                tier
+            }
+        }
+    }
+    fn clients_address(&self) -> Named {
+        #[cfg(test)]
+        if let Some(named) = &self.clients_probe {
+            return named.clone();
+        }
+        // A test never reads this account's own registrations.
+        if cfg!(test) {
+            return Named::Not("No client was asked".into());
+        }
+        clients::address::named()
     }
     pub fn target_version(&mut self) -> Result<Option<String>> {
         if self.o.tag.is_none()
@@ -1399,7 +1446,14 @@ impl Update {
             )));
         }
         let health = self.daemon_health();
-        let target = client_release_target(health.as_ref(), self.o.tag.as_deref())?;
+        let target = client_release_target(health.as_ref(), self.o.tag.as_deref()).map_err(
+            |mut error| {
+                if let Some(found) = self.no_address.as_ref().filter(|_| health.is_none()) {
+                    error.message = format!("{}. {found}", error.message);
+                }
+                error
+            },
+        )?;
         let current = health.as_ref().and_then(|h| h["version"].as_str());
         self.refuse_downgrade(current, &target)?;
         self.refuse_checkout_shadow(&target)?;

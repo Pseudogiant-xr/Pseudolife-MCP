@@ -8,7 +8,7 @@
 //! that names another bank leaves the entry alone. Antigravity's own entry is
 //! never a source. The step runs last and touches no other client's file.
 use super::super::{DAEMON_CONTAINER, Update, engine, seams, truthy};
-use super::result;
+use super::{address, result};
 use crate::cli::installer::antigravity::{
     self as entry, Caller, Credential, Done, Entry, Pair, Refusal, Seen, Setup, read_token,
     same_bank,
@@ -150,14 +150,7 @@ fn voice(
     item: &Value,
     ambient: Option<&str>,
 ) -> Result<Voice, String> {
-    let who = match client {
-        "claude-code" => "Claude Code",
-        "claude-desktop" => "Claude Desktop",
-        "gemini" => "Gemini CLI",
-        "codex" => "Codex",
-        other => other,
-    }
-    .to_owned();
+    let who = address::client_name(client).to_owned();
     let unreadable = || format!("the address in {who}'s registration cannot be read");
     let text = |value: &Value| {
         value
@@ -166,12 +159,8 @@ fn voice(
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
+    let named = address::address(item).map_err(|()| unreadable())?;
     if item.get("command").is_none() {
-        let address = ["url", "httpUrl"].iter().find_map(|key| text(&item[*key]));
-        let parsed = address
-            .and_then(|url| reqwest::Url::parse(&url).ok())
-            .filter(|url| matches!(url.scheme(), "http" | "https"))
-            .ok_or_else(unreadable)?;
         let bearer = ["headers", "http_headers"]
             .iter()
             .filter_map(|key| item[*key].as_object())
@@ -185,13 +174,12 @@ fn voice(
                 bearer.then(|| token.trim().to_owned())
             });
         return Ok(Voice {
-            url: parsed.origin().ascii_serialization(),
+            url: named.ok_or_else(unreadable)?,
             who,
             token: bearer.map_or(Held::None, |token| Held::Compared(token, MCP_ONLY)),
         });
     }
     let env = &item["env"];
-    let named = text(&env["PSEUDOLIFE_MCP_DAEMON_URL"]);
     let url = named
         .as_deref()
         .or(ambient)
