@@ -472,7 +472,9 @@ for `gpt-6.1-terra`; if it refuses the installed CLI a model, the dream-stall
 line says so and names the update. Start the shim again after you update the
 CLI: one that is already running can stay on the old one, as on Windows,
 where the official installer puts each version in a folder of its own. An
-autostart does that when you restart the computer and sign in.
+autostart does that when you restart the computer and sign in. If the line
+still names an old CLI after that, the autostart has the CLI's old place
+saved: run the installer again, or `install-autostart` if you made it by hand.
 
 - The Codex CLI shim of this release serves the successor itself.
 - A shim from an earlier release may keep running, whatever started it: its
@@ -508,10 +510,10 @@ for a shim from an earlier release that keeps running.
   place of `gpt-5.6-terra`, `gpt-6.2-sol` in place of `gpt-5.6-sol`. The
   primary's model is on the Console's **Dreamer** card, a judge's under
   `memory.deep_dream`. In the `openai-fallback` mode dreams stay on the
-  fallback while the shim's `/health` fails, so start the shim again with the
-  successor as its own model too (`--model`). They also stay there while the
-  gateway refuses `/health` without the key: the daemon's health check
-  carries none.
+  fallback while the shim's `/health` fails. When it fails because the shim
+  was started with a retired model, start it again with the successor as its
+  own model (`--model`). Dreams also stay there while the gateway refuses
+  `/health` without the key: the daemon's health check carries none.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so
