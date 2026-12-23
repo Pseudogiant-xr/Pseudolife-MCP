@@ -202,6 +202,26 @@ fn antigravity_retries_marker_cleanup_before_restarting_publication() {
     check_antigravity_recovery(&path).unwrap();
 }
 
+/// An empty file counts as no settings, and is still a file: what Antigravity
+/// saves into it before or during the write wins.
+#[test]
+fn a_save_into_an_empty_antigravity_config_is_never_replaced() {
+    let f = Fixture::new();
+    let path = f.0.join("mcp_config.json");
+    crate::board::state::atomic_create(&path, b"").unwrap();
+    let save = || fs::write(&path, b"first server").unwrap();
+    let error = write_checked(&path, b"", b"after", save, true).unwrap_err();
+    assert!(error.contains("Antigravity saved changes"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"first server");
+    let error = write_antigravity(&path, b"", b"after").unwrap_err();
+    assert!(error.contains("changed during the edit"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"first server");
+    fs::write(&path, b"").unwrap();
+    write_antigravity(&path, b"", b"after").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"after");
+    check_antigravity_recovery(&path).unwrap();
+}
+
 #[test]
 fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one() {
     let f = Fixture::new();

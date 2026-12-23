@@ -1731,6 +1731,166 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             bank.shutdown()
 
 
+def test_an_empty_antigravity_config_holds_no_settings(tmp_path, monkeypatch):
+    """Antigravity leaves `mcp_config.json` empty until the first server is
+    added: setup writes its entry and `update` goes on (#2538). A custom entry
+    gets a text whose steps work as printed."""
+    import json
+    import secrets
+
+    from rust.ci import release_version
+    from tests.client_credentials_fixture import write_token_file
+    from tests.test_installer_existing_upgrade_native import _fixture_env
+    import time
+
+    if os.name == "nt":
+        from tests.test_installer_client_only_ps_native import _copy_repo
+    else:
+        from tests.test_installer_client_only_native import _copy_repo
+    tmp_path = tmp_path.resolve()
+    if REAL is None:
+        candidate = os.environ.get("PSEUDOLIFE_RUST_BINARY")
+        if not candidate:
+            pytest.skip("requires the built native shim")
+        monkeypatch.setattr("tests.test_installer_native_client.REAL", Path(candidate).resolve())
+    version = release_version.read(ROOT)
+    monkeypatch.setattr("tests.test_installer_native_client.VERSION", version)
+    repo = _copy_repo(tmp_path)
+    env = installer_sandbox.layout(_fixture_env(tmp_path), tmp_path)
+    home = tmp_path / "home"
+    launcher = Path(env["PSEUDOLIFE_SHIM_LAUNCHER"])
+    release = tmp_path / "release"
+    _release(release, real=True)
+    system = ["/usr/bin", "/bin"]
+    if os.name == "nt":
+        env["PROCESSOR_ARCHITECTURE"] = os.environ["PROCESSOR_ARCHITECTURE"]
+        system = [str(Path(env["SystemRoot"]) / "System32")]
+    env.update(PATH=os.pathsep.join([str(launcher.parent), *system]), PSEUDOLIFE_NATIVE_ARCHIVE_URL=str(release))
+    config = home / ".gemini/config/mcp_config.json"
+    config.parent.mkdir(parents=True)
+    gemini = home / ".gemini/settings.json"
+    token = tmp_path / "bank.token"
+    secret = secrets.token_hex(24)
+    write_token_file(token, secret)
+    name = "pseudolife-memory"
+
+    class Bank(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            asset = release / self.path.lstrip("/")
+            if self.path == "/health":
+                status, data = 200, json.dumps({"status": "ok", "version": version, "auth": True}).encode()
+            elif self.path.count("/") == 1 and asset.is_file():
+                status, data = 200, asset.read_bytes()
+            else:
+                status, data = (200, b"[]") if self.headers.get("Authorization") == f"Bearer {secret}" else (401, b"{}")
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Bank) as bank:
+        threading.Thread(target=bank.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{bank.server_port}"
+
+        def update():
+            result = subprocess.run([str(REAL), "update", "--clients-only", "--tag", version, "--daemon-url", url,
+                                     "--reinstall", "--json"],
+                                    env={**env, "PSEUDOLIFE_NATIVE_ARCHIVE_URL": url,
+                                         "PSEUDOLIFE_DOCKER": str(home / "missing-docker")},
+                                    cwd=home, capture_output=True, text=True, timeout=300)
+            return result.returncode, json.loads(result.stdout)["clients"]["shim"]
+
+        def install(expected=0):
+            """The whole installer for Antigravity alone; what it printed."""
+            if os.name == "nt":
+                args = [shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File",
+                        str(repo / "ops/install-native.ps1"), "-ClientOnly", "-DaemonUrl", url, "-TokenFile",
+                        str(token), "-Client", "antigravity", "-ClientUpdateSchedule", "no", "-Yes", "-NoArt"]
+            else:
+                args = [BASH, str(repo / "ops/install-native.sh"), "--client-only", "--daemon-url", url,
+                        "--token-file", str(token), "--client", "antigravity", "--client-update-schedule", "no",
+                        "--yes", "--no-art"]
+            result = installer_sandbox.run(args, env=env, root=tmp_path, capture_output=True, text=True,
+                                           stdin=subprocess.DEVNULL, timeout=300)
+            output = result.stdout + result.stderr
+            leaked = secret in output
+            assert not leaked
+            assert result.returncode == expected, output
+            return output
+
+        def entry():
+            return json.loads(config.read_text(encoding="utf-8"))["mcpServers"][name]
+
+        def leave(blank, age=60):
+            """The file as Antigravity left it `age` seconds ago."""
+            config.write_bytes(blank)
+            os.utime(config, (time.time() - age,) * 2)
+
+        def step():
+            result = subprocess.run(
+                [str(REAL), "installer", "credentials", "antigravity", "--command", str(launcher), "--config",
+                 str(config), "--daemon-url", url, "--token-file", str(token)],
+                env=env, capture_output=True, text=True, timeout=30)
+            return json.loads(result.stdout)
+
+        try:
+            # Emptied this moment: Antigravity can be saving its servers. (Its
+            # time lies ahead, so that a slow machine sees it the same way.)
+            leave(b"", age=-3600)
+            assert step()["status"] == "failed" and config.read_bytes() == b""
+            mark = b"\xef\xbb\xbf"
+            for blank in (b"", b" \r\n\t", mark, mark + b"\n"):
+                # No other app: nothing is registered, and nothing failed.
+                leave(blank)
+                code, shim = update()
+                assert (code, shim["state"]) == (0, "not-registered"), (blank, shim)
+                assert config.read_bytes() == blank
+                assert step() == {"status": "registered"}, blank
+                assert entry()["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] == url
+            # With another app, the unused runtimes can go as well.
+            gemini.write_text(json.dumps({"mcpServers": {name: {"command": str(launcher)}}}), encoding="utf-8")
+            leave(b"")
+            code, shim = update()
+            assert (code, shim["state"]) == (0, "installed:" + version), shim
+            assert not shim["pruned"].get("error"), shim
+            # Not while the entry that names one may be on its way back.
+            leave(b"", age=-3600)
+            code, shim = update()
+            assert (code, shim["state"]) == (0, "installed:" + version), shim
+            assert "not valid JSON" in str(shim["pruned"]["error"]), shim
+            # Another app's empty file can be a damaged one.
+            gemini.write_bytes(b"")
+            assert update()[1]["state"] == "failed"
+            gemini.unlink()
+            # Something else that is no JSON is still refused.
+            config.write_bytes(b"{")
+            assert update()[1]["state"] == "failed"
+
+            leave(b"")
+            assert "Google Antigravity: registered" in install()
+            assert Path(entry()["command"]) == launcher
+
+            data = json.loads(config.read_text(encoding="utf-8"))
+            data["mcpServers"]["other"] = {"command": "other"}
+            data["mcpServers"][name]["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] = "http://127.0.0.1:9"
+            config.write_text(json.dumps(data), encoding="utf-8")
+            custom = config.read_bytes()
+            output = install(expected=5)
+            assert "Nothing to do if Antigravity reaches your bank. Otherwise remove the pseudolife-memory entry" in output
+            assert "then rerun" not in output, output
+            assert config.read_bytes() == custom
+            # As printed: without the entry, the installer again.
+            del data["mcpServers"][name]
+            config.write_text(json.dumps(data), encoding="utf-8")
+            assert "Google Antigravity: registered" in install()
+            assert entry()["env"]["PSEUDOLIFE_MCP_DAEMON_URL"] == url
+        finally:
+            bank.shutdown()
+
+
 def _update_board(registered, env, root, missing=False):
     import json
     import queue
