@@ -30,6 +30,9 @@ KNOWN = {
             "read::rerank::tests::rerank_dump",
             "slots::tests::full_docs_corpus",
         ),
+        "by hand: pg_tls.py compares it with libpq on a PostgreSQL container it starts": (
+            "storage::tls_tests::disposable_postgres_tls_matrix",
+        ),
         "a known defect, until #2357 is fixed": (
             "stores::cortex_write::tests::a_shorter_value_that_reorders_its_numbers_is_not_an_echo",
         ),
