@@ -75,8 +75,6 @@ LIVE_INVOCATIONS = (
     # relative to it.
     re.compile(r"(?:rust/)?daemon/harness/(?:run|graph_store|principals|dream_cursors)\.py\s+(?:live|mutants|oracle)\b"),
     re.compile(r"(?:rust/)?daemon/harness/(?:mcp_ci|mcp_binding_sweep|mcp_run)\.py\b"),
-    re.compile(r"rust/ci/body_evidence\.py\s+run\b"),
-    re.compile(r"rust/ci/body_oracle\.py\b"),
     re.compile(r"rust/ci/run_coverage\.py\s+--(?:suite|source-shard)\b"),
     # The CLI harness without an exact --golden (--golden-dir is not one),
     # by path or as a module; a recording from the oracle; the in-process

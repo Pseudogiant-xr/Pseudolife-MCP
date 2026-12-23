@@ -14,9 +14,9 @@ import threading
 import time
 import uuid
 
-from mirror.seed import mirror_config
 from profile_bank import (PORT, SLOT, SOURCE, DaemonExit, call, elapsed, hooks, session, step, workload,
                           write_samples)
+from profile_bank_copy import offline_config
 from profile_seed import new_queries
 import profile_trace
 
@@ -46,7 +46,7 @@ class Extractor(BaseHTTPRequestHandler):
 def environment(root, models, runtime, reranker):
     data = root / "data"
     data.mkdir(mode=0o700)
-    config = mirror_config({"memory": {"reranker": {"enabled": reranker == "on"}}})
+    config = offline_config({"memory": {"reranker": {"enabled": reranker == "on"}}})
     config["memory"]["dream"]["eligible_sources"] = [SOURCE]
     config["updates"].update(unattended_clients=False, unattended_daemon=False)
     (data / "config.yaml").write_text(json.dumps(config))
