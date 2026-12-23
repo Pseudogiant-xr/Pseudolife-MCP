@@ -573,15 +573,28 @@ impl Soft {
         out
     }
 
-    /// An assertion over `payload`'s challenge, its counter one past the
-    /// last, from `origin`.
-    fn assertion(&mut self, payload: &str, origin: &str) -> Value {
+    /// What `navigator.credentials.get` answers a page at `origin` that
+    /// passes on the daemon's `publicKey` options: an assertion over the
+    /// challenge and the `rpId` in them, its counter one past the last. A
+    /// browser never sees the payload behind the challenge, so neither does
+    /// this: a daemon that serves a wrong challenge signs nobody in here.
+    fn assertion(&mut self, options: &Value, origin: &str) -> Value {
+        let offered = json!({"type": "public-key", "id": self.id()});
+        assert!(
+            options["allowCredentials"]
+                .as_array()
+                .is_some_and(|keys| keys.contains(&offered)),
+            "the browser is not offered this key: {options}"
+        );
         self.sign_count += 1;
-        let challenge = Sha256::digest(payload.as_bytes());
+        let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(options["challenge"].as_str().expect("a challenge"))
+            .expect("base64url without padding");
         let client = json!({"type": "webauthn.get", "challenge": b64(&challenge),
             "origin": origin, "crossOrigin": false})
         .to_string();
-        let mut auth = Sha256::digest(RP_ID.as_bytes()).to_vec();
+        let rp_id = options["rpId"].as_str().expect("an rpId");
+        let mut auth = Sha256::digest(rp_id.as_bytes()).to_vec();
         auth.push(0x05);
         auth.extend_from_slice(&self.sign_count.to_be_bytes());
         let mut signed = auth.clone();
@@ -687,9 +700,11 @@ async fn sign_in(app: &Arc<App>, body: &Value) -> (u16, Value) {
     (status, out)
 }
 
+/// What the page posts back: the payload and its MAC as they came, and the
+/// assertion over the options that came with them.
 fn signed(issued: &Value, soft: &mut Soft, origin: &str) -> Value {
-    let payload = issued["payload"].as_str().unwrap();
-    json!({"payload": payload, "mac": issued["mac"], "assertion": soft.assertion(payload, origin)})
+    json!({"payload": issued["payload"], "mac": issued["mac"],
+        "assertion": soft.assertion(&issued["publicKey"], origin)})
 }
 
 #[tokio::test]
@@ -1198,3 +1213,7 @@ async fn db_a_revoke_the_browser_abandons_still_signs_the_keys_browsers_out() {
     )
     .await;
 }
+
+// -- what a challenge is good for -------------------------------------------------
+
+mod challenges;
