@@ -1159,9 +1159,10 @@ impl Names {
     }
 }
 
-/// The rule behind the refusals, for every name that can be unknown or equal
-/// to another: JM14 for two votes, JM18 for three, and "Distinct models" in
-/// the guide, which lets the first two of three share a model.
+/// The rule behind the refusals. Each judge's answer is unknown once, and
+/// each name of the last judge is equal to an earlier judge's once: JM14 for
+/// two votes, JM18 for three, and "Distinct models" in the guide, which lets
+/// the first two of three share a model.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn votes_count_only_from_known_and_different_models() {
