@@ -811,10 +811,40 @@ const RECENT_STATE: &str = "pseudolife_lite_state-20200102-000000.tar.gz";
 
 #[test]
 fn a_data_directory_backup_never_rotates_out_its_own_archive() {
-    for days in ["0", "-1"] {
+    for days in ["0", "-0"] {
         assert_keep_days("own-state", None, days, &[OLD_STATE, RECENT_STATE]);
     }
-    assert_keep_days("own-state", None, "1", &[OLD_STATE]);
+    for days in ["1", "0.5"] {
+        assert_keep_days("own-state", None, days, &[OLD_STATE]);
+    }
+}
+
+/// `--keep-days -7`, typed for 7, removed every earlier backup.
+#[test]
+fn a_keep_days_below_zero_is_refused_before_anything_changes() {
+    let home = Home::new("keep-below-zero");
+    let bank = home.path().join("bank");
+    let backups = bank.join("backups");
+    fs::create_dir_all(&backups).unwrap();
+    let month_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 86400);
+    for name in [OLD_DUMP, OLD_STATE, RECENT_DUMP, RECENT_STATE] {
+        let file = fs::File::create(backups.join(name)).unwrap();
+        file.set_modified(month_ago).unwrap();
+    }
+    for (keep, value) in [
+        (&["--keep-days", "-7"][..], "-7"),
+        (&["--keep-days=-7"], "-7"),
+        (&["--container", "bank", "--keep-days=-7"], "-7"),
+        (&["--keep-days=-inf"], "-inf"),
+        (&["--keep-days=nan"], "nan"),
+    ] {
+        let output = run(home.path(), &[&["--data-dir", &text(&bank)], keep].concat());
+        assert_eq!(output.status.code(), Some(2), "{keep:?}: {output:?}");
+        let said = String::from_utf8(output.stderr).unwrap();
+        let expected = format!("argument --keep-days: must be 0 or more: '{value}'");
+        assert!(said.contains(&expected), "{keep:?}: {said}");
+        assert_eq!(fs::read_dir(&backups).unwrap().count(), 4, "{keep:?}");
+    }
 }
 
 #[cfg(unix)]
@@ -826,10 +856,8 @@ fn a_database_backup_never_rotates_out_its_own_pair() {
     fs::write(&fake, "#!/bin/sh\necho 'SELECT 1;'\n").unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     let database = Some(tools.path());
-    for days in ["0", "-1"] {
-        let rotated = [OLD_DUMP, RECENT_DUMP, OLD_STATE, RECENT_STATE];
-        assert_keep_days("own-pair", database, days, &rotated);
-    }
+    let rotated = [OLD_DUMP, RECENT_DUMP, OLD_STATE, RECENT_STATE];
+    assert_keep_days("own-pair", database, "0", &rotated);
     assert_keep_days("own-pair", database, "1", &[OLD_DUMP, OLD_STATE]);
 }
 

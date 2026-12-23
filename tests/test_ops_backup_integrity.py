@@ -156,7 +156,7 @@ MIRROR_SCENARIOS: dict[str, tuple[int | None, int | None]] = {
 # sorts above every stamp.
 OWN_FILES_SCENARIOS: dict[str, tuple[int, int | None]] = {
     "own_keep_0": (0, None),
-    "own_keep_negative": (-1, None),
+    "own_keep_negative": (-7, None),
     "own_keep_1": (1, None),
     "own_mirror_keep_1_tagged": (7, 1),
     # Every copy to the mirror cut short (a full disk, a share that drops out).
@@ -766,11 +766,11 @@ def _earlier_and_own(directory: Path) -> tuple[set[str], set[str]]:
     return names & staged, names - staged
 
 
-@pytest.mark.parametrize("name", list(OWN_FILES_SCENARIOS))
+@pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS if n != "own_keep_negative"])
 def test_a_run_never_removes_the_files_it_wrote(backup, name):
-    """``-KeepDays 0`` or a negative one, and a mirror count filled by dumps
-    whose names sort above every stamp, used to remove this run's files too,
-    after printing them as written and with exit 0."""
+    """``-KeepDays 0``, and a mirror count filled by dumps whose names sort
+    above every stamp, used to remove this run's files too, after printing
+    them as written and with exit 0."""
     res, out_dir, mirror = backup(name)
     assert res.returncode == 0, res.detail()
     assert "failed_copy" in name or "mirror failed" not in res.stdout + res.stderr, res.detail()
@@ -790,11 +790,13 @@ def test_rotation_still_removes_what_is_older_than_keep_days(backup):
         assert earlier == _kinds(LATER_STAMP), directory.name + res.detail()
 
 
-def test_a_negative_keep_days_removes_only_earlier_backups(backup):
+def test_a_negative_keep_days_is_refused_before_anything_changes(backup):
+    """-7, typed for 7, removed every earlier backup in both folders."""
     res, out_dir, mirror = backup("own_keep_negative")
+    assert res.returncode != 0 and "-7" in res.stderr, res.detail()
     for directory in (out_dir, mirror):
-        earlier, _ = _earlier_and_own(directory)
-        assert earlier == set(), directory.name + res.detail()
+        names = {p.name for p in directory.iterdir()}
+        assert names == _kinds(AGED_STAMP) | _kinds(LATER_STAMP), directory.name + res.detail()
 
 
 def test_a_tagged_mirror_dump_does_not_displace_the_new_copy(backup):
