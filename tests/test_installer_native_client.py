@@ -1868,7 +1868,7 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
                 "import json, os, sys\n"
                 f"container = json.loads(open({str(running)!r}, encoding='utf-8').read())\n"
                 "here = 'npipe:////./pipe/docker_engine' if sys.platform == 'win32' else 'unix:///run/docker.sock'\n"
-                "if sys.argv[1:] == ['inspect', 'pseudolife-mcp-daemon']:\n"
+                "if sys.argv[1:] == ['--host', here, 'inspect', 'pseudolife-mcp-daemon']:\n"
                 "    print(json.dumps(container))\n"
                 "elif sys.argv[1:3] == ['context', 'inspect']:\n"
                 f"    print('ssh://elsewhere' if os.path.exists({str(tmp_path / 'remote')!r}) else here)\n"

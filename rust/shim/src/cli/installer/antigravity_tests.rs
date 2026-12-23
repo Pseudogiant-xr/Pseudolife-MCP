@@ -75,6 +75,7 @@ impl Home {
             credential,
             base: local_token_base(&config).unwrap(),
             caller,
+            seen: None,
         }
         .apply_with(before_write)
     }

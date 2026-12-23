@@ -369,7 +369,10 @@ fn open_token_checked(
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
+        // Opening a FIFO without a writer would wait for one before the check
+        // below can refuse it. A regular file ignores NONBLOCK.
+        use rustix::fs::OFlags;
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
     }
     #[cfg(windows)]
     {
@@ -486,6 +489,25 @@ mod auth_private_state {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A FIFO nobody writes to must be refused, not waited for.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_place_of_a_token_file_is_refused_at_once() {
+        let path = std::env::temp_dir().join(format!("credential-fifo-{}", uuid::Uuid::new_v4()));
+        let made = std::process::Command::new("mkfifo")
+            .args(["-m", "600"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (done, answer) = std::sync::mpsc::channel();
+        let fifo = path.clone();
+        std::thread::spawn(move || done.send(open_token(&fifo).is_err()));
+        let refused = answer.recv_timeout(std::time::Duration::from_secs(10));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(refused, Ok(true));
+    }
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     #[test]

@@ -602,6 +602,7 @@ fn antigravity(options: &Options) -> Result<Value, String> {
             None => antigravity::local_token_base(config)?,
         },
         caller: Caller::Installer,
+        seen: None,
     }
     .apply()
     .map_err(antigravity::Refusal::into_text)?;
