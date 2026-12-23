@@ -59,6 +59,17 @@ credentials and requires deliberate rebinds.
    state file. Wake remains off until separately requested at adapter launch;
    restoring a backup never grants live delivery by itself.
 
+An address you do not rebind keeps its restored mail: a session that comes back
+in the same T3 Code thread does not take that mail over. After a rebind the
+ordinary rules hold for the address again, so a new session that takes its
+thread also takes over its unread mail from other sessions (see "A thread's
+earlier address" under
+[Sessions run in T3 Code](configuration.md#sessions-run-in-t3-code)). If you
+rebind an address only after a new session took its thread, the two are not
+linked, and its mail waits for the adapter that uses its state file. An address
+that the backup already held as a thread's earlier address is linked again by
+the rebind, whenever you do it.
+
 ## A move is not a restore
 
 `pseudolife-mcp move` ([moving a bank](remote-bank.md#moving-a-bank))
