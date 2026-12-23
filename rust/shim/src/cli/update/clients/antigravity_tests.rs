@@ -545,12 +545,13 @@ fn addresses_are_one_bank_only_by_scheme_host_and_port() {
 #[test]
 fn a_remote_docker_engine_is_not_this_machines() {
     for (endpoint, here) in [
-        ("unix:///var/run/docker.sock", true),
-        ("npipe:////./pipe/dockerDesktopLinuxEngine", true),
-        ("npipe:////server/pipe/docker_engine", false),
-        ("ssh://user@bank.example.com", false),
-        ("tcp://127.0.0.1:2375", false),
-        ("", false),
+        ("unix:///var/run/docker.sock", Some(true)),
+        ("npipe:////./pipe/dockerDesktopLinuxEngine", Some(true)),
+        ("npipe:////server/pipe/docker_engine", None),
+        ("ssh://user@bank.example.com", Some(false)),
+        ("tcp://10.0.0.7:2375", Some(false)),
+        ("tcp://127.0.0.1:2375", None),
+        ("", None),
     ] {
         assert_eq!(on_this_machine(endpoint), here, "{endpoint}");
     }

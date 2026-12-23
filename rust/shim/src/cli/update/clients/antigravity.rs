@@ -90,9 +90,14 @@ fn published(ports: &Value, url: &str) -> Option<String> {
     }
 }
 
-/// Whether a Docker endpoint is a socket or named pipe of this machine.
-fn on_this_machine(endpoint: &str) -> bool {
-    endpoint.starts_with("unix://") || endpoint.starts_with("npipe:////./pipe/")
+/// Whether a Docker endpoint is this machine's, by its socket or named pipe;
+/// `None` when it does not say, as for a loopback port that may be a tunnel.
+fn on_this_machine(endpoint: &str) -> Option<bool> {
+    if endpoint.starts_with("unix://") || endpoint.starts_with("npipe:////./pipe/") {
+        return Some(true);
+    }
+    let host = reqwest::Url::parse(endpoint).ok()?.host_str()?.to_owned();
+    (!crate::daemon_url::is_loopback(&format!("http://{host}"))).then_some(false)
 }
 
 /// The bank in the container `running` describes, when `url` is its own
@@ -431,7 +436,13 @@ fn step(
                     && known.token.is_some()
                     && Some(&known.token) != held.as_ref()
             });
-            if readable && !differs {
+            // A token that still works is nobody's to replace.
+            let works = || {
+                held.as_ref()
+                    .and_then(Option::as_ref)
+                    .is_some_and(|token| probe.accepts(&pair.url, token) == Answer::Accepted)
+            };
+            if readable && (!differs || works()) {
                 return Some(current(pair));
             }
             known
@@ -443,10 +454,6 @@ fn step(
     });
     let (url, credential) = match bank {
         Ok(bank) => bank,
-        // Another client's token was refused; our own copy still stands.
-        Err(Missing::Unknown(_)) if held.is_some_and(|held| held.is_some()) => {
-            return Some(result("current", "Antigravity keeps its own token file"));
-        }
         Err(Missing::Unknown(why)) => return Some(result("left", why)),
         Err(Missing::Unanswered(why)) => return Some(result("failed", why)),
     };
@@ -499,10 +506,20 @@ impl Update {
             // A remote engine publishes its ports on its own machine.
             let (code, endpoint) =
                 self.docker_call(&["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"]);
-            if code != 0 || !on_this_machine(endpoint.trim()) {
-                return None;
+            let bank = local(&running, &self.o.daemon_url)?;
+            match on_this_machine(endpoint.trim()).filter(|_| code == 0) {
+                Some(true) => Some(bank),
+                Some(false) => None,
+                // Its container may be the bank here, so no other client's
+                // token stands in for the one it names.
+                None => Some(Local {
+                    token: Err(format!(
+                        "Docker did not say whether the bank at {} runs on this machine",
+                        bank.url
+                    )),
+                    ..bank
+                }),
             }
-            local(&running, &self.o.daemon_url)
         };
         step(&config, &layout, local, voices, &Http)
     }
