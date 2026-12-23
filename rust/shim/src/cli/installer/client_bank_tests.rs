@@ -595,7 +595,14 @@ fn a_file_another_entry_uses_for_another_bank_is_not_filled() {
         home.register(other, &shim(Some(OTHER), Some(&shared)));
         let message = home.elsewhere("claude-code");
         assert!(message.contains(label(other)), "{message}");
-        assert!(message.contains(&format!("--client {other} ")), "{message}");
+        // `connect` cannot write every entry of Antigravity, and this run is
+        // about another app: that entry stays with its bank.
+        if other == "antigravity" {
+            assert!(message.contains("a token file of its own"), "{message}");
+            assert!(!message.contains("connect "), "{message}");
+        } else {
+            assert!(message.contains(&format!("--client {other} ")), "{message}");
+        }
         // The near misses: the same file for this bank, another file there.
         home.register(other, &shim(Some(HERE), Some(&shared)));
         home.here("claude-code");

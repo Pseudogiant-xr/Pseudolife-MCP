@@ -1162,6 +1162,36 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         }
     }
     let mut created: Vec<PathBuf> = Vec::new();
+    // Claude Desktop's entry under its old name holds up no other app: with
+    // its own login refused here it is a manual step.
+    for at in 0..rows.len() {
+        let old = rows[at].client == "claude-desktop"
+            && rows[at].key.as_deref() == Some(SERVER)
+            && matches!(rows[at].state, "current" | "change");
+        let mut rest = rows.iter().enumerate();
+        if token_file.is_some()
+            || pairing
+            || !old
+            || !rest.any(|(other, row)| other != at && row.state == "change")
+        {
+            continue;
+        }
+        let auth = auth != Some(J::Bool(false));
+        let Err(cause) = verify(&ctx, &rows[at..=at], auth).await else {
+            continue;
+        };
+        rows[at].state = "manual";
+        rows[at].detail = format!(
+            "the entry under the old name {SERVER} stays as it is: {cause}. To move it: pseudolife-mcp connect {} --read-code --client claude-desktop",
+            crate::cli::installer::antigravity::argument(&url)
+        );
+        report.rows = rows.iter().map(Row::public).collect();
+        // The check at the end asks only about what this run was to move.
+        ctx.clients.retain(|client| *client != "claude-desktop");
+        if !report.warn(format!("claude-desktop: {}", rows[at].detail)) {
+            return Ok(EXIT_STDERR_REFUSED);
+        }
+    }
     if args.read_token
         && let Some(token_file) = &token_file
     {

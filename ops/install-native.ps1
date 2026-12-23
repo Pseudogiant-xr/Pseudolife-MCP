@@ -3981,6 +3981,25 @@ function Install-SelectedClient([string]$selectedClient) {
                         Step "Claude Code registration: added the board token file, daemon URL and state directory in place. Restart Claude Code sessions to load them."
                     }
                     "unchanged" { $claudeCredentialOk = $true }
+                    "elsewhere" {
+                        # Not this bank's address as it is written. The check of
+                        # the client banks reads references too: its line, unless
+                        # the entry is this bank's, and no token for one that is not.
+                        $report = if (-not $ClientOnly) {
+                            try {
+                                $PSNativeCommandUseErrorActionPreference = $false
+                                (Invoke-NativeHelper credentials client-bank --client claude-code --daemon-url $clientDaemonUrl) -join "`n" | ConvertFrom-Json
+                            } catch { $null }
+                        }
+                        if ("$($report.status)" -ne "here") {
+                            $claudeCredentialOk = $true
+                            if ($report.message) {
+                                Step $report.message
+                            } elseif (-not $ClientOnly) {
+                                Write-ClientSetupFailure "claude" $(if ($report.recovery) { "$($report.recovery)" } else { "Claude Code was left as it is: which bank it uses could not be checked. Rerun the installer." })
+                            }
+                        }
+                    }
                 }
             }
             if ((-not $claudeCredentialOk) -and $claudeTokenFile -and ($existingClaude -notmatch 'PSEUDOLIFE_MCP_TOKEN')) {

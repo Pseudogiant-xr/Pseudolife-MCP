@@ -5,5 +5,6 @@
 - Hook settings that an earlier setup left without a registration are cleared first, with a backup, so reinstalling needs no manual step. They stay when a Claude Code project still uses them.
 - A local install refuses `--daemon-url` or `PSEUDOLIFE_MCP_DAEMON_URL` with an address on this machine where the new bank does not answer, before it changes anything, and names `--client-only` for the bank that does.
 - A client-only install creates its token file only at a path that no app on this machine uses for another bank. Otherwise it asks for another path before anything changes.
-- `pseudolife-mcp connect` also moves a Claude Desktop entry that still has its old name, `pseudolife-memory`. The next installer run for Claude Desktop gives it the new one.
+- `pseudolife-mcp connect` also moves a Claude Desktop entry that still has its old name, `pseudolife-memory`. The next installer run for Claude Desktop gives it the new one. Without a token that the bank accepts, that entry stays as it is and the other apps go on.
+- When the installer puts a new token into the token file of Claude Code or Gemini CLI, it says to close the app and start it again if it is still open.
 - When Claude Desktop has an entry under both names and each logs in with a token of its own, the installer leaves Claude Desktop as it is and names the command that gives both one token. The other apps are set up as before.

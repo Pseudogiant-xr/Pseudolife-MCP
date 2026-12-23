@@ -536,6 +536,135 @@ fn the_installers_hint_moves_each_app_to_this_bank() {
     }
 }
 
+/// `connect <url> --yes`, which `move` runs too, moves every app with its own
+/// token. Claude Desktop's entry under its old name without one the bank
+/// accepts stays as it is, and never holds up the others.
+#[test]
+fn an_old_desktop_entry_never_holds_up_the_other_apps() {
+    let config = if cfg!(windows) {
+        "AppData/Roaming/Claude/claude_desktop_config.json"
+    } else if cfg!(target_os = "macos") {
+        "Library/Application Support/Claude/claude_desktop_config.json"
+    } else {
+        ".config/Claude/claude_desktop_config.json"
+    };
+    let other = "http://bank.example.com:8765";
+    let home = Home::new();
+    let fixture = daemon_with(
+        r#"{"status": "ok", "auth": true, "version": "0.0.0-fixture"}"#,
+        true,
+    );
+    let gemini = home.0.join(".gemini/settings.json");
+    let desktop = home.0.join(config);
+    for path in [&gemini, &desktop] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    let entry = |env: serde_json::Value| {
+        let entry = serde_json::json!({"command": home.0.join("shim-bin"), "env": env});
+        serde_json::json!({"mcpServers": {"pseudolife-memory": entry}}).to_string()
+    };
+    std::fs::write(
+        &gemini,
+        entry(serde_json::json!({"PSEUDOLIFE_MCP_DAEMON_URL": other})),
+    )
+    .unwrap();
+    let pair = [&fixture.url, "--client", "gemini", "--read-code", "--yes"];
+    let output = home.run(&pair, b"ABCD-EFGH-JKMN\n");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let accepted = home.token_files().remove(0);
+    let refused = home.0.join("refused.token");
+    pseudolife_stdio::board::state::atomic_create(&refused, b"synthetic-refused").unwrap();
+    let old = |file: Option<&Path>| {
+        let mut env = serde_json::json!({"PSEUDOLIFE_WRITER_ID": "claude-desktop",
+            "PSEUDOLIFE_MCP_DAEMON_URL": other});
+        if let Some(file) = file {
+            env["PSEUDOLIFE_MCP_TOKEN_FILE"] = serde_json::json!(file);
+        }
+        entry(env)
+    };
+    let elsewhere = |file: Option<&Path>| {
+        let mut env = serde_json::json!({"PSEUDOLIFE_MCP_DAEMON_URL": other});
+        if let Some(file) = file {
+            env["PSEUDOLIFE_MCP_TOKEN_FILE"] = serde_json::json!(file);
+        }
+        entry(env)
+    };
+    let missing = home.0.join("missing.token");
+    for file in [None, Some(missing.as_path()), Some(refused.as_path())] {
+        std::fs::write(&gemini, elsewhere(Some(&accepted))).unwrap();
+        std::fs::write(&desktop, old(file)).unwrap();
+        let output = home.run(&[&fixture.url, "--yes"], b"");
+        assert_eq!(output.status.code(), Some(0), "{file:?}: {output:?}");
+        let moved = std::fs::read_to_string(&gemini).unwrap();
+        assert!(moved.contains(&fixture.url), "{file:?}: {moved}");
+        assert_eq!(std::fs::read_to_string(&desktop).unwrap(), old(file));
+        let said = text(&output.stderr);
+        let hint = format!(
+            "pseudolife-mcp connect {} --read-code --client claude-desktop",
+            fixture.url
+        );
+        assert!(
+            said.contains("stays as it is") && said.contains(&hint),
+            "{said}"
+        );
+        // Alone it is refused with the reason, as an entry under the new name is.
+        let output = home.run(&[&fixture.url, "--client", "claude-desktop", "--yes"], b"");
+        assert_eq!(output.status.code(), Some(4), "{file:?}: {output:?}");
+    }
+    // Already at this bank with a token it refuses.
+    std::fs::write(&gemini, elsewhere(Some(&accepted))).unwrap();
+    let here = old(Some(&refused)).replace(other, &fixture.url);
+    std::fs::write(&desktop, &here).unwrap();
+    let output = home.run(&[&fixture.url, "--yes"], b"");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        std::fs::read_to_string(&gemini)
+            .unwrap()
+            .contains(&fixture.url)
+    );
+    assert_eq!(std::fs::read_to_string(&desktop).unwrap(), here);
+    // A bank without tokens asks for none.
+    let open = daemon_with(
+        r#"{"status": "ok", "auth": false, "version": "0.0.0-fixture"}"#,
+        true,
+    );
+    std::fs::write(&gemini, elsewhere(None)).unwrap();
+    std::fs::write(&desktop, old(None)).unwrap();
+    let output = home.run(&[&open.url, "--yes"], b"");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        std::fs::read_to_string(&desktop)
+            .unwrap()
+            .contains(&open.url)
+    );
+    // With a token of the bank, its own or a given one, it moves like the others.
+    std::fs::write(&gemini, elsewhere(Some(&accepted))).unwrap();
+    std::fs::write(&desktop, old(Some(&accepted))).unwrap();
+    let output = home.run(&[&fixture.url, "--yes"], b"");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        std::fs::read_to_string(&desktop)
+            .unwrap()
+            .contains(&fixture.url)
+    );
+    std::fs::write(&desktop, old(None)).unwrap();
+    let output = home.run(
+        &[
+            &fixture.url,
+            "--token-file",
+            accepted.to_str().unwrap(),
+            "--yes",
+        ],
+        b"",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        std::fs::read_to_string(&desktop)
+            .unwrap()
+            .contains(&fixture.url)
+    );
+}
+
 /// Claude Desktop's entries under its two names with two logins stay until the
 /// printed command has given both one; the next run makes them one entry.
 #[test]

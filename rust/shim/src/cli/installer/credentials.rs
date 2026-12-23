@@ -391,7 +391,16 @@ fn token_file(principal: &str, path: &Path, still: impl Fn() -> Decision) -> Val
     if exists && read_token(path).ok().flatten().as_deref() == Some(source.as_str()) {
         return json!({"status": "ready", "path": path});
     }
-    fill(&source, path, still)
+    let report = fill(&source, path, still);
+    // Also when the write was published and then reported a failure.
+    if exists && read_token(path).ok().flatten().as_deref() == Some(source.as_str()) {
+        let app = client_bank::label(principal);
+        let _ = writeln!(
+            io::stderr().lock(),
+            "{app}'s token file has a new token. If {app} is still open, close it and start it again."
+        );
+    }
+    report
 }
 
 /// `still` is asked once more after the write: an app that was connected to

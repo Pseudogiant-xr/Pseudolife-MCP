@@ -702,7 +702,7 @@ impl Machine {
                 .iter()
                 .any(|other| other.client == place.client && other.kind == Kind::Shim);
         let remove = match (place.kind, place.client) {
-            (kind, client) if kind == Kind::Shim || registered || client == "antigravity" => {
+            (kind, client) if kind == Kind::Shim || registered => {
                 return format!(
                     "To move it to this bank: pseudolife-mcp connect {} --read-code --client {client} (pseudolife-mcp invite <new name> on this machine prints the code)",
                     super::antigravity::argument(bank.url)

@@ -63,6 +63,10 @@ class Host:
                     + "HOOK_CLAUDE=''\ncase \" $CLIENTS \" in *' claude '*) HOOK_CLAUDE=plugin ;; esac\n"
                     + sh._block("client registration state") + sh._block("client token files")
                     + "printf 'CLIENTS=%s\\n' \"$CLIENTS\"\n" + sh._block("left clients") + result)
+        # The Windows stress workflow supplies its candidate under the harness name.
+        if candidate := os.environ.get("PSEUDOLIFE_RUST_BINARY"):
+            setting = f"PSEUDOLIFE_NATIVE_TEST_BINARY='{Path(candidate).resolve().as_posix()}'\n"
+            body = ("$env:" if self.powershell else "export ") + setting + body
         proc = self.shell.run(body)
         said = proc.stdout + proc.stderr
         leaked = [token for token in (NEW, OLD) if token in said]
@@ -233,6 +237,9 @@ def test_a_first_install_and_a_changed_token_fill_the_files(host):
         proc, said = host.install("claude", "gemini")
         assert proc.returncode == 0, said
         assert "CLIENTS=claude gemini\n" in proc.stdout.replace("\r", "")
+        # Only a file that gets a new token has sessions to close.
+        lines = [line for line in said.splitlines() if "is still open" in line]
+        assert [line.split("'s ")[0] for line in lines] == (["Claude Code", "Gemini CLI"] if token == NEW else [])
         for client in ("claude-code", "gemini"):
             filled = read_token(host.token(client)) == token
             assert filled

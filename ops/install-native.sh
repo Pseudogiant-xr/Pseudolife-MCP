@@ -4158,6 +4158,23 @@ for selected_client in $CLIENTS; do
                     claude_credential_ok=1
                     step "Claude Code registration: added the board token file, daemon URL and state directory in place. Restart Claude Code sessions to load them." ;;
                 *'"unchanged"'*) claude_credential_ok=1 ;;
+                *'"elsewhere"'*)
+                    # Not this bank's address as it is written. The check of the
+                    # client banks reads references too: its line, unless the
+                    # entry is this bank's, and no token for one that is not.
+                    claude_env_output='{}'
+                    [ -n "${CLIENT_ONLY:-}" ] ||
+                        claude_env_output=$(native_helper credentials client-bank --client claude-code --daemon-url "$CLIENT_DAEMON_URL") || true
+                    case "$claude_env_output" in *'"here"'*) ;; *)
+                        claude_credential_ok=1
+                        claude_env_line=$(printf '%s' "$claude_env_output" | native_helper json-field message) || claude_env_line=""
+                        if [ -n "$claude_env_line" ]; then
+                            step "$claude_env_line"
+                        elif [ -z "${CLIENT_ONLY:-}" ]; then
+                            claude_env_line=$(printf '%s' "$claude_env_output" | native_helper json-field recovery) || claude_env_line=""
+                            warn_client_failure claude "${claude_env_line:-Claude Code was left as it is: which bank it uses could not be checked. Rerun the installer.}"
+                        fi ;;
+                    esac ;;
             esac
         fi
         if [ -z "$claude_credential_ok" ] && [ -n "${CLAUDE_TOKEN_FILE:-}" ] &&
