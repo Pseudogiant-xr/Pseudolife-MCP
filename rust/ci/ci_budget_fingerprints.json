@@ -3,7 +3,7 @@
   "workflows": {
     "ci.yml": {
       "frontend": "bd4d8278fea3653d",
-      "guards": "cf7e8ec572040dd2",
+      "guards": "36363c3cba4b3bbe",
       "scope": "1838726fac699c97",
       "test": "6d3685c5e2e74096",
       "test-lite-macos": "37de320192f2bd1e",
