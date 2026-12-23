@@ -87,9 +87,9 @@ def pinned_bank(contract, reference, catalog, hashes):
     return {"catalog": {**catalog, "sequences": reference["sequences"]}, "rows": rows}
 
 
-def step_diffs(harness, contract, reference, op, actual, raw, before, windows, origin, tol, hashes):
+def step_diffs(harness, contract, reference, op, actual, raw, before, origin, tol, hashes):
     """Compare exact rows and sequences, independent answers, and numeric tolerances."""
-    state, numeric, episodes = harness.normalize_state(raw, before, harness.ts_tokens(raw), windows)
+    state, numeric, episodes = harness.normalize_state(raw, before, harness.ts_tokens(raw))
     expected = pinned_bank(contract, reference, before["catalog"], hashes)
     diffs = [f"queue bank {diff}" for diff in harness.state_and_events_diff(expected, state)]
     known_numeric = unpack_vectors(contract["numeric"][reference["numeric"]], contract["vectors"])
@@ -99,7 +99,7 @@ def step_diffs(harness, contract, reference, op, actual, raw, before, windows, o
     if op["op"] != "init":
         if not isinstance(actual, dict):
             return [*diffs, "queue operation is missing its response"]
-        observed = harness.w2e_documents.scrub(harness.replace_origin(actual, origin))
+        observed = harness.replace_origin(actual, origin)
         if op.get("name") == "memory_dream":
             observed = harness.dream_tokens(observed, harness.ts_tokens(raw))
         observed = harness.rename_prefixes(observed, episodes)

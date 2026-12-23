@@ -1,6 +1,5 @@
 """The memory-change hook's answer (`GET /api/hook/memory-changes`, CUTOVER
-B3): line 1 is the daemon's clock as a cursor. `w2e_hooks.py` checks its
-value against the call's window; here only the leading cursor line is
+B3): line 1 is the daemon's clock as a cursor. Only that leading line is
 masked, so the rest of the note compares byte for byte."""
 
 import re

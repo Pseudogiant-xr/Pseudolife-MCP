@@ -9,7 +9,7 @@ use super::store::{
     append, chain_head, check_limit, now, random_hex, refuse_secret, uuid_hex,
 };
 use super::text::{self, check_string, check_value};
-use super::{lease, t3_ring, wake};
+use super::{lease, succession, t3_ring, wake};
 use serde_json::{Map, Value, json};
 use tokio_postgres::GenericClient;
 
@@ -330,6 +330,10 @@ pub struct SendArgs<'a> {
     pub probe_busy: bool,
     /// A lease grant's fence, so its ring finds what the settle reserved.
     pub grant_fence: Option<i64>,
+    /// A send that must reach this exact row because of its own state (the
+    /// follow-up to a withdrawn maintainer instruction the row had
+    /// acknowledged), never refused as a T3 thread's earlier address.
+    pub exact: bool,
 }
 
 impl Store {
@@ -360,7 +364,7 @@ impl Store {
         &self,
         c: &impl GenericClient,
         value: &str,
-        scope_sender: Option<&str>,
+        scope_sender: Option<&[String]>,
         recipient: &str,
         missing: &str,
         ambiguous: &str,
@@ -371,11 +375,11 @@ impl Store {
         let limit = (AMBIGUITY_LISTED + 1) as i64;
         let like = format!("{value}%");
         let rows = match scope_sender {
-            Some(sender) => {
+            Some(senders) => {
                 c.query(
-                    "SELECT message_id FROM coordination_messages WHERE sender_agent_id=$1 \
+                    "SELECT message_id FROM coordination_messages WHERE sender_agent_id=ANY($1) \
                      AND recipient_agent_id=$2 AND message_id LIKE $3 ORDER BY message_id LIMIT $4",
-                    &[&sender, &recipient, &like, &limit],
+                    &[&senders, &recipient, &like, &limit],
                 )
                 .await?
             }
@@ -392,6 +396,22 @@ impl Store {
         Ok(resolved(ids, Some(missing), ambiguous)?.expect("missing raises"))
     }
 
+    /// The senders whose mail `target` may answer by `reply_to`: itself,
+    /// and the earlier rows of its T3 thread it succeeds now (#2478).
+    async fn reply_parents(&self, c: &impl GenericClient, target: &str) -> Result<Vec<String>> {
+        let mut parents = vec![target.to_string()];
+        if let Some(row) = c
+            .query_opt(
+                "SELECT * FROM coordination_agents WHERE agent_id=$1",
+                &[&target],
+            )
+            .await?
+        {
+            parents.extend(succession::predecessors(c, &AgentRow::from_row(&row)).await?);
+        }
+        Ok(parents)
+    }
+
     fn fanout_scope(target: &(&'static str, Option<String>), only: bool) -> (String, usize) {
         let mut clauses = vec![
             "credential_hash IS NOT NULL",
@@ -399,6 +419,7 @@ impl Store {
             "attachment_id IS NOT NULL",
             "coalesce(lease_until,0)>$2",
             "last_activity>$3",
+            "coalesce(host_refused,'')<>'superseded'",
         ]
         .into_iter()
         .map(str::to_string)
@@ -486,7 +507,9 @@ impl Store {
     ) -> Result<Value> {
         let first = &existing[0];
         let fingerprint = if !fanout {
-            let target = first.recipient_agent_id.as_str();
+            // A message moved to a T3 thread's later session (#2478) is
+            // replayed against the address its sender wrote.
+            let target = succession::addressed_to(first);
             let parent = first.reply_to.as_deref();
             if let Some(to) = to
                 && to != target
@@ -532,6 +555,19 @@ impl Store {
             .collect::<std::collections::HashMap<String, AgentRow>>();
         let mut existing = existing.to_vec();
         let owners = self.owners.list();
+        // A message moved to a T3 thread's later session (#2478) replays
+        // naming that session only to a sender that may see the link, as a
+        // fresh refusal would; anyone else sees the address it wrote.
+        for row in &mut existing {
+            let addressed = succession::addressed_to(row).to_string();
+            if addressed != row.recipient_agent_id
+                && !agents.get(&row.recipient_agent_id).is_some_and(|r| {
+                    succession::may_see(&row.sender_principal, &r.principal, &owners)
+                })
+            {
+                row.recipient_agent_id = addressed;
+            }
+        }
         let mut events = Vec::new();
         for row in &mut existing {
             // A replay issues no claim; it applies due lapses and returns,
@@ -684,6 +720,7 @@ impl Store {
                 )
                 .await;
         }
+        let mut parents: Vec<String> = Vec::new();
         let targets: Vec<String> = if to.is_none() {
             let rt = self
                 .resolve_message(
@@ -717,11 +754,14 @@ impl Store {
                 )
                 .await?;
             if let Some(rt) = &reply_to {
+                // #2478: a reply to mail from a row the recipient now
+                // succeeds on its T3 thread is a reply to that thread.
+                parents = self.reply_parents(tx, &target).await?;
                 reply_to = Some(
                     self.resolve_message(
                         tx,
                         rt,
-                        Some(&target),
+                        Some(&parents),
                         agent_id,
                         "invalid_reply",
                         "ambiguous_reply",
@@ -823,6 +863,24 @@ impl Store {
             };
             vec![AgentRow::from_row(&row)]
         };
+        // #2478: a T3 thread's earlier address whose attachment has lapsed
+        // reads no mail; an ordinary send is refused, naming the thread's
+        // current address to a sender that may see it, and writes nothing.
+        // The daemon's notices and lease grants, and the follow-up to a
+        // withdrawn maintainer instruction, concern that row's own state and
+        // reach it exactly, as they did before.
+        if fanout.is_none() && !args.notice && !args.lease_grant && !args.exact {
+            let recipient = &recipients[0];
+            if succession::superseded(recipient) && succession::lapsed(recipient, now) {
+                let current = succession::holder(tx, recipient).await?;
+                return Err(succession::refusal(
+                    recipient,
+                    current.as_ref(),
+                    principal,
+                    &self.owners.list(),
+                ));
+            }
+        }
         let expiry = now + MESSAGE_TTL;
         let mut parent: Option<(String, String, String, String)> = None;
         if let Some(rt) = &reply_to {
@@ -835,7 +893,12 @@ impl Store {
                 .await?;
             let ok = row.map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)));
             match ok {
-                Some(p) if p.0 == recipients[0].agent_id && p.1 == agent_id => parent = Some(p),
+                Some(p)
+                    if (p.0 == recipients[0].agent_id || parents.contains(&p.0))
+                        && p.1 == agent_id =>
+                {
+                    parent = Some(p)
+                }
                 _ => return Err(BoardError::code("invalid_reply")),
             }
         }
@@ -1134,10 +1197,30 @@ impl Store {
         limit: Option<&Value>,
         for_delivery: bool,
     ) -> Result<Value> {
-        let row = self
+        let mut row = self
             .auth(&*client, principal, agent_id, credential, false)
             .await?;
         let limit = check_limit(limit.unwrap_or(&json!(50)))?;
+        let mut earlier = None;
+        if row.t3_admitted() {
+            // #2478: mail of a row this one succeeds whose attachment has
+            // lapsed moves here before it is read.
+            let tx = client.transaction().await?;
+            row = self
+                .auth(&tx, principal, agent_id, credential, true)
+                .await?;
+            let mut events = Vec::new();
+            let at = now();
+            let adopted = succession::adopt(&tx, &row, at, &mut events).await?;
+            if adopted.moved > 0 {
+                append(&tx, events, at, None).await?;
+                row = self
+                    .auth(&tx, principal, agent_id, credential, false)
+                    .await?;
+            }
+            earlier = succession::earlier_mail(&tx, &adopted.from, at).await?;
+            super::db::commit(tx).await?;
+        }
         let mut seq: i64 = 0;
         if let Some(after) = after.filter(|v| !v.is_null()) {
             let parsed = after.as_str().and_then(|s| {
@@ -1234,8 +1317,8 @@ impl Store {
             let first: std::collections::HashSet<String> = tx
                 .query(
                     "UPDATE coordination_messages SET first_read_at=$1 WHERE message_id=ANY($2) \
-                     AND first_read_at IS NULL RETURNING message_id",
-                    &[&now, &unread],
+                     AND recipient_agent_id=$3 AND first_read_at IS NULL RETURNING message_id",
+                    &[&now, &unread, &agent_id],
                 )
                 .await?
                 .iter()
@@ -1279,17 +1362,25 @@ impl Store {
                 for (k, v) in message_origin(r) {
                     m.insert(k, v);
                 }
+                let addressed = succession::addressed_to(r);
+                if addressed != r.recipient_agent_id {
+                    m.insert("addressed_to".into(), json!(addressed));
+                }
                 Value::Object(m)
             })
             .collect();
         let last = rows.last().map_or(seq, |r| r.recipient_sequence);
-        Ok(json!({
+        let mut out = json!({
             "messages": messages,
             "after": format!("{agent_id}:{last}"),
             "continuity": {"status": status, "expired_unacknowledged": expired,
                            "metadata_gap": gap, "high_water": high_water,
                            "metadata_retention_seconds": DEDUPE_RETENTION as i64},
-        }))
+        });
+        if let Some(earlier) = earlier {
+            out["earlier_address_mail"] = earlier;
+        }
+        Ok(out)
     }
 
     /// `ack`.
@@ -1637,10 +1728,8 @@ impl Store {
              FROM page ids JOIN coordination_events p ON p.seq=ids.seq \
              LEFT JOIN coordination_messages m ON m.message_id=p.message_id \
              LEFT JOIN LATERAL (SELECT \
-             min(e.created_at) FILTER (WHERE e.event='ack' AND \
-             e.agent_id=p.recipient_agent_id) AS acknowledged_at,\
-             min(e.created_at) FILTER (WHERE e.event='read' AND \
-             e.agent_id=p.recipient_agent_id) AS first_read_at,\
+             min(e.created_at) FILTER (WHERE e.event='ack') AS acknowledged_at,\
+             min(e.created_at) FILTER (WHERE e.event='read') AS first_read_at,\
              min(e.created_at) FILTER (WHERE e.event='redact') AS redacted_at,\
              min(e.created_at) FILTER (WHERE e.event=${rep_slot} AND e.actor='maintainer') \
              AS repudiated_at \

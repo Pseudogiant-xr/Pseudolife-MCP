@@ -339,7 +339,6 @@ def test_reaper_title_validation_still_rejects_missing_durable_effect(scenario, 
     ("episode", "public.episodes"),
     ("entry", "public.entries"),
     ("cursor", "wrong durable cursor"),
-    ("copied-cursor", "wrong durable cursor"),
     ("deferred", "deferred_empty_roots"),
     ("tombstone", "episode_tombstones"),
     ("unrelated", "public.facts"),
@@ -352,38 +351,14 @@ def test_reaper_title_validation_still_rejects_missing_durable_effect(scenario, 
     ("swap", "empty root must close before the work root"),
     ("later-tick", "different reaper ticks"),
     ("catalog", "changed the seeded catalog"),
-    ("base-extra-row", "public.entries"),
-    ("base-unswept-root", "public.episodes"),
 ])
-def test_session_lifecycle_requires_exact_fixture_effects(monkeypatch, effect, message):
+def test_session_lifecycle_requires_exact_fixture_effects(effect, message):
     import time
     from background_seed_rows import ROWS
-    from background_sessions import pg, validate_session_writes
+    from background_sessions import validate_session_writes
 
-    monkeypatch.delenv("PL_HARNESS_BASE_DATABASE", raising=False)
-    base_reap = effect.startswith("base-")
-    if effect == "copied-cursor" or base_reap:
-        monkeypatch.setattr(pg, "base_database", lambda: "pl_cf_mir_fixture")
     initial = copy.deepcopy(ROWS["sessions"])
     initial["meta"].append({"key": "writer_lease_epoch", "value": 1})
-    reap_at = 1700000100 if base_reap else None
-    if base_reap:
-        expired, opened = "b" * 32, "c" * 32
-        initial["episodes"] += [
-            dict(initial["episodes"][0], id=expired, title="base deferred", parent_id=None,
-                 started_at=1699995900, ended_at=1699996000.0, session_key="base-deferred"),
-            dict(initial["episodes"][0], id=opened, title="base open", parent_id=None,
-                 started_at=1699999990, ended_at=None, session_key="base-open"),
-        ]
-        initial["client_sessions"].append(dict(initial["client_sessions"][0], session_key="base-open",
-                                               ended_at=None, end_reason=None, episode_ids=[]))
-        initial["entries"].append(dict(initial["entries"][0], id=20, episode_id=opened,
-                                       episode_title="base open", ts=1700000010))
-        initial["meta"] += [
-            {"key": "deferred_empty_roots", "value": {expired: 1699996000.0}},
-            {"key": "episode_tombstones", "value": {
-                "old": {"session_key": "old", "ended_at": 1600000000.0, "title": "too old"}}},
-        ]
     after = copy.deepcopy(initial)
     episodes = {r["title"]: r for r in after["episodes"]}
     empty = episodes["empty fixture"]["id"]
@@ -392,9 +367,7 @@ def test_session_lifecycle_requires_exact_fixture_effects(monkeypatch, effect, m
         if row["ended_at"] is None:
             row["ended_at"] = f"<close:{row['id']}>"
     for row in after["client_sessions"]:
-        if row["session_key"] == "base-open":
-            row.update(episode_ids=[opened], ended_at=f"<close:{opened}>", end_reason="idle")
-        elif row["ended_at"] is None:
+        if row["ended_at"] is None:
             row.update(ended_at=f"<close:{row['episode_ids'][0]}>", end_reason="idle")
     entry = after["entries"][0]
     entry["dream_state"] = "acknowledged"
@@ -410,17 +383,7 @@ def test_session_lifecycle_requires_exact_fixture_effects(monkeypatch, effect, m
         after["meta"].append({"key": "deferred_empty_roots", "value": {}})
     else:
         metadata = {empty: f"<close:{empty}>"}
-        if base_reap:
-            after["episodes"].remove(episodes["base deferred"])
-            pending = after["entries"][1]
-            pending["dream_state"] = "acknowledged"
-            cursor["value"] = pending["ts"]
-            meta = {row["key"]: row for row in after["meta"]}
-            meta["deferred_empty_roots"]["value"] = metadata
-            meta["episode_tombstones"]["value"] = {
-                expired: {"session_key": "base-deferred", "ended_at": 1699996000.0, "title": "base deferred"}}
-        else:
-            after["meta"].append({"key": "deferred_empty_roots", "value": metadata})
+        after["meta"].append({"key": "deferred_empty_roots", "value": metadata})
     if auto_title:
         stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(1700000000))
         title = f"fixture - {stamp}: The background lifecycle fixture retains a nested session…"
@@ -441,14 +404,14 @@ def test_session_lifecycle_requires_exact_fixture_effects(monkeypatch, effect, m
     for row in table["rows"]:
         if row[key] in {"empty", "work"}:
             row[ended] = 100.0 if row[key] == "empty" else 100.01
-    validate_session_writes(dump(after), dump(initial), sweep, auto_title, 1, raw=raw, reap_at=reap_at)
+    validate_session_writes(dump(after), dump(initial), sweep, auto_title, 1, raw=raw)
     if effect == "client":
         next(row for row in after["client_sessions"] if row["session_key"] == "work")["end_reason"] = "end"
     elif effect == "episode":
         episodes["child"]["parent_id"] = None
     elif effect == "entry":
         entry["dream_state"] = "pending"
-    elif effect in {"cursor", "copied-cursor"}:
+    elif effect == "cursor":
         cursor["value"] = 0.0
     elif effect == "unrelated":
         after["facts"] = [{"id": 12}]
@@ -471,24 +434,16 @@ def test_session_lifecycle_requires_exact_fixture_effects(monkeypatch, effect, m
         next(row for row in table["rows"] if row[key] == "work")[ended] = 100.3
     elif effect == "catalog":
         catalog["indexes"] = ["unexpected"]
-    elif effect == "base-extra-row":
-        after["entries"].append(dict(pending, id=21))
-    elif effect == "base-unswept-root":
-        after["episodes"].append(episodes["base deferred"])
     elif sweep:
         metadata[empty]["title"] = "another title"
     else:
         del metadata[empty]
     with pytest.raises(RuntimeError, match=message):
-        validate_session_writes(dump(after, catalog), dump(initial), sweep, auto_title, 1,
-                                raw=raw, reap_at=reap_at)
+        validate_session_writes(dump(after, catalog), dump(initial), sweep, auto_title, 1, raw=raw)
 
 
-# A copy of a real bank (the forced mirror run's PL_HARNESS_BASE_DATABASE)
-# already holds deferred_empty_roots and episode_tombstones entries with
-# close clocks from long before either daemon started. Every reaper and
-# sweep scenario raised "close clock outside the arm's captured window" on
-# it, because normalize_closes window-checked every entry of those maps.
+# A bank may already hold deferred_empty_roots and episode_tombstones entries
+# with close clocks from long before the daemon started.
 OLD_ROOT, OLD_TOMB, NEW_ROOT = "o" * 32, "t" * 32, "a" * 32
 
 
@@ -509,26 +464,11 @@ def meta_of(snapshot):
     return {row[0]: row[1] for row in snapshot["rows"]["public.meta"]["rows"]}
 
 
-@pytest.fixture(params=["before", "base"])
-def inherited(request, monkeypatch):
-    """The old entries as ``before`` holds them (a synthetic template), or
-    only in the base, which a base dump leaves out of ``before`` and
-    ``dbstate.prior_rows`` supplies."""
-    import dbstate
+@pytest.fixture
+def inherited():
+    """The old entries as ``before`` holds them."""
     prior = before()
-    if request.param == "before":
-        prior["rows"]["public.meta"]["rows"] = inherited_meta()
-        return prior
-    real = dbstate.prior_rows
-
-    def with_base(snapshot, qualified, current):
-        rows = real(snapshot, qualified, current)
-        if qualified == "public.meta":
-            have = {row[0] for row in rows}
-            rows += [row for row in inherited_meta() if row[0] not in have]
-        return rows
-
-    monkeypatch.setattr(dbstate, "prior_rows", with_base)
+    prior["rows"]["public.meta"]["rows"] = inherited_meta()
     return prior
 
 
@@ -565,7 +505,7 @@ def test_a_sweep_must_write_its_own_tombstone_on_a_bank_that_has_some(inherited)
     snapshot["rows"]["public.meta"]["rows"] = inherited_meta()
     with pytest.raises(RuntimeError, match="did not persist a tombstone"):
         scenario.validate_expected(snapshot)
-    # Review (Opus): a new tombstone of the base's own expired deferred root
+    # Review (Opus): a new tombstone of the bank's own expired deferred root
     # is not the scenario's; only its empty session's tombstone counts.
     meta_of(snapshot)["episode_tombstones"]["o" * 32] = {"ended_at": 5.0, "session_key": "older"}
     with pytest.raises(RuntimeError, match="did not persist a tombstone"):
@@ -575,7 +515,7 @@ def test_a_sweep_must_write_its_own_tombstone_on_a_bank_that_has_some(inherited)
 
 
 def test_a_sweeps_tombstone_of_an_inherited_deferred_root_keeps_its_old_clock(inherited):
-    # A sweep tombstones every expired deferred root, the base's too, with
+    # A sweep tombstones every expired deferred root, old ones too, with
     # that root's own close clock: a carried clock, compared exactly.
     swept = state_over_inherited_meta()
     meta = meta_of(swept)
@@ -589,7 +529,7 @@ def test_a_sweeps_tombstone_of_an_inherited_deferred_root_keeps_its_old_clock(in
         normalize_closes(swept, inherited, 90.0, 110.0)
 
 
-# ---- a session-end dream's graph insight refresh on a real bank's copy ----
+# ---- a session-end dream's graph insight refresh ----
 
 WINDOW = [(90.0, 110.0)]
 COMMUNITY_COLUMNS = ["id", "label", "size", "cohesion", "computed_at"]
@@ -687,8 +627,8 @@ def edges_bank():
         database_gate.unavailable("no disposable-bank login here",
                                   "create it once on the daemon host with `pseudolife-mcp test-login "
                                   "create`, or point PSEUDOLIFE_TEST_PG_LOGIN_FILE at it")
-    pg = pgdisposable.Slice("mir")
-    name = pg.name("pl_cf_mir_bgedges")
+    pg = pgdisposable.Slice("w3i")
+    name = pg.name("pl_cf_w3i_bgedges")
     dsn = pg.create(name)
     import psycopg
     with psycopg.connect(dsn, autocommit=True) as conn:
