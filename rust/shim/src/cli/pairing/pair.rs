@@ -308,8 +308,9 @@ const KEPT: &str = "{path} is kept: the code may already be spent, and this file
 /// `selection` is what the user's own `connect` was limited to, each option
 /// with a space before it: without it the retry would change every client.
 fn kept(path: &str, selection: &str) -> String {
-    KEPT.replace("{path}", path)
-        .replace("{selection}", selection)
+    // The path comes last: whatever it contains is not a placeholder.
+    KEPT.replace("{selection}", selection)
+        .replace("{path}", path)
 }
 
 /// `_text`: a printable string of 1..=128 characters from the daemon.

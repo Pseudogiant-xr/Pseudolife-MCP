@@ -1082,12 +1082,27 @@ fn the_retry_of_a_lost_pairing_changes_no_other_client() {
     exits(&home.run(&named, ""), 0);
     assert_eq!(pair(&home.entry()).0, bank.url);
     assert_eq!(std::fs::read(&others).unwrap(), before);
-    // A run for every client names no selection, as before.
-    let all = home.run(&args, "ABCD-EFGH-JKMN\n");
-    exits(&all, 4);
+    // A run for every client stays one: named so, or as before.
+    for (named, says) in [(&[][..], ""), (&["--client", "all"][..], " --client all")] {
+        let all = home.run(&[&args[..], named].concat(), "ABCD-EFGH-JKMN\n");
+        exits(&all, 4);
+        let retry = format!("connect <url>{says} --leaving {away} --token-file ");
+        assert!(err(&all).contains(&retry), "{all:?}");
+    }
+    // A file name is no template.
+    let odd = home
+        .0
+        .join(".pseudolife-mcp")
+        .join("{selection}{path}.token");
+    let odd = odd.to_str().unwrap();
+    let kept = home.run(
+        &[&args[..], &["--token-file", odd]].concat(),
+        "ABCD-EFGH-JKMN\n",
+    );
+    exits(&kept, 4);
     assert!(
-        err(&all).contains(&format!("connect <url> --leaving {away} --token-file ")),
-        "{all:?}"
+        err(&kept).contains(&format!("--token-file {odd}` once")),
+        "{kept:?}"
     );
 }
 
@@ -1135,6 +1150,36 @@ fn a_source_that_changes_after_the_write_disturbs_nothing() {
         0,
     );
     borrowed(&home, &bank.url, &fresh, "fresh");
+}
+
+/// An entry of ours that goes to a bank without tokens: its own token is for
+/// the bank it names. It is not sent, and not needed when its file is gone.
+#[test]
+fn an_open_bank_never_gets_the_entrys_own_token() {
+    let bank = Daemon::start(false, &[]);
+    for lost in [false, true] {
+        let home = Home::with_antigravity();
+        let own = home.token("own.token", "gravity");
+        let claude = home.token("claude.token", "claude");
+        home.install("http://127.0.0.1:9", &own);
+        // Another client at another address: the entry is not asked to leave.
+        home.claude(&bank.url, &claude);
+        if lost {
+            std::fs::remove_file(&own).unwrap();
+        }
+        let left = home.connect(&bank.url, &["--yes"]);
+        exits(&left, 0);
+        let command = format!("pseudolife-mcp connect {} --client antigravity", bank.url);
+        assert!(out(&left).contains(&command), "{left:?}");
+        let args = ["--client", "antigravity", "--yes"];
+        exits(&home.connect(&bank.url, &args), 0);
+        assert_eq!(pair(&home.entry()), (bank.url.as_str(), "(unset)"));
+        assert_eq!(Path::new(&own).exists(), !lost);
+        let after = home.tree();
+        exits(&home.connect(&bank.url, &args), 0);
+        assert_eq!(home.tree(), after);
+    }
+    assert!(!bank.tokens().contains(&"gravity".to_owned()));
 }
 
 /// A row that leaves an entry names no token file, whatever this run was
@@ -1552,7 +1597,8 @@ fn clients_without_a_token_are_still_checked_beside_antigravity() {
     assert_eq!(home.tree(), before);
     bank.no_mcp.store(false, Ordering::SeqCst);
     exits(&home.connect(&bank.url, &["--yes"]), 0);
-    assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+    assert_eq!(pair(&home.entry()), (bank.url.as_str(), "(unset)"));
+    assert!(bank.tokens().is_empty());
 }
 
 /// A token typed for Antigravity alone and refused: the file stays, because

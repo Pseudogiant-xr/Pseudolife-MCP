@@ -280,6 +280,9 @@ fn decide(
                     Decision::Current
                 }
                 (Some(given), _) => change(Some(given.clone()), Whose::Given),
+                // A bank without tokens gets none: the entry's own is for the
+                // bank it names, and is not even opened.
+                (None, Some(file)) if !needs_token && (!here || gone(file)) => without_file(),
                 (None, Some(file)) => {
                     if gone(file) {
                         Decision::Manual(format!(
@@ -322,6 +325,7 @@ fn decide(
                 // file is the one another registration already sends.
                 match &given {
                     Some(given) => change(Some(given.clone()), Whose::Given),
+                    None if !needs_token => without_file(),
                     None => change(pair.file.clone(), Whose::Borrowed),
                 }
             } else {

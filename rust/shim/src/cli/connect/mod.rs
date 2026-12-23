@@ -1312,7 +1312,14 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         // What this run is limited to, for the retry a lost reply asks for.
         let mut selection = String::new();
         if args.client.is_some() {
-            selection.push_str(&format!(" --client {}", selected.join(",")));
+            // `all` stays `all`: a list that names Antigravity would also
+            // take an entry along that this run was not to move.
+            let named = if ctx.antigravity_named || selected.len() < CLIENTS.len() {
+                selected.join(",")
+            } else {
+                "all".to_owned()
+            };
+            selection.push_str(&format!(" --client {named}"));
         }
         if let Some(leaving) = &ctx.leaving {
             selection.push_str(&format!(" --leaving {leaving}"));
