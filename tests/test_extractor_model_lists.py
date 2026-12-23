@@ -49,6 +49,7 @@ GUIDE = "docs/guide/dreaming.md"
 CONSOLE = "frontend/src/lib/dreamer.ts"
 KNOBS = "rust/daemon/harness/goldens/config-knobs.json"
 NATIVE = "rust/shim/src/extractor_shim/config.rs"
+DAEMON = "rust/daemon/src/dream/served.rs"
 AUTOSTART = {"claude": "ops/install-shim-autostart", "openai": "ops/install-codex-shim-autostart"}
 
 
@@ -207,6 +208,17 @@ def _flag_default(text: str) -> list[str]:
     return found
 
 
+def _table(name: str, rows: Callable) -> Callable[[str], list]:
+    """A dict literal a Python shim assigns to `name`, as rows."""
+    def read(text: str) -> list:
+        values = [node.value for node in ast.parse(text).body if isinstance(node, ast.Assign)
+                  and ast.unparse(node.targets[0]) == name]
+        if len(values) != 1:
+            raise NotFound(f"{name} is assigned {len(values)} times, not once")
+        return rows(ast.literal_eval(values[0]))
+    return read
+
+
 def _kind_default(kind: str) -> Callable[[str], list[str]]:
     def read(text: str) -> list[str]:
         values = [node.value for node in ast.parse(text).body if isinstance(node, (ast.Assign, ast.AnnAssign))
@@ -245,6 +257,18 @@ def _line(pattern: str) -> Callable:
 claude, openai = (lambda cat: cat.claude), (lambda cat: cat.openai)
 
 
+def _retired_want(cat) -> list[tuple[str, str, str]]:
+    """Each retired id, its successor and the date as the messages say it."""
+    months = ("January February March April May June July August September October November December").split()
+    said = lambda y, m, d: f"{int(d)} {months[int(m) - 1]} {y}"  # noqa: E731
+    return [(gone["id"], gone["successor"], said(*gone["retired_on"].split("-")))
+            for family in (cat.claude, cat.openai) for gone in family.retired]
+
+
+def _efforts_want(cat) -> list[tuple[str, str]]:
+    return [(family.default, family.default_effort) for family in (cat.claude, cat.openai) if family.default_effort]
+
+
 def _default(family) -> Callable:
     return lambda cat: [family(cat).default]
 
@@ -274,6 +298,11 @@ MARKED: dict[tuple[str, str], tuple[Callable, Callable]] = {
     (SH, "mode menu"): (_menu("Which dream extractor"), lambda cat: list(cat.menu_order)),
     (SH, "claude menu"): (_menu("Which Claude model"), _menu_want(claude)),
     (SH, "openai menu"): (_menu("Which GPT model"), _menu_want(openai)),
+    (SH, "retired models"): (lambda only: re.findall(
+        rf'openai-\*:({MODEL})\|sidecar:\1\) retired_model ({MODEL}) "([^"]+)" ;;',
+        only(r'case "\$EXTRACTOR:\$MODEL" in\n((?: +(?:#|openai-).*\n)+) +esac')), _retired_want),
+    (PS, "retired models"): (lambda only: re.findall(
+        rf'"({MODEL})" = @\("({MODEL})", "([^"]+)"\)', only(r"\$retiredModels = @\{([^}]*)\}")), _retired_want),
     (PS, "validate set"): (_validate_set, _set_want),
     (PS, "lists"): (_ps_lists, _lists_want),
     (PS, "aliases"): (lambda only: re.findall(r'"([a-z-]+)" = "([a-z-]+)"', only(r"\$extractorAliases = @\{([^}]*)\}")),
@@ -299,6 +328,12 @@ MARKED: dict[tuple[str, str], tuple[Callable, Callable]] = {
                                      lambda cat: _shims_order(cat.claude)),
     (NATIVE, "openai shim models"): (lambda only: _ids(only(r"Self::Codex => &\[([^\]]*)\]")),
                                      lambda cat: _shims_order(cat.openai)),
+    (NATIVE, "default effort"): (lambda only: re.findall(
+        rf'\("({MODEL})", "([a-z]+)"\)', only(r"const EFFORTS: [^=]*= &\[([^\]]*)\];")), _efforts_want),
+    (NATIVE, "retired models"): (lambda only: re.findall(
+        rf'\("({MODEL})", "({MODEL})", "([^"]+)"\)', only(r"const RETIRED: [^=]*= &\[([^\]]*)\];")), _retired_want),
+    (DAEMON, "retired models"): (lambda only: re.findall(
+        rf'\("({MODEL})", "({MODEL})", "([^"]+)"\)', only(r"const RETIRED: [^=]*= &\[([^\]]*)\];")), _retired_want),
     (NATIVE, "managed claude default"): (_line(r'Kind::Claude if managed => "([^"]+)"'), _default(claude)),
     (NATIVE, "codex default"): (_line(r'Kind::Codex => "([^"]+)"'), _default(openai)),
     ("rust/shim/src/cli/installer/state.rs", "installer modes"): (
@@ -421,6 +456,12 @@ READERS: dict[tuple[str, str], Spot] = {
     ("docs/atlas/atlas.json", "Codex default"): _json_spot(_atlas_default, _default(openai), _other_atlas_node),
     ("evals/claude_shim.py", "/models list"): _python_spot(
         _shim_models, lambda cat: [*_shims_order(cat.claude), "extractor", "bench"], _OTHER_LIST, _serve),
+    ("evals/claude_shim.py", "default effort"): _python_spot(
+        _table("DEFAULT_EFFORT", lambda table: list(table.items())), _efforts_want,
+        'OTHER_EFFORT = {"claude-example-0": "low"}'),
+    ("evals/codex_shim.py", "retired models"): _python_spot(
+        _table("RETIRED", lambda table: [(gone, *row) for gone, row in table.items()]), _retired_want,
+        'OTHER_RETIRED = {"gpt-0-example": ("gpt-1-example", "1 January 2026")}'),
     ("evals/codex_shim.py", "/models list"): _python_spot(
         _shim_models, lambda cat: [*_shims_order(cat.openai), "extractor", "bench"], _OTHER_LIST, _serve),
     ("evals/codex_shim.py", "--model default"): _python_spot(
@@ -677,6 +718,9 @@ def _changed(change: str):
     if change == "mode":
         mode = {"id": "example-mode", "menu": "made up", "guide_primary": "made up", "guide_sidecar": "made up"}
         return dataclasses.replace(CAT, modes=CAT.modes + (mode,), menu_order=(*CAT.menu_order, "example-mode"))
+    if change == "retired model":
+        gone = {"id": "gpt-0-example", "successor": CAT.openai.default, "retired_on": "2026-01-01"}
+        return dataclasses.replace(CAT, openai=dataclasses.replace(CAT.openai, retired=(*CAT.openai.retired, gone)))
     if change.endswith(" default"):
         key = change.removesuffix(" default")
         family = CAT.family(key)
@@ -776,7 +820,8 @@ def test_promoting_any_model_reaches_every_copy_that_names_the_default(key, prom
     assert reached == {
         SH: sorted([f"{key} menu", "lists"]), PS: sorted([f"{key} menu", "lists"]),
         f"{shell}.sh": ["default", "empty model", "help"],
-        f"{shell}.ps1": ["default", "help"], GUIDE: ["models"], NATIVE: [default]}
+        f"{shell}.ps1": ["default", "help"], GUIDE: ["models"],
+        NATIVE: ["default effort", default] if key == "claude" else [default]}
     listed = {(hand.path, hand.name) for hand in gen.HAND if f"{key} default" in hand.changes}
     same_version = _parts(promoted)[1] == _parts(was)[1]
     assert set(_all_problems(texts, cat)) == listed - (
@@ -786,6 +831,8 @@ def test_promoting_any_model_reaches_every_copy_that_names_the_default(key, prom
                          lambda match: promoted if match[0] == was else was, texts[path])
         if served := re.search(r"dict\.fromkeys\(\[[^\]]*\]\)", texts[path]):  # a promotion leaves /models as it is
             swapped = re.sub(r"dict\.fromkeys\(\[[^\]]*\]\)", lambda _: served[0], swapped)
+        if table := re.search(r"(?m)^RETIRED = \{[^}]*\}", texts[path]):  # and the retired ids' successors
+            swapped = re.sub(r"(?m)^RETIRED = \{[^}]*\}", lambda _: table[0], swapped)
         if path not in gen.FILES:
             texts[path] = swapped.replace(f"serving GPT-{_parts(was)[1]} via", f"serving GPT-{_parts(promoted)[1]} via")
         else:  # the guide: only the text outside the marked lists is a person's
@@ -819,12 +866,13 @@ def test_check_names_the_stale_file_and_the_command_and_keeps_line_endings(tmp_p
 # ── decisions and behaviour ──────────────────────────────────────────────────
 
 
-# Maintainer decisions: claude-opus-5-5 promoted 2026-09-29 on the paired
-# ladder gate (evals/results/ladder-opus55-paired-verdict-threshold.json);
-# gpt-5.6-terra stays until a ladder run measures GPT-6. A default moves only
-# with a measured ladder run, recorded here and in the catalogue's
-# default_decision.
-@pytest.mark.parametrize("key,default", [("claude", "claude-opus-5-5"), ("openai", "gpt-5.6-terra")])
+# Maintainer decisions of 23 December 2026, exceptions to the rule that a
+# default moves only with a measured ladder run: claude-opus-5-6 at high
+# effort, and gpt-6.1-terra because OpenAI retires gpt-5.6-terra from Codex.
+# Both ladder runs are pending. Before them, claude-opus-5-5 was promoted
+# 2026-09-29 on the paired ladder gate
+# (evals/results/ladder-opus55-paired-verdict-threshold.json).
+@pytest.mark.parametrize("key,default", [("claude", "claude-opus-5-6"), ("openai", "gpt-6.1-terra")])
 def test_every_place_names_the_same_default(key, default):
     """The catalogue's default is the recorded decision; the tests above hold
     every copy that names it to the catalogue."""
@@ -845,6 +893,37 @@ def test_the_old_mode_names_survive_only_as_aliases(old, mode):
                        ("rust/shim/src/cli/installer/state.rs", "installer modes")):
         assert old not in named(path, name)
     assert old not in CAT.mode_ids
+
+
+def test_no_text_says_an_unmeasured_default_was_measured():
+    """The two defaults moved without a ladder run, so neither their notes
+    nor the GPT modes' may claim one, and no menu recommends a model."""
+    for family in (CAT.claude, CAT.openai):
+        notes = " ".join(family.model(family.default)[field] for field in ("console", "menu", "guide"))
+        assert "ot yet measured on the extraction ladder" in notes or "unmeasured" in notes
+        assert not re.search(r"recommend|clears|(?<!un)(?<!yet )measured", notes), notes
+        assert "pending" in family.decision
+        for model in family.models:
+            assert "recommend" not in model["console"] + model["menu"] + model["guide"], model["id"]
+    for mode in CAT.modes:
+        assert "ladder-measured" not in mode["menu"], mode["id"]
+
+
+def test_no_console_knob_suggests_a_retired_model():
+    """The Extractor panel's override is not the only knob with model names:
+    the judges and the config-owned extractor model have their own lists."""
+    retired = {gone["id"] for family in (CAT.claude, CAT.openai) for gone in family.retired}
+    offered = {k["item"]["path"]: retired & set(k["item"].get("suggestions") or [])
+               for k in json.loads(_read(KNOBS))["knobs"]}
+    assert retired and not {path: ids for path, ids in offered.items() if ids}
+
+
+def test_a_retired_model_is_offered_nowhere_and_has_a_live_successor():
+    for family in (CAT.claude, CAT.openai):
+        for gone in family.retired:
+            assert gone["id"] not in family.ids and gone["successor"] in family.ids
+    assert {gone["id"]: gone["successor"] for gone in CAT.openai.retired} == {
+        "gpt-5.6-terra": "gpt-6.1-terra", "gpt-5.6-sol": "gpt-6.2-sol"}
 
 
 # offered line, chosen line, Enter line

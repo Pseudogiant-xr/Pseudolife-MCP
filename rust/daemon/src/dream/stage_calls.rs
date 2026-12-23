@@ -230,6 +230,7 @@ fn raised_here(message: &str) -> ExtractorError {
         cause: Cause::Other("ExtractorError".into()),
         detail: None,
         model_unserved: None,
+        codex_refused: false,
         // The extractor's own checks of the model's reply.
         read: Some(super::extractor::ReadPart::Content),
         connected: false,
@@ -816,8 +817,9 @@ mod tests {
             .collect()
     }
 
-    /// One reply per connection, in order, as the oracle's endpoint
-    /// answered; each request body recorded.
+    /// One reply per model call, in order, as the oracle's endpoint
+    /// answered; each request body recorded. It has no `/models` page, which
+    /// the daemon may look for after a failed call.
     fn serve_queue(
         replies: Vec<(u16, Vec<u8>)>,
     ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
@@ -849,6 +851,11 @@ mod tests {
                     } else if n == 0 {
                         return;
                     }
+                }
+                if buf.starts_with(b"GET /v1/models ") {
+                    let none = b"HTTP/1.1 404 X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = s.write_all(none);
+                    continue;
                 }
                 seen2
                     .lock()

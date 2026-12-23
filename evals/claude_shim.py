@@ -533,6 +533,12 @@ def parse_tool_reply(reply: str):
     return calls or None
 
 
+# The default dreamer model's effort when neither the request nor
+# --reasoning-effort chose one (ops/extractor_catalogue.toml, default_effort);
+# every other model runs at the CLI's own default.
+DEFAULT_EFFORT = {"claude-opus-5-6": "high"}
+
+
 def resolve_model(requested: str | None, default: str) -> str:
     """Per-request model override (2026-08-02): a request naming a concrete
     Claude model wins over the launch default, so the daemon's Console
@@ -645,11 +651,13 @@ class ClaudeCli:
                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                "--tools", ""]
         isolation_at = len(cmd)
-        if effort or self.reasoning_effort:
+        effort = (effort or self.reasoning_effort
+                  or DEFAULT_EFFORT.get(model or self.model))
+        if effort:
             # Per-request effort wins over the launch default (mirrors the
-            # model precedence); unset everywhere = no flag, the CLI's own
-            # per-model default serves.
-            cmd += ["--effort", effort or self.reasoning_effort]
+            # model precedence), and that over the model's own default above;
+            # unset everywhere = no flag, the CLI's per-model default serves.
+            cmd += ["--effort", effort]
         # cmd.exe truncates literal newlines in an npm .cmd/.bat launch.
         # Keep the system role and exact UTF-8 text through the CLI's file flag.
         file_system = bool(system and sys.platform == "win32"
@@ -790,9 +798,10 @@ def make_handler(cli: ClaudeCli):
                 self._json(200, {"object": "list", "data": [
                     {"id": m, "object": "model"}
                     for m in dict.fromkeys([
-                        cli.model, "claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5",
-                        "claude-sonnet-5", "claude-haiku-5-5", "claude-haiku-4-5",
-                        "claude-fable-5-1", "claude-fable-5",
+                        cli.model, "claude-opus-5", "claude-opus-5-6", "claude-opus-5-5",
+                        "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5",
+                        "claude-haiku-4-5", "claude-fable-5-1", "claude-fable-5",
+                        "claude-sonnet-5-6", "claude-fable-5-2",
                         "extractor", "bench"])]})
             else:
                 self._json(404, {"error": "not found"})
@@ -887,8 +896,9 @@ def _parse_args(argv=None):
     ap.add_argument("--reasoning-effort", default=None,
                     help="launch-default claude --effort level "
                          "(low/medium/high/xhigh/max); a request's "
-                         "reasoning_effort wins per call. Unset = the CLI's "
-                         "own per-model default")
+                         "reasoning_effort wins per call. Unset = high for "
+                         "claude-opus-5-6, else the CLI's own per-model "
+                         "default")
     ap.add_argument("--emulate-tools", action="store_true",
                     help="emulate OpenAI function calling in the prompt for "
                          "harnesses that require it (the tau2-bench adapter). "
