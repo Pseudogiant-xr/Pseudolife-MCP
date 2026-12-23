@@ -3,10 +3,12 @@
 //! or for something else.
 //!
 //! `assertion_invalid` is the answer to every bad signature, so a refusal
-//! alone could come from a broken fixture. Each refusal here is therefore
-//! followed by the very same body succeeding once the one condition under
-//! test is put right, which also shows that the refusal spent neither the
-//! challenge nor the key's counter.
+//! alone could come from a broken fixture. Where a refusal rests on a state
+//! that can be put right, the very same body therefore succeeds afterwards,
+//! which also shows that the refusal spent neither the challenge nor the key's
+//! counter. The others (an altered payload, a spent challenge, a wrong or
+//! burned code, a revoked key's registration) stand beside a request that
+//! succeeds and differs from them in that one thing.
 
 use super::*;
 
@@ -48,6 +50,10 @@ async fn a_signed_message_is_sent_once_and_can_be_withdrawn() {
             .replace("Inspect", "Delete")
     );
     f.refused("/send", &edited, 403, "assertion_invalid").await;
+    // Nor a payload the daemon never issued, with a good signature over it.
+    let forged = json!({"payload": edited["payload"], "mac": issued["mac"]});
+    f.refused("/send", &key.sign(&forged), 403, "assertion_invalid")
+        .await;
     let first = message_id(&f.accepted("/send", &body).await);
     // The browser's retry, then a second tap on the spent challenge.
     f.refused("/send", &body, 410, "challenge_spent").await;

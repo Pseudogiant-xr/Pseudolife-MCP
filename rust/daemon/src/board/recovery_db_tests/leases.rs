@@ -234,9 +234,9 @@ async fn grant_untold(f: &Fixture, grants: &[(String, &Session)]) {
     tx.commit().await.unwrap();
 }
 
-/// `lease-notice-pages`: the daemon looks for untold grants 50 at a time.
-/// With a first batch it cannot deliver, a later grant is still announced,
-/// once; the held-back ones follow when their mailbox has room.
+/// `lease-notice-pages`: the daemon looks for untold grants in batches (of
+/// 50). Behind more than two batches it cannot deliver, a later grant is still
+/// announced, once; the held-back ones follow when their mailbox has room.
 #[tokio::test]
 #[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
 async fn grants_that_cannot_be_announced_do_not_hold_back_a_later_one() {
@@ -253,13 +253,13 @@ async fn grants_that_cannot_be_announced_do_not_hold_back_a_later_one() {
     f.copy_message(&first, 255, 1.0).await;
 
     let mut grants: Vec<(String, &Session)> =
-        (0..50).map(|n| (format!("batch-{n:02}"), &full)).collect();
-    grants.push(("batch-50".into(), &c));
+        (0..120).map(|n| (format!("grant-{n:03}"), &full)).collect();
+    grants.push(("grant-120".into(), &c));
     grant_untold(&f, &grants).await;
 
     let told = notices(&f, &c).await;
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("batch-50"), "{told:?}");
+    assert!(told[0].contains("grant-120"), "{told:?}");
     assert_eq!(notices(&f, &c).await, told, "announced once");
     let sent = "SELECT count(*) FROM coordination_messages WHERE recipient_agent_id=$1 \
                 AND sender_principal='daemon'";
@@ -270,6 +270,7 @@ async fn grants_that_cannot_be_announced_do_not_hold_back_a_later_one() {
         &[&full.id],
     )
     .await;
+    // As many as one call returns.
     assert_eq!(notices(&f, &full).await.len(), 50);
     assert_eq!(f.count(sent, &[&c.id]).await, 1);
 }

@@ -16,7 +16,9 @@
 //! and roles from the Console"; `docs/specs/2026-11-02-coordination-roles-guards-onboarding.md`
 //! F1 to F3 and Q1; `docs/superpowers/specs/2026-10-02-maintainer-wake-design.md`
 //! and `2026-10-04-board-roles-passkey.md`; and the board limits of
-//! `rust/daemon/spec.md` BS6 to BS8.
+//! `rust/daemon/spec.md` BS6 to BS8. Two refusals stand in no document, only
+//! in #2547 and the retired scenarios: a revoked passkey enrolled again, and
+//! an approval whose signer was revoked since.
 //!
 //! Board calls go through `dispatch`; the maintainer's go through the HTTP
 //! routes, signed by a software passkey ([`Passkey`]), so the challenge, its
@@ -297,8 +299,10 @@ impl Fixture {
             .clone()
     }
 
-    /// Let `seconds` pass for everything the board stores but the audit log,
-    /// which is hashed as written.
+    /// Let `seconds` pass for the sessions' last calls and attachments, mail,
+    /// leases, queues and rings. The audit log is hashed and stays as written,
+    /// so never age a waiter queued for its second turn: the daemon knows it
+    /// by the time of its log entry.
     async fn age(&self, seconds: f64) {
         for (table, columns) in [
             (
@@ -382,8 +386,8 @@ impl Fixture {
         answer
     }
 
-    /// `body` is refused as `status` `code`, and no row of the board or of
-    /// the maintainer's keys, codes and spent challenges changes.
+    /// `body` is refused as `status` `code`, and no row in [`Self::rows`]
+    /// changes.
     async fn refused(&self, route: &str, body: &Value, status: u16, code: &str) {
         let before = self.rows().await;
         let answer = self.http("POST", route, Some(body)).await;
@@ -391,7 +395,9 @@ impl Fixture {
         assert_eq!(self.rows().await, before, "{route}: a refusal changed rows");
     }
 
-    /// The count and a digest of every row a signed action could change.
+    /// The count and a digest of the rows of every board table, the
+    /// maintainer's keys, codes and spent challenges, and the Console
+    /// sign-ins a cancelled key ends.
     async fn rows(&self) -> Vec<(&'static str, i64, String)> {
         let storage = self.app.service.snapshot().storage.unwrap();
         let mut out = Vec::new();
@@ -405,6 +411,7 @@ impl Fixture {
             "maintainer_passkeys",
             "maintainer_bootstrap",
             "maintainer_nonces",
+            "console_sessions",
         ] {
             let row = storage
                 .client()
