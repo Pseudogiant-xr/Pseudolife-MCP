@@ -609,16 +609,16 @@ async fn add_ended_sessions(ready: &Ready, prefix: &str, n: usize) {
     let row = vec![0.0; bank.dim];
     for i in 0..n {
         let id = format!("{prefix}-{i}");
-        ws.log.episodes.push(crate::episodes::Episode {
-            id: id.clone(),
-            title: id.clone(),
-            started_at: 1.7e9,
-            ended_at: Some(1.7e9 + i as f64),
-            hint: None,
-            closed_by_new_start: false,
-            session_key: Some(format!("key-{id}")),
-            parent_id: None,
+        // From its columns, as a row is read: what the struct keeps beside
+        // them is no part of this fixture.
+        let session = json!({
+            "id": id, "title": id, "hint": null, "started_at": 1.7e9,
+            "ended_at": 1.7e9 + i as f64, "closed_by_new_start": false,
+            "session_key": format!("key-{id}"), "parent_id": null,
         });
+        ws.log
+            .episodes
+            .push(serde_json::from_value(session).unwrap());
         let memory = crate::bank::Entry {
             episode_id: Some(id),
             ..Default::default()
