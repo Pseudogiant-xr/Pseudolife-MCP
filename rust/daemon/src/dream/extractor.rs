@@ -1855,11 +1855,9 @@ impl Compat {
     /// (`served`): the list is read before the call when the name or the
     /// endpoint gives a reason, else after the endpoint failed it.
     async fn post(&self, body: String) -> Result<Vec<u8>, Raised> {
-        if !self.may_be_older_shim() {
-            return self.send(&body, None).await;
-        }
+        let id = self.memory_id();
         let mut retired = None;
-        if served::ask_first(&self.base_url, &self.model) {
+        if served::ask_first(&id, &self.model) {
             retired = self.retired_here().await;
         }
         let mut reply = self.send(&body, retired).await;
@@ -1871,38 +1869,64 @@ impl Compat {
             }
         }
         let worked = reply.is_ok().then_some(Answered::Yes);
-        served::note_answered(&self.base_url, &self.model, worked);
+        served::note_answered(&id, &self.model, worked);
         reply
     }
 
     /// The retired model this endpoint would run for this extractor's name,
     /// by a list read now.
     async fn retired_here(&self) -> Option<served::Retired> {
-        let list = read_served(&self.base_url).await?;
-        list.retired_for(&self.model)
+        self.list_now().await?.retired_for(&self.model)
     }
 
-    /// Whether the endpoint can be taken for an older Codex shim. One with an
-    /// API key never is: the list is read without the key, and a proxy may
-    /// send the calls that carry it to another server than the rest. A shim
-    /// needs no key.
-    fn may_be_older_shim(&self) -> bool {
-        self.api_key.is_none()
-    }
-
-    /// What `list` says of this endpoint: with a key only what it lists.
-    fn told_by(&self, list: Served) -> Served {
-        match self.may_be_older_shim() {
-            true => list,
-            false => list.into_listed(),
+    /// What the endpoint is remembered under. One with an API key has a name
+    /// of its own, since a proxy may send two keys at one URL to two servers;
+    /// it holds no more than a hash of the key.
+    fn memory_id(&self) -> String {
+        use std::hash::BuildHasher;
+        static HASHES: std::sync::OnceLock<std::hash::RandomState> = std::sync::OnceLock::new();
+        match &self.api_key {
+            Some(key) => {
+                let hashes = HASHES.get_or_init(std::hash::RandomState::new);
+                format!("{} with key {:016x}", self.base_url, hashes.hash_one(key))
+            }
+            None => self.base_url.clone(),
         }
+    }
+
+    /// The endpoint's list, read now as its calls are sent: with the key when
+    /// it has one, and then only the daemon's own words for it come back.
+    async fn list_now(&self) -> Option<Served> {
+        match &self.api_key {
+            Some(key) => read_with_key(&self.base_url, key, &self.memory_id()).await,
+            None => read_served(&self.base_url).await,
+        }
+    }
+
+    /// The same for the status and the judges, from memory while that is
+    /// fresh. With `ask` unset nothing is read.
+    async fn list(&self, ask: bool) -> Served {
+        let id = self.memory_id();
+        let own = match (served::last(&id), ask) {
+            (Some(own), _) => own,
+            (None, true) => self.list_now().await,
+            (None, false) => None,
+        };
+        if self.api_key.is_none() {
+            return own.unwrap_or_default();
+        }
+        let public = match ask {
+            true => fetch_served(&self.base_url).await,
+            false => served::known(&self.base_url).unwrap_or_default(),
+        };
+        Served::with_key(own, public, served::seen_older(&id))
     }
 
     /// `fetch_served_model` (`memory/dream.py:2143-2166`): the first model id
     /// of `GET {base_url}/models`, which is what a shim answers its aliases
     /// with; cached for five minutes, an unclear answer for less.
     pub async fn served_model(&self) -> Option<String> {
-        self.told_by(fetch_served(&self.base_url).await).first
+        self.list(true).await.first
     }
 
     /// POST the body as `no_redirect.urlopen` sends it, for `retired`'s
@@ -1964,13 +1988,14 @@ impl Compat {
     /// what it answers is about that model. It waits as long as a dream's
     /// call would, since it queues behind the call the shim is making.
     async fn answers(&self, list: &Served) -> Answered {
-        if let Some(said) = served::answered(&self.base_url, &self.model) {
+        let id = self.memory_id();
+        if let Some(said) = served::answered(&id, &self.model) {
             return said;
         }
         let body = self.body("Reply with exactly: OK", "ping");
         let sent = self.send(&body, list.retired_for(&self.model)).await;
         let Err(raised) = sent else {
-            served::note_answered(&self.base_url, &self.model, Some(Answered::Yes));
+            served::note_answered(&id, &self.model, Some(Answered::Yes));
             return Answered::Yes;
         };
         let refused = matches!(raised.cause, Cause::Http(_));
@@ -1981,7 +2006,7 @@ impl Compat {
         let said = Answered::No(cause);
         // Only an answer is a no to remember; silence is asked again.
         if refused {
-            served::note_answered(&self.base_url, &self.model, Some(said.clone()));
+            served::note_answered(&id, &self.model, Some(said.clone()));
         }
         said
     }
@@ -2991,13 +3016,13 @@ pub async fn build_extractor_with_fallback_using(
 async fn tests_a_retired_model(primary: &Compat, cause: &ProbeCause, delay: f64) -> Option<Served> {
     use super::stall_text::cause::{CLI_ERROR, CODEX_REFUSED_SHIM_MODEL};
     let own_model = [CLI_ERROR, CODEX_REFUSED_SHIM_MODEL].contains(&cause.cause);
-    if !own_model || !primary.may_be_older_shim() {
+    if !own_model {
         return None;
     }
-    let mut list = read_served(&primary.base_url).await;
+    let mut list = primary.list_now().await;
     if let (None, Ok(delay)) = (&list, Duration::try_from_secs_f64(delay)) {
         tokio::time::sleep(delay).await;
-        list = read_served(&primary.base_url).await;
+        list = primary.list_now().await;
     }
     list.filter(Served::launch_retired)
 }
@@ -3456,6 +3481,31 @@ async fn read_served(base_url: &str) -> Option<Served> {
     served::remember(base_url, list, asked, ttl)
 }
 
+/// The list of an endpoint with an API key: one request with that key, to
+/// that endpoint only, so no redirect is followed. `None` when the answer is
+/// unclear; else what [`Served::in_own_words`] keeps of it, under `id`.
+async fn read_with_key(base_url: &str, key: &str, id: &str) -> Option<Served> {
+    let asked = Instant::now();
+    let url = format!("{base_url}/models");
+    let answer = async {
+        if userinfo_refusal(&url).is_some() {
+            return None;
+        }
+        let client = http_client(Duration::from_secs_f64(1.5), false).ok()?;
+        let bearer = format!("Bearer {key}");
+        let request = client.get(&url).header("authorization", bearer);
+        let resp = request.send().await.ok()?;
+        match resp.status().as_u16() {
+            200..=299 => Served::read(&capped_body(resp, MAX_ANSWER_BODY).await.ok()?),
+            404 | 405 | 501 => Some(Served::default()),
+            _ => None,
+        }
+    };
+    let own = answer.await.map(Served::in_own_words);
+    let ttl = Duration::from_secs_f64(SERVED_MODEL_TTL);
+    served::remember(id, own, asked, ttl)
+}
+
 /// `data.get("data") or []`, then the first entry's truthy `id` as `str()`.
 pub(super) fn served_id(body: &[u8]) -> Option<String> {
     let data = crate::mcp::py_loads::loads(&String::from_utf8_lossy(body))?;
@@ -3481,10 +3531,7 @@ pub async fn status_extractor_fields(
         // any other the endpoint is not asked, and what a call already
         // learned of it is told.
         (Some(primary), Some(model)) => {
-            let served = primary.told_by(match served::may_be_retired(model) {
-                true => fetch_served(&primary.base_url).await,
-                false => served::known(&primary.base_url).unwrap_or_default(),
-            });
+            let served = primary.list(served::may_be_retired(model)).await;
             let note = served.note(model);
             let alias = ALIAS_MODEL_NAMES.contains(&model.as_str());
             (served.first.filter(|_| alias), note)
@@ -3541,9 +3588,9 @@ pub async fn status_extractor_fields(
                     Some(primary)
                         if [cause::CLI_ERROR, cause::CODEX_REFUSED_SHIM_MODEL]
                             .contains(&cause.cause)
-                            && primary.told_by(fetch_served(url).await).launch_retired() =>
+                            && primary.list(true).await.launch_retired() =>
                     {
-                        let said = served::answered(&primary.base_url, &primary.model);
+                        let said = served::answered(&primary.memory_id(), &primary.model);
                         said.map(|said| said == Answered::Yes)
                     }
                     _ => Some(false),

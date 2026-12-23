@@ -1,7 +1,8 @@
 use super::*;
 
-fn listing(ids: &[&str], notes: Option<Value>) -> Vec<u8> {
-    let data: Vec<Value> = ids.iter().map(|id| json!({"id": id})).collect();
+pub(in crate::dream) fn listing(ids: &[&str], notes: Option<Value>) -> Vec<u8> {
+    let entry = |id: &&str| json!({"id": id, "object": "model"});
+    let data: Vec<Value> = ids.iter().map(entry).collect();
     let mut answer = json!({"object": "list", "data": data});
     if let Some(notes) = notes {
         answer["model_notes"] = notes;
@@ -113,6 +114,33 @@ fn only_an_older_codex_shim_is_asked_for_another_model() {
     }
     let first = read(&own_server).first;
     assert_eq!(first.as_deref(), Some("gpt-5.6-terra"));
+}
+
+/// A gateway may name its own models `extractor` and `bench`: only the exact
+/// list of a released shim is one, not a catalogue that holds its names.
+#[test]
+fn a_catalogue_with_a_shim_s_names_is_no_shim() {
+    let shim = shim_0_31("gpt-5.6-terra");
+    let list = || serde_json::from_slice::<Value>(&shim).unwrap();
+    assert!(read(&shim).launch_retired());
+    let mut owned = list();
+    owned["data"][0]["owned_by"] = json!("us");
+    let mut paged = list();
+    paged["has_more"] = json!(false);
+    let mut kind = list();
+    kind["data"][3]["object"] = json!("alias");
+    let mut number = list();
+    number["data"][3]["id"] = json!(7);
+    let bare = json!({"data": list()["data"]});
+    let mut order = list();
+    order["data"].as_array_mut().unwrap().rotate_right(1);
+    for other in [owned, paged, kind, number, bare, order] {
+        let served = read(other.to_string().as_bytes());
+        assert!(!served.launch_retired(), "{other}");
+        for model in ["extractor", "gpt-5.6-terra", "gpt-5.6-sol", "qwen"] {
+            assert_eq!(asked(&served, model), None, "{other}");
+        }
+    }
 }
 
 #[test]

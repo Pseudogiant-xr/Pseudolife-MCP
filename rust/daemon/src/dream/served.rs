@@ -105,12 +105,25 @@ impl Served {
             .iter()
             .filter_map(|entry| entry.get("id")?.as_str())
             .collect();
-        // Exactly what every released Codex shim lists: both aliases and the
-        // models retired since. A server of somebody's own lists no aliases,
-        // the Claude shim no GPT model, and a shim that knows the
-        // retirements has `model_notes`, whatever its launch model.
-        let older = !answer.contains_key("model_notes")
-            && ALIASES.iter().all(|alias| ids.contains(alias))
+        // Field for field what every Codex shim from before the retirements
+        // sends, v0.15.0 to v0.31.0, native and Python: nothing beside the
+        // ids, both aliases last, and a model retired since. A server of
+        // somebody's own says more of its models (`created`, `owned_by`), the
+        // Claude shim lists no GPT model, and a shim that knows the
+        // retirements adds `model_notes`.
+        let only = |object: &Map<String, Value>, keys: [&str; 2], kind: &str| {
+            object.len() == 2
+                && keys.iter().all(|key| object.contains_key(*key))
+                && object.get("object").and_then(Value::as_str) == Some(kind)
+        };
+        let entries = answer.get("data")?.as_array()?;
+        let older = only(&answer, ["object", "data"], "list")
+            && entries.iter().all(|entry| {
+                let entry = entry.as_object();
+                entry.is_some_and(|entry| only(entry, ["object", "id"], "model"))
+            })
+            && ids.len() == entries.len()
+            && ids.ends_with(&ALIASES)
             && ids.iter().any(|id| Retired::find(id).is_some());
         let listed = first.clone();
         let older_codex_shim = first.clone().filter(|_| older);
@@ -130,13 +143,44 @@ impl Served {
         })
     }
 
-    /// The same list of an endpoint that is not to be taken for an older
-    /// shim: what it says itself, and nothing the daemon would do.
-    pub(super) fn into_listed(self) -> Self {
+    /// What the daemon keeps of a list that was asked for with a key: whether
+    /// an older Codex shim sent it, and which retired model it launches. Both
+    /// are said in the daemon's own constants, so no text of the answer is
+    /// kept, and nothing a server puts there, an echoed key say, goes anywhere.
+    pub(super) fn in_own_words(self) -> Self {
+        let Some(launch) = self.older_codex_shim else {
+            return Served::default();
+        };
+        let gone = Retired::find(&launch);
         Served {
-            first: self.listed.clone(),
-            older_codex_shim: None,
-            ..self
+            first: gone.map(|gone| gone.successor.to_string()),
+            listed: gone.map(|gone| gone.id.to_string()),
+            notes: Map::new(),
+            older_codex_shim: Some(gone.map_or("", |gone| gone.id).to_string()),
+        }
+    }
+
+    /// What the status and the judges are told of an endpoint with a key, from
+    /// its `own` answer (`None`: unclear) and `public`, the list read without
+    /// the key. That one names the model behind an alias only for an endpoint
+    /// that is no older shim, as it always did, or for a shim it shows too:
+    /// what an older shim is asked for is not what it lists, so where the own
+    /// answer cannot say, nothing is told.
+    pub(super) fn with_key(own: Option<Served>, public: Served, seen_older: bool) -> Self {
+        let shows_a_shim = public.older_codex_shim.is_some();
+        match own {
+            Some(own) if own.launch_retired() => own,
+            Some(own) if own.older_codex_shim.is_some() => {
+                let same_kind = shows_a_shim && !public.launch_retired();
+                let first = public.listed.filter(|_| same_kind);
+                Served { first, ..own }
+            }
+            None if shows_a_shim || seen_older => Served::default(),
+            _ => Served {
+                first: public.listed.clone(),
+                older_codex_shim: None,
+                ..public
+            },
         }
     }
 
@@ -203,9 +247,15 @@ fn remembered() -> &'static Mutex<HashMap<String, Remembered>> {
 
 /// The endpoint's last answer while it is fresh; no request.
 pub(super) fn known(base_url: &str) -> Option<Served> {
+    last(base_url).map(Option::unwrap_or_default)
+}
+
+/// The same with an unclear answer told apart: `Some(None)`.
+pub(super) fn last(base_url: &str) -> Option<Option<Served>> {
     let cache = remembered().lock().expect("served cache");
     let last = cache.get(base_url.trim_end_matches('/'))?;
-    (last.asked.elapsed() < last.ttl).then(|| last.served.clone())
+    let fresh = last.asked.elapsed() < last.ttl;
+    fresh.then(|| last.clear.then(|| last.served.clone()))
 }
 
 /// Whether a call for `model` reads the list first. An older Codex shim
@@ -222,6 +272,13 @@ pub(super) fn ask_first(base_url: &str, model: &str) -> bool {
         Some(last) if last.clear && last.asked.elapsed() < last.ttl => false,
         _ => may_be_retired(model),
     }
+}
+
+/// Whether the last list that could be read was an older Codex shim's.
+pub(super) fn seen_older(base_url: &str) -> bool {
+    let cache = remembered().lock().expect("served cache");
+    let last = cache.get(base_url.trim_end_matches('/'));
+    last.is_some_and(|last| last.older)
 }
 
 /// A live model of the shim's own family: every Codex shim runs it as named.
@@ -314,4 +371,4 @@ pub(super) fn answered(base_url: &str, model: &str) -> Option<Answered> {
 #[path = "served_tests.rs"]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::shim_0_31;
+pub(super) use tests::{listing, shim_0_31};

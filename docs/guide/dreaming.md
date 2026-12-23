@@ -466,47 +466,28 @@ Codex on 23 December 2026 at 20:00 UTC. `gpt-6.1-terra` and `gpt-6.2-sol`
 serve in their place wherever one is still set (`--model`, `ops/.env`, the
 systemd unit or scheduled task that reads it, the Console's override, a
 judge's model). `pseudolife-mcp update` on the machine that runs the daemon
-is all Pseudolife needs: no setting to edit and no shim to restart, except
-where an API key is set (below). OpenAI asks for Codex CLI 0.159.0 or later
-for `gpt-6.1-terra`; if it refuses the installed CLI a model, the dream-stall
-line says so and names the update.
+is all Pseudolife needs: no setting to edit and no shim to restart. OpenAI
+asks for Codex CLI 0.159.0 or later for `gpt-6.1-terra`; if it refuses the
+installed CLI a model, the dream-stall line says so and names the update.
 
 - The Codex CLI shim of this release serves the successor itself.
 - A shim from an earlier release may keep running, whatever started it: its
   autostart, one under your own `--name`, the Python runner, or you by hand.
   The daemon recognises it by its `/models` list and asks it for the
   successor by name, also when the Console still holds another provider's
-  model name, which such a shim answers with its own. In the
+  model name, which such a shim answers with its own. When an API key is set
+  for the endpoint, that question carries it as every dream call does. In the
   `openai-fallback` mode such a shim's `/health` still tests the retired
   model, so the daemon asks the successor for one short reply before it
-  would turn to the fallback.
+  would turn to the fallback. A gateway in front of a shim that refuses
+  `/health` without a key keeps this mode on the fallback, as in earlier
+  releases: the health check carries none.
 
 When a retired model is the primary extractor's, the dream status
 (`primary_model_note`, shown on the Console's **Dreamer** card) names both
 models and the date; this release's shim also says it in `/health` (`note`)
 and in its log at start. A model of the same name on a server of your own is
 that server's and is left alone.
-
-*With an API key set.* The daemon asks an endpoint with a key for exactly the
-model that is set and does not look for an older shim there. This matters only
-for a shim from an earlier release that keeps running.
-
-- A Codex CLI shim needs no key. Take one left from an earlier endpoint out
-  wherever it is set for the shim: for the primary `PSEUDOLIFE_DREAM_API_KEY`
-  in the env file of your stack or `memory.dream.extractor_api_key` in the
-  daemon's config file, for the fallback `PSEUDOLIFE_DREAM_FALLBACK_API_KEY`
-  or `memory.dream.fallback_api_key`, for a judge with a URL of its own
-  `PSEUDOLIFE_JUDGE_API_KEY`, `PSEUDOLIFE_JUDGE_SECOND_API_KEY` or
-  `PSEUDOLIFE_JUDGE_THIRD_API_KEY`. Do it before the update. After it,
-  recreate the daemon (the command is under *Via env* above), because it
-  keeps the key it was started with.
-- Where a gateway in front of the shim asks for the key, keep it and set the
-  successor by name, which an older shim runs as named: `gpt-6.1-terra` in
-  place of `gpt-5.6-terra`, `gpt-6.2-sol` in place of `gpt-5.6-sol`. The
-  primary's model is on the Console's **Dreamer** card, a judge's under
-  `memory.deep_dream`. In the `openai-fallback` mode dreams stay on the
-  fallback while the shim's `/health` fails, or while the gateway refuses
-  `/health` without the key: the daemon's health check carries none.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so

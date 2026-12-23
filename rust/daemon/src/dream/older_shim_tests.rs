@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::dream::served::shim_0_31;
+use crate::dream::served::{listing, shim_0_31};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Cli {
@@ -31,6 +31,9 @@ enum Cli {
 struct Server {
     /// The next `/models` answers; the last one stays.
     lists: Vec<(u16, Vec<u8>)>,
+    /// What it answers there without a key, when that is something else; a
+    /// 308 sends on to the URL in its body.
+    public: Option<(u16, Vec<u8>)>,
     launch: Option<&'static str>,
     cli: Cli,
 }
@@ -62,6 +65,7 @@ fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpo
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let server = Arc::new(Mutex::new(Server {
         lists: vec![(list.0, list.1.to_vec())],
+        public: None,
         launch,
         cli,
     }));
@@ -76,8 +80,12 @@ fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpo
             }
             let (status, answer, wait) = answer(&state, &seen, &line, &body);
             std::thread::sleep(Duration::from_millis(wait));
+            let to = match status {
+                308 => format!("Location: {}\r\n", String::from_utf8_lossy(&answer)),
+                _ => String::new(),
+            };
             let head = format!(
-                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status} X\r\n{to}Content-Length: {}\r\nConnection: close\r\n\r\n",
                 answer.len()
             );
             let _ = stream.write_all(head.as_bytes());
@@ -98,8 +106,13 @@ fn answer(
     let json = |status: u16, body: Value| (status, body.to_string().into_bytes(), 0);
     if line.starts_with("GET /v1/models") {
         seen.lock().unwrap().push("GET /models".into());
-        if line.to_ascii_lowercase().contains("authorization:") {
+        if line
+            .to_ascii_lowercase()
+            .contains("authorization: bearer k-secret")
+        {
             seen.lock().unwrap().push("with the key".into());
+        } else if let Some(public) = &server.public {
+            return (public.0, public.1.clone(), 0);
         }
         let list = match server.lists.len() {
             1 => server.lists[0].clone(),
@@ -252,39 +265,152 @@ async fn any_name_an_older_shim_does_not_know_reaches_the_successor() {
     }
 }
 
-/// An endpoint with an API key is asked for exactly the model that is set,
-/// whatever lists itself there: a proxy may send the calls that carry the key
-/// to another server. The key goes with no other request.
+fn keyed(url: &str, model: &str) -> Compat {
+    Compat::new(url, model, Some("k-secret".into()), 64, 10.0, None)
+}
+
+const KEYED: [&str; 2] = ["GET /models", "with the key"];
+
+/// A key left from an earlier endpoint, or one a gateway wants: the list is
+/// asked for once with it, and everything that depends on it agrees.
 #[tokio::test]
-async fn an_endpoint_with_a_key_is_never_taken_for_an_older_shim() {
+async fn an_older_shim_is_known_with_an_api_key_too() {
     let sidecar = endpoint(NO_PAGE, None, Cli::Works);
-    for name in ["extractor", "gpt-5.6-terra", "qwen"] {
+    for (name, asked) in [
+        ("extractor", "gpt-6.1-terra"),
+        ("gpt-5.6-terra", "gpt-6.1-terra"),
+        ("gpt-5.6-sol", "gpt-6.2-sol"),
+    ] {
         let shim = older_shim(Cli::Works);
-        // Known to be one from the calls of an endpoint without a key.
-        dream(&calls(&shim.url, "extractor")).await.unwrap();
-        shim.seen();
-        let keyed = Compat::new(&shim.url, name, Some("k".into()), 64, 10.0, None);
-        assert!(dream(&keyed).await.is_err());
-        assert_eq!(shim.seen(), [format!("{name} -> gpt-5.6-terra")]);
+        // A proxy that wants the key for the list too.
+        shim.now(|s| s.public = Some((401, b"{}".to_vec())));
+        let call = keyed(&shim.url, name);
+        dream(&call).await.unwrap();
+        let ran = format!("{asked} -> {asked}");
+        assert_eq!(shim.seen(), [KEYED[0], KEYED[1], &ran], "{name}");
+        assert_eq!(call.recorded_model(), asked);
         let mut cfg = config(&shim.url, name, Some(&sidecar.url));
-        cfg.extractor_api_key = Some("k".into());
-        assert_eq!(build(&cfg).await.1, "fallback");
-        assert_eq!(shim.seen(), Vec::<String>::new());
-        // The status says what the list says, and promises nothing.
+        cfg.extractor_api_key = Some("k-secret".into());
+        assert_eq!(build(&cfg).await.1, "primary");
         let shown = status_extractor_fields(&cfg, None).await;
-        assert!(!shown.contains_key("primary_model_note"), "{name}");
-        assert_eq!(shown["primary_healthy"], false);
-        let served = &shown["primary_model_served"];
-        assert_eq!(
-            served,
-            &json!((name == "extractor").then_some("gpt-5.6-terra"))
+        assert_eq!(shown["primary_healthy"], true);
+        let note = shown["primary_model_note"].as_str().unwrap();
+        assert!(
+            note.contains(&format!("asks this shim for {asked}")),
+            "{note}"
         );
-        assert_eq!(keyed.served_model().await.as_deref(), Some("gpt-5.6-terra"));
-        // A new list is read without the key.
-        let fresh = older_shim(Cli::Works);
-        cfg.extractor_base_url = Some(fresh.url.clone());
-        let _ = status_extractor_fields(&cfg, None).await;
-        assert!(!fresh.seen().contains(&"with the key".to_string()));
+        // The judges' name for an alias is the model that answers.
+        assert_eq!(call.served_model().await.as_deref(), Some("gpt-6.1-terra"));
+    }
+    let foreign = older_shim(Cli::Works);
+    let call = keyed(&foreign.url, "qwen");
+    for _ in 0..2 {
+        dream(&call).await.unwrap();
+    }
+    let run = [KEYED[0], KEYED[1], TERRA[1]];
+    let first = ["qwen -> gpt-5.6-terra"];
+    assert_eq!(foreign.seen(), [&first[..], &run, &run].concat());
+}
+
+/// Two servers behind one URL, told apart by the key: each is asked for its
+/// own list, and neither is told of the other.
+#[tokio::test]
+async fn what_a_key_reaches_is_kept_apart_from_what_the_url_does() {
+    let own = br#"{"data": [{"id": "gpt-5.6-terra"}]}"#.to_vec();
+    let shim = shim_0_31("gpt-5.6-terra");
+    for (with_key, without, asked_with, asked_without) in [
+        (&shim, &own, "gpt-6.1-terra", "gpt-5.6-terra"),
+        (&own, &shim, "gpt-5.6-terra", "gpt-6.1-terra"),
+    ] {
+        let server = endpoint((200, with_key), None, Cli::Works);
+        server.now(|s| s.public = Some((200, without.clone())));
+        for _ in 0..2 {
+            dream(&keyed(&server.url, "gpt-5.6-terra")).await.unwrap();
+            let seen = server.seen();
+            assert_eq!(
+                seen.last().unwrap(),
+                &format!("{asked_with} -> {asked_with}")
+            );
+            dream(&calls(&server.url, "gpt-5.6-terra")).await.unwrap();
+            let seen = server.seen();
+            let want = format!("{asked_without} -> {asked_without}");
+            assert_eq!(seen.last().unwrap(), &want);
+        }
+    }
+}
+
+/// The status and the judges name the model the calls ask for, or none: also
+/// when the list with the key was unclear at first, and when the shim's own
+/// launch model is live and the URL shows another server without the key.
+#[tokio::test]
+async fn an_alias_with_a_key_is_never_named_after_another_answer() {
+    let shim = older_shim(Cli::Works);
+    let clear = shim_0_31("gpt-5.6-terra");
+    shim.now(|s| {
+        s.public = Some((200, clear.clone()));
+        s.lists.insert(0, (BUSY.0, BUSY.1.to_vec()));
+    });
+    let call = keyed(&shim.url, "extractor");
+    assert_eq!(call.served_model().await, None);
+    dream(&call).await.unwrap();
+    assert_eq!(shim.seen().last().unwrap(), TERRA[1]);
+    assert_eq!(call.served_model().await.as_deref(), Some("gpt-6.1-terra"));
+    // Unclear again later: what is known of the shim still holds back a name.
+    let id = call.memory_id();
+    served::remember(&id, None, Instant::now(), Duration::from_secs(300));
+    assert_eq!(call.served_model().await, None);
+
+    let live = shim_0_31("gpt-6.1-sol");
+    let own = br#"{"data": [{"id": "somebody-s"}]}"#.to_vec();
+    for (public, named) in [(&own, None), (&clear, None), (&live, Some("gpt-6.1-sol"))] {
+        let shim = endpoint((200, &live), Some("gpt-6.1-sol"), Cli::Works);
+        shim.now(|s| s.public = Some((200, public.clone())));
+        let call = keyed(&shim.url, "extractor");
+        assert_eq!(call.served_model().await.as_deref(), named);
+        dream(&call).await.unwrap();
+        assert_eq!(shim.seen().last().unwrap(), "extractor -> gpt-6.1-sol");
+        dream(&keyed(&shim.url, "gpt-5.6-sol")).await.unwrap();
+        assert_eq!(shim.seen().last().unwrap(), "gpt-6.2-sol -> gpt-6.2-sol");
+    }
+    // Nobody's shim: named by the list without the key, as before.
+    let server = endpoint((200, &own), None, Cli::Works);
+    let call = keyed(&server.url, "extractor");
+    assert_eq!(call.served_model().await.as_deref(), Some("somebody-s"));
+}
+
+/// The key goes to the endpoint it is set for and nowhere else, and nothing
+/// of an answer to it is kept, whatever a server puts there.
+#[tokio::test]
+async fn an_api_key_goes_to_its_endpoint_and_nothing_comes_back() {
+    let other = older_shim(Cli::Works);
+    for to in [format!("{}/models", other.url), "/v1/models?again".into()] {
+        let server = endpoint((308, to.as_bytes()), None, Cli::Works);
+        dream(&keyed(&server.url, "extractor")).await.unwrap();
+        let asked = [KEYED[0], KEYED[1], "extractor -> extractor"];
+        assert_eq!(server.seen(), asked);
+        assert_eq!(other.seen(), Vec::<String>::new());
+    }
+    let echo = "k-secret";
+    let named = listing(&["gpt-5.6-terra", echo, "extractor", "bench"], None);
+    let first = listing(&[echo, "gpt-5.6-sol", "extractor", "bench"], None);
+    let noted = listing(&[echo], Some(json!({"extractor": echo})));
+    for list in [named, first, noted] {
+        let shim = endpoint((200, &list), None, Cli::Works);
+        shim.now(|s| s.public = Some((401, b"{}".to_vec())));
+        let call = keyed(&shim.url, "extractor");
+        dream(&call).await.unwrap();
+        let mut cfg = config(&shim.url, "extractor", None);
+        cfg.extractor_api_key = Some(echo.into());
+        let shown = Value::Object(status_extractor_fields(&cfg, None).await).to_string();
+        assert!(!shown.contains(echo), "{shown}");
+        assert_ne!(call.served_model().await.as_deref(), Some(echo));
+        let kept = format!(
+            "{:?} {}",
+            served::known(&call.memory_id()),
+            call.memory_id()
+        );
+        assert!(!kept.contains(echo), "{kept}");
+        assert_ne!(call.recorded_model(), echo);
     }
 }
 
