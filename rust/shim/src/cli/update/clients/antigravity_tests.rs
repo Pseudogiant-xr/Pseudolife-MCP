@@ -90,11 +90,9 @@ impl Home {
         banks: &Banks,
     ) -> (String, String) {
         let local = || {
-            local.map(|(url, token)| {
-                Ok(Local {
-                    url: url.into(),
-                    token: token.map(str::to_owned),
-                })
+            local.map(|(url, token)| Local {
+                url: url.into(),
+                token: Ok(token.map(str::to_owned)),
             })
         };
         let voices = || {
@@ -182,23 +180,66 @@ fn a_new_token_of_the_bank_on_this_machine_reaches_our_entry() {
 }
 
 #[test]
-fn our_entry_keeps_its_spelling_of_the_address() {
-    let home = Home::new();
-    let pair = Pair {
-        url: "http://localhost:8765".into(),
-        file: Some(home.path.join("lost.token")),
+fn a_token_is_written_only_with_the_address_it_was_checked_at() {
+    let lost = |home: &Home| {
+        let pair = Pair {
+            url: "http://localhost:8765".into(),
+            file: Some(home.path.join("lost.token")),
+        };
+        entry::record(&home.config(), &pair).unwrap();
+        home.write(entry::settings(&pair));
     };
-    entry::record(&home.config(), &pair).unwrap();
-    home.write(entry::settings(&pair));
-    let banks = Banks::new(&[
-        (BANK, Some("token-one")),
-        ("http://localhost:8765", Some("token-one")),
-    ]);
+    // Another program may answer at `localhost`.
+    let banks = Banks::new(&[(BANK, Some("token-one")), ("http://localhost:8765", None)]);
+    let home = Home::new();
     let file = home.token("bank.token", "token-one");
     let voices = [("Codex", BANK, Some(file.as_path()))];
-    assert_eq!(home.step(None, &voices, &banks).0, "repaired");
-    assert_eq!(home.env()["PSEUDOLIFE_MCP_DAEMON_URL"], pair.url);
-    assert_eq!(home.step(None, &voices, &banks).0, "current");
+    for local in [None, Some((BANK, Some("token-one")))] {
+        lost(&home);
+        assert_eq!(home.step(local, &voices, &banks).0, "repaired");
+        assert_eq!(home.env()["PSEUDOLIFE_MCP_DAEMON_URL"], BANK);
+        assert_eq!(home.step(local, &voices, &banks).0, "current");
+    }
+    assert!(banks.sent.borrow().iter().all(|(url, _)| url == BANK));
+}
+
+#[test]
+fn a_bank_with_a_token_for_each_client_never_lends_another_clients() {
+    let home = Home::new();
+    home.guide();
+    let before = home.bytes();
+    let gemini = home.token("gemini.token", "token-gemini");
+    let banks = Banks::new(&[(BANK, Some("token-gemini"))]);
+    let running = json!({
+        "NetworkSettings": {"Ports": {"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8765"}]}},
+        "Config": {"Env": ["PSEUDOLIFE_MCP_TOKENS=token-gemini:gemini"]},
+    });
+    let voices = || {
+        Ok(vec![Voice {
+            who: "Gemini CLI".into(),
+            url: BANK.into(),
+            file: Some(gemini.clone()),
+            literal: false,
+        }])
+    };
+    let row = step(
+        &home.config(),
+        &home.layout,
+        || local(&running, BANK),
+        voices,
+        &banks,
+    )
+    .unwrap();
+    assert_eq!(row["state"], "left", "{row}");
+    assert!(
+        row["detail"]
+            .as_str()
+            .unwrap()
+            .contains("none for antigravity"),
+        "{row}"
+    );
+    assert_eq!(home.bytes(), before);
+    assert!(banks.sent.borrow().is_empty());
 }
 
 #[test]
@@ -363,8 +404,7 @@ fn only_a_port_this_machines_container_publishes_is_its_bank() {
     };
     let found = |ip: &str, port: &str, url: &str| {
         local(&running(ip, port), url).map(|bank| {
-            let bank = bank.unwrap();
-            assert_eq!(bank.token.as_deref(), Some("mine"));
+            assert_eq!(bank.token, Ok(Some("mine".to_owned())));
             bank.url
         })
     };

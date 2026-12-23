@@ -204,6 +204,25 @@ pub(in crate::cli) enum Credential {
     File(PathBuf),
 }
 
+/// Scheme, host and port. `localhost` and 127.0.0.1 are one host here; ::1
+/// is not, since another program can hold the same port on it.
+fn origin(url: &str) -> Option<(String, String, Option<u16>)> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host = match parsed.host_str()?.trim_end_matches('.') {
+        "localhost" => "127.0.0.1".to_owned(),
+        host => host.to_owned(),
+    };
+    Some((
+        parsed.scheme().to_owned(),
+        host,
+        parsed.port_or_known_default(),
+    ))
+}
+
+pub(in crate::cli) fn same_bank(a: &str, b: &str) -> bool {
+    origin(a).is_some_and(|a| Some(a) == origin(b))
+}
+
 /// Who asks, which decides what may change.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::cli) enum Caller {
@@ -370,7 +389,9 @@ impl Setup<'_> {
         }
         match &whose {
             Entry::Absent | Entry::Guide => {}
-            Entry::Installed(pair) if pair.url == self.url => {}
+            // Another spelling of the address is replaced by the one the
+            // credential was checked at.
+            Entry::Installed(pair) if same_bank(&pair.url, self.url) => {}
             Entry::Installed(_) if self.caller == Caller::Installer => {}
             Entry::Installed(pair) => {
                 return Err(left(format!(

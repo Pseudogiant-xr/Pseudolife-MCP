@@ -10,7 +10,7 @@
 use super::super::{DAEMON_CONTAINER, Update, engine, seams, truthy};
 use super::result;
 use crate::cli::installer::antigravity::{
-    self as entry, Caller, Credential, Done, Entry, Pair, Refusal, Setup, read_token,
+    self as entry, Caller, Credential, Done, Entry, Pair, Refusal, Setup, read_token, same_bank,
 };
 use crate::cli::installer::credentials::token_for;
 use crate::runtime::{self, registrations};
@@ -24,7 +24,9 @@ const ANY_BANK: &str = "<your bank's address>";
 /// The local bank as its running container is configured.
 struct Local {
     url: String,
-    token: Option<String>,
+    /// Its token for this client: `None` when it names no token at all, an
+    /// error when it names tokens for other clients only.
+    token: Result<Option<String>, String>,
 }
 
 /// The bank another client's registration, or the environment, names.
@@ -56,25 +58,6 @@ fn unknown(why: String, url: &str) -> Missing {
     ))
 }
 
-/// Scheme, host and port. `localhost` and 127.0.0.1 are one host here; ::1
-/// is not, since another program can hold the same port on it.
-fn origin(url: &str) -> Option<(String, String, Option<u16>)> {
-    let parsed = reqwest::Url::parse(url).ok()?;
-    let host = match parsed.host_str()?.trim_end_matches('.') {
-        "localhost" => "127.0.0.1".to_owned(),
-        host => host.to_owned(),
-    };
-    Some((
-        parsed.scheme().to_owned(),
-        host,
-        parsed.port_or_known_default(),
-    ))
-}
-
-fn same_bank(a: &str, b: &str) -> bool {
-    origin(a).is_some_and(|a| Some(a) == origin(b))
-}
-
 /// The address at which a container publishing its port as `ports` answers on
 /// this machine, when `url` means it. Never `localhost`: that name may reach
 /// another program on the address family the container does not publish.
@@ -99,7 +82,7 @@ fn published(ports: &Value, url: &str) -> Option<String> {
 
 /// The bank in the container `running` describes, when `url` is its own
 /// loopback address.
-fn local(running: &Value, url: &str) -> Option<Result<Local, String>> {
+fn local(running: &Value, url: &str) -> Option<Local> {
     let url = published(&running["NetworkSettings"]["Ports"]["8765/tcp"], url)?;
     let set = |name: &str| {
         running["Config"]["Env"]
@@ -110,12 +93,15 @@ fn local(running: &Value, url: &str) -> Option<Result<Local, String>> {
             .find(|(key, value)| *key == name && !value.trim().is_empty())
             .map(|(_, value)| value.to_owned())
     };
-    let token = token_for(
-        "antigravity",
-        set("PSEUDOLIFE_MCP_TOKENS"),
-        set("PSEUDOLIFE_MCP_TOKEN"),
-    );
-    Some(token.map(|token| Local { url, token }))
+    let map = set("PSEUDOLIFE_MCP_TOKENS");
+    let mapped = map.is_some();
+    let token = match token_for("antigravity", map, set("PSEUDOLIFE_MCP_TOKEN")) {
+        Ok(None) if mapped => Err(format!(
+            "the bank at {url} has tokens for its clients, and none for antigravity"
+        )),
+        token => token,
+    };
+    Some(Local { url, token })
 }
 
 /// What the entry of `client` says about its bank. A stdio entry without an
@@ -266,9 +252,17 @@ fn agreed(
             credential: Credential::Bank(None),
         });
     }
+    // Never another client's token when this bank gives each client its own.
     if let Some(Local {
         url,
-        token: Some(token),
+        token: Err(why),
+    }) = &local
+    {
+        return Err(unknown(why.clone(), url));
+    }
+    if let Some(Local {
+        url,
+        token: Ok(Some(token)),
     }) = &local
     {
         return if probe.accepts(url, token) {
@@ -351,7 +345,7 @@ fn agreed(
 fn step(
     config: &Path,
     layout: &runtime::Layout,
-    local: impl Fn() -> Option<Result<Local, String>>,
+    local: impl Fn() -> Option<Local>,
     voices: impl Fn() -> Result<Vec<Voice>, String>,
     probe: &dyn Probe,
 ) -> Option<Value> {
@@ -382,10 +376,12 @@ fn step(
             .is_none_or(|file| entry::generated(config, file) || read_token(file).is_none())
     };
     let own = |pair: &Pair| match local().filter(|_| ours(pair)) {
-        Some(Ok(local)) if same_bank(&local.url, &pair.url) => local.token.map(|token| Bank {
-            url: pair.url.clone(),
-            credential: Credential::Bank(Some(token)),
-        }),
+        Some(local) if same_bank(&local.url, &pair.url) => {
+            local.token.ok().flatten().map(|token| Bank {
+                url: local.url,
+                credential: Credential::Bank(Some(token)),
+            })
+        }
         _ => None,
     };
     let bank = match &found {
@@ -431,20 +427,10 @@ fn step(
                 None => agreed(config, None, voices(), probe),
             }
         }
-        Entry::Guide => match local().transpose() {
-            Ok(local) => agreed(config, local, voices(), probe),
-            Err(why) => Err(unknown(why, crate::daemon_url::DEFAULT_URL)),
-        },
+        Entry::Guide => agreed(config, local(), voices(), probe),
     };
     let bank = match bank {
-        // An entry of ours keeps its own spelling of the same address.
-        Ok(bank) => match &found {
-            Entry::Installed(pair) if same_bank(&pair.url, &bank.url) => Bank {
-                url: pair.url.clone(),
-                ..bank
-            },
-            _ => bank,
-        },
+        Ok(bank) => bank,
         Err(Missing::Unknown(why)) => return Some(result("left", why)),
         Err(Missing::Unanswered(why)) => return Some(result("failed", why)),
     };
