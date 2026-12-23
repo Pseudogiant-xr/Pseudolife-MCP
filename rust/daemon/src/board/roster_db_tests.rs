@@ -72,8 +72,17 @@ async fn a_list_by_project_shows_every_spelling_of_its_name() {
             "listed as {spelling}: names as they were written"
         );
     }
-    let got = listed(&f, &h, json!({"project": "Café"})).await;
-    assert_eq!(got, [(accented, "Café".to_string())]);
+    // Letters outside ASCII too, whatever the locale of the bank: a server
+    // under the C locale folds only ASCII, and none folds the sharp s.
+    let (street, _) = register(&f, "Straße", "").await;
+    for (spelling, id, written) in [
+        ("Café", &accented, "Café"),
+        ("CAFÉ", &accented, "Café"),
+        ("STRASSE", &street, "Straße"),
+    ] {
+        let got = listed(&f, &h, json!({"project": spelling})).await;
+        assert_eq!(got, [(id.clone(), written.to_string())], "{spelling}");
+    }
 
     // An idle peer of the other spelling is counted as left out.
     crate::txn::with_client(f.ready.storage.client(), |c| {
