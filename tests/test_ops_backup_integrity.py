@@ -196,7 +196,8 @@ MIRROR_FAULTS: dict[str, tuple[str, int]] = {
 MIRROR_CASES: dict[str, int] = {"mirror_parts": 2, "mirror_same_folder": 1,
                                 "mirror_no_state": 1, "mirror_held": 1,
                                 "mirror_later_dump": 0, "mirror_extra_state": 2,
-                                "mirror_brackets": 1}
+                                "mirror_brackets": 1, "mirror_in_flight": 1,
+                                "mirror_gone": 1}
 OLD_PARTS = ["pseudolife_memory-20260814-120000.sql.gz.part",
              "pseudolife_state-20260814-120000.tgz.part",
              "pseudolife_manifest-20260814-120000.json.part"]
@@ -264,6 +265,8 @@ class GateCase:
     # also gets OLD_MIRROR_FILES and is pruned to ``mirror_keep`` if allowed.
     mirror: tuple[tuple[str, str, dict[str, int]], ...] | None = None
     mirror_keep: int | None = None
+    # Manifests on the mirror whose dump never got there.
+    mirror_orphans: tuple[tuple[str, str, dict[str, int]], ...] = ()
     accept: bool = False
     max_drop: int | None = None
     daemon_down: bool = False
@@ -304,6 +307,9 @@ GATE_SCENARIOS: dict[str, GateCase] = {
     "gate_after_accept": GateCase(
         dump=WIPED, local=_GOOD + ((LATER_STAMP, "accepted", WIPED),)),
     "gate_mirror_baseline": GateCase(dump=WIPED, mirror=_GOOD, mirror_keep=1),
+    "gate_mirror_orphan": GateCase(
+        dump=_counts(entries=60), mirror=_GOOD, mirror_keep=1,
+        mirror_orphans=((LATER_STAMP, "ok", _counts(entries=76)),)),
     "gate_custom_threshold": GateCase(dump=_counts(entries=90), local=_GOOD,
                                       max_drop=5),
     "gate_daemon_down": GateCase(dump=BASE, daemon_down=True, legacy="none"),
@@ -403,9 +409,12 @@ def _stage_gate(root: Path, name: str, case: GateCase) -> tuple[Path, Path, Path
             _manifest_json(stamp, rotation, tables), encoding="utf-8")
     for stamp, text in case.raw_local:
         (out_dir / _manifest_name(stamp)).write_text(text, encoding="utf-8")
-    for stamp, rotation, tables in case.mirror or ():
+    for stamp, rotation, tables in (case.mirror or ()) + case.mirror_orphans:
         (mirror / _manifest_name(stamp)).write_text(
             _manifest_json(stamp, rotation, tables), encoding="utf-8")
+    for stamp, _, tables in case.mirror or ():
+        (mirror / f"pseudolife_memory-{stamp}.sql.gz").write_bytes(
+            gzip.compress(_dump_with(tables).encode("utf-8")))
     return artifact, out_dir, mirror
 
 
@@ -436,6 +445,11 @@ def _set(stamp: str) -> set[str]:
     return _kinds(stamp) | {f"pseudolife_manifest-{stamp}.json"}
 
 
+_TODAY = time.strftime("%Y%m%d") + "-000000"
+IN_FLIGHT = {f"pseudolife_memory-{_TODAY}.sql.gz.part", f"pseudolife_state-{_TODAY}.tgz",
+             f"pseudolife_manifest-{_TODAY}.json"}
+
+
 def _stage_mirror(root: Path, name: str) -> tuple[Path, Path, Path]:
     """Two whole earlier sets in both folders, 30 days and one hour old."""
     wiped = name == "mirror_held"
@@ -455,6 +469,13 @@ def _stage_mirror(root: Path, name: str) -> tuple[Path, Path, Path]:
         (mirror / TAGGED_DUMP).write_bytes(dump)
     if name == "mirror_later_dump":  # copied last, so by its time the youngest
         os.utime(mirror / f"pseudolife_memory-{AGED_STAMP}.sql.gz", (time.time() - 86400,) * 2)
+        if os.name != "nt":  # and an old file whose name starts like it
+            odd = mirror / f"pseudolife_memory-{LATER_STAMP}.sql.gz\ncopy.sql.gz"
+            odd.write_bytes(dump)
+            os.utime(odd, (time.time() - 30 * 86400,) * 2)
+    if name == "mirror_in_flight":  # another run, waiting to rename its dump
+        for filename in IN_FLIGHT:
+            (mirror / filename).write_bytes(dump)
     if name == "mirror_extra_state":  # an earlier run got no further than this
         (mirror / "pseudolife_state-29990101-000000.tgz").write_bytes(dump)
     if name in MIRROR_FAULTS:  # what a killed run left; cleared before the copy
@@ -655,7 +676,8 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
         artifact, out_dir, mirror = _stage_mirror(root, name)
         setup = _ps1_setup(artifact, env_keep=None, fail_dump=False, mirror=mirror,
                            daemon_data=out_dir.parent / "daemon_data", no_state=name == "mirror_no_state")
-        run = f'& "{BACKUP_PS1}" -OutDir "{out_dir}" -MirrorDir "{mirror}" -MirrorKeep {keep}'
+        folder = "Nodrive:/mirror" if name == "mirror_gone" else mirror
+        run = f'& "{BACKUP_PS1}" -OutDir "{out_dir}" -MirrorDir "{folder}" -MirrorKeep {keep}'
         if fault:
             run = (f"& {{ $global:Fault = '{fault}'; {run}; (Microsoft.PowerShell.Management\\Get-ChildItem -LiteralPath '{mirror}').Name | "
                    f"Set-Content '{out_dir.parent / 'first.txt'}'; $global:Fault = ''; Start-Sleep 1.1; {run} }}")
@@ -716,8 +738,9 @@ def _sh_scenarios(root: Path) -> list[Scenario]:
         artifact, out_dir, mirror = _stage_mirror(root, name)
         setup = _sh_setup(artifact, env_keep=None, fail_dump=False, mirror=mirror,
                           daemon_data=out_dir.parent / "daemon_data", no_state=name == "mirror_no_state")
+        folder = artifact / "mirror" if name == "mirror_gone" else mirror  # below a file
         run = (f'bash "{BACKUP_SH.as_posix()}" --out-dir "{out_dir.as_posix()}" '
-               f'--mirror-dir "{mirror.as_posix()}" --mirror-keep {keep}')
+               f'--mirror-dir "{folder.as_posix()}" --mirror-keep {keep}')
         if fault:
             run = (f"export FAULT='{fault}'; {run}; ls -1 '{mirror.as_posix()}' > '{(out_dir.parent / 'first.txt').as_posix()}'; "
                    f"export FAULT=; sleep 1.1; {run}")
@@ -1065,6 +1088,23 @@ def test_a_mirror_that_is_the_backup_folder_is_skipped(backup):
     assert "is the backup folder itself" in res.stdout + res.stderr, res.detail()
 
 
+def test_a_mirror_that_is_gone_only_warns(backup):
+    """An unplugged drive, or a folder that cannot be made: the backup and its
+    record in the daemon still complete."""
+    res, out_dir, _ = backup("mirror_gone")
+    assert res.returncode == 0 and "mirror failed" in res.stdout + res.stderr, res.detail()
+    assert len({p.name for p in out_dir.iterdir()} - EARLIER) == 3, res.detail()
+    assert (out_dir.parent / "daemon_data" / "last-backup.json").exists(), res.detail()
+
+
+def test_the_rotation_leaves_a_set_that_is_still_being_copied(backup):
+    """Its dump would arrive to find its state archive and manifest gone."""
+    res, _, mirror = backup("mirror_in_flight")
+    names = {p.name for p in mirror.iterdir()}
+    assert IN_FLIGHT <= names, res.detail()
+    assert len(names - IN_FLIGHT) == 3 and not names & EARLIER, res.detail()
+
+
 def test_a_mirror_folder_with_brackets_in_its_name_works(backup):
     """backup.ps1 used to copy there, but never removed an older backup."""
     res, _, mirror = backup("mirror_brackets")
@@ -1281,6 +1321,15 @@ def test_the_mirror_manifest_is_a_baseline(gate):
     assert res.returncode == 0, res.detail()
     assert manifest["rotation"] == "held", manifest
     assert manifest["baseline"] == _manifest_name(BASELINE_STAMP), manifest
+    assert set(OLD_MIRROR_FILES) <= set(_mirror_names(mirror)), res.detail()
+
+
+def test_a_mirror_manifest_without_its_dump_is_no_baseline(gate):
+    """Left by a run that failed on the mirror. Measured against it, a drop
+    looks smaller than against the newest dump that is really there."""
+    res, _, mirror, manifest = gate("gate_mirror_orphan")
+    assert manifest["baseline"] == _manifest_name(BASELINE_STAMP), manifest
+    assert manifest["rotation"] == "held", manifest
     assert set(OLD_MIRROR_FILES) <= set(_mirror_names(mirror)), res.detail()
 
 
