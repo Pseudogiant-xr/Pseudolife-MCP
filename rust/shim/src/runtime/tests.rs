@@ -933,7 +933,16 @@ fn release_base_defaults_to_the_github_release_and_honours_an_http_override() {
 
 #[test]
 fn download_errors_name_the_archive_url_override_only_when_it_is_set() {
-    use super::install::override_note;
+    use super::install::{archive_address, override_note};
+    // A refused archive names its address once: here, or in the note.
+    assert_eq!(
+        archive_address("https://github.com/x", "a.zip", false).as_deref(),
+        Some("https://github.com/x/a.zip")
+    );
+    assert_eq!(
+        archive_address("http://127.0.0.1:8000", "a.zip", true),
+        None
+    );
     let detail = "native release download returned 404".to_owned();
     assert_eq!(
         override_note(detail.clone(), "https://github.com/x", false),

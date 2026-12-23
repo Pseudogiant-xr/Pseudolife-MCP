@@ -172,7 +172,7 @@ fn run_with(
                 let _ = emit(&json!({"state":"failed","detail":detail}).to_string());
             } else {
                 crate::stderrln!(
-                    "runtime install failed: {detail}; once that is fixed, run runtime install again (the archive and SHA256SUMS are still there)"
+                    "runtime install failed: {detail}; once that is fixed, run runtime install again"
                 );
             }
             1
@@ -367,6 +367,42 @@ mod tests {
         );
         assert_eq!(fs::read(&layout.launcher).unwrap(), launcher);
         assert_eq!(current_runtime(&layout).unwrap().sequence, 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    // Unix only: on windows-latest a new test that rests on the update lock
+    // needs the 20-run hosted stress loop first (CLAUDE.md "Dev machines").
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_archive_names_the_file_it_was_given() {
+        let directory =
+            std::env::temp_dir().join(format!("native-runtime-cli-{}", uuid::Uuid::new_v4()));
+        crate::board::state::private_dir(&directory).unwrap();
+        let layout = Layout {
+            root: directory.join("runtimes"),
+            launcher: directory.join("bin").join(BINARY),
+            user_bin: None,
+            user_path: false,
+        };
+        let archive = directory.join("archive");
+        let sums = directory.join("SHA256SUMS");
+        let data = b"not an archive";
+        let name = install::archive_name("1.2.3").unwrap();
+        fs::write(&archive, data).unwrap();
+        fs::write(&sums, format!("{:x}  {name}\n", Sha256::digest(data))).unwrap();
+        let options = Options {
+            archive: archive.clone(),
+            sums,
+            version: "1.2.3".into(),
+            json: true,
+        };
+        let error = install_files(&layout, &options).unwrap_err();
+        assert!(
+            error.starts_with("release archive refused, nothing was installed: ")
+                && error.contains(&format!(" It came from {}. ", archive.display())),
+            "{error}"
+        );
+        assert!(current_runtime(&layout).is_none());
         fs::remove_dir_all(directory).unwrap();
     }
 }

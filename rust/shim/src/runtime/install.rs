@@ -658,7 +658,7 @@ fn download_release(version: &str) -> Result<Downloaded<impl Fn(String) -> Strin
     let overridden = configured.is_some_and(|v| !v.trim().is_empty());
     // A private runtime avoids nested Tokio runtimes in synchronous CLI callers.
     let base_clone = base.clone();
-    let from = (!overridden).then(|| format!("{base}/{name}"));
+    let from = archive_address(&base, &name, overridden);
     let named = move |detail: String| override_note(detail, &base, overridden);
     let name_clone = name.clone();
     let downloaded = std::thread::spawn(move || -> Result<(Vec<u8>, String)> {
@@ -740,6 +740,12 @@ pub(crate) fn https_only_for(url: &str) -> bool {
     // The parsed scheme, as the callers' own checks read it (Url::parse trims
     // the spaces an override may carry); an unparsable URL stays HTTPS-only.
     reqwest::Url::parse(url).map_or(true, |parsed| parsed.scheme() != "http")
+}
+
+/// The address a refusal of the downloaded archive names: `None` when an
+/// override chose it, which [`override_note`] names instead.
+pub(crate) fn archive_address(base: &str, name: &str, overridden: bool) -> Option<String> {
+    (!overridden).then(|| format!("{base}/{name}"))
 }
 
 /// A download, checksum or install error, naming the override when one chose
