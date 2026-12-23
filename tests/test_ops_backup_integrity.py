@@ -201,10 +201,11 @@ MIRROR_CASES: dict[str, int] = {"mirror_parts": 2, "mirror_same_folder": 1,
                                 "mirror_later_dump": 0, "mirror_extra_state": 2,
                                 "mirror_brackets": 1, "mirror_in_flight": 1,
                                 "mirror_gone": 1, "mirror_state_cut": 1,
+                                "mirror_state_stuck": 1, "mirror_calendar": 2,
                                 "mirror_unwritable": 1}
 # How the state archive gets lost: tar fails, or the copy out of the container
-# breaks off and leaves a piece.
-NO_STATE = {"mirror_no_state": "tar", "mirror_state_cut": "copy"}
+# breaks off and leaves a piece, which in the last case cannot be removed.
+NO_STATE = {"mirror_no_state": "tar", "mirror_state_cut": "copy", "mirror_state_stuck": "copy-stuck"}
 OLD_PARTS = ["pseudolife_memory-20260814-120000.sql.gz.part",
              "pseudolife_state-20260814-120000.tgz.part",
              "pseudolife_manifest-20260814-120000.json.part"]
@@ -494,6 +495,11 @@ def _stage_mirror(root: Path, name: str) -> tuple[Path, Path, Path]:
             (mirror / filename).write_bytes(dump)
     if name == "mirror_extra_state":  # an earlier run got no further than this
         (mirror / "pseudolife_state-29990101-000000.tgz").write_bytes(dump)
+    if name in NO_STATE:
+        for stamp, age in ((AGED_STAMP, 30 * 86400), (LATER_STAMP, 3600)):
+            piece = out_dir / f"pseudolife_state-{stamp}.tgz.part"
+            piece.write_bytes(b"xx")
+            os.utime(piece, (time.time() - age,) * 2)
     if name == "mirror_unwritable":
         mirror.chmod(0o555)
     if name in MIRROR_FAULTS:  # what a killed run left; cleared before the copy
@@ -532,6 +538,24 @@ $global:DaemonData = "{daemon_data.as_posix()}"
 $global:FailListDir = '{fail_list}'
 $global:Mirror = '{mirror or ""}'
 $global:Fault = ''
+$global:Calls = "{(daemon_data.parent / "calls.log").as_posix()}"
+$global:Stuck = ${str(no_state == "copy-stuck").lower()}
+function global:Remove-Item {{
+    [CmdletBinding()]
+    param([Parameter(Position = 0)][string[]]$Path, [string[]]$LiteralPath,
+          [Parameter(ValueFromPipeline)]$InputObject, [switch]$Force, [switch]$Recurse)
+    process {{
+        $target = if ($InputObject) {{ "$InputObject" }} else {{ "$Path$LiteralPath" }}
+        if ($global:Stuck -and $target -like "*pseudolife_state-*" -and (Test-Path -LiteralPath $target) -and
+            (Microsoft.PowerShell.Management\\Get-Item -LiteralPath $target).Length -eq 1) {{
+            Write-Error "Access to the path '$target' is denied."
+        }} elseif ($InputObject) {{
+            $InputObject | Microsoft.PowerShell.Management\\Remove-Item -Force:$Force -Recurse:$Recurse
+        }} else {{
+            Microsoft.PowerShell.Management\\Remove-Item @PSBoundParameters
+        }}
+    }}
+}}
 # The fault that applies to this file on its way to, or on, the mirror.
 function global:Get-Fault($operation, $file) {{
     $what, $kind = $global:Fault -split ':'
@@ -572,6 +596,7 @@ function global:Get-ChildItem {{
 function global:docker {{
     $global:LASTEXITCODE = 0
     $a = @($args | ForEach-Object {{ "$_" }})
+    Add-Content -LiteralPath $global:Calls -Value "docker $($a -join ' ')"
     if ($a[0] -eq "exec" -and $a[2] -eq "sh") {{
         $global:LASTEXITCODE = if (($a -join " ") -match "pg_dump") {{ {dump_rc} }} else {{ {int(no_state == "tar")} }}
         return
@@ -583,7 +608,7 @@ function global:docker {{
             -Destination (Join-Path $global:DaemonData ($a[2] -replace '^.*/', ''))
         return
     }}
-    if ("{no_state}" -eq "copy" -and $a[1] -like "*pl_state-*") {{
+    if ("{no_state}" -like "copy*" -and $a[1] -like "*pl_state-*") {{
         [IO.File]::WriteAllText($a[2], "x"); $global:LASTEXITCODE = 1; return
     }}
     if ($a[0] -eq "cp") {{
@@ -640,13 +665,21 @@ mv() {{
     case "$fault" in rename-error | rename-once) ;; *) command mv "$@" || return ;; esac
     [ -z "$fault" ] || {{ echo "mv: Input/output error" >&2; return 1; }}
 }}
-export -f fault_for cp mv
+rm() {{
+    case "{no_state}${{*: -1}}" in copy-stuck*pseudolife_state-*)
+        [ "$(wc -c < "${{*: -1}}")" -ne 1 ] || {{ echo "rm: Permission denied" >&2; return 1; }} ;;
+    esac
+    command rm "$@"
+}}
+export -f fault_for cp mv rm
 '''
     return f'''
 {env_line}{unlistable}
 export ART="{artifact.as_posix()}"
 export DAEMON_DATA="{daemon_data.as_posix()}"
+export CALLS="{(daemon_data.parent / "calls.log").as_posix()}"
 docker() {{
+    echo "docker $*" >> "$CALLS"
     if [ "$1" = "exec" ] && [ "$3" = "sh" ]; then
         case "$*" in *pg_dump*) return {1 if fail_dump else 0} ;; esac
         return {int(no_state == "tar")}
@@ -700,6 +733,11 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
                            daemon_data=out_dir.parent / "daemon_data", no_state=NO_STATE.get(name, ""))
         folder = "Nodrive:/mirror" if name == "mirror_gone" else mirror
         run = f'& "{BACKUP_PS1}" -OutDir "{out_dir}" -MirrorDir "{folder}" -MirrorKeep {keep}'
+        if name == "mirror_calendar":  # another run's dump of today, while the user's calendar is not Gregorian
+            run = ("& { $was = [cultureinfo]::CurrentCulture; $c = [cultureinfo]::new('ar-SA'); "
+                   "$c.DateTimeFormat.Calendar = [Globalization.UmAlQuraCalendar]::new(); [cultureinfo]::CurrentCulture = $c; "
+                   f"try {{ [IO.File]::WriteAllText(\"{(mirror / 'pseudolife_memory-').as_posix()}$(Get-Date -Format yyyyMMdd)-000000.sql.gz.part\", 'x'); "
+                   f"{run} }} finally {{ [cultureinfo]::CurrentCulture = $was }} }}")
         if fault:
             run = (f"& {{ $global:Fault = '{fault}'; {run}; (Microsoft.PowerShell.Management\\Get-ChildItem -LiteralPath '{mirror}').Name | "
                    f"Set-Content '{out_dir.parent / 'first.txt'}'; $global:Fault = ''; Start-Sleep 1.1; {run} }}")
@@ -1120,6 +1158,33 @@ def test_only_old_leftovers_of_these_scripts_are_cleared(backup):
     assert parts == {*FOREIGN_PARTS, YESTERDAYS_PART, *today} and len(today) == 1, res.detail()
 
 
+def test_a_piece_of_a_state_archive_ages_out(backup):
+    """As a rejected dump does: kept for a while, not forever."""
+    res, out_dir, _ = backup("mirror_state_cut")
+    pieces = {p.name for p in out_dir.glob("pseudolife_state-*.part")}
+    assert f"pseudolife_state-{LATER_STAMP}.tgz.part" in pieces, res.detail()
+    assert f"pseudolife_state-{AGED_STAMP}.tgz.part" not in pieces, res.detail()
+
+
+@pytest.mark.parametrize("name", list(NO_STATE))
+def test_the_state_archive_does_not_stay_in_the_container(backup, name):
+    """Removed there whatever became of it here: every failing run would leave
+    another one in the container's /tmp."""
+    res, _, _ = backup(name)
+    calls = res.lines("calls.log")
+    assert any(re.search(r"^docker exec pseudolife-mcp-daemon rm -f /tmp/pl_state-", c) for c in calls), str(calls) + res.detail()
+
+
+def test_leftovers_are_told_by_the_calendar_of_the_stamps(request):
+    """backup.ps1 writes its stamps in the user's calendar (1448 for 2026 in
+    Saudi Arabia); another run's dump of today must not look a year-count old."""
+    res = request.getfixturevalue("ps1_batch")["mirror_calendar"]
+    assert res.returncode == 0, res.detail()
+    names = [p.name for p in (res.dir / "mirror").iterdir()]
+    parts = [n for n in names if n.endswith("-000000.sql.gz.part")]
+    assert len(parts) == 1 and not parts[0].startswith("pseudolife_memory-20"), str(names) + res.detail()
+
+
 def test_a_mirror_that_is_the_backup_folder_is_skipped(backup):
     """It used to be rotated by the mirror's number (backup.sh)."""
     res, out_dir, _ = backup("mirror_same_folder")
@@ -1163,10 +1228,11 @@ def test_a_mirror_folder_with_brackets_in_its_name_works(backup):
 
 @pytest.mark.parametrize("name", list(NO_STATE))
 def test_without_a_state_archive_the_set_is_dump_and_manifest(backup, name):
-    """A piece of an archive is none: mirrored, it would replace a whole one."""
+    """A piece of an archive is none, also when it cannot be removed: no name
+    a restore, the mirror or the rotation would take for a whole one."""
     res, out_dir, mirror = backup(name)
     assert "STATE VOLUME NOT BACKED UP" in res.stdout + res.stderr, res.detail()
-    assert {p.name for p in out_dir.glob("pseudolife_state-*")} == {f"pseudolife_state-{LATER_STAMP}.tgz"}, res.detail()
+    assert {p.name for p in out_dir.glob("pseudolife_state-*.tgz")} == {f"pseudolife_state-{LATER_STAMP}.tgz"}, res.detail()
     names = {p.name for p in mirror.iterdir()}
     own = names - EARLIER
     assert sorted(n.split("-")[0] for n in own) == ["pseudolife_manifest", "pseudolife_memory"], res.detail()
