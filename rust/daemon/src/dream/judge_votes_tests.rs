@@ -33,8 +33,8 @@ const PAIRS: [(&str, &str, &str, f32); 7] = [
     ("B", "Beta Node", "Beta Store", 0.9),
     ("G", "Gamma Node", "Gamma Tool", 0.85),
     ("D", "Delta Node", "Delta Unit", 0.8),
-    // A name veto: the two differ by a number alone.
-    ("L", "Llama 26B", "Llama 4B", 0.75),
+    // A name veto, and no other: the two differ by a number alone.
+    ("L", "Locker 12", "Locker 34", 0.75),
     ("E", "Epsilon Node", "Epsilon Box", 0.7),
     ("Z", "Zeta Node", "Zeta Service", 0.65),
 ];
@@ -461,9 +461,9 @@ impl Bench {
     }
 
     /// The review tables the judge writes, as text: the proposals by score
-    /// with their votes and note, the audited decisions, the dismissed pairs
-    /// and the proposed links. A merge shows as a proposal gone and a
-    /// decision.
+    /// with their votes and note, the audited decisions, the records that let
+    /// a reject be reopened, the dismissed pairs and the proposed links. A
+    /// merge shows as a proposal gone and a decision.
     async fn state(&self) -> Vec<String> {
         crate::txn::with_client(self.client(), |c| async move {
             let mut out = Vec::new();
@@ -509,6 +509,32 @@ impl Bench {
                     key_of(r.get(0), r.get(1)),
                     decided(r.get(2), r.get(3))
                 ));
+            }
+            for r in c
+                .query(
+                    "SELECT value FROM meta WHERE key LIKE 'automatic_review_decision_v1:%' \
+                     ORDER BY (value->>'seq')::bigint",
+                    &[],
+                )
+                .await?
+            {
+                let record: Value = r.get(0);
+                let s = |v: &Value| v.as_str().unwrap_or("none").to_string();
+                let mut line = format!(
+                    "record {} {}",
+                    s(&record["proposal"]["reason"]),
+                    s(&record["state"])
+                );
+                // The later votes a reject rests on, each with its endpoint.
+                for opinion in ["second", "third"] {
+                    let model = &record[format!("{opinion}_model")];
+                    let policy = &record[format!("{opinion}_policy")];
+                    if !(model.is_null() && policy.is_null()) {
+                        let bare = if policy.is_null() { " (no policy)" } else { "" };
+                        line.push_str(&format!(", {opinion} {}{bare}", s(model)));
+                    }
+                }
+                out.push(line);
             }
             for r in c
                 .query(
@@ -829,6 +855,7 @@ async fn a_reject_applies_on_one_confident_vote_or_two_agreeing_ones() {
                 "D pending: reject 0.6 judge-one",
                 "E pending: reject 0.7 judge-one",
                 "decision A rejected by dream-judge",
+                "record A active",
                 "dismissed A",
                 link,
             ])
@@ -851,6 +878,9 @@ async fn a_reject_applies_on_one_confident_vote_or_two_agreeing_ones() {
                 "decision A rejected by dream-judge",
                 "decision B rejected by dream-judge",
                 "decision E rejected by dream-judge",
+                "record A active",
+                "record B active, second judge-two",
+                "record E active, second judge-two",
                 "dismissed A",
                 "dismissed B",
                 "dismissed E",
@@ -1014,6 +1044,7 @@ async fn a_third_vote_settles_a_split_as_the_mode_allows() {
              // | 2nd (judge-two): reject 0.90 [split] | 3rd (judge-three): leave 0.50 \
              [no majority]",
             "decision G rejected by dream-judge",
+            "record G active, second judge-two, third judge-three",
             "dismissed G",
             "link Gamma Node part-of Gamma Tool (merge-judge-relate, pending)",
         ])
@@ -1023,18 +1054,17 @@ async fn a_third_vote_settles_a_split_as_the_mode_allows() {
     .await;
 }
 
-/// `judge-merge-tiebreak-same-model`: the third endpoint answered with the
-/// first judge's model, so its vote settles nothing.
-#[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_tiebreak_by_the_first_judges_model_is_refused() {
+/// `judge-merge-tiebreak-same-model`: the third endpoint, set to a model of
+/// its own, answered with one that had voted already. Its vote settles
+/// nothing.
+async fn a_tiebreak_by_an_earlier_model(name: &str, served: &'static str) {
     let script = vec![
         ("first", vec![votes("judge-one", [("G", accept(0.8))])]),
         ("second", vec![votes("judge-two", [("G", reject(0.8))])]),
-        ("third", vec![votes("judge-one", [("G", reject(0.9))])]),
+        ("third", vec![votes(served, [("G", reject(0.9))])]),
     ];
     let set = judges("auto-reject").tiebreak("auto", "judge-three");
-    scenario("judge-merge-tiebreak-same-model", set, script, async |b| {
+    scenario(name, set, script, async |b| {
         b.propose(&["G"]).await;
         b.tick(&["first G"], &[("judged", 1)]).await;
         b.tick(&["second G"], &[("second_opinions", 1)]).await;
@@ -1047,24 +1077,48 @@ async fn a_tiebreak_by_the_first_judges_model_is_refused() {
             ],
         )
         .await;
-        b.holds(&["G pending: accept 0.8 judge-one, reject 0.8 judge-two, \
-                   reject 0.9 judge-one // | 2nd (judge-two): reject 0.80 [split] \
-                   | 3rd (judge-one): reject 0.90 [2-1 reject] \
-                   | tiebreak needs a distinct third model"])
-            .await;
+        b.holds(&[&format!(
+            "G pending: accept 0.8 judge-one, reject 0.8 judge-two, reject 0.9 {served} \
+             // | 2nd (judge-two): reject 0.80 [split] | 3rd ({served}): reject 0.90 \
+             [2-1 reject] | tiebreak needs a distinct third model"
+        )])
+        .await;
         b.idle_tick().await;
     })
     .await;
 }
 
-/// `judge-merge-tiebreak-unknown-second`: the second endpoint did not say
-/// which model answered, so the majority may be one model asked twice.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
-async fn a_tiebreak_beside_an_unnamed_second_model_is_refused() {
+async fn a_tiebreak_by_the_first_judges_model_is_refused() {
+    a_tiebreak_by_an_earlier_model("judge-merge-tiebreak-same-model", "judge-one").await;
+}
+
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_tiebreak_by_the_second_judges_model_is_refused() {
+    a_tiebreak_by_an_earlier_model("judge-merge-tiebreak-second-model", "judge-two").await;
+}
+
+/// `judge-merge-tiebreak-unknown-second`, and `judge-merge-unknown-served`
+/// for the second judge: its endpoint did not say which model answered, so
+/// a reject beside the first's may be one model asked twice, and so may a
+/// majority it is part of. Neither applies.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn nothing_applies_on_the_vote_of_an_unnamed_second_model() {
     let script = vec![
-        ("first", vec![votes("judge-one", [("G", accept(0.8))])]),
-        ("second", vec![unnamed([("G", reject(0.8))])]),
+        (
+            "first",
+            vec![votes(
+                "judge-one",
+                [("B", reject(0.75)), ("G", accept(0.8))],
+            )],
+        ),
+        (
+            "second",
+            vec![unnamed([("B", reject(0.9)), ("G", reject(0.8))])],
+        ),
         ("third", vec![votes("judge-three", [("G", reject(0.9))])]),
     ];
     let set = judges("auto-reject").tiebreak("auto", "judge-three");
@@ -1073,9 +1127,17 @@ async fn a_tiebreak_beside_an_unnamed_second_model_is_refused() {
         set,
         script,
         async |b| {
-            b.propose(&["G"]).await;
-            b.tick(&["first G"], &[("judged", 1)]).await;
-            b.tick(&["second G"], &[("second_opinions", 1)]).await;
+            b.propose(&["B", "G"]).await;
+            b.tick(&["first B G"], &[("judged", 2)]).await;
+            b.tick(
+                &["second B G"],
+                &[
+                    ("second_opinions", 2),
+                    ("auto_reject_refused_same_model", 1),
+                    ("auto_rejected", 0),
+                ],
+            )
+            .await;
             b.tick(
                 &["third G"],
                 &[
@@ -1086,10 +1148,13 @@ async fn a_tiebreak_beside_an_unnamed_second_model_is_refused() {
             )
             .await;
             b.holds(&[
+                "B pending: reject 0.75 judge-one, reject 0.9 judge-two (unnamed) \
+                 // | 2nd (judge-two): reject 0.90 [agree] \
+                 | auto-reject needs a distinct second model",
                 "G pending: accept 0.8 judge-one, reject 0.8 judge-two (unnamed), \
-                   reject 0.9 judge-three // | 2nd (judge-two): reject 0.80 [split] \
-                   | 3rd (judge-three): reject 0.90 [2-1 reject] \
-                   | tiebreak needs the second vote's served model",
+                 reject 0.9 judge-three // | 2nd (judge-two): reject 0.80 [split] \
+                 | 3rd (judge-three): reject 0.90 [2-1 reject] \
+                 | tiebreak needs the second vote's served model",
             ])
             .await;
             b.idle_tick().await;
@@ -1274,6 +1339,8 @@ async fn new_evidence_reopens_an_automatic_reject() {
             b_row,
             rejected,
             b_decision,
+            "record A active",
+            "record B active",
             "dismissed A",
             "dismissed B",
         ])
@@ -1292,6 +1359,9 @@ async fn new_evidence_reopens_an_automatic_reject() {
             rejected,
             b_decision,
             rejected,
+            "record A reopened",
+            "record B active",
+            "record A active",
             "dismissed A",
             "dismissed B",
         ])
@@ -1310,6 +1380,9 @@ async fn new_evidence_reopens_an_automatic_reject() {
             rejected,
             b_decision,
             rejected,
+            "record A reopened",
+            "record B active",
+            "record A reopened",
             "dismissed B",
         ])
         .await;
@@ -1369,12 +1442,14 @@ async fn votes_of_a_replaced_second_model_are_cleared_and_asked_again() {
         let old_b = "B rejected by dream-judge: reject 0.75 judge-one, reject 0.9 judge-two \
                      // | 2nd (judge-two): reject 0.90 [agree]";
         let decision_b = "decision B rejected by dream-judge";
+        let record_b = "record B active, second judge-two";
         b.holds(&[
             old_b,
             "G pending: accept 0.8 judge-one, reject 0.8 judge-two \
              // | 2nd (judge-two): reject 0.80 [split]",
             "D pending: accept 0.9 judge-one",
             decision_b,
+            record_b,
             "dismissed B",
         ])
         .await;
@@ -1399,6 +1474,7 @@ async fn votes_of_a_replaced_second_model_are_cleared_and_asked_again() {
              | 3rd (judge-three): relate:part-of 0.90 [2-1 reject]",
             d,
             decision_b,
+            record_b,
             "dismissed B",
         ])
         .await;
@@ -1414,6 +1490,7 @@ async fn votes_of_a_replaced_second_model_are_cleared_and_asked_again() {
              // | 2nd (judge-two-b): reject 0.80 [split]",
             d,
             decision_b,
+            "record B reopened, second judge-two",
         ])
         .await;
 
@@ -1432,6 +1509,9 @@ async fn votes_of_a_replaced_second_model_are_cleared_and_asked_again() {
             decision_b,
             decision_b,
             "decision G rejected by dream-judge",
+            "record B reopened, second judge-two",
+            "record B active, second judge-two-b",
+            "record G active, second judge-two-b, third judge-three",
             "dismissed B",
             "dismissed G",
             "link Gamma Node part-of Gamma Tool (merge-judge-relate, pending)",
@@ -1563,16 +1643,24 @@ async fn recorded_votes_apply_once_the_tiebreak_is_automatic() {
         ])
         .await;
         b.idle_tick().await;
-        let snapshots = b.fixture().svc.data_dir.join("graph_snapshots");
-        let snapshot = |b: &mut Bench, want: usize| {
-            let n = std::fs::read_dir(&snapshots).map_or(0, |files| files.count());
-            b.check(
-                "the graph snapshots",
-                vec![n.to_string()],
-                vec![want.to_string()],
-            );
+        let dir = b.fixture().svc.data_dir.join("graph_snapshots");
+        // The Zeta entities each graph snapshot holds.
+        let snapshots = || -> Vec<String> {
+            let files = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+            files
+                .map(|file| {
+                    let text = std::fs::read_to_string(file.path()).unwrap();
+                    let tables: Value = serde_json::from_str(&text).unwrap();
+                    let names = tables["entities"].as_array().into_iter().flatten();
+                    names
+                        .filter_map(|e| e["display"].as_str())
+                        .filter(|name| name.starts_with("Zeta"))
+                        .collect::<Vec<_>>()
+                        .join(" and ")
+                })
+                .collect()
         };
-        snapshot(b, 0);
+        b.check("no snapshot yet", snapshots(), Vec::new());
 
         b.restart(judges("auto").tiebreak("auto", "judge-three"))
             .await;
@@ -1593,13 +1681,19 @@ async fn recorded_votes_apply_once_the_tiebreak_is_automatic() {
             "decision G rejected by dream-judge".into(),
             "decision E rejected by dream-judge".into(),
             "decision Z accepted by dream-judge".into(),
+            "record G active, second judge-two, third judge-three".into(),
             "dismissed E".into(),
             "dismissed G".into(),
             "link Gamma Node part-of Gamma Tool (merge-judge-relate, pending)".into(),
         ];
         let settled: Vec<&str> = settled.iter().map(String::as_str).collect();
         b.holds(&settled).await;
-        snapshot(b, 1);
+        // Written before the merge: it still holds both.
+        b.check(
+            "the graph snapshot",
+            snapshots(),
+            vec!["Zeta Node and Zeta Service".into()],
+        );
         let left = sql_one(
             b.client(),
             "SELECT count(*) FROM entities WHERE display IN ('Zeta Node', 'Zeta Service')",
