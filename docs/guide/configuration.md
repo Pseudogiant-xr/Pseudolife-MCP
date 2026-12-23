@@ -5398,9 +5398,8 @@ documents since v57, are in Postgres).
   per kind by name, which is handy for cloud-synced folders. The copy a
   run has just made always stays: beside N dumps with a tag in their name
   (such as a migration's `pg18cut`), which sort above a date, the mirror
-  holds one more than N, and the script names those dumps so you can move or
-  delete them. When a copy to the mirror fails, no older mirror file is
-  removed.
+  holds one more than N. When all its copies are complete, the script names
+  those dumps so you can move or delete them.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add

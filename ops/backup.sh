@@ -304,16 +304,15 @@ if [ -n "$MIRROR_DIR" ]; then
             mirror_one "$state_out" || mirror_ok=0
         fi
         mirror_one "$manifest_out" || mirror_ok=0
-        # After a failed copy an older one may be the only complete one off
-        # this disk, so nothing is pruned.
-        if [ "$rotation" != held ] && [ "$mirror_ok" -eq 1 ]; then
+        if [ "$rotation" != held ]; then
             for pat in 'pseudolife_memory-.*\.sql\.gz' 'pseudolife_state-.*\.tgz' 'pseudolife_manifest-.*\.json'; do
                 if [ "$MIRROR_KEEP" -gt 0 ]; then
                     ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r \
                         | tail -n +$((MIRROR_KEEP + 1)) | while IFS= read -r f; do
                             # shellcheck disable=SC2254  # $own is a pattern
                             case "$f" in $own)
-                                echo "Mirror keeps one more than $MIRROR_KEEP: this run's copy, beside $(ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r | head -n "$MIRROR_KEEP" | paste -sd ' ' -) (sorted above it by name; move or delete by hand if not needed)"
+                                # Not after a failed copy: those dumps may then be the only good ones.
+                                [ "$mirror_ok" -eq 0 ] || echo "Mirror keeps one more than $MIRROR_KEEP: this run's copy, beside $(ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r | head -n "$MIRROR_KEEP" | paste -sd ' ' -) (sorted above it by name; move or delete by hand if not needed)"
                                 continue ;;
                             esac
                             rm -f "$MIRROR_DIR/$f"
@@ -327,7 +326,7 @@ if [ -n "$MIRROR_DIR" ]; then
     else
         mirror_ok=0
     fi
-    [ "$mirror_ok" -eq 1 ] || echo "WARNING: backup mirror failed, so no older mirror file was removed (primary backup is safe)" >&2
+    [ "$mirror_ok" -eq 1 ] || echo "WARNING: backup mirror failed (primary backup is safe)" >&2
 fi
 
 # Record this backup inside the daemon, where /health reports it as

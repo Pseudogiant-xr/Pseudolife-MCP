@@ -13,6 +13,3 @@
   each new copy right after it was reported as mirrored. The new copy now
   stays, the mirror then holds one more than N, and the script names those
   dumps.
-- When a copy to the mirror was cut short (a full disk, a share that dropped
-  out), both scripts could still remove the older, complete copies there. They
-  now remove nothing from the mirror in that run.

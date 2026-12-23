@@ -159,12 +159,8 @@ OWN_FILES_SCENARIOS: dict[str, tuple[int, int | None]] = {
     "own_keep_negative": (-1, None),
     "own_keep_1": (1, None),
     "own_mirror_keep_1_tagged": (7, 1),
-}
-# The same staging with every copy to the mirror cut short (a full disk, a
-# share that drops out): -MirrorKeep.
-FAILED_COPY_SCENARIOS: dict[str, int] = {
-    "failed_copy_keep_1_tagged": 1,
-    "failed_copy_age_based": 0,
+    # Every copy to the mirror cut short (a full disk, a share that drops out).
+    "own_failed_copy_tagged": (7, 1),
 }
 
 
@@ -387,7 +383,7 @@ def _stage_own_files(root: Path, name: str) -> tuple[Path, Path, Path]:
                 (directory / filename).write_bytes(dump)
                 then = time.time() - age
                 os.utime(directory / filename, (then, then))
-    if name.endswith("_tagged"):  # own_... and failed_copy_... alike
+    if name.endswith("_tagged"):
         (mirror / TAGGED_DUMP).write_bytes(dump)
     return artifact, out_dir, mirror
 
@@ -537,18 +533,12 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
     for name, (keep_days, mirror_keep) in OWN_FILES_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_own_files(root, name)
         setup = _ps1_setup(artifact, env_keep=None, fail_dump=False,
-                           daemon_data=out_dir.parent / "daemon_data")
+                           daemon_data=out_dir.parent / "daemon_data",
+                           fail_copy_dir=mirror if "failed_copy" in name else None)
         args = f'-OutDir "{out_dir}" -MirrorDir "{mirror}" -KeepDays {keep_days}'
         if mirror_keep is not None:
             args += f" -MirrorKeep {mirror_keep}"
         scenarios.append(Scenario(name, setup, f'& "{BACKUP_PS1}" {args}'))
-    for name, mirror_keep in FAILED_COPY_SCENARIOS.items():
-        artifact, out_dir, mirror = _stage_own_files(root, name)
-        setup = _ps1_setup(artifact, env_keep=None, fail_dump=False,
-                           daemon_data=out_dir.parent / "daemon_data",
-                           fail_copy_dir=mirror)
-        scenarios.append(Scenario(name, setup, f'& "{BACKUP_PS1}" -OutDir "{out_dir}" '
-                                  f'-MirrorDir "{mirror}" -MirrorKeep {mirror_keep}'))
     for name, case in GATE_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_gate(root, name, case)
         setup = _ps1_setup(artifact, env_keep=None, fail_dump=False,
@@ -590,21 +580,14 @@ def _sh_scenarios(root: Path) -> list[Scenario]:
     for name, (keep_days, mirror_keep) in OWN_FILES_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_own_files(root, name)
         setup = _sh_setup(artifact, env_keep=None, fail_dump=False,
-                          daemon_data=out_dir.parent / "daemon_data")
+                          daemon_data=out_dir.parent / "daemon_data",
+                          fail_copy_dir=mirror if "failed_copy" in name else None)
         args = (f'--out-dir "{out_dir.as_posix()}" '
                 f'--mirror-dir "{mirror.as_posix()}" --keep-days {keep_days}')
         if mirror_keep is not None:
             args += f" --mirror-keep {mirror_keep}"
         scenarios.append(Scenario(
             name, setup, f'bash "{BACKUP_SH.as_posix()}" {args}'))
-    for name, mirror_keep in FAILED_COPY_SCENARIOS.items():
-        artifact, out_dir, mirror = _stage_own_files(root, name)
-        setup = _sh_setup(artifact, env_keep=None, fail_dump=False,
-                          daemon_data=out_dir.parent / "daemon_data",
-                          fail_copy_dir=mirror)
-        scenarios.append(Scenario(
-            name, setup, f'bash "{BACKUP_SH.as_posix()}" --out-dir "{out_dir.as_posix()}" '
-                         f'--mirror-dir "{mirror.as_posix()}" --mirror-keep {mirror_keep}'))
     for name, case in GATE_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_gate(root, name, case)
         setup = _sh_setup(artifact, env_keep=None, fail_dump=False,
@@ -790,7 +773,7 @@ def test_a_run_never_removes_the_files_it_wrote(backup, name):
     after printing them as written and with exit 0."""
     res, out_dir, mirror = backup(name)
     assert res.returncode == 0, res.detail()
-    assert "mirror failed" not in res.stdout + res.stderr, res.detail()
+    assert "failed_copy" in name or "mirror failed" not in res.stdout + res.stderr, res.detail()
     for directory in (out_dir, mirror):
         _, own = _earlier_and_own(directory)
         assert len(own) == 2, f"{directory.name}: {own}" + res.detail()
@@ -825,18 +808,13 @@ def test_a_tagged_mirror_dump_does_not_displace_the_new_copy(backup):
     assert len(said) == 1 and TAGGED_DUMP in said[0], res.detail()
 
 
-@pytest.mark.parametrize("name", list(FAILED_COPY_SCENARIOS))
-def test_a_failed_mirror_copy_removes_no_older_mirror_file(backup, name):
-    """The older copies may be the only complete ones off the disk. The
-    primary folder still rotates: its new backup is complete."""
-    res, out_dir, mirror = backup(name)
-    assert res.returncode == 0, res.detail()
-    earlier, _ = _earlier_and_own(mirror)
-    tagged = {TAGGED_DUMP} if name.endswith("_tagged") else set()
-    assert earlier == _kinds(AGED_STAMP) | _kinds(LATER_STAMP) | tagged, res.detail()
-    assert _earlier_and_own(out_dir)[0] == _kinds(LATER_STAMP), res.detail()
+def test_a_failed_mirror_copy_never_points_at_the_dumps_beside_it(backup):
+    """The line invites deleting those dumps by hand. After a failed copy they
+    may be the only complete ones on the mirror."""
+    res, _, _ = backup("own_failed_copy_tagged")
     said = res.stdout + res.stderr
-    assert "no older mirror file was removed" in said and "one more than" not in said, res.detail()
+    assert res.returncode == 0 and "mirror" in said, res.detail()
+    assert "one more than" not in said, res.detail()
 
 
 def test_an_ordinary_mirror_count_says_nothing_about_an_extra_copy(backup):

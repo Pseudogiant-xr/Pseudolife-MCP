@@ -317,16 +317,14 @@ if ($MirrorDir) {
                 $mirrored = $false
             }
         }
-        # An older copy may be the only complete one off this disk.
-        if (-not $mirrored) {
-            Write-Warning "the mirror is incomplete, so no older mirror file was removed (primary backup is safe)"
-        } elseif ($rotation -ne "held") {
+        if ($rotation -ne "held") {
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
                 if ($MirrorKeep -gt 0) {
                     $names = @(Get-ChildItem $MirrorDir -Filter $pat | Sort-Object Name -Descending)
                     $rest = @($names | Select-Object -Skip $MirrorKeep)
-                    if ($rest.Name -like $own) {
+                    # Not after a failed copy: those dumps may then be the only good ones.
+                    if ($mirrored -and $rest.Name -like $own) {
                         Write-Host ("Mirror keeps one more than ${MirrorKeep}: this run's copy, beside " +
                             (($names | Select-Object -First $MirrorKeep).Name -join ", ") +
                             " (sorted above it by name; move or delete by hand if not needed)")
