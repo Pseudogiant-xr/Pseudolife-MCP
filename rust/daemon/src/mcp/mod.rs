@@ -2024,8 +2024,9 @@ mod sessions {
 
 #[cfg(test)]
 mod goldens {
-    //! Answers recorded from the Python daemon. The list hashes follow every
-    //! later edit of `tools.jsonl`.
+    //! Answers recorded with `harness/mcp_compare.py record` and distilled by
+    //! `harness/mcp_goldens.py`, at first from the Python daemon. The list
+    //! hashes follow every later edit of `tools.jsonl`.
     use super::*;
     use sha2::{Digest, Sha256};
 

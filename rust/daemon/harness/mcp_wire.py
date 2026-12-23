@@ -125,6 +125,16 @@ def header(resp, name):
     return None
 
 
+def sse_events(resp):
+    """The SSE body's events as raw text blocks, keep-alive comments dropped."""
+    out = []
+    for event in resp["body"].decode("utf-8").split("\r\n\r\n"):
+        lines = [ln for ln in event.split("\r\n") if ln and not ln.startswith(":")]
+        if lines:
+            out.append("\r\n".join(lines))
+    return out
+
+
 def sse_data(resp):
     """The data payloads of an SSE body, as raw strings, in order."""
     out = []
