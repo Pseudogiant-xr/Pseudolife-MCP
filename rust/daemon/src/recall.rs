@@ -338,53 +338,57 @@ fn project(mut out: Map<String, Value>, top_k: i64, verbose: bool) -> Value {
 
 // ── service.recall (service.py:9085-9163) ──────────────────────────────────
 
-/// `_recall_vocab` and `_graph_degrees` from one graph load: display names
-/// by id, then each entity's aliases (`ORDER BY alias`, grouped by first
-/// alias), empty names dropped, first occurrence kept; and the asserted
-/// degree by display name.
+/// `_recall_vocab` and `_graph_degrees` from one graph load.
 async fn vocab_and_degrees(
     ready: &Ready,
     with_degrees: bool,
 ) -> Result<(Vec<String>, HashMap<String, usize>), ToolError> {
-    let g = {
+    let rows = {
         let _ws = ready.write.lock().await;
-        graph::load_graph(ready.storage.client())
+        graph::load_rows(ready.storage.client())
             .await
             .map_err(internal)?
     };
-    let entities = g["entities"].as_array().cloned().unwrap_or_default();
-    let mut names: Vec<String> = entities
-        .iter()
-        .filter_map(|e| e["display"].as_str().map(str::to_string))
-        .collect();
-    for al in g["aliases"]
-        .as_object()
-        .into_iter()
-        .flat_map(|m| m.values())
-    {
-        names.extend(
-            al.as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|s| s.as_str().map(str::to_string)),
-        );
-    }
-    let mut seen = HashSet::new();
-    let vocab: Vec<String> = names
-        .into_iter()
-        .filter(|n| !n.is_empty() && seen.insert(n.clone()))
-        .collect();
+    Ok(names_and_degrees(rows, with_degrees))
+}
+
+/// Display names by id, then each entity's aliases (`ORDER BY alias`,
+/// grouped by first alias), empty names dropped, first occurrence kept; and
+/// the asserted degree by display name.
+pub(crate) fn names_and_degrees(
+    rows: graph::GraphRows,
+    with_degrees: bool,
+) -> (Vec<String>, HashMap<String, usize>) {
     let mut degrees = HashMap::new();
     if with_degrees {
-        let edges: Vec<crate::graph_read::StoredEdge> =
-            serde_json::from_value(g["edges"].clone()).map_err(internal)?;
-        let named: Vec<crate::graph_read::NamedEntity> =
-            serde_json::from_value(g["entities"].clone()).map_err(internal)?;
-        degrees = crate::graph_read::degrees_by_name(&edges, &named)
+        let links: Vec<crate::graph_read::StoredEdge> = rows
+            .links
+            .iter()
+            .map(|l| crate::graph_read::StoredEdge {
+                src_id: l.src_id,
+                dst_id: l.dst_id,
+            })
+            .collect();
+        let named: Vec<crate::graph_read::NamedEntity> = rows
+            .entities
+            .iter()
+            .map(|e| crate::graph_read::NamedEntity {
+                id: e.id,
+                display: e.display.clone(),
+            })
+            .collect();
+        degrees = crate::graph_read::degrees_by_name(&links, &named)
             .into_iter()
             .collect();
     }
-    Ok((vocab, degrees))
+    let displays = rows.entities.into_iter().map(|e| e.display);
+    let aliases = rows.aliases.into_iter().flat_map(|(_, names)| names);
+    let mut seen = HashSet::new();
+    let vocab = displays
+        .chain(aliases)
+        .filter(|n| !n.is_empty() && seen.insert(n.clone()))
+        .collect();
+    (vocab, degrees)
 }
 
 /// `_hub_threshold`: `max(floor, sorted(degrees)[idx])` with
@@ -1020,36 +1024,11 @@ async fn annotate(
     }
     let _ws = ready.write.lock().await;
     let client = ready.storage.client();
-    let g = graph::load_graph(client).await.map_err(internal)?;
-    let entities = g["entities"].as_array().cloned().unwrap_or_default();
-    let amap = {
-        let ents: Vec<crate::graph_read::Entity> = entities
-            .iter()
-            .map(|e| crate::graph_read::Entity {
-                id: e["id"].as_i64().unwrap_or(0),
-                canonical: e["canonical"].as_str().unwrap_or("").to_string(),
-            })
-            .collect();
-        let al: BTreeMap<i64, Vec<String>> = g["aliases"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(k, v)| {
-                Some((
-                    k.parse().ok()?,
-                    v.as_array()?
-                        .iter()
-                        .filter_map(|s| s.as_str().map(str::to_string))
-                        .collect(),
-                ))
-            })
-            .collect();
-        crate::graph_read::alias_canonical_map(&ents, &al)
-    };
+    let (entities, aliases) = graph::load_names(client).await.map_err(internal)?;
+    let amap = graph::canonical_by_alias(&entities, &aliases);
     let mut node_of: HashMap<String, String> = HashMap::new();
     for e in &entities {
-        let c = e["canonical"].as_str().unwrap_or("").to_string();
-        node_of.insert(c.clone(), c);
+        node_of.insert(e.canonical.clone(), e.canonical.clone());
     }
     for (alias, canonical) in &amap {
         node_of
@@ -1057,10 +1036,9 @@ async fn annotate(
             .or_insert_with(|| canonical.clone());
     }
     for e in &entities {
-        let c = e["canonical"].as_str().unwrap_or("").to_string();
         node_of
-            .entry(norm_name(e["display"].as_str().unwrap_or("")))
-            .or_insert(c);
+            .entry(norm_name(&e.display))
+            .or_insert_with(|| e.canonical.clone());
     }
     type Slot = (String, String);
     let mut resolved: HashMap<(String, String, String), (Slot, f64)> = HashMap::new();
