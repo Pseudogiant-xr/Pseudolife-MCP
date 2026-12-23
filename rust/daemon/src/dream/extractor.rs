@@ -5025,6 +5025,53 @@ mod tests {
         );
     }
 
+    /// Each model server gets its own key and never the other's, for the
+    /// check and for the dream's own requests, while the primary is up and
+    /// while the fallback stands in; both keys from the environment or both
+    /// from the config file.
+    #[tokio::test]
+    async fn each_model_server_gets_only_its_own_key() {
+        for from_env in [true, false] {
+            for (health, serving) in [(200, "primary"), (503, "fallback")] {
+                let label = format!("{serving} serves, keys from the environment: {from_env}");
+                let (primary, asked) = key_protected(health);
+                let (fallback, fallback_asked) = open_server();
+                let mut cfg =
+                    beside_a_fallback(&primary, (!from_env).then_some(OWN_KEY), &fallback);
+                if from_env {
+                    cfg.fallback_api_key = None;
+                }
+                let env = move |k: &str| match k {
+                    "PSEUDOLIFE_DREAM_API_KEY" if from_env => Some(OWN_KEY.to_string()),
+                    "PSEUDOLIFE_DREAM_FALLBACK_API_KEY" if from_env => {
+                        Some(FALLBACK_KEY.to_string())
+                    }
+                    _ => None,
+                };
+                let (extractor, which, _) = build_extractor_with_fallback_using(&cfg, &env, 0.0)
+                    .await
+                    .expect("an extractor");
+                assert_eq!(which, serving, "{label}");
+                let Extractor::Compat(client) = extractor else {
+                    panic!("{label}: no model server chosen");
+                };
+                let _ = client.post("{}".into()).await;
+
+                let chat = |key| ("/v1/chat/completions".to_string(), key);
+                let (asked, fallback_asked) = (sent(&asked), sent(&fallback_asked));
+                assert!(asked.contains(&("/health".into(), THE_KEY)), "{label}");
+                assert!(asked.iter().all(|(_, a)| *a == THE_KEY), "{label}: {asked:?}");
+                if serving == "primary" {
+                    assert_eq!(asked.last(), Some(&chat(THE_KEY)), "{label}");
+                    assert_eq!(fallback_asked, [], "{label}");
+                } else {
+                    assert!(!asked.contains(&chat(THE_KEY)), "{label}");
+                    assert_eq!(fallback_asked, [chat(THE_FALLBACKS)], "{label}");
+                }
+            }
+        }
+    }
+
     /// Without a key of its own the primary is asked without one: an open
     /// server stays healthy, one that wants a key reads as asked without
     /// one, and the fallback's key is never tried on it.
