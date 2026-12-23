@@ -524,6 +524,7 @@ async fn a_start_that_was_not_saved_is_saved_by_the_next_change() {
     assert_eq!(written(&before, &after), BTreeSet::from([root, other]));
     assert_bank_is_resident(&side, &f.ready, "after the next change").await;
     let f = f.reopen().await;
+    assert_eq!(side.rows().await, after, "a restart writes no episode");
     assert_bank_is_resident(&side, &f.ready, "after a restart").await;
 }
 
@@ -669,8 +670,8 @@ async fn a_shadow_reloads_what_a_save_wrote() {
         drop(ready);
         let kept = side.rows().await;
         shadow = shadow.reopen(&dsn, &model).await;
-        assert_eq!(side.rows().await, kept, "a restart writes no episode");
         let ready = shadow.service.ensure_init().await.unwrap();
+        assert_eq!(side.rows().await, kept, "a restart writes no episode");
         let when = format!("{change}, then the shadow restarted");
         assert_bank_is_resident(&side, &ready, &when).await;
     }
