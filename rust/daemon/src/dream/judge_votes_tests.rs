@@ -1,10 +1,11 @@
 //! What the merge judge's votes decide, tick by tick: which opinions it
 //! asks for, what it records, and when it rejects, merges or leaves a pair.
 //!
-//! Each test closes the w2e scenario it names (`judge-merge-*` in
-//! `rust/daemon/harness/w2e.py` at `feb45ef00`, issue #2547), whose rules
-//! are the ledger's JM7 to JM19 (`rust/daemon/spec.md`) and "The merge
-//! judge" to "Reconsideration" in `docs/guide/dreaming.md`. The scenarios
+//! The tests name the w2e scenarios they replace (`judge-merge-*` in
+//! `rust/daemon/harness/w2e.py` at `feb45ef00`, issue #2547). What they
+//! expect rests on the ledger's JM7 to JM23 (`rust/daemon/spec.md`) and "The
+//! merge judge" to "Status blocks" in `docs/guide/dreaming.md`, and on those
+//! alone for the forms of a rule no scenario had. The scenarios
 //! let the sweep's timer run until the judge was idle; here every tick is
 //! one call of `deep_dream_judge`, and the tests check the model calls it
 //! made and the rows of the review tables it writes ([`Bench::state`]).
@@ -21,9 +22,12 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value, json};
 use tokio_postgres::Client;
 
-use super::super::{JudgeEx, deep_dream_judge, third_model_taken, tiebreak_majority};
-use super::{Compat, Row, edge, entity, sql_exec, sql_one};
-use crate::config::DeepDreamConfig;
+use super::super::{
+    JudgeEx, deep_dream_judge, second_opinion_distinct, third_model_taken, tiebreak_majority,
+    tiebreak_refusal,
+};
+use super::{Compat, Review, Row, edge, entity, in_txn, rj, sql_exec, sql_one};
+use crate::config::{Config, DeepDreamConfig};
 use crate::storage::graph::norm_name;
 use crate::store::gate_tests::{Fixture, open};
 
@@ -525,7 +529,8 @@ impl Bench {
                     s(&record["proposal"]["reason"]),
                     s(&record["state"])
                 );
-                // The later votes a reject rests on, each with its endpoint.
+                // The later judges a reject rests on: the model each answered
+                // as, and whether the policy of its endpoint is kept with it.
                 for opinion in ["second", "third"] {
                     let model = &record[format!("{opinion}_model")];
                     let policy = &record[format!("{opinion}_policy")];
@@ -677,26 +682,22 @@ fn a_majority_of_three_applies_only_in_the_modes_and_above_the_bars() {
     }
 }
 
+/// A judge that is set to `model` and has not answered yet.
+fn judge_set_to(model: &str) -> JudgeEx {
+    let url = "http://127.0.0.1:9/v1";
+    JudgeEx::new(Compat::new(url, model, None, 1, 1.0, None))
+}
+
 /// `judge-merge-tiebreak-skip`: a third judge is not asked when it is
 /// configured with a model that already voted on the row or would have. A
 /// launch alias names no model, so it is asked and checked by its reply.
 #[test]
 fn a_third_judge_set_to_an_earlier_model_is_taken() {
-    let ex = |model: &str| {
-        JudgeEx::new(Compat::new(
-            "http://127.0.0.1:9/v1",
-            model,
-            None,
-            1,
-            1.0,
-            None,
-        ))
-    };
     let mut row = Row::new();
     row.insert("judge_model".into(), json!("first-served"));
     row.insert("judge2_model".into(), json!("second-stamp"));
     row.insert("judge2_served_model".into(), json!("second-served"));
-    let first = ex("first-set");
+    let first = judge_set_to("first-set");
     for (third, taken) in [
         ("first-set", true),
         ("first-served", true),
@@ -707,7 +708,7 @@ fn a_third_judge_set_to_an_earlier_model_is_taken() {
         ("judge", false),
     ] {
         assert_eq!(
-            third_model_taken(&row, &first, &ex(third), Some("second-set")),
+            third_model_taken(&row, &first, &judge_set_to(third), Some("second-set")),
             taken,
             "{third}"
         );
@@ -1054,14 +1055,18 @@ async fn a_third_vote_settles_a_split_as_the_mode_allows() {
     .await;
 }
 
-/// `judge-merge-tiebreak-same-model`: the third endpoint, set to a model of
-/// its own, answered with one that had voted already. Its vote settles
-/// nothing.
-async fn a_tiebreak_by_an_earlier_model(name: &str, served: &'static str) {
+/// A 2-1 reject whose first and third judge answered as `first` and
+/// `third`, `None` for a reply that names no model. The second is
+/// `judge-two`. The third vote is recorded and settles nothing.
+async fn a_tiebreak_refused_for_its_models(
+    name: &str,
+    first: Option<&'static str>,
+    third: Option<&'static str>,
+) {
     let script = vec![
-        ("first", vec![votes("judge-one", [("G", accept(0.8))])]),
+        ("first", vec![Reply::Votes(first, vec![("G", accept(0.8))])]),
         ("second", vec![votes("judge-two", [("G", reject(0.8))])]),
-        ("third", vec![votes(served, [("G", reject(0.9))])]),
+        ("third", vec![Reply::Votes(third, vec![("G", reject(0.9))])]),
     ];
     let set = judges("auto-reject").tiebreak("auto", "judge-three");
     scenario(name, set, script, async |b| {
@@ -1077,9 +1082,13 @@ async fn a_tiebreak_by_an_earlier_model(name: &str, served: &'static str) {
             ],
         )
         .await;
+        // A vote is stamped with the model that answered, else the one set.
+        let one = first.unwrap_or("judge-one (unnamed)");
+        let three = third.unwrap_or("judge-three (unnamed)");
+        let stamp = third.unwrap_or("judge-three");
         b.holds(&[&format!(
-            "G pending: accept 0.8 judge-one, reject 0.8 judge-two, reject 0.9 {served} \
-             // | 2nd (judge-two): reject 0.80 [split] | 3rd ({served}): reject 0.90 \
+            "G pending: accept 0.8 {one}, reject 0.8 judge-two, reject 0.9 {three} \
+             // | 2nd (judge-two): reject 0.80 [split] | 3rd ({stamp}): reject 0.90 \
              [2-1 reject] | tiebreak needs a distinct third model"
         )])
         .await;
@@ -1088,16 +1097,171 @@ async fn a_tiebreak_by_an_earlier_model(name: &str, served: &'static str) {
     .await;
 }
 
+/// `judge-merge-tiebreak-same-model`: the third endpoint, set to a model of
+/// its own, answered with the first judge's.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_tiebreak_by_the_first_judges_model_is_refused() {
-    a_tiebreak_by_an_earlier_model("judge-merge-tiebreak-same-model", "judge-one").await;
+    let (first, third) = (Some("judge-one"), Some("judge-one"));
+    a_tiebreak_refused_for_its_models("judge-merge-tiebreak-same-model", first, third).await;
 }
 
+/// The same with the second judge's model.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_tiebreak_by_the_second_judges_model_is_refused() {
-    a_tiebreak_by_an_earlier_model("judge-merge-tiebreak-second-model", "judge-two").await;
+    let (first, third) = (Some("judge-one"), Some("judge-two"));
+    a_tiebreak_refused_for_its_models("tiebreak-by-the-second-model", first, third).await;
+}
+
+/// The third endpoint did not say which model answered.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_tiebreak_by_an_unnamed_model_is_refused() {
+    a_tiebreak_refused_for_its_models("tiebreak-unnamed-third", Some("judge-one"), None).await;
+}
+
+/// The first endpoint did not say which model answered.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_tiebreak_beside_an_unnamed_first_model_is_refused() {
+    a_tiebreak_refused_for_its_models("tiebreak-unnamed-first", None, Some("judge-three")).await;
+}
+
+/// The names a row's votes carry, by judge: the model it answered as (`None`
+/// when its reply names none) and the stamp on its vote. `set` is the model
+/// the last judge is set to.
+struct Names {
+    served: [Option<&'static str>; 3],
+    stamp: [&'static str; 3],
+    set: &'static str,
+}
+
+/// Every name another one, so that a case can make two of them equal.
+const ALL_DIFFERENT: Names = Names {
+    served: [Some("served-1"), Some("served-2"), Some("served-3")],
+    stamp: ["stamp-1", "stamp-2", "stamp-3"],
+    set: "set-last",
+};
+
+impl Names {
+    /// The pending row with these votes. The first judge's answer is not on
+    /// it: the judge keeps that name in its memo ([`Review::record`]).
+    fn row(&self) -> Row {
+        let mut row = Row::new();
+        row.insert("id".into(), json!(1));
+        row.insert("judge_model".into(), json!(self.stamp[0]));
+        row.insert("judge2_model".into(), json!(self.stamp[1]));
+        row.insert("judge2_served_model".into(), json!(self.served[1]));
+        row.insert("judge3_model".into(), json!(self.stamp[2]));
+        row.insert("judge3_served_model".into(), json!(self.served[2]));
+        row
+    }
+}
+
+/// The rule behind the refusals, for every name that can be unknown or equal
+/// to another: JM14 for two votes, JM18 for three, and "Distinct models" in
+/// the guide, which lets the first two of three share a model.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn votes_count_only_from_known_and_different_models() {
+    // Three votes: the case, its names and the refusal.
+    let same = Some("same_model");
+    let mut shared = ALL_DIFFERENT;
+    shared.served[1] = shared.served[0];
+    shared.stamp[1] = shared.stamp[0];
+    let mut three: Vec<(String, Names, Option<&str>)> = vec![
+        ("all different".into(), ALL_DIFFERENT, None),
+        ("the first two share a model".into(), shared, None),
+    ];
+    for (judge, refusal) in [same, Some("unknown_second"), same].into_iter().enumerate() {
+        for unknown in [None, Some("")] {
+            let mut names = ALL_DIFFERENT;
+            names.served[judge] = unknown;
+            three.push((
+                format!("judge {} answered as {unknown:?}", judge + 1),
+                names,
+                refusal,
+            ));
+        }
+    }
+    for last in ["answer", "stamp", "setting"] {
+        for (earlier, judge) in [("answer", 0), ("stamp", 0), ("answer", 1), ("stamp", 1)] {
+            let mut names = ALL_DIFFERENT;
+            match last {
+                "answer" => names.served[2] = Some("equal"),
+                "stamp" => names.stamp[2] = "equal",
+                _ => names.set = "equal",
+            }
+            match earlier {
+                "answer" => names.served[judge] = Some("equal"),
+                _ => names.stamp[judge] = "equal",
+            }
+            let case = format!("the third's {last} is judge {}'s {earlier}", judge + 1);
+            three.push((case, names, same));
+        }
+    }
+    // Two votes: the case, its names, whether the second judge has an
+    // endpoint of its own, and whether both votes count.
+    let mut two = vec![
+        ("all different", ALL_DIFFERENT, true, true),
+        ("one endpoint asked twice", ALL_DIFFERENT, false, false),
+    ];
+    let refused: [(&str, fn(&mut Names)); 7] = [
+        ("the first is unnamed", |n| n.served[0] = None),
+        ("the first is empty", |n| n.served[0] = Some("")),
+        ("the second is unnamed", |n| n.served[1] = None),
+        ("the second is empty", |n| n.served[1] = Some("")),
+        ("one answer", |n| n.served[1] = n.served[0]),
+        ("one stamp", |n| n.stamp[1] = n.stamp[0]),
+        ("the second is set to the first's stamp", |n| {
+            n.set = n.stamp[0]
+        }),
+    ];
+    for (case, change) in refused {
+        let mut names = ALL_DIFFERENT;
+        change(&mut names);
+        two.push((case, names, true, false));
+    }
+    scenario("vote-models", judges("auto"), Vec::new(), async |b| {
+        let c = b.client();
+        let first = judge_set_to("set-first");
+        let merge = rj::Queue::Merge;
+        let review = Review::new(&Config::default(), &first.compat, merge, Vec::new(), None);
+        let (mut got, mut want) = (Vec::new(), Vec::new());
+        for (case, names, refusal) in &three {
+            let (review, row) = (&review, &names.row());
+            let out = in_txn(c, |c| async move {
+                review.record(c, row, names.served[0]).await?;
+                tiebreak_refusal(c, review, row, Some(names.set)).await
+            })
+            .await
+            .unwrap();
+            got.push(format!("three votes, {case}: {out:?}"));
+            want.push(format!("three votes, {case}: {refusal:?}"));
+        }
+        for (case, names, own_endpoint, counts) in &two {
+            let mut second = judge_set_to(names.set);
+            second.served = names.served[1].map(str::to_string);
+            // Without an endpoint of its own, the first one gave this answer.
+            let (own, asked_first) = if *own_endpoint {
+                (Some(&second), &first)
+            } else {
+                (None, &second)
+            };
+            let (review, row) = (&review, &names.row());
+            let out = in_txn(c, |c| async move {
+                review.record(c, row, names.served[0]).await?;
+                second_opinion_distinct(c, review, row, own, asked_first, names.stamp[1]).await
+            })
+            .await
+            .unwrap();
+            got.push(format!("two votes, {case}: {out}"));
+            want.push(format!("two votes, {case}: {counts}"));
+        }
+        b.check("which votes count", got, want);
+    })
+    .await;
 }
 
 /// `judge-merge-tiebreak-unknown-second`, and `judge-merge-unknown-served`
