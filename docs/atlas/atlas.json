@@ -1,10 +1,10 @@
 {
  "meta": {
   "title": "PseudoLife-MCP System Atlas",
-  "note": "The atlas follows the native Rust implementation. The 0.31.0 check covered changes since v0.30.0, including Console sign-in, board delivery, remote client updates and retrieval reports.",
-  "version": "0.31.0",
+  "note": "The atlas follows the native Rust implementation. The 0.32.0 check covered changes since v0.31.0, including the replacement of retired GPT dreamer models, Google Antigravity setup and the conductor's brief at session start.",
+  "version": "0.32.0",
   "schema": 62,
-  "verified": "2026-12-20"
+  "verified": "2026-12-23"
  },
  "groups": {
   "clients": {
@@ -837,6 +837,7 @@
     "v49: update's park_reason/park_needs/park_clear_by/park_resume/park_expires and send's clears/urgent pass the allow-lists; park_gate() serves GET /api/hook/park-gate (allow or block plus PARK_GATE_MESSAGE) behind the same gates as the check-in, open on any failure; woke() serves POST /api/hook/woke (ok when the store recorded the marker, empty otherwise) behind the same gates; the store is built with the configured coordination.wake caps; the park request reaches sessions through memory_agents' description and the park gate",
     "v50: register's parent_thread passes the allow-list (a Codex native subagent's parent); invalid_parent and child_send_refused are public codes (child_send_refused is a 403 on REST); subagent() serves POST /api/hook/subagent?agent=<id>&event=start|stop&child=<agent_id>&type=<agent_type> for the plugin's SubagentStart/SubagentStop hooks behind the same gates as woke(): ok when the store recorded it, empty otherwise, open on any failure",
     "receive with ack=true acknowledges what it returns in the same call: a compact result (no own address, sequence, HLC, expiry or empty reply_to), acknowledged as a count, ack_missing for mail that left the mailbox in between, continuity only when it reports expired mail or a gap; without ack, receive is unchanged",
+    "conductor::brief adds the conductor's brief to GET /api/hook/coordination-start at session start (which projects it conducts, how to start the decision watcher)",
     "conductor::reminder answers the memory-changes hook's agent= parameter (per prompt) only for an address the bearer's principal owns, with the operator-or-maintainer lease_conductor proof (lease_delegate for a hold under the old name); cached 60 s and never past the lease's expiry; a cache miss waits at most 0.5 s, then the hook gets its usual text",
     "context returns bank_id and principal; optional X-PL-Bank / X-PL-Principal headers must match them or the call fails bank_identity_mismatch; daemon_notice() posts board-wide notices as the reserved daemon principal; claim / release accept repository-scoped file claims",
     "v54: MAINTAINER_NOTE rides beside a receive result only when it holds a verified maintainer message; send may leave out to when reply_to names the caller's own mail (routed to that message's sender); recipient_reserved is a public code; the store's wake policy takes coordination.maintainer.maintainer_per_recipient_per_hour; the maintainer principal is never admitted, whatever allowed_principals lists",
@@ -1151,7 +1152,7 @@
     "The installers install only the native client: they verify the release archive and run setup without host Python, and where the native client cannot serve the machine they refuse before changing anything, naming the fix. PSEUDOLIFE_SHIM_ENGINE=python and a recorded Python client choice are refused. The client choice is separate from the Docker daemon engine; the installers never install, start or move the retired Python daemon (--engine python is refused, and a host still on it is refused, naming pseudolife-mcp update).",
     "providers (multi-select + capability matrix) → preflight → extractor mode",
     "Volumes → managed .env → Compose startup → hooks → MCP registration. For an existing managed PostgreSQL container, the installer checks whether it needs replacement. Before recreating it, the installer checks the definition and image compatibility, backs up the bank and tags the running image for rollback. It checks the cluster identity and reports how to restore the previous image under the current definition (cli/installer/postgres.rs).",
-    "Providers: claude / claude-desktop / codex / gemini / generic; per-provider writer ids",
+    "Providers: claude / claude-desktop / codex / gemini / antigravity / generic; per-provider writer ids",
     "Modes: sidecar / claude-* / openai-* / endpoint[-fallback] (-only and endpoint = ~11.8 GB lighter)",
     "Ends with a per-agent [x]/[-]/[!] wiring ladder; /health poll",
     "Client-only mode: -DaemonUrl with -TokenFile / -ReadToken / -PairingCode wires clients to a remote daemon, no Docker, volumes or token minting",

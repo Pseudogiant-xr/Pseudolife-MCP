@@ -801,10 +801,12 @@ extractor request as `reasoning_effort`:
 Empty (the default) means the field is never sent, and the shim decides as
 above. The fallback sidecar never receives it, same rule as the
 model-only override. Both shims also take a `--reasoning-effort` launch
-flag (`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
-`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT` in `ops/.env`) for a pinned default
-without touching daemon config. A request's value wins over the launch flag,
-and the launch flag over the default model's `high`.
+flag for a pinned default without touching daemon config. A native
+autostart also reads it from `ops/.env`
+(`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
+`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. A
+request's value wins over the launch flag, and the launch flag over the
+default model's `high`.
 
 ## Cadence — quiescence-gated, daemon-only
 
