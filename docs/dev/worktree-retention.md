@@ -194,7 +194,8 @@ a root, whatever the configuration says.
     kept by the delete itself (next rule).
   - A dir put back starts its waiting period again: the tool gives it the
     present time, because the next run may find no other sign of what
-    arrived. Owner mode has no waiting period, and by then the worktree is
+    arrived. If that cannot be done, the dir stays aside, where no run
+    deletes it, and the row says so. Owner mode has no waiting period, and by then the worktree is
     gone, so the message asks for a look and a removal by hand.
   - If putting it back fails, nothing is deleted and no ledger line is
     written. The row says `kept aside at <aside path>, nothing deleted` and
@@ -205,8 +206,8 @@ a root, whatever the configuration says.
 - **Rename aside, then delete.**
   - A candidate is renamed to `.<name>.retention-<pid>-<epoch-seconds>` in
     its own parent, then deleted.
-  - The delete takes only what the last checks saw, as they saw it. What
-    arrives later, even while the delete runs, stays with the dirs above it
+  - The delete takes only what the last checks saw, as they saw it: the same
+    file, with the same size and times. What arrives later, even while the delete runs, stays with the dirs above it
     under the dir's own name. The row then says `deleted in part`, names the
     first such entry and where it is, and the run exits 1. Two limits: a
     process that already has a file open loses what it writes after that file

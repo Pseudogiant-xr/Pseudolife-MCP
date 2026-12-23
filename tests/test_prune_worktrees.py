@@ -2733,6 +2733,121 @@ def test_a_file_that_arrives_after_the_last_look_stays(env, targets_root, monkey
     assert not (folder / "debug" / "lib.rlib").exists()
 
 
+@pytest.mark.parametrize("linked", [False, True], ids=["one-name", "two-names"])
+@pytest.mark.parametrize("how", ["replaced", pytest.param("in-place", marks=pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows keeps no change time that tells of it"))])
+def test_a_file_changed_behind_its_size_and_time_stays(env, monkeypatch, how, linked):
+    """The same size and the same time, as ``cp -p`` over a file leaves
+    them: only the file's identity or its change time tells."""
+    cache = env.cache("same-looks", age=False)
+    lib = cache / "debug" / "lib.rlib"
+    lib.write_bytes(b"as it was")
+    if linked:
+        os.link(lib, cache / "debug" / "other-name")
+    _backdate(cache)
+
+    def change(aside):
+        file, new = aside / "debug" / "lib.rlib", env.tmp / "new"
+        before = os.stat(file)
+        if how == "replaced":
+            new.write_bytes(b"new bytes")
+            os.replace(new, file)
+        else:
+            file.write_bytes(b"new bytes")
+        os.utime(file, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    _after_the_last_look(monkeypatch, change)
+    rc, out = run(env, "--apply")
+    assert rc == 1, out
+    assert lib.read_bytes() == b"new bytes"
+    assert "in it arrived or was written during the delete" in out
+
+
+def test_a_file_written_behind_the_listing_stays(env, monkeypatch):
+    """A Windows listing tells what a file was when its dir was read, so the
+    file itself is asked right before it goes."""
+    cache = env.cache("rewritten-late")
+    asides, real = [], prune.os.scandir
+
+    def scandir(at="."):
+        with real(at) as it:
+            entries = list(it)
+        if asides and any(entry.name == "lib.rlib" for entry in entries):
+            (asides.pop() / "debug" / "lib.rlib").write_bytes(b"new results")
+        return contextlib.nullcontext(iter(entries))
+
+    _after_the_last_look(monkeypatch, asides.append)
+    monkeypatch.setattr(prune.os, "scandir", scandir)
+    rc, out = run(env, "--apply")
+    assert rc == 1 and not asides, out
+    assert (cache / "debug" / "lib.rlib").read_bytes() == b"new results"
+
+
+@pytest.mark.parametrize("kind", ["cache", "mixed"])
+@pytest.mark.parametrize("dirs", ["writable", "not-writable"])
+def test_a_kept_dir_whose_time_cannot_be_set_is_not_taken_for_idle(env, targets_root, monkeypatch, dirs, kind):
+    """Without a new waiting period the next run would delete what this one
+    kept. Making a file in the dir starts one, too; if not even that works,
+    the dir stays aside, where no run deletes it."""
+    if kind == "cache":
+        folder, sweep = env.cache("kept"), run
+        (folder / "debug" / "deps").mkdir()
+        _backdate(folder)
+        _after_the_rename_aside(monkeypatch, lambda aside: _copy_in(aside / "debug" / "deps" / "kept.bin", _old()))
+    else:
+        folder, sweep = _target(env, "kept", env.tmp / "gone" / "lib.rs", age=None), run_targets
+        (folder / "notes.txt").write_text("mine\n", encoding="utf-8")
+        _backdate(folder)
+        real = prune.delete_target
+
+        def copy_first(path, **kw):
+            _copy_in(folder / "debug" / "deps" / "kept.bin", _old())
+            return real(path, **kw)
+
+        monkeypatch.setattr(prune, "delete_target", copy_first)
+    real_utime = os.utime
+
+    def utime(path, *a, **kw):
+        if a or kw:                                          # the test's own
+            return real_utime(path, *a, **kw)
+        raise PermissionError(13, "Access is denied", str(path))
+
+    monkeypatch.setattr(prune.os, "utime", utime)
+    if dirs == "not-writable":
+        def mkstemp(*a, **kw):
+            raise PermissionError(13, "Access is denied")
+        monkeypatch.setattr(prune.tempfile, "mkstemp", mkstemp)
+    rc, out = sweep(env, "--apply")
+    if dirs == "writable":
+        assert (folder / "debug" / "deps" / "kept.bin").exists(), out
+        said = "in grace period"
+    else:
+        assert rc == 1 and "waiting period cannot be started again" in out and "to put it back, rename" in out, out
+        said = "left aside by an earlier run"
+    _rc, out = sweep(env, "--apply")
+    assert said in out, out
+    assert [f.read_bytes() for f in folder.parent.rglob("kept.bin")] == [b"the only copy"]
+    assert env.ledger_lines() == []
+
+
+def test_a_cache_goes_where_no_process_can_be_listed(env, monkeypatch):
+    """The last look at a cache asks for no process."""
+    def denied(path):
+        raise PermissionError(13, "Permission denied", "/proc")
+
+    monkeypatch.setattr(prune, "cwd_inside", denied)
+    cache = env.cache("idle")
+    rc, out = run(env, "--apply")
+    assert rc == 0 and not cache.exists(), out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no such name on Windows")
+def test_a_dir_left_aside_is_known_by_any_name(env):
+    folder = env.cache(".two\nlines.retention-12-34")
+    rc, out = run(env, "--apply")
+    assert rc == 0 and folder.exists() and "left aside by an earlier run" in out, out
+
+
 def test_a_file_written_during_the_delete_stays(env, monkeypatch):
     """One the checks saw, but not as it is now."""
     cache = env.cache("rewritten")
@@ -3188,6 +3303,7 @@ def test_a_kept_aside_profile_beside_a_deleted_one_is_partial(env, targets_root,
     assert "deleted in part" in out and "kept aside at" in out
     [line] = env.ledger_lines()
     assert line["complete"] is False
+    assert "a later sweep" not in out                       # it would find the folder and keep all of it
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="mountinfo is Linux's")

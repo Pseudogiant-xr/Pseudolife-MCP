@@ -201,16 +201,36 @@ class Scan:
 
 # The name `delete_cache` gives a dir while it deletes it. One that is still
 # there afterwards may hold the only copy of a file that arrived late.
-_ASIDE = re.compile(r"^\.(.+)\.retention-\d+-\d+$")
+_ASIDE = re.compile(r"\.(.+)\.retention-\d+-\d+", re.DOTALL)     # any name, a line break in it too
 
 
 def left_aside(path: str) -> str | None:
     """What to say of a dir with such a name, or None. The name can only
     keep: nothing is ever deleted for it."""
     parent, name = os.path.split(os.path.abspath(path))
-    was = _ASIDE.match(name)
+    was = _ASIDE.fullmatch(name)
     return was and (f"left aside by an earlier run, it was {os.path.join(parent, was[1])}; "
                     "rename it back or remove it by hand after a look")
+
+
+def _fresh(entry: os.DirEntry) -> os.stat_result:
+    """An entry's own state now. A Windows listing gives what the dir's
+    index held, which can be older; elsewhere this is a read of the entry."""
+    return os.lstat(entry.path) if sys.platform == "win32" else entry.stat(follow_symlinks=False)
+
+
+def _state(st: os.stat_result) -> tuple:
+    """What `first_change` and the delete compare of a file."""
+    return (stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns, st.st_nlink)
+
+
+def _same_file(known: tuple, st: os.stat_result) -> bool:
+    """Whether a file is still as the checks saw it. Deleting another link
+    of it (cargo links its outputs) moves its change time on POSIX, so with
+    fewer links than then that time tells nothing."""
+    now = _state(st)
+    return known[:4] == now[:4] and (known[4:] == now[4:]
+                                     or (sys.platform != "win32" and now[5] < known[5]))
 
 
 def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False,
@@ -253,7 +273,7 @@ def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False,
         for entry in entries:
             rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
             try:
-                st = entry.stat(follow_symlinks=False)
+                st = entry.stat(follow_symlinks=False) if seen is None else _fresh(entry)
             except OSError as exc:
                 out.error = f"{rel}: {exc.strerror or exc}"
                 return out
@@ -264,7 +284,7 @@ def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False,
                 if (root_dev is not None and st.st_dev != root_dev) or is_mount(entry.path):
                     out.links.append(f"{rel} (mount point)")
                     continue
-                if out.aside is None and _ASIDE.match(entry.name):
+                if out.aside is None and _ASIDE.fullmatch(entry.name):
                     out.aside = rel
                 out.newest_dir = max(out.newest_dir, st.st_mtime,
                                      _arrival(st) if arrival else 0.0)
@@ -279,7 +299,7 @@ def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False,
             if not skip_mtime(rel):
                 out.newest = max(out.newest, st.st_mtime, _arrival(st) if arrival else 0.0)
             if seen is not None:
-                seen[rel] = (stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+                seen[rel] = _state(st)
     return out
 
 
@@ -780,8 +800,7 @@ def _delete_seen(at: str, seen: dict[str, tuple], rel: str = "", fd: int | None 
     given, else held by the caller), as it lists it, and nothing else.
     Returns the first entry that stayed because the checks did not see it
     so: a file they never saw is never deleted, whenever and however it
-    arrived. The change time is not compared: it moves when another link of
-    a file is deleted, and cargo links its outputs."""
+    arrived."""
     stayed = None
     with os.scandir(at if fd is None else fd) as it:
         entries = list(it)
@@ -790,7 +809,7 @@ def _delete_seen(at: str, seen: dict[str, tuple], rel: str = "", fd: int | None 
         where = os.path.join(at, entry.name) if fd is None else entry.name
         known = seen.get(inner, ())
         try:
-            st = entry.stat(follow_symlinks=False)
+            st = _fresh(entry)
             if known == ("dir",) and stat.S_ISDIR(st.st_mode) and not is_link(st):
                 if fd is None:
                     with _held(where):
@@ -804,7 +823,7 @@ def _delete_seen(at: str, seen: dict[str, tuple], rel: str = "", fd: int | None 
                 if left is None and not _remove(os.rmdir, where, fd):
                     left = inner                 # something arrived behind the listing
                 stayed = stayed or left
-            elif known[:3] == (stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns):
+            elif len(known) > 1 and _same_file(known, st):
                 _remove(os.unlink, where, fd)
             else:
                 stayed = stayed or inner
@@ -849,19 +868,48 @@ def _newest_dir_fresh(root: str) -> float:
     return newest
 
 
-def _touch(path: str) -> None:
+def _touch(path: str) -> bool:
     """Start a kept dir's waiting period again: the next run may find no
-    other sign of what arrived."""
+    other sign of what arrived. False if it cannot be done."""
+    began = time.time() - 60
     try:
         os.utime(path)
     except OSError:
-        pass                         # the arrival times still speak for it
+        # Making a file in a dir sets the dir's time, too, and needs no right
+        # to its attributes.
+        try:
+            fd, name = tempfile.mkstemp(prefix=".retention-", dir=_long(path))
+            os.close(fd)
+            os.unlink(name)
+        except OSError:
+            return False
+    try:
+        return os.lstat(path).st_mtime >= began
+    except OSError:
+        return False
+
+
+def _aside_name(path: str) -> str:
+    parent, name = os.path.split(os.path.abspath(path))
+    return os.path.join(parent, f".{name}.retention-{os.getpid()}-{int(time.time())}")
+
+
+def _put_back(aside: str, path: str) -> str | None:
+    """Rename a kept dir back under its own name, with a new waiting period.
+    Returns why it had to stay aside, where no run deletes it, or None."""
+    if not _touch(aside):
+        return "its waiting period cannot be started again, so the next run could have deleted it"
+    try:
+        os.rename(aside, path)
+    except OSError as exc:
+        return f"renaming it back failed ({exc.strerror or exc})"
+    return None
 
 
 def _why_kept(trash: str, before_root: float, seen: dict[str, tuple],
               checked_at: float | None) -> str | None:
     """The last look at a dir renamed aside: why it must be kept, or None."""
-    procs = list_processes() if checked_at is not None else []
+    procs = list_processes() if checked_at is not None else None
     _MOUNTS.clear()              # a bind mount made during the run must be seen
     now_there: dict[str, tuple] = {}
     late = scan(trash, seen=now_there)
@@ -883,6 +931,8 @@ def _why_kept(trash: str, before_root: float, seen: dict[str, tuple],
                    or _newest_dir_fresh(trash) > checked_at)
     if written:
         return "a file or dir in it was written during the checks"
+    if checked_at is None:
+        return None
     if procs is None:
         return "the process list cannot be read"
     user = process_in(trash, procs)
@@ -903,8 +953,7 @@ def delete_cache(path: str, *, seen: dict[str, tuple],
 
     The delete itself takes only what ``seen`` lists, so what arrives after
     the last look stays, under the dir's own name."""
-    parent, name = os.path.split(os.path.abspath(path))
-    trash = os.path.join(parent, f".{name}.retention-{os.getpid()}-{int(time.time())}")
+    trash = _aside_name(path)
     if checked_at is not None:
         procs = list_processes()
         if procs is None:
@@ -917,20 +966,16 @@ def delete_cache(path: str, *, seen: dict[str, tuple],
         os.rename(path, trash)
     except OSError as exc:
         return f"in use or access denied, skipped: {exc.strerror or exc}"
-    why = "interrupted"
+    why, stuck = "interrupted", None
     try:
         why = _why_kept(trash, before_root, seen, checked_at)
     finally:
         # Also after Ctrl-C: undecided, it goes back under its own name.
-        stuck = None
         if why:
-            try:
-                os.rename(trash, path)
-                _touch(path)
-            except OSError as exc:
-                stuck = (f"kept aside at {trash}, nothing deleted: {why}, and renaming it back "
-                         f"failed ({exc.strerror or exc}); to put it back, rename {trash} "
-                         f"to {path}")
+            stuck = _put_back(trash, path)
+            if stuck:
+                stuck = (f"kept aside at {trash}, nothing deleted: {why}, and {stuck}; "
+                         f"to put it back, rename {trash} to {path}")
                 if why == "interrupted":
                     print(stuck)
     if why:
@@ -945,13 +990,8 @@ def delete_cache(path: str, *, seen: dict[str, tuple],
         return f"deleted in part; the rest stays at {trash}: {getattr(exc, 'strerror', None) or exc}"
     if stayed is None:
         return None
-    try:
-        os.rename(trash, path)
-        _touch(path)
-    except OSError:
-        path = trash
     return (f"deleted in part: {stayed} in it arrived or was written during the delete "
-            f"and was kept, at {path}")
+            f"and was kept, at {trash if _put_back(trash, path) else path}")
 
 
 # --- cargo targets, standalone clones, scratch dirs -------------------------
@@ -1578,8 +1618,16 @@ def delete_target(path: str, *, checked_at: float, seen: dict[str, tuple],
     why = (again.error and f"cannot scan it again ({again.error})"
            or (again.links and f"a link appeared ({again.links[0]})")
            or first_change(seen, now_there))
+    if why and not _touch(path):
+        aside = _aside_name(path)
+        try:
+            os.rename(path, aside)
+        except OSError as exc:
+            return (f"kept, nothing deleted: {why}, but its waiting period cannot be started again "
+                    f"({exc.strerror or exc}); look at it before the next run")
+        return (f"kept aside at {aside}, nothing deleted: {why}, and its waiting period cannot be "
+                f"started again; to put it back, rename {aside} to {path}")
     if why:
-        _touch(path)
         return f"in use or access denied, skipped: {why}"
     if cargo != judged:
         # Dep-info that could not be read this time makes a profile foreign:
@@ -1605,9 +1653,10 @@ def delete_target(path: str, *, checked_at: float, seen: dict[str, tuple],
                 # Nothing was deleted: say where the folder is, write no ledger line.
                 return "kept aside, nothing deleted: " + "; ".join(errors)
             return "in use or access denied, skipped: " + "; ".join(errors)
-        # A profile that was skipped whole is judged again; one that went in
-        # part is not cargo's any more, and stays.
-        again = "" if any(": deleted in part" in e for e in errors) else ", so a later sweep finishes it"
+        # A profile that was skipped whole is judged again. One that went in
+        # part is not cargo's any more, and one left aside keeps the target.
+        by_hand = aside or any(": deleted in part" in e for e in errors)
+        again = "" if by_hand else ", so a later sweep finishes it"
         return f"deleted in part (cargo's markers kept{again}): " + "; ".join(errors)
     return None
 
@@ -2517,7 +2566,7 @@ def run_sweep(args, cfg: dict) -> int:
         if err and err.startswith("in use"):
             again.failure = err
             return again, "keep"
-        if err and err.startswith("kept aside"):
+        if err and err.startswith("kept"):
             again.failure = err
             return again, "failed"
         extra = {"note": again.note} if again.note else {}
@@ -2537,7 +2586,7 @@ def run_sweep(args, cfg: dict) -> int:
         if err and err.startswith("in use"):
             again.failure = err
             return again, "keep"
-        if err and err.startswith("kept aside"):
+        if err and err.startswith("kept"):
             again.failure = err
             return again, "failed"
         record(again, {"complete": True} if err is None else {"complete": False, "state": "partial"})
@@ -2754,7 +2803,7 @@ def run_owner(args, cfg: dict) -> int:
         said.append(f"cache {cache.path} went with the worktree")
     elif cache is not None:
         err = delete_cache(cache.path, seen=seen)
-        if err and err.startswith(("in use", "kept aside")):
+        if err and err.startswith(("in use", "kept")):
             # The worktree is gone by now, so --mine cannot be run again.
             said.append(f"cache {cache.path} {err}; look at it, then remove it by hand")
             rc = 1
