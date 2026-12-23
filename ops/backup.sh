@@ -173,6 +173,9 @@ for d in "$OUT_DIR" ${MIRROR_DIR:+"$MIRROR_DIR"}; do
         continue
     fi
     for f in "$d"/pseudolife_manifest-*.json; do
+        # On the mirror only beside its dump: a copy that failed can leave it alone.
+        n="${f##*/pseudolife_manifest-}"
+        [ "$d" = "$OUT_DIR" ] || [ -f "$d/pseudolife_memory-${n%.json}.sql.gz" ] || continue
         if [ -f "$f" ]; then candidates="$candidates$(basename "$f")"$'\t'"$f"$'\n'; fi
     done
     for f in "$d"/pseudolife_memory-*.sql.gz; do
@@ -345,20 +348,31 @@ if [ -n "$MIRROR_DIR" ]; then
     }
     if mirror_the_set; then
         if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
-            for pat in 'pseudolife_memory-.*\.sql\.gz' 'pseudolife_state-.*\.tgz' 'pseudolife_manifest-.*\.json'; do
-                if [ "$MIRROR_KEEP" -gt 0 ]; then
-                    ls -1 "$MIRROR_DIR" | sed -n "/^$pat\$/p" | sort -r | tail -n +$((MIRROR_KEEP + 1))
-                else
-                    find "$MIRROR_DIR" -maxdepth 1 -mtime +"$KEEP_DAYS" | sed -n "s|^.*/\($pat\)\$|\1|p"
-                fi | while IFS= read -r f; do
+            rotated=1
+            for pat in 'pseudolife_memory-*.sql.gz' 'pseudolife_state-*.tgz' 'pseudolife_manifest-*.json'; do
+                files=("$MIRROR_DIR"/$pat) # oldest first
+                over=$((${#files[@]} - MIRROR_KEEP))
+                for f in "${files[@]}"; do
+                    if [ "$MIRROR_KEEP" -gt 0 ]; then
+                        [ "$over" -gt 0 ] || break
+                        over=$((over - 1))
+                    else
+                        [ -e "$f" ] && [ -n "$(find "$f" -maxdepth 0 -mtime +"$KEEP_DAYS")" ] || continue
+                    fi
+                    n="${f##*/}"
                     # shellcheck disable=SC2254  # $own is a pattern
-                    case "$f" in $own) continue ;; esac
-                    # A state tar or manifest goes with its dump, never before it.
-                    n="pseudolife_memory-${f#*-}"; n="${n%.tgz}"
-                    case "$f" in pseudolife_memory-*) ;; *) [ ! -e "$MIRROR_DIR/${n%.json}.sql.gz" ] || continue ;; esac
-                    rm -f "$MIRROR_DIR/$f"
-                done || echo "WARNING: could not remove older backups from the mirror" >&2
+                    case "$n" in
+                        $own) continue ;;
+                        pseudolife_memory-*) ;;
+                        *)  # A state tar or manifest goes with its dump, never before it,
+                            # nor while another run is still copying that dump.
+                            n="${n%.tgz}"; n="$MIRROR_DIR/pseudolife_memory-${n#*-}"; n="${n%.json}.sql.gz"
+                            if [ -e "$n.part" ] || [ -e "$n" ]; then continue; fi ;;
+                    esac
+                    rm -f "$f" || rotated=0
+                done
             done
+            [ "$rotated" -eq 1 ] || echo "WARNING: could not remove older backups from the mirror" >&2
         fi
     else
         for a in "${mirror_set[@]}"; do rm -f "$MIRROR_DIR/$(basename "$a").part" 2>/dev/null || true; done

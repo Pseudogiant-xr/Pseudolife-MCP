@@ -197,7 +197,9 @@ foreach ($d in $searchDirs) {
         $listFailures += $d
         continue
     }
-    $candidates += @($files | Where-Object { $_.Name -like "pseudolife_manifest-*.json" })
+    # On the mirror only beside its dump: a copy that failed can leave it alone.
+    $candidates += @($files | Where-Object { $_.Name -like "pseudolife_manifest-*.json" -and ($d -eq $OutDir -or
+                $files.Name -contains ($_.Name -replace '^pseudolife_manifest-(.*)\.json$', 'pseudolife_memory-$1.sql.gz')) })
     # Stamp-shaped names only: a tagged artifact (a migration cutover dump)
     # sorts above every date stamp and is not a routine backup.
     $legacyDumps += @($files | Where-Object {
@@ -321,7 +323,8 @@ if ($MirrorDir) {
     function Test-Whole($artifact, $copy) { # whether the copy is there with the artifact's size
         (Test-Path -LiteralPath $copy) -and (Get-Item -LiteralPath $copy).Length -eq (Get-Item -LiteralPath $artifact).Length
     }
-    function Get-MirrorPath($artifact) { Join-Path $MirrorDir (Split-Path $artifact -Leaf) }
+    # Not Join-Path, which throws when the drive is gone.
+    function Get-MirrorPath($artifact) { [IO.Path]::Combine($MirrorDir, (Split-Path $artifact -Leaf)) }
     $onMirror = $false
     $sameFolder = $false
     try {
@@ -388,9 +391,10 @@ if ($MirrorDir) {
                 }
                 foreach ($f in @($older)) {
                     if ($f.Name -like $own) { continue }
-                    # A state tar or manifest goes with its dump, never before it.
-                    $dump = $f.Name -replace '^pseudolife_[a-z]+-(.*)\.(tgz|json)$', 'pseudolife_memory-$1.sql.gz'
-                    if ($dump -ne $f.Name -and (Test-Path -LiteralPath (Join-Path $MirrorDir $dump))) { continue }
+                    # A state tar or manifest goes with its dump, never before it,
+                    # nor while another run is still copying that dump.
+                    $dump = $f.FullName -replace 'pseudolife_[a-z]+-([^\\/]*)\.(tgz|json)$', 'pseudolife_memory-$1.sql.gz'
+                    if ($dump -ne $f.FullName -and ((Test-Path -LiteralPath "$dump.part") -or (Test-Path -LiteralPath $dump))) { continue }
                     Remove-Item -LiteralPath $f.FullName -Force
                 }
             }
