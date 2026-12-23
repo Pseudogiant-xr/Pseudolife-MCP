@@ -11,14 +11,16 @@
 //!
 //! Expected values come from the documented contract, not from the code:
 //! CHANGELOG.md "Lease queues recover missed turns", "Conductor mail reaches
-//! parked sessions" and "a retried passkey-signed request no longer flags
-//! the key as cloned"; `docs/guide/configuration.md` "Maintainer messages
+//! parked sessions", "a retried passkey-signed request no longer flags the
+//! key as cloned" and "sign in to the Console with your passkey" (a cancelled
+//! key's sign-ins end with it); `docs/guide/configuration.md` "Maintainer messages
 //! and roles from the Console"; `docs/specs/2026-11-02-coordination-roles-guards-onboarding.md`
 //! F1 to F3 and Q1; `docs/superpowers/specs/2026-10-02-maintainer-wake-design.md`
 //! and `2026-10-04-board-roles-passkey.md`; and the board limits of
 //! `rust/daemon/spec.md` BS6 to BS8. Two refusals stood only in #2547 and the
-//! retired scenarios until #2568 put them into the guide: a revoked passkey
-//! enrolled again, and an approval whose signer was revoked since.
+//! retired scenarios when these tests were written, and #2568 adds them to the
+//! guide: a revoked passkey enrolled again, and an approval whose signer was
+//! revoked since.
 //!
 //! Board calls go through `dispatch`; the maintainer's go through the HTTP
 //! routes, signed by a software passkey ([`Passkey`]), so the challenge, its
