@@ -281,12 +281,15 @@ fn decide(
                 }
                 (Some(given), _) => change(Some(given.clone()), Whose::Given),
                 // A bank without tokens gets none: the entry's own is for the
-                // bank it names, and is not even opened.
+                // bank it names. It is not opened when the entry moves, and at
+                // the same address only to see that Antigravity can read it.
                 // Accepted by the maintainer: without a token file the client
                 // takes a token from the environment, if Antigravity passes
                 // one on. `connect` admits a bank without tokens only on this
                 // machine.
-                (None, Some(file)) if !needs_token && (!here || gone(file)) => without_file(),
+                (None, Some(file)) if !needs_token && (!here || read_token(file).is_none()) => {
+                    without_file()
+                }
                 (None, Some(file)) => {
                     if gone(file) {
                         Decision::Manual(format!(
@@ -294,8 +297,14 @@ fn decide(
                             file.display(),
                             finish_command(ctx, needs_token)
                         ))
-                    } else if here {
+                    } else if here && read_token(file).is_some() {
                         Decision::Current
+                    } else if here {
+                        Decision::Manual(format!(
+                            "its token file {} cannot be used: it is empty, damaged or not private. Give the entry another: {}",
+                            file.display(),
+                            finish_command(ctx, needs_token)
+                        ))
                     } else if rewritten_in_place(config, file) && !others.send(file) {
                         Decision::Manual(format!(
                             "its token file {} belongs to another client's setup, and no other registration here sends it to this bank, so it was not used. To move the entry: {}",

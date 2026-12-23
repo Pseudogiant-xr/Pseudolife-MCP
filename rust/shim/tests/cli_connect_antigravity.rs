@@ -1182,6 +1182,77 @@ fn an_open_bank_never_gets_the_entrys_own_token() {
     assert!(!bank.tokens().contains(&"gravity".to_owned()));
 }
 
+/// A token file that is there but that Antigravity cannot read is as good as
+/// lost, also when the entry already names the bank: it is never "current".
+#[test]
+fn a_token_file_that_cannot_be_used_is_no_current_entry() {
+    let (open, bank) = (Daemon::start(false, &[]), Daemon::start(true, &["gravity"]));
+    let empty: fn(&Path) = |file| std::fs::write(file, "").unwrap();
+    let damaged: fn(&Path) = |file| std::fs::write(file, "two words").unwrap();
+    let mut faults = vec![("empty", empty), ("damaged", damaged)];
+    #[cfg(unix)]
+    {
+        let shared: fn(&Path) = |file| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        };
+        let link: fn(&Path) = |file| {
+            let real = file.with_file_name("real.token");
+            std::fs::rename(file, &real).unwrap();
+            std::os::unix::fs::symlink(real, file).unwrap();
+        };
+        faults.extend([("shared", shared), ("link", link)]);
+    }
+    let named = ["--client", "antigravity", "--yes"];
+    for (kind, fault) in faults {
+        // A bank without tokens needs none: the entry gets the address alone.
+        let home = Home::with_antigravity();
+        let own = home.token("own.token", "gravity");
+        home.install(&open.url, &own);
+        let settled = home.tree();
+        exits(&home.connect(&open.url, &named), 0);
+        assert_eq!(home.tree(), settled, "{kind}");
+        fault(Path::new(&own));
+        let broken = std::fs::read(&own).unwrap();
+        exits(&home.connect(&open.url, &named), 0);
+        let entry = home.entry();
+        assert_eq!(pair(&entry), (open.url.as_str(), "(unset)"), "{kind}");
+        assert_eq!(std::fs::read(&own).unwrap(), broken, "{kind}");
+        let settled = home.tree();
+        exits(&home.connect(&open.url, &named), 0);
+        assert_eq!(home.tree(), settled, "{kind}");
+
+        // Any other bank: the entry stays, and pairing finishes it.
+        let home = Home::with_antigravity();
+        let own = home.token("own.token", "gravity");
+        home.install(&bank.url, &own);
+        exits(&home.connect(&bank.url, &named), 0);
+        fault(Path::new(&own));
+        let before = home.tree();
+        let left = home.connect(&bank.url, &named);
+        exits(&left, 3);
+        let says = format!("its token file {own} cannot be used");
+        let command = format!("connect {} --read-code --client antigravity", bank.url);
+        assert!(
+            out(&left).contains(&says) && out(&left).contains(&command),
+            "{kind}: {left:?}"
+        );
+        assert_eq!(home.tree(), before, "{kind}");
+        let args = [
+            "connect",
+            &bank.url,
+            "--read-code",
+            "--client",
+            "antigravity",
+            "--yes",
+        ];
+        exits(&home.run(&args, "ABCD-EFGH-JKMN\n"), 0);
+        assert_eq!(pair(&home.entry()).0, bank.url, "{kind}");
+        assert_ne!(pair(&home.entry()).1, own, "{kind}");
+    }
+    assert!(open.tokens().is_empty());
+}
+
 /// A row that leaves an entry names no token file, whatever this run was
 /// given: by the time somebody follows it the file may hold another token.
 #[test]
