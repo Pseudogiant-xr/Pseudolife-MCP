@@ -1,0 +1,15 @@
+[package]
+name = "pseudolife-shared"
+# Fixed: nothing reads it, so a release cut leaves it alone.
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "What the memory daemon and its client must do alike"
+
+# No [features], and each dependency only as the workspace declares it: then a
+# build of one program compiles the same library as a build of both.
+# rust/ci/test_shared_library.py checks these rules.
+[dependencies]
+serde_json.workspace = true

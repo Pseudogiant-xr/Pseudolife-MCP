@@ -652,24 +652,24 @@ RELEASE_CMD = ("cargo build --manifest-path rust/Cargo.toml --locked --release -
 ROOT_PREFIX = "python ops/codeql_depinfo.py --expect "
 CHECKED = {
     ("rust.yml", "rust", "Check all targets"):
-        ("pseudolife-stdio,pseudolife-daemon,pseudolife-extractor-fixtures", "check_all", ALL_CMD),
+        ("pseudolife-stdio,pseudolife-daemon,pseudolife-shared,pseudolife-extractor-fixtures", "check_all", ALL_CMD),
     ("rust.yml", "rust", "Check write-path harness targets"):
-        ("pseudolife-daemon", "check_harness", HARNESS_CMD),
+        ("pseudolife-daemon,pseudolife-shared", "check_harness", HARNESS_CMD),
     ("rust.yml", "rust", "Check all targets without default features"):
-        ("pseudolife-stdio,pseudolife-extractor-fixtures", "check_no_default", NO_DEFAULT_CMD),
+        ("pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures", "check_no_default", NO_DEFAULT_CMD),
     ("rust.yml", "candidate", "Build candidate"):
-        ("pseudolife-stdio,pseudolife-daemon", None, CANDIDATE_CMD),
+        ("pseudolife-stdio,pseudolife-daemon,pseudolife-shared", None, CANDIDATE_CMD),
     ("rust.yml", "candidate-harness", "Build embedding candidate"):
-        ("pseudolife-daemon", None, HARNESS_CANDIDATE_CMD),
+        ("pseudolife-daemon,pseudolife-shared", None, HARNESS_CANDIDATE_CMD),
     ("rust.yml", "stress-candidate", "Build candidate"):
-        ("pseudolife-stdio,pseudolife-daemon", None, CANDIDATE_CMD),
+        ("pseudolife-stdio,pseudolife-daemon,pseudolife-shared", None, CANDIDATE_CMD),
     ("rust.yml", "stress-candidate-harness", "Build embedding candidate"):
-        ("pseudolife-daemon", None, HARNESS_CANDIDATE_CMD),
-    MACOS_CLIENT: ("pseudolife-stdio,pseudolife-extractor-fixtures", None, MACOS_CLIENT_CMD),
+        ("pseudolife-daemon,pseudolife-shared", None, HARNESS_CANDIDATE_CMD),
+    MACOS_CLIENT: ("pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures", None, MACOS_CLIENT_CMD),
     # Every release target and OS, macOS and aarch64 included, before the
     # binary is packaged.
     ("release.yml", "rust-assets", "Build the native CLI"):
-        ("pseudolife-stdio", None, RELEASE_CMD),
+        ("pseudolife-stdio,pseudolife-shared", None, RELEASE_CMD),
 }
 ALL = ("rust.yml", "rust", "Check all targets")
 NO_DEFAULT = ("rust.yml", "rust", "Check all targets without default features")
@@ -677,9 +677,10 @@ CANDIDATE = ("rust.yml", "candidate", "Build candidate")
 # A compile with no check of its own, with the checked step that sees the same
 # configuration (features, profile, target, OS) and so the same file list.
 # Equivalence holds while no local crate is shared between workspace packages
-# with different features: today shim and daemon share none (the only local
-# path dependency is the featureless dev-dependency extractor fixtures), so
-# `-p pseudolife-stdio` compiles each local crate as the workspace check does.
+# with different features. The shim and the daemon share pseudolife-shared,
+# which has no features and adds none (rust/ci/test_shared_library.py); the
+# extractor fixtures have none either. So `-p pseudolife-stdio` compiles each
+# local crate as the workspace check does.
 COVERED = {
     ("rust.yml", "rust", "Clippy"):
         ("cargo clippy --locked --all-targets -j 4 -- -D warnings", ALL),

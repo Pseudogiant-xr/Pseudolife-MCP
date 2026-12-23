@@ -1786,6 +1786,7 @@ dependencies = [
  "ort",
  "pdfium-render",
  "percent-encoding",
+ "pseudolife-shared",
  "regex",
  "reqwest",
  "rustls",
@@ -1813,6 +1814,13 @@ name = "pseudolife-extractor-fixtures"
 version = "0.1.0"
 
 [[package]]
+name = "pseudolife-shared"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "pseudolife-stdio"
 version = "0.32.0"
 dependencies = [
@@ -1831,6 +1839,7 @@ dependencies = [
  "percent-encoding",
  "process-wrap",
  "pseudolife-extractor-fixtures",
+ "pseudolife-shared",
  "regex",
  "regex-lite",
  "reqwest",

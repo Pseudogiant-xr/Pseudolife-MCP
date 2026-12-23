@@ -97,7 +97,7 @@ def test_frozen_audit_seed_helper_only_reaches_floor():
 
 @pytest.mark.parametrize("path", [
     ".github/workflows/rust.yml", "rust/ci/coverage_plan.py", "rust/ci/parity_scope.py",
-    "rust/Cargo.lock", "rust/rust-toolchain.toml", "rust/shared/float_repr.rs",
+    "rust/Cargo.lock", "rust/rust-toolchain.toml", "rust/shared/src/float_repr.rs",
     "rust/daemon/harness/run.py",
     "pseudolife_memory/cli/doctor.py", "plugin/hooks/session-start.sh", "ops/Dockerfile.pg",
     "pyproject.toml", "uv.lock", "examples/hooks.py", "something/new.rs", "Rust/daemon/src/x.rs",

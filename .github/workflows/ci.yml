@@ -925,7 +925,7 @@ jobs:
       # updater tests compile without cfg(test), including its build script.
       - name: Check no test-only file is compiled into non-test code
         working-directory: .
-        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-extractor-fixtures -- cargo build --locked -p pseudolife-stdio -p pseudolife-extractor-fixtures -j 4
+        run: python ops/codeql_depinfo.py --cwd rust --expect pseudolife-stdio,pseudolife-shared,pseudolife-extractor-fixtures -- cargo build --locked -p pseudolife-stdio -p pseudolife-extractor-fixtures -j 4
 
       - name: Exercise updater terminal resume and first-answer publication
         working-directory: rust

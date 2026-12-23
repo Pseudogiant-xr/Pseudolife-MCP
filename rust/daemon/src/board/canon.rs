@@ -1,7 +1,7 @@
 //! Python's `json.dumps` spellings the board hashes and stores (spec BA1-BA3):
 //! `_canonical` (sorted keys, raw non-ASCII, compact), the audit row
 //! material, the body commitment and the send fingerprint. Numbers are
-//! spelled by `rust/shared/float_repr.rs`, the code the audit check uses.
+//! spelled by `rust/shared/src/float_repr.rs`, the code the audit check uses.
 
 use crate::pyjson::float_repr;
 use serde_json::Value;
