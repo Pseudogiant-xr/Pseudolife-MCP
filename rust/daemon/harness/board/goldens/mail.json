@@ -808,7 +808,7 @@
     "content-type": "application/json; charset=utf-8"
    },
    "json": {
-    "detail": "message_id must be text: one message id, or for ack up to 50 ids, comma-separated or as a JSON array of strings",
+    "detail": "message_id must be a string with one message id (letters, digits, - and _)",
     "error": "invalid_message_id"
    },
    "status": 400
@@ -944,7 +944,7 @@
     "content-type": "application/json; charset=utf-8"
    },
    "json": {
-    "detail": "message_id must be text: one message id, or for ack up to 50 ids, comma-separated or as a JSON array of strings",
+    "detail": "message_id must be a string with one message id (letters, digits, - and _) or up to 50 of them, separated by commas",
     "error": "invalid_message_id"
    },
    "status": 400
@@ -955,7 +955,7 @@
     "content-type": "application/json; charset=utf-8"
    },
    "json": {
-    "detail": "message_id must be text: one message id, or for ack up to 50 ids, comma-separated or as a JSON array of strings",
+    "detail": "message_id must be a string with one message id (letters, digits, - and _) or up to 50 of them, separated by commas",
     "error": "invalid_message_id"
    },
    "status": 400

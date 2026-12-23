@@ -523,9 +523,9 @@ async fn only_waiting_mail_of_the_session_itself_is_attempted() {
         .await;
 }
 
-/// What is not a message id is refused by a delivery attempt as by an
-/// acknowledgement, in words that name the parameter and what it takes. An
-/// attempt takes one id only.
+/// What is not a message id is refused by a delivery attempt under the same
+/// name as by an acknowledgement. Each says what it takes itself: an attempt
+/// one id only.
 #[tokio::test]
 #[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
 async fn an_attempt_refuses_a_bad_message_id_as_an_acknowledgement_does() {
@@ -536,7 +536,8 @@ async fn an_attempt_refuses_a_bad_message_id_as_an_acknowledgement_does() {
         params["message_id"] = message_id;
         params
     };
-    let says = ["message_id must be text"];
+    let one = "message_id must be a string with one message id (letters, digits, - and _)";
+    let more = " or up to 50 of them, separated by commas";
     for bad in [
         json!(5),
         json!(true),
@@ -548,14 +549,15 @@ async fn an_attempt_refuses_a_bad_message_id_as_an_acknowledgement_does() {
     ] {
         let code = "invalid_message_id";
         let params = attempt(bad.clone());
-        let attempted = r.f.declined(&r.b, "attempt", params, code, &says).await;
+        let refused = r.f.declined(&r.b, "attempt", params, code, &[]).await;
+        assert_eq!(refused["detail"], one);
         let params = json!({"message_id": bad});
-        let acknowledged = r.f.declined(&r.b, "ack", params, code, &says).await;
-        assert_eq!(attempted, acknowledged);
+        let refused = r.f.declined(&r.b, "ack", params, code, &[]).await;
+        assert_eq!(refused["detail"], json!(format!("{one}{more}")));
     }
     for several in [format!("{message},{UNKNOWN}"), json!([message]).to_string()] {
         let params = attempt(json!(several));
-        r.f.declined(&r.b, "attempt", params, "invalid_message_id", &says)
+        r.f.declined(&r.b, "attempt", params, "invalid_message_id", &[one])
             .await;
     }
     // The MCP tool passes the parameter's name on; REST has only the detail.
