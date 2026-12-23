@@ -273,16 +273,15 @@ REWORDED = {
     "export-out-missing-dir-before-agent": b"parent directory does not exist",
 }
 LINUX_ONLY = {"export-output-loop", *(name for name in AUDIT if name.startswith(("stats-local-", "stats-durations-"))
-                                      and name != "stats-local-system-zone")}
+                                      and name != "stats-local-system-zone"), "file-mode-keep-zero"}
 # Not here: input-long-line (a 17 s speed test), export-local-minute-no-bank
 # and export-iso-overwritten (nothing but a sentence the Rust client words
 # differently), and the row's seven Windows-only cases.
 
 _ROTATION = "help: --keep-days rotates this tool's own backups older than N days (default 7)"
+_REFUSED = "guide: a negative number is refused before anything is written; "
 _DUMP_FIRST = "guide: a database URL means pg_dump and the data directory; no dump, no backup"
 
-# file-mode-keep-zero and file-mode-keep-negative are left out on purpose:
-# they wait for a decision on what those values should do.
 BACKUP = {
     "file-mode": "the source tree, read before the run; " + _ROTATION,
     "file-mode-env-data-dir": "the source tree; guide: without --data-dir, PSEUDOLIFE_MCP_DATA_DIR",
@@ -296,7 +295,9 @@ BACKUP = {
     "file-mode-empty-data-dir": "an empty data directory gives an empty archive, not a failure",
     "file-mode-stdout-closed":
         "the source tree; exit 120 is what CPython gave for a closed stdout, and not 1, which would say failed",
-    "file-mode-keep-nan": _ROTATION + "; nothing is older than a number that is none",
+    "file-mode-keep-zero": "the source tree; guide: 0 removes every earlier backup and keeps only the new one",
+    "file-mode-keep-negative": _REFUSED + "every file as it was before the run",
+    "file-mode-keep-nan": _REFUSED + "so is a value that is no number (#2567); every file as it was before the run",
     "file-mode-keep-infinity": _ROTATION + "; nothing is older than that",
     "member-kinds-roundtrip": "the source tree, against the archive as Python's tarfile extracts it",
     "dsn-path": "the dump restored with psql into a second bank and every table compared; " + _DUMP_FIRST,
@@ -464,6 +465,7 @@ def test_a_redacted_body_is_in_no_table_and_no_statistics(candidate):
 NOT_ARCHIVED = {"embedded_pg", "embedded_pg.secret", "backups", "native", "runtimes", "bin"}
 STATE, DUMP = "pseudolife_lite_state-<ts>.tar.gz", "pseudolife_lite_memory-<ts>.sql.gz"
 FAILED = "backup failed: "
+REFUSED = "pseudolife-mcp backup: error: argument --keep-days: must be 0 or more: "
 
 
 def _members(root: Path, output: Path) -> bytes:
@@ -541,9 +543,10 @@ def _starting_point(case) -> tuple[core.Arm, dict, dict]:
     return arm, core.snapshot(arm.home), core.modes(arm.home)
 
 
-def _expect(case, *, root="bank", output=None, shown=None, dump=False, rotated=True, restored=False) -> dict:
+def _expect(case, *, root="bank", output=None, shown=None, dump=False, rotated=True, fresh=False,
+            restored=False) -> dict:
     """A backup that succeeds: its archive and dump, what it rotated out, and
-    everything else as it was."""
+    everything else as it was. ``fresh``: the archive made just before goes too."""
     arm, files, modes = _starting_point(case)
     output = output or f"{root}/backups"
     created = output not in files
@@ -557,6 +560,7 @@ def _expect(case, *, root="bank", output=None, shown=None, dump=False, rotated=T
     # Docker backup's dump and a stranger's file, which are never this tool's.
     old = [f"pseudolife_lite_{kind}-2020010{day}-000000.{suffix}"
            for kind, suffix in [("memory", "sql.gz")] * dump + [("state", "tar.gz")] for day in (1, 2)]
+    old += ["pseudolife_lite_state-29990101-000000.tar.gz"] * fresh
     for name in old if rotated else ():
         lines.append(f"rotated out:   {said(name)}")
         del files[f"{output}/{name}"]
@@ -566,7 +570,7 @@ def _expect(case, *, root="bank", output=None, shown=None, dump=False, rotated=T
         for table in (files, modes):
             table.update({"restored" + name.removeprefix("bank"): value for name, value in table.items()
                           if name.startswith("bank/") and name != "bank/socket"})
-            table["restored"] = "dir" if table is files else "0o755"
+            table["restored"] = "dir" if table is files else modes.get("cwd", "0o755")  # the umask decides
     files[f"{output}/{STATE}"] = _file(_members(arm.home / root, arm.home / output))
     new = [STATE]
     if created:
@@ -589,6 +593,13 @@ def _expect_failure(case, reason: str) -> dict:
     _, files, modes = _starting_point(case)
     return {"home": None, "window": [0, 0], "exit": 1, "files": files, "modes": modes, "stdout": "",
             "stderr": base64.b64encode((FAILED + reason + NEWLINE).encode("utf-8")).decode()}
+
+
+def _expect_refusal(case) -> dict:
+    """A refused --keep-days: exit 2, the reason, and every file as it was."""
+    value = case.argv[-1].removeprefix("--keep-days=")
+    return {**_expect_failure(case, ""), "exit": 2,
+            "stderr": base64.b64encode(f"{REFUSED}'{value}'{NEWLINE}".encode("utf-8")).decode()}
 
 
 def _restore_and_compare(compressed: str) -> str:
@@ -637,8 +648,12 @@ def _expected_backup(case) -> dict:
             return {**_expect(case), "exit": 120, "stdout": ""}
         case "file-mode-out-direct-child":
             return _expect(case, output="bank/mybk")
-        case "file-mode-keep-nan" | "file-mode-keep-infinity":
+        case "file-mode-keep-infinity":
             return _expect(case, rotated=False)
+        case "file-mode-keep-zero":
+            return _expect(case, fresh=True)
+        case "file-mode-keep-negative" | "file-mode-keep-nan":
+            return _expect_refusal(case)
         case "member-kinds-roundtrip":
             return {**_expect(case, rotated=False, restored=True),
                     "restore": {"mismatches": [], "socket_omitted": True, "hardlink_same_inode": True}}
@@ -665,6 +680,11 @@ def test_backup_case(candidate, backup_cases, case_id):
         assert re.fullmatch(re.escape(FAILED) + r"pg_dump failed: [^\r\n]*" + re.escape(
             f'database "{backup.ABSENT_DB}" does not exist') + r"\s*", said), said
         observed["stderr"] = expected["stderr"]
+    if expected["exit"] == 2:
+        # The usage before the reason is pinned with the help text.
+        usage, reason, said = core.decode(raw, "stderr").rpartition(REFUSED.encode())
+        if usage.startswith(b"usage: pseudolife-mcp backup "):
+            observed["stderr"] = base64.b64encode(reason + said).decode()
     if "db" in expected and raw["exit"] == 0:
         dumps = [value for name, value in raw["files"].items()
                  if re.search(r"/pseudolife_lite_memory-(?!2020)\d{8}-\d{6}\.sql\.gz$", name)]
@@ -679,10 +699,10 @@ def test_backup_case(candidate, backup_cases, case_id):
 def test_the_rosters_are_whole(audit_cases, backup_cases):
     """A kept case dropped from here, or limited to one system in its row,
     would otherwise leave this file quietly smaller."""
-    assert (len(AUDIT), len(BACKUP), len(RECORDED)) == (171, 19, 41)
+    assert (len(AUDIT), len(BACKUP), len(RECORDED)) == (171, 21, 41)
     assert not set(AUDIT) & set(RECORDED) and len(set(RECORDED)) == len(RECORDED)
     for roster, cases in ((AUDIT, audit_cases), (BACKUP, backup_cases), (RECORDED, audit_cases)):
         for name in roster:
-            systems = {"linux"} if roster is AUDIT and name in LINUX_ONLY else {"windows", "linux"}
+            systems = {"linux"} if name in LINUX_ONLY else {"windows", "linux"}
             assert set(cases[name].platforms) == systems, name
     assert all(audit_cases[name].reference is not None for name in AUDIT)
