@@ -84,6 +84,17 @@ async fn fixture_app() -> crate::http::App {
 
 /// One tool call through the binder and the registered body.
 async fn call(app: &crate::http::App, tool: &str, args: Value) -> Value {
+    try_call(app, tool, args)
+        .await
+        .unwrap_or_else(|e| panic!("{tool} failed: {e:?}"))
+}
+
+/// [`call`], with the body's error.
+async fn try_call(
+    app: &crate::http::App,
+    tool: &str,
+    args: Value,
+) -> Result<Value, crate::mcp::dispatch::ToolError> {
     let ident = CallIdentity {
         principal: "default".into(),
         writer: "fixture".into(),
@@ -104,7 +115,6 @@ async fn call(app: &crate::http::App, tool: &str, args: Value) -> Value {
         },
     )
     .await
-    .unwrap_or_else(|e| panic!("{tool} failed: {e:?}"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1500,3 +1510,6 @@ async fn a_judge_merge_accept_keeps_the_folded_entitys_review_rows() {
 async fn a_deep_exact_merge_keeps_the_folded_entitys_review_rows() {
     run(Caller::Deep, "dpx").await;
 }
+
+#[path = "judge_merge_accept_tests.rs"]
+mod accepts;

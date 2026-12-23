@@ -157,6 +157,14 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
+    # Issue #2289: an accept is recorded, applied and settled together or not
+    # at all. Issue #2280: a merge keeps what its duplicate edges rested on.
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_that_breaks_at_any_step_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_cut_off_in_the_middle_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::a_merge_accept_with_no_target_left_is_still_recorded",
+    "dream::judge::merge_queue_tests::accepts::a_junk_accept_that_breaks_at_any_step_changes_nothing",
+    "dream::judge::merge_queue_tests::accepts::an_automatic_junk_delete_and_its_record_go_together",
+    "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
 )
