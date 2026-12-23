@@ -12,4 +12,8 @@ description = "What the memory daemon and its client must do alike"
 # build of one program compiles the same library as a build of both.
 # rust/ci/test_shared_library.py checks these rules.
 [dependencies]
+regex.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+unicode-casefold.workspace = true
+unicode-normalization.workspace = true

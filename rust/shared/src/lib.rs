@@ -9,7 +9,10 @@
 //! programs, and code they still take in by path.
 #![forbid(unsafe_code)]
 
+pub mod claim_name;
 pub mod float_repr;
+pub mod secrets;
+pub mod unicode14;
 
 #[cfg(test)]
 #[path = "../float_repr_cases.rs"]
