@@ -841,24 +841,47 @@ created); the token itself never goes on the command line.
 > working unchanged.
 
 If you migrated to **Google Antigravity**, open it once to create
-`~/.gemini/config`. Run the installer with `--client antigravity`
-(`-Client antigravity` in PowerShell). For a remote bank, use the
-[client-only install](remote-bank.md) with that bank's daemon URL and
-private token file. Gemini CLI is optional. With no saved or explicit client
-selection, unattended shim installs detect the Antigravity config directory.
-An explicit list must include `antigravity` to select it. The `all` alias
-still selects Claude Code, Codex and Gemini CLI.
+`~/.gemini/config`. Gemini CLI is optional. For a bank on this computer, run
+the installer of release 0.32.0 or newer. Name every app you use, because the
+list replaces the saved one:
+
+```bash
+ops/install.sh --client claude,codex,antigravity
+# Windows: ops\install.ps1 -Client "claude,codex,antigravity"
+```
+
+For a bank on another computer, use step 2 below. Without a client list, an
+unattended first install adds Antigravity when `~/.gemini/config` exists. A
+rerun adds it too, unless you chose the saved list yourself, by flag or at the
+prompt. The `all` alias still selects Claude Code, Codex and Gemini CLI.
 
 The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
 `PSEUDOLIFE_MCP_DAEMON_URL` and, for a protected bank,
-`PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry.
-Rerunning repairs the older two-variable example when its command resolves
-to the installed launcher. If you customised the entry, check the daemon
-URL and token file together before restarting. Never point a token file at
-a different bank. A client update recognises the installed launcher and
-keeps the connection settings. The standalone `connect` command does not
-change this file.
+`PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry. Never
+point a token file at a different bank. `update`, `connect` and `move` do not
+change the entry.
+
+If Antigravity already works with your bank, you have nothing to do, even when
+an installer run reports a custom entry (with exit code 5 if you named
+Antigravity). If it does not work yet, or stops after the bank's token or
+address changed:
+
+1. Remove `pseudolife-memory` from `mcpServers` in
+   `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added
+   settings of your own to the entry, keep a copy of it.
+2. **Bank on this computer:** run the installer as above.
+
+   **Bank on another computer:** run `pseudolife-mcp invite <new-name>` there,
+   with a name that you have not used before. It prints a pairing code. Then
+   run here, with the bank's address, that code and the same name:
+
+   ```bash
+   ops/install.sh --client-only --daemon-url <url> --client antigravity --pairing-code <code> --token-file ~/.pseudolife-mcp/<new-name>.token
+   # Windows: ops\install.ps1 -ClientOnly -DaemonUrl <url> -Client antigravity -PairingCode <code> -TokenFile "$HOME\.pseudolife-mcp\<new-name>.token"
+   ```
+
+3. Refresh the MCP servers in Antigravity, as described next.
 
 A running Antigravity picks the file up from the refresh button in
 Settings → Customizations → Installed MCP Servers, and asks per-tool

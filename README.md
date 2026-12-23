@@ -350,7 +350,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, or `generic` when none are found. | Explicit client flags |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity when `~/.gemini/config` exists, or `generic` when none are found. | Explicit client flags |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -1934,6 +1934,10 @@ claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
 # 4. Only when you're sure: delete the data volumes (THIS is the memory).
+#    If ops/.env sets PSEUDOLIFE_BANK_VOLUME or PSEUDOLIFE_STATE_VOLUME, your
+#    data is in the volume named there: put that name in the command instead.
+#    ops/migrate-pg18.ps1 also kept the bank's old volume as a copy. Delete that
+#    one too if you want nothing left.
 docker volume rm pseudolife-mcp-bank pseudolife-mcp-state
 # 5. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
 docker volume rm pseudolife-mcp_pseudolife_rust_models
