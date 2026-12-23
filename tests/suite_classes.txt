@@ -136,6 +136,7 @@ live test_pg_run_isolation.py
 live test_plugin_packaging.py
 live test_postgres_container_nonroot.py
 live test_private_path_hooks.py
+live test_program_addresses.py
 live test_prompt_example_lifts.py
 live test_prune_worktrees.py
 live test_pytest_retry_once.py
