@@ -82,6 +82,9 @@ SELECTIONS: dict[str, Selection] = {
     "heartbeat": Selection(
         "service::tests::board_heartbeat_during_paused_initialization", True, False,
         "an attached agent heartbeats while full initialization holds the service mutex"),
+    "earlier-mail-init": Selection(
+        "service::tests::board_earlier_mail_flag_during_paused_initialization", True, False,
+        "attach and heartbeat with maintainer mail at an earlier address during paused initialization"),
     "json-keys": Selection(
         "service::tests::board_json_capabilities_roundtrip", True, False,
         "reserved JSON keys in capabilities, byte for byte through roster and Console"),
@@ -107,6 +110,12 @@ SELECTIONS: dict[str, Selection] = {
     "episode-rows": Selection(
         "board::host_db_tests::episode_rows_counts_live_rows_idle_or_not", True, True,
         "agents counts the live rows carrying an episode, idle ones included (#2390)"),
+    "succession": Selection(
+        "board::succession_db_tests::", False, True,
+        "mail to a T3 Code thread's old board address after a new session takes the thread (#2478)"),
+    "succession-maintainer": Selection(
+        "maintainer_ops::succession_db_tests::", False, True,
+        "a maintainer withdrawal after a T3 thread's takeover reaches the address that read it (#2478)"),
     "t3-rings": Selection(
         "board::t3_db_tests::", False, True,
         "the T3 ring agreement, turn counters and T3 rings (board wake phase 2a)"),
@@ -122,7 +131,8 @@ SELECTIONS: dict[str, Selection] = {
 CI: tuple[str, ...] = (
     "conductor-authority",
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
-    "host-identity", "episode-rows", "t3-rings", "conductor-reminder",
+    "host-identity", "episode-rows", "t3-rings", "conductor-reminder", "succession",
+    "succession-maintainer", "earlier-mail-init",
 )
 # Registered selections CI leaves out, each with the reason.
 NOT_IN_CI: dict[str, str] = {}

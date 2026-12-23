@@ -7,8 +7,8 @@ tags, the search query and the rows it should serve) and returns
 value the daemon computes is taken from ``after`` only once it is checked:
 a clock against the step's window, a vector against the offline fixture's
 (``embedding_fixture.mean_unit_vector``) or, under another model, for shape,
-a surprise against ``w2e.fixture_surprises`` or, on a copied real bank,
-for range. So an extra row, a rewritten column or a skipped write in any
+a surprise against ``w2e.fixture_surprises`` or, under another model, for
+range. So an extra row, a rewritten column or a skipped write in any
 table differs.
 
 What each step writes was enumerated by dumping the bank around every step
@@ -91,7 +91,7 @@ def _vector_problems(text, embedding, vector):
 def store_diffs(before, after, *, text, source, tags, window, surprise, vector):
     """One ``memory_store`` of ``text``: exactly one new entries row and one
     sequence value. ``surprise`` and ``vector`` are the expected values, or
-    None where they cannot be known (a copied bank's neighbours, another
+    None where they cannot be known (another
     model): those are then checked for range and shape only."""
     expected = copy.deepcopy(before)
     entry_id = _advance(expected, "entries_id_seq")

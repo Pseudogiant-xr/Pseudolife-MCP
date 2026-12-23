@@ -136,10 +136,6 @@ baseline at `32fc652c6`. The archive has no regeneration path. Edit it only
 with a stated reason. The board runner tests read each input and decision;
 the Rust wake test checks the same archive against the implementation.
 
-`test_base_delta.py` seeds its disposable base with the daemon's committed
-base DDL and three fixture audit rows. Copied banks start from that schema
-and chain when the tests compare base deltas.
-
 `board.boundary` runs the board's `#[ignore]` Cargo tests that need a real
 PostgreSQL, by named selection (`SELECTIONS` in `boundary.py`; one flag per
 selection, `--select NAME ...`, or `--ci` for every selection CI runs). Each

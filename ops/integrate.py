@@ -125,7 +125,7 @@ CENSUS_SUBJECT = "Regenerate producer census and CI metadata for this batch"
 # engine (rust/conftest.py, rust/daemon/harness/database_gate.py), so a
 # skipped database case cannot pass unseen.
 # Harness unit tests that other jobs' pytest steps run (the background
-# pruning, W2-D controls and recall-llm wiring tests) are here too, so a
+# pruning tests) are here too, so a
 # harness change cannot reach a batch without them running locally; every
 # path here is still one a CI pytest step names (a test pins that too).
 RUST_HARNESS = (
@@ -135,23 +135,17 @@ RUST_HARNESS = (
     "rust/daemon/harness/board/test_norm.py", "rust/daemon/harness/board/test_run.py",
     "rust/daemon/harness/board/test_boundary.py",
     "rust/daemon/harness/board/test_lease_recovery.py",
-    "rust/daemon/harness/board/test_maintainer_rollback.py", "rust/daemon/harness/board/test_base_delta.py",
-    "rust/daemon/harness/test_pgdisposable_slices.py", "rust/daemon/harness/test_w2e_judge_settle.py",
-    "rust/daemon/harness/test_real_bank_timer_env.py",
-    "rust/daemon/harness/test_w2e_real_bank_expects.py",
-    "rust/daemon/harness/mirror/test_seed.py", "rust/daemon/harness/mirror/test_forced.py",
-    "rust/daemon/harness/mirror/test_base_delta.py",
-    "rust/daemon/harness/test_dbstate_real_bank.py",
-    "rust/daemon/harness/mirror/test_seed_keys.py",
-    "rust/daemon/harness/mirror/test_real_base_routes.py",
-    "rust/daemon/harness/test_w2e_recall_llm.py",
-    "rust/daemon/harness/test_background_harness.py", "rust/daemon/harness/test_w2d_controls.py",
+    "rust/daemon/harness/board/test_maintainer_rollback.py",
+    "rust/daemon/harness/test_pgdisposable_slices.py",
+    "rust/daemon/harness/test_w2e_expects.py", "rust/daemon/harness/test_dbstate_event_scores.py",
+    "rust/daemon/harness/test_profile_bank_copy.py", "rust/daemon/harness/test_mcp_search_explain.py",
+    "rust/daemon/harness/test_background_harness.py",
     "rust/daemon/harness/test_json_fidelity.py",
     "rust/daemon/harness/test_schema_clocks.py", "rust/daemon/harness/test_schema_generation.py",
     "rust/daemon/harness/test_schema_guards.py",
     "rust/daemon/harness/test_startup_ci.py", "rust/daemon/harness/test_startup_parts.py",
     "rust/daemon/harness/test_w2d_rerank_check.py",
-    "rust/daemon/harness/test_w2d_trace_compare.py", "rust/cli_harness/test_update_row.py",
+    "rust/cli_harness/test_update_row.py",
     "rust/cli_harness/test_cli_harness.py",
     "rust/cli_harness/test_console_browser.py",
     "rust/ci",

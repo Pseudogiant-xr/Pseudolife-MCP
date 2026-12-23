@@ -251,6 +251,7 @@ impl Board {
                         claim: false,
                         probe_busy: false,
                         grant_fence: None,
+                        exact: false,
                     },
                 )
                 .await;
@@ -357,6 +358,7 @@ impl Store {
                 claim: false,
                 probe_busy: false,
                 grant_fence: Some(fence),
+                exact: false,
             },
         )
         .await?;

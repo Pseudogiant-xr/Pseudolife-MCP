@@ -689,7 +689,7 @@ def test_anything_else_beside_rust_and_docs_runs_everything(extra):
     "rust/daemon/src/storage/mod.rs", "rust/shim/src/cli_help.txt", "rust/shared/src/lib.rs", "rust/Cargo.toml",
     "rust/Cargo.lock", "rust/.gitattributes", "rust/daemon/harness/w2e.py", "rust/cli_harness/rows/update.py",
     "rust/cli_harness/test_telemetry_native.py", "rust/extractor_harness/goldens/contract.linux.json",
-    "rust/ci/test_body_evidence.py", "rust/ci/ci_budget_accept/2026-12-15-a.json", "rust/producer-census.json",
+    "rust/ci/test_stress.py", "rust/ci/ci_budget_accept/2026-12-15-a.json", "rust/producer-census.json",
     "rust/split_parity.py",
     "rust/PORTING.md", "rust/ci/notes.md", ".github/workflows/rust.yml", "CHANGELOG.md", "changelog.d/x.md",
 ])
