@@ -588,7 +588,7 @@ fn clock_seconds(nanos: i128) -> f64 {
 
 /// This tool's own files older than `keep_days`, dumps only when this run
 /// produced one, and never the files this run wrote (stamped `ts`): a
-/// `keep_days` of 0 or less makes every file old enough, the new ones too.
+/// `keep_days` of 0 makes every file old enough, the new ones too.
 fn rotate(bdir: &Path, keep_days: f64, include_dumps: bool, ts: &str) -> io::Result<Vec<PathBuf>> {
     let cutoff = now_seconds() - keep_days * 86400.0;
     rotate_before(bdir, cutoff, include_dumps, ts)

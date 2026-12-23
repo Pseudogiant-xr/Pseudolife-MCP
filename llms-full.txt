@@ -12310,10 +12310,11 @@ later, or give concurrent backups separate `--out` directories.
 
 **Rotation.** Each run removes this command's own files in the backup
 directory once they are older than `--keep-days` (default 7), and never the
-files it has just written. `--keep-days 0`, or a negative number, therefore
-removes every earlier backup and keeps only the new one; to keep every
-backup, pass a large number such as `36500`. A run without a database
-rotates state archives only and leaves earlier dumps alone.
+files it has just written. `--keep-days 0` therefore removes every earlier
+backup and keeps only the new one; to keep every backup, pass a large number
+such as `36500`. A negative number is refused before anything is written, also
+for a Docker bank. A run without a database rotates state archives only and
+leaves earlier dumps alone.
 
 **Permissions.** On Linux and macOS both files are created owner-only
 (`0600`), and a backup directory the run creates is `0700`; an existing
@@ -12332,7 +12333,7 @@ documents since v57, are in Postgres).
   backups, never the files the run has just written. `-KeepDays 0` removes
   every earlier backup; `--keep-days 0` in `backup.sh` counts whole days, so
   it spares those less than a day old. To keep every backup, pass a large
-  number such as `36500`.
+  number such as `36500`. A negative number is refused.
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
   carries both artifacts. `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
   `-MirrorKeep` / `--mirror-keep`) caps the mirror at the newest N files

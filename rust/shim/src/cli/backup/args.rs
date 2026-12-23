@@ -235,7 +235,14 @@ pub(super) fn parse(arguments: &[OsString]) -> Option<Parsed> {
                 }
             },
             "--keep-days" => match float(value) {
-                Some(value) => args.keep_days = value,
+                // -0 and +inf pass, NaN does not.
+                Some(days) if days >= 0.0 => args.keep_days = days,
+                Some(_) => {
+                    return Some(Parsed::Error(format!(
+                        "argument --keep-days: must be 0 or more: {}",
+                        super::super::mode_repr(value)
+                    )));
+                }
                 None => {
                     return Some(Parsed::Error(format!(
                         "argument --keep-days: invalid float value: {}",
