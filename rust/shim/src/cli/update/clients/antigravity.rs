@@ -12,7 +12,7 @@ use super::super::{DAEMON_CONTAINER, Update, engine, seams, truthy};
 use super::result;
 use crate::cli::installer::antigravity::{
     self as entry, Caller, Credential, Done, Entry, Pair, Refusal, Seen, Setup, read_token,
-    same_bank,
+    same_bank, same_origin,
 };
 use crate::cli::installer::credentials::token_for;
 use crate::runtime::{self, registrations};
@@ -94,8 +94,8 @@ fn again(origin: Origin, url: &str) -> String {
 fn open_bank(url: &str) -> String {
     if crate::daemon_url::is_loopback(url) {
         format!(
-            "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. To use this bank anyway: pseudolife-mcp connect {} --client antigravity",
-            entry::argument(url)
+            "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. To use this bank anyway: {}",
+            entry::open_command(url)
         )
     } else {
         format!(
@@ -450,13 +450,8 @@ fn checked(known: &Known, named: Option<&str>, probe: &dyn Probe) -> Result<Cred
         ))
     };
     if !probe.needs_token(url).ok_or_else(unanswered)? {
-        match named {
-            None => {}
-            Some(own) if own == url => return Err(Missing::Unknown(open_bank(own))),
-            // Under another spelling this can be another bank than the entry's.
-            Some(own) => {
-                return Err(unknown(format!("the bank at {url} asks for no token"), own));
-            }
+        if let Some(own) = named {
+            return Err(Missing::Unknown(open_bank(own)));
         }
         // An entry without a token file takes a token from Antigravity's own
         // environment, which may belong to another bank. So none is written:
@@ -548,8 +543,26 @@ fn step(
             if answer == Answer::Accepted {
                 return Some(current(pair));
             }
-            let local = local().filter(|local| same_bank(&local.url, &pair.url));
-            let known = known(Some(&pair.url), local, voices());
+            let known = match local() {
+                // The entry can mean this bank or another one, and another
+                // client's token at its address is no better: this bank may
+                // give each client its own.
+                Some(local)
+                    if same_bank(&local.url, &pair.url) && !same_origin(&local.url, &pair.url) =>
+                {
+                    Err(unknown(
+                        format!(
+                            "the bank on this machine is at {}, which can be another one",
+                            local.url
+                        ),
+                        &pair.url,
+                    ))
+                }
+                local => {
+                    let local = local.filter(|local| same_origin(&local.url, &pair.url));
+                    known(Some(&pair.url), local, voices())
+                }
+            };
             if answer == Answer::Unclear {
                 let newer = known
                     .ok()
@@ -580,7 +593,7 @@ fn step(
     };
     let bank = known.and_then(|known| {
         if let Some(own) = named
-            && !same_bank(&known.url, own)
+            && !same_origin(&known.url, own)
         {
             return Err(unknown(format!("the other clients use {}", known.url), own));
         }
@@ -631,7 +644,11 @@ fn step(
     .apply();
     Some(match done {
         Ok(Done::Unchanged) => result("current", format!("Antigravity uses {url}")),
-        Ok(Done::Registered | Done::Repaired) => result(
+        Ok(Done::Elsewhere(named)) => result(
+            "left",
+            format!("the entry names {named} by now, so it was not changed"),
+        ),
+        Ok(Done::Registered | Done::Repaired | Done::Moved(_)) => result(
             if found == Entry::Guide {
                 "completed"
             } else {

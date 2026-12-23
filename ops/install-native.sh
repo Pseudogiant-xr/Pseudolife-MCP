@@ -3553,7 +3553,9 @@ for selected_client in $CLIENTS; do
             ag_tokens="$(desktop_tokens_source)"
         fi
         if ag_report=$(PSEUDOLIFE_INSTALLER_TOKEN="$ag_token" PSEUDOLIFE_INSTALLER_TOKENS="$ag_tokens" native_helper "${ag_args[@]}"); then
-            step "Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)"
+            # Left with another bank, or moved from one: the step says it.
+            ag_line=$(printf '%s' "$ag_report" | native_helper json-field message) || ag_line=""
+            step "${ag_line:-Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)}"
         else
             warn_client_failure antigravity "$(printf '%s' "$ag_report" | native_helper json-field recovery)"
         fi

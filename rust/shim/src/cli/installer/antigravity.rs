@@ -241,6 +241,9 @@ pub(in crate::cli) enum Credential {
     Bank(Option<String>),
     /// A token file the user already chose for this address.
     File(PathBuf),
+    /// The local bank has tokens for its clients and none for this one: what
+    /// to do, once its entry is to name this bank at all.
+    Refused(String),
 }
 
 /// Scheme, host and port. `localhost` and 127.0.0.1 are one host here; ::1
@@ -262,11 +265,22 @@ pub(in crate::cli) fn same_bank(a: &str, b: &str) -> bool {
     origin(a).is_some_and(|a| Some(a) == origin(b))
 }
 
+/// Exactly one address. An entry that nobody asked to move is changed only
+/// for this: at another spelling the same port can be another bank, such as
+/// the end of a tunnel on the other address family.
+pub(in crate::cli) fn same_origin(a: &str, b: &str) -> bool {
+    let origin = |url: &str| reqwest::Url::parse(url).ok().map(|url| url.origin());
+    origin(a).is_some_and(|a| Some(a) == origin(b))
+}
+
 /// Who asks, which decides what may change.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::cli) enum Caller {
     /// The user named the bank: register, and move our own entry to it.
     Installer,
+    /// An install of this machine's own bank, which was given no address:
+    /// register, finish or repair, but leave an entry of another bank.
+    Local,
     /// Nobody named a bank: only finish or repair an entry in place.
     Update,
 }
@@ -300,11 +314,15 @@ impl Seen {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::cli) enum Done {
     Unchanged,
     Registered,
     Repaired,
+    /// Our entry left the bank at this address.
+    Moved(String),
+    /// Our entry names the bank at this address, and nobody asked to move it.
+    Elsewhere(String),
 }
 
 /// Nothing was written.
@@ -368,6 +386,14 @@ pub(in crate::cli) fn argument(url: &str) -> String {
     }
 }
 
+/// The command that points an entry at a bank without tokens.
+pub(in crate::cli) fn open_command(url: &str) -> String {
+    format!(
+        "pseudolife-mcp connect {} --client antigravity",
+        argument(url)
+    )
+}
+
 /// The command that points a hand-written entry at the bank at `url`: with
 /// the token file already chosen for it, else by pairing this machine.
 pub(in crate::cli) fn connect_command(url: &str, file: Option<&Path>) -> String {
@@ -389,7 +415,7 @@ impl Setup<'_> {
             self.url,
             match &self.credential {
                 Credential::File(file) => Some(file),
-                Credential::Bank(_) => None,
+                Credential::Bank(_) | Credential::Refused(_) => None,
             },
         )
     }
@@ -410,7 +436,9 @@ impl Setup<'_> {
             (Credential::Bank(Some(token)), Some(file)) => {
                 owned && read_token(file).as_ref() == Some(token)
             }
-            (Credential::Bank(Some(_)), None) | (Credential::File(_), None) => false,
+            (Credential::Bank(Some(_)), None)
+            | (Credential::File(_), None)
+            | (Credential::Refused(_), _) => false,
             (Credential::File(chosen), Some(file)) => {
                 let token = read_token(chosen);
                 token.is_some()
@@ -461,6 +489,25 @@ impl Setup<'_> {
         if fresh && self.caller == Caller::Update {
             return Ok(Done::Unchanged);
         }
+        let mut moved = None;
+        if let Entry::Installed(pair) = &whose
+            && !same_origin(&pair.url, self.url)
+        {
+            let stays = match self.caller {
+                Caller::Installer => false,
+                // The installer's rule for every app: `localhost` is this bank.
+                Caller::Local => !same_bank(&pair.url, self.url),
+                Caller::Update => true,
+            };
+            if stays {
+                return Ok(Done::Elsewhere(pair.url.clone()));
+            }
+            // At another spelling of this machine's bank it is a repair.
+            moved = (self.caller == Caller::Installer).then(|| pair.url.clone());
+        }
+        if let Credential::Refused(why) = &self.credential {
+            return Err(left(why.clone()));
+        }
         let entry = servers
             .entry(SERVER)
             .or_insert_with(|| json!({"command": self.launcher, "args": [], "env": guide()}));
@@ -468,19 +515,7 @@ impl Setup<'_> {
             return Ok(Done::Unchanged);
         }
         match &whose {
-            Entry::Absent | Entry::Guide => {}
-            // Another spelling of the address is replaced by the one the
-            // credential was checked at.
-            Entry::Installed(pair) if same_bank(&pair.url, self.url) => {}
-            Entry::Installed(_) if self.caller == Caller::Installer => {}
-            Entry::Installed(pair) => {
-                return Err(left(format!(
-                    "it names {}, and this machine's bank is {}. If the bank moved: {}",
-                    pair.url,
-                    self.url,
-                    self.connect()
-                )));
-            }
+            Entry::Absent | Entry::Guide | Entry::Installed(_) => {}
             Entry::Unproven(_) => {
                 return Err(left(format!(
                     "Custom entry preserved: the installer did not write it. Nothing to do if Antigravity reaches your bank. To point it at this bank: {}",
@@ -503,6 +538,7 @@ impl Setup<'_> {
             url: self.url.to_owned(),
             file: match copied.as_ref().unwrap_or(&self.credential) {
                 Credential::Bank(None) => None,
+                Credential::Refused(why) => return Err(left(why.clone())),
                 Credential::Bank(Some(token)) => {
                     crate::credentials::CredentialProvider::new(Some(token.clone()), None)
                         .map_err(failed)?;
@@ -540,27 +576,27 @@ impl Setup<'_> {
         if let Some(edit) = token_file.as_mut() {
             edit.commit_missing().map_err(failed)?;
         }
+        let placed = std::cell::Cell::new(false);
         let written = record(config, &pair).and_then(|()| {
             before_write();
             retry_sharing(|| {
                 registrations::check_antigravity_recovery(config)?;
                 let old = before.as_deref().unwrap_or_default();
-                let Some(seen) = self.seen else {
-                    return registrations::write_antigravity(config, old, &after);
-                };
                 // The user can put a new token in place at any time.
-                registrations::write_antigravity_if(config, old, &after, || {
-                    seen.still(&whose)
-                        .then_some(())
-                        .ok_or_else(|| CHANGED.to_owned())
-                })
+                let still_wanted = || match self.seen {
+                    Some(seen) if !seen.still(&whose) => Err(CHANGED.to_owned()),
+                    _ => Ok(()),
+                };
+                registrations::write_antigravity_if(config, old, &after, still_wanted, &placed)
             })
         });
         if let Err(error) = written {
             // A late failure may have published the entry. Only undo a new
-            // credential if the original config is still in place.
+            // credential if that never happened: Antigravity can have loaded
+            // the entry, and can save its copy after this run.
             if let Some(edit) = token_file.as_mut()
                 && edit.created()
+                && !placed.get()
                 && files::read_config(config).is_ok_and(|current| current == before)
             {
                 edit.rollback()
@@ -575,10 +611,10 @@ impl Setup<'_> {
                 left(error)
             });
         }
-        Ok(if fresh {
-            Done::Registered
-        } else {
-            Done::Repaired
+        Ok(match moved {
+            Some(from) => Done::Moved(from),
+            None if fresh => Done::Registered,
+            None => Done::Repaired,
         })
     }
 }

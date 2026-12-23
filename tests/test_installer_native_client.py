@@ -1464,6 +1464,7 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
                 leaked = secret in result.stdout + result.stderr
                 assert not leaked
                 assert result.returncode == expected, result.stdout + result.stderr
+                return result.stdout
 
             install()
             assert not (home / ".claude/CLAUDE.md").exists()
@@ -1726,6 +1727,14 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             recovery.rename(tmp_path / "retained-copies")
             assert local_install().returncode == 0
             _update_board(json.loads(config.read_bytes())["mcpServers"][name], env, tmp_path)
+            # A client-only install is given the address: it moves our entry
+            # from another bank and names both.
+            another = "http://127.0.0.1:9"
+            assert subprocess.run([*helper[:-1], another, "--token-file", str(token)], env=env,
+                                  capture_output=True, timeout=30).returncode == 0
+            assert any(another in line and url in line for line in install("antigravity").splitlines())
+            settled = json.loads(config.read_bytes())["mcpServers"][name]["env"]
+            assert settled["PSEUDOLIFE_MCP_DAEMON_URL"] == url
             config.parent.rename(tmp_path / "saved-dir")
             install()
             assert not config.parent.exists()
@@ -1893,6 +1902,7 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
             write(guide)
             assert update()["state"] == "completed"
             # The bank's own host: the token its container runs with.
+            local = home / ".pseudolife-mcp/antigravity-local.token"
             gemini.unlink()
             serve(secrets.token_hex(24))
             # An engine on another machine publishes its ports there.
@@ -1911,8 +1921,7 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
                 else:
                     rerun = subprocess.run(
                         [str(launcher), "installer", "credentials", "antigravity", "--command", str(launcher),
-                         "--config", str(config), "--daemon-url", url,
-                         "--path", str(home / ".pseudolife-mcp/antigravity-local.token")],
+                         "--config", str(config), "--daemon-url", url, "--path", str(local)],
                         env={**env, "PSEUDOLIFE_INSTALLER_TOKEN": bank.secret},
                         capture_output=True, text=True, timeout=30)
                     assert json.loads(rerun.stdout)["status"] == "repaired", rerun.stdout + rerun.stderr
@@ -1926,6 +1935,29 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
                 assert update()["state"] == "current"
                 assert config.read_bytes() == settled
             assert not other.credentials
+
+            # An installer rerun: only one that is given the address moves the
+            # entry to another bank, and says from where.
+            def rerun(address, *source):
+                done = subprocess.run(
+                    [str(launcher), "installer", "credentials", "antigravity", "--command", str(launcher),
+                     "--config", str(config), "--daemon-url", address, *source],
+                    env={**env, "PSEUDOLIFE_INSTALLER_TOKEN": "token-of-another-bank"},
+                    capture_output=True, text=True, timeout=30)
+                assert done.returncode == 0, done.stdout + done.stderr
+                return json.loads(done.stdout)
+
+            files = sorted(path.name for path in local.parent.iterdir())
+            left = rerun(elsewhere, "--path", str(local))
+            assert left["status"] == "elsewhere" and url in left["message"], left
+            assert f"pseudolife-mcp connect {elsewhere} --read-code --client antigravity" in left["message"], left
+            assert config.read_bytes() == settled
+            assert sorted(path.name for path in local.parent.iterdir()) == files
+            moved = rerun(elsewhere, "--token-file", str(token))
+            assert moved["status"] == "repaired", moved
+            assert url in moved["message"] and elsewhere in moved["message"], moved
+            assert entry_env()["PSEUDOLIFE_MCP_DAEMON_URL"] == elsewhere
+            assert "message" not in rerun(elsewhere, "--token-file", str(token))
         finally:
             for server in (bank, other):
                 server.shutdown()

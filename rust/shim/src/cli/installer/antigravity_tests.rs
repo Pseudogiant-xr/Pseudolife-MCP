@@ -170,7 +170,7 @@ fn a_rerun_moves_our_entry_to_the_address_and_credential_of_that_run() {
         home.run(Caller::Installer, url, Credential::File(file.to_path_buf()))
     };
     assert_eq!(run(BANK, &first), Ok(Done::Registered));
-    assert_eq!(run(OTHER, &second), Ok(Done::Repaired));
+    assert_eq!(run(OTHER, &second), Ok(Done::Moved(BANK.into())));
     assert_eq!(
         home.entry()["env"],
         settings(&Pair {
@@ -184,11 +184,34 @@ fn a_rerun_moves_our_entry_to_the_address_and_credential_of_that_run() {
     // Pairing the machine again brings a new file for the same address.
     assert_eq!(run(OTHER, &first), Ok(Done::Repaired));
     assert_eq!(home.entry()["env"][FILE_KEY], json!(first));
-    // An update names no bank, so it never moves an entry.
+    // Neither an update nor a local install is given an address, so both leave
+    // an entry of another bank. An update takes `localhost` for one as well.
     let before = home.bytes();
-    let moved = home.run(Caller::Update, BANK, Credential::File(second));
-    assert!(matches!(moved, Err(Refusal::Left(_))), "{moved:?}");
+    let token = || Credential::Bank(Some("token-local".into()));
+    let stays = |url: &str| Ok(Done::Elsewhere(url.into()));
+    let refused = || Credential::Refused("no token".into());
+    for caller in [Caller::Update, Caller::Local] {
+        for credential in [token(), refused()] {
+            assert_eq!(home.run(caller, BANK, credential), stays(OTHER));
+            assert_eq!(home.bytes(), before);
+        }
+    }
+    let named = "http://localhost:8765";
+    assert_eq!(run(named, &second), Ok(Done::Moved(OTHER.into())));
+    let before = home.bytes();
+    assert_eq!(home.run(Caller::Update, BANK, token()), stays(named));
+    let missing = home.run(Caller::Local, BANK, refused());
+    assert_eq!(missing, Err(Refusal::Left("no token".into())));
+    // An unfinished replacement comes before every other answer.
+    let folder = home.path.join(".gemini/config/.client-native-backup-x");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("antigravity.intent"), b"1").unwrap();
+    let pending = home.run(Caller::Local, OTHER, token());
+    assert!(matches!(pending, Err(Refusal::Left(_))), "{pending:?}");
+    std::fs::remove_dir_all(folder).unwrap();
     assert_eq!(home.bytes(), before);
+    assert_eq!(home.run(Caller::Local, BANK, token()), Ok(Done::Repaired));
+    assert_eq!(home.entry()["env"][URL_KEY], BANK);
 }
 
 #[test]
@@ -272,6 +295,50 @@ fn a_save_at_the_write_wins_and_a_retry_finishes() {
     assert_eq!(retried, Ok(Done::Repaired));
     assert_eq!(home.data()["mcpServers"]["later"]["command"], "later");
     assert_eq!(home.named_token().as_deref(), Some("token-one"));
+}
+
+/// A running Antigravity can have loaded the new entry before its own save of
+/// the old bytes, and can save that copy later: the file it names must stay.
+#[test]
+fn a_new_token_file_stays_once_its_entry_was_in_place() {
+    let home = Home::new();
+    let before = home.write(&home.ours(guide()));
+    let credential = || Credential::Bank(Some("token-one".into()));
+    registrations::after_replace({
+        let (config, before) = (home.config(), before.clone());
+        move || std::fs::write(config, before).unwrap()
+    });
+    let raced = home.run(Caller::Update, BANK, credential());
+    assert!(matches!(raced, Err(Refusal::Failed(_))), "{raced:?}");
+    assert_eq!(home.bytes(), before);
+    let store = home.path.join(".pseudolife-mcp");
+    let tokens = || {
+        let names = std::fs::read_dir(&store).unwrap();
+        let names = names.map(|entry| entry.unwrap().path());
+        names
+            .filter(|path| path.extension().is_some_and(|kind| kind == "token"))
+            .collect::<Vec<_>>()
+    };
+    let kept = tokens();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(read_token(&kept[0]).as_deref(), Some("token-one"));
+    // The late save of the new entry works, and is still ours.
+    let pair = Pair {
+        url: BANK.into(),
+        file: Some(kept[0].clone()),
+    };
+    home.write(&home.ours(settings(&pair)));
+    let found = inspect(&home.config(), &home.layout.launcher).unwrap();
+    assert_eq!(found, Entry::Installed(pair));
+    // A write that never reached the file leaves no token behind.
+    home.write(&home.ours(guide()));
+    let refused = home.run_with(Caller::Update, BANK, credential(), || {
+        let folder = home.path.join(".gemini/config/.client-native-backup-x");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("antigravity.intent"), b"1").unwrap();
+    });
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(tokens(), kept);
 }
 
 /// The user can put a new token in the file while the entry is being written.

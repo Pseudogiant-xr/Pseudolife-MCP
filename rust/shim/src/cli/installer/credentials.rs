@@ -579,17 +579,30 @@ fn write_token_file(path: &Path) -> Value {
 fn antigravity(options: &Options) -> Result<Value, String> {
     let url = crate::daemon_url::validate(options.need("daemon-url")?)?;
     let config = Path::new(options.need("config")?);
-    let (credential, base) = match options.get("token-file") {
-        Some("") => (Credential::Bank(None), None),
-        Some(file) => (Credential::File(PathBuf::from(file)), None),
+    // Only a client-only install names the bank, and its token file.
+    let (credential, base, caller) = match options.get("token-file") {
+        Some("") => (Credential::Bank(None), None, Caller::Installer),
+        Some(file) => (
+            Credential::File(PathBuf::from(file)),
+            None,
+            Caller::Installer,
+        ),
         None => {
-            let token = principal_token("antigravity")?;
-            if token.is_none() && env(MAP_SOURCE_ENV).is_some_and(|s| !s.trim().is_empty()) {
-                return Err("Configure a token for the antigravity principal.".into());
-            }
+            let missing = "Configure a token for the antigravity principal.";
+            let credential = match principal_token("antigravity") {
+                Ok(None) if env(MAP_SOURCE_ENV).is_some_and(|s| !s.trim().is_empty()) => {
+                    Credential::Refused(missing.into())
+                }
+                Ok(token) => Credential::Bank(token),
+                Err(why) => Credential::Refused(why),
+            };
             let base = PathBuf::from(options.need("path")?);
-            (Credential::Bank(token), Some(base))
+            (credential, Some(base), Caller::Local)
         }
+    };
+    let connect = match &credential {
+        Credential::Bank(None) => antigravity::open_command(&url),
+        _ => antigravity::connect_command(&url, None),
     };
     let done = antigravity::Setup {
         config,
@@ -601,16 +614,23 @@ fn antigravity(options: &Options) -> Result<Value, String> {
             Some(base) => base,
             None => antigravity::local_token_base(config)?,
         },
-        caller: Caller::Installer,
+        caller,
         seen: None,
     }
     .apply()
     .map_err(antigravity::Refusal::into_text)?;
-    Ok(json!({"status": match done {
-        Done::Unchanged => "unchanged",
-        Done::Registered => "registered",
-        Done::Repaired => "repaired",
-    }}))
+    Ok(match done {
+        Done::Unchanged => json!({"status": "unchanged"}),
+        Done::Registered => json!({"status": "registered"}),
+        Done::Repaired => json!({"status": "repaired"}),
+        Done::Moved(from) => json!({"status": "repaired", "message": format!(
+            "Google Antigravity was moved from the bank at {from} to the one at {url}. Restart it or refresh its MCP servers."
+        )}),
+        Done::Elsewhere(named) => json!({"status": "elsewhere", "message": format!(
+            "Google Antigravity is connected to the bank at {named} ({}), so it was left as it is, token file included. To move it to this bank: {connect}.",
+            config.display()
+        )}),
+    })
 }
 
 fn gemini_guard(path: &Path) -> Value {

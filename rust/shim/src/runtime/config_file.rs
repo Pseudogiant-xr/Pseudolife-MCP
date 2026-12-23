@@ -1,6 +1,7 @@
 //! Preserve the actual displaced configuration, including concurrent writes.
 use super::*;
 use registrations::read_optional;
+use std::cell::Cell;
 use std::io::Write;
 
 pub fn write_config(path: &Path, before: &[u8], after: &[u8]) -> Result<PathBuf> {
@@ -13,22 +14,36 @@ pub(super) fn write_config_with(
     after: &[u8],
     before_replace: impl FnOnce(),
 ) -> Result<PathBuf> {
-    write_checked(path, before, after, || Ok(()), before_replace, false)
+    let placed = Cell::new(false);
+    write_checked(
+        path,
+        before,
+        after,
+        || Ok(()),
+        before_replace,
+        false,
+        &placed,
+    )
 }
 
+// `connect` writes through this one.
+#[allow(dead_code)]
 pub(crate) fn write_antigravity(path: &Path, before: &[u8], after: &[u8]) -> Result<PathBuf> {
-    write_antigravity_if(path, before, after, || Ok(()))
+    write_antigravity_if(path, before, after, || Ok(()), &Cell::new(false))
 }
 
 /// `write_antigravity`, asking `still_wanted` at the last point where nothing
 /// has to be undone: the new file is staged and the old one still in place.
+/// Sets `placed` when `after` was the file's content at any moment, also when
+/// the write then fails: Antigravity can have read it.
 pub(crate) fn write_antigravity_if(
     path: &Path,
     before: &[u8],
     after: &[u8],
     still_wanted: impl FnOnce() -> Result<()>,
+    placed: &Cell<bool>,
 ) -> Result<PathBuf> {
-    write_checked(path, before, after, still_wanted, || {}, true)
+    write_checked(path, before, after, still_wanted, || {}, true, placed)
 }
 
 const INTENT: &str = "antigravity.intent";
@@ -107,6 +122,7 @@ fn write_checked(
     still_wanted: impl FnOnce() -> Result<()>,
     before_replace: impl FnOnce(),
     restore_conflicts: bool,
+    placed: &Cell<bool>,
 ) -> Result<PathBuf> {
     // The folders on the way as the path names them, before resolving it: a
     // link there is followed only when no other account can change it
@@ -253,7 +269,15 @@ fn write_checked(
         }
         before_replace();
         let backup = if meta.is_some() {
-            if let Err(error) = replace_preserving(&target, &pending, &previous) {
+            let replaced = replace_preserving(&target, &pending, &previous);
+            // A refusal is clean while the staged file is still at its name.
+            // The exchange can also have happened and only its second step
+            // failed. Never cleared: a retry does not undo an earlier try.
+            if replaced.is_ok() || read_optional(&pending).ok().flatten().as_deref() != Some(after)
+            {
+                placed.set(true);
+            }
+            if let Err(error) = replaced {
                 // Retry only a clean refusal: the original and staged file
                 // must both be back at their original names, unchanged.
                 #[cfg(windows)]
@@ -291,6 +315,7 @@ fn write_checked(
             previous
         } else if restore_conflicts {
             crate::setup::files::move_exclusive(&pending, &target).map_err(io_error)?;
+            placed.set(true);
             observed.clone()
         } else {
             // Atomic create-if-absent: a concurrent new file is never replaced.
@@ -979,7 +1004,7 @@ mod windows_config_security {
 
 #[cfg(test)]
 #[path = "config_file_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn replace_preserving(target: &Path, pending: &Path, previous: &Path) -> io::Result<()> {

@@ -203,28 +203,77 @@ fn a_new_token_of_the_bank_on_this_machine_reaches_our_entry() {
     assert_ne!(home.env()["PSEUDOLIFE_MCP_TOKEN_FILE"], file);
 }
 
+/// `localhost` can reach another bank than 127.0.0.1 on the same port: through
+/// a tunnel on the other address family, or this bank while that tunnel is down.
 #[test]
-fn a_token_is_written_only_with_the_address_it_was_checked_at() {
-    let lost = |home: &Home| {
+fn our_entry_is_never_repaired_with_the_bank_at_another_spelling() {
+    const NAMED: &str = "http://localhost:8765";
+    let home = Home::new();
+    let docker = home.token("bank.token", "token-docker");
+    let others = [("Codex", BANK, Some(docker.as_path()))];
+    let local = Some((BANK, Some("token-docker")));
+    let own = home.token("own.token", "token-tunnel");
+    let gone = home.path.join("gone.token");
+    // The tunnel's bank has a new token, the tunnel is down, the file is lost.
+    for (at_name, file) in [
+        ("token-new", &own),
+        ("token-docker", &own),
+        ("token-tunnel", &gone),
+    ] {
         let pair = Pair {
-            url: "http://localhost:8765".into(),
-            file: Some(home.path.join("lost.token")),
+            url: NAMED.into(),
+            file: Some(file.clone()),
         };
         entry::record(&home.config(), &pair).unwrap();
         home.write(entry::settings(&pair));
-    };
-    // Another program may answer at `localhost`.
-    let banks = Banks::new(&[(BANK, Some("token-one")), ("http://localhost:8765", None)]);
-    let home = Home::new();
-    let file = home.token("bank.token", "token-one");
-    let voices = [("Codex", BANK, Some(file.as_path()))];
-    for local in [None, Some((BANK, Some("token-one")))] {
-        lost(&home);
-        assert_eq!(home.step(local, &voices, &banks).0, "repaired");
-        assert_eq!(home.env()["PSEUDOLIFE_MCP_DAEMON_URL"], BANK);
-        assert_eq!(home.step(local, &voices, &banks).0, "current");
+        let before = home.bytes();
+        for (local, voices) in [(local, &others[..]), (local, &[][..]), (None, &others[..])] {
+            let banks = Banks::new(&[(BANK, Some("token-docker")), (NAMED, Some(at_name))]);
+            let (state, detail) = home.step(local, voices, &banks);
+            assert_eq!(state, "left", "{detail}");
+            let command = format!("pseudolife-mcp connect {NAMED} --read-code ");
+            assert!(detail.contains(&command), "{detail}");
+            assert_eq!(home.bytes(), before);
+            // Only its own token, and only to its own address.
+            let sent = banks.sent.borrow();
+            let own = (NAMED.to_owned(), "token-tunnel".to_owned());
+            assert!(sent.iter().all(|sent| *sent == own), "{sent:?}");
+        }
     }
-    assert!(banks.sent.borrow().iter().all(|(url, _)| url == BANK));
+    // This bank gives each client its own token, and none to Antigravity.
+    // Another client's token at the entry's address is not taken for it.
+    let gemini = home.token("gemini-own.token", "token-gemini");
+    let item = json!({"command": "x", "env": {
+        "PSEUDOLIFE_MCP_DAEMON_URL": NAMED, "PSEUDOLIFE_MCP_TOKEN_FILE": gemini}});
+    let before = home.bytes();
+    for token in [
+        Err("none for antigravity".to_owned()),
+        Ok(Some("token-docker".into())),
+        Ok(None),
+    ] {
+        let banks = Banks::new(&[(NAMED, Some("token-gemini")), (BANK, Some("token-gemini"))]);
+        let local = || {
+            Some(Local {
+                url: BANK.into(),
+                token: token.clone(),
+            })
+        };
+        let voices = || Ok(vec![voice(&home.config(), "gemini", &item, None).unwrap()]);
+        let row = step(&home.config(), &home.layout, local, voices, &banks).unwrap();
+        assert_eq!(row["state"], "left", "{row}");
+        assert!(row["detail"].as_str().unwrap().contains(BANK), "{row}");
+        assert_eq!(home.bytes(), before);
+    }
+    // Another client's token for exactly that address still repairs it, and
+    // the guide's entry is still finished at the address that was checked.
+    let same = home.token("same.token", "token-new");
+    let banks = Banks::new(&[(NAMED, Some("token-new")), (BANK, Some("token-docker"))]);
+    let voices = [("Codex", NAMED, Some(same.as_path()))];
+    assert_eq!(home.step(None, &voices, &banks).0, "repaired");
+    assert_eq!(home.env()["PSEUDOLIFE_MCP_DAEMON_URL"], NAMED);
+    home.guide();
+    assert_eq!(home.step(local, &voices, &banks).0, "completed");
+    assert_eq!(home.env()["PSEUDOLIFE_MCP_DAEMON_URL"], BANK);
 }
 
 #[test]

@@ -3431,7 +3431,10 @@ function Install-SelectedClient([string]$selectedClient) {
             $env:PSEUDOLIFE_INSTALLER_TOKEN = $null
             $env:PSEUDOLIFE_INSTALLER_TOKENS = $null
         }
-        if ($agReport.status -in "registered", "repaired", "unchanged") {
+        if ($agReport.message) {
+            # Left with another bank, or moved from one: the step says it.
+            Step "$($agReport.message)"
+        } elseif ($agReport.status -in "registered", "repaired", "unchanged") {
             Step "Google Antigravity: $($agReport.status)"
         } else {
             Write-ClientSetupFailure antigravity "$($agReport.recovery)"
