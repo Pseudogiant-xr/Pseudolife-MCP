@@ -4953,9 +4953,11 @@ model until it is replaced. `update` does not replace one you start by hand
    `pseudolife-mcp`.
 3. A registration with your own `--name`: leave it running, and run
    `pseudolife-mcp extractor-shim install-autostart codex` with its `--name`
-   and its `--env-file` or `--repo`, without a `--native-exe`. Its settings
-   stay in that file. The command replaces the running shim itself, and puts
-   the old one back if the new one does not answer.
+   and its `--env-file` or `--repo`, without a `--native-exe`. On Windows,
+   repeat its `--task-logon-type`; an `S4U` task needs a PowerShell run as
+   administrator. Its other settings stay in that file. The command replaces
+   the running shim itself. If it reports a failure, fix the cause it names
+   and run it again: until it succeeds, dreams may keep failing.
 
 The shim's `/health` (`note`) names both models and the date, and so does its
 log at start when its settings name a retired model. So does the dream status
