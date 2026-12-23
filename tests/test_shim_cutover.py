@@ -8,8 +8,6 @@ import sys
 
 import pytest
 
-from tests.hook_helpers import bash_exe
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -52,9 +50,29 @@ def test_a_packaged_compose_copy_is_not_this_checkout(tmp_path):
     assert "No local daemon deployment detected" in unknown and "--checkout" not in unknown
 
 
+def _git_bash(git):
+    """``bin/bash.exe`` of the Git for Windows that ``git`` belongs to, or
+    None. PATH may find git.exe in its cmd, bin or mingw64/bin (#2236)."""
+    found = (up / "bin" / "bash.exe" for up in Path(git).parents) if git else ()
+    return next((str(bash) for bash in found if bash.is_file()), None)
+
+
+@pytest.mark.parametrize("place", ["cmd", "bin", "mingw64/bin"])
+def test_git_bash_is_found_from_every_place_git_is_found_in(tmp_path, place):
+    git = tmp_path / "Git" / place / "git.exe"
+    git.parent.mkdir(parents=True)
+    git.touch()
+    assert _git_bash(str(git)) is None
+    bash = tmp_path / "Git" / "bin" / "bash.exe"
+    bash.parent.mkdir(exist_ok=True)
+    bash.touch()
+    assert _git_bash(str(git)) == str(bash)
+
+
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
 def test_stack_manager_epilogue_uses_the_deployments_environment(tmp_path, shell):
-    executable = bash_exe() if shell == "bash" else shutil.which(shell)
+    executable = (_git_bash(shutil.which("git")) if shell == "bash" and os.name == "nt"
+                  else shutil.which(shell))
     if not executable:
         pytest.skip(f"{shell} unavailable")
     suffix = "sh" if shell == "bash" else "ps1"
