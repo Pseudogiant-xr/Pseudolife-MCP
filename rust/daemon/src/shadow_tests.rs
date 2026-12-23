@@ -121,43 +121,30 @@ fn seating_moves_only_when_a_band_overflows() {
     ));
 }
 
-// ---- database: a disposable bank named by PL_SHADOW_REFRESH_DSN ----------
+// ---- database: a disposable bank -------------------------------------------
 
 /// One test at a time: they share the disposable bank and its lease (the
 /// service-level tests in `service_shadow_tests.rs` too).
 pub(crate) static DB: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Set by the CI step that supplies the database: a skipped test would
-/// count as passed, so with it set every database test runs or panics.
-pub(crate) fn required() -> bool {
-    std::env::var_os("PL_SHADOW_REFRESH_REQUIRED").is_some_and(|v| v == "1")
-}
-
-pub(crate) fn test_dsn() -> Option<String> {
-    let dsn = std::env::var("PL_SHADOW_REFRESH_DSN")
-        .ok()
-        .filter(|d| !d.is_empty());
-    match &dsn {
-        None if required() => {
-            panic!("PL_SHADOW_REFRESH_REQUIRED=1 but PL_SHADOW_REFRESH_DSN is unset or empty")
-        }
-        None => eprintln!("PL_SHADOW_REFRESH_DSN unset: skipping database test"),
-        Some(dsn) => assert!(
-            crate::storage::parse_dsn(dsn)
-                .unwrap()
-                .get_dbname()
-                .is_some_and(|name| name.starts_with("pl_cf_")),
-            "the shadow refresh tests clear their bank: name a disposable pl_cf_ database"
-        ),
-    }
+pub(crate) fn test_dsn() -> String {
+    let dsn = crate::bank_for_tests::SHADOW.dsn();
+    assert!(
+        crate::storage::parse_dsn(&dsn)
+            .unwrap()
+            .get_dbname()
+            .is_some_and(|name| name.starts_with("pl_cf_")),
+        "the shadow refresh tests clear their bank: name a disposable pl_cf_ database"
+    );
     dsn
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_candidate_edges_preserve_decimal_confidence() {
     // Exercises dream::candidates::load_inputs here because the hosted
     // PostgreSQL lane selects this module's db_ tests.
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _serial = DB.lock().await;
     let fixture = Fixture::open(&dsn, MemoryConfig::default()).await;
     let client = fixture.writer.client();
@@ -479,8 +466,9 @@ fn two_bands(first_capacity: usize) -> MemoryConfig {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_telemetry_change_patches_the_bank_in_place() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;
@@ -521,8 +509,9 @@ async fn db_telemetry_change_patches_the_bank_in_place() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_counters_change_reloads_only_the_counters() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     fx.insert("flat", "alpha", 1).await;
@@ -553,8 +542,9 @@ async fn db_counters_change_reloads_only_the_counters() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_added_entry_is_appended_and_searchable() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;
@@ -595,8 +585,9 @@ async fn db_added_entry_is_appended_and_searchable() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_content_change_and_deletion_rebuild_only_the_bank() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;
@@ -624,8 +615,9 @@ async fn db_content_change_and_deletion_rebuild_only_the_bank() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_commit_during_a_refresh_forces_another() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;
@@ -685,8 +677,9 @@ async fn db_commit_during_a_refresh_forces_another() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_episode_and_meta_changes_rebuild_the_write_state_only() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     fx.insert("flat", "alpha", 1).await;
@@ -724,8 +717,9 @@ async fn db_episode_and_meta_changes_rebuild_the_write_state_only() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_multi_band_banks_patch_only_while_seating_is_score_free() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     // Within capacity: telemetry is patched, an addition rebuilds (seating
     // orders by stored band before id).
@@ -769,8 +763,9 @@ async fn db_multi_band_banks_patch_only_while_seating_is_score_free() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_meta_commit_between_the_reads_is_refreshed() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     fx.insert("flat", "alpha", 1).await;
@@ -799,8 +794,9 @@ async fn db_meta_commit_between_the_reads_is_refreshed() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_pending_flat_migration_refuses_the_refresh() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let fx = Fixture::open(&dsn, flat()).await;
     let alpha = fx.insert("flat", "alpha", 1).await;

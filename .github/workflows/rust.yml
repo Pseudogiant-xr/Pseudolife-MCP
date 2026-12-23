@@ -586,6 +586,20 @@ jobs:
       - name: Nextest
         if: ${{ !cancelled() && steps.check_all.outcome == 'success' && steps.pdfium.outcome == 'success' }}
         run: cargo nextest run --locked --all-targets --profile ci -j 4
+      # A database test is #[ignore], so one that no script runs would never
+      # run and nobody would see it (#2557). This asks every program Nextest
+      # just ran for its ignored tests: each must be run by a script of CI's
+      # or be listed with its reason (rust/daemon/harness/ignored_tests.py).
+      # The same file searches the Rust sources for test database names.
+      - name: Check no database test can go quiet
+        if: ${{ !cancelled() && steps.check_all.outcome == 'success' && steps.pdfium.outcome == 'success' }}
+        working-directory: .
+        shell: pwsh
+        env:
+          PL_LIST_IGNORED_TESTS: '1'
+        run: |
+          python -m pytest -q rust/daemon/harness/test_quiet_tests.py
+          exit $LASTEXITCODE
       - name: Check Windows client DLL imports
         if: runner.os == 'Windows'
         working-directory: .

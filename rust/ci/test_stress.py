@@ -1091,8 +1091,7 @@ def test_every_database_profile_names_its_setup():
         "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_"),
         "slice": "pgs",
         "dsn_env": "PL_SHADOW_REFRESH_DSN",
-        "env": {"PL_SHADOW_REFRESH_REQUIRED": "1", "CUDA_VISIBLE_DEVICES": "-1",
-                "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
+        "env": {"CUDA_VISIBLE_DEVICES": "-1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"},
         "fixture": {"env": "PL_SHADOW_EMBED_FIXTURE", "dimension": 1024},
         "ort_env": "ORT_DYLIB_PATH",
     }
@@ -1101,17 +1100,17 @@ def test_every_database_profile_names_its_setup():
         assert all(prefix.rpartition("::")[2].startswith("db_") for prefix in profile["prefixes"]), name
 
 
-def test_a_database_selection_runs_serially_with_its_required_flag(tmp_path, monkeypatch):
+def test_a_database_selection_runs_its_ignored_tests_serially(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     argv = stress.command("cargo", SHADOW_SERVICE, tmp_path / "bin", tmp_path / "scratch", tmp_path / "a.tar.zst")
     # nextest runs each test in its own process, so the tests' in-process
     # database mutex cannot keep them off one another's shared bank.
     assert argv[argv.index("--test-threads") + 1] == "1"
     assert argv[argv.index("-E") + 1] == stress.filterset(SHADOW_SERVICE)
+    # They are #[ignore]: without this nextest selects none of them.
+    assert argv[argv.index("--run-ignored") + 1] == "all"
     env = stress.environment("cargo", SHADOW_SERVICE, tmp_path / "bin", tmp_path)
-    # Required: a missing setup panics, so it fails the iteration instead of skipping.
-    assert env == {"PSEUDOLIFE_MCP_PYTHON": sys.executable, "PL_SHADOW_REFRESH_REQUIRED": "1",
-                   "CUDA_VISIBLE_DEVICES": "-1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    assert env == {"PSEUDOLIFE_MCP_PYTHON": sys.executable, "CUDA_VISIBLE_DEVICES": "-1", "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
 
 
 @pytest.mark.parametrize("names, warned", [
@@ -1120,8 +1119,8 @@ def test_a_database_selection_runs_serially_with_its_required_flag(tmp_path, mon
     (["pseudolife-stdio/board_retry_contract"], False),
 ])
 def test_plan_warns_that_a_whole_binary_skips_its_database_tests(tmp_path, capsys, names, warned):
-    # A whole-binary item gets no database: its db_ tests return early and
-    # count as run, so the dispatcher is told to name them.
+    # A whole-binary item gets no database and its db_ tests, which are
+    # #[ignore], do not run, so the dispatcher is told to name them.
     assert stress.main(["plan", "--os", "windows-latest", "--selection", cargo_selection(names), "--iterations", "20",
                         "--github-output", str(tmp_path / "out")]) == 0
     out = capsys.readouterr().out
@@ -1207,7 +1206,6 @@ def test_a_database_iteration_gets_a_fresh_bank_fixture_and_runtime(tmp_path, mo
     # The tests assert the bank is a disposable pl_cf_ database.
     assert name.startswith("pl_cf_pgs_stress_")
     assert env["PL_SHADOW_REFRESH_DSN"] == f"postgresql://login:secret@127.0.0.1:5433/{name}"
-    assert env["PL_SHADOW_REFRESH_REQUIRED"] == "1"
     fixture_root = events[1][1]
     assert env["PL_SHADOW_EMBED_FIXTURE"] == str(fixture_root / "model")
     assert env["ORT_DYLIB_PATH"] == str(fixture_root / "onnxruntime.dll")

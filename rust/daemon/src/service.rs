@@ -2509,8 +2509,7 @@ mod tests {
     }
 
     fn identity_test_dsn() -> String {
-        let dsn =
-            std::env::var("PL_BANK_IDENTITY_TEST_DSN").expect("disposable identity fixture DSN");
+        let dsn = crate::bank_for_tests::SERVICE.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).expect("parse fixture DSN");
         assert!(
             matches!(parsed.get_hosts(), [tokio_postgres::config::Host::Tcp(host)] if host == "127.0.0.1")
@@ -3282,10 +3281,9 @@ mod tests {
     // A real Service with the existing tiny CPU ONNX fixture exercises the
     // clock-only fast path without loading or encoding a real model.
     #[tokio::test]
+    #[ignore = "run by clock_retry_cases.py with a disposable PostgreSQL bank"]
     async fn db_clock_reseed_retry() {
-        let Ok(dsn) = std::env::var("PL_PGS_CLOCK_RETRY_DSN") else {
-            return;
-        };
+        let dsn = crate::bank_for_tests::CLOCK_RETRY.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed
@@ -3415,10 +3413,9 @@ mod tests {
     /// the second writer (`--other-writer`, `--hold-lease`) and the
     /// per-phase database dumps, identically for the Python arm.
     #[tokio::test]
-    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+    #[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
     async fn db_writer_session_phases() {
-        let dsn = std::env::var("PL_PGS_WRITER_DSN")
-            .expect("writer_session_cases.py supplies the bank in PL_PGS_WRITER_DSN");
+        let dsn = crate::bank_for_tests::WRITER_SESSION.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed

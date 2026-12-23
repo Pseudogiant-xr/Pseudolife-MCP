@@ -31,9 +31,8 @@ REPO = HERE.parents[2]
 PLATFORM = sys.platform
 # The read-only shadow's incremental-refresh database tests: the store
 # level (rust/daemon/src/shadow_tests.rs) and through Service::init
-# (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. With
-# PL_SHADOW_REFRESH_REQUIRED=1 a test whose inputs are missing panics
-# instead of skipping, and the run must still report this many passed.
+# (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. A test whose
+# inputs are missing panics, and the run must report this many passed.
 SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_")
 SHADOW_DB_TESTS = 21
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
@@ -41,6 +40,9 @@ SHADOW_DB_TESTS = 21
 # opens its own session; 600 s bounds a hang while leaving the part-2
 # step (26 minutes, about 13 used by the cells) its margin.
 SHADOW_TIMEOUT_S = 600
+# The writer guard's own two tests.
+WRITER_GUARD_TEST = "bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction"
+HYDRATION_TEST = "bank::startup_tests::db_hydration_preserves_rows_vectors_and_seating_stamps"
 BANK_IDENTITY_CHECKS = (
     # Not an identity check, but the same fixture: a disposable bank and the
     # offline embedder through a whole Service.
@@ -180,11 +182,10 @@ def shadow_refresh(binary: Path, env: dict, pg) -> dict:
     dsn = pg.create(name)
     try:
         with tempfile.TemporaryDirectory(prefix="pl-pgs-shadow-") as scratch:
-            child = dict(env, PL_SHADOW_REFRESH_DSN=dsn, PL_SHADOW_REFRESH_REQUIRED="1",
-                         **shadow_fixture(Path(scratch)))
+            child = dict(env, PL_SHADOW_REFRESH_DSN=dsn, **shadow_fixture(Path(scratch)))
             child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
             try:
-                run = subprocess.run([str(binary), *SHADOW_DB_FILTERS, "--test-threads=1"],
+                run = subprocess.run([str(binary), "--ignored", *SHADOW_DB_FILTERS, "--test-threads=1"],
                                      cwd=REPO, env=child, capture_output=True, text=True,
                                      timeout=SHADOW_TIMEOUT_S)
             except subprocess.TimeoutExpired as expired:
@@ -243,8 +244,7 @@ def writer_guard(binary: Path, env: dict, output: Path) -> int:
             child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
             if variant == "mutant":
                 child["PSEUDOLIFE_DAEMON_MUTANT"] = "startup-skip-writer-guard"
-            run = subprocess.run([str(binary), "--exact",
-                "bank::startup_tests::db_seating_recovers_an_abandoned_writer_transaction", "--nocapture"],
+            run = subprocess.run([str(binary), "--ignored", "--exact", WRITER_GUARD_TEST, "--nocapture"],
                 cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
             accepted = (run.returncode == 0 and "1 passed" in run.stdout if variant == "control" else
                         run.returncode != 0 and "seating inherited the abandoned transaction" in run.stderr
@@ -257,8 +257,7 @@ def writer_guard(binary: Path, env: dict, output: Path) -> int:
     try:
         child = dict(env, PL_PGS_MUTATION_DSN=dsn, PL_PGS_CASE="zero-timestamp-seating")
         child.pop("PSEUDOLIFE_DAEMON_MUTANT", None)
-        run = subprocess.run([str(binary), "--exact",
-            "bank::startup_tests::db_hydration_preserves_rows_vectors_and_seating_stamps", "--nocapture"],
+        run = subprocess.run([str(binary), "--ignored", "--exact", HYDRATION_TEST, "--nocapture"],
             cwd=REPO, env=child, capture_output=True, text=True, timeout=60)
         accepted = run.returncode == 0 and "1 passed" in run.stdout
         result["hydration_rows"] = {"exit_code": run.returncode, "accepted": accepted}

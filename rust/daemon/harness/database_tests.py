@@ -30,6 +30,10 @@ import sys
 import tempfile
 import time
 
+import ignored_tests
+import schema_cases
+import writer_session_cases
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 
@@ -89,11 +93,11 @@ TRACE_TESTS = (
     "read::cortex_search::tests::served_facts_recovers_abandoned_writer_transaction",
 )
 # Run by writer_session_cases.py, which plays the second writer.
-WRITER_TESTS = ("service::tests::db_writer_session_phases",)
+WRITER_TESTS = (writer_session_cases.RUST_TEST,)
 DAEMON_TESTS = (*BANK_TESTS, *ROLE_TESTS, *EMPTY_TESTS, *TRACE_TESTS, *WRITER_TESTS)
 
 # Opens a bank once, which creates its tables.
-CREATE_BANK = "storage::tests::db_open_once_for_state_compare"
+CREATE_BANK = schema_cases.RUST_TEST
 # The longest group took 47 s on a Linux dev box (23 December 2026), most of
 # it retry windows the tests wait out. A group that hangs ends early enough
 # for the others to run inside the step's 10 minutes; writer_session_cases.py
@@ -136,6 +140,32 @@ def run_tests(binary: Path, tests: tuple[str, ...], env: dict, variable: str, ds
         print(out.replace(dsn, "<bank>"), end="")
         print(err.replace(dsn, "<bank>"), end="", file=sys.stderr)
     return {"exit_code": code, "passed": len(passed), "accepted": accepted}
+
+
+def without_a_database(program: str, binary: Path, env: dict) -> dict:
+    """With no database named, every test a script runs must fail.
+
+    One that passes would pass in CI as well on the day its script stops
+    naming a database, or names it wrong. The names are the executable's own,
+    so a test that is ignored and run by nothing is refused here too."""
+    make_runnable(binary)
+    ignored = ignored_tests.ignored_in(binary)
+    tests = [test for test in ignored if ignored_tests.run_in_ci(program, test)]
+    left = ignored_tests.unexplained(program, ignored)
+    # Nor may a test reach one through the login its script creates banks with.
+    child = {key: value for key, value in env.items() if not key.startswith(("PL_", "PSEUDOLIFE_"))}
+    run = subprocess.run([str(binary), "--ignored", "--exact", *tests], cwd=REPO, env=child, capture_output=True,
+                         text=True, encoding="utf-8", errors="replace", timeout=GROUP_TIMEOUT_S)
+    failed = re.search(r"^test result: FAILED\. 0 passed; (\d+) failed;", run.stdout, re.M)
+    accepted = not left and failed is not None and int(failed[1]) == len(tests)
+    if left:
+        print(ignored_tests.refusal(left), file=sys.stderr)
+    for test in re.findall(r"^test (\S+) \.\.\. ok$", run.stdout, re.M):
+        print(f"{test} passed without a database: take it from bank_for_tests, which panics when none is named",
+              file=sys.stderr)
+    if not accepted:
+        print(run.stdout[-2000:], run.stderr[-2000:], sep="\n", file=sys.stderr)
+    return {"exit_code": run.returncode, "failed": int(failed[1]) if failed else None, "accepted": accepted}
 
 
 @contextmanager
@@ -196,6 +226,12 @@ def run_all(binary: Path, client: Path, env: dict, pg, output: Path) -> dict[str
     """Every group, whatever the others did; a group that cannot be set up
     fails under its own name. ``output`` is written after each group, so a
     run that is cut off still says which ones finished."""
+    def daemon_without_a_database():
+        return {"daemon_without_a_database": without_a_database(ignored_tests.DAEMON, binary, env)}
+
+    def client_without_a_database():
+        return {"client_without_a_database": without_a_database(ignored_tests.CLIENT, client, env)}
+
     def shared_bank():
         with bank(pg, "w1a") as dsn:
             created = run_tests(binary, (CREATE_BANK,), env, "PL_W1A_OPEN_DSN", dsn)
@@ -219,7 +255,8 @@ def run_all(binary: Path, client: Path, env: dict, pg, output: Path) -> dict[str
         return {"writer_tests": writer_session(binary, env)}
 
     result: dict[str, dict] = {}
-    for group in (shared_bank, role_tests, empty_tests, trace_tests, writer_tests):
+    for group in (daemon_without_a_database, client_without_a_database, shared_bank, role_tests, empty_tests,
+                  trace_tests, writer_tests):
         try:
             result.update(group())
         except Exception as error:  # noqa: BLE001 - reported, and the run fails

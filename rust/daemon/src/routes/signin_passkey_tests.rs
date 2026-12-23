@@ -2,7 +2,7 @@
 //! tests/test_console_passkey.py and tests/test_console_passkey_pg.py:
 //! `/health`'s capability, every refusal the challenge route, the passkey
 //! body of `/api/console/session` and `/api/console/passkey-bind` give
-//! before the bank, and, on the test bank (`PL_W1A_TEST_DSN`), the whole
+//! before the bank, and, on the test bank, the whole
 //! flow with a software Ed25519 authenticator: the challenge binds the
 //! browser's token, the assertion signs it in at once, a replay is refused,
 //! a key with no sign-in principal or one that no longer resolves is
@@ -593,13 +593,10 @@ impl Soft {
     }
 }
 
-/// The test bank (`PL_W1A_TEST_DSN`) with its v59 tables; a missing bank or
+/// The test bank with its v59 tables; a missing bank or
 /// table panics, so a run without one cannot pass.
 async fn test_bank() -> (String, tokio_postgres::Client, tokio::task::JoinHandle<()>) {
-    let dsn = std::env::var("PL_W1A_TEST_DSN")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .expect("PL_W1A_TEST_DSN must name a disposable bank");
+    let dsn = crate::bank_for_tests::CURRENT.dsn();
     let (c, t) = crate::storage::connect(
         &crate::storage::parse_dsn(&dsn).unwrap(),
         Duration::from_secs(10),
@@ -693,7 +690,7 @@ fn signed(issued: &Value, soft: &mut Soft, origin: &str) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_passkey_signs_the_browser_in_and_a_revoked_key_signs_it_out() {
     let _serial = DB_LOCK.lock().await;
     let (dsn, c, _t) = test_bank().await;
@@ -833,7 +830,7 @@ async fn db_a_passkey_signs_the_browser_in_and_a_revoked_key_signs_it_out() {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_key_with_no_sign_in_principal_names_the_recovery() {
     let _serial = DB_LOCK.lock().await;
     let (dsn, c, _t) = test_bank().await;
@@ -880,7 +877,7 @@ async fn db_a_key_with_no_sign_in_principal_names_the_recovery() {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_only_the_principal_a_bind_was_issued_for_can_complete_it() {
     let _serial = DB_LOCK.lock().await;
     let (dsn, c, _t) = test_bank().await;
@@ -1033,7 +1030,7 @@ async fn key_column(c: &tokio_postgres::Client, id: &str, column: &str) -> Optio
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_passkey_sign_in_the_browser_abandons_still_signs_in_and_refunds() {
     let _serial = DB_LOCK.lock().await;
     let (dsn, c, _t) = test_bank().await;
@@ -1071,7 +1068,7 @@ async fn db_a_passkey_sign_in_the_browser_abandons_still_signs_in_and_refunds() 
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_challenge_the_browser_abandons_is_still_refunded() {
     let _serial = DB_LOCK.lock().await;
     let (dsn, c, _t) = test_bank().await;
@@ -1105,7 +1102,7 @@ async fn db_a_challenge_the_browser_abandons_is_still_refunded() {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_rebind_the_browser_abandons_still_signs_the_old_browsers_out() {
     let _serial = DB_LOCK.lock().await;
     let (dsn, c, _t) = test_bank().await;
@@ -1145,7 +1142,7 @@ async fn db_a_rebind_the_browser_abandons_still_signs_the_old_browsers_out() {
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_revoke_the_browser_abandons_still_signs_the_keys_browsers_out() {
     let _serial = DB_LOCK.lock().await;
     let (dsn, c, _t) = test_bank().await;

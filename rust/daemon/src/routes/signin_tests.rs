@@ -2,7 +2,7 @@
 //! after tests/test_console_signin.py: where a session resolves and where it
 //! must not (the near misses), the operator allowlist, staleness, and every
 //! refusal the routes give before the bank. The bank-backed flow is the
-//! `db_` test at the end (`PL_W1A_TEST_DSN`).
+//! `db_` tests at the end.
 
 use super::*;
 use crate::auth::{EnvTokens, StoredPrincipal};
@@ -730,13 +730,10 @@ async fn health_says_which_sign_ins_the_daemon_offers() {
 /// Issue, redeem at another loopback alias, use at once, list (with
 /// `current`), revoke, and the re-pair that signs a paired machine's
 /// session out: on the test bank.
-/// The test bank (`PL_W1A_TEST_DSN`) with its v59 tables; a missing bank or
+/// The test bank with its v59 tables; a missing bank or
 /// table panics, so a run without one cannot pass.
 async fn test_bank() -> (String, tokio_postgres::Client, tokio::task::JoinHandle<()>) {
-    let dsn = std::env::var("PL_W1A_TEST_DSN")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .expect("PL_W1A_TEST_DSN must name a disposable bank");
+    let dsn = crate::bank_for_tests::CURRENT.dsn();
     let (c, t) = db_connect(&dsn).await;
     let present: bool = c
         .query_one(
@@ -760,7 +757,7 @@ async fn db_connect(dsn: &str) -> (tokio_postgres::Client, tokio::task::JoinHand
 }
 
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_link_sign_in_list_and_revoke() {
     let (dsn, c, t) = test_bank().await;
     let browser = "rs59-browser-token";
@@ -948,7 +945,7 @@ async fn link_from(app: &Arc<App>, origin: &str) -> String {
 /// shown, bare or lower-cased), browser token or issuing token in any
 /// column of either table.
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_each_loopback_alias_redeems_and_only_hashes_are_stored() {
     let (dsn, c, t) = test_bank().await;
     let browsers = ["rs59-alias-browser-1", "rs59-alias-browser-2"];
@@ -1083,7 +1080,7 @@ where
 /// redemption is inside its transaction when the request is dropped) is
 /// still signed in: the session commits and the daemon's view holds it.
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_redemption_the_client_abandons_still_signs_in() {
     let (dsn, c, t) = test_bank().await;
     let browser = "rs59-abandoned-redeem-browser";
@@ -1152,7 +1149,7 @@ async fn db_a_redemption_the_client_abandons_still_signs_in() {
 /// revocation is inside its transaction when the request is dropped) still
 /// signs the session out: the revocation commits and the view drops it.
 #[tokio::test]
-#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
+#[ignore = "run by database_tests.py with a disposable PostgreSQL bank"]
 async fn db_a_revocation_the_client_abandons_still_signs_out() {
     let (dsn, c, t) = test_bank().await;
     let browser = "rs59-abandoned-revoke-browser";

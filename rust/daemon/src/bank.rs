@@ -595,10 +595,9 @@ mod startup_tests {
     }
 
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_seating_recovers_an_abandoned_writer_transaction() {
-        let Ok(dsn) = std::env::var("PL_PGS_WRITER_GUARD_DSN") else {
-            return;
-        };
+        let dsn = crate::bank_for_tests::WRITER_GUARD.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed
@@ -807,12 +806,11 @@ mod startup_tests {
     }
 
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_hydration_preserves_rows_vectors_and_seating_stamps() {
         // storage/sync.py:82-103,107-149; service.py:1174-1190.
         // startup_ci supplies a disposable database; no embedding model is loaded.
-        let Ok(dsn) = std::env::var("PL_PGS_MUTATION_DSN") else {
-            return;
-        };
+        let dsn = crate::bank_for_tests::HYDRATION.dsn();
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed

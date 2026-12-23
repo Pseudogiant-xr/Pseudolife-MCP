@@ -249,7 +249,7 @@ async fn board_session_bounds_every_statement() {
 /// bound or a looser one, and a tighter bound the database, role or DSN
 /// already set is kept.
 #[tokio::test]
-#[ignore = "needs a disposable board bank: PL_W2F_BOARD_DSN (pl_cf_w2f_*)"]
+#[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
 async fn board_statement_timeout_keeps_a_tighter_server_bound() {
     let dsn = crate::board::fixture_dsn::board_dsn();
     let sep = if dsn.contains('?') { '&' } else { '?' };

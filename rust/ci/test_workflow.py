@@ -43,7 +43,7 @@ RUST_CHECKS = (
     "Bind the selected Python interpreter for Rust fixtures",
     "Install the Python SDK fixture dependency",
     "Install pinned nextest in the runner temporary directory",
-    "Check formatting", "Check all targets", "Clippy", "Nextest",
+    "Check formatting", "Check all targets", "Clippy", "Nextest", "Check no database test can go quiet",
     "Check write-path harness targets",
     "Check all targets without default features", "Clippy without default features",
     "Nextest without default features",
@@ -62,6 +62,7 @@ RUST_CHECK_CONDITIONS = {
     "Clippy": f"${{{{ !cancelled() && {COMPILED} }}}}",
     "Check write-path harness targets": f"${{{{ !cancelled() && {SETUP_DONE} }}}}",
     "Nextest": f"${{{{ !cancelled() && {COMPILED} && {PDFIUM} }}}}",
+    "Check no database test can go quiet": f"${{{{ !cancelled() && {COMPILED} && {PDFIUM} }}}}",
     "Check all targets without default features": f"${{{{ !cancelled() && {SETUP_DONE} }}}}",
     "Clippy without default features": f"${{{{ !cancelled() && {COMPILED_NO_DEFAULT} }}}}",
     # Only the shim runs without default features, and it has no PDF tests.

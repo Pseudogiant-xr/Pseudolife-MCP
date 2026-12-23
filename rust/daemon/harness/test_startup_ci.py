@@ -35,10 +35,11 @@ def fake_run(command, *, env, **kwargs):
         assert command[3] in startup_ci.BANK_IDENTITY_CHECKS
         return subprocess.CompletedProcess(command, 0, "test result: ok. 1 passed; 0 failed\n", "")
     if "PL_SHADOW_REFRESH_DSN" in env:
-        assert env["PL_SHADOW_REFRESH_REQUIRED"] == "1"
+        assert command[1] == "--ignored"
         assert all(f in command for f in startup_ci.SHADOW_DB_FILTERS)
         return subprocess.CompletedProcess(
             command, 0, f"test result: ok. {startup_ci.SHADOW_DB_TESTS} passed; 0 failed\n", "")
+    assert command[1:3] == ["--ignored", "--exact"]
     if "PL_PGS_MUTATION_DSN" in env:
         return subprocess.CompletedProcess(command, 0, "1 passed\n", "")
     if env.get("PSEUDOLIFE_DAEMON_MUTANT") == "startup-skip-writer-guard":
@@ -226,8 +227,9 @@ class DatabaseTests(unittest.TestCase):
                 patch.object(database_tests.subprocess, "run", side_effect=run):
             result, _ = self.run_all(run_tests=database_tests.run_tests, binaries=(daemon, client))
         self.assertEqual([name for name, value in result.items() if not value["accepted"]], ["client_tests"])
-        self.assertEqual(set(result), {"bank_created", "bank_tests", "client_tests", "role_tests", "empty_tests",
-                                       "trace_tests", "writer_tests"})
+        self.assertEqual(set(result), {"daemon_without_a_database", "client_without_a_database", "bank_created",
+                                       "bank_tests", "client_tests", "role_tests", "empty_tests", "trace_tests",
+                                       "writer_tests"})
         missing = self.scratch / "absent"
         self.assertFalse(self.run_tests(libtest("a::one", "a::two"), binary=missing)[0]["accepted"])
 
@@ -243,6 +245,10 @@ class DatabaseTests(unittest.TestCase):
             seen.append((str(binary), tests, variable, dsn))
             return {"accepted": True}
 
+        def without_a_database(program, binary, env):
+            seen.append((str(binary), "none"))
+            return {"accepted": True}
+
         @contextlib.contextmanager
         def bank(pg, slice_id):
             yield slice_id
@@ -252,6 +258,7 @@ class DatabaseTests(unittest.TestCase):
             yield "roles"
 
         fakes = {"run_tests": run_tests, "bank": bank, "role_bank": role_bank,
+                 "without_a_database": without_a_database,
                  "writer_session": lambda binary, env: {"accepted": True},
                  **broken}
         with patch.multiple(database_tests, **fakes), patch("sys.stderr"), \
@@ -264,6 +271,7 @@ class DatabaseTests(unittest.TestCase):
     def test_every_group_runs_on_the_bank_it_needs(self):
         result, seen = self.run_all()
         self.assertEqual(seen, [
+            ("daemon", "none"), ("client", "none"),
             ("daemon", (database_tests.CREATE_BANK,), "PL_W1A_OPEN_DSN", "w1a"),
             ("daemon", database_tests.BANK_TESTS, "PL_W1A_TEST_DSN", "w1a"),
             ("client", database_tests.CLIENT_TESTS, "PL_W1A_TEST_DSN", "w1a"),
@@ -289,7 +297,8 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.run_all(writer_session=cut_off)
         self.assertEqual(set(json.loads(self.output.read_text(encoding="utf-8"))),
-                         {"bank_created", "bank_tests", "client_tests", "role_tests", "empty_tests", "trace_tests"})
+                         {"daemon_without_a_database", "client_without_a_database", "bank_created", "bank_tests",
+                          "client_tests", "role_tests", "empty_tests", "trace_tests"})
 
     def test_one_refused_group_fails_the_run(self):
         arguments = ["--rust-test-bin", "daemon", "--client-test-bin", "client", "--out", str(self.output)]
@@ -302,8 +311,7 @@ class DatabaseTests(unittest.TestCase):
 
 class StressProfileMatchesStartupCi(unittest.TestCase):
     """rust/ci/stress.py's shadow-refresh profile must give the tests what
-    startup CI gives them. A renamed variable would make every stressed test
-    return early, and an early return counts as run (#1333)."""
+    startup CI gives them, or every stressed test fails (#1333)."""
 
     def test_the_stress_profile_runs_and_feeds_the_tests_startup_ci_runs(self):
         sys.path.insert(0, str(HERE.parents[1] / "ci"))
@@ -313,11 +321,9 @@ class StressProfileMatchesStartupCi(unittest.TestCase):
         self.assertEqual(profile["fixture"]["dimension"], 1024)
         rust = HERE.parent / "src"
         sources = "".join((rust / name).read_text(encoding="utf-8")
-                          for name in ("shadow_tests.rs", "service_shadow_tests.rs"))
+                          for name in ("../../shared/bank_for_tests.rs", "service_shadow_tests.rs"))
         harness = (HERE / "startup_ci.py").read_text(encoding="utf-8")
-        flags = [name for name in profile["env"] if name.startswith("PL_SHADOW_")]
-        self.assertEqual(flags, ["PL_SHADOW_REFRESH_REQUIRED"])
-        for name in (profile["dsn_env"], *flags, profile["fixture"]["env"], profile["ort_env"]):
+        for name in (profile["dsn_env"], profile["fixture"]["env"], profile["ort_env"]):
             # Read by the Rust tests and set by startup CI under the same name.
             self.assertIn(f'"{name}"', sources, name)
             self.assertIn(name, harness, name)
