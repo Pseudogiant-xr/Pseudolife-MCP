@@ -2,8 +2,9 @@
 //! `ops/install.sh` and `ops/install.ps1` after they installed the native
 //! client. Not listed in `--help`: people run the installers, not these.
 //! Nothing here starts an interpreter, pip or pipx.
+pub(in crate::cli) mod antigravity;
 mod claude_desktop;
-mod codex_config;
+pub(in crate::cli) mod codex_config;
 mod codex_hooks;
 mod codex_token_copy;
 pub(in crate::cli) mod credentials;

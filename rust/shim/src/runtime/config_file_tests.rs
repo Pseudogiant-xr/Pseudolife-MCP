@@ -1,5 +1,14 @@
 use super::*;
 
+type Hook = Option<Box<dyn FnOnce()>>;
+thread_local! {
+    /// What another program does between the replacement and its check.
+    pub(super) static AFTER_REPLACE: std::cell::Cell<Hook> = const { std::cell::Cell::new(None) };
+}
+pub(crate) fn after_replace(save: impl FnOnce() + 'static) {
+    AFTER_REPLACE.set(Some(Box::new(save)));
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new() -> Self {
@@ -175,18 +184,21 @@ fn antigravity_retries_marker_cleanup_before_restarting_publication() {
     };
     let config_reader = reader(&path);
     let mut opened = false;
+    let placed = Cell::new(false);
     let error = write_checked(
         &path,
         b"before",
         b"after",
+        || Ok(()),
         || {
             MARKER_READER.set(Some(reader(&f.recovery().join(INTENT))));
             opened = true;
         },
         true,
+        &placed,
     )
     .unwrap_err();
-    assert!(opened);
+    assert!(opened && !placed.get());
     assert!(
         MARKER_READER.take().is_none(),
         "no marker delete denial observed"
@@ -207,17 +219,22 @@ fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one()
     let f = Fixture::new();
     let path = f.0.join("mcp_config.json");
     crate::board::state::atomic_create(&path, b"before").unwrap();
+    let placed = Cell::new(false);
     let error = write_checked(
         &path,
         b"before",
         b"after",
+        || Ok(()),
         || {
             assert!(check_antigravity_recovery(&path).is_err());
             fs::write(&path, b"concurrent edit").unwrap();
         },
         true,
+        &placed,
     )
     .unwrap_err();
+    // It stood there until the save that it displaced was put back.
+    assert!(placed.get());
     assert!(error.contains("Antigravity saved changes"), "{error}");
     assert_eq!(fs::read(&path).unwrap(), b"concurrent edit");
     check_antigravity_recovery(&path).unwrap();
@@ -228,6 +245,43 @@ fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one()
     restore_displaced(&path, &previous, b"after").unwrap();
     assert_eq!(fs::read(path).unwrap(), b"later save");
     assert_eq!(fs::read(previous).unwrap(), b"earlier save");
+}
+
+#[test]
+fn a_write_nobody_wants_any_more_leaves_the_file_and_no_marker() {
+    let f = Fixture::new();
+    let path = f.0.join("mcp_config.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    let placed = Cell::new(false);
+    let changed = || Err("changed".into());
+    let error = write_antigravity_if(&path, b"before", b"after", changed, &placed);
+    assert!(error.unwrap_err().starts_with("changed") && !placed.get());
+    assert_eq!(fs::read(&path).unwrap(), b"before");
+    check_antigravity_recovery(&path).unwrap();
+    write_antigravity(&path, b"before", b"after").unwrap();
+}
+
+#[test]
+fn a_save_right_after_the_replacement_leaves_nothing_to_recover() {
+    let f = Fixture::new();
+    let path = f.0.join("mcp_config.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    AFTER_REPLACE.set(Some(Box::new({
+        let path = path.clone();
+        move || fs::write(&path, b"later save").unwrap()
+    })));
+    let error = write_antigravity(&path, b"before", b"after").unwrap_err();
+    assert!(error.contains("newer content was preserved"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), b"later save");
+    assert_eq!(fs::read(f.recovery().join("previous")).unwrap(), b"before");
+    check_antigravity_recovery(&path).unwrap();
+    // A file that vanished is no save: that still needs its user.
+    AFTER_REPLACE.set(Some(Box::new({
+        let path = path.clone();
+        move || fs::remove_file(&path).unwrap()
+    })));
+    write_antigravity(&path, b"later save", b"after").unwrap_err();
+    assert!(check_antigravity_recovery(&path).is_err());
 }
 
 #[test]

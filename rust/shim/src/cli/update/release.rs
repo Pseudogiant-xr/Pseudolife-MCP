@@ -1226,6 +1226,10 @@ impl Update {
             if !self.o.unattended {
                 let healthy = before.as_ref().is_some_and(|h| h["status"] == "ok");
                 self.postgres_alone(&target, selected, healthy)?;
+                // An earlier run can have stopped after the daemon's step.
+                if !self.o.daemon_only {
+                    self.antigravity_alone();
+                }
             }
             return Ok(());
         }
