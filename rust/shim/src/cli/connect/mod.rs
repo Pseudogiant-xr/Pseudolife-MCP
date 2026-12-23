@@ -1185,7 +1185,7 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         sharing.dedup();
         if sharing.len() > 1
             && !report.warn(format!(
-                "{} clients ({}) will share one principal through this pairing code; invite one name per client (`pseudolife-mcp invite <name>` on the daemon host, then one `connect --code` per client with --client) to keep their writes apart",
+                "{} clients ({}) will share one principal through this pairing code; invite one name per client (`pseudolife-mcp invite <new name>` on the daemon host, then one `connect --code` per client with --client) to keep their writes apart",
                 sharing.len(),
                 sharing.join(", ")
             ))
@@ -1309,10 +1309,19 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
     if let Some(code) = &code {
         // The paired file is never in `created`, so no failure below removes
         // the only copy of a token the daemon now accepts.
+        // What this run is limited to, for the retry a lost reply asks for.
+        let mut selection = String::new();
+        if args.client.is_some() {
+            selection.push_str(&format!(" --client {}", selected.join(",")));
+        }
+        if let Some(leaving) = &ctx.leaving {
+            selection.push_str(&format!(" --leaving {leaving}"));
+        }
         let paired = match crate::cli::pairing::redeem_for_connect(
             &url,
             code,
             token_file.as_deref(),
+            &selection,
         )
         .await
         {

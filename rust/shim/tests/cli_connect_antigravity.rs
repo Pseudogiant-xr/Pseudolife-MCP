@@ -70,6 +70,8 @@ struct Daemon {
     after_check: Arc<Mutex<Option<Hook>>>,
     /// The daemon answers its health check and nothing over MCP.
     no_mcp: Arc<AtomicBool>,
+    /// It takes a pairing, and its reply is lost.
+    lost_pairing: Arc<AtomicBool>,
 }
 
 fn answer(id: &Value, method: &str) -> Value {
@@ -100,7 +102,8 @@ impl Daemon {
         let after_check = Arc::new(Mutex::new(None::<Hook>));
         let no_mcp = Arc::new(AtomicBool::new(false));
         let (after, check) = (after_write.clone(), after_check.clone());
-        let mute = no_mcp.clone();
+        let lost_pairing = Arc::new(AtomicBool::new(false));
+        let (mute, lost) = (no_mcp.clone(), lost_pairing.clone());
         let paired = Arc::new(Mutex::new(None));
         std::thread::spawn(move || {
             for stream in listener.incoming() {
@@ -108,6 +111,7 @@ impl Daemon {
                 let (record, hook, accepted) = (record.clone(), hook.clone(), accepted.clone());
                 let (paired, after) = (paired.clone(), after.clone());
                 let (check, mute) = (check.clone(), mute.clone());
+                let lost = lost.clone();
                 std::thread::spawn(move || {
                     let _ = Self::serve(
                         stream,
@@ -116,7 +120,7 @@ impl Daemon {
                         &paired,
                         &record,
                         [&hook, &after, &check],
-                        &mute,
+                        [&mute, &lost],
                     );
                 });
             }
@@ -128,6 +132,7 @@ impl Daemon {
             after_write,
             after_check,
             no_mcp,
+            lost_pairing,
         }
     }
 
@@ -138,7 +143,7 @@ impl Daemon {
         paired: &Mutex<Option<String>>,
         record: &Seen,
         [hook, after, check]: [&Mutex<Option<Hook>>; 3],
-        mute: &AtomicBool,
+        [mute, lost]: [&AtomicBool; 2],
     ) -> std::io::Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
         let mut line = String::new();
@@ -195,6 +200,9 @@ impl Daemon {
         } else if path == "/api/pair" {
             let text = String::from_utf8_lossy(&body);
             *paired.lock().unwrap() = text.split('"').nth(7).map(str::to_owned);
+            if lost.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             let answer = json!({"principal": "laptop", "tier": "writer", "bank": "b1"});
             (200, answer.to_string())
         } else if !allowed {
@@ -936,6 +944,10 @@ fn stop_before_antigravity(home: &Home, url: &str, args: &[&str]) -> Vec<String>
         .split_once("To finish it: pseudolife-mcp ")
         .unwrap();
     // The command, up to the note on where the code comes from.
+    assert!(
+        command.contains("(pseudolife-mcp invite <new name> on"),
+        "{command}"
+    );
     let command = command
         .split_once(" (")
         .map_or(command, |(command, _)| command);
@@ -1031,6 +1043,52 @@ fn an_unproven_entry_with_another_file_is_repaired_not_trusted() {
     let args = ["--token-file", &given, "--client", "antigravity", "--yes"];
     exits(&home.connect(&bank.url, &args), 0);
     borrowed(&home, &bank.url, &given, "fresh");
+}
+
+/// The bank takes the pairing and its reply is lost. The retry connect names
+/// is limited to the client the user named: the others keep their bank.
+#[test]
+fn the_retry_of_a_lost_pairing_changes_no_other_client() {
+    let bank = Daemon::start(true, &["claude"]);
+    bank.lost_pairing.store(true, Ordering::SeqCst);
+    let home = Home::with_antigravity();
+    let away = "http://127.0.0.1:9";
+    let own = home.token("own.token", "gravity");
+    let claude = home.token("claude.token", "claude");
+    home.install(away, &own);
+    let others = home.claude(away, &claude);
+    let before = std::fs::read(&others).unwrap();
+    let args = [
+        "connect",
+        &bank.url,
+        "--read-code",
+        "--yes",
+        "--leaving",
+        away,
+    ];
+    let lost = home.run(
+        &[&args[..], &["--client", "antigravity"]].concat(),
+        "ABCD-EFGH-JKMN\n",
+    );
+    exits(&lost, 4);
+    let told = err(&lost);
+    let (_, retry) = told.split_once("Re-run `pseudolife-mcp ").unwrap();
+    let (retry, _) = retry.split_once('`').unwrap();
+    let limited = format!("connect <url> --client antigravity --leaving {away} --token-file ");
+    assert!(retry.starts_with(&limited), "{retry}");
+    let retry = retry.replace("<url>", &bank.url);
+    let mut named: Vec<&str> = retry.split_whitespace().collect();
+    named.push("--yes");
+    exits(&home.run(&named, ""), 0);
+    assert_eq!(pair(&home.entry()).0, bank.url);
+    assert_eq!(std::fs::read(&others).unwrap(), before);
+    // A run for every client names no selection, as before.
+    let all = home.run(&args, "ABCD-EFGH-JKMN\n");
+    exits(&all, 4);
+    assert!(
+        err(&all).contains(&format!("connect <url> --leaving {away} --token-file ")),
+        "{all:?}"
+    );
 }
 
 /// A bank without tokens cannot pair: its command works without a code.

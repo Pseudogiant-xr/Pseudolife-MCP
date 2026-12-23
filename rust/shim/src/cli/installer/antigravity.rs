@@ -362,7 +362,7 @@ pub(in crate::cli) fn connect_command(url: &str, file: Option<&Path>) -> String 
             crate::cli::update::seams::quote(&file.to_string_lossy())
         ),
         None => format!(
-            "pseudolife-mcp connect {url} --read-code --client antigravity (pseudolife-mcp invite <name> on the bank's host prints the code)"
+            "pseudolife-mcp connect {url} --read-code --client antigravity (pseudolife-mcp invite <new name> on the bank's host prints the code)"
         ),
     }
 }
