@@ -30,10 +30,10 @@
     "docs/guide/coordination-recovery.md": "373efcacbd8718cf1ff6c403d162c084377c805ba3a68165a2b3fa54b9729f15",
     "docs/guide/dreaming.md": "f15f8d09acecca1842bceb6d2396f2c30cae2b71d240673ecfe91d131e1fe5b8",
     "docs/guide/episodes.md": "d8d17a3661d7a100ecaf3b8a9940f9cedb9a599b50089b713c5705ffc5ebb16b",
-    "docs/guide/install-and-move.md": "56d7e32b8478bd08512d4a76dd66b1d5aa57d0753e95e87dc37d1fd4a0faf059",
+    "docs/guide/install-and-move.md": "da2d2d146d45e8b803a5f3cad64f1e5aacab3cff1eae20ea4cec6d89a3fc84bb",
     "docs/guide/memory-model.md": "42e0c50b1ead11abaaeb5cc7a6ea441ad10a6ed7bc0c15abe866316805989d1a",
-    "docs/guide/providers.md": "8c6c0db0e075ca33863826f4092b61240551e73acc3afd2d1188ad3b3a7860c0",
-    "docs/guide/remote-bank.md": "ad4580e57b03f8c70a8830808d5c9efe145c6b46326b4b331d05bd548f181536",
+    "docs/guide/providers.md": "72b6c49ca544e046d42d7e4c7a0807868207e06e5dfbbcfbfb646bbd3e745e08",
+    "docs/guide/remote-bank.md": "45cd37654dbe0f44afb4fc692e435d77a3f6a68cc7342b32d7fcf82f5b950ada",
     "docs/guide/retrieval.md": "4a03c73e9787c6dc62988673ee398f13bc582a6756d0e1544c1af9491971f96e",
     "docs/guide/security-posture.md": "5a1975f7ce7f0761170dac8178b27e55f1d847f645e0963e08166632c2255db4",
     "docs/guide/tunnels.md": "5de3f726866cd069ae496dfd38b8e53fc3d4a911b73951102e698f2ad2cff67a",
@@ -273,8 +273,8 @@
     "ops/install-hook-native.sh": "5086669d70e5998d2c4032f3d45a535c49faa0eea903842b6cc034badc0d53e4",
     "ops/install-hook.ps1": "451b86b1d1c982a760e4f4b35fb1dffd223db4b6f9d64df05e4b6f699ca83b91",
     "ops/install-hook.sh": "5b72602e5494c74511b7ecc554e22174a656c913d9fe174a95622fa937e7220a",
-    "ops/install-native.ps1": "460596467aa5424f87e2b4f02611380ee33acf464fc200d2e7847e1d80e839d6",
-    "ops/install-native.sh": "3cf9ea4404cda9ced2d9ab2e6e8ce93228d6b21625810db809e8cc1d8071521b",
+    "ops/install-native.ps1": "096f08ab51104682f8ce58d5d252cf8e4cbb9360d103b13b7e9df404d740f41b",
+    "ops/install-native.sh": "aecb24ae4ed2dc93065ca0ea47a3edc545524dcb8d9357efa26eae946460218d",
     "ops/install-shim-autostart.ps1": "429ab04f2a807002417120c4466cf0a74ab9d6f826cddee8a6fd88d6db15bb17",
     "ops/install-shim-autostart.sh": "78a5b975bee7d2d5647f1853c99aae7fe8db50d6716dfa32d82d2a260f621ea8",
     "ops/install-worktree-retention.ps1": "11f4931b6d73012b2965a1cee2cc648eb6b0e0e33cfc8d7f598fe2b9b7a9ec00",
@@ -460,7 +460,7 @@
     "rust/shim/src/cli/installer/codex_hooks/trust.rs": "3ae2e511d6d5d6bd69088560e9ca2b9b5613565105dbfa2e58c59ca7d9c6e813",
     "rust/shim/src/cli/installer/codex_hooks/verify.rs": "8e4c7d5f66f063daed3891ed70e8af516c5ba654d7dcf246e96f33e0d97e98d6",
     "rust/shim/src/cli/installer/codex_token_copy.rs": "a190625752039b5bcb47f99c9e4b432965f20414a8caf31ad16d9cf7f5a9c548",
-    "rust/shim/src/cli/installer/credentials.rs": "12e88519ad96ef2ec18f680d964cccf9063409474e4f29c43757ab017f40f0ba",
+    "rust/shim/src/cli/installer/credentials.rs": "78383e8aa02659bf09cdc64010137a4ba452ef867e164a8adc904fad961bc499",
     "rust/shim/src/cli/installer/engine.rs": "b2e0a6809dc9a009bfd9cf126a8d4faacbc48d1f4e63ab7fb528c3fa76a21826",
     "rust/shim/src/cli/installer/fake_codex.rs": "c0577aac2fe75cd3cf5e20321542c5e1065ef44e9eb5befddf945dc75a905ff5",
     "rust/shim/src/cli/installer/helpers.rs": "c2f27418996e068371f380284cd68a13afa5c3097a7956a3a5f8c1255552860b",
@@ -647,7 +647,7 @@
     "rust/shim/src/runtime/launch.rs": "70cdde657df6acabd2e3891bede56b2eb2cacb5f49015585c3750fa9f9f6fd38",
     "rust/shim/src/runtime/mod.rs": "3c19a3fa52e0d09de3ef886dcb9b3db2972c478ebc805809b74dd0ad37320bb8",
     "rust/shim/src/runtime/prune.rs": "c2610a98a26bf113671d89d600662c3aad08e074a5ca2d1e1b1e9113fd146ff1",
-    "rust/shim/src/runtime/registrations.rs": "7d2f37e98039a939fcea1d4577453f424cd67eff5afdf2b207c8e6560cf7ae41",
+    "rust/shim/src/runtime/registrations.rs": "8563f4753269bf857ae8fda6b063b39e33cecb1fb5f65106a62fcdce2c39198f",
     "rust/shim/src/runtime/tests.rs": "13c2ca14c65fb201fc6cd7ee7d49d26f64324f6fcfd45c9847b0b7bda3d566f5",
     "rust/shim/src/sent_config.rs": "03cb07c81b860fe1f90cb823c67720a00a76c45b7d4520203198875d9b614387",
     "rust/shim/src/sent_json.rs": "6986f9f3fdabeb695c12a5b2e6d0e6e72a19288f4eaa284b8287f9d8709db5cc",
@@ -794,7 +794,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:716",
+          "location": "docs/guide/install-and-move.md:717",
           "shape": {
             "argv_source": "backup --out \"$HOME/pseudolife-backups\"",
             "channel": "argv",
@@ -942,7 +942,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:661",
+          "location": "docs/guide/install-and-move.md:662",
           "shape": {
             "argv_source": "backup",
             "channel": "argv",
@@ -953,7 +953,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1323",
+          "location": "docs/guide/remote-bank.md:1334",
           "shape": {
             "argv_source": "backup",
             "channel": "argv",
@@ -2191,7 +2191,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1075",
+          "location": "docs/guide/remote-bank.md:1085",
           "shape": {
             "argv_source": "connect <target-url> --token-file <target-token-file> --yes",
             "channel": "argv",
@@ -2211,7 +2211,24 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1292",
+          "location": "docs/guide/remote-bank.md:1220",
+          "shape": {
+            "argv_source": "connect <target-url> --yes",
+            "channel": "argv",
+            "complete": false,
+            "expression": "<target-url> --yes",
+            "omitted_optional": null,
+            "parameters": {
+              "--yes": {
+                "literal": true
+              }
+            }
+          }
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/remote-bank.md:1302",
           "shape": {
             "argv_source": "connect <daemon-url> --read-code",
             "channel": "argv",
@@ -2228,7 +2245,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:678",
+          "location": "docs/guide/remote-bank.md:686",
           "shape": {
             "argv_source": "connect <url> --client claude-code --token-file ~/.pseudolife-mcp/claude-code.token",
             "channel": "argv",
@@ -2248,7 +2265,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:679",
+          "location": "docs/guide/remote-bank.md:687",
           "shape": {
             "argv_source": "connect <url> --client codex --token-file ~/.pseudolife-mcp/codex.token",
             "channel": "argv",
@@ -2397,7 +2414,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3925",
+          "location": "ops/install-native.ps1:3927",
           "shape": {
             "argv_source": "connect did not re-point it (see its lines above for why). Set PSEUDOLIFE_MCP_DAEMON_URL=$clientDaemonUrl and PSEUDOLIFE_MCP_TOKEN_FILE=$claudeTokenFile in the entry it names.\"",
             "channel": "argv",
@@ -2520,7 +2537,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4095",
+          "location": "ops/install-native.sh:4096",
           "shape": {
             "argv_source": "connect did not re-point it (see its lines above for why). Set PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE=$CLAUDE_TOKEN_FILE in the entry it names.\"",
             "channel": "argv",
@@ -2634,7 +2651,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:570",
+          "location": "docs/guide/install-and-move.md:571",
           "shape": {
             "argv_source": "connect http://127.0.0.1:8765 \\",
             "channel": "argv",
@@ -2645,20 +2662,9 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1209",
-          "shape": {
-            "argv_source": "connect",
-            "channel": "argv",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {}
-          }
-        },
-        {
-          "evidence": "documented",
           "location": "docs/guide/remote-bank.md:262",
           "shape": {
-            "argv_source": "connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point every client",
+            "argv_source": "connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point the registered clients",
             "channel": "argv",
             "complete": true,
             "omitted_optional": null,
@@ -2671,7 +2677,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:509",
+          "location": "docs/guide/remote-bank.md:515",
           "shape": {
             "argv_source": "connect",
             "channel": "argv",
@@ -2682,7 +2688,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:652",
+          "location": "docs/guide/remote-bank.md:659",
           "shape": {
             "argv_source": "connect http://100.64.0.2:8765 --dry-run   # the plan; writes nothing, sends no token",
             "channel": "argv",
@@ -2697,7 +2703,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:653",
+          "location": "docs/guide/remote-bank.md:660",
           "shape": {
             "argv_source": "connect http://100.64.0.2:8765             # asks once, then applies",
             "channel": "argv",
@@ -3229,7 +3235,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:641",
+          "location": "docs/guide/install-and-move.md:642",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -3262,7 +3268,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:311",
+          "location": "docs/guide/remote-bank.md:314",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -3273,7 +3279,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:637",
+          "location": "docs/guide/remote-bank.md:644",
           "shape": {
             "argv_source": "doctor",
             "channel": "argv",
@@ -3881,7 +3887,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:339",
+          "location": "docs/guide/remote-bank.md:342",
           "shape": {
             "argv_source": "export",
             "channel": "argv",
@@ -4555,7 +4561,20 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1291",
+          "location": "docs/guide/providers.md:879",
+          "shape": {
+            "argv_source": "invite <new-name>",
+            "channel": "argv",
+            "complete": false,
+            "expression": "<new-name>",
+            "omitted_optional": null,
+            "parameters": {}
+          }
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/remote-bank.md:1301",
           "shape": {
             "argv_source": "invite <name>",
             "channel": "argv",
@@ -4568,7 +4587,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:422",
+          "location": "docs/guide/remote-bank.md:425",
           "shape": {
             "argv_source": "invite <name>",
             "channel": "argv",
@@ -4581,7 +4600,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:520",
+          "location": "docs/guide/remote-bank.md:527",
           "shape": {
             "argv_source": "invite <name>",
             "channel": "argv",
@@ -4785,7 +4804,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4446",
+          "location": "ops/install-native.ps1:4448",
           "shape": {
             "argv_source": "invite <name> on the daemon's host and $updCmd connect $PairingHintUrl --read-code here. A machine paired with invite, or given a token no other machine uses, already has its own: nothing to do.\"",
             "channel": "argv",
@@ -4940,7 +4959,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4676",
+          "location": "ops/install-native.sh:4677",
           "shape": {
             "argv_source": "invite <name> on the daemon's host and $upd_cmd connect $PAIRING_HINT_URL --read-code here. A machine paired with invite, or given a token no other machine uses, already has its own: nothing to do.\"",
             "channel": "argv",
@@ -5236,7 +5255,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:489",
+          "location": "docs/guide/remote-bank.md:495",
           "shape": {
             "argv_source": "invite",
             "channel": "argv",
@@ -6089,7 +6108,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1237",
+          "location": "docs/guide/remote-bank.md:1247",
           "shape": {
             "argv_source": "move --to <target> --resume",
             "channel": "argv",
@@ -6109,7 +6128,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:849",
+          "location": "docs/guide/remote-bank.md:859",
           "shape": {
             "argv_source": "move --release-target <move id>",
             "channel": "argv",
@@ -6884,7 +6903,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1021",
+          "location": "docs/guide/remote-bank.md:1031",
           "shape": {
             "argv_source": "move --to user@box --dry-run   # the plan; changes nothing",
             "channel": "argv",
@@ -6902,7 +6921,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1022",
+          "location": "docs/guide/remote-bank.md:1032",
           "shape": {
             "argv_source": "move --to user@box             # confirms the move and any new exposure",
             "channel": "argv",
@@ -6917,7 +6936,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1057",
+          "location": "docs/guide/remote-bank.md:1067",
           "shape": {
             "argv_source": "move --to user@box --target-release \\",
             "channel": "argv",
@@ -6935,7 +6954,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:760",
+          "location": "docs/guide/remote-bank.md:769",
           "shape": {
             "argv_source": "move",
             "channel": "argv",
@@ -6946,7 +6965,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:765",
+          "location": "docs/guide/remote-bank.md:774",
           "shape": {
             "argv_source": "move --to",
             "channel": "argv",
@@ -6961,7 +6980,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:833",
+          "location": "docs/guide/remote-bank.md:843",
           "shape": {
             "argv_source": "move",
             "channel": "argv",
@@ -6972,7 +6991,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:892",
+          "location": "docs/guide/remote-bank.md:902",
           "shape": {
             "argv_source": "move --release-target",
             "channel": "argv",
@@ -7007,7 +7026,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:425",
+          "location": "docs/guide/remote-bank.md:428",
           "shape": {
             "argv_source": "pair <url> --read-code",
             "channel": "argv",
@@ -7731,7 +7750,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3476",
+          "location": "ops/install-native.ps1:3478",
           "shape": {
             "argv_source": "shim installation did not yield a usable executable - Claude Desktop not wired. Re-run once the native client installs.\"",
             "channel": "argv",
@@ -7744,7 +7763,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3508",
+          "location": "ops/install-native.ps1:3510",
           "shape": {
             "argv_source": "shim (claude_desktop_config.json) - fully quit and relaunch Desktop to load it.\"",
             "channel": "argv",
@@ -7757,7 +7776,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3643",
+          "location": "ops/install-native.ps1:3645",
           "shape": {
             "argv_source": "shim - per-session identity (a Codex session no longer inherits a concurrent Claude session's episode).\"",
             "channel": "argv",
@@ -7770,7 +7789,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3801",
+          "location": "ops/install-native.ps1:3803",
           "shape": {
             "argv_source": "shim - per-session identity.\"",
             "channel": "argv",
@@ -7783,7 +7802,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3953",
+          "location": "ops/install-native.ps1:3955",
           "shape": {
             "argv_source": "shim - per-session identity (required for correct episodes with concurrent sessions).\"",
             "channel": "argv",
@@ -7796,7 +7815,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3958",
+          "location": "ops/install-native.ps1:3960",
           "shape": {
             "argv_source": "shim (see warnings above), and a remote daemon needs it: an HTTP registration cannot carry the token file. Fix that and re-run.\"",
             "channel": "argv",
@@ -7809,7 +7828,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4219",
+          "location": "ops/install-native.ps1:4221",
           "shape": {
             "argv_source": "shim , which is unavailable (see above).\"",
             "channel": "argv",
@@ -7822,7 +7841,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4513",
+          "location": "ops/install-native.ps1:4515",
           "shape": {
             "argv_source": "shim is unavailable (see above), so automatic client updates were not set up: run pseudolife-mcp update --schedule $time --daemon-url $url once it is installed.\"",
             "channel": "argv",
@@ -7898,7 +7917,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3596",
+          "location": "ops/install-native.sh:3597",
           "shape": {
             "argv_source": "shim installation did not yield a usable executable — Claude Desktop not wired. Re-run once the native client installs.\"",
             "channel": "argv",
@@ -7911,7 +7930,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3632",
+          "location": "ops/install-native.sh:3633",
           "shape": {
             "argv_source": "shim (claude_desktop_config.json) — fully quit and relaunch Desktop to load it.\"",
             "channel": "argv",
@@ -7924,7 +7943,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3780",
+          "location": "ops/install-native.sh:3781",
           "shape": {
             "argv_source": "shim — per-session identity (a Codex session no longer inherits a concurrent Claude session's episode).\"",
             "channel": "argv",
@@ -7937,7 +7956,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3955",
+          "location": "ops/install-native.sh:3956",
           "shape": {
             "argv_source": "shim — per-session identity.\"",
             "channel": "argv",
@@ -7950,7 +7969,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4125",
+          "location": "ops/install-native.sh:4126",
           "shape": {
             "argv_source": "shim — per-session identity (required for correct episodes with concurrent sessions).\"",
             "channel": "argv",
@@ -7963,7 +7982,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4128",
+          "location": "ops/install-native.sh:4129",
           "shape": {
             "argv_source": "shim is unavailable (see the message above), and a remote daemon needs it: an HTTP registration cannot carry the token file. Fix that and re-run.\"",
             "channel": "argv",
@@ -7976,7 +7995,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4473",
+          "location": "ops/install-native.sh:4474",
           "shape": {
             "argv_source": "shim , which is unavailable (see above).\" >&2",
             "channel": "argv",
@@ -7989,7 +8008,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4746",
+          "location": "ops/install-native.sh:4747",
           "shape": {
             "argv_source": "shim is unavailable (see above), so automatic client updates were not set up: run pseudolife-mcp update --schedule $sched_time --daemon-url $sched_url once it is installed.\" >&2",
             "channel": "argv",
@@ -8413,7 +8432,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:650",
+          "location": "docs/guide/install-and-move.md:651",
           "shape": {
             "argv_source": "update --env-file \"$HOME/pseudolife-stack/.env\"",
             "channel": "argv",
@@ -8430,7 +8449,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:688",
+          "location": "docs/guide/install-and-move.md:689",
           "shape": {
             "argv_source": "update --env-file \"$HOME/pseudolife-stack/.env\"",
             "channel": "argv",
@@ -8447,7 +8466,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:701",
+          "location": "docs/guide/install-and-move.md:702",
           "shape": {
             "argv_source": "update --clients-only --tag <that-version>",
             "channel": "argv",
@@ -8490,7 +8509,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:387",
+          "location": "docs/guide/remote-bank.md:390",
           "shape": {
             "argv_source": "update --env-file <bearer-file> --tag <version> --reinstall --daemon-only --allow-auth-change",
             "channel": "argv",
@@ -8519,7 +8538,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:569",
+          "location": "docs/guide/remote-bank.md:576",
           "shape": {
             "argv_source": "update --schedule 04:30 --daemon-url <url>",
             "channel": "argv",
@@ -8769,7 +8788,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4188",
+          "location": "ops/install-native.ps1:4190",
           "shape": {
             "argv_source": "update keeps it\" }",
             "channel": "argv",
@@ -8782,7 +8801,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4519",
+          "location": "ops/install-native.ps1:4521",
           "shape": {
             "argv_source": "update --schedule installs the client job only from one; re-run the installer once the runtime installs to be offered them.\"",
             "channel": "argv",
@@ -8799,7 +8818,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4526",
+          "location": "ops/install-native.ps1:4528",
           "shape": {
             "argv_source": "update --schedule here would install the daemon host's job rather than the client's; once that container is removed (docker rm $ClientScheduleContainer keeps its volumes and bank), $command sets them up.\"",
             "channel": "argv",
@@ -8816,7 +8835,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4559",
+          "location": "ops/install-native.ps1:4561",
           "shape": {
             "argv_source": "update --unattended, which moves the shim and plugin to the release the daemon at $url runs, never past it. Set it up? [y/N]\"",
             "channel": "argv",
@@ -8829,7 +8848,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4568",
+          "location": "ops/install-native.ps1:4570",
           "shape": {
             "argv_source": "update --schedule $time --daemon-url $url",
             "channel": "argv",
@@ -8972,7 +8991,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4442",
+          "location": "ops/install-native.sh:4443",
           "shape": {
             "argv_source": "update keeps it\"",
             "channel": "argv",
@@ -8985,7 +9004,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4752",
+          "location": "ops/install-native.sh:4753",
           "shape": {
             "argv_source": "update --schedule installs the client job only from one; re-run the installer once the runtime installs to be offered them.\"",
             "channel": "argv",
@@ -9002,7 +9021,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4760",
+          "location": "ops/install-native.sh:4761",
           "shape": {
             "argv_source": "update --schedule here would install the daemon host's job rather than the client's; once that container is removed (docker rm $CLIENT_SCHEDULE_CONTAINER keeps its volumes and bank), $sched_cmd sets them up.\"",
             "channel": "argv",
@@ -9019,7 +9038,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4794",
+          "location": "ops/install-native.sh:4795",
           "shape": {
             "argv_source": "update --unattended, which moves the shim and plugin to the release the daemon at $sched_url runs, never past it. Set it up? [y/N]: \" ||",
             "channel": "argv",
@@ -9032,7 +9051,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4805",
+          "location": "ops/install-native.sh:4806",
           "shape": {
             "argv_source": "update --schedule \"$sched_time\" --daemon-url \"$sched_url\" </dev/null",
             "channel": "argv",
@@ -10963,7 +10982,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:606",
+          "location": "docs/guide/install-and-move.md:607",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11107,7 +11126,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:331",
+          "location": "docs/guide/remote-bank.md:334",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11118,7 +11137,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:561",
+          "location": "docs/guide/remote-bank.md:568",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -11129,7 +11148,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:773",
+          "location": "docs/guide/remote-bank.md:782",
           "shape": {
             "argv_source": "update",
             "channel": "argv",
@@ -12538,7 +12557,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:293",
+          "location": "docs/guide/remote-bank.md:296",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12554,7 +12573,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:403",
+          "location": "docs/guide/remote-bank.md:406",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12570,7 +12589,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:409",
+          "location": "docs/guide/remote-bank.md:412",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12582,7 +12601,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:410",
+          "location": "docs/guide/remote-bank.md:413",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -12597,7 +12616,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:642",
+          "location": "docs/guide/remote-bank.md:649",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -13454,7 +13473,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:403",
+          "location": "docs/guide/remote-bank.md:406",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -13467,7 +13486,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:642",
+          "location": "docs/guide/remote-bank.md:649",
           "shape": {
             "channel": "config",
             "complete": false,
@@ -13676,7 +13695,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:410",
+          "location": "docs/guide/remote-bank.md:413",
           "shape": {
             "channel": "config",
             "complete": true,
@@ -28816,7 +28835,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3907",
+          "location": "ops/install-native.ps1:3909",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28831,7 +28850,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3949",
+          "location": "ops/install-native.ps1:3951",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28846,7 +28865,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4073",
+          "location": "ops/install-native.sh:4074",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -28861,7 +28880,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4117",
+          "location": "ops/install-native.sh:4118",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -32928,7 +32947,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1319",
+          "location": "docs/guide/remote-bank.md:1330",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33055,6 +33074,98 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
+          "location": "ops/install-native.ps1:3498",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "ops/install-native.ps1:3499",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
+          "location": "ops/install-native.sh:3620",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "reference",
+            "omitted_optional": null,
+            "parameters": {}
+          },
+          "usage": "reference"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.ps1:3495",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "Get-DesktopTokensSource"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.ps1:3508",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "$null"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.sh:3626",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "\"$tokens_source\""
+              }
+            }
+          },
+          "usage": "assignment"
+        }
+      ]
+    },
+    {
+      "id": "environment:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE",
+      "kind": "environment",
+      "name": "PSEUDOLIFE_DESKTOP_TOKEN_SOURCE",
+      "optional_parameters": null,
+      "producers": [
+        {
+          "dynamic": "unresolved",
+          "evidence": "static",
           "location": "ops/install-native.ps1:3496",
           "shape": {
             "channel": "environment",
@@ -33081,7 +33192,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3619",
+          "location": "ops/install-native.sh:3618",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -33093,14 +33204,14 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3493",
+          "location": "ops/install-native.ps1:3494",
           "shape": {
             "channel": "environment",
             "complete": true,
             "omitted_optional": null,
             "parameters": {
               "value": {
-                "expression": "Get-DesktopTokensSource"
+                "expression": "Get-DesktopTokenSource"
               }
             }
           },
@@ -33108,7 +33219,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3506",
+          "location": "ops/install-native.ps1:3507",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -33124,98 +33235,6 @@
         {
           "evidence": "static",
           "location": "ops/install-native.sh:3625",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "\"$tokens_source\""
-              }
-            }
-          },
-          "usage": "assignment"
-        }
-      ]
-    },
-    {
-      "id": "environment:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE",
-      "kind": "environment",
-      "name": "PSEUDOLIFE_DESKTOP_TOKEN_SOURCE",
-      "optional_parameters": null,
-      "producers": [
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "ops/install-native.ps1:3494",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "ops/install-native.ps1:3495",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
-          "location": "ops/install-native.sh:3617",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "evidence": "static",
-          "location": "ops/install-native.ps1:3492",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "Get-DesktopTokenSource"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
-          "location": "ops/install-native.ps1:3505",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "$null"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
-          "location": "ops/install-native.sh:3624",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -33788,7 +33807,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:580",
+          "location": "docs/guide/install-and-move.md:581",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34071,7 +34090,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:578",
+          "location": "docs/guide/install-and-move.md:579",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34084,7 +34103,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:589",
+          "location": "docs/guide/install-and-move.md:590",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -34097,7 +34116,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:596",
+          "location": "docs/guide/install-and-move.md:597",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35857,7 +35876,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:579",
+          "location": "docs/guide/install-and-move.md:580",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -35870,7 +35889,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:591",
+          "location": "docs/guide/install-and-move.md:592",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36083,7 +36102,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:597",
+          "location": "docs/guide/install-and-move.md:598",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36699,7 +36718,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:659",
+          "location": "docs/guide/install-and-move.md:660",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36712,7 +36731,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:699",
+          "location": "docs/guide/install-and-move.md:700",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36725,7 +36744,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/install-and-move.md:704",
+          "location": "docs/guide/install-and-move.md:705",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -36983,7 +37002,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:4357",
+          "location": "ops/install-native.ps1:4359",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -36998,7 +37017,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:4365",
+          "location": "ops/install-native.ps1:4367",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -37043,7 +37062,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4599",
+          "location": "ops/install-native.sh:4600",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -38115,7 +38134,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/providers.md:854",
+          "location": "docs/guide/providers.md:861",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38128,7 +38147,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:502",
+          "location": "docs/guide/remote-bank.md:508",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38137,24 +38156,6 @@
             "parameters": {}
           },
           "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:589",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "<url> \\",
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "<url>",
-                "placeholder": true
-              }
-            }
-          },
-          "usage": "assignment-example"
         },
         {
           "dynamic": "unresolved",
@@ -38177,7 +38178,25 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:620",
+          "location": "docs/guide/remote-bank.md:603",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "<url> \\",
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "<url>",
+                "placeholder": true
+              }
+            }
+          },
+          "usage": "assignment-example"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/remote-bank.md:627",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38190,7 +38209,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:688",
+          "location": "docs/guide/remote-bank.md:696",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38203,7 +38222,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:692",
+          "location": "docs/guide/remote-bank.md:700",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38515,7 +38534,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3519",
+          "location": "ops/install-native.ps1:3521",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -38697,7 +38716,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3644",
+          "location": "ops/install-native.sh:3645",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -39152,19 +39171,6 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/credentials.rs:628",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
           "location": "rust/shim/src/cli/lease/board.rs:381",
           "shape": {
             "channel": "environment",
@@ -39339,7 +39345,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/providers.md:901",
+          "location": "docs/guide/providers.md:929",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39429,21 +39435,6 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3637",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "$codexCredentialUrl"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
           "location": "ops/install-native.ps1:3639",
           "shape": {
             "channel": "environment",
@@ -39459,7 +39450,22 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3797",
+          "location": "ops/install-native.ps1:3641",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "$codexCredentialUrl"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.ps1:3799",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39474,22 +39480,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3907",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "$clientDaemonUrl"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
-          "location": "ops/install-native.ps1:3925",
+          "location": "ops/install-native.ps1:3909",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39519,7 +39510,22 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3949",
+          "location": "ops/install-native.ps1:3929",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "$clientDaemonUrl"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.ps1:3951",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39624,7 +39630,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3769",
+          "location": "ops/install-native.sh:3770",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39639,7 +39645,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3771",
+          "location": "ops/install-native.sh:3772",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39654,7 +39660,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3947",
+          "location": "ops/install-native.sh:3948",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39669,7 +39675,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4072",
+          "location": "ops/install-native.sh:4073",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39684,7 +39690,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4095",
+          "location": "ops/install-native.sh:4096",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39699,7 +39705,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4097",
+          "location": "ops/install-native.sh:4098",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39714,7 +39720,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4117",
+          "location": "ops/install-native.sh:4118",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -39976,7 +39982,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:335",
+          "location": "docs/guide/remote-bank.md:338",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43004,7 +43010,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3630",
+          "location": "ops/install-native.ps1:3632",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43017,7 +43023,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3793",
+          "location": "ops/install-native.ps1:3795",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43030,7 +43036,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3940",
+          "location": "ops/install-native.ps1:3942",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43056,7 +43062,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3762",
+          "location": "ops/install-native.sh:3763",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43069,7 +43075,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3943",
+          "location": "ops/install-native.sh:3944",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43082,7 +43088,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4110",
+          "location": "ops/install-native.sh:4111",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -43366,7 +43372,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/providers.md:853",
+          "location": "docs/guide/providers.md:860",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43381,7 +43387,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/providers.md:868",
+          "location": "docs/guide/providers.md:896",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43396,7 +43402,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/providers.md:900",
+          "location": "docs/guide/providers.md:928",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43426,21 +43432,6 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:587",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "literal": "1"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "documented",
           "location": "docs/guide/remote-bank.md:594",
           "shape": {
             "channel": "environment",
@@ -43456,7 +43447,22 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:625",
+          "location": "docs/guide/remote-bank.md:601",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "literal": "1"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "documented",
+          "location": "docs/guide/remote-bank.md:632",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43471,7 +43477,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:662",
+          "location": "docs/guide/remote-bank.md:669",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43696,22 +43702,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3613",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "literal": "1"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
-          "location": "ops/install-native.ps1:3637",
+          "location": "ops/install-native.ps1:3615",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43756,7 +43747,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3646",
+          "location": "ops/install-native.ps1:3643",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43771,7 +43762,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3764",
+          "location": "ops/install-native.ps1:3648",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43786,7 +43777,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3797",
+          "location": "ops/install-native.ps1:3766",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43816,7 +43807,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3803",
+          "location": "ops/install-native.ps1:3801",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43831,7 +43822,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3890",
+          "location": "ops/install-native.ps1:3805",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43846,7 +43837,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3949",
+          "location": "ops/install-native.ps1:3892",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43876,7 +43867,22 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3955",
+          "location": "ops/install-native.ps1:3953",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "literal": "1"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.ps1:3957",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43936,7 +43942,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3744",
+          "location": "ops/install-native.sh:3745",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43951,7 +43957,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3769",
+          "location": "ops/install-native.sh:3770",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43966,7 +43972,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3771",
+          "location": "ops/install-native.sh:3772",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43981,7 +43987,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3773",
+          "location": "ops/install-native.sh:3774",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -43996,7 +44002,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3777",
+          "location": "ops/install-native.sh:3778",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44011,7 +44017,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3911",
+          "location": "ops/install-native.sh:3912",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44026,7 +44032,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3947",
+          "location": "ops/install-native.sh:3948",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44041,7 +44047,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3949",
+          "location": "ops/install-native.sh:3950",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44056,7 +44062,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3952",
+          "location": "ops/install-native.sh:3953",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44071,7 +44077,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4053",
+          "location": "ops/install-native.sh:4054",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44086,7 +44092,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4117",
+          "location": "ops/install-native.sh:4118",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44101,7 +44107,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4119",
+          "location": "ops/install-native.sh:4120",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44116,7 +44122,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4122",
+          "location": "ops/install-native.sh:4123",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44146,7 +44152,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/credentials.rs:623",
+          "location": "rust/shim/src/cli/installer/credentials.rs:639",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -44625,7 +44631,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1182",
+          "location": "docs/guide/remote-bank.md:1192",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -44638,7 +44644,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:288",
+          "location": "docs/guide/remote-bank.md:291",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -44651,7 +44657,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:375",
+          "location": "docs/guide/remote-bank.md:378",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45432,7 +45438,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1102",
+          "location": "docs/guide/remote-bank.md:1112",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45445,7 +45451,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1181",
+          "location": "docs/guide/remote-bank.md:1191",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45458,7 +45464,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:306",
+          "location": "docs/guide/remote-bank.md:309",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -45471,7 +45477,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:381",
+          "location": "docs/guide/remote-bank.md:384",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46175,7 +46181,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3776",
+          "location": "ops/install-native.ps1:3778",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46188,7 +46194,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3916",
+          "location": "ops/install-native.ps1:3918",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46435,7 +46441,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3923",
+          "location": "ops/install-native.sh:3924",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46448,7 +46454,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4082",
+          "location": "ops/install-native.sh:4083",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -46994,7 +47000,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/credentials.rs:257",
+          "location": "rust/shim/src/cli/installer/credentials.rs:259",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47742,7 +47748,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1102",
+          "location": "docs/guide/remote-bank.md:1112",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47755,7 +47761,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1181",
+          "location": "docs/guide/remote-bank.md:1191",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47768,7 +47774,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:279",
+          "location": "docs/guide/remote-bank.md:282",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47781,7 +47787,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:287",
+          "location": "docs/guide/remote-bank.md:290",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47794,7 +47800,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:293",
+          "location": "docs/guide/remote-bank.md:296",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47807,7 +47813,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:306",
+          "location": "docs/guide/remote-bank.md:309",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -47820,7 +47826,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:373",
+          "location": "docs/guide/remote-bank.md:376",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48189,7 +48195,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3499",
+          "location": "ops/install-native.ps1:3501",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48371,7 +48377,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3621",
+          "location": "ops/install-native.sh:3622",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48462,7 +48468,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/credentials.rs:291",
+          "location": "rust/shim/src/cli/installer/credentials.rs:293",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48966,7 +48972,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/providers.md:855",
+          "location": "docs/guide/providers.md:862",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48979,7 +48985,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/providers.md:909",
+          "location": "docs/guide/providers.md:937",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -48992,7 +48998,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1096",
+          "location": "docs/guide/remote-bank.md:1106",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49001,24 +49007,6 @@
             "parameters": {}
           },
           "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:588",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "<path> \\",
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "<path>",
-                "placeholder": true
-              }
-            }
-          },
-          "usage": "assignment-example"
         },
         {
           "dynamic": "unresolved",
@@ -49041,7 +49029,25 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:619",
+          "location": "docs/guide/remote-bank.md:602",
+          "shape": {
+            "channel": "environment",
+            "complete": false,
+            "expression": "<path> \\",
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "<path>",
+                "placeholder": true
+              }
+            }
+          },
+          "usage": "assignment-example"
+        },
+        {
+          "dynamic": "unresolved",
+          "evidence": "documented",
+          "location": "docs/guide/remote-bank.md:626",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49399,7 +49405,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3485",
+          "location": "ops/install-native.ps1:3487",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49412,7 +49418,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3520",
+          "location": "ops/install-native.ps1:3522",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49425,7 +49431,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3776",
+          "location": "ops/install-native.ps1:3778",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49438,7 +49444,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:3777",
+          "location": "ops/install-native.ps1:3779",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49594,7 +49600,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3607",
+          "location": "ops/install-native.sh:3608",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49607,7 +49613,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3645",
+          "location": "ops/install-native.sh:3646",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49620,7 +49626,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3923",
+          "location": "ops/install-native.sh:3924",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -49633,7 +49639,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:3924",
+          "location": "ops/install-native.sh:3925",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -50205,19 +50211,6 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/credentials.rs:628",
-          "shape": {
-            "channel": "environment",
-            "complete": false,
-            "expression": "reference",
-            "omitted_optional": null,
-            "parameters": {}
-          },
-          "usage": "reference"
-        },
-        {
-          "dynamic": "unresolved",
-          "evidence": "static",
           "location": "rust/shim/src/cli/lease/assets/run_help.txt:23",
           "shape": {
             "channel": "environment",
@@ -50442,7 +50435,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/providers.md:902",
+          "location": "docs/guide/providers.md:930",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50577,7 +50570,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3637",
+          "location": "ops/install-native.ps1:3639",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50592,7 +50585,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3779",
+          "location": "ops/install-native.ps1:3781",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50607,7 +50600,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3797",
+          "location": "ops/install-native.ps1:3799",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50622,7 +50615,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3907",
+          "location": "ops/install-native.ps1:3909",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50637,22 +50630,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3917",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "$claudeTokenFile"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
-          "location": "ops/install-native.ps1:3925",
+          "location": "ops/install-native.ps1:3919",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50674,6 +50652,21 @@
             "omitted_optional": null,
             "parameters": {
               "value": {
+                "expression": "$claudeTokenFile"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.ps1:3929",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
                 "expression": "$claudeTokenFile."
               }
             }
@@ -50682,7 +50675,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3949",
+          "location": "ops/install-native.ps1:3951",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50772,7 +50765,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3769",
+          "location": "ops/install-native.sh:3770",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50787,7 +50780,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3926",
+          "location": "ops/install-native.sh:3927",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50802,7 +50795,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3947",
+          "location": "ops/install-native.sh:3948",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50817,7 +50810,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4071",
+          "location": "ops/install-native.sh:4072",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50832,7 +50825,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4083",
+          "location": "ops/install-native.sh:4084",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50847,7 +50840,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4095",
+          "location": "ops/install-native.sh:4096",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50862,7 +50855,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4097",
+          "location": "ops/install-native.sh:4098",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -50877,7 +50870,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4117",
+          "location": "ops/install-native.sh:4118",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -51002,7 +50995,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:1182",
+          "location": "docs/guide/remote-bank.md:1192",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55752,7 +55745,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/providers.md:919",
+          "location": "docs/guide/providers.md:947",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -55765,7 +55758,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/providers.md:939",
+          "location": "docs/guide/providers.md:967",
           "shape": {
             "channel": "environment",
             "complete": false,
@@ -56363,7 +56356,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/providers.md:853",
+          "location": "docs/guide/providers.md:860",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56378,7 +56371,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/providers.md:899",
+          "location": "docs/guide/providers.md:927",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56393,7 +56386,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:586",
+          "location": "docs/guide/remote-bank.md:593",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56408,7 +56401,7 @@
         },
         {
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:593",
+          "location": "docs/guide/remote-bank.md:600",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56513,21 +56506,6 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3637",
-          "shape": {
-            "channel": "environment",
-            "complete": true,
-            "omitted_optional": null,
-            "parameters": {
-              "value": {
-                "expression": "codex"
-              }
-            }
-          },
-          "usage": "assignment"
-        },
-        {
-          "evidence": "static",
           "location": "ops/install-native.ps1:3639",
           "shape": {
             "channel": "environment",
@@ -56558,14 +56536,14 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3797",
+          "location": "ops/install-native.ps1:3643",
           "shape": {
             "channel": "environment",
             "complete": true,
             "omitted_optional": null,
             "parameters": {
               "value": {
-                "expression": "gemini"
+                "expression": "codex"
               }
             }
           },
@@ -56588,7 +56566,22 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3949",
+          "location": "ops/install-native.ps1:3801",
+          "shape": {
+            "channel": "environment",
+            "complete": true,
+            "omitted_optional": null,
+            "parameters": {
+              "value": {
+                "expression": "gemini"
+              }
+            }
+          },
+          "usage": "assignment"
+        },
+        {
+          "evidence": "static",
+          "location": "ops/install-native.ps1:3951",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56603,7 +56596,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.ps1:3951",
+          "location": "ops/install-native.ps1:3953",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56663,7 +56656,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3769",
+          "location": "ops/install-native.sh:3770",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56678,7 +56671,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3771",
+          "location": "ops/install-native.sh:3772",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56693,7 +56686,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3773",
+          "location": "ops/install-native.sh:3774",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56708,7 +56701,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3947",
+          "location": "ops/install-native.sh:3948",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56723,7 +56716,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:3949",
+          "location": "ops/install-native.sh:3950",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56738,7 +56731,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4117",
+          "location": "ops/install-native.sh:4118",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56753,7 +56746,7 @@
         },
         {
           "evidence": "static",
-          "location": "ops/install-native.sh:4119",
+          "location": "ops/install-native.sh:4120",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -56843,7 +56836,7 @@
         },
         {
           "evidence": "static",
-          "location": "rust/shim/src/cli/installer/credentials.rs:622",
+          "location": "rust/shim/src/cli/installer/credentials.rs:638",
           "shape": {
             "channel": "environment",
             "complete": true,
@@ -61102,7 +61095,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:277",
+          "location": "docs/guide/remote-bank.md:280",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -61415,7 +61408,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "documented",
-          "location": "docs/guide/remote-bank.md:277",
+          "location": "docs/guide/remote-bank.md:280",
           "shape": {
             "channel": "body",
             "complete": false,
@@ -65394,7 +65387,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4381",
+          "location": "ops/install-native.ps1:4383",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65410,7 +65403,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4384",
+          "location": "ops/install-native.ps1:4386",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65426,7 +65419,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4387",
+          "location": "ops/install-native.ps1:4389",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65442,7 +65435,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4391",
+          "location": "ops/install-native.ps1:4393",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65458,7 +65451,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.ps1:4394",
+          "location": "ops/install-native.ps1:4396",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65474,7 +65467,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4620",
+          "location": "ops/install-native.sh:4621",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65490,7 +65483,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4622",
+          "location": "ops/install-native.sh:4623",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65506,7 +65499,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4624",
+          "location": "ops/install-native.sh:4625",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65522,7 +65515,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4627",
+          "location": "ops/install-native.sh:4628",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -65538,7 +65531,7 @@
         {
           "dynamic": "unresolved",
           "evidence": "static",
-          "location": "ops/install-native.sh:4629",
+          "location": "ops/install-native.sh:4630",
           "shape": {
             "channel": "parameters",
             "complete": false,
@@ -73619,7 +73612,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/install-and-move.md:603",
+      "location": "docs/guide/install-and-move.md:604",
       "name": "extractor-shim",
       "shape": {
         "argv_source": "extractor-shim install-autostart claude|codex",
@@ -73633,7 +73626,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/install-and-move.md:721",
+      "location": "docs/guide/install-and-move.md:722",
       "name": "restore",
       "shape": {
         "argv_source": "restore --backup-file <dump.sql.gz> --state-archive <state.tgz>",
@@ -73654,7 +73647,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/remote-bank.md:913",
+      "location": "docs/guide/remote-bank.md:923",
       "name": "move-target",
       "shape": {
         "argv_source": "move-target recovery-commands <carry.json>",
@@ -73779,7 +73772,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "config",
-      "location": "docs/guide/remote-bank.md:293",
+      "location": "docs/guide/remote-bank.md:296",
       "name": "CoordinationConfig.not_owner_principals",
       "shape": {
         "channel": "config",
@@ -74643,7 +74636,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "environment",
-      "location": "docs/guide/remote-bank.md:629",
+      "location": "docs/guide/remote-bank.md:636",
       "name": "PSEUDOLIFE_MCP_SERVE_COMMAND",
       "shape": {
         "channel": "environment",
@@ -74970,7 +74963,7 @@
       "dynamic": "unresolved",
       "evidence": "documented",
       "kind": "route",
-      "location": "docs/guide/remote-bank.md:351",
+      "location": "docs/guide/remote-bank.md:354",
       "method": "POST",
       "name": "/api/pair",
       "shape": {
@@ -76362,7 +76355,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "ops/install-native.ps1:4060",
+      "location": "ops/install-native.ps1:4062",
       "name": "test-login",
       "shape": {
         "argv_source": "test-login create\"",
@@ -76376,7 +76369,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "ops/install-native.ps1:4066",
+      "location": "ops/install-native.ps1:4068",
       "name": "test-login",
       "shape": {
         "argv_source": "test-login create",
@@ -76405,7 +76398,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "ops/install-native.ps1:4623",
+      "location": "ops/install-native.ps1:4625",
       "name": "console",
       "shape": {
         "argv_source": "console once the reported problem is fixed.\" }",
@@ -76673,7 +76666,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "ops/install-native.sh:4335",
+      "location": "ops/install-native.sh:4336",
       "name": "test-login",
       "shape": {
         "argv_source": "test-login create\" >&2",
@@ -76687,7 +76680,7 @@
       "dynamic": "unresolved",
       "evidence": "static",
       "kind": "cli",
-      "location": "ops/install-native.sh:4855",
+      "location": "ops/install-native.sh:4856",
       "name": "console",
       "shape": {
         "argv_source": "console once the reported problem is fixed.\"; fi",
@@ -84799,7 +84792,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/install-and-move.md:700",
+      "location": "docs/guide/install-and-move.md:701",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84887,7 +84880,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/remote-bank.md:1079",
+      "location": "docs/guide/remote-bank.md:1089",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84915,20 +84908,6 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/remote-bank.md:1152",
-      "method": null,
-      "name": "/health",
-      "shape": {
-        "channel": "body",
-        "complete": false,
-        "expression": "Request helper, URL suffix or body requires resolution at this location.",
-        "parameters": {}
-      }
-    },
-    {
-      "dynamic": "unresolved",
-      "evidence": "unverified",
-      "kind": "route",
       "location": "docs/guide/remote-bank.md:116",
       "method": null,
       "name": "/health",
@@ -84943,7 +84922,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/remote-bank.md:1197",
+      "location": "docs/guide/remote-bank.md:1162",
       "method": null,
       "name": "/health",
       "shape": {
@@ -84957,7 +84936,21 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/remote-bank.md:1306",
+      "location": "docs/guide/remote-bank.md:1207",
+      "method": null,
+      "name": "/health",
+      "shape": {
+        "channel": "body",
+        "complete": false,
+        "expression": "Request helper, URL suffix or body requires resolution at this location.",
+        "parameters": {}
+      }
+    },
+    {
+      "dynamic": "unresolved",
+      "evidence": "unverified",
+      "kind": "route",
+      "location": "docs/guide/remote-bank.md:1317",
       "method": null,
       "name": "/health",
       "shape": {
@@ -85027,7 +85020,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/remote-bank.md:327",
+      "location": "docs/guide/remote-bank.md:330",
       "method": null,
       "name": "/health",
       "shape": {
@@ -85055,7 +85048,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/remote-bank.md:496",
+      "location": "docs/guide/remote-bank.md:502",
       "method": null,
       "name": "/health",
       "shape": {
@@ -85111,7 +85104,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "docs/guide/remote-bank.md:603",
+      "location": "docs/guide/remote-bank.md:610",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -86931,7 +86924,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.ps1:3659",
+      "location": "ops/install-native.ps1:3661",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -86945,7 +86938,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.ps1:3812",
+      "location": "ops/install-native.ps1:3814",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -86959,7 +86952,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.ps1:3964",
+      "location": "ops/install-native.ps1:3966",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -86973,7 +86966,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.ps1:3969",
+      "location": "ops/install-native.ps1:3971",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -86987,7 +86980,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.ps1:4171",
+      "location": "ops/install-native.ps1:4173",
       "method": null,
       "name": "/health",
       "shape": {
@@ -87001,7 +86994,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.ps1:4182",
+      "location": "ops/install-native.ps1:4184",
       "method": null,
       "name": "/health",
       "shape": {
@@ -87085,7 +87078,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:3790",
+      "location": "ops/install-native.sh:3791",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -87099,7 +87092,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:3802",
+      "location": "ops/install-native.sh:3803",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -87113,7 +87106,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:3963",
+      "location": "ops/install-native.sh:3964",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -87127,7 +87120,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:3967",
+      "location": "ops/install-native.sh:3968",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -87141,7 +87134,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4135",
+      "location": "ops/install-native.sh:4136",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -87155,7 +87148,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4139",
+      "location": "ops/install-native.sh:4140",
       "method": null,
       "name": "/mcp",
       "shape": {
@@ -87169,7 +87162,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4281",
+      "location": "ops/install-native.sh:4282",
       "method": null,
       "name": "/health",
       "shape": {
@@ -87183,7 +87176,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4426",
+      "location": "ops/install-native.sh:4427",
       "method": null,
       "name": "/health",
       "shape": {
@@ -87197,7 +87190,7 @@
       "dynamic": "unresolved",
       "evidence": "unverified",
       "kind": "route",
-      "location": "ops/install-native.sh:4437",
+      "location": "ops/install-native.sh:4438",
       "method": null,
       "name": "/health",
       "shape": {
@@ -88825,7 +88818,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/remote-bank.md:1174",
+      "location": "docs/guide/remote-bank.md:1184",
       "name": "restore",
       "shape": {
         "argv_source": "restore --yes --leave-stopped",
@@ -88844,7 +88837,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/remote-bank.md:1244",
+      "location": "docs/guide/remote-bank.md:1254",
       "name": "restore",
       "shape": {
         "argv_source": "restore --yes",
@@ -88860,7 +88853,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/remote-bank.md:1324",
+      "location": "docs/guide/remote-bank.md:1335",
       "name": "restore",
       "shape": {
         "argv_source": "restore --backup-file",
@@ -88876,7 +88869,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/remote-bank.md:775",
+      "location": "docs/guide/remote-bank.md:784",
       "name": "runtime",
       "shape": {
         "argv_source": "runtime install --archive",
@@ -88892,7 +88885,7 @@
     {
       "evidence": "documented",
       "kind": "cli",
-      "location": "docs/guide/remote-bank.md:938",
+      "location": "docs/guide/remote-bank.md:948",
       "name": "restore",
       "shape": {
         "argv_source": "restore --backup-file …",
@@ -92389,7 +92382,7 @@
     {
       "evidence": "static",
       "kind": "environment",
-      "location": "ops/install-native.sh:4466",
+      "location": "ops/install-native.sh:4467",
       "name": "PSEUDOLIFE_NATIVE_CLI",
       "shape": {
         "channel": "environment",
@@ -98645,97 +98638,97 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:578",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "docs/guide/install-and-move.md:579",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
+      "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
       "location": "docs/guide/install-and-move.md:580",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/install-and-move.md:581",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_API_KEY"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:589",
+      "location": "docs/guide/install-and-move.md:590",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:591",
+      "location": "docs/guide/install-and-move.md:592",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_MODEL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:596",
+      "location": "docs/guide/install-and-move.md:597",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DREAM_BASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:603",
+      "location": "docs/guide/install-and-move.md:604",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:extractor-shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:650",
+      "location": "docs/guide/install-and-move.md:651",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:659",
+      "location": "docs/guide/install-and-move.md:660",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:688",
+      "location": "docs/guide/install-and-move.md:689",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:699",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
     },
     {
       "dynamic": "unresolved",
       "location": "docs/guide/install-and-move.md:700",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/install-and-move.md:701",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:701",
+      "location": "docs/guide/install-and-move.md:702",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:704",
+      "location": "docs/guide/install-and-move.md:705",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_IMAGE_TAG"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:716",
+      "location": "docs/guide/install-and-move.md:717",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:backup"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/install-and-move.md:721",
+      "location": "docs/guide/install-and-move.md:722",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:restore"
     },
@@ -99206,61 +99199,67 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/providers.md:854",
+      "location": "docs/guide/providers.md:861",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/providers.md:855",
+      "location": "docs/guide/providers.md:862",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/providers.md:909",
+      "location": "docs/guide/providers.md:879",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "cli:invite"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/providers.md:937",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/providers.md:919",
+      "location": "docs/guide/providers.md:947",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_WRITER_ID"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/providers.md:939",
+      "location": "docs/guide/providers.md:967",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_WRITER_ID"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1075",
+      "location": "docs/guide/remote-bank.md:1085",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1079",
+      "location": "docs/guide/remote-bank.md:1089",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1096",
+      "location": "docs/guide/remote-bank.md:1106",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1102",
+      "location": "docs/guide/remote-bank.md:1112",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1102",
+      "location": "docs/guide/remote-bank.md:1112",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
@@ -99272,78 +99271,84 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1152",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "docs/guide/remote-bank.md:116",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1181",
+      "location": "docs/guide/remote-bank.md:1162",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/remote-bank.md:1191",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1181",
+      "location": "docs/guide/remote-bank.md:1191",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1182",
+      "location": "docs/guide/remote-bank.md:1192",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TIER_MAP"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1182",
+      "location": "docs/guide/remote-bank.md:1192",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOOLSET"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1197",
+      "location": "docs/guide/remote-bank.md:1207",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1237",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:move"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1291",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:invite"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1292",
+      "location": "docs/guide/remote-bank.md:1220",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1306",
+      "location": "docs/guide/remote-bank.md:1247",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "cli:move"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/remote-bank.md:1301",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "cli:invite"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/remote-bank.md:1302",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "cli:connect"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/remote-bank.md:1317",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1315",
+      "location": "docs/guide/remote-bank.md:1326",
       "reason": "forwarded parameters"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:1319",
+      "location": "docs/guide/remote-bank.md:1330",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DAEMON_MEM_LIMIT"
     },
@@ -99378,139 +99383,139 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:277",
+      "location": "docs/guide/remote-bank.md:280",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/config"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:277",
+      "location": "docs/guide/remote-bank.md:280",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "route:POST /api/daemon-notice"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:279",
+      "location": "docs/guide/remote-bank.md:282",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:287",
+      "location": "docs/guide/remote-bank.md:290",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:288",
+      "location": "docs/guide/remote-bank.md:291",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TIER_MAP"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:293",
+      "location": "docs/guide/remote-bank.md:296",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:293",
+      "location": "docs/guide/remote-bank.md:296",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:293",
+      "location": "docs/guide/remote-bank.md:296",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:config:CoordinationConfig.not_owner_principals"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:306",
+      "location": "docs/guide/remote-bank.md:309",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:306",
+      "location": "docs/guide/remote-bank.md:309",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:327",
+      "location": "docs/guide/remote-bank.md:330",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:335",
+      "location": "docs/guide/remote-bank.md:338",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DATABASE_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:351",
+      "location": "docs/guide/remote-bank.md:354",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/api/pair"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:373",
+      "location": "docs/guide/remote-bank.md:376",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:375",
+      "location": "docs/guide/remote-bank.md:378",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TIER_MAP"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:381",
+      "location": "docs/guide/remote-bank.md:384",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:387",
+      "location": "docs/guide/remote-bank.md:390",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:403",
+      "location": "docs/guide/remote-bank.md:406",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:403",
+      "location": "docs/guide/remote-bank.md:406",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig.allowed_principals"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:409",
+      "location": "docs/guide/remote-bank.md:412",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:410",
+      "location": "docs/guide/remote-bank.md:413",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:422",
+      "location": "docs/guide/remote-bank.md:425",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:invite"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:425",
+      "location": "docs/guide/remote-bank.md:428",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:pair"
     },
@@ -99522,12 +99527,6 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:496",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/health"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "docs/guide/remote-bank.md:50",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_AGENT_STATE_DIR"
@@ -99535,12 +99534,18 @@
     {
       "dynamic": "unresolved",
       "location": "docs/guide/remote-bank.md:502",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/health"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/remote-bank.md:508",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:520",
+      "location": "docs/guide/remote-bank.md:527",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:invite"
     },
@@ -99551,27 +99556,15 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:569",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:update"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "docs/guide/remote-bank.md:57",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:588",
+      "location": "docs/guide/remote-bank.md:576",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:589",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
+      "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
@@ -99599,61 +99592,73 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:603",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/mcp"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:619",
+      "location": "docs/guide/remote-bank.md:602",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:620",
+      "location": "docs/guide/remote-bank.md:603",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:629",
+      "location": "docs/guide/remote-bank.md:610",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/mcp"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/remote-bank.md:626",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/remote-bank.md:627",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "docs/guide/remote-bank.md:636",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:environment:PSEUDOLIFE_MCP_SERVE_COMMAND"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:642",
+      "location": "docs/guide/remote-bank.md:649",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:642",
+      "location": "docs/guide/remote-bank.md:649",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "config:CoordinationConfig.allowed_principals"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:678",
+      "location": "docs/guide/remote-bank.md:686",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:679",
+      "location": "docs/guide/remote-bank.md:687",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:688",
+      "location": "docs/guide/remote-bank.md:696",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:692",
+      "location": "docs/guide/remote-bank.md:700",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
@@ -99701,7 +99706,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:849",
+      "location": "docs/guide/remote-bank.md:859",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:move"
     },
@@ -99718,7 +99723,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "docs/guide/remote-bank.md:913",
+      "location": "docs/guide/remote-bank.md:923",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:move-target"
     },
@@ -112530,37 +112535,31 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3476",
+      "location": "ops/install-native.ps1:3478",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3485",
+      "location": "ops/install-native.ps1:3487",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3494",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3495",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE"
-    },
-    {
-      "dynamic": "unresolved",
       "location": "ops/install-native.ps1:3496",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE"
+      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/install-native.ps1:3497",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.ps1:3498",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE"
     },
@@ -112568,41 +112567,47 @@
       "dynamic": "unresolved",
       "location": "ops/install-native.ps1:3499",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.ps1:3501",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3508",
+      "location": "ops/install-native.ps1:3510",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3519",
+      "location": "ops/install-native.ps1:3521",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3520",
+      "location": "ops/install-native.ps1:3522",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3630",
+      "location": "ops/install-native.ps1:3632",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3643",
+      "location": "ops/install-native.ps1:3645",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3659",
+      "location": "ops/install-native.ps1:3661",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
@@ -112614,49 +112619,49 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3776",
+      "location": "ops/install-native.ps1:3778",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3776",
+      "location": "ops/install-native.ps1:3778",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3777",
+      "location": "ops/install-native.ps1:3779",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3793",
+      "location": "ops/install-native.ps1:3795",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3801",
+      "location": "ops/install-native.ps1:3803",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3812",
+      "location": "ops/install-native.ps1:3814",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3916",
+      "location": "ops/install-native.ps1:3918",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3925",
+      "location": "ops/install-native.ps1:3927",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
@@ -112668,19 +112673,13 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3940",
+      "location": "ops/install-native.ps1:3942",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3953",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "cli:shim"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3958",
+      "location": "ops/install-native.ps1:3955",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
@@ -112692,13 +112691,13 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3964",
-      "reason": "Unknown or forwarded inventory target/shape.",
-      "surface": "inventory-gap:route:/mcp"
+      "location": "ops/install-native.ps1:3960",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:3969",
+      "location": "ops/install-native.ps1:3966",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
@@ -112710,65 +112709,71 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4025",
+      "location": "ops/install-native.ps1:3971",
+      "reason": "Unknown or forwarded inventory target/shape.",
+      "surface": "inventory-gap:route:/mcp"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.ps1:4027",
       "reason": "request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4060",
+      "location": "ops/install-native.ps1:4062",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:test-login"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4066",
+      "location": "ops/install-native.ps1:4068",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:test-login"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4171",
+      "location": "ops/install-native.ps1:4173",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4171",
+      "location": "ops/install-native.ps1:4173",
       "reason": "request target supplied dynamically or external"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4182",
+      "location": "ops/install-native.ps1:4184",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4188",
+      "location": "ops/install-native.ps1:4190",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4219",
+      "location": "ops/install-native.ps1:4221",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4381",
+      "location": "ops/install-native.ps1:4383",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4384",
+      "location": "ops/install-native.ps1:4386",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4387",
+      "location": "ops/install-native.ps1:4389",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
@@ -112780,60 +112785,60 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4391",
+      "location": "ops/install-native.ps1:4393",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4394",
+      "location": "ops/install-native.ps1:4396",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4446",
+      "location": "ops/install-native.ps1:4448",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:invite"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4499",
+      "location": "ops/install-native.ps1:4501",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4513",
+      "location": "ops/install-native.ps1:4515",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4519",
+      "location": "ops/install-native.ps1:4521",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4526",
+      "location": "ops/install-native.ps1:4528",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4559",
+      "location": "ops/install-native.ps1:4561",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4568",
+      "location": "ops/install-native.ps1:4570",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.ps1:4623",
+      "location": "ops/install-native.ps1:4625",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:console"
     },
@@ -113709,102 +113714,96 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3596",
+      "location": "ops/install-native.sh:3597",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3602",
+      "location": "ops/install-native.sh:3603",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3607",
+      "location": "ops/install-native.sh:3608",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3617",
+      "location": "ops/install-native.sh:3618",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DESKTOP_TOKEN_SOURCE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3619",
+      "location": "ops/install-native.sh:3620",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3621",
+      "location": "ops/install-native.sh:3622",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3632",
+      "location": "ops/install-native.sh:3633",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3644",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
     },
     {
       "dynamic": "unresolved",
       "location": "ops/install-native.sh:3645",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:3646",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3709",
+      "location": "ops/install-native.sh:3710",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3762",
+      "location": "ops/install-native.sh:3763",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3780",
+      "location": "ops/install-native.sh:3781",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3790",
+      "location": "ops/install-native.sh:3791",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3802",
+      "location": "ops/install-native.sh:3803",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3876",
+      "location": "ops/install-native.sh:3877",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3923",
+      "location": "ops/install-native.sh:3924",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3923",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
@@ -113814,78 +113813,84 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3943",
+      "location": "ops/install-native.sh:3925",
+      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
+      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:3944",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3955",
+      "location": "ops/install-native.sh:3956",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3963",
+      "location": "ops/install-native.sh:3964",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:3967",
+      "location": "ops/install-native.sh:3968",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4018",
+      "location": "ops/install-native.sh:4019",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4082",
+      "location": "ops/install-native.sh:4083",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4095",
+      "location": "ops/install-native.sh:4096",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:connect"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4110",
+      "location": "ops/install-native.sh:4111",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_NO_SPAWN"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4125",
+      "location": "ops/install-native.sh:4126",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4128",
+      "location": "ops/install-native.sh:4129",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4135",
+      "location": "ops/install-native.sh:4136",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4139",
+      "location": "ops/install-native.sh:4140",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/mcp"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4176",
+      "location": "ops/install-native.sh:4177",
       "reason": "request target supplied dynamically or external"
     },
     {
@@ -113896,13 +113901,13 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4281",
+      "location": "ops/install-native.sh:4282",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4281",
+      "location": "ops/install-native.sh:4282",
       "reason": "request target supplied dynamically or external"
     },
     {
@@ -113913,7 +113918,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4335",
+      "location": "ops/install-native.sh:4336",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:test-login"
     },
@@ -113925,12 +113930,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4396",
-      "reason": "shell-built command"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4408",
+      "location": "ops/install-native.sh:4397",
       "reason": "shell-built command"
     },
     {
@@ -113940,13 +113940,18 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4426",
+      "location": "ops/install-native.sh:4410",
+      "reason": "shell-built command"
+    },
+    {
+      "dynamic": "unresolved",
+      "location": "ops/install-native.sh:4427",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4426",
+      "location": "ops/install-native.sh:4427",
       "reason": "request target supplied dynamically or external"
     },
     {
@@ -113957,49 +113962,49 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4437",
+      "location": "ops/install-native.sh:4438",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:route:/health"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4442",
+      "location": "ops/install-native.sh:4443",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4473",
+      "location": "ops/install-native.sh:4474",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4620",
+      "location": "ops/install-native.sh:4621",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4622",
+      "location": "ops/install-native.sh:4623",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4624",
+      "location": "ops/install-native.sh:4625",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4627",
+      "location": "ops/install-native.sh:4628",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4629",
+      "location": "ops/install-native.sh:4630",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "tool:memory_dream"
     },
@@ -114011,7 +114016,7 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4676",
+      "location": "ops/install-native.sh:4677",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:invite"
     },
@@ -114029,42 +114034,42 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4746",
+      "location": "ops/install-native.sh:4747",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:shim"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4752",
+      "location": "ops/install-native.sh:4753",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4760",
+      "location": "ops/install-native.sh:4761",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4794",
+      "location": "ops/install-native.sh:4795",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4805",
+      "location": "ops/install-native.sh:4806",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "cli:update"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4805",
+      "location": "ops/install-native.sh:4806",
       "reason": "shell-built command"
     },
     {
       "dynamic": "unresolved",
-      "location": "ops/install-native.sh:4855",
+      "location": "ops/install-native.sh:4856",
       "reason": "Unknown or forwarded inventory target/shape.",
       "surface": "inventory-gap:cli:console"
     },
@@ -119380,13 +119385,13 @@
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/installer/credentials.rs:257",
+      "location": "rust/shim/src/cli/installer/credentials.rs:259",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
     },
     {
       "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/installer/credentials.rs:291",
+      "location": "rust/shim/src/cli/installer/credentials.rs:293",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKENS"
     },
@@ -119437,18 +119442,6 @@
       "location": "rust/shim/src/cli/installer/credentials.rs:5",
       "reason": "Producer parameters, method or config/environment use is not fully resolved.",
       "surface": "environment:PSEUDOLIFE_MCP_TOKEN"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/installer/credentials.rs:628",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_DAEMON_URL"
-    },
-    {
-      "dynamic": "unresolved",
-      "location": "rust/shim/src/cli/installer/credentials.rs:628",
-      "reason": "Producer parameters, method or config/environment use is not fully resolved.",
-      "surface": "environment:PSEUDOLIFE_MCP_TOKEN_FILE"
     },
     {
       "dynamic": "unresolved",
