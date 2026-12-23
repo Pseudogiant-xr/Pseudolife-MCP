@@ -103,7 +103,8 @@ are never deleted.
 
 An immediate subdir of a cache root is deleted only when all of these hold:
 
-- no file under it was written within `--cache-grace-days` (default 7);
+- no file or dir under it was written or arrived within
+  `--cache-grace-days` (default 7);
 - nothing under it is a symlink or reparse point;
 - no `.cargo/config.toml` pins it as `target-dir`. The files checked sit
   at the top of, and one level into, every registered worktree and each
@@ -112,9 +113,11 @@ An immediate subdir of a cache root is deleted only when all of these hold:
   deletion;
 - it can be renamed aside before deletion. On Windows, a file held open,
   such as by a running cargo build, makes that fail, and the dir is
-  skipped: no retry, no force. Linux and macOS allow the rename, so there
-  the idle period (sweep) and the process check (owner mode) are the
-  protection.
+  skipped: no retry, no force. Linux and macOS allow the rename;
+- after the rename, the aside copy is as the last checks saw it. Otherwise
+  it is put back and kept, as described under "Look again just before the
+  delete" below. The last look does not ask for the process list, so a host
+  that cannot show it still has its caches cleaned.
 
 A cache dir that holds a POSIX mount point is refused like a link.
 
@@ -166,7 +169,9 @@ a root, whatever the configuration says.
     reads the user's own files from their usual places.
   - It sets `GIT_NO_LAZY_FETCH=1` and `GIT_NO_REPLACE_OBJECTS=1`, and passes
     `-c core.fsmonitor=false -c log.showSignature=false`.
-- **Look again just before the delete.**
+- **Look again just before the delete.** The points on the process list and
+  on times after the checks are for targets; the others hold for a cache
+  dir, too.
   - When something else in a target makes the tool delete it one profile at
     a time, the whole target is compared once more first.
   - The process list is taken again right before each target is renamed
@@ -188,8 +193,10 @@ a root, whatever the configuration says.
   - This look finds what is there when it passes. A file that lands in a
     folder it has already passed, or while the dir is being deleted, is
     deleted with the dir (issue #2573).
-  - The next run judges a kept target again. A copy that keeps old file and
-    folder times does not restart its waiting period.
+  - A dir put back starts its waiting period again: the tool gives it the
+    present time, because the next run may find no other sign of what
+    arrived. Owner mode has no waiting period, and by then the worktree is
+    gone, so the message asks for a look and a removal by hand.
   - If putting it back fails, nothing is deleted and no ledger line is
     written. The row says `kept aside at <aside path>, nothing deleted` and
     how to put it back (rename the aside path to the dir's own name), and
@@ -202,8 +209,10 @@ a root, whatever the configuration says.
   - A delete that stops part-way leaves that dir, and the row says
     `partial` and names it. No later run finishes it: remove it by hand
     after a look.
-  - No rule treats a dir with a similar name specially, so the name cannot
-    be used to make anything deletable.
+  - A dir that still carries such a name is only listed, with the name it
+    had. A cache dir or target that holds one, at any depth, is kept: it may
+    hold the only copy of a file that arrived late. The name can only keep a
+    dir, never make one deletable.
 
 ### Target rule (cargo targets judged by their owners)
 
@@ -241,8 +250,14 @@ deleted when all of these hold:
   A live owner that appears only through relative paths is not found, so a
   target used only by `cargo check` or `cargo test` from a live checkout
   can be deleted after its grace period. That costs a rebuild.
-- **Grace:** nothing in it, file or dir, was written within
-  `--target-grace-hours` (default 24).
+- **Grace:** nothing in it, file or dir, was written or arrived within
+  `--target-grace-hours` (default 24). Arrival is the change time on Linux
+  and macOS and the creation time on Windows, so a copy that keeps old file
+  times counts from the day it was made. On Windows, a file copied over one
+  that is already there keeps the old creation time, and some copies set the
+  creation time and the folder's time back as well (`robocopy /DCOPY:T`), so
+  neither counts as an arrival. "Last write" in a row and `newest_mtime` in
+  the ledger include arrivals.
 - **No owner found:** a target whose dep-info names no owner is deleted
   only after `--unowned-target-days` (default 14) idle.
 - **No build holds it:**

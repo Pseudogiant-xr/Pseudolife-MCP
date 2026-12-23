@@ -1122,6 +1122,68 @@ def test_partial_cache_delete_is_recorded_as_partial(env, monkeypatch):
         ("cache", False, "partial")]
 
 
+def test_a_copy_into_an_idle_cache_makes_it_fresh(env):
+    """``cp -p`` leaves the file old and its dir new."""
+    cache = env.cache("copied-into")
+    kept = cache / "debug" / "kept.bin"
+    kept.write_bytes(b"the only copy")
+    os.utime(kept, (_old(), _old()))
+    rc, out = run(env, "--apply")
+    assert rc == 0, out
+    assert kept.exists()
+    assert "in grace period" in out
+
+
+@pytest.mark.parametrize("mode", ["sweep", "owner"])
+def test_a_late_copy_keeps_a_cache(env, monkeypatch, mode):
+    """Between the checks and the delete, with no time that tells of it."""
+    wt = env.add("mine", age=False)
+    cache = env.cache("slice")
+    _after_the_rename_aside(monkeypatch, lambda aside: _copy_in(aside / "debug" / "kept.bin", _old()))
+    if mode == "owner":
+        monkeypatch.chdir(wt)
+        rc, out = run(env, "--mine", "--cache-dir", str(cache), "--apply", roots=False)
+        assert rc == 1 and "look at it, then remove it by hand" in out, out
+    else:
+        rc, out = run(env, "--apply")
+        assert rc == 0, out
+    assert (cache / "debug" / "kept.bin").read_bytes() == b"the only copy"
+    assert "debug/kept.bin in it arrived or was written during the checks; renamed back" in out
+    assert not [line for line in env.ledger_lines() if line["kind"] == "cache"]
+
+
+@pytest.mark.parametrize("mode", ["sweep", "owner"])
+def test_a_cache_stuck_aside_is_reported_as_not_deleted(env, monkeypatch, mode):
+    wt = env.add("mine", age=False)
+    cache = env.cache("slice")
+    _fail_rename_back(monkeypatch)
+    if mode == "owner":
+        monkeypatch.chdir(wt)
+        rc, out = run(env, "--mine", "--cache-dir", str(cache), "--apply", roots=False)
+    else:
+        rc, out = run(env, "--apply")
+    assert rc == 1, out
+    [aside] = [p for p in env.cache_root.iterdir() if ".retention-" in p.name]
+    assert (aside / "debug" / "lib.rlib").exists()
+    assert "kept aside at" in out and "nothing deleted" in out and "to put it back, rename" in out
+    assert "removed cache" not in out and "deleted in part" not in out
+    assert not [line for line in env.ledger_lines() if line["kind"] == "cache"]
+
+
+def test_an_interrupted_last_look_puts_the_dir_back(env, monkeypatch):
+    """Ctrl-C between the rename aside and the decision."""
+    cache = env.cache("slice")
+
+    def interrupted(path, **kw):
+        raise KeyboardInterrupt
+
+    _after_the_rename_aside(monkeypatch, lambda aside: monkeypatch.setattr(prune, "scan", interrupted))
+    with pytest.raises(KeyboardInterrupt):
+        run(env, "--apply")
+    assert (cache / "debug" / "lib.rlib").exists()
+    assert [p.name for p in env.cache_root.iterdir()] == ["slice"]
+
+
 # --- sweep mode: cargo targets judged by their owners -----------------------
 #
 # Disk retention design of 16 November 2026 (maintainer-approved): a cargo
@@ -2566,6 +2628,122 @@ def test_a_file_that_makes_part_of_the_target_foreign_keeps_all_of_it(env, targe
     assert env.ledger_lines() == []
 
 
+def test_a_target_a_copy_just_reached_is_not_idle(env, targets_root, monkeypatch):
+    """What arrived counts as written, however old its own time is."""
+    monkeypatch.setattr(prune, "_arrival", REAL_ARRIVAL)
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "copied-today", gone)              # every mtime 30 days old
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert target.exists()
+    assert "in grace period" in out
+
+
+@pytest.mark.parametrize("kind", ["target", "mixed", "cache"])
+def test_a_kept_dir_waits_again(env, targets_root, monkeypatch, kind):
+    """The copy left no time that tells of it (as some do on Windows), so
+    without a new waiting period the next run deleted what this one kept."""
+    if kind == "cache":
+        folder, sweep = env.cache("kept"), run
+        (folder / "debug" / "deps").mkdir()
+        _backdate(folder)
+    else:
+        gone = env.tmp / "gone" / "lib.rs"
+        folder, sweep = _target(env, "kept", gone, age=None), run_targets
+        if kind == "mixed":
+            (folder / "notes.txt").write_text("mine\n", encoding="utf-8")
+        _backdate(folder)
+    kept, done = folder / "debug" / "deps" / "kept.bin", []
+
+    def copy(aside=None):
+        if not done:
+            done.append(1)
+            _copy_in(aside / kept.relative_to(folder) if aside else kept, _old())
+
+    if kind == "mixed":                       # before the delete looks at all of it
+        real = prune.delete_target
+        monkeypatch.setattr(prune, "delete_target", lambda path, **kw: (copy(), real(path, **kw))[1])
+    else:
+        _after_the_rename_aside(monkeypatch, copy)
+    _rc, out = sweep(env, "--apply")
+    assert done and kept.exists(), out
+    rc, out = sweep(env, "--apply")
+    assert rc == 0 and "in grace period" in out, out
+    assert kept.read_bytes() == b"the only copy"
+    _backdate(folder)                         # nobody came for it
+    rc, out = sweep(env, "--apply")
+    assert rc == 0 and not (folder / "debug").exists(), out
+
+
+@pytest.mark.parametrize("kind", ["target", "cache"])
+def test_a_dir_left_aside_is_only_listed(env, targets_root, kind):
+    """It may hold the only copy of a late file, so it is never an idle
+    candidate, however old it gets; the row says what it was."""
+    name = ".slice.retention-1234-1798045274"
+    if kind == "target":
+        folder, sweep = _target(env, name, env.tmp / "gone" / "lib.rs"), run_targets
+    else:
+        folder, sweep = env.cache(name), run
+    rc, out = sweep(env, "--apply")
+    assert rc == 0, out
+    assert (folder / "debug").is_dir()
+    row = next(line for line in out.splitlines() if "left aside by an earlier run" in line)
+    was = os.path.normcase(str(folder.parent / "slice"))      # paths are printed as they compare
+    assert was + "; rename it back" in os.path.normcase(row), row
+    assert env.ledger_lines() == []
+
+
+@pytest.mark.parametrize("kind", ["target", "cache"])
+@pytest.mark.parametrize("inside", [".release.retention-12-34", "debug/build/.target.retention-12-34"])
+def test_a_dir_left_aside_inside_keeps_the_whole(env, targets_root, kind, inside):
+    """At any depth: --mine can leave one deep inside a slice."""
+    gone = env.tmp / "gone" / "lib.rs"
+    folder = _target(env, "holder", gone, age=None) if kind == "target" else env.cache("holder", age=False)
+    kept = folder / inside / "deps" / "kept.bin"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"the only copy")
+    _backdate(folder)
+    rc, out = (run_targets if kind == "target" else run)(env, "--apply")
+    assert rc == 0, out
+    assert kept.read_bytes() == b"the only copy" and (folder / "debug").is_dir()
+    assert f"holds a dir left aside by an earlier run ({inside})" in out
+    assert env.ledger_lines() == []
+
+
+@pytest.mark.parametrize("name", [".slice.retention-notes", "slice.retention-1-2", ".retention-1-2"])
+def test_a_name_that_only_looks_left_aside_is_judged_as_ever(env, name):
+    cache = env.cache(name)
+    rc, out = run(env, "--apply")
+    assert rc == 0, out
+    assert not cache.exists(), out
+
+
+@pytest.mark.parametrize("profiles", [(), ("release",)], ids=["only-profile", "one-of-two"])
+def test_a_target_whose_layout_reads_differently_is_kept(env, targets_root, monkeypatch, profiles):
+    """Dep-info that cannot be read when the delete looks at the layout:
+    nothing went, or only the rest, and the row said removed."""
+    gone = env.tmp / "gone" / "lib.rs"
+    target = _target(env, "flickers", gone, age=None)
+    for name in profiles:
+        _profile(target, name, gone)
+    _backdate(target)
+    real_delete, real_built = prune.delete_target, prune._profile_built_here
+    deleting = []
+
+    def delete(path, **kw):
+        deleting.append(path)
+        return real_delete(path, **kw)
+
+    monkeypatch.setattr(prune, "delete_target", delete)
+    monkeypatch.setattr(prune, "_profile_built_here", lambda prof: real_built(prof) and not (
+        deleting and os.path.basename(prof) == "debug"))
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0 and deleting, out
+    assert all((target / name / "deps").is_dir() for name in ("debug", *profiles))
+    assert "its layout does not read as it did in the checks" in out
+    assert env.ledger_lines() == []
+
+
 def test_a_file_that_leaves_during_the_checks_keeps_the_dir(env, targets_root, monkeypatch):
     """Someone is at work in it, even when no time says so."""
     gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
@@ -2751,17 +2929,16 @@ def test_an_output_named_inside_the_profile_is_still_cargos(env, targets_root):
 
 
 def _fail_rename_back(monkeypatch):
-    """Rename aside works; renaming back fails, after a second look that
-    always finds a late write."""
+    """Rename aside works; renaming back fails, after a late write."""
     real_rename = prune.os.rename
 
     def rename(src, dst, *a, **kw):
         if ".retention-" in os.path.basename(str(src)):
             raise PermissionError(13, "Access is denied")
-        return real_rename(src, dst, *a, **kw)
+        real_rename(src, dst, *a, **kw)
+        (Path(dst) / "late.txt").write_text("written during the checks")
 
     monkeypatch.setattr(prune.os, "rename", rename)
-    monkeypatch.setattr(prune, "_newest_dir_fresh", lambda path: float("inf"))
 
 
 def test_a_failed_rename_back_of_a_whole_target_says_where_it_is(env, targets_root, monkeypatch):

@@ -195,6 +195,21 @@ class Scan:
     links: list[str] = field(default_factory=list)
     error: str | None = None
     first_file: str | None = None
+    aside: str | None = None     # a dir under the root that an earlier run left aside
+
+
+# The name `delete_cache` gives a dir while it deletes it. One that is still
+# there afterwards may hold the only copy of a file that arrived late.
+_ASIDE = re.compile(r"^\.(.+)\.retention-\d+-\d+$")
+
+
+def left_aside(path: str) -> str | None:
+    """What to say of a dir with such a name, or None. The name can only
+    keep: nothing is ever deleted for it."""
+    parent, name = os.path.split(os.path.abspath(path))
+    was = _ASIDE.match(name)
+    return was and (f"left aside by an earlier run, it was {os.path.join(parent, was[1])}; "
+                    "rename it back or remove it by hand after a look")
 
 
 def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False,
@@ -248,6 +263,8 @@ def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False,
                 if (root_dev is not None and st.st_dev != root_dev) or is_mount(entry.path):
                     out.links.append(f"{rel} (mount point)")
                     continue
+                if out.aside is None and _ASIDE.match(entry.name):
+                    out.aside = rel
                 out.newest_dir = max(out.newest_dir, st.st_mtime,
                                      _arrival(st) if arrival else 0.0)
                 if seen is not None:
@@ -418,6 +435,7 @@ class Verdict:
     head: str | None = None
     branch: str | None = None
     note: str | None = None
+    cargo: list[str] = field(default_factory=list)   # a target's entries that are cargo's
 
     @property
     def ok(self) -> bool:
@@ -639,8 +657,12 @@ def process_naming(path: str, procs: list[tuple[int, int, str]]) -> int | None:
 
 
 def evaluate_cache(path: str, *, grace_days: float | None, now: float,
-                   pins: dict[str, str]) -> Verdict:
-    v = Verdict("cache", path)
+                   pins: dict[str, str], seen: dict[str, tuple] | None = None) -> Verdict:
+    """``seen`` is filled with what this check's walk found, for
+    `delete_cache`, as in `evaluate_target`."""
+    v = Verdict("cache", path, failure=left_aside(path))
+    if v.failure:
+        return v
     npath = norm(path)
     try:
         st = os.lstat(path)
@@ -660,9 +682,9 @@ def evaluate_cache(path: str, *, grace_days: float | None, now: float,
             v.failure = f"pinned as target-dir by {cfg}"
             return v
     v.passed.append("not-pinned")
-    s = scan(path)
-    v.bytes = s.bytes
-    v.newest = s.newest
+    # As for a target: a dir written, and an entry that arrived, count too.
+    s = scan(path, arrival=True, seen=seen)
+    v.bytes, v.newest = s.bytes, max(s.newest, s.newest_dir)
     if s.error:
         v.failure = f"walk error (failing closed): {s.error}"
         return v
@@ -670,6 +692,9 @@ def evaluate_cache(path: str, *, grace_days: float | None, now: float,
         v.failure = f"reparse point or symlink: {s.links[0]}"
         return v
     v.passed.append("no-reparse-points")
+    if s.aside:
+        v.failure = f"holds a dir left aside by an earlier run ({s.aside}): look at it first"
+        return v
     if grace_days is None:
         procs = list_processes()
         if procs is None:
@@ -726,18 +751,57 @@ def _newest_dir_fresh(root: str) -> float:
     return newest
 
 
-def delete_cache(path: str, *, checked_at: float | None = None,
-                 seen: dict[str, tuple] | None = None) -> str | None:
-    """Rename aside (fails atomically while cargo holds a file open on
-    Windows), then delete. Returns an error text, or None.
+def _touch(path: str) -> None:
+    """Start a kept dir's waiting period again: the next run may find no
+    other sign of what arrived."""
+    try:
+        os.utime(path)
+    except OSError:
+        pass                         # the arrival times still speak for it
 
-    With ``checked_at`` (when the last checks began) and ``seen`` (what
-    their walk found under ``path``), the process list is taken just before
-    the rename, and after it the aside copy is scanned again: an entry that
-    is not as the checks saw it, a file written since ``checked_at`` or a
-    process using the copy means something started there during the checks,
-    and the copy is renamed back and kept. If renaming back fails, nothing
-    is deleted and the error says where the copy is."""
+
+def _why_kept(trash: str, before_root: float, seen: dict[str, tuple],
+              checked_at: float | None) -> str | None:
+    """The last look at a dir renamed aside: why it must be kept, or None."""
+    procs = list_processes() if checked_at is not None else []
+    _MOUNTS.clear()              # a bind mount made during the run must be seen
+    now_there: dict[str, tuple] = {}
+    late = scan(trash, seen=now_there)
+    if late.error:
+        return f"cannot scan it again ({late.error})"
+    if late.links:
+        return f"a link appeared ({late.links[0]})"
+    change = first_change(seen, now_there)
+    if change:
+        return change
+    try:
+        written = os.lstat(trash).st_mtime > before_root
+    except OSError:
+        written = True
+    if checked_at is not None:
+        # Read every dir's own time fresh: on Windows a listing gives a
+        # subdir's time from its parent's index, which can be stale.
+        written = (written or late.newest > checked_at or late.newest_dir > checked_at
+                   or _newest_dir_fresh(trash) > checked_at)
+    if written:
+        return "a file or dir in it was written during the checks"
+    if procs is None:
+        return "the process list cannot be read"
+    user = process_in(trash, procs)
+    return None if user is None else f"process {user} uses it"
+
+
+def delete_cache(path: str, *, seen: dict[str, tuple],
+                 checked_at: float | None = None) -> str | None:
+    """Rename aside (fails atomically while cargo holds a file open on
+    Windows), look once more, then delete. Returns an error text, or None.
+
+    ``seen`` is what the last checks' walk found under ``path``: an entry
+    that is not as they saw it means something started there meanwhile, and
+    the copy is renamed back and kept. With ``checked_at`` (when those
+    checks began) a time after it and a process using the dir, listed before
+    the rename and after it, keep it too. If renaming back fails, nothing is
+    deleted and the error says where the copy is."""
     parent, name = os.path.split(os.path.abspath(path))
     trash = os.path.join(parent, f".{name}.retention-{os.getpid()}-{int(time.time())}")
     if checked_at is not None:
@@ -752,35 +816,24 @@ def delete_cache(path: str, *, checked_at: float | None = None,
         os.rename(path, trash)
     except OSError as exc:
         return f"in use or access denied, skipped: {exc.strerror or exc}"
-    if checked_at is not None:
-        procs = list_processes()
-        _MOUNTS.clear()          # a bind mount made during the run must be seen
-        now_there: dict[str, tuple] = {}
-        late = scan(trash, seen=now_there)
-        try:
-            root_moved = os.lstat(trash).st_mtime > before_root
-        except OSError:
-            root_moved = True
-        # Read every dir's own time fresh: on Windows a listing gives a
-        # subdir's time from its parent's index, which can be stale.
-        fresh_dirs = _newest_dir_fresh(trash)
-        user = process_in(trash, procs) if procs is not None else -1
-        why = (late.error and f"cannot scan it again ({late.error})"
-               or (late.links and f"a link appeared ({late.links[0]})")
-               or first_change(seen or {}, now_there)
-               or ((late.newest > checked_at or late.newest_dir > checked_at
-                    or fresh_dirs > checked_at or root_moved)
-                   and "a file or dir in it was written during the checks")
-               or (user is not None and (f"process {user} uses it" if user != -1
-                                         else "the process list cannot be read")))
+    why = "interrupted"
+    try:
+        why = _why_kept(trash, before_root, seen, checked_at)
+    finally:
+        # Also after Ctrl-C: undecided, it goes back under its own name.
+        stuck = None
         if why:
             try:
                 os.rename(trash, path)
+                _touch(path)
             except OSError as exc:
-                return (f"kept aside at {trash}, nothing deleted: {why}, and renaming it back "
-                        f"failed ({exc.strerror or exc}); to put it back, rename {trash} "
-                        f"to {path}")
-            return f"in use or access denied, skipped: {why}; renamed back"
+                stuck = (f"kept aside at {trash}, nothing deleted: {why}, and renaming it back "
+                         f"failed ({exc.strerror or exc}); to put it back, rename {trash} "
+                         f"to {path}")
+                if why == "interrupted":
+                    print(stuck)
+    if why:
+        return stuck or f"in use or access denied, skipped: {why}; renamed back"
     try:
         _rmtree(_long(trash))
     except OSError as exc:
@@ -1301,7 +1354,8 @@ def evaluate_target(path: str, *, repo: str, main: str, grace_hours: float,
             v.failure = f"pinned as target-dir by {cfg}"
             return v
     v.passed.append("not-pinned")
-    s = scan(path, seen=seen)
+    # What arrived counts as written, however old a copy says it is.
+    s = scan(path, arrival=True, seen=seen)
     # A dir created or emptied counts as a write, so a tree of empty dirs
     # is never idle for ever.
     v.bytes, v.newest = s.bytes, max(s.newest, s.newest_dir)
@@ -1312,11 +1366,15 @@ def evaluate_target(path: str, *, repo: str, main: str, grace_hours: float,
         v.failure = f"reparse point or symlink: {s.links[0]}"
         return v
     v.passed.append("no-reparse-points")
+    if s.aside:
+        v.failure = f"holds a dir left aside by an earlier run ({s.aside}): look at it first"
+        return v
     try:
         cargo, profiles, foreign, lock_dirs = target_layout(path)
     except OSError as exc:
         v.failure = f"walk error (failing closed): {exc.strerror or exc}"
         return v
+    v.cargo = cargo
     if not [n for n in cargo if n not in CARGO_FILES]:
         v.failure = "nothing of cargo's own to delete (every profile here was built elsewhere); kept"
         return v
@@ -1387,15 +1445,17 @@ def evaluate_target(path: str, *, repo: str, main: str, grace_hours: float,
     return v
 
 
-def delete_target(path: str, *, checked_at: float, seen: dict[str, tuple]) -> str | None:
+def delete_target(path: str, *, checked_at: float, seen: dict[str, tuple],
+                  judged: list[str]) -> str | None:
     """Delete the entries cargo's layout explains; anything else stays.
     Whole when nothing else is there (renamed aside first). ``checked_at``
-    and ``seen`` are the last checks', as for `delete_cache`."""
+    and ``seen`` are the last checks', as for `delete_cache`, and ``judged``
+    the entries they took for cargo's."""
     try:
         cargo, _profiles, foreign, _locks = target_layout(path)
     except OSError as exc:
         return f"in use or access denied, skipped: {exc.strerror or exc}"
-    if not foreign:
+    if not foreign and cargo == judged:
         return delete_cache(path, checked_at=checked_at, seen=seen)
     # The layout was read after the checks: with something that arrived in
     # between, it is not the target they judged, and a new file at the top
@@ -1406,7 +1466,12 @@ def delete_target(path: str, *, checked_at: float, seen: dict[str, tuple]) -> st
            or (again.links and f"a link appeared ({again.links[0]})")
            or first_change(seen, now_there))
     if why:
+        _touch(path)
         return f"in use or access denied, skipped: {why}"
+    if cargo != judged:
+        # Dep-info that could not be read this time makes a profile foreign:
+        # it would stay, and the row would still say the target was removed.
+        return "in use or access denied, skipped: its layout does not read as it did in the checks"
     # With foreign entries, cargo's markers stay: the dir remains a target
     # (with nothing of cargo's own left, a later sweep keeps it and names
     # the rest), and a delete that stopped part-way is finished later.
@@ -2255,7 +2320,10 @@ def run_sweep(args, cfg: dict) -> int:
 
     for root in target_norm:
         for child in _children(root):
-            if is_cargo_target(child) and candidate(child):
+            aside = left_aside(child)
+            if aside and _real_dir(child) and candidate(child):
+                verdicts.append(Verdict("target", child, failure=aside))
+            elif is_cargo_target(child) and candidate(child):
                 verdicts.append(evaluate_target(
                     child, repo=repo, main=main, grace_hours=tgrace, unowned_days=unowned,
                     now=now, pins=pins, procs=procs))
@@ -2328,7 +2396,7 @@ def run_sweep(args, cfg: dict) -> int:
             return again, "keep"
         _c, _p, _f, lock_dirs = target_layout(v.path)
         with _BuildLocks(lock_dirs) as free:
-            err = (delete_target(v.path, checked_at=checked_at, seen=seen) if free else
+            err = (delete_target(v.path, checked_at=checked_at, seen=seen, judged=again.cargo) if free else
                    "in use or access denied, skipped: a build took cargo's lock")
         if err and err.startswith("in use"):
             again.failure = err
@@ -2343,14 +2411,19 @@ def run_sweep(args, cfg: dict) -> int:
         return again, "partial" if err else "removed"
 
     def apply_cache(v: Verdict) -> tuple[Verdict, str]:
-        again = evaluate_cache(v.path, grace_days=cgrace, now=time.time(), pins=current_pins())
+        seen: dict[str, tuple] = {}
+        again = evaluate_cache(v.path, grace_days=cgrace, now=time.time(), pins=current_pins(),
+                               seen=seen)
         if not again.ok:
             again.failure = f"changed since scan: {again.failure}"
             return again, "keep"
-        err = delete_cache(v.path)
+        err = delete_cache(v.path, seen=seen)
         if err and err.startswith("in use"):
             again.failure = err
             return again, "keep"
+        if err and err.startswith("kept aside"):
+            again.failure = err
+            return again, "failed"
         record(again, {"complete": True} if err is None else {"complete": False, "state": "partial"})
         again.failure = err
         return again, "partial" if err else "removed"
@@ -2522,10 +2595,12 @@ def run_owner(args, cfg: dict) -> int:
         return 1
     tree = evaluate_worktree(main, entry, grace_days=None, now=time.time())
     tree.passed.insert(0, "not-main")
+    seen: dict[str, tuple] = {}
     if cache is not None:
         cache = evaluate_cache(cache.path, grace_days=None, now=time.time(),
                                pins=cargo_pins([norm(w.path) for w in worktrees
-                                                if norm(w.path) != nown], exclude=[nown]))
+                                                if norm(w.path) != nown], exclude=[nown]),
+                               seen=seen)
     failures = [v for v in (tree, cache) if v is not None and not v.ok]
     if failures:
         reason = "; ".join(f"{v.kind}: changed since check: {v.failure}" for v in failures)
@@ -2562,9 +2637,10 @@ def run_owner(args, cfg: dict) -> int:
     if cache is not None and not os.path.exists(cache.path):
         said.append(f"cache {cache.path} went with the worktree")
     elif cache is not None:
-        err = delete_cache(cache.path)
-        if err and err.startswith("in use"):
-            said.append(f"cache {cache.path} {err}")
+        err = delete_cache(cache.path, seen=seen)
+        if err and err.startswith(("in use", "kept aside")):
+            # The worktree is gone by now, so --mine cannot be run again.
+            said.append(f"cache {cache.path} {err}; look at it, then remove it by hand")
             rc = 1
         else:
             if not ledger_write(args.ledger, cache, "owner", {"complete": True} if err is None
