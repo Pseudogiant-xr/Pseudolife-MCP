@@ -58,8 +58,6 @@ DIVERGENCE_POINTER_READER = (
 )
 RERANK_READER = ("rust/daemon/harness/test_w2d_rerank_check.py"
                  "::test_the_declared_case_is_the_truncated_lorem_pool_and_its_entry_exists")
-LEDGER_CITATIONS = ("rust/ci/test_ledger_citations.py"
-                    "::test_every_ledger_row_says_when_its_evidence_cannot_be_repeated")
 # Some readers resolve directories or snapshots instead of naming the file.
 DIRECTORY_READERS = {
     "changelog.d/": ("tests/test_changelog_fragments.py",),
@@ -74,7 +72,6 @@ DIRECTORY_READERS = {
         "rust/ci/test_divergences_ledger.py::test_the_committed_directory_renders_and_parses_back_to_itself",
         "rust/ci/test_divergences_ledger.py::test_the_committed_index_carries_no_count_table",
         "rust/ci/test_divergences_ledger.py::test_counts_of_the_committed_ledger_cover_every_entry",
-        LEDGER_CITATIONS,
         RERANK_READER,
     ),
 }
@@ -88,7 +85,6 @@ PARITY_READERS = (
     "rust/ci/test_parity_ledger.py::test_the_committed_register_is_the_pointer_and_a_valid_directory",
     "rust/ci/test_parity_ledger.py::test_the_committed_directory_renders_and_parses_back_to_itself",
     "rust/ci/test_parity_ledger.py::test_the_rendered_register_is_what_readers_get",
-    LEDGER_CITATIONS,
     CONTRACT_READER,
 )
 READER_FILE = re.compile(r"tests/(?:[a-zA-Z0-9_-]+/)*test_[a-zA-Z0-9_]+\.py")
