@@ -37,6 +37,13 @@
 # batch passed `guards` on the same tree, when the job succeeds without
 # running its steps (so the nightly still sees it and runs the lanes).
 #
+# Rust and documentation (maintainer decision 2026-12-22): a batch that also
+# changes documents, and nothing else, skips the same lanes, and `guards`
+# runs the documents' guards and reader tests too. rust/ci/docs_scope.py
+# (rust_docs_paths) must recognise every changed path. Its master push skips
+# the lanes only when the batch passed all three guards steps on the same
+# tree; the next nightly runs them.
+#
 # The test files that exercised only the frozen package were deleted on
 # 29 November 2026, so a run collects every tests/test_*.py file it names. The lite tier is dropped, and with it
 # test-lite-linux (the whole suite on embedded PostgreSQL); the Windows and
@@ -122,12 +129,15 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      python: ${{ steps.docs.outputs.decision == 'docs' && 'false' || steps.scope.outputs.python }}
+      python: ${{ (steps.docs.outputs.decision == 'docs' || steps.docs.outputs.rust_docs == 'true') && 'false' || steps.scope.outputs.python }}
       docs: ${{ steps.docs.outputs.decision }}
       docs_tests: ${{ steps.docs.outputs.docs_tests }}
       # true for a batch, push or merge group whose change is Rust-only: the
       # guards job then also runs the tests that read rust/ files.
       rust_only: ${{ steps.docs.outputs.decision != 'docs' && steps.scope.outputs.rust_only || '' }}
+      # true for a batch (or its proved master push) that changes only Rust
+      # and documentation: guards runs all three of its test steps for it.
+      rust_docs: ${{ steps.docs.outputs.rust_docs }}
       batch_passed: ${{ steps.batch.outputs.passed }}
       push_passed: ${{ steps.push.outputs.passed }}
     steps:
@@ -231,6 +241,9 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         # Save the legacy verdict first. This classifier can fetch an
         # older before object in a shallow checkout to prove a docs push.
+        # It also writes rust_docs=true for a batch of only Rust and
+        # documentation (rust_docs_selection). A crash writes nothing, which
+        # leaves the verdict above.
         run: python3 -m rust.ci.docs_scope ci
 
   guards:
@@ -332,9 +345,12 @@ jobs:
           tests/test_integrate_script.py::test_the_rust_harness_run_mirrors_ci_and_what_the_suite_skips
 
       - name: Documentation guards and readers
-        if: ${{ needs.scope.outputs.docs == 'docs' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
+        if: ${{ (needs.scope.outputs.docs == 'docs' || needs.scope.outputs.rust_docs == 'true') && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         env:
           DOC_TESTS: ${{ needs.scope.outputs.docs_tests }}
+          # On a batch of Rust and documentation the steps above and below run
+          # too, so this one leaves out the files either runs whole.
+          RUST_DOCS: ${{ needs.scope.outputs.rust_docs }}
         run: python -m rust.ci.docs_scope tests
 
       - name: Live tests that read rust/ files
@@ -346,7 +362,7 @@ jobs:
         # tests/test_suite_classes.py keeps this list complete. An ordinary
         # pull request skips the step; its batch runs these in the test job.
         # Two workers, whole files each, as the test job.
-        if: ${{ needs.scope.outputs.rust_only == 'true' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
+        if: ${{ (needs.scope.outputs.rust_only == 'true' || needs.scope.outputs.rust_docs == 'true') && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'guards') }}
         run: >-
           python -m pytest -q -n 2 --dist loadfile
           tests/test_answerability_probe.py tests/test_assistant_provenance.py tests/test_claude_shim_health.py tests/test_codeql_depinfo.py tests/test_codeql_test_code.py tests/test_codex_subagent_stop.py tests/test_console_build.py tests/test_hooks_digest.py tests/test_mcp_client_neutrality.py tests/test_op_prompt_artifact.py tests/test_ops_prune_build_cache.py tests/test_pg_defaults.py tests/test_prompt_example_lifts.py tests/test_shim_prompt.py tests/test_stop_wake_hook.py

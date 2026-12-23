@@ -23,23 +23,18 @@ const status = (s: Partial<DreamerStatus> = {}): DreamerStatus => ({
 });
 
 describe("dreamer lists", () => {
-  it("keep the classic console's ids and order", () => {
-    expect(DREAMER_MODELS.map((m) => m.id)).toEqual([
-      "claude-opus-5-5",
-      "claude-opus-5",
-      "claude-sonnet-5-5",
-      "claude-sonnet-5",
-      "claude-haiku-5-5",
-      "claude-haiku-4-5",
-      "claude-fable-5-1",
-      "claude-fable-5",
-      "gpt-5.6-sol",
-      "gpt-5.6-terra",
-      "gpt-5.6-luna",
-      "gpt-6-sol",
-      "gpt-6-luna",
-      "gpt-6.1-sol",
-    ]);
+  // Which models, and their order, come from ops/extractor_catalogue.toml:
+  // tests/test_extractor_model_lists.py compares DREAMER_MODELS with it.
+  it("offer each Claude model before the GPT ones, each once, with a label and a note", () => {
+    const ids = DREAMER_MODELS.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const family = ids.map((id) => (id.startsWith("claude-") ? "claude" : id.startsWith("gpt-") ? "gpt" : id));
+    expect(family).toEqual([...family].sort());
+    expect(new Set(family)).toEqual(new Set(["claude", "gpt"]));
+    for (const m of DREAMER_MODELS) {
+      expect(m.label.trim()).not.toBe("");
+      expect(m.note.trim()).not.toBe("");
+    }
     expect(DREAMER_EFFORTS).toEqual(["low", "medium", "high", "xhigh"]);
   });
 });
@@ -79,7 +74,9 @@ describe("dreamer card facts", () => {
   it("reports health as answering, down, or not probed", () => {
     expect(primaryHealth(status({ primary_healthy: true })).tone).toBe("ok");
     expect(primaryHealth(status({ primary_healthy: false })).tone).toBe("danger");
-    expect(primaryHealth(status({ primary_healthy: null })).text).toMatch(/Not probed/);
+    expect(primaryHealth(status({ primary_healthy: null, fallback_url: null })).text).toMatch(/no fallback configured/);
+    const unknown = primaryHealth(status({ primary_healthy: null, fallback_url: "http://sidecar:8081/v1" }));
+    expect(unknown).toEqual({ text: "Not known yet (the next dream finds out)", tone: "" });
     expect(primaryHealth(status()).tone).toBe("");
   });
 

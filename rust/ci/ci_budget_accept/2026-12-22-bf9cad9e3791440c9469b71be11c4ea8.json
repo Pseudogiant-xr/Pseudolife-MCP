@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "10a90d9ddebab041",
+  "fingerprint": "cf7e8ec572040dd2",
+  "reason": "Two step conditions and one environment variable change; no step or setup is added. On every run that exists today the same steps run. A batch of only Rust and documentation now runs guards where it ran test, test-lite-windows and test-lite-macos before (60 and 74 runner minutes on batch runs 47659034716 and 50442919810): the steps a Rust-only batch runs (12.6 to 18.0 min on runs 49043565294, 48942246157, 48829866635 and 48639063029) plus the documentation step (1.0 min on documentation-only run 50847662868), which leaves out every file the job's other two steps run whole. So about 19 of its 25 minute bound at the slowest measured."
+}

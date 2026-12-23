@@ -215,7 +215,7 @@ const OVERDUE_SWEEPS: f64 = 3.0;
 /// connection and an unresolved host always do). An answer the endpoint
 /// gave (a model it does not serve, an error, a reply that is not one, a
 /// refused key), or a timeout or reset after connecting, says nothing a
-/// keyless `/health` read can contradict.
+/// healthy `/health` read can contradict.
 const TRANSPORT_CAUSES: [&str; 4] = [
     super::stall_text::cause::CONNECTION_REFUSED,
     super::stall_text::cause::TIMEOUT,
@@ -2250,7 +2250,7 @@ fn extractor_label(x: &Extractor) -> String {
     match x {
         Extractor::NoOp => "NoOpExtractor".into(),
         Extractor::Compat(c) if c.model.is_empty() => "OpenAICompatExtractor".into(),
-        Extractor::Compat(c) => c.model.clone(),
+        Extractor::Compat(c) => c.recorded_model(),
     }
 }
 

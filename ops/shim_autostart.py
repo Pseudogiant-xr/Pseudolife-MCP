@@ -58,10 +58,13 @@ KINDS = {
         "unit": "pseudolife-sonnet-shim.service",     # the unit's historical name; installs keep it
         "installer": "ops/install-shim-autostart",
         "defaults": {
-            # claude-opus-5-5 since 2026-09-29: it clears the paired extraction-ladder
-            # gate with no regression against claude-opus-5 (evals/results/
-            # ladder-opus55-paired-verdict-threshold.json); the installers name the same.
-            "model": "claude-opus-5-5",
+            # claude-opus-5-6 since 2026-12-23 by the maintainer's decision, not yet
+            # measured on the extraction ladder; the shim runs it at high effort.
+            # claude-opus-5-5 before it, since 2026-09-29: it clears the paired
+            # extraction-ladder gate with no regression against claude-opus-5
+            # (evals/results/ladder-opus55-paired-verdict-threshold.json). The
+            # installers name the same.
+            "model": "claude-opus-5-6",
             "port": "8082",
             # --system-prompt-file REPLACES the shipped prompt prefix: this file is
             # what the shim sends. v5 since 2026-09-07 (evals/results/
@@ -78,7 +81,7 @@ KINDS = {
         "unit": "pseudolife-codex-shim.service",
         "installer": "ops/install-codex-shim-autostart",
         "defaults": {
-            "model": "gpt-5.6-terra",
+            "model": "gpt-6.1-terra",
             "port": "8086",
             # 1800 s, not the shim's own 300 s: every /health refresh is a real
             # CLI call, metered spend on a free ChatGPT tier.

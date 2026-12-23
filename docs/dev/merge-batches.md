@@ -91,7 +91,24 @@ Each change waits for hosted CI once, on its batch:
   them under the account's 20-job hosted limit.
 - **A batch pull request** (from `integrate/*`) runs everything its diff
   needs, exactly as every pull request did before 2026-10-21 (the
-  Rust-only and documentation-only scope skips still apply).
+  Rust-only, documentation-only and Rust and documentation scope skips
+  still apply).
+- **A batch that changes only Rust and documentation** (maintainer ruling,
+  22 December 2026) skips the Python suite lanes as a Rust-only batch does,
+  and its `guards` job runs three sets of tests instead: the tree-wide
+  guards, every test that reads a `rust/` file, and the doc guards and
+  reader tests a docs-only change of the same documents would run.
+  `rust_docs_paths` in `rust/ci/docs_scope.py` decides, and must recognise
+  every changed path, with at least one under `rust/`: as a document
+  (`is_documentation_path`), as one of the few paths outside `rust/` a
+  Rust-only batch may change, or, under `rust/`, as part of the crates,
+  their harnesses, or `rust/ci`'s tests and data (`RUST_TREES`). Anything
+  else runs everything: a pip pin, a `rust/ci` module or
+  `rust/harness_support`; a file in those trees that the Python suite's
+  fixtures load, such as the daemon's schema (`SUITE_LOADS`); Markdown that
+  is served or installed (`plugin/`, `ops/`, `evals/prompts/`,
+  `examples/CLAUDE.memory.md`); a symlink; and a diff or a test selection it
+  cannot read. The Rust lanes run as for any Rust change.
 - **A docs-only change runs only the documentation checks in CI and Rust shim**, as a pull request and as a push to master: the `scope` decision, the doc guards, and the tests selected for the touched paths (tests under `tests/` whose code mentions a touched file's name, and the readers listed for its file or directory). No suite, lite lane, Rust job or frontend job runs, and the required checks report as skipped. Both workflows decide with the Rust documentation predicate; when they cannot prove a change is docs-only (a missing, empty or unreadable range, a force push, an ambiguous API result) it runs the lanes it had before this shortcut. The generated producer census is eligible alongside docs on pull requests and merge groups only; documentation can stale it until the next batch regenerates it, and Rust shim reports that drift in the push's Scope job summary. The nightly still runs the lanes a docs push skipped.
 - **A master push from an integration batch** skips what that batch already passed on the same code.
   `ops/integrate.py merge` merges a batch with a merge commit only while
@@ -107,7 +124,11 @@ Each change waits for hosted CI once, on its batch:
   --not-if-job-passed guards` does
   not reuse a push whose `guards` job ran (which it does exactly when scope
   skipped the Python lanes); a push whose lanes its batch had passed stays
-  reusable. Meanwhile `guards`, which runs exactly on such a push, runs
+  reusable. The push of a Rust and documentation batch skips the lanes
+  only when the push itself changes only Rust and documentation and the
+  batch passed `guards` on the same tree with all three of its test steps
+  run; otherwise, an API error included, it runs everything. Meanwhile
+  `guards`, which runs exactly on such a push, runs
   every test that reads a `rust/` file, with a throwaway PostgreSQL
   (`tests/test_suite_classes.py` keeps that list complete); when the batch
   passed `guards` on the same tree, with its tree-wide and Rust-reader steps
@@ -854,6 +875,12 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      `suite` says why. A stacked batch decides on its diff from the open
      parent, and its rebuild decides again. The Rust compile check, the
      harness and the hosted batch run stay.
+   - **A Rust and documentation batch still runs the full suite here**,
+     although hosted CI skips the Python suite lanes for it ("What CI runs
+     where"), because its real-client and document tests alone take about
+     as long on the box and check less (22 December 2026: 17.4 and 19.3
+     minutes, against a median of 16.6 for the full suite). Built again
+     after a drop, it runs no local suite, as any batch ("After a drop").
 2. `python ops/integrate.py harness` runs the Rust harness Python tests on
    the Windows dev VM at that same head. The full suite collects only
    `tests/`, never these tests under `rust/`. Before any compile or suite,
@@ -1053,8 +1080,9 @@ compile check still runs, and `open` still refuses a head that did not
 pass it.
 
 **What it carries.** `merge` still waits for `test` to pass on the new head
-itself (or, on a Rust-only head, to be skipped by a successful `scope`,
-below). A job still running on the new head is not waited for when it
+itself (or, on a Rust-only or a Rust and documentation head, to be skipped
+by a successful `scope`, below). A job still running on the new head is not
+waited for when it
 concluded `SUCCESS` on the closed batch's head, except CodeQL's checks
 (its workflow's `Analyze (<language>)` jobs and the `CodeQL` result code
 scanning posts): the analysis reads the whole tree, which lost the dropped
@@ -1141,6 +1169,18 @@ run fresh on the new head. A `test` skipped while `scope` is still running
 waits for `scope`; one skipped while `scope` failed, was skipped or never
 reported, and a neutral `test`, refuse the fast path: rerun the job, or
 close the batch and build it again without `--after-drop`.
+
+**A Rust and documentation rebuilt batch** is accepted with `test` skipped
+in the same way, but `guards` must succeed on the new head itself and is
+never carried from the closed one: it is the only job that runs the
+documents' tests there, and dropping a member can break one of them
+(`llms-full.txt` against a guide). The same holds when the closed batch was
+one and the drop left only Rust or only documentation. `merge` asks master's
+classifier which kind each head is, and when that cannot say, treats a head
+CI does not call Rust-only as this one. Such a rebuild has no full Python
+suite on its own head before it merges, hosted or local: of the tests under
+`tests/` it gets only the three sets `guards` runs, and the next nightly is
+the first full run.
 
 A batch that went red in the local gate and never opened has no hosted
 results to carry, so it is built again the ordinary way.
