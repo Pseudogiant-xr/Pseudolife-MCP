@@ -86,14 +86,15 @@ pub(super) struct Served {
 }
 
 impl Served {
-    /// `None` when the body has no `data` array or carries an error, so is no
-    /// list: an error a proxy sends with a 200 says nothing about the server.
+    /// `None` when the body has no `data` array or carries an error of any
+    /// form, so is no list: an error a proxy sends with a 200 says nothing
+    /// about the server.
     pub(super) fn read(body: &[u8]) -> Option<Self> {
         let first = super::extractor::served_id(body);
         let Ok(Value::Object(mut answer)) = serde_json::from_slice::<Value>(body) else {
             return None;
         };
-        if answer.get("error").is_some_and(super::extractor::truthy) {
+        if answer.get("error").is_some_and(|error| !error.is_null()) {
             return None;
         }
         let ids: Vec<&str> = answer

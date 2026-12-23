@@ -39,6 +39,11 @@ pub const ALIAS_MODEL_NAMES: [&str; 2] = ["extractor", "bench"];
 const SERVED_MODEL_TTL: f64 = 300.0;
 /// `_AUTH_BODY_PEEK` (`memory/dream.py:1211`).
 const AUTH_BODY_PEEK: usize = 4096;
+/// How much of a failed call's answer is read to find OpenAI's refusal in its
+/// error line; everything else looks at the first `AUTH_BODY_PEEK` of it.
+const ERROR_BODY_PEEK: usize = 64 * 1024;
+/// How long each further piece of it may take.
+const ERROR_REST_WAIT: Duration = Duration::from_secs(1);
 /// The most of an extractor answer the daemon buffers. A chat completion of
 /// a few thousand tokens is tens of KiB and a provider's `/models` listing a
 /// few MiB; an endpoint that sends more is refused rather than held whole.
@@ -1496,14 +1501,20 @@ fn http_error_text(
 /// failure is no hint (`_http_auth_failure` returns False).
 async fn peek_body(mut resp: reqwest::Response) -> Vec<u8> {
     let mut out = Vec::new();
-    while out.len() < AUTH_BODY_PEEK {
-        match resp.chunk().await {
-            Ok(Some(chunk)) => out.extend_from_slice(&chunk),
-            Ok(None) => break,
-            Err(_) => return Vec::new(),
+    while out.len() < ERROR_BODY_PEEK {
+        // Past the part everything reads, a slow or broken rest is left.
+        let enough = out.len() >= AUTH_BODY_PEEK;
+        let next = match enough {
+            true => tokio::time::timeout(ERROR_REST_WAIT, resp.chunk()).await,
+            false => Ok(resp.chunk().await),
+        };
+        match next {
+            Ok(Ok(Some(chunk))) => out.extend_from_slice(&chunk),
+            Ok(Err(_)) if !enough => return Vec::new(),
+            _ => break,
         }
     }
-    out.truncate(AUTH_BODY_PEEK);
+    out.truncate(ERROR_BODY_PEEK);
     out
 }
 
@@ -1538,6 +1549,15 @@ fn codex_refused(body: &[u8]) -> bool {
         line.contains("requires a newer version of Codex")
             || line.contains("model is not supported when using Codex")
     })
+}
+
+/// Whether a shim's `/health` failed on that: its `cli_error` answer, which
+/// tests the shim's own model.
+fn shim_model_refused(body: &[u8]) -> bool {
+    let body = &body[..body.len().min(ERROR_BODY_PEEK)];
+    let answer = crate::mcp::py_loads::loads(&String::from_utf8_lossy(body));
+    let status = answer.as_ref().and_then(|a| a.get("status")?.as_str());
+    status == Some("cli_error") && codex_refused(body)
 }
 
 /// The extractor keys the daemon may send, primary and fallback, from the
@@ -1896,8 +1916,9 @@ impl Compat {
             // Only the first bytes are read: for the auth hint, the stall
             // notice's quoted error line, and whether the answer names the
             // requested model as one the endpoint does not serve.
-            let peek = peek_body(resp).await;
-            let peeked = String::from_utf8_lossy(&peek);
+            let answer = peek_body(resp).await;
+            let peek = &answer[..answer.len().min(AUTH_BODY_PEEK)];
+            let peeked = String::from_utf8_lossy(peek);
             let mut raised = Raised::new(Cause::Http(code), text);
             raised.auth = code == 401 || code == 403 || auth_words().is_match(&peeked);
             let keys: Vec<String> = self
@@ -1906,9 +1927,9 @@ impl Compat {
                 .chain(&self.known_keys)
                 .cloned()
                 .collect();
-            raised.detail = answer_detail(&peek, &keys);
+            raised.detail = answer_detail(peek, &keys);
             raised.model_unserved = model_unserved(code, &peeked, asked);
-            raised.codex_refused = codex_refused(&peek);
+            raised.codex_refused = codex_refused(&answer);
             return Err(raised);
         }
         capped_body(resp, MAX_ANSWER_BODY).await
@@ -3097,8 +3118,8 @@ async fn get(url: &str, timeout: f64) -> Result<(u16, Vec<u8>), Raised> {
     get_as(url, timeout, reqwest::redirect::Policy::limited(10), None).await
 }
 
-/// [`get`] with an endpoint's own key. Only redirects within its origin are
-/// followed, so the key reaches no other server.
+/// [`get`] with an endpoint's own key. Only redirects within its origin
+/// (scheme, host and port) are followed, so the key reaches no other server.
 async fn get_with_key(url: &str, timeout: f64, key: &str) -> Result<(u16, Vec<u8>), Raised> {
     let same_origin = reqwest::redirect::Policy::custom(|attempt| {
         let within = |from: &reqwest::Url| from.origin() == attempt.url().origin();
@@ -3188,12 +3209,10 @@ fn probe_answer_cause(path: &str, code: u16, body: &[u8], keys: &[String]) -> Pr
     } else if login {
         // A bare 401/403 to the probe's GET, which sends no key.
         c::PROBE_REFUSED
+    } else if shim_model_refused(body) {
+        c::CODEX_REFUSED_SHIM_MODEL
     } else if status.as_deref() == Some("cli_error") {
-        if codex_refused(peek) {
-            c::CODEX_REFUSED_SHIM_MODEL
-        } else {
-            c::CLI_ERROR
-        }
+        c::CLI_ERROR
     } else {
         c::HTTP_ERROR
     };
@@ -3425,16 +3444,17 @@ async fn fetch_served(route: &Route) -> Served {
     }
 }
 
-/// `GET {base_url}/models` now, asked without a key as every probe is, and
-/// again with the route's own when the server wants one. `None` when the
-/// answer is unclear; a server that has no such page has an empty list.
+/// `GET {base_url}/models` now, one request: with the route's key when it has
+/// one, since a proxy may answer the calls that carry it from another server
+/// than the rest. `None` when the answer is unclear; a server that has no
+/// such page has an empty list.
 async fn read_served(route: &Route) -> Option<Served> {
     let asked = Instant::now();
     let url = format!("{}/models", route.url);
-    let mut answer = get(&url, 1.5).await;
-    if let (Ok((401 | 403, _)), Some(key)) = (&answer, &route.key) {
-        answer = get_with_key(&url, 1.5, key).await;
-    }
+    let answer = match &route.key {
+        Some(key) => get_with_key(&url, 1.5, key).await,
+        None => get(&url, 1.5).await,
+    };
     let list = match answer {
         Ok((status, body)) if (200..300).contains(&status) => Served::read(&body),
         Ok((404 | 405 | 501, _)) => Some(Served::default()),

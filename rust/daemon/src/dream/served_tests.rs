@@ -103,6 +103,8 @@ fn only_an_older_codex_shim_is_asked_for_another_model() {
         b"{}",
         br#"{"error": "upstream starting"}"#,
         br#"{"data": [], "error": "upstream starting"}"#,
+        br#"{"data": [], "error": {}}"#,
+        br#"{"data": [], "error": ""}"#,
         br#"{"data": "extractor bench gpt-5.6-terra"}"#,
         br#"{"data": null}"#,
     ] {

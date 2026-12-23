@@ -21,6 +21,8 @@ enum Cli {
     Broken,
     /// Too old for the successors, in OpenAI's words.
     TooOld,
+    /// The same in an answer of many KB.
+    TooOldAtLength,
     SignedOut,
 }
 
@@ -161,13 +163,17 @@ fn answer(
             200,
             json!({"model": ran, "choices": [{"message": {"content": content}}]}),
         )
-    } else if cli == Cli::TooOld {
+    } else if matches!(cli, Cli::TooOld | Cli::TooOldAtLength) {
         // As `codex exec` prints it: the sentence inside the error object.
         let object = json!({"type": "error", "status": 400, "error": {
             "type": "invalid_request_error",
             "message": format!("The '{ran}' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.")}});
         let said = format!("codex exec rc=1: codex exec failed: {object}");
-        json(500, json!({"error": said}))
+        let trace = match cli {
+            Cli::TooOldAtLength => "x".repeat(3 * AUTH_BODY_PEEK),
+            _ => String::new(),
+        };
+        json(500, json!({"error": said, "trace": trace}))
     } else {
         json(500, json!({"error": format!("{ran} failed")}))
     };
@@ -267,19 +273,17 @@ async fn any_name_an_older_shim_does_not_know_reaches_the_successor() {
     }
 }
 
-/// The list is asked for as every probe asks, and with the key the calls
-/// carry only when the server wants one, which reaches no other server.
+/// The list is asked for once, with the key the calls carry, which reaches no
+/// other server.
 #[tokio::test]
 async fn a_shim_behind_a_proxy_that_asks_for_a_key_is_known_too() {
     let keyed = |url: &str| Compat::new(url, "extractor", Some("k".into()), 64, 10.0, None);
-    let open = older_shim(Cli::Works);
-    dream(&keyed(&open.url)).await.unwrap();
-    assert_eq!(open.seen(), TERRA);
-    let shim = older_shim(Cli::Works);
-    shim.now(|s| s.locked = true);
-    dream(&keyed(&shim.url)).await.unwrap();
-    let unlocked = ["GET /models", "GET /models", "with the key", TERRA[1]];
-    assert_eq!(shim.seen(), unlocked);
+    for locked in [false, true] {
+        let shim = older_shim(Cli::Works);
+        shim.now(|s| s.locked = locked);
+        dream(&keyed(&shim.url)).await.unwrap();
+        assert_eq!(shim.seen(), ["GET /models", "with the key", TERRA[1]]);
+    }
     // Sent on within the same server, the key goes along.
     let moved = older_shim(Cli::Works);
     moved.now(|s| (s.locked, s.moved) = (true, Some("/v1/models/".into())));
@@ -601,8 +605,19 @@ async fn a_codex_cli_too_old_for_the_successor_is_named_as_the_cause() {
         let probe = probe_answer_cause("/health", 503, body.as_bytes(), &[]);
         assert_eq!(probe.cause, want, "{said}");
     }
-    // Only the error itself counts, not a help text beside it.
+    // Also in an answer longer than what else is read of it.
+    let trace = "x".repeat(3 * AUTH_BODY_PEEK);
     let sentence = "The 'x' model requires a newer version of Codex.";
+    let long = json!({"status": "cli_error", "detail": sentence, "trace": trace}).to_string();
+    let probe = probe_answer_cause("/health", 503, long.as_bytes(), &[]);
+    assert_eq!(probe.cause, cause::CODEX_REFUSED_SHIM_MODEL);
+    let long = json!({"error": sentence, "trace": trace}).to_string();
+    let answer = axum::http::Response::new(long.clone());
+    assert_eq!(peek_body(answer.into()).await, long.as_bytes());
+    shim.now(|s| s.cli = Cli::TooOldAtLength);
+    let failed = dream(&calls(&shim.url, "extractor")).await.unwrap_err();
+    assert_eq!(failure_cause(&failed).0, cause::CODEX_REFUSED_MODEL);
+    // Only the error itself counts, not a help text beside it.
     let queue = json!({"error": "queue full", "help": sentence}).to_string();
     let nested = json!({"error": {"message": sentence}}).to_string();
     assert!(!codex_refused(queue.as_bytes()) && codex_refused(nested.as_bytes()));
