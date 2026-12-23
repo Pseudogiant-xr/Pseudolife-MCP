@@ -1138,7 +1138,7 @@ def test_the_check_runs_on_every_os_the_rust_jobs_build():
     jobs = _jobs("rust.yml")
     for name in ("rust", "candidate", "candidate-harness"):
         assert jobs[name]["strategy"]["matrix"]["os"] == ["ubuntu-latest", "windows-latest"], name
-    assert _jobs("ci.yml")["test-lite-macos"]["runs-on"] == "macos-latest"
+    assert _jobs("ci.yml")["test-lite-macos"]["runs-on"] == "macos-15"
     targets = {t["target"] for t in _jobs("release.yml")["rust-assets"]["strategy"]["matrix"]["include"]}
     assert {"aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu"} <= targets
 

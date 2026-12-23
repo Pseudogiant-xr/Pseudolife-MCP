@@ -821,7 +821,11 @@ jobs:
     # Fail-safe: run unless scope affirmatively says skip, so a failed or
     # empty scope runs the suite instead of skipping it.
     if: ${{ !cancelled() && needs.scope.outputs.push_passed != 'true' && needs.scope.outputs.python != 'false' && !contains(fromJSON(needs.scope.outputs.batch_passed || '[]'), 'test-lite-macos') }}
-    runs-on: macos-latest
+    # Not macos-latest: on 23 and 24 December 2026 GitHub had too few arm64
+    # Macs and cancelled every macos-latest job that waited 15 minutes, 12 of
+    # 12, so a batch waited for one rerun after another. Two macos-15 jobs of
+    # release.yml got their Mac after 16 and 19 minutes in the same days.
+    runs-on: macos-15
     # The hook and installer tests need no embedding model. Batch #1745
     # attempt 2 (2026-11-19) hit 25 minutes after 2m57s of setup, a 4m13s
     # native build and 18m01s of tests, with the last progress line at 69%.
@@ -903,7 +907,7 @@ jobs:
         with:
           prefix-key: v0-rust-${{ steps.cache_week.outputs.week }}
           workspaces: rust
-          shared-key: native-test-macos
+          shared-key: native-test-macos-15
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - name: Build the native client the installer tests run
         # The debug build rust.yml's ordinary PR prechecks used: 0.4-0.9 min

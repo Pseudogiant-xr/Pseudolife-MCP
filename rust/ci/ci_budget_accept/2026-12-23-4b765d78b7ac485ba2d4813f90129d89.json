@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "a30da3e21e210d73",
+  "fingerprint": "153fe3f66a3cf2eb",
+  "reason": "The job runs on macos-15 instead of macos-latest: on 23 and 24 December 2026 GitHub cancelled every macos-latest job that waited 15 minutes for an arm64 Mac (12 of 12), while two macos-15 jobs got one after 16 and 19 minutes. Same steps, same time limit; its Rust cache starts cold under a new key, which the 22.1 minutes allow for (a cold native build took 4m13s)."
+}
