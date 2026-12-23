@@ -109,6 +109,13 @@ fn app(dsn: &str, passkeys: bool, rows: Vec<ConsoleSession>, view: bool) -> Arc<
 }
 
 async fn call(app: &Arc<App>, request: Request<Body>) -> (u16, HeaderMap, Value) {
+    let (status, headers, bytes) = call_raw(app, request).await;
+    let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, headers, body)
+}
+
+/// `call` with the body as it was sent.
+async fn call_raw(app: &Arc<App>, request: Request<Body>) -> (u16, HeaderMap, Vec<u8>) {
     // A task of its own, as the server runs each request: the maintainer
     // routes' debug-build futures would overflow a test thread's stack.
     let response = tokio::time::timeout(
@@ -123,11 +130,7 @@ async fn call(app: &Arc<App>, request: Request<Body>) -> (u16, HeaderMap, Value)
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
-    (
-        status,
-        headers,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
+    (status, headers, bytes.to_vec())
 }
 
 /// A browser's pre-auth POST: `origin` (or none), `content_type`, `body`.

@@ -192,7 +192,7 @@ async fn db_a_challenge_is_for_one_browser_once_in_time_and_at_one_address() {
     ];
     let post = async |origin: &str, body: &Value| {
         let body = body.to_string();
-        call(
+        call_raw(
             &app,
             browser(SESSION, Some(origin), "application/json", &body),
         )
@@ -200,8 +200,8 @@ async fn db_a_challenge_is_for_one_browser_once_in_time_and_at_one_address() {
     };
     let refusal = post(ORIGIN, &json!({"payload": "", "mac": "", "assertion": {}})).await;
     assert_eq!(
-        (refusal.0, refusal.2.clone()),
-        (400, json!({"error": "signin_refused"}))
+        (refusal.0, refusal.2.as_slice()),
+        (400, &br#"{"error": "signin_refused"}"#[..])
     );
     for (what, origin, body) in &cases {
         assert_eq!(post(origin, body).await, refusal, "{what}");
@@ -218,12 +218,12 @@ async fn db_a_challenge_is_for_one_browser_once_in_time_and_at_one_address() {
     // half a minute from now, a challenge signs its browser in.
     let in_time = ending_at(&others, wall_now() + 30.0);
     let (status, _, out) = post(ORIGIN, &signed(&in_time, &mut soft, ORIGIN)).await;
-    assert_eq!(status, 200, "{out}");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&out));
     assert!(signed_in(&app, other).await);
 
     let body = signed(&issued, &mut soft, ORIGIN);
     let (status, _, out) = post(ORIGIN, &body).await;
-    assert_eq!(status, 200, "{out}");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&out));
     assert!(signed_in(&app, mine).await);
     // The same again. The browser's token would be refused as taken and the
     // key's counter as used, so both are put back: only the spent challenge
@@ -254,7 +254,7 @@ async fn db_a_challenge_is_for_one_browser_once_in_time_and_at_one_address() {
         .await
         .unwrap();
     let (status, _, out) = post(ORIGIN, &body).await;
-    assert_eq!(status, 200, "{out}");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&out));
     forget(&c, &[other, third]).await;
 }
 
