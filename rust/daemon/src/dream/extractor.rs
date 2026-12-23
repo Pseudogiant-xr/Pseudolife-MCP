@@ -3220,9 +3220,9 @@ async fn get_keyed(
     Ok((status, capped_body(resp, MAX_ANSWER_BODY).await, false))
 }
 
-/// Whether the primary at `url` (`cfg`'s own) answers its health check,
-/// which sends the primary's key: [`probe_endpoint_cause`] is `None`. Only
-/// HTTP 200 counts.
+/// Whether the primary at `url` (`cfg`'s own) answers its health check:
+/// [`probe_endpoint_cause`] is `None`. The check sends the primary's key, and
+/// none in mode `fallback` ([`check_key_with`]). Only HTTP 200 counts.
 pub async fn primary_answers(cfg: &DreamConfig, url: &str, timeout: f64) -> bool {
     primary_cause_with(cfg, url, timeout, &process_env)
         .await

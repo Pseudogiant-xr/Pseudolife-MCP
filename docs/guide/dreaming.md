@@ -1023,10 +1023,13 @@ stall record and reports it:
   recreated, since that mode makes no check before a dream),
   `probe_refused` (the primary probe's 401/403 when no key went with it: set
   the key the server expects in `PSEUDOLIFE_DREAM_API_KEY`; if one is set,
-  the server redirected the check, so set `PSEUDOLIFE_DREAM_BASE_URL` to the
-  final address it redirects to. Dreams follow no redirect, so the extractor
-  mode `primary` helps only when the server redirects nothing but the health
-  check. Recreate the daemon after either change), `connection_refused`,
+  the server redirected the check. If it redirects every request, set
+  `PSEUDOLIFE_DREAM_BASE_URL` to the API address on the server it redirects
+  to, keeping the path and not `/health`: `http://host/v1` becomes
+  `https://host/v1`. Do that only if that server is yours or your provider's.
+  If it redirects nothing but the health check, set the extractor mode to
+  `primary` instead; dreams follow no redirect, so that mode helps only
+  there. Recreate the daemon after either change), `connection_refused`,
   `timeout`, `unresolved` (the host name does not resolve from the daemon), `unreachable` (any other transport failure),
   `cli_error` (a shim's `/health` says its CLI fails), `codex_refused_model`
   (OpenAI refused the shim's Codex CLI the model a call named: the CLI is too

@@ -263,12 +263,14 @@ fn every_recorded_cause_is_named_with_its_fix() {
              the key it expects in `PSEUDOLIFE_DREAM_API_KEY` (or \
              `memory.dream.extractor_api_key` in the daemon's config file) and recreate the \
              daemon; if one is set already, the server redirected the check, which is then made \
-             again without the key: set its URL to the final address, the one it redirects to \
+             again without the key: if it redirects every request, set its base URL to the \
+             API address on the server it redirects to, keeping the path and not `/health` \
              (`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings \
-             source is `config`); only if it redirects nothing but the health check, set the \
-             extractor mode to `primary` (`PSEUDOLIFE_DREAM_EXTRACTOR_MODE`, or the Console's \
-             Extractor panel when its settings source is `config`) instead, so dreams go to it \
-             without a check first; then recreate the daemon.",
+             source is `config`), for example `http://host/v1` becomes `https://host/v1`; if it \
+             redirects nothing but the health check, set the extractor mode to `primary` \
+             (`PSEUDOLIFE_DREAM_EXTRACTOR_MODE`, or the Console's Extractor panel when its \
+             settings source is `config`) instead, so dreams go to it without a check first; \
+             then recreate the daemon.",
         ),
         (
             base(
