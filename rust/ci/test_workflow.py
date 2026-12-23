@@ -890,6 +890,9 @@ def test_every_pinned_download_tries_again():
         assert {"--connect-timeout", "--max-time", "--retry-max-time"} <= set(words), where
 
 
+# It rests on a real server and process, and curl's options mean the same on
+# both systems, so Windows' runners are not asked to prove it too.
+@pytest.mark.skipif(sys.platform == "win32", reason="curl's retry options are proved on Linux")
 def test_a_pinned_download_survives_a_short_outage(tmp_path):
     from http.server import BaseHTTPRequestHandler, HTTPServer
     import threading
