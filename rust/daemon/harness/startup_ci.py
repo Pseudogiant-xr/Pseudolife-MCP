@@ -157,6 +157,21 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_deep_exact_merge_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
+    # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
+    # it refuses, and which votes it clears and asks for again.
+    "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",
+    "dream::judge::merge_queue_tests::votes::a_reject_applies_on_one_confident_vote_or_two_agreeing_ones",
+    "dream::judge::merge_queue_tests::votes::two_votes_of_one_configured_model_authorise_nothing",
+    "dream::judge::merge_queue_tests::votes::two_rejects_need_to_know_which_models_answered",
+    "dream::judge::merge_queue_tests::votes::a_third_vote_settles_a_split_as_the_mode_allows",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_by_the_first_judges_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_beside_an_unnamed_second_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::a_third_judge_set_to_the_first_model_is_never_called",
+    "dream::judge::merge_queue_tests::votes::a_failed_later_opinion_is_asked_again_and_holds_nothing_up",
+    "dream::judge::merge_queue_tests::votes::new_evidence_reopens_an_automatic_reject",
+    "dream::judge::merge_queue_tests::votes::votes_of_a_replaced_second_model_are_cleared_and_asked_again",
+    "dream::judge::merge_queue_tests::votes::a_verdict_of_a_replaced_first_model_is_cleared_and_asked_again",
+    "dream::judge::merge_queue_tests::votes::recorded_votes_apply_once_the_tiebreak_is_automatic",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
 )
