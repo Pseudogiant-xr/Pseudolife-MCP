@@ -868,8 +868,10 @@ the push or `gh pr create` fails, nothing is commented on and rerunning
      batch" with the classifier, the range and the run; a full-suite
      result still counts. A Python file under `tests/` that does not
      parse, a `conftest.py` that reaches the variable, a Python file outside
-     `tests/` that names it, or no test that reaches it means the full
-     suite runs. When the step cannot run as CI runs it (no workflow or no bash
+     `tests/` that names it (other than `ops/integrate.py`, which reads it,
+     and the hosted stress loop, `rust/ci/stress.py` with its test, which
+     sets it only for a pytest it starts), or no test that reaches it means
+     the full suite runs. When the step cannot run as CI runs it (no workflow or no bash
      `scope` step on master, no bash, a call other than that one diff, an
      exit or output it never gives), the batch needs the full suite and
      `suite` says why. A stacked batch decides on its diff from the open
