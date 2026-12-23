@@ -110,8 +110,10 @@ def test_interrupt_restores_terminal_echo(tmp_path, phase):
     status = None
     os.close(go)
     try:
-        before = termios.tcgetattr(master)
-        os.close(ready)
+        try:
+            before = termios.tcgetattr(master)
+        finally:
+            os.close(ready)
         output = b""
         deadline = time.monotonic() + 15
         while b"pairing code: " not in output and time.monotonic() < deadline:
