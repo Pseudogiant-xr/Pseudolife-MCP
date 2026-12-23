@@ -1917,8 +1917,9 @@ check `docker logs pseudolife-mcp-daemon`).
 1. Remove the MCP registration (`claude mcp remove pseudolife-memory` /
    `codex mcp remove pseudolife-memory`).
 2. Run `pip uninstall pseudolife-mcp`.
-3. If you have installed the Docker tier since then, stop here and leave the
-   data directory in place: it can also hold the native client and backups.
+3. If you have installed Pseudolife again since then (the Docker tier, or only
+   the client), stop here and leave the data directory in place: it can also
+   hold the native client and backups.
    Otherwise, if you also want the bank gone, delete the per-user data directory:
    `%LOCALAPPDATA%\pseudolife-mcp` on Windows,
    `~/.local/share/pseudolife-mcp` on Linux,
@@ -1960,14 +1961,14 @@ volume in place, if:
 
 - step 2 shows an error, or no line for the bank or for the state;
 - step 2 shows a line for both bank paths;
+- two lines show the same volume;
 - you are not sure about a line.
 
 A line that starts with `bind` is a folder of your own. These steps leave it in
 place.
 
-If the containers are already gone, start them again with the same Compose
-command and settings that you installed with, then repeat step 2. If you cannot,
-leave the volumes in place.
+If the containers are already gone, step 2 cannot name the volumes. Leave them
+in place: they cost only disk space.
 
 Backups also hold the memory: `~/.pseudolife-mcp/backups`, and `data/backups` in
 a checkout. They stay until you delete them too. These steps also leave the old
