@@ -617,9 +617,8 @@ async fn switching_dreaming_on_over_an_unusable_interval_is_refused() {
         assert_eq!(status, 400, "{switch}: {answer}");
         assert_eq!(
             answer["error"],
-            "memory.dream.sweep_interval_seconds is not a number in config.yaml, which was \
-             edited after this daemon started; correct it there, or save a number other than \
-             the running one for it first"
+            "memory.dream.sweep_interval_seconds is not a number in config.yaml; correct it \
+             there, or save a number other than the running one for it first"
         );
         let file = std::fs::read_to_string(by_hand.dir.join("config.yaml")).unwrap();
         assert_eq!(file, yaml, "{switch}");

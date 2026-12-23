@@ -873,8 +873,8 @@ fn unusable_interval(next: &Config, text: &str) -> Option<String> {
     }
     let reason = refusal(&crate::config::load_str(text).ok()?)?;
     Some(format!(
-        "{reason} in config.yaml, which was edited after this daemon started; correct it \
-         there, or save a number other than the running one for it first"
+        "{reason} in config.yaml; correct it there, or save a number other than the running \
+         one for it first"
     ))
 }
 
