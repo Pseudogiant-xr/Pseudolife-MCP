@@ -683,12 +683,13 @@ mod tests {
     #[test]
     fn a_save_during_the_write_is_merged_and_an_edited_entry_wins() {
         let fixture = Fixture::new();
-        let plan = fixture.plan();
+        let mut plan = fixture.plan();
+        let config = plan.config.clone();
         let mut saves = 0;
         plan.apply_with(None, || {
             saves += 1;
             if saves == 1 {
-                save(&plan.config, |data| {
+                save(&config, |data| {
                     data["mcpServers"]["late"] = json!({"command": "late"});
                 });
             }
@@ -700,10 +701,11 @@ mod tests {
         assert_eq!(data["mcpServers"][SERVER]["env"], settings(&plan.pair));
 
         let fixture = Fixture::new();
-        let plan = fixture.plan();
+        let mut plan = fixture.plan();
+        let config = plan.config.clone();
         let error = plan
             .apply_with(None, || {
-                save(&plan.config, |data| {
+                save(&config, |data| {
                     data["mcpServers"][SERVER]["args"] = json!(["mine"]);
                 });
             })
@@ -715,13 +717,14 @@ mod tests {
 
         // A client that never stops saving ends the step, not the machine.
         let fixture = Fixture::new();
-        let plan = fixture.plan();
+        let mut plan = fixture.plan();
+        let config = plan.config.clone();
         let mut saves = 0;
         let error = plan
             .apply_with(None, || {
                 saves += 1;
                 let now = saves;
-                save(&plan.config, |data| data["n"] = json!(now));
+                save(&config, |data| data["n"] = json!(now));
             })
             .unwrap_err();
         assert_eq!(saves, ATTEMPTS);
