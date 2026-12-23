@@ -256,8 +256,8 @@ echo "Native client install."
 # the shim unchanged, so a model release is usable the day it ships.
 # >>> extractor catalogue: lists >>>
 EXTRACTOR_MODES="sidecar claude-only claude-fallback openai-only openai-fallback endpoint endpoint-fallback"
-CLAUDE_MODELS="claude-opus-5-5 claude-opus-5 claude-sonnet-5-5 claude-sonnet-5 claude-haiku-5-5 claude-haiku-4-5 claude-fable-5-1 claude-fable-5"
-OPENAI_MODELS="gpt-5.6-terra gpt-5.6-sol gpt-5.6-luna gpt-6-sol gpt-6-luna gpt-6.1-sol"
+CLAUDE_MODELS="claude-opus-5-6 claude-opus-5-5 claude-opus-5 claude-sonnet-5-5 claude-sonnet-5 claude-haiku-5-5 claude-haiku-4-5 claude-fable-5-1 claude-fable-5 claude-sonnet-5-6 claude-fable-5-2"
+OPENAI_MODELS="gpt-6.1-terra gpt-5.6-luna gpt-6-sol gpt-6-luna gpt-6.1-sol gpt-6.2-sol gpt-6.3-astra"
 # <<< extractor catalogue: lists <<<
 # The model-era names (2026-07-14 to 2026-09-28) stay accepted.
 extractor_alias=""
@@ -287,6 +287,12 @@ model_is_blank() {  # status 0 for a --model given empty or all whitespace
 # in a URL only, for an IPv6 host.
 SAFE_ID_PATTERN='^[A-Za-z0-9._:/@+-]+$'
 SAFE_URL_PATTERN='^[][A-Za-z0-9._:/@+-]+$'
+retired_model() {  # $1 = the successor, $2 = the provider's retirement date
+    # The sidecar serves only its bundled model: a recorded id says nothing there.
+    [ "$EXTRACTOR" = sidecar ] ||
+        echo "note: OpenAI's retirement date for $MODEL in Codex is $2, so this install uses $1 in its place." >&2
+    MODEL="$1"
+}
 check_extractor_args() {  # the mode, its model and its URL, together
     if model_is_blank; then
         echo "--model needs a model id (it was empty)" >&2
@@ -338,6 +344,12 @@ check_extractor_args() {  # the mode, its model and its URL, together
                         exit 2 ;;
                 esac
             fi
+            case "$EXTRACTOR:$MODEL" in
+                # >>> extractor catalogue: retired models >>>
+                openai-*:gpt-5.6-terra|sidecar:gpt-5.6-terra) retired_model gpt-6.1-terra "23 December 2026" ;;
+                openai-*:gpt-5.6-sol|sidecar:gpt-5.6-sol) retired_model gpt-6.2-sol "23 December 2026" ;;
+                # <<< extractor catalogue: retired models <<<
+            esac
             case " $CLAUDE_MODELS $OPENAI_MODELS " in *" $MODEL "*) ;; *)
                 if [ -n "$MODEL" ] && [ "$EXTRACTOR" = sidecar ]; then
                     echo "--model '$MODEL' is not one this installer knows, and --extractor sidecar serves only its bundled model; --model picks a CLI shim or endpoint mode's model" >&2
@@ -1964,8 +1976,8 @@ if [ -z "$EXTRACTOR" ] && [ -z "$CLIENT_ONLY" ]; then
         echo "  1) claude-only       — lightest: Claude CLI shim only; sidecar never built (~11.8 GB lighter; needs logged-in Max-plan CLI; dreams pause when the shim is down)"
         echo "  2) claude-fallback   — Claude CLI shim primary, sidecar auto-fallback (Max-plan CLI plus the ~11.8 GB image)"
         echo "  3) sidecar           — bundled local CPU model (no Claude plan needed, works for everyone; ~11.8 GB image)"
-        echo "  4) openai-fallback   — Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (ladder-measured at parity with the Claude ceiling — see docs/guide/dreaming.md)"
-        echo "  5) openai-only       — Codex CLI shim only; sidecar never built (ladder-measured; dreams pause when the shim is down)"
+        echo "  4) openai-fallback   — Codex CLI (ChatGPT-plan) shim primary, sidecar auto-fallback (not yet measured on the extraction ladder — see docs/guide/dreaming.md)"
+        echo "  5) openai-only       — Codex CLI shim only; sidecar never built (not yet measured on the extraction ladder; dreams pause when the shim is down)"
         echo "  6) endpoint          — any OpenAI-compatible server you name (LM Studio, Ollama, vLLM, a hosted API); sidecar never built"
         echo "  7) endpoint-fallback — that server primary, sidecar auto-fallback (~11.8 GB image)"
         while [ -z "$EXTRACTOR" ]; do
@@ -2094,9 +2106,11 @@ fi
 # ── 3b. dreamer model choice (Claude-shim modes only) ──────────────────────
 # Opus is the recommended family per the 2026-08-02 same-harness comparison
 # (evals/results/dreamer-choice-verdict.json, run on claude-opus-5); Opus 5.5
-# is the default since 2026-09-29, when it cleared the paired extraction-ladder
+# was the default from 2026-09-29, when it cleared the paired extraction-ladder
 # gate with no regression against claude-opus-5
-# (evals/results/ladder-opus55-paired-verdict-threshold.json). The shim honours per-request
+# (evals/results/ladder-opus55-paired-verdict-threshold.json), until
+# 2026-12-23. Opus 5.6, run at high effort, is the default since then by the
+# maintainer's decision, its ladder run pending. The shim honours per-request
 # claude-* names, so this is only the launch default — switchable later from
 # the Console's Extractor panel without a reinstall.
 if [ -n "$claude_shim_mode" ] && [ -z "$MODEL" ]; then
@@ -2104,65 +2118,73 @@ if [ -n "$claude_shim_mode" ] && [ -z "$MODEL" ]; then
         echo ""
         echo "Which Claude model should extract memories (the 'dreamer')?"
         # >>> extractor catalogue: claude menu >>>
-        echo "  1) claude-opus-5-5   — recommended: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
-        echo "  2) claude-opus-5     — the earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
-        echo "  3) claude-sonnet-5-5 — balanced"
-        echo "  4) claude-sonnet-5   — the earlier Sonnet"
-        echo "  5) claude-haiku-5-5  — fastest / lightest on plan usage"
-        echo "  6) claude-haiku-4-5  — the earlier Haiku"
-        echo "  7) claude-fable-5-1  — most capable tier"
-        echo "  8) claude-fable-5    — the earlier Fable"
+        echo "  1) claude-opus-5-6   — the default since 23 December 2026, run at high effort (not yet measured on the extraction ladder)"
+        echo "  2) claude-opus-5-5   — the previous default: clears the extraction-ladder gate with no regression against claude-opus-5 (evals/results/ladder-opus55-paired-verdict-threshold.json, 2026-09-28); the 2026-08-02 judged comparison that chose Opus over Sonnet (best measured extraction quality) ran on claude-opus-5"
+        echo "  3) claude-opus-5     — an earlier default: the 2026-08-02 judged comparison chose Opus over Sonnet (best measured extraction quality) on it (evals/results/dreamer-choice-verdict.json)"
+        echo "  4) claude-sonnet-5-5 — the previous Sonnet"
+        echo "  5) claude-sonnet-5   — an earlier Sonnet"
+        echo "  6) claude-haiku-5-5  — fastest / lightest on plan usage"
+        echo "  7) claude-haiku-4-5  — the earlier Haiku"
+        echo "  8) claude-fable-5-1  — the previous Fable"
+        echo "  9) claude-fable-5    — an earlier Fable"
+        echo "  10) claude-sonnet-5-6 — balanced (extraction quality unmeasured)"
+        echo "  11) claude-fable-5-2  — most capable tier (extraction quality unmeasured)"
         while [ -z "$MODEL" ]; do
-            printf "Choose 1-8 (Enter = 1): "
+            printf "Choose 1-11 (Enter = 1): "
             read -r choice
             case "$choice" in
-                ""|1) MODEL=claude-opus-5-5 ;;
-                2) MODEL=claude-opus-5 ;;
-                3) MODEL=claude-sonnet-5-5 ;;
-                4) MODEL=claude-sonnet-5 ;;
-                5) MODEL=claude-haiku-5-5 ;;
-                6) MODEL=claude-haiku-4-5 ;;
-                7) MODEL=claude-fable-5-1 ;;
-                8) MODEL=claude-fable-5 ;;
-                *) echo "  please answer 1-8" ;;
+                ""|1) MODEL=claude-opus-5-6 ;;
+                2) MODEL=claude-opus-5-5 ;;
+                3) MODEL=claude-opus-5 ;;
+                4) MODEL=claude-sonnet-5-5 ;;
+                5) MODEL=claude-sonnet-5 ;;
+                6) MODEL=claude-haiku-5-5 ;;
+                7) MODEL=claude-haiku-4-5 ;;
+                8) MODEL=claude-fable-5-1 ;;
+                9) MODEL=claude-fable-5 ;;
+                10) MODEL=claude-sonnet-5-6 ;;
+                11) MODEL=claude-fable-5-2 ;;
+                *) echo "  please answer 1-11" ;;
             esac
         done
     else
-        MODEL=claude-opus-5-5
+        MODEL=claude-opus-5-6
         # <<< extractor catalogue: claude menu <<<
     fi
     step "Dreamer model: $MODEL${INSTALLER_UNATTENDED:+ (unattended default)}"
 fi
 # GPT menu: no 'recommended' — extraction quality is unmeasured for all of
-# them (the ladder's terra rung exists to measure it); Terra is only the
-# shim's balanced default. The GPT-6 ids were accepted by the Codex CLI on
-# 2026-09-29; no ladder run has measured them.
+# them; GPT-6.1 Terra is the default since 2026-12-23, when OpenAI retired
+# GPT-5.6 Terra from Codex and named it the successor. The GPT-6 ids were
+# accepted by the Codex CLI on 2026-09-29; no ladder run has measured them.
 if [ -n "$codex_shim_mode" ] && [ -z "$MODEL" ]; then
     if [ -z "${INSTALLER_UNATTENDED:-}${INSTALLER_RERUN:-}" ] && [ -t 0 ]; then
         echo ""
         echo "Which GPT model should extract memories (the 'dreamer')?"
         # >>> extractor catalogue: openai menu >>>
-        echo "  1) gpt-5.6-terra — balanced default (extraction quality unmeasured)"
-        echo "  2) gpt-5.6-sol   — flagship (unmeasured)"
-        echo "  3) gpt-5.6-luna  — fastest / lightest on plan usage (unmeasured)"
-        echo "  4) gpt-6-sol     — GPT-6 flagship (unmeasured)"
-        echo "  5) gpt-6-luna    — GPT-6 fastest / lightest (unmeasured)"
-        echo "  6) gpt-6.1-sol   — GPT-6.1 flagship (unmeasured)"
+        echo "  1) gpt-6.1-terra — GPT-6.1 fast and efficient, the default since 23 December 2026 (not yet measured on the extraction ladder)"
+        echo "  2) gpt-5.6-luna  — GPT-5.6 fastest / lightest on plan usage (unmeasured)"
+        echo "  3) gpt-6-sol     — GPT-6 for everyday work (unmeasured)"
+        echo "  4) gpt-6-luna    — GPT-6 fastest / lightest (unmeasured)"
+        echo "  5) gpt-6.1-sol   — GPT-6.1 for everyday work (unmeasured)"
+        echo "  6) gpt-6.2-sol   — GPT-6.2 for everyday work (unmeasured)"
+        echo "  7) gpt-6.3-astra — GPT-6.3 most capable tier (unmeasured)"
         while [ -z "$MODEL" ]; do
-            printf "Choose 1/2/3/4/5/6 (Enter = 1): "
+            printf "Choose 1/2/3/4/5/6/7 (Enter = 1): "
             read -r choice
             case "$choice" in
-                ""|1) MODEL=gpt-5.6-terra ;;
-                2) MODEL=gpt-5.6-sol ;;
-                3) MODEL=gpt-5.6-luna ;;
-                4) MODEL=gpt-6-sol ;;
-                5) MODEL=gpt-6-luna ;;
-                6) MODEL=gpt-6.1-sol ;;
-                *) echo "  please answer 1, 2, 3, 4, 5 or 6" ;;
+                ""|1) MODEL=gpt-6.1-terra ;;
+                2) MODEL=gpt-5.6-luna ;;
+                3) MODEL=gpt-6-sol ;;
+                4) MODEL=gpt-6-luna ;;
+                5) MODEL=gpt-6.1-sol ;;
+                6) MODEL=gpt-6.2-sol ;;
+                7) MODEL=gpt-6.3-astra ;;
+                *) echo "  please answer 1, 2, 3, 4, 5, 6 or 7" ;;
             esac
         done
     else
-        MODEL=gpt-5.6-terra
+        MODEL=gpt-6.1-terra
         # <<< extractor catalogue: openai menu <<<
     fi
     step "Dreamer model: $MODEL${INSTALLER_UNATTENDED:+ (unattended default)}"
@@ -3555,7 +3577,8 @@ for selected_client in $CLIENTS; do
         if ag_report=$(PSEUDOLIFE_INSTALLER_TOKEN="$ag_token" PSEUDOLIFE_INSTALLER_TOKENS="$ag_tokens" native_helper "${ag_args[@]}"); then
             step "Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)"
         else
-            warn_client_failure antigravity "$(printf '%s' "$ag_report" | native_helper json-field recovery) Check ~/.gemini/config/mcp_config.json, then rerun."
+            ag_why=$(printf '%s' "$ag_report" | native_helper json-field recovery) || ag_why=""
+            warn_client_failure antigravity "${ag_why:-The native client stopped before it could report. Check ~/.gemini/config/mcp_config.json, then rerun.}"
         fi
         unset ag_token ag_tokens
         continue

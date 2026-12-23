@@ -1,4 +1,4 @@
-"""OpenAI-compatible shim serving GPT-5.6 via headless ``codex exec``.
+"""OpenAI-compatible shim serving GPT-6.1 via headless ``codex exec``.
 
 The OpenAI-side twin of ``claude_shim.py``: bridges the bench harness and the
 daemon's dream pass (both speak ``/v1/chat/completions``) to the Codex CLI
@@ -41,7 +41,7 @@ Notes:
 Endpoints: POST /v1/chat/completions, GET /health, GET /v1/models.
 
 Usage:
-    python evals/codex_shim.py [--port 8086] [--model gpt-5.6-terra]
+    python evals/codex_shim.py [--port 8086] [--model gpt-6.1-terra]
         [--cli PATH] [--call-timeout 300]
 """
 from __future__ import annotations
@@ -182,17 +182,45 @@ def health_status(detail: str, sign_in: bool | None = None,
     return {"status": "cli_error", "detail": detail}
 
 
+# Models OpenAI retires from Codex: the successor this shim serves in their
+# place and the date (ops/extractor_catalogue.toml, family.openai.retired).
+RETIRED = {
+    "gpt-5.6-terra": ("gpt-6.1-terra", "23 December 2026"),
+    "gpt-5.6-sol": ("gpt-6.2-sol", "23 December 2026"),
+}
+
+
+def successor(model: str) -> str:
+    return RETIRED[model][0] if model in RETIRED else model
+
+
+def retired_note(model: str) -> str:
+    """The one sentence the log, ``/health`` and ``/models`` say."""
+    replacement, on = RETIRED[model]
+    return (f"OpenAI's retirement date for {model} in Codex is {on}, so this "
+            f"shim serves {replacement} in its place.")
+
+
+def _say(text: str) -> None:
+    """A log line on the request path, best effort: a request must not fail
+    because nobody reads the shim's output any more."""
+    try:
+        print(text, flush=True)
+    except (OSError, ValueError):  # a broken pipe, a closed stream
+        pass
+
+
 def resolve_model(requested: str | None, default: str) -> str:
     """Per-request model override, mirroring claude_shim.resolve_model: a
     request naming a concrete OpenAI model (``gpt-*``/``codex-*``) wins over
     the launch default, so the daemon's Console Dreamer card can switch the
     dreamer model live without a shim restart. Anything else — the compose
     default "extractor", "bench", empty — keeps the launch default,
-    preserving existing deploys."""
+    preserving existing deploys. A retired id is its successor."""
     if requested and (requested.startswith("gpt-")
                       or requested.startswith("codex-")):
-        return requested
-    return default
+        return successor(requested)
+    return successor(default)
 
 
 class CodexTurnFailed(RuntimeError):
@@ -311,7 +339,12 @@ class CodexCli:
                  health_ttl: float = 300.0,
                  reasoning_effort: str | None = None):
         self.cli = cli
-        self.model = model
+        # A retired launch model is served by its successor; the id it was
+        # set to is kept for the note.
+        self.model = successor(model)
+        self.retired = model if model in RETIRED else None
+        # The retired models requests have named since the shim started.
+        self.retired_requests: set[str] = set()
         self.call_timeout = call_timeout
         self.system_override = system_override
         # Launch-default reasoning effort; a per-request value wins (mirrors
@@ -415,9 +448,8 @@ class CodexCli:
             raise CliCallFailed(f"codex exec rc={rc}: {detail}",
                                 bool(_SIGN_IN_RE.search(full)))
         reply = _parse_reply(out.decode("utf-8", "replace"))
-        print(f"codex_shim: call {n} ok "
-              f"({time.monotonic() - t0:.1f}s, {len(reply)} chars)",
-              flush=True)
+        _say(f"codex_shim: call {n} ok "
+             f"({time.monotonic() - t0:.1f}s, {len(reply)} chars)")
         return reply
 
     @property
@@ -455,6 +487,22 @@ class CodexCli:
             self._health_refreshing = True
             threading.Thread(target=self._health_refresh, daemon=True).start()
         return ok, body
+
+    def note_retired_request(self, requested: str | None) -> None:
+        """A request can name a retired model the settings do not (the
+        Console's override, a judge's model): ``/health`` says so from then
+        on. Nothing is logged here, so a stalled reader of the log cannot
+        hold up the request."""
+        if requested in RETIRED:
+            self.retired_requests.add(requested)
+
+    def noted(self, body: dict) -> dict:
+        """A ``/health`` body naming the retired models this shim was asked
+        for: by its settings, then by requests."""
+        used = [m for m in RETIRED if m in self.retired_requests and m != self.retired]
+        if self.retired:
+            used.insert(0, self.retired)
+        return {**body, "note": " ".join(map(retired_note, used))} if used else body
 
     def _health_refresh(self) -> tuple[bool, dict]:
         try:
@@ -494,14 +542,19 @@ def make_handler(cli: CodexCli):
         def do_GET(self):
             if self.path == "/health":
                 ok, body = cli.health_answer()
-                self._json(200 if ok else 503, body)
+                self._json(200 if ok else 503, cli.noted(body))
             elif self.path in ("/v1/models", "/models"):
+                notes = {m: retired_note(m) for m in RETIRED}
+                if cli.retired:
+                    notes.update(dict.fromkeys(("extractor", "bench"),
+                                               retired_note(cli.retired)))
                 self._json(200, {"object": "list", "data": [
                     {"id": m, "object": "model"}
                     for m in dict.fromkeys([
-                        cli.model, "gpt-5.6-sol", "gpt-5.6-terra",
-                        "gpt-5.6-luna", "gpt-6-sol", "gpt-6-luna",
-                        "gpt-6.1-sol", "extractor", "bench"])]})
+                        cli.model, "gpt-6.1-terra", "gpt-5.6-luna",
+                        "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol",
+                        "gpt-6.2-sol", "gpt-6.3-astra", "extractor",
+                        "bench"])], "model_notes": notes})
             else:
                 self._json(404, {"error": "not found"})
 
@@ -519,6 +572,7 @@ def make_handler(cli: CodexCli):
                 user = "\n\n".join(m.get("content", "") for m in msgs
                                    if m.get("role") != "system"
                                    and m.get("content"))
+                cli.note_retired_request(req.get("model"))
                 model = resolve_model(req.get("model"), cli.model)
                 # Per-request effort (the daemon's effort knob rides the
                 # request body); non-string/blank means unset.
@@ -550,7 +604,7 @@ def make_handler(cli: CodexCli):
 def _parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--cli", type=Path, default=DEFAULT_CLI)
-    ap.add_argument("--model", default="gpt-5.6-terra")
+    ap.add_argument("--model", default="gpt-6.1-terra")
     ap.add_argument("--host", default="127.0.0.1",
                     help="bind address; on Linux Docker Engine the daemon "
                          "container reaches the host via the docker bridge "
@@ -616,7 +670,9 @@ def main():
     ok, detail = cli.health()
     print(f"codex_shim: health warm -> {'ok' if ok else detail}", flush=True)
     srv = ShimHTTPServer((args.host, args.port), make_handler(cli))
-    print(f"codex_shim: serving {args.model} on "
+    if cli.retired:
+        print(f"codex_shim: {retired_note(cli.retired)}", flush=True)
+    print(f"codex_shim: serving {cli.model} on "
           f"http://{args.host}:{args.port}/v1", flush=True)
     srv.serve_forever()
 
