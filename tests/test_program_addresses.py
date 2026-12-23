@@ -2,11 +2,11 @@
 
 A mistyped address in the Console passed all its tests unless a test named
 that address, and showed up as a page that cannot load. The daemon's side is
-read from the tables it admits requests by, not from text that merely mentions
-an address: each Console route family's ``SERVED`` (``routes/console.rs``
-proves it against the real router), the hook ``PATHS``, the sign-in ``ROUTES``
-and the routes ``http.rs`` answers before the bearer gate. What a handler then
-does is for the daemon's own tests.
+read from its tables, not from text that merely mentions an address: the hook
+``PATHS`` and the sign-in ``ROUTES`` it admits requests by, the routes
+``http.rs`` answers before the bearer gate, and each Console route family's
+``SERVED``, a list that a test in ``routes/console.rs`` holds to the real
+router. What a handler then does is for the daemon's own tests.
 
 The Rust client is left out: telling its calls from its test modules and from
 other strings with patterns failed in three reviews. Tool names in the
