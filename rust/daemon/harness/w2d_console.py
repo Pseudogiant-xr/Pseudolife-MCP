@@ -708,7 +708,7 @@ def maintainer_scenarios() -> dict[str, dict]:
 
 def _knob_golden() -> dict:
     import json
-    return json.loads((HERE.parent / "src" / "config_io" / "config-knobs.json").read_text(encoding="utf-8"))
+    return json.loads((HERE / "goldens" / "config-knobs.json").read_text(encoding="utf-8"))
 
 
 def config_scenarios() -> dict[str, dict]:
