@@ -941,8 +941,8 @@ fn stop_before_antigravity(home: &Home, url: &str, args: &[&str]) -> Vec<String>
 }
 
 /// The others are written and Antigravity's step is not reached. Nothing is
-/// remembered: the command the run names finishes it, for every form of
-/// ours, and nothing else does.
+/// remembered: the command the run names finishes it. The same command again
+/// leaves an entry that names a bank, and says what moves it.
 #[test]
 fn the_named_command_finishes_a_run_that_stopped_before_antigravity() {
     let bank = Daemon::start(true, &["claude", "gravity", "fresh"]);
@@ -978,6 +978,12 @@ fn the_named_command_finishes_a_run_that_stopped_before_antigravity() {
             let plain = home.connect(&bank.url, &args);
             exits(&plain, 0);
             let told = out(&plain);
+            if kind == "guide" {
+                // It names no bank, so the same command just completes it.
+                let entry = home.entry();
+                assert_eq!(pair(&entry), (bank.url.as_str(), fresh.as_str()));
+                continue;
+            }
             assert!(
                 told.contains("  manual   antigravity registration"),
                 "{told}"
