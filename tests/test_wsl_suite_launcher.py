@@ -192,6 +192,74 @@ def test_the_launcher_stops_what_the_run_left_behind(tmp_path):
             os.kill(leftover, signal.SIGKILL)
 
 
+def _sweep(proc: Path, *, during: str = ":", on_kill: str = ":") -> str:
+    """Run the launcher's own sweep over a made-up /proc, with ``kill``
+    recorded instead of sent; ``during`` runs beside it and ``on_kill`` at
+    each kill. Returns the record."""
+    source = SCRIPT.read_text(encoding="utf-8")
+    start = source.index("# Whether process $1 carries this run's marker")
+    end = source.index("# pytest runs as a background child", start)
+    (proc / "self").mkdir()
+    (proc / "self" / "environ").write_bytes(b"")
+    log = proc.parent / "kills"
+    log.write_text("", encoding="utf-8")
+    script = proc.parent / "sweep.sh"
+    script.write_text(
+        "set -euo pipefail\nPSEUDOLIFE_SUITE_RUN_ID=this-run\n"
+        f"kill() {{ echo \"$*\" >> '{log}'; local a; for a in \"${{@:2}}\"; do rm -rf '{proc}'/\"$a\"; done; {on_kill}; }}\n"
+        + source[start:end].replace("/proc/", f"{proc}/")
+        + f"\n( {during} ) &\nstop_leftovers\nwait\n", encoding="utf-8")
+    done = subprocess.run([BASH, str(script)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return log.read_text(encoding="utf-8")
+
+
+def _process(proc: Path, pid: int, environ: bytes, *, memory: int = 4096) -> None:
+    """One entry of a made-up /proc; the command name holds a space and a
+    parenthesis, as a real one may."""
+    (proc / str(pid)).mkdir(parents=True)
+    (proc / str(pid) / "environ").write_bytes(environ)
+    (proc / str(pid) / "cmdline").write_bytes(b"sleep\x00300\x00")
+    fields = ["S"] + ["1"] * 19 + [str(memory)] + ["1"] * 20
+    (proc / str(pid) / "stat").write_text(f"{pid} (a b) c) {' '.join(fields)}\n", encoding="ascii")
+
+
+MARKED = b"HOME=/x\x00PSEUDOLIFE_SUITE_RUN_ID=this-run\x00"
+
+
+@_LINUX_ONLY
+def test_the_sweep_finds_a_child_that_is_inside_exec(tmp_path):
+    """A process that starts another program has no environment to read for a
+    moment. Read once, it was taken for a stranger and outlived the run."""
+    proc = tmp_path / "proc"
+    _process(proc, 41, b"HOME=/x\x00")                       # the near miss: someone else's
+    _process(proc, 42, b"")
+    ready = tmp_path / "environ"
+    ready.write_bytes(MARKED)
+    assert _sweep(proc, during=f"sleep 0.4; mv '{ready}' '{proc}/42/environ'") == "-TERM 42\n"
+
+
+@_LINUX_ONLY
+def test_the_sweep_leaves_a_process_it_cannot_tell_and_a_dead_one(tmp_path):
+    """Only the marker is a reason to stop a process: one started with an
+    empty environment stays, and a zombie is not waited for."""
+    proc = tmp_path / "proc"
+    _process(proc, 41, b"")
+    _process(proc, 42, b"", memory=0)
+    _process(proc, 43, MARKED)
+    assert _sweep(proc) == "-TERM 43\n"
+
+
+@_LINUX_ONLY
+def test_the_sweep_looks_again_for_what_a_leftover_started(tmp_path):
+    """A leftover can start another process after the list was read."""
+    proc = tmp_path / "proc"
+    _process(proc, 42, MARKED)
+    _process(tmp_path / "later", 43, MARKED)
+    record = _sweep(proc, on_kill=f"mv '{tmp_path}/later/43' '{proc}/43' 2>/dev/null")
+    assert record == "-TERM 42\n-TERM 43\n"
+
+
 @_LINUX_ONLY
 def test_a_signal_to_the_launcher_stops_the_run_and_its_leftovers(tmp_path):
     """A hangup or TERM sent to the launcher alone acts at once.

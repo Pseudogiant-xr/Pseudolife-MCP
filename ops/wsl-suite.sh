@@ -880,14 +880,51 @@ PSEUDOLIFE_SUITE_RUN_ID="$(cat /proc/sys/kernel/random/uuid 2>/dev/null \
     || printf '%s-%s-%s' "$$" "$RANDOM" "$(date +%s%N)")"
 export PSEUDOLIFE_SUITE_RUN_ID
 
-# Whether process $1 carries this run's marker. Reads /proc without
-# forking, so no helper of the sweep's own carries the marker while it scans.
+# Whether process $1 carries this run's marker: 0 yes, 1 no, 2 not to be told
+# yet. Inside exec a process has its new memory but no environment there for a
+# moment, so one that reads empty and still has memory is asked again (247 of
+# 400 detached children showed that moment, 24 December 2026); a zombie or a
+# kernel thread has none. Reads /proc without forking, so no helper of the
+# sweep's own carries the marker while it scans.
 carries_marker() {
-    local entry marker="PSEUDOLIFE_SUITE_RUN_ID=$PSEUDOLIFE_SUITE_RUN_ID"
+    local entry stat="" empty=1 marker="PSEUDOLIFE_SUITE_RUN_ID=$PSEUDOLIFE_SUITE_RUN_ID"
     while IFS= read -r -d '' entry; do
         [[ "$entry" == "$marker" ]] && return 0
+        empty=0
     done 2>/dev/null < "/proc/$1/environ"
+    (( empty )) || return 1
+    IFS= read -r -d '' stat 2>/dev/null < "/proc/$1/stat"
+    # Past the command name, which may hold spaces: the state is field 3 and
+    # the memory size field 23.
+    local -a fields=(${stat##*) })
+    [[ "${fields[20]:-0}" != 0 ]] && return 2
     return 1
+}
+
+# Sets `left` to every other process carrying this run's marker. One that
+# cannot be told yet is asked again for about a second; a process started
+# with no environment at all stays untold and is left alone.
+find_leftovers() {
+    local dir pid try
+    local -a ask=() untold=()
+    left=()
+    for dir in /proc/[0-9]*; do
+        pid="${dir#/proc/}"
+        [[ "$pid" != "$$" && -r "$dir/environ" ]] && ask+=("$pid")
+    done
+    for try in {1..20}; do
+        untold=()
+        for pid in ${ask[@]+"${ask[@]}"}; do
+            carries_marker "$pid"
+            case $? in
+                0) left+=("$pid") ;;
+                2) untold+=("$pid") ;;
+            esac
+        done
+        (( ${#untold[@]} )) || return 0
+        ask=("${untold[@]}")
+        sleep 0.05
+    done
 }
 
 # Stops every other process carrying this run's marker; does nothing where
@@ -895,34 +932,32 @@ carries_marker() {
 # command nor a closed stderr (the run's reader gone) nor a second signal
 # may cut it short: the leftovers are signalled before anything is printed.
 # A pid is checked for the marker again before SIGKILL, in case it exited
-# and the pid was reused (zombies, whose environment reads empty, drop out
-# the same way).
+# and the pid was reused. It looks again after stopping some, because one of
+# them may have started another while the first look went on.
 stop_leftovers() {
     set +e
     trap '' HUP INT TERM PIPE
     [[ -r /proc/self/environ ]] || return 0
-    local dir pid
+    local pid round
     local -a left=() alive=()
-    for dir in /proc/[0-9]*; do
-        pid="${dir#/proc/}"
-        [[ "$pid" != "$$" && -r "$dir/environ" ]] || continue
-        carries_marker "$pid" && left+=("$pid")
-    done
-    (( ${#left[@]} )) || return 0
-    kill -TERM "${left[@]}" 2>/dev/null
-    echo "wsl-suite: the run left ${#left[@]} process(es) behind; stopping them:" >&2
-    for pid in "${left[@]}"; do
-        echo "  $pid $(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | cut -c1-200)" >&2
-    done
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        alive=()
+    for round in 1 2 3; do
+        find_leftovers
+        (( ${#left[@]} )) || return 0
+        kill -TERM "${left[@]}" 2>/dev/null
+        echo "wsl-suite: the run left ${#left[@]} process(es) behind; stopping them:" >&2
         for pid in "${left[@]}"; do
-            carries_marker "$pid" && alive+=("$pid")
+            echo "  $pid $(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | cut -c1-200)" >&2
         done
-        (( ${#alive[@]} )) || return 0
-        sleep 1
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            alive=()
+            for pid in "${left[@]}"; do
+                carries_marker "$pid" && alive+=("$pid")
+            done
+            (( ${#alive[@]} )) || continue 2
+            sleep 1
+        done
+        kill -KILL "${alive[@]}" 2>/dev/null
     done
-    kill -KILL "${alive[@]}" 2>/dev/null
 }
 
 # pytest runs as a background child, not through exec, so the sweep runs
