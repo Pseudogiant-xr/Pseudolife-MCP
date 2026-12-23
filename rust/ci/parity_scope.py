@@ -159,7 +159,7 @@ DAEMON = ("cli", "cli-store", "cli-startup", "eval")
 # helpers (lease, pairing, hook_http, hook_json, doorbell_*) are left out:
 # other commands import them. test_parity_scope.py scans the shim source and
 # fails if another command starts using a mapped entry.
-# update, backup, restore_cli and connect import one another in a cycle:
+# update, backup, restore_cli, connect and installer import one another in a cycle:
 # update imports its private backup module, backup's Docker tier is
 # restore_cli's docker_backup, restore_cli reads connect's stdin check, and
 # connect re-creates an unattended-update schedule through update's schedule
@@ -202,9 +202,9 @@ SHIM_COMMANDS = {
     # the import scan skips.
     "restore_cli": UPDATE_CYCLE,
     # No harness row runs `pseudolife-mcp installer` (its goldens and contract
-    # binaries test it), and nothing outside it imports it; it imports connect
-    # and update, so its rows must stay among theirs.
-    "installer": (),
+    # binaries test it), but update shares its Antigravity entry code, and it
+    # imports connect and update itself (UPDATE_CYCLE).
+    "installer": UPDATE_CYCLE,
     "episode.rs": ("episode",), "episode_input.rs": ("episode",),
     "briefing_hook.rs": ("hook",), "briefing_help.txt": ("hook",),
 }
