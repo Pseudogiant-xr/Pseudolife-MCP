@@ -45,6 +45,7 @@ const at = (i: Partial<StepInput>) =>
     code: false,
     asked: null,
     own: [],
+    onDevice: [],
     madeHere: "",
     ...i,
   });
@@ -88,8 +89,10 @@ describe("the one next step", () => {
   });
 
   it("adds a device only with a key that works, and knows whether this browser has one", () => {
-    expect(at({ status: bank(key()), asked: "add", own: ["cred-laptop"] })).toEqual({ kind: "add", hasKeyHere: true });
-    expect(at({ status: bank(key()), asked: "add", own: ["cred-gone"] })).toEqual({ kind: "add", hasKeyHere: false });
+    expect(at({ status: bank(key()), asked: "add", onDevice: ["cred-laptop"] })).toEqual({ kind: "add", hasKeyHere: true });
+    expect(at({ status: bank(key()), asked: "add", onDevice: ["cred-gone"] })).toEqual({ kind: "add", hasKeyHere: false });
+    // A phone that signed in here is this person's key, but not a key on this device.
+    expect(at({ status: bank(key()), asked: "add", own: ["cred-laptop"] })).toEqual({ kind: "add", hasKeyHere: false });
     expect(at({ status: bank(waits), asked: "add" })).toMatchObject({ kind: "later" });
   });
 

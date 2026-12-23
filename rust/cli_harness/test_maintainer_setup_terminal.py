@@ -64,6 +64,16 @@ a = a[1:]
 if a == ["setup", "--host-state"]:
     print(json.dumps({"config_path": "/data/config.yaml", "rp_id": "localhost", "origin": state["origin"],
                       "problem": None, "keys": state["keys"], "codes": state["codes"], "keys_error": None}))
+elif a[:2] == ["setup", "--host-reject"] and not state.get("old_image"):
+    if state.pop("yes_first", False):  # another window's yes got there first
+        for k in state["keys"]: k["state"] = "active"
+    removed = [k for k in state["keys"] if k["prefix"] == a[2] and k["state"] == "pending"]
+    for k in removed: k["state"] = "revoked"
+    save("reject", a[2])
+    print(json.dumps({"removed": bool(removed)}))
+elif a[:1] == ["setup"]:
+    print("refused: usage: pseudolife-mcp maintainer setup --host-state | --host-write <rp_id> <origin>", file=sys.stderr)
+    raise SystemExit(2)
 elif a == ["enrol-code", "--no-wait"]:
     if state.get("refuse"):
         print("fixture-refusal", file=sys.stderr)
@@ -81,6 +91,7 @@ elif a[:2] in (["confirm", "--"], ["revoke", "--"]):
         print("refused: no single passkey matches that prefix", file=sys.stderr)
         raise SystemExit(1)
     found[0]["state"] = {"confirm": "active", "revoke": "revoked"}[a[0]]
+    if a[0] == "confirm" and state.get("down_after_yes"): state["down"] = True
     save(*a)
     print("ok")
 elif a == ["reset", "--yes"]:
@@ -169,8 +180,25 @@ def test_one_link_one_question_and_done(tmp_path):
         assert screen.count("/ui/#/") == 1
         assert "Chrome on Windows" in screen and ID in screen and "just now" in screen
         assert 'Done. "Chrome on Windows" signs you in to the Console' in screen
-        assert host.calls("confirm", "revoke") == [["confirm", "--", ID]]
+        assert host.calls("confirm", "reject", "revoke") == [["confirm", "--", ID]]
         assert len(host.calls("enrol-code")) == 1
+
+
+@pytest.mark.parametrize("early", ["y", "n"])
+def test_what_was_typed_before_the_question_appeared_never_answers_it(tmp_path, early):
+    """The first question of a run comes after several silent calls: a person
+    who types meanwhile has not seen the key."""
+    with Host(tmp_path, keys=[key()]) as host:
+        code, screen = host.talk({"send": early}, {"send": early}, {"expect": ASK}, {"send": ""},
+                                 {"expect": ASK, "times": 2}, {"interrupt": True})
+        assert code == 130, screen
+        assert host.calls() == [] and host.now()["keys"][0]["state"] == "pending"
+    if early == "n":
+        return
+    with Host(tmp_path, "--replace", keys=[active()]) as host:
+        code, screen = host.talk({"send": early}, {"expect": "[y/N]:"}, {"send": ""})
+        assert code == 0 and "Nothing changed." in screen, screen
+        assert host.calls() == [] and host.now()["keys"][0]["state"] == "active"
 
 
 def test_no_removes_the_key_and_goes_on_with_a_new_link(tmp_path):
@@ -184,8 +212,29 @@ def test_no_removes_the_key_and_goes_on_with_a_new_link(tmp_path):
             {"interrupt": True})
         assert code == 130, screen
         assert "Removed: nobody can use that key." in screen and "Here is a new link:" in screen
-        assert host.calls("confirm", "revoke") == [["revoke", "--", ID]]
+        assert host.calls("confirm", "reject", "revoke") == [["reject", ID]]
 
+
+def test_a_yes_in_another_window_that_comes_first_keeps_the_key(tmp_path):
+    with Host(tmp_path, keys=[key()], yes_first=True) as host:
+        code, screen = host.talk({"expect": ASK}, {"send": "n"})
+        assert code == 0, screen
+        assert "Another window already answered. Done." in screen and "Removed" not in screen
+        assert host.now()["keys"][0]["state"] == "active" and host.calls("revoke") == []
+
+
+def test_an_older_image_still_removes_the_key(tmp_path):
+    with Host(tmp_path, keys=[key()], old_image=True) as host:
+        code, screen = host.talk({"expect": ASK}, {"send": "n"}, {"expect": f"&key={CODE}"}, {"interrupt": True})
+        assert "Removed: nobody can use that key." in screen, screen
+        assert host.calls("reject", "revoke") == [["revoke", "--", ID]]
+
+
+def test_a_yes_that_was_given_is_said_even_when_the_bank_goes_away(tmp_path):
+    with Host(tmp_path, keys=[key()], down_after_yes=True) as host:
+        code, screen = host.talk({"expect": ASK}, {"send": "y"})
+        assert code == 0 and "Done." in screen, screen
+        assert host.now()["keys"][0]["state"] == "active"
 
 @pytest.mark.parametrize("stop", ["interrupt", "end"])
 def test_stopping_at_the_question_decides_nothing_and_the_next_run_asks_again(tmp_path, stop):
@@ -222,7 +271,7 @@ def test_another_window_that_was_faster_is_believed(tmp_path):
         code, screen = host.talk({"expect": ASK}, {"set": {"keys": [active()]}}, {"send": "n"})
         assert code == 0, screen
         assert "Another window already answered. Done." in screen
-        assert host.calls() == [] and host.now()["keys"][0]["state"] == "active"
+        assert host.calls("revoke") == [] and host.now()["keys"][0]["state"] == "active"
         # Removed there, then y here: nothing to accept, so a new link.
         host.talk({"set": {"keys": [key()]}}, {"expect": ASK}, {"set": {"keys": [key(state="revoked")]}},
                   {"send": "y"}, {"expect": "this key was removed"}, {"expect": f"&key={CODE}"}, {"interrupt": True})
@@ -255,7 +304,7 @@ def test_a_working_key_is_left_alone_and_replaced_only_on_request(tmp_path):
         assert 'Your key "Chrome on Windows" works (last used 2 hours ago). Nothing changed.' in screen
         assert f"{SETUP} --replace" in screen and "[y" not in screen
         host.arguments = ("--replace",)
-        code, screen = host.talk({"expect": "signed out at once. [y/N]:"}, {"send": ""})
+        code, screen = host.talk({"expect": "signed out within seconds. [y/N]:"}, {"send": ""})
         assert code == 0 and "Nothing changed." in screen, screen
         assert host.calls() == []
         code, screen = host.talk({"expect": "[y/N]:"}, {"send": "y"}, {"expect": f"&key={CODE}"},
@@ -291,6 +340,32 @@ def test_the_containers_own_bearer_signs_in_when_the_host_has_none(tmp_path):
     with Host(tmp_path, token=False) as host:
         _, screen = host.talk({"expect": "Waiting for the key."}, {"interrupt": True})
         assert f"code={SIGNIN}&to=settings" in screen and host.calls("console")
+
+
+def test_a_token_that_is_not_the_owners_makes_no_link(tmp_path):
+    with Host(tmp_path) as host:
+        # The daemon admits this client, but not to the owner's keys.
+        host.daemon.routes["/api/maintainer"] = json_body({"error": "principal_not_admitted"}, 403)
+        host.daemon.routes["/api/console/link"] = json_body({"code": "XXXX-XXXX-XXXX", "url": ""})
+        _, screen = host.talk({"expect": "Waiting for the key."}, {"interrupt": True})
+        assert f"code={SIGNIN}&to=settings" in screen and "XXXX" not in screen, screen
+        assert host.calls("console")
+
+
+def test_a_daemon_that_never_read_the_address_is_restarted_first(tmp_path):
+    """The address is written, but the daemon was started before that: its page
+    would only name this command again."""
+    health = {"status": "ok", "auth": True, "coordination": {"enabled": True},
+              "console_signin": {"link": True, "passkey": False}}
+    with Host(tmp_path, token=False) as host:
+        host.daemon.routes["/health"] = json_body(health)
+        code, screen = host.talk({"expect": "Make these changes? [y/N]:"}, {"send": ""})
+        assert code == 2 and "restart  the daemon container" in screen, screen
+        assert host.calls("enrol-code") == []
+        # With the board off no restart helps, so none is offered.
+        host.daemon.routes["/health"] = json_body({**health, "coordination": {"enabled": False}})
+        _, screen = host.talk({"expect": "Waiting for the key."}, {"interrupt": True})
+        assert "restart" not in screen, screen
 
 
 def test_a_daemon_under_another_name_is_found_and_two_are_never_guessed(tmp_path):

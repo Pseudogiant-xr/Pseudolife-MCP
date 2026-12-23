@@ -16,10 +16,10 @@
   installers. Before, `--check` said "not set up" and the key could wait
   unnoticed.
 - **A way back from a lost key:** "I lost my key" on the page and "Lost your
-  key, or no key yet?" in the sign-in dialog show `pseudolife-mcp maintainer
+  key, or never made one?" in the sign-in dialog show `pseudolife-mcp maintainer
   setup --replace`, which asks once, removes the old key and prints a link that
   signs you in again and makes the new one. Every browser the old key signed in
-  is signed out at once. With several keys it asks which.
+  is signed out within seconds. With several keys it asks which.
 - **Signing in asks for this device first**, and says what else works on a
   device that has no key.
 - **The first key still needs both** a one-time code from the daemon's computer

@@ -262,6 +262,15 @@ pub(super) async fn signin_code(tier: &Tier, port: u16) -> Option<String> {
         .ok()
         .and_then(|provider| provider.snapshot().ok())
         .and_then(|snapshot| snapshot.token().map(str::to_owned));
+    // A client's own token may not be the owner's: a link made with it would
+    // sign the browser in as somebody who may not use keys here.
+    let token = match token {
+        Some(token) => get(&url, "/api/maintainer", Some(&token))
+            .await
+            .is_none_or(|(status, _)| status != 403)
+            .then_some(token),
+        None => None,
+    };
     if let Some(token) = token {
         let body = serde_json::json!({"origin": url}).to_string();
         let reply = crate::cli::hook_http::call_json(
@@ -337,17 +346,17 @@ pub(super) fn command(tier: &Tier, args: &[&str]) -> Result<Vec<OsString>> {
 }
 
 pub(super) async fn host(tier: &Tier, args: &[&str]) -> Result<Value> {
+    let reading = args[0] == "--host-state";
+    let doing = match args[0] {
+        "--host-state" => "reading the daemon's config",
+        "--host-reject" => "removing the key",
+        _ => "writing the daemon's config",
+    };
+    let code = if reading { 4 } else { 5 };
     if matches!(tier, Tier::Local) {
         return super::host(args).await.map_err(|error| {
-            let reading = args[0] == "--host-state";
-            Error::new(
-                format!(
-                    "{} the daemon's config failed: {}{error}",
-                    if reading { "reading" } else { "writing" },
-                    if reading { "" } else { "refused: " }
-                ),
-                if reading { 4 } else { 5 },
-            )
+            let refused = if reading { "" } else { "refused: " };
+            Error::new(format!("{doing} failed: {refused}{error}"), code)
         });
     }
     let Tier::Docker(docker, container) = tier else {
@@ -373,14 +382,9 @@ pub(super) async fn host(tier: &Tier, args: &[&str]) -> Result<Value> {
     };
     let output = run(&invocation, 120).await;
     if output.code != 0 {
-        let message = if args[0] == "--host-state" {
-            "reading"
-        } else {
-            "writing"
-        };
         return Err(Error::new(
-            format!("{message} the daemon's config failed: {}", output.detail()),
-            if args[0] == "--host-state" { 4 } else { 5 },
+            format!("{doing} failed: {}", output.detail()),
+            code,
         ));
     }
     let value: Value =
@@ -395,6 +399,7 @@ pub(super) async fn host(tier: &Tier, args: &[&str]) -> Result<Value> {
     Ok(value)
 }
 
+/// The status and the body; the body of an error is not read, so it is null.
 pub(super) async fn get(url: &str, path: &str, token: Option<&str>) -> Option<(u16, Value)> {
     let authorization = token.map(|v| format!("Bearer {v}"));
     let reply = crate::cli::hook_http::get(
@@ -405,7 +410,8 @@ pub(super) async fn get(url: &str, path: &str, token: Option<&str>) -> Option<(u
         false,
     )
     .await?;
-    Some((reply.status, serde_json::from_slice(&reply.body).ok()?))
+    let body = serde_json::from_slice(&reply.body).unwrap_or(Value::Null);
+    Some((reply.status, body))
 }
 pub(super) async fn health(port: u16) -> Option<Value> {
     get(&format!("http://127.0.0.1:{port}"), "/health", None)
@@ -430,10 +436,8 @@ pub(super) async fn running_name(port: u16) -> Option<(String, String)> {
             value["origin"].as_str().unwrap_or("").into(),
         ));
     }
-    if status == 409 && value["error"] == "maintainer_https_required" {
-        return Some((String::new(), String::new()));
-    }
-    None
+    // The daemon has no address yet (`maintainer_https_required`).
+    (status == 409).then(Default::default)
 }
 
 pub(super) async fn restart(tier: &Tier, port: u16, resume: &str) -> Result<()> {

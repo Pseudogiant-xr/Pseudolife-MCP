@@ -486,6 +486,8 @@ function confirmed(purpose: unknown, r: Record<string, unknown>): boolean {
 
 /** Credential ids this browser signed or enrolled with: "the key this Console uses". */
 export const OWN_KEYS_KEY = "pl_maintainer_keys";
+/** The ones among them that this device itself unlocked (Windows Hello, Touch ID). */
+export const DEVICE_KEYS_KEY = "pl_device_keys";
 /** Key changes the maintainer said they made, so their notice stops. */
 export const SEEN_CHANGES_KEY = "pl_maintainer_seen_changes";
 /** How long a key change the Console did not make stays a notice. */

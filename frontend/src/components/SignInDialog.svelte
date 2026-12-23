@@ -184,7 +184,7 @@
 
       {#if healthKnown && store.health.data?.auth}
         <details class="stack">
-          <summary>Lost your key, or no key yet?</summary>
+          <summary>Lost your key, or never made one?</summary>
           <p class="caption">Run this command on the computer that runs the daemon. It prints a link that signs this browser in and makes a new key.</p>
           <CommandBox command={cap?.passkey ? REPLACE_COMMAND : SETUP_COMMAND} />
         </details>

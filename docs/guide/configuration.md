@@ -1548,9 +1548,9 @@ pseudolife-mcp maintainer setup --replace
 ```
 
 It asks once, removes the old key and prints a link for a new one. Every
-browser the old key signed in is signed out at once; browsers signed in with a
-code or a client token stay signed in. With more than one key it lists them:
-type a number to remove that one (another key can then add a new one from the
+browser the old key signed in is signed out within seconds; browsers signed in
+with a code or a client token stay signed in. With more than one key it lists
+them: type a number to remove that one (another key can then add a new one from the
 page), `all` to remove every key and start again, or Enter to change nothing.
 
 **Another device.** "Add another device" on the page asks for a key that works

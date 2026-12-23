@@ -13,7 +13,7 @@ mod tailnet;
 pub(crate) use tailnet::permission_fix as tailscale_permission_fix;
 
 use crate::pg;
-use prompt::{Answer, Terminal, interactive};
+use prompt::{Answer, interactive};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use system::Tier;
@@ -134,7 +134,7 @@ fn parse(values: &[String]) -> Result<Args> {
     }
     Ok(args)
 }
-async fn consent(args: &Args, terminal: &mut Option<Terminal>) -> Result<()> {
+async fn consent(args: &Args) -> Result<()> {
     if args.yes {
         return Ok(());
     }
@@ -144,11 +144,7 @@ async fn consent(args: &Args, terminal: &mut Option<Terminal>) -> Result<()> {
             2,
         ));
     }
-    let answer = terminal
-        .get_or_insert_with(Terminal::open)
-        .ask("Make these changes? [y/N]: ")
-        .await;
-    match answer {
+    match prompt::ask("Make these changes? [y/N]: ").await {
         Answer::Line(line) if matches!(line.to_lowercase().as_str(), "y" | "yes") => Ok(()),
         _ => Err(Error::new("declined; nothing changed", 2)),
     }
@@ -192,7 +188,7 @@ fn run_inner(values: Vec<OsString>) -> u8 {
             }
         }
     });
-    // An interrupted prompt's blocking stdin reader must not hold process exit.
+    // An interrupted prompt's blocking read must not hold process exit.
     runtime.shutdown_background();
     if OUTPUT_FAILED.load(std::sync::atomic::Ordering::Relaxed) {
         return 120;
@@ -286,20 +282,27 @@ async fn host(args: &[&str]) -> Result<Value> {
                 json!({"config_path":path,"rp_id":rp,"origin":origin,"problem":problem,"keys":keys,"codes":codes,"keys_error":error}),
             )
         }
+        // Remove a key only while it waits for its owner's answer.
+        ["--host-reject", prefix] => {
+            let mut session = session().await?;
+            let removed = super::bank::reject(&mut session, prefix).await;
+            let _ = session.close().await;
+            removed
+                .map(|removed| json!({"removed": removed}))
+                .map_err(Error::refused)
+        }
         ["--host-write", rp, origin] => {
             refuse_lite()?;
             config::write(rp, origin)
         }
         _ => Err(Error::new(
-            "usage: pseudolife-mcp maintainer setup --host-state | --host-write <rp_id> <origin>",
+            "usage: pseudolife-mcp maintainer setup --host-state | --host-write <rp_id> <origin> | --host-reject <prefix>",
             2,
         )),
     }
 }
 
-/// The keys, and the unused one-time codes by the start of their hash (never
-/// a code: the bank holds none).
-async fn keys() -> Result<(Value, Value)> {
+async fn session() -> Result<pg::Session> {
     let (data, _) = config::data_dir()?;
     let dsn = if let Some(value) = std::env::var("PSEUDOLIFE_MCP_DATABASE_URL")
         .ok()
@@ -311,11 +314,18 @@ async fn keys() -> Result<(Value, Value)> {
     } else {
         return Err(Error::refused("NoBank"));
     };
+    let dsn = pg::Dsn::parse(&dsn).map_err(|_| Error::refused("OperationalError"))?;
+    tokio::time::timeout(std::time::Duration::from_secs(5), pg::Session::open(&dsn))
+        .await
+        .map_err(|_| Error::refused("OperationalError"))?
+        .map_err(|_| Error::refused("OperationalError"))
+}
+
+/// The keys, and the unused one-time codes by the start of their hash (never
+/// a code: the bank holds none).
+async fn keys() -> Result<(Value, Value)> {
+    let session = session().await?;
     async {
-        let dsn = pg::Dsn::parse(&dsn).map_err(|_| Error::refused("OperationalError"))?;
-        let session = tokio::time::timeout(std::time::Duration::from_secs(5), pg::Session::open(&dsn))
-            .await.map_err(|_| Error::refused("OperationalError"))?
-            .map_err(|_| Error::refused("OperationalError"))?;
         let present: bool = session.client().query_one(
             "SELECT to_regclass('public.maintainer_passkeys') IS NOT NULL", &[]
         ).await.map_err(bank_error)?.try_get(0).map_err(bank_error)?;
@@ -396,7 +406,6 @@ async fn setup(args: Args, waiting: keys::Waiting) -> Result<u8> {
             "the daemon at {url} does not report \"auth\": true; maintainer passkeys need a daemon that requires a bearer token (an install without --no-token, or PSEUDOLIFE_MCP_TOKEN(S) in its environment)"
         )));
     }
-    let mut terminal = None;
     if matches!(tier, Tier::Local) {
         refuse_lite()?;
     }
@@ -472,7 +481,13 @@ async fn setup(args: Args, waiting: keys::Waiting) -> Result<u8> {
     } else {
         None
     };
-    let restart = write || loaded.is_some_and(|v| v != (rp.clone(), origin.clone()));
+    // Without a bearer only `/health` tells: a daemon that has the board on
+    // and offers no key sign-in was started before the address was written.
+    let unread = configured
+        && answer["coordination"]["enabled"] == true
+        && answer["console_signin"]["link"] == true
+        && answer["console_signin"]["passkey"] == false;
+    let restart = write || unread || loaded.is_some_and(|v| v != (rp.clone(), origin.clone()));
     if restart && matches!(tier, Tier::Docker(..)) {
         plan.push(format!(
             "restart  the daemon container ({}) so it reads them",
@@ -490,7 +505,7 @@ async fn setup(args: Args, waiting: keys::Waiting) -> Result<u8> {
         for line in &plan {
             println!("  {line}");
         }
-        consent(&args, &mut terminal).await?;
+        consent(&args).await?;
         if let (Some(https), Some(ts)) = (serve, &ts) {
             tailnet::serve(ts, https, port).await?;
         }
@@ -535,7 +550,6 @@ async fn setup(args: Args, waiting: keys::Waiting) -> Result<u8> {
         port,
         resume,
         waiting,
-        terminal,
     };
     let keys = keys::Keys::read(&state).ok_or_else(|| session.unreadable(&state))?;
     session.run(keys, args.replace, plan.is_empty()).await

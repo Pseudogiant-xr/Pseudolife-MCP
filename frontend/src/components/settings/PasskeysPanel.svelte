@@ -79,6 +79,7 @@
       code: keyLink.code !== "",
       asked,
       own: keyNotes.own,
+      onDevice: keyNotes.onDevice,
       madeHere,
     }),
   );
@@ -125,8 +126,11 @@
   $effect(() => {
     const current = kind;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Set when the page or the step is left, perhaps while a read is under way.
+    let over = false;
     const next = () => {
       clearTimeout(timer);
+      if (over) return;
       const wait = followDelay(current, Date.now() - since);
       if (wait === null || document.visibilityState !== "visible") return;
       timer = setTimeout(async () => {
@@ -142,6 +146,7 @@
     untrack(next);
     document.addEventListener("visibilitychange", seen);
     return () => {
+      over = true;
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", seen);
     };
@@ -216,10 +221,14 @@
     typing = false;
     busy = choice;
     problem = "";
+    const { code } = keyLink;
     try {
-      const r = await enrolBootstrap(keyLink.code, name.trim(), choice);
+      const r = await enrolBootstrap(code, name.trim(), choice);
       if (r.kind === "made") madeHere = r.credential_id;
-      else if (r.kind === "dead") dropKeyLink(true);
+      // A link opened meanwhile brought a newer code: the old one's end is not its end.
+      else if (r.kind === "dead") {
+        if (keyLink.code === code) dropKeyLink(true);
+      }
       else if (r.kind === "signed-out") {
         if (!useKeyLinkSignin()) ui.tokenOpen = true;
       } else {
@@ -235,19 +244,25 @@
     }
   }
 
-  let otherName = $state("Phone or security key");
-  async function add(choice: Where, label: string) {
-    if (stale || !label.trim()) return;
+  // What the person typed, else a name for the place they chose.
+  let addName = $state<string | null>(null);
+  const nameFor = (choice: Where) => (choice === "device" ? browserLabel(agent) : "Phone or security key");
+  async function add(choice: Where) {
+    const label = (addName ?? nameFor(choice)).trim();
+    if (stale || !label) return;
     typing = false;
-    if (await addKey(label.trim(), choice)) await ask(null);
+    if (await addKey(label, choice)) {
+      addName = null;
+      await ask(null);
+    }
   }
 
   let binding = $state(false);
-  async function bind() {
+  async function bind(id?: string) {
     if (binding) return;
     binding = true;
     try {
-      await bindKeyForSignin();
+      await bindKeyForSignin(id);
     } finally {
       binding = false;
     }
@@ -466,7 +481,7 @@
       {/if}
       <div class="actions">
         {#if signinByPasskey && !step.signsIn}
-          <button type="button" class="btn btn-primary btn-sm" disabled={stale || binding} onclick={bind}>
+          <button type="button" class="btn btn-primary btn-sm" disabled={stale || binding} onclick={() => bind(step.kind === "ready" && step.keys.length === 1 ? step.keys[0].credential_id : undefined)}>
             {binding ? "Waiting for your key" : "Use it to sign in"}
           </button>
         {:else}
@@ -478,9 +493,9 @@
       </div>
     {:else if step.kind === "add"}
       <h3 bind:this={heading} tabindex="-1">Add another device</h3>
-      {@const here = !step.hasKeyHere && canUnlock}
+      {@const first = !step.hasKeyHere && canUnlock ? "device" : "other"}
       <p>
-        {here
+        {first === "device"
           ? "First approve with a key you have, for example on your phone. Then make a new key on this device."
           : "First approve with a key you have. Then make the new key on your phone or a security key."}
         It works after 24 hours.
@@ -489,17 +504,18 @@
         class="form"
         onsubmit={(e) => {
           e.preventDefault();
-          void (here ? add("device", name) : add("other", otherName));
+          void add(first);
         }}
       >
-        {#if here}{@render nameField(name, (v) => (name = v))}{:else}{@render nameField(otherName, (v) => (otherName = v))}{/if}
+        {@render nameField(addName ?? nameFor(first), (v) => (addName = v))}
         <div class="actions">
-          <button type="submit" class="btn btn-primary btn-sm" disabled={stale || !(here ? name : otherName).trim()}>
-            {here ? `Use ${unlock}` : "Add a phone or a security key"}
+          <button type="submit" class="btn btn-primary btn-sm" disabled={stale || addName?.trim() === ""}>
+            {first === "device" ? `Use ${unlock}` : "Add a phone or a security key"}
           </button>
-          {#if here}
-            <button type="button" class="btn btn-secondary btn-sm" disabled={stale || !name.trim()} onclick={() => add("other", name)}>
-              Use a phone or a security key
+          {#if canUnlock}
+            {@const second = first === "device" ? "other" : "device"}
+            <button type="button" class="btn btn-secondary btn-sm" disabled={stale || addName?.trim() === ""} onclick={() => add(second)}>
+              {second === "device" ? `Use ${unlock}` : "Use a phone or a security key"}
             </button>
           {/if}
           <button type="button" class="btn btn-ghost btn-sm" onclick={() => ask(null)}>Back</button>
@@ -509,7 +525,7 @@
       <h3 bind:this={heading} tabindex="-1">Replace your key</h3>
       <p>
         Run this command {where}. It asks once, removes the old key and prints a link for a new one. Every browser the old
-        key signed in is signed out at once, perhaps this one too.
+        key signed in is signed out within seconds, perhaps this one too.
       </p>
       <CommandBox command={REPLACE_COMMAND} primary />
       <p class="wait">Nothing changes until you answer y in the terminal.</p>
@@ -535,7 +551,7 @@
           {#if cancellable(k)}
             <button type="button" class="btn btn-ghost danger btn-sm" disabled={stale} onclick={() => cancelKey(k)}>Cancel it</button>
           {:else if usableKey(k, now) && signinByPasskey && !signsIn(k) && step.kind === "ready" && step.signsIn}
-            <button type="button" class="btn btn-ghost btn-sm" disabled={stale || binding} onclick={bind}>Use it to sign in</button>
+            <button type="button" class="btn btn-ghost btn-sm" disabled={stale || binding} onclick={() => bind(k.credential_id)}>Use it to sign in</button>
           {:else if usableKey(k, now) && step.kind !== "replace"}
             <button type="button" class="btn btn-ghost btn-sm" onclick={() => ask("replace")}>Replace this key</button>
           {/if}

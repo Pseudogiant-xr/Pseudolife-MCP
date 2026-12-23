@@ -50,6 +50,8 @@ export interface StepInput {
   asked: Asked;
   /** Credential ids this browser made or signed with. */
   own: Iterable<string>;
+  /** The ones this device itself unlocked, not a phone or a security key. */
+  onDevice: Iterable<string>;
   /** The credential id made during this visit. */
   madeHere: string;
 }
@@ -104,7 +106,10 @@ export function passkeyStep(i: StepInput): Step {
   if (live.length && i.asked === "replace") return { kind: "replace" };
   const own = new Set(i.own);
   if (usable.length) {
-    if (i.asked === "add") return { kind: "add", hasKeyHere: live.some((k) => own.has(k.credential_id)) };
+    if (i.asked === "add") {
+      const here = new Set(i.onDevice);
+      return { kind: "add", hasKeyHere: live.some((k) => here.has(k.credential_id)) };
+    }
     return { kind: "ready", keys: usable, signsIn: usable.some(signsIn) };
   }
   const pending = live.find((k) => k.state === "pending");

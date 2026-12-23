@@ -10,7 +10,7 @@
 //! closed terminal leaves a waiting key as it is.
 use super::{
     Error, Result,
-    prompt::{Answer, Terminal},
+    prompt::{self, Answer},
     system::{self, Tier},
 };
 use crate::board::identity::hex_hash;
@@ -34,6 +34,8 @@ const TRIES: i64 = 5;
 /// Between two reads of the bank while waiting (a design choice: short enough
 /// that the terminal answers as the browser finishes).
 const POLL: Duration = Duration::from_secs(2);
+/// The same once the link is over: another window may still go on.
+const REST: Duration = Duration::from_secs(20);
 const GUIDE: &str = "https://github.com/Pseudogiant-xr/Pseudolife-MCP/blob/master/docs/guide/configuration.md#maintainer-messages-and-roles-from-the-console";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -176,7 +178,6 @@ pub(super) struct Session {
     /// The command that goes on from here, as this run was started.
     pub resume: String,
     pub waiting: Waiting,
-    pub terminal: Option<Terminal>,
 }
 
 /// What a printed link came to.
@@ -201,10 +202,6 @@ impl Session {
             state["keys_error"].as_str().unwrap_or("no reason given"),
             self.resume
         ))
-    }
-
-    fn terminal(&mut self) -> &mut Terminal {
-        self.terminal.get_or_insert_with(Terminal::open)
     }
 
     fn note(&self, label: Option<&str>) {
@@ -335,10 +332,7 @@ impl Session {
         }
         println!("  ID     {}", printable(&key.prefix));
         println!("The page where you made it shows the same ID.");
-        let mine = self
-            .terminal()
-            .decide("Is this yours? y uses it, n removes it [y/n]: ")
-            .await;
+        let mine = prompt::decide("Is this yours? y uses it, n removes it [y/n]: ").await;
         let Some(mine) = mine else {
             println!(
                 "\nNothing was decided: {} still waits. Run this again, today or later: {}",
@@ -349,25 +343,18 @@ impl Session {
             return Ok(Some(4));
         };
         self.note(None);
-        let action = if mine { "confirm" } else { "revoke" };
-        // `revoke` ends a key in any state, so look again first: another
-        // window may have said yes to this one.
-        let answered = if mine {
-            None
+        let refusal = if mine {
+            let output = self.maintainer(&["confirm", "--", &key.prefix]).await?;
+            (output.code != 0).then(|| output.detail())
         } else {
-            self.answered(&key.prefix).await?
+            self.reject(&key.prefix).await?
         };
-        if let Some(code) = answered {
-            return Ok(code);
-        }
-        let output = self.maintainer(&[action, "--", &key.prefix]).await?;
-        if output.code != 0 {
+        if let Some(refusal) = refusal {
             if let Some(code) = self.answered(&key.prefix).await? {
                 return Ok(code);
             }
             return Err(Error::refused(format!(
-                "the daemon did not take the answer ({}); the key still waits: run `{}` again",
-                output.detail(),
+                "the daemon did not take the answer ({refusal}); the key still waits: run `{}` again",
                 self.resume
             )));
         }
@@ -377,12 +364,31 @@ impl Session {
             );
             return Ok(None);
         }
-        let done = self.read().await?;
-        println!(
-            "Done. {}",
-            what_it_does(done.find(&key.prefix).unwrap_or(key))
-        );
+        // The yes is given, whatever the next read says.
+        let done = self.read().await.ok();
+        let now = done.as_ref().and_then(|keys| keys.find(&key.prefix));
+        println!("Done. {}", what_it_does(now.unwrap_or(key)));
         Ok(Some(0))
+    }
+
+    /// Remove a key only while it still waits: another window may be saying
+    /// yes to it at this moment. `Some`: why it was not removed.
+    async fn reject(&self, prefix: &str) -> Result<Option<String>> {
+        match system::host(&self.tier, &["--host-reject", prefix]).await {
+            Ok(answer) if answer["removed"] == true => Ok(None),
+            Ok(_) => Ok(Some("it no longer waits".into())),
+            // An image from before `--host-reject`. Its `revoke` ends a key
+            // in any state, so look at the key right before.
+            Err(error) if error.message.contains("usage: ") => {
+                let keys = self.read().await?;
+                if keys.find(prefix).is_none_or(|key| key.state != "pending") {
+                    return Ok(Some("it no longer waits".into()));
+                }
+                let output = self.maintainer(&["revoke", "--", prefix]).await?;
+                Ok((output.code != 0).then(|| output.detail()))
+            }
+            Err(error) => Ok(Some(error.message)),
+        }
     }
 
     /// Whether another window decided about the key meanwhile, and what is
@@ -410,11 +416,11 @@ impl Session {
         let active = keys.active();
         if let [key] = active.as_slice() {
             let question = format!(
-                "Replace {}? It stops working, and every browser it signed in is signed out at once. [y/N]: ",
+                "Replace {}? It stops working, and every browser it signed in is signed out within seconds. [y/N]: ",
                 quoted(&key.label)
             );
             let prefix = key.prefix.clone();
-            return match self.terminal().ask(&question).await {
+            return match prompt::ask(&question).await {
                 Answer::Line(line) if matches!(line.to_lowercase().as_str(), "y" | "yes") => {
                     self.remove(&["revoke", "--", &prefix]).await?;
                     println!("Removed.");
@@ -427,7 +433,7 @@ impl Session {
             };
         }
         println!(
-            "Which key do you want to remove? Every browser it signed in is signed out at once."
+            "Which key do you want to remove? Every browser it signed in is signed out within seconds."
         );
         for (index, key) in active.iter().enumerate() {
             println!(
@@ -441,10 +447,10 @@ impl Session {
             .iter()
             .map(|k| (k.prefix.clone(), quoted(&k.label)))
             .collect();
-        let answer = self
-            .terminal()
-            .ask("Type its number, or all to remove every key and make a new one. Enter changes nothing: ")
-            .await;
+        let answer = prompt::ask(
+            "Type its number, or all to remove every key and make a new one. Enter changes nothing: ",
+        )
+        .await;
         let line = match answer {
             Answer::Line(line) => line.to_lowercase(),
             Answer::Closed => String::new(),
@@ -532,17 +538,15 @@ impl Session {
         let mut offered = false;
         let mut away = false;
         loop {
-            // A code past its life can bring no key any more.
-            let watching = started.elapsed() < CODE_LIFE || !offered;
             tokio::select! {
-                answer = self.terminal().next() => match answer {
+                answer = prompt::next() => match answer {
                     Answer::Closed => return Ok(Wait::Closed),
                     Answer::Line(_) if offered => return Ok(Wait::NewLink),
                     // Before that an Enter is only an Enter: a new link would
                     // end the one that may just be open.
                     Answer::Line(_) => continue,
                 },
-                () = tokio::time::sleep(POLL), if watching => {}
+                () = tokio::time::sleep(pace(started.elapsed(), offered)) => {}
             }
             let elapsed = started.elapsed();
             let keys = match self.read().await {
@@ -574,14 +578,14 @@ impl Session {
                 }
                 Look::RunOut if !offered => {
                     offered = true;
-                    println!("The link has run out. Press Enter for a new one:");
+                    prompt::say_fresh("The link has run out. Press Enter for a new one:\n");
                 }
                 Look::Burnt if !offered => {
                     offered = true;
                     println!(
                         "The key code was typed wrong {TRIES} times, so it no longer works. If that was not you, someone else tried."
                     );
-                    println!("Press Enter for a new link:");
+                    prompt::say_fresh("Press Enter for a new link:\n");
                 }
                 Look::RunOut | Look::Burnt => {}
             }
@@ -600,6 +604,16 @@ enum Look {
     Removed,
     Burnt,
     RunOut,
+}
+
+/// How long until the next look. A code past its life brings no key any more,
+/// but another window may, so the look only gets rarer.
+fn pace(elapsed: Duration, offered: bool) -> Duration {
+    if offered && elapsed >= CODE_LIFE {
+        REST
+    } else {
+        POLL
+    }
 }
 
 fn stay_or_offer(elapsed: Duration, life: Duration) -> Look {
@@ -622,6 +636,8 @@ fn look(keys: &Keys, id: &str, elapsed: Duration, life: Duration) -> Look {
         Some(code) if code.failed >= TRIES => Look::Burnt,
         Some(_) => stay_or_offer(elapsed, life),
         None if !codes.is_empty() => Look::Superseded,
+        // A code that ran out may be cleared away without having been used.
+        None if elapsed >= CODE_LIFE => Look::RunOut,
         None => Look::Removed,
     }
 }
@@ -750,10 +766,25 @@ mod tests {
         }
         let gone = json!([{"prefix": "k", "label": "l", "state": "revoked"}]);
         assert_eq!(at(&bank(gone, mine(0)), early), Look::Stay);
+        // A code cleared away after its life was not used by anybody.
+        assert_eq!(at(&bank(json!([]), json!([])), CODE_LIFE), Look::RunOut);
         // An older image tells no codes: only time decides.
         let old = Keys::read(&json!({"keys": []})).unwrap();
         assert_eq!(at(&old, early), Look::Stay);
         assert_eq!(at(&old, life), Look::RunOut);
+    }
+
+    #[test]
+    fn the_bank_is_watched_for_as_long_as_the_command_waits() {
+        for (elapsed, offered, pause) in [
+            (Duration::ZERO, false, POLL),
+            // The offer is out, and the code itself may still bring a key.
+            (SIGNIN_LIFE, true, POLL),
+            (CODE_LIFE, true, REST),
+            (CODE_LIFE * 100, true, REST),
+        ] {
+            assert_eq!(pace(elapsed, offered), pause, "{elapsed:?} {offered}");
+        }
     }
 
     #[test]

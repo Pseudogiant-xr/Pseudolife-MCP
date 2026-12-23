@@ -302,7 +302,7 @@ journey("lost key: the same command, and the link leads back although the old si
   await heading(page, "Replace your key").waitFor();
   await oneStep(page);
   expect(await panel(page).locator("code").first().textContent()).toBe(COMMAND + " --replace");
-  expect(await panel(page).textContent()).toContain("is signed out at once");
+  expect(await panel(page).textContent()).toContain("is signed out within seconds");
   // The person asked for this step, so the focus is on it.
   expect(await page.evaluate(() => document.activeElement.textContent)).toBe("Replace your key");
 
@@ -384,6 +384,120 @@ journey("another device: approved by a key that works, made elsewhere, works a d
   await phone.remove();
 });
 
+journey("a late answer to an older code does not end a newer link", async ({ page, daemon, context }) => {
+  await signedIn({ daemon, context });
+  await page.authenticator();
+  const first = daemon.link();
+  await page.goto(first.url);
+  await heading(page, "Create your key").waitFor();
+  for (const code of daemon.codes.values()) code.expires = 0;
+  const release = daemon.hold("/api/maintainer/enrol");
+  await button(page, "Use Windows Hello").click();
+  await expect.poll(() => daemon.enrolments.length).toBe(1);
+  // Meanwhile a new link: the first code had run out, and its answer comes last.
+  const second = daemon.link();
+  await page.goto(second.url);
+  release();
+  await expect.poll(() => page.evaluate(() => document.querySelector("#settings-passkeys .step").getAttribute("aria-busy"))).toBe("false");
+  await heading(page, "Create your key").waitFor();
+  await button(page, "Use Windows Hello").click();
+  await heading(page, "Last step: answer y in the terminal").waitFor();
+  expect(await panel(page).textContent()).not.toContain("no longer works");
+});
+
+journey("the page stops reading the keys once it is left", async ({ page, daemon, context }) => {
+  await signedIn({ daemon, context });
+  await settings(page);
+  await heading(page, "Make a key for this Console").waitFor();
+  // Left while a read is under way.
+  const reads = daemon.reads;
+  const release = daemon.hold("/api/maintainer");
+  await expect.poll(() => daemon.reads, { timeout: 8000 }).toBeGreaterThan(reads);
+  await page.goto(`${origin}/ui/#/graph`);
+  await panel(page).waitFor({ state: "detached" });
+  release();
+  const after = daemon.reads;
+  await page.waitForTimeout(7000);
+  expect(daemon.reads).toBe(after);
+});
+
+journey("each key's own button uses that key and no other", async ({ page, daemon, context }) => {
+  await signedIn({ daemon, context });
+  daemon.addKey({ label: "Phone" });
+  const laptop = daemon.addKey({ label: "Laptop", signs_in_as: null });
+  await page.addInitScript(() => {
+    window.offered = [];
+    navigator.credentials.get = async (o) => {
+      window.offered.push(o.publicKey.allowCredentials.map((c) => btoa(String.fromCharCode(...new Uint8Array(c.id))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")));
+      throw new DOMException("closed", "NotAllowedError");
+    };
+  });
+  await settings(page);
+  await heading(page, "Your key").waitFor();
+  await button(page, "Use it to sign in").click();
+  await expect.poll(() => page.evaluate(() => window.offered)).toEqual([[laptop.credential_id]]);
+});
+
+journey("the phone that signed in here does not count as a key on this computer", async ({ page, daemon, context }) => {
+  // The phone makes the first key, then signs in on another computer.
+  const phone = await page.authenticator("usb");
+  await throughTheLink(page, daemon.link());
+  await button(page, "Use a phone or a security key").click();
+  await heading(page, "Last step").waitFor();
+  daemon.sayYes();
+  await heading(page, "Your key works").waitFor();
+  await page.evaluate(() => localStorage.clear());
+  daemon.sessions.clear();
+  await page.reload();
+  await dialog(page).getByRole("button", { name: "Use a phone or a security key" }).click();
+  await heading(page, "Your key works").waitFor();
+  const hello = await page.authenticator();
+  await page.reload();
+  await button(page, "Add another device").click();
+  await heading(page, "Add another device").waitFor();
+  await oneStep(page);
+  expect(await panel(page).locator(".btn-primary").first().textContent()).toContain("Use Windows Hello");
+  expect(await button(page, "Use a phone or a security key").count()).toBe(1);
+  await hello.remove();
+  await phone.remove();
+});
+
+journey("the rare states, too, are one step each", async ({ newPage, daemon, context }) => {
+  await signedIn({ daemon, context });
+  const look = async (text, before) => {
+    const p = await newPage();
+    await before?.(p);
+    await settings(p);
+    await (typeof text === "string" ? heading(p, text) : panel(p).getByText(text)).first().waitFor();
+    if (typeof text === "string") await oneStep(p);
+    await p.close();
+  };
+  const release = daemon.hold("/api/maintainer");
+  await look(/Reading your keys\./);
+  release();
+  daemon.status = [404, { error: "not_found" }];
+  await look("Update the daemon to use keys");
+  daemon.status = [401, { error: "authentication_required" }];
+  await look("This daemon cannot use keys");
+  daemon.status = [403, { error: "principal_not_admitted" }];
+  await look("This sign-in cannot use keys");
+  daemon.status = null;
+  await look("This browser cannot use keys", (p) => p.addInitScript(() => delete window.PublicKeyCredential));
+  daemon.addKey({ active_from: Date.now() / 1000 + 80000 });
+  await look("Your new key works from");
+  // A device without its own unlock, and one that is not signed in.
+  daemon.keys.length = 0;
+  const p = await newPage();
+  await p.addInitScript(() => { PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = async () => false; });
+  await p.goto(daemon.link().url);
+  await heading(p, "Create your key").waitFor();
+  await panel(p).getByText("no fingerprint, face or PIN sign-in").waitFor();
+  await oneStep(p);
+  await p.close();
+  daemon.sessions.clear();
+  await look("Sign in to see your keys");
+});
+
 journey("sign in with this device's key; a device without one is told what else works", async ({ page, daemon, context }) => {
   await signedIn({ daemon, context });
   const hello = await page.authenticator();
@@ -401,7 +515,7 @@ journey("sign in with this device's key; a device without one is told what else 
   await dialog(page).getByRole("button", { name: "Sign in with Windows Hello" }).click();
   await dialog(page).getByText("If this device has no key yet, use your phone, a security key or a code.").waitFor();
   expect(await dialog(page).textContent()).toContain(COMMAND + " --replace");
-  await dialog(page).getByText("Lost your key, or no key yet?").click();
+  await dialog(page).getByText("Lost your key, or never made one?").click();
   await commandsFit(page, "dialog[open]");
   await hello.verify(true);
   await dialog(page).getByRole("button", { name: "Sign in with Windows Hello" }).click();

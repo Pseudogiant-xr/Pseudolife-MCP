@@ -146,6 +146,14 @@ export function preferForGet(json: unknown, where: Where): Json {
   return where === "any" ? o : { ...o, hints: HINTS[where] };
 }
 
+/** The same request for one key only; it throws when the daemon does not offer that key. */
+export function onlyCredential(json: unknown, id: string): Json {
+  const o = unwrap(json);
+  const allowCredentials = Array.isArray(o.allowCredentials) ? o.allowCredentials.filter((c) => obj(c, "credential descriptor").id === id) : [];
+  if (!allowCredentials.length) throw new CeremonyError("failed", "This key cannot sign now. Nothing was changed.");
+  return { ...o, allowCredentials };
+}
+
 /** Whether this device can unlock a key itself. */
 export async function deviceCanUnlock(): Promise<boolean> {
   try {

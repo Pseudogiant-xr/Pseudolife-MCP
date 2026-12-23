@@ -25,6 +25,7 @@ import {
 import {
   COORDINATOR_HOLD,
   HOLDS,
+  DEVICE_KEYS_KEY,
   OWN_KEYS_KEY,
   SEEN_CHANGES_KEY,
   addToList,
@@ -44,7 +45,7 @@ import {
 } from "./maintainer";
 import { toast } from "./overlay.svelte";
 import { loadBoard, store } from "./state.svelte";
-import { browserEnv, CeremonyError, createCredential, getAssertion, webauthnSupport, type Where } from "./webauthn";
+import { browserEnv, CeremonyError, onlyCredential, createCredential, getAssertion, webauthnSupport, type Where } from "./webauthn";
 import { consoleApi } from "./api/console";
 import { bindFailureLine, bindSuccess, type BindResult } from "./signin";
 import { fmtDateTime } from "./format";
@@ -166,11 +167,20 @@ export function loadThreads(): Promise<void> {
 // ---- key-change notices ------------------------------------------------------------
 
 /** This browser's keys and the key changes the maintainer acknowledged (per browser). */
-export const keyNotes = $state({ own: readList(OWN_KEYS_KEY), seen: readList(SEEN_CHANGES_KEY) });
+export const keyNotes = $state({
+  own: readList(OWN_KEYS_KEY),
+  onDevice: readList(DEVICE_KEYS_KEY),
+  seen: readList(SEEN_CHANGES_KEY),
+});
 
-/** A key this Console signed with or enrolled: its changes are not notices. */
-export function rememberOwnKey(credentialId: string | null | undefined): void {
-  if (credentialId) keyNotes.own = addToList(OWN_KEYS_KEY, credentialId, keyNotes.own);
+/**
+ * A key this Console signed with or enrolled: its changes are not notices.
+ * `attachment` is the browser's word for where it lives; "platform" is this device.
+ */
+export function rememberOwnKey(credentialId: string | null | undefined, attachment?: string | null): void {
+  if (!credentialId) return;
+  keyNotes.own = addToList(OWN_KEYS_KEY, credentialId, keyNotes.own);
+  if (attachment === "platform") keyNotes.onDevice = addToList(DEVICE_KEYS_KEY, credentialId, keyNotes.onDevice);
 }
 
 /** "I made this change": its notice stops in this browser. */
@@ -256,7 +266,7 @@ const MESSAGE_NOTE = "Your passkey signs this exact text and recipient. Only app
 
 export async function sign(publicKey: unknown, signal?: AbortSignal, where?: Where) {
   const assertion = await getAssertion(publicKey, { fixtures: fixtureMode(), signal, where });
-  rememberOwnKey(assertion.id);
+  rememberOwnKey(assertion.id, assertion.authenticatorAttachment);
   return assertion;
 }
 
@@ -444,6 +454,7 @@ export function cancelKey(k: { credential_id: string; label: string }) {
  * the person chose (`where`) and enrolled.
  */
 export function addKey(label: string, where?: Where) {
+  let attachment: string | null | undefined;
   return askSigned<EnrolResult>({
     title: `Add ${q(label)}?`,
     body: "Two prompts follow. First approve with a key you already have. Then make the new key. It works after 24 hours; until then an older key can cancel it.",
@@ -459,12 +470,13 @@ export function addKey(label: string, where?: Where) {
       }
       const attestation = await createCredential(second.publicKey, { fixtures: fixtureMode(), signal, where });
       requireCurrent();
+      attachment = attestation.authenticatorAttachment;
       return maintainerApi.enrol({ payload: second.payload, mac: second.mac, attestation });
     },
     success: (r) => `${q(r.label || label)} was added. It works after 24 hours.`,
     failure: "The new key was not added",
   }).then((r) => {
-    rememberOwnKey(r?.credential_id);
+    rememberOwnKey(r?.credential_id, attachment);
     return keysChanged(r);
   });
 }
@@ -491,15 +503,17 @@ export type Made =
  */
 export async function enrolBootstrap(code: string, label: string, where?: Where): Promise<Made> {
   let created = "";
+  let attachment: string | null | undefined;
   try {
     const answer = await signingChallenge({ purpose: "enrol-bootstrap", label }, true);
     const attestation = await createCredential(answer.publicKey, { fixtures: fixtureMode(), where });
     created = attestation.id;
+    attachment = attestation.authenticatorAttachment;
     const r = await maintainerApi.enrol({ payload: answer.payload, mac: answer.mac, attestation, code }, true);
     const refused = (r as { error?: unknown }).error;
     if (typeof refused === "string" && refused) throw new ApiError(200, refused, null);
     if (r.state !== "pending" || !r.credential_id) throw new ApiError(200, "invalid_response", null);
-    rememberOwnKey(r.credential_id);
+    rememberOwnKey(r.credential_id, attachment);
     await loadMaintainer({ replace: true, quiet: true });
     return { kind: "made", credential_id: r.credential_id };
   } catch (e) {
@@ -510,7 +524,7 @@ export async function enrolBootstrap(code: string, label: string, where?: Where)
     // The bank knows better than a lost or refused answer what became of it.
     await loadMaintainer({ replace: true, quiet: true });
     if (created && maintainer.status?.passkeys?.some((k) => k.credential_id === created && k.state === "pending")) {
-      rememberOwnKey(created);
+      rememberOwnKey(created, attachment);
       return { kind: "made", credential_id: created };
     }
     if (e instanceof ApiError && e.code === "bootstrap_code_invalid") return { kind: "dead" };
@@ -525,13 +539,19 @@ export async function enrolBootstrap(code: string, label: string, where?: Where)
  * principal this Console is signed in as now. The button is the intent, as
  * for the first enrolment, so there is no confirm dialog.
  */
-export async function bindKeyForSignin(): Promise<BindResult | null> {
+export async function bindKeyForSignin(id?: string): Promise<BindResult | null> {
   try {
     const answer = await consoleApi.bindChallenge();
     if (!answer || typeof answer.mac !== "string" || !answer.publicKey) {
       throw new ApiError(200, (answer as { error?: string } | null)?.error || "invalid_response", null);
     }
-    const r = await signAndComplete(answer, sign, (s) => consoleApi.bind(s));
+    // The daemon binds whichever key signs, so only the chosen one may.
+    const publicKey = id ? onlyCredential(answer.publicKey, id) : answer.publicKey;
+    const r = await signAndComplete({ ...answer, publicKey }, async (options) => {
+      const assertion = await sign(options);
+      if (id && assertion.id !== id) throw new CeremonyError("failed", "Another key answered. Nothing was changed.");
+      return assertion;
+    }, (s) => consoleApi.bind(s));
     if (!r?.signs_in_as || !r.credential_id) throw new ApiError(200, "invalid_response", null);
     toast(bindSuccess(r), "ok", 8000);
     void loadMaintainer();

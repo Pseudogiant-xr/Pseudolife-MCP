@@ -3,7 +3,8 @@ import { render } from "svelte/server";
 import PasskeysPanel from "../components/settings/PasskeysPanel.svelte";
 import { ApiError } from "./api/client";
 import { maintainerApi } from "./api/maintainer";
-import { addKey, enrolBootstrap, followMaintainer, loadMaintainer, maintainer, sendMessage, settleSigning, signing, signingChallenge } from "./maintainerFlow.svelte";
+import { consoleApi } from "./api/console";
+import { addKey, bindKeyForSignin, enrolBootstrap, followMaintainer, loadMaintainer, maintainer, sendMessage, settleSigning, signing, signingChallenge } from "./maintainerFlow.svelte";
 import * as webauthn from "./webauthn";
 
 vi.mock("./state.svelte", () => ({
@@ -152,4 +153,20 @@ it("warns before a possible duplicate signed instruction", async () => {
   expect(signing.current?.note).toContain("deliver the same instruction twice");
   settleSigning();
   expect(await done).toBeNull();
+});
+
+it("binds the chosen key or nothing, whichever key answers", async () => {
+  const options = { challenge: "AAAA", allowCredentials: ["phone", "laptop"].map((id) => ({ type: "public-key", id })) };
+  vi.spyOn(consoleApi, "bindChallenge").mockResolvedValue({ payload: {}, publicKey: options, mac: "fixture" });
+  vi.spyOn(maintainerApi, "status").mockResolvedValue(empty);
+  const bind = vi.spyOn(consoleApi, "bind").mockResolvedValue({ credential_id: "laptop", signs_in_as: "default" });
+  const assertion = await webauthn.getAssertion({}, { fixtures: true });
+  const get = vi.spyOn(webauthn, "getAssertion");
+  get.mockResolvedValue({ ...assertion, id: "phone" });
+  await bindKeyForSignin("laptop");
+  expect(get.mock.calls[0][0]).toMatchObject({ allowCredentials: [{ id: "laptop" }] });
+  expect(bind).not.toHaveBeenCalled();
+  get.mockResolvedValue({ ...assertion, id: "laptop" });
+  await bindKeyForSignin("laptop");
+  expect(bind).toHaveBeenCalledOnce();
 });

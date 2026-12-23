@@ -1,4 +1,5 @@
-"""Pure transport and config invariants; no installed daemon or database.
+"""Transport and config invariants without an installed daemon, and the one
+host command that decides against another window, on a disposable bank.
 
 Every test runs the native client and compares with literals.
 """
@@ -7,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import subprocess
+import time
 
 import pytest
 
@@ -275,3 +277,70 @@ def test_native_maintainer_forwarding_preserves_container_exit_status(tmp_path):
     result = subprocess.run([_native(), "maintainer", "list"], env=env,
                             capture_output=True, text=True, timeout=20)
     assert result.returncode == expected, result.stderr
+
+
+PENDING, WORKING = "-dashKeyAAAA_the_pending_key", "phoneKeyBBBB_the_working_key"
+
+
+@pytest.fixture
+def key_bank():
+    from .rows import _bank
+    name = _bank.name("pl_cf_setup_native")
+    url = _bank.create(name)
+    try:
+        with _bank.connect(name, autocommit=True) as conn:
+            for credential, state in ((PENDING, "pending"), (WORKING, "active")):
+                conn.execute(
+                    "INSERT INTO maintainer_passkeys (credential_id,public_key,alg,label,enrolled_by,state,"
+                    "active_from,created_at) VALUES (%s,'',-8,'Chrome on Windows','bootstrap',%s,1,1)",
+                    (credential, state))
+        yield name, url
+    finally:
+        _bank.drop(name)
+
+
+def _reject(tmp_path, url, credential):
+    env = dict(_native_env(tmp_path), PSEUDOLIFE_MCP_DATABASE_URL=url)
+    return subprocess.Popen([_native(), "maintainer", "setup", "--host-reject", credential[:12]],
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _answer(process):
+    out, err = process.communicate(timeout=30)
+    assert process.returncode == 0, err
+    return json.loads(out)
+
+
+def _states(conn):
+    return dict(conn.execute("SELECT credential_id, state FROM maintainer_passkeys").fetchall())
+
+
+def test_no_ends_a_key_only_while_it_waits(tmp_path, key_bank):
+    from .rows import _bank
+    name, url = key_bank
+    with _bank.connect(name, autocommit=True) as conn:
+        assert _answer(_reject(tmp_path, url, WORKING)) == {"removed": False}
+        assert _states(conn) == {PENDING: "pending", WORKING: "active"}
+        assert _answer(_reject(tmp_path, url, PENDING)) == {"removed": True}
+        assert _states(conn) == {PENDING: "revoked", WORKING: "active"}
+        assert _answer(_reject(tmp_path, url, PENDING)) == {"removed": False}
+        changes = conn.execute("SELECT payload FROM coordination_events WHERE event='maintainer_key'").fetchall()
+        assert [json.loads(row[0])["change"] for row in changes] == ["revoke"]
+
+
+def test_a_yes_in_another_window_that_holds_the_key_wins_over_a_no(tmp_path, key_bank):
+    """The other window's yes is written but not yet committed when the no
+    arrives: the no waits for it, and then leaves the working key alone."""
+    from .rows import _bank
+    name, url = key_bank
+    with _bank.connect(name, autocommit=True) as watch, _bank.connect(name) as other:
+        other.execute("UPDATE maintainer_passkeys SET state='active' WHERE credential_id=%s", (PENDING,))
+        process = _reject(tmp_path, url, PENDING)
+        deadline = time.monotonic() + 20
+        while not watch.execute("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                                "AND wait_event_type='Lock'").fetchone()[0]:
+            assert process.poll() is None and time.monotonic() < deadline, "the no never waited for the key"
+            time.sleep(0.02)
+        other.commit()
+        assert _answer(process) == {"removed": False}
+        assert _states(watch)[PENDING] == "active"

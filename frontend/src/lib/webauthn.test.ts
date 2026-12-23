@@ -9,6 +9,7 @@ import {
   creationOptionsFromJSON,
   explainCeremonyFailure,
   getAssertion,
+  onlyCredential,
   requestOptionsFromJSON,
   webauthnSupport,
   type CredentialLike,
@@ -130,6 +131,16 @@ function fakeAssertion(): CredentialLike {
     getClientExtensionResults: () => ({}),
   };
 }
+
+describe("a request for one key", () => {
+  it("keeps the rest and refuses a key the daemon does not offer", () => {
+    const options = { publicKey: { challenge: "AAAA", allowCredentials: [{ type: "public-key", id: "a" }, { type: "public-key", id: "b" }] } };
+    expect(onlyCredential(options, "b")).toEqual({ challenge: "AAAA", allowCredentials: [{ type: "public-key", id: "b" }] });
+    for (const other of [options, { challenge: "AAAA" }]) {
+      expect(() => onlyCredential(other, "c")).toThrow("Nothing was changed.");
+    }
+  });
+});
 
 describe("credentials to the daemon's JSON", () => {
   it("encodes an assertion's byte fields as base64url", () => {

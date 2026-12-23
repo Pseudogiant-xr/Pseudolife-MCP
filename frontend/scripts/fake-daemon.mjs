@@ -21,6 +21,8 @@ export class FakeDaemon {
     this.sessions = new Map(); // token sha256 -> {key, label, id}
     this.lagging = new Map(); // revoked on the host, still accepted by the running daemon
     this.catchUpAtChallenge = false;
+    this.held = new Map(); // path -> promise: the answer waits for it
+    this.status = null; // [http status, body] instead of the keys
     this.codes = new Map(); // key code -> {expires, used, failed}
     this.signinCodes = new Map();
     this.down = false;
@@ -66,6 +68,16 @@ export class FakeDaemon {
     this.#changed("revoke", key, "host", "host");
   }
 
+  /** Let answers on this path wait until the returned function is called. */
+  hold(path) {
+    let release;
+    this.held.set(path, new Promise((resolve) => { release = resolve; }));
+    return () => {
+      this.held.delete(path);
+      release();
+    };
+  }
+
   catchUp() {
     this.lagging.clear();
   }
@@ -102,6 +114,7 @@ export class FakeDaemon {
     if (this.down) return route.abort("connectionrefused");
     const body = request.method() === "POST" ? (request.postDataJSON() ?? {}) : null;
     const [status, answer] = this.#answer(url.pathname, body, request.headers());
+    await this.held.get(url.pathname);
     await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(answer) });
   }
 
@@ -128,11 +141,13 @@ export class FakeDaemon {
       }));
       return [200, { sessions: rows, operator: true, available: true }];
     }
+    if (path === "/api/console/passkey-bind") return this.#bind(body, refuse);
     if (path === "/api/config") return [200, { config_path: "/data/config.yaml", groups: [] }];
     if (!path.startsWith("/api/maintainer")) return [200, {}];
     if (!this.address) return refuse(409, "maintainer_https_required", { config_problem: "unset" });
     if (path === "/api/maintainer") {
       this.reads++;
+      if (this.status) return this.status;
       const available = this.keys.some((k) => k.state === "active" && k.active_from <= now());
       return [200, {
         available, ...(available ? {} : { reason: "maintainer_not_enrolled" }), rp_id: "localhost",
@@ -221,6 +236,15 @@ export class FakeDaemon {
     const made = this.addKey({ ...key, state: "pending", active_from: null });
     this.#changed("enrol", made, "bootstrap", "console");
     return [200, { credential_id: made.credential_id, label: made.label, state: "pending", active_from: null }];
+  }
+
+  #bind(body, refuse) {
+    if (!body.assertion) return [200, this.#challenge({ purpose: "bind-signin" }, this.keys.filter((k) => k.state === "active"))];
+    const fields = this.#opened(body, body.assertion, "webauthn.get");
+    const key = this.keys.find((k) => k.credential_id === body.assertion.id && k.state === "active");
+    if (!fields || !key) return refuse(403, "assertion_invalid");
+    key.signs_in_as = "default";
+    return [200, { credential_id: key.credential_id, label: key.label, signs_in_as: "default" }];
   }
 
   #newSession(body, headers, refuse) {
