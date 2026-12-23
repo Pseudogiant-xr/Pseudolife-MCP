@@ -78,6 +78,12 @@ def test_clean_exit(daemon, environment, tmp_path, name):
             try:
                 output, ended = process.communicate(timeout=GRACE)[0], False
             except subprocess.TimeoutExpired:
+                # If PostgreSQL itself hangs through the cleanup, this leaves
+                # the script's test banks (``pl_cf_w2e_*``) behind: a known
+                # limit, accepted by the maintainer on 24 December 2026. The
+                # same happens when this test runs as a shell's background job,
+                # because the script then ignores the interrupt. CI runs it in
+                # the foreground.
                 process.kill()
                 output, ended = process.communicate()[0], False
     sys.stdout.write(output)

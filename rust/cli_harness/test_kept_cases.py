@@ -49,10 +49,11 @@ _EXPORTED = "the bank's stored rows, one JSON object per line in seq order"
 _INTACT = "guide: an intact chain is exit 0 with the events, the head and the cut it starts from"
 _VERIFIED = "the Python client's chain walk (audit_oracle.py) over the stored rows; " + _INTACT
 # The Python client gave these before it was deleted (rows/audit.file.<system>.json,
-# rows/audit.stats.references.json). Each that names a source
-# here was checked against it once, on 23 December 2026, and none was wrong. The usage lines and error
-# sentences in them have no other source, and neither do the sentences of the
-# redaction refusals and notes, which rows/audit.py transcribes.
+# rows/audit.stats.references.json). Each that names a source here was checked
+# against it once, on 23 December 2026. None was wrong, except that the main
+# help still names the retired lite tier, as the client does today. The usage
+# lines and error sentences in them have no other source, and neither do the
+# sentences of the redaction refusals and notes, which rows/audit.py transcribes.
 _STORED = "the Python client's stored answer; "
 _WALK = _STORED + _INTACT
 _NO_SOURCE = _STORED + "no source but the old client"
@@ -344,7 +345,13 @@ def home() -> Path:
 
 def observe(case, candidate) -> dict:
     """Run a case on the client. No failure here may show the test login's
-    password: it names the case and the stream instead."""
+    password: it names the case and the stream instead.
+
+    Known limit, accepted by the maintainer on 24 December 2026: a timeout's
+    message quotes stderr as bytes, so a password with a non-ASCII character
+    would pass unseen if the client printed it and then timed out. `test-login
+    create` makes ASCII passwords only; one set by hand can hold such a
+    character."""
     password = _bank._login()[1]
     forms = {password, quote(password, safe=""), repr(password)[1:-1]}
     observed, stopped = None, None
