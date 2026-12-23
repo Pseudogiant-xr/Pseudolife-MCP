@@ -270,7 +270,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Called by the credential between its two reads in a folder.
+/// Called by the credential between its two reads in a folder, and by a wait
+/// for a file in use once a try has met it.
 pub(crate) fn meanwhile() {
     if let Some(act) = MEANWHILE.take() {
         act();
@@ -696,15 +697,12 @@ fn a_write_waits_while_a_program_has_the_file_open() {
         .open(&file)
         .unwrap();
     assert!(fs::rename(&file, file.with_file_name("moved")).is_err());
-    let closing = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
-        drop(reader);
-    });
+    MEANWHILE.set(Some(Box::new(move || drop(reader))));
     assert_eq!(
         store.put(&here, App::Codex, "second", Reason::Given),
         Ok(file.clone())
     );
-    closing.join().unwrap();
+    assert!(MEANWHILE.take().is_none(), "the file was met in use");
     assert_eq!(text(&file), "second");
 }
 
@@ -738,15 +736,12 @@ fn a_file_that_a_program_keeps_closed_to_others_is_not_called_unusable() {
     assert_eq!(home.files(), before);
     assert_eq!(text(&file), "first");
     let kept = alone();
-    let closing = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(500));
-        drop(kept);
-    });
+    MEANWHILE.set(Some(Box::new(move || drop(kept))));
     assert_eq!(
         store.put(&here, App::Codex, "second", Reason::Given),
         Ok(file.clone())
     );
-    closing.join().unwrap();
+    assert!(MEANWHILE.take().is_none(), "the file was met in use");
     assert_eq!(text(&file), "second");
 }
 
@@ -781,12 +776,9 @@ fn an_address_file_that_a_program_keeps_closed_to_others_is_not_called_damaged()
     drop(kept);
     assert_eq!(text(&file), "first");
     let kept = alone();
-    let closing = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(500));
-        drop(kept);
-    });
+    MEANWHILE.set(Some(Box::new(move || drop(kept))));
     assert_eq!(store.find(&here, App::Codex), Ok(Some(file.clone())));
-    closing.join().unwrap();
+    assert!(MEANWHILE.take().is_none(), "the file was met in use");
 }
 
 /// A program can lock any part of a file, also one behind its first byte.

@@ -320,8 +320,16 @@ fn waiting(step: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
         step,
         in_use,
         || std::time::Instant::now() >= deadline,
-        || std::thread::sleep(std::time::Duration::from_millis(20)),
+        pause_in_use,
     )
+}
+
+/// The pause between two tries of a file in use.
+pub(crate) fn pause_in_use() {
+    // A test closes the file here, once a try has met it open.
+    #[cfg(test)]
+    crate::bank_store::tests::meanwhile();
+    std::thread::sleep(std::time::Duration::from_millis(20));
 }
 
 /// Whether Windows refused a rename because a program holds the file:

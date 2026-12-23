@@ -695,7 +695,7 @@ fn waited<T>(path: &Path, read: impl Fn() -> Option<T>) -> Result<Option<T>, Sto
                 path.display()
             )));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        files::pause_in_use();
     }
 }
 
