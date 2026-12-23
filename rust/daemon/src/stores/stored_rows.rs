@@ -329,7 +329,9 @@ pub struct Loaded<'r> {
     pub asserted_at: f64,
     pub last_confirmed: f64,
     pub superseded_at: Option<f64>,
-    /// When this record was last restored, for a current one ([`restores`]).
+    /// For a current one: when it was last restored ([`restores`]), or when a
+    /// forget by note retired the row beside it and rightly left this one
+    /// (`lessons::still_supported`).
     pub restored_at: Option<f64>,
 }
 

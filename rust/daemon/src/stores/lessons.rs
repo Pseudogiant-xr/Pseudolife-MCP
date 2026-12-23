@@ -17,7 +17,8 @@ use tokio_postgres::Client;
 
 use crate::stores::cortex::{SlotKey, dot_f32, norm_key, slot_key, unit_f32};
 use crate::stores::stored_rows::{
-    Live, Loaded, Saved, StoredRows, Table, clear, leftovers, older_copies, restores, without,
+    Live, Loaded, RecordKey, Saved, StoredRows, Table, clear, leftovers, older_copies, restores,
+    without,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -635,9 +636,15 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
         true => Default::default(),
         false => restores(client, "lesson").await?,
     };
+    let supported = match at_home.iter().all(|home| *home) {
+        true => Default::default(),
+        false => still_supported(client, &records).await?,
+    };
     let restored_at = |r: &LessonRecord| {
         let record = (r.key.clone(), r.value.clone(), r.asserted_at.to_bits());
-        (r.status == "current").then(|| restored.get(&record).copied())?
+        let restored = restored.get(&record).copied();
+        let supported = supported.get(&record).copied();
+        (r.status == "current").then(|| restored.into_iter().chain(supported).reduce(f64::max))?
     };
     let (copies, mut dirty_slots) = older_copies(
         &records
@@ -678,6 +685,58 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
         dirty_slots,
         rows: stored,
     })
+}
+
+/// The lessons a forget by note retired in one row and rightly left current
+/// in another, with a time just after that retirement. The load takes it as
+/// the current row's last change, so that row stays (`older_copies`),
+/// whichever of the two was written first.
+///
+/// An earlier version wrote a confirmed lesson beside the row it did not find
+/// (#2485). A forget of the first note then retired the old row, which names
+/// that note alone, and went on serving the new one, which a second note
+/// supports. So that retirement says nothing about a current row of the
+/// record while a note it names is still in the bank, by the forget's own
+/// rule. Once none is, the retirement stands: that version recorded no
+/// lineage for the second note, so it never retired the new row.
+///
+/// Only a retirement for a forgotten note gives way. With a row of the record
+/// that was forgotten by name, replaced or rejected, the row touched last
+/// stands as always.
+async fn still_supported(
+    client: &Client,
+    records: &[LessonRecord],
+) -> Result<HashMap<RecordKey, f64>> {
+    let key = |r: &LessonRecord| (r.key.clone(), r.value.clone(), r.asserted_at.to_bits());
+    let by_note = |r: &LessonRecord| {
+        r.status == "retired" && r.superseded_by_value.as_deref() == Some(SOURCE_FORGOTTEN)
+    };
+    let mut retired: HashMap<RecordKey, f64> = HashMap::new();
+    for r in records.iter().filter(|r| by_note(r)) {
+        let at = retired.entry(key(r)).or_default();
+        *at = at.max(r.superseded_at.unwrap_or(0.0));
+    }
+    for r in records
+        .iter()
+        .filter(|r| r.status != "current" && !by_note(r))
+    {
+        retired.remove(&key(r));
+    }
+    let mut out = HashMap::new();
+    for r in records.iter().filter(|r| r.status == "current") {
+        let Some((record, at)) = retired.get_key_value(&key(r)) else {
+            continue;
+        };
+        let notes: Vec<i64> = crate::dream::lessons::entry_ids(&r.provenance).collect();
+        let there = crate::txn::with_client(client, |c| async move {
+            crate::forget_tools::still_in_bank(c, &notes).await
+        })
+        .await?;
+        if !there.is_empty() {
+            out.insert(record.clone(), at.next_up());
+        }
+    }
+    Ok(out)
 }
 
 /// `sync_lesson_slots` (`storage/sync.py:438-450`): the dirty slots' records

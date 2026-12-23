@@ -2096,6 +2096,84 @@ async fn db_a_confirmed_lesson_stays_until_both_notes_are_forgotten() {
     bank.close().await;
 }
 
+/// An earlier version wrote a confirmed lesson beside its old row. A forget of
+/// the first note retired the old row there and rightly left the lesson, which
+/// a second note supports. The update leaves it too, while that note is in the
+/// bank as the forget counts it, superseded or not. A lesson forgotten by name
+/// or replaced stays so, whatever note still names it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_the_repair_keeps_a_lesson_another_note_supports() {
+    const BY_NOTE: &str = "status = 'retired', superseded_by_value = 'source_forgotten'";
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let home = crate::stores::cortex::norm_key(MICRO);
+    for (k, (old_row, second_note, stands)) in [
+        (BY_NOTE, "there", "current"),
+        (BY_NOTE, "superseded", "current"),
+        (BY_NOTE, "gone", "retired"),
+        ("status = 'retired'", "there", "retired"),
+        (
+            "status = 'superseded', superseded_by_value = 'another'",
+            "there",
+            "superseded",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let case = format!("{old_row}, second note {second_note}");
+        let first = bank.note("the first note", 2 * k + 1).await;
+        let second = bank.note("the second note", 2 * k + 2).await;
+        bank.learned(MICRO, GREEK_NAME, "measure", 1000.0, first)
+            .await;
+        bank.written_beside(MICRO).await;
+        bank.shadow
+            .exec(&format!(
+                "UPDATE lessons SET last_confirmed = 2000, provenance = \
+                 '[\"entry:{first}\", \"entry:{second}\"]' WHERE entity_norm = '{home}'; \
+                 UPDATE lessons SET {old_row}, superseded_at = 3000 \
+                 WHERE entity_norm = '{GREEK_NAME}'"
+            ))
+            .await;
+        bank.forget_note("the first note").await.unwrap();
+        match second_note {
+            "gone" => drop(bank.forget_note("the second note").await.unwrap()),
+            "superseded" => {
+                bank.shadow
+                    .exec(&format!(
+                        "UPDATE entries SET superseded_at = 2500 WHERE id = {second}"
+                    ))
+                    .await
+            }
+            _ => {}
+        }
+        for written in [false, true] {
+            bank.restart().await;
+            assert_eq!(
+                !bank.lesson_current(MICRO).is_empty(),
+                stands == "current",
+                "{case}, {written}"
+            );
+            bank.autosave().await;
+        }
+        assert!(bank.clean());
+        assert_eq!(
+            bank.rows("lessons", MICRO).await,
+            vec![row("measure", stands)],
+            "{case}"
+        );
+        if second_note != "gone" {
+            let served = bank.stands_without("the second note", MICRO).await;
+            assert!(!served, "{case}: served on");
+        }
+        bank.no_lessons().await;
+    }
+    bank.close().await;
+}
+
 /// Two lessons whose lineage stands under one stored name, alike in text or
 /// in time but not in both: each goes with its own note, and the other stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

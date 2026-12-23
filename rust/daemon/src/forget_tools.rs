@@ -981,6 +981,26 @@ async fn forget_entry_ids(
     .await
 }
 
+/// Which of these notes are still in the bank, and so still support a lesson:
+/// for a forget, and for the start that compares a lesson's rows
+/// (`stores::lessons::still_supported`). A superseded note and a retired
+/// digest are kept as history, and count.
+pub(crate) async fn still_in_bank(
+    c: &tokio_postgres::Client,
+    ids: &[i64],
+) -> Result<HashSet<i64>, tokio_postgres::Error> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(
+        c.query("SELECT id FROM entries WHERE id = ANY($1)", &[&ids])
+            .await?
+            .iter()
+            .map(|r| r.get(0))
+            .collect(),
+    )
+}
+
 /// `retire_lessons_for_entries`: lessons whose last trusted lineage source
 /// this forget removes retire, each with a `source_cascade` audit row.
 /// Returns whether any retired.
@@ -1044,14 +1064,7 @@ async fn retire_lessons_for_entries(
             continue;
         }
         let remaining: Vec<i64> = sources.difference(&forgotten).copied().collect();
-        if !remaining.is_empty()
-            && c.query_opt(
-                "SELECT 1 FROM entries WHERE id = ANY($1) LIMIT 1",
-                &[&remaining],
-            )
-            .await?
-            .is_some()
-        {
+        if !still_in_bank(c, &remaining).await?.is_empty() {
             continue; // another source still supports the lesson
         }
         let id: i64 = row.get(0);
