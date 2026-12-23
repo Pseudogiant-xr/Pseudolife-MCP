@@ -275,8 +275,8 @@ async fn a_write_takes_the_handle_as_memory_store_does() {
         let root = ws.log.episodes.iter_mut().find(|e| e.id == root_b).unwrap();
         root.ended_at = Some(crate::episodes::now());
     }
-    let refused = json!({"entity": "session:0123456789ab", "attribute": "handoff",
-                         "member": "alice"});
+    let refused = json!({"entity": format!("session:{}", "0a".repeat(16)),
+                         "attribute": "handoff", "member": "alice"});
     try_call(&f.app, "memory_set_add", with(refused, handle), none)
         .await
         .expect_err("a handoff slot holds no set");
