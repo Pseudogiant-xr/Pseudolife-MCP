@@ -2937,6 +2937,22 @@ served from one whose turn started. Against a daemon older than v49 nothing
 rings; pull delivery, tool-result hints and the prompt-hook digest are
 unchanged.
 
+#### What rings a session that is not parked
+
+Plain mail to it waits for its next turn. These ring it, if it has a live wake
+path:
+
+- `urgent` mail, within the caps, once its own last board action is older than
+  `active_seconds`; before that the mail is `hinted`. An unparked Codex thread
+  gets one capped bell instead, because its turn state is unknown;
+- a signed message from the maintainer;
+- mail from the project's conductor, `urgent` or not;
+- the daemon's message that a lease was granted to it.
+
+The last three have limits of their own (see the `wake` caps under
+[Experimental agent coordination](#experimental-agent-coordination)) and ring a
+parked session too, whatever its park says.
+
 #### Reopening a done park
 
 A `done` park means "I expect no follow-up", not "unreachable" (maintainer
@@ -3270,8 +3286,14 @@ Pseudolife settings, and a T3 release can change them.
       by the current session, unless it is a `done` park, whose reopen
       right stays with the exact address; no lease, conductor grant or
       urgent allowance moves.
-    A row still inside its attachment keeps its mail and its sends until
-    its attachment lapses. A session that starts while the earlier one
+    A row still inside its attachment keeps its mail until its attachment
+    lapses, and a send to its own address still reaches it. A send to `all`
+    or a project skips it; the thread's newer session gets such a send only
+    if it is one of the attached, recently active sessions (for a project,
+    of that project) the send goes to. An address that
+    `coordination-recovery recover` revoked after a database restore is no
+    thread's earlier address until it is rebound: its mail stays on it
+    ([recovery guide](coordination-recovery.md)). A session that starts while the earlier one
     still looks attached gets `duplicate_route` and takes the thread, and
     the mail, at its next attach after the earlier attachment lapses. The
     earlier session takes the thread back the same way: when it attaches on
@@ -3464,13 +3486,13 @@ through T3 is rung by a notice through T3 instead, its watcher never firing
 
 A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
-still cannot grant approval. That is why wake is policy-gated: the daemon
-rings a session only while it is parked with a declared need that the message
-plausibly clears (the sender is the one it named, the message is tagged
-`clears=<need>`, or the sender set `urgent`), and never for chatter. Only a
-signed maintainer message, mail from the project's conductor and a lease granted
-to the session ring it without that. Every
-wake spends tokens, and two sessions can keep waking each other, so wakes are
+still cannot grant approval. That is why wake is policy-gated: a peer's message
+rings a parked session when it plausibly clears the need the session declared
+(the sender is the one it named, the message is tagged `clears=<need>`, or the
+sender set `urgent`), and never for chatter. What else rings a session, parked
+or not, is listed under
+[What rings a session that is not parked](#what-rings-a-session-that-is-not-parked).
+Every wake spends tokens, and two sessions can keep waking each other, so wakes are
 also capped (below, and by the daemon's `wake` caps under
 [Experimental agent coordination](#experimental-agent-coordination)).
 `pseudolife-mcp doctor` reports the hook's state under `wake.claude_code`.
