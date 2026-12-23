@@ -150,9 +150,6 @@ pub(in crate::cli) fn generated(config: &Path, file: &Path) -> bool {
 /// Whether our own installers write a new token into this file in place. An
 /// entry that names one would send a later bank's token to its own address.
 pub(in crate::cli) fn rewritten_in_place(config: &Path, file: &Path) -> bool {
-    let clients = store(config).into_iter().flat_map(|store| {
-        ["claude-code", "claude-desktop", "gemini"].map(|name| store.join(format!("{name}.token")))
-    });
     // Codex may be set up under another home later: any home's copy counts.
     let codex = |path: &Path| {
         let mut parts = path.iter().rev();
@@ -165,11 +162,21 @@ pub(in crate::cli) fn rewritten_in_place(config: &Path, file: &Path) -> bool {
     };
     codex(file)
         || std::fs::canonicalize(file).is_ok_and(|file| codex(&file))
-        || clients
-            .chain([crate::setup::codex::token_copy_path(
-                &registrations::codex_home(),
-            )])
-            .any(|path| same_file(&path, file))
+        || same_file(
+            &crate::setup::codex::token_copy_path(&registrations::codex_home()),
+            file,
+        )
+        || local_client_file(config, file)
+}
+
+/// Whether the installer keeps the local bank's token for another client in
+/// this file. It writes the file before that client's registration.
+pub(in crate::cli) fn local_client_file(config: &Path, file: &Path) -> bool {
+    store(config).is_ok_and(|store| {
+        ["claude-code", "claude-desktop", "gemini"]
+            .iter()
+            .any(|name| same_file(&store.join(format!("{name}.token")), file))
+    })
 }
 
 /// Whether two paths open one file: through links, or in the spelling of a
@@ -274,6 +281,8 @@ pub(in crate::cli) struct Setup<'a> {
     /// The name the generated token files derive from.
     pub base: PathBuf,
     pub caller: Caller,
+    /// The entry the caller decided about. Another one by now is left alone.
+    pub seen: Option<&'a Entry>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +423,11 @@ impl Setup<'_> {
             .as_object_mut()
             .ok_or_else(|| left("Expected an mcpServers object."))?;
         let whose = classify(servers.get(SERVER), config, self.launcher);
+        if self.seen.is_some_and(|seen| *seen != whose) {
+            return Err(failed(
+                "Antigravity's entry changed during this update, so it was not written.",
+            ));
+        }
         let fresh = whose == Entry::Absent;
         if fresh && self.caller == Caller::Update {
             return Ok(Done::Unchanged);

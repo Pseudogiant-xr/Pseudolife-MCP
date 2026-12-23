@@ -43,6 +43,9 @@ enum Held {
     /// It names no token, or none that it binds to an address of its own.
     None,
     Token(String),
+    /// A bearer for an MCP address, whose host may route other paths to
+    /// another server: compared with the others, never sent.
+    Bearer(String),
     /// It names a token file that cannot be read.
     Unusable(PathBuf),
 }
@@ -128,7 +131,12 @@ fn local(running: &Value, url: &str) -> Option<Local> {
 /// address uses the environment's, then the default. That environment is the
 /// client's, not ours, so such an entry can rule a bank out, but its token is
 /// not known to belong to any address.
-fn voice(client: &str, item: &Value, ambient: Option<&str>) -> Result<Voice, String> {
+fn voice(
+    config: &Path,
+    client: &str,
+    item: &Value,
+    ambient: Option<&str>,
+) -> Result<Voice, String> {
     let who = match client {
         "claude-code" => "Claude Code",
         "claude-desktop" => "Claude Desktop",
@@ -161,7 +169,7 @@ fn voice(client: &str, item: &Value, ambient: Option<&str>) -> Result<Voice, Str
         return Ok(Voice {
             url: parsed.origin().ascii_serialization(),
             who,
-            token: bearer.map_or(Held::None, Held::Token),
+            token: bearer.map_or(Held::None, Held::Bearer),
         });
     }
     let env = &item["env"];
@@ -175,6 +183,13 @@ fn voice(client: &str, item: &Value, ambient: Option<&str>) -> Result<Voice, Str
     let file = text(&env["PSEUDOLIFE_MCP_TOKEN_FILE"]).map(PathBuf::from);
     let token = match (file, text(&env["PSEUDOLIFE_MCP_TOKEN"])) {
         _ if named.is_none() => Held::None,
+        // The installer refills these with the local bank's token before it
+        // reaches the registration, which may still name an earlier bank.
+        (Some(file), _)
+            if !crate::daemon_url::is_loopback(&url) && entry::local_client_file(config, &file) =>
+        {
+            Held::None
+        }
         (Some(file), _) => match file.is_absolute().then(|| read_token(&file)).flatten() {
             Some(token) => Held::Token(token),
             None => Held::Unusable(file),
@@ -185,13 +200,13 @@ fn voice(client: &str, item: &Value, ambient: Option<&str>) -> Result<Voice, Str
     Ok(Voice { who, url, token })
 }
 
-fn voices() -> Result<Vec<Voice>, String> {
+fn voices(config: &Path) -> Result<Vec<Voice>, String> {
     let ambient = std::env::var("PSEUDOLIFE_MCP_DAEMON_URL")
         .ok()
         .filter(|url| !url.trim().is_empty());
     let mut found = Vec::new();
     registrations::visit_entries(&|_| true, &mut |client, _, _, item| {
-        found.push(voice(client, item, ambient.as_deref())?);
+        found.push(voice(config, client, item, ambient.as_deref())?);
         Ok(())
     })?;
     // The copy of the address that Claude Code's hooks use.
@@ -199,7 +214,7 @@ fn voices() -> Result<Vec<Voice>, String> {
     let settings = super::read_json(&settings)?;
     if settings["env"]["PSEUDOLIFE_MCP_DAEMON_URL"].is_string() {
         let item = json!({"command": "", "env": settings["env"]});
-        found.push(voice("Claude Code's settings.json", &item, None)?);
+        found.push(voice(config, "Claude Code's settings.json", &item, None)?);
     }
     // Codex's setup writes its token copy before this record, so a run that
     // stopped between the two leaves a token of another bank behind: the
@@ -300,7 +315,11 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
         Some(Ok(None)) | None => {}
     }
     let mut agreed: Option<(&Voice, &String)> = None;
-    for voice in &voices {
+    // The bearers that are only compared come last.
+    let (sent, compared): (Vec<_>, Vec<_>) = voices
+        .iter()
+        .partition(|voice| !matches!(voice.token, Held::Bearer(_)));
+    for voice in sent.into_iter().chain(compared) {
         match (&voice.token, agreed) {
             (Held::None, _) => {}
             (Held::Unusable(file), _) => {
@@ -314,7 +333,7 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
                 ));
             }
             (Held::Token(token), None) => agreed = Some((voice, token)),
-            (Held::Token(token), Some((first, held))) if token != held => {
+            (Held::Token(token) | Held::Bearer(token), Some((first, held))) if token != held => {
                 return Err(unknown(
                     format!(
                         "{} and {} use different tokens for {url}",
@@ -323,7 +342,7 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
                     url,
                 ));
             }
-            (Held::Token(_), Some(_)) => {}
+            (Held::Token(_) | Held::Bearer(_), _) => {}
         }
     }
     Ok(match agreed {
@@ -339,14 +358,14 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
     })
 }
 
+fn unanswered(url: &str) -> String {
+    format!("the bank at {url} did not answer, so Antigravity's entry was not changed. {RETRY}")
+}
+
 /// The credential for an entry, once the bank itself has accepted it.
 fn checked(known: &Known, probe: &dyn Probe) -> Result<Credential, Missing> {
     let url = &known.url;
-    let unanswered = || {
-        Missing::Unanswered(format!(
-            "the bank at {url} did not answer, so Antigravity's entry was not changed. {RETRY}"
-        ))
-    };
+    let unanswered = || Missing::Unanswered(unanswered(url));
     if !probe.needs_token(url).ok_or_else(unanswered)? {
         return Ok(Credential::Bank(None));
     }
@@ -396,10 +415,8 @@ fn step(
         }
         Ok(found) => found,
     };
-    let held = match &found {
-        Entry::Installed(pair) => pair.file.as_deref().map(read_token),
-        _ => None,
-    };
+    // What is wrong with an entry of our own that needs a repair.
+    let mut broken = None;
     let known = match &found {
         Entry::Absent => return None,
         Entry::Custom => {
@@ -419,42 +436,67 @@ fn step(
         }
         Entry::Guide => known(local(), voices()),
         Entry::Installed(pair) => {
-            // A file the user chose for this address stays while it can be
-            // read. Only our own copy follows a new token.
-            let readable = held != Some(None);
-            let ours = pair
-                .file
-                .as_deref()
-                .is_none_or(|file| entry::generated(config, file));
-            if readable && !ours {
+            // The bank decides whether our entry works, not what the other
+            // clients hold: a token it accepts is nobody's to replace.
+            let held = pair.file.as_deref().map(read_token);
+            let answer = match &held {
+                None => match probe.needs_token(&pair.url) {
+                    Some(false) => Answer::Accepted,
+                    Some(true) => Answer::Refused,
+                    None => Answer::Unclear,
+                },
+                Some(None) => Answer::Refused,
+                Some(Some(token)) => probe.accepts(&pair.url, token),
+            };
+            if answer == Answer::Accepted {
                 return Some(current(pair));
             }
             let local = local().filter(|local| same_bank(&local.url, &pair.url));
             let known = known(local, voices());
-            let differs = known.as_ref().is_ok_and(|known| {
-                same_bank(&known.url, &pair.url)
-                    && known.token.is_some()
-                    && Some(&known.token) != held.as_ref()
-            });
-            // A token that still works is nobody's to replace.
-            let works = || {
-                held.as_ref()
-                    .and_then(Option::as_ref)
-                    .is_some_and(|token| probe.accepts(&pair.url, token) == Answer::Accepted)
-            };
-            if readable && (!differs || works()) {
-                return Some(current(pair));
+            if answer == Answer::Unclear {
+                let newer = known.is_ok_and(|known| {
+                    known.token.is_some() && held.is_none_or(|held| held != known.token)
+                });
+                return Some(if newer {
+                    result("failed", unanswered(&pair.url))
+                } else {
+                    current(pair)
+                });
             }
+            broken = Some(if held == Some(None) {
+                "Antigravity's token file cannot be used".to_owned()
+            } else {
+                format!(
+                    "the bank at {} does not accept Antigravity's token",
+                    pair.url
+                )
+            });
             known
         }
     };
     let bank = known.and_then(|known| {
+        if let Entry::Installed(pair) = &found
+            && !same_bank(&known.url, &pair.url)
+        {
+            return Err(unknown(
+                format!("the other clients use {}", known.url),
+                &known.url,
+            ));
+        }
         let credential = checked(&known, probe)?;
         Ok((known.url, credential))
     });
     let (url, credential) = match bank {
         Ok(bank) => bank,
-        Err(Missing::Unknown(why)) => return Some(result("left", why)),
+        Err(Missing::Unknown(why)) => {
+            return Some(result(
+                "left",
+                match broken {
+                    Some(broken) => format!("{broken}, and {why}"),
+                    None => why,
+                },
+            ));
+        }
         Err(Missing::Unanswered(why)) => return Some(result("failed", why)),
     };
     let base = match entry::local_token_base(config) {
@@ -469,6 +511,7 @@ fn step(
         credential,
         base,
         caller: Caller::Update,
+        seen: Some(&found),
     }
     .apply();
     Some(match done {
@@ -502,26 +545,46 @@ impl Update {
                 }
                 None => DAEMON_CONTAINER.to_owned(),
             };
-            let running = engine::inspect(self, &container).ok()?;
-            // A remote engine publishes its ports on its own machine.
             let (code, endpoint) =
                 self.docker_call(&["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"]);
-            let bank = local(&running, &self.o.daemon_url)?;
-            match on_this_machine(endpoint.trim()).filter(|_| code == 0) {
-                Some(true) => Some(bank),
-                Some(false) => None,
+            let endpoint = endpoint.trim();
+            let here = on_this_machine(endpoint).filter(|_| code == 0);
+            // A remote engine publishes its ports on its own machine. The
+            // local one is named in the call that reads the token, so that a
+            // changed Docker context cannot answer from another machine.
+            let (code, running) = match here {
+                Some(true) => self.docker_call(&["--host", endpoint, "inspect", &container]),
+                Some(false) => return None,
+                None => self.docker_call(&["inspect", &container]),
+            };
+            let running = serde_json::from_str::<Value>(&running)
+                .ok()
+                .filter(|_| code == 0);
+            let Some(running) = running else {
+                // This host has a bank, and its token rules are unknown.
+                let url = crate::daemon_url::validate(&self.o.daemon_url).ok()?;
+                return crate::daemon_url::is_loopback(&url).then(|| Local {
+                    token: Err(format!(
+                        "Docker did not show how the bank at {url} is set up"
+                    )),
+                    url,
+                });
+            };
+            let bank = local(running.get(0)?, &self.o.daemon_url)?;
+            Some(match here {
+                Some(_) => bank,
                 // Its container may be the bank here, so no other client's
                 // token stands in for the one it names.
-                None => Some(Local {
+                None => Local {
                     token: Err(format!(
                         "Docker did not say whether the bank at {} runs on this machine",
                         bank.url
                     )),
                     ..bank
-                }),
-            }
+                },
+            })
         };
-        step(&config, &layout, local, voices, &Http)
+        step(&config, &layout, local, || voices(&config), &Http)
     }
 }
 
