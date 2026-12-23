@@ -615,7 +615,7 @@ fn only_this_machines_engine_proves_that_no_bank_is_here() {
     let here = "unix:///run/docker.sock";
     let answer = |endpoint: &'static str, inspect: (i32, &'static str)| {
         let mut update = Update::new(crate::cli::update::Options::default());
-        update.docker = std::env::current_exe().unwrap().to_str().unwrap().into();
+        update.docker = "fixture-docker".into();
         update.command_script = Some(Box::new(move |args| {
             let args: Vec<_> = args.iter().map(String::as_str).collect();
             match args[..] {
@@ -638,14 +638,11 @@ fn only_this_machines_engine_proves_that_no_bank_is_here() {
     for elsewhere in ["ssh://bank.example.com", "tcp://10.0.0.7:2375", ""] {
         assert_eq!(answer(elsewhere, absent), None, "{elsewhere}");
     }
-    let mut none = Update::new(crate::cli::update::Options::default());
-    none.docker = std::env::temp_dir()
-        .join("no-docker-here")
-        .to_str()
-        .unwrap()
-        .into();
-    none.command_script = Some(Box::new(|_| panic!("a missing Docker was run")));
-    assert_eq!(none.container_here(), Some(false));
+    // A Docker named for this run that cannot start is not "no Docker".
+    let mut wrong = Update::new(crate::cli::update::Options::default());
+    wrong.docker = "no-such-docker-program".into();
+    wrong.command_script = Some(Box::new(|_| (1, "missing executable".into())));
+    assert_eq!(wrong.container_here(), None);
 }
 
 /// Docker is asked after the files were read, and only when it matters.
@@ -715,31 +712,31 @@ fn a_token_that_changed_since_the_decision_is_left() {
     assert_eq!(home.bytes(), before);
 }
 
+/// An entry without a token file inherits the token in Antigravity's
+/// environment, so an update never writes one.
 #[test]
-fn an_open_bank_needs_nobodys_token() {
-    let home = Home::new();
-    home.guide();
-    let gone = home.path.join("gone.token");
-    let voices = [("Gemini CLI", BANK, Some(gone.as_path()))];
-    let banks = Banks::new(&[(BANK, None)]);
-    let (state, detail) = home.step(Some((BANK, None)), &voices, &banks);
-    assert_eq!(state, "completed", "{detail}");
-    assert!(home.env().get("PSEUDOLIFE_MCP_TOKEN_FILE").is_none());
-    assert!(banks.sent.borrow().is_empty());
-    assert_eq!(home.step(Some((BANK, None)), &voices, &banks).0, "current");
-}
-
-/// An entry without a token file inherits the one in Antigravity's environment.
-#[test]
-fn an_open_bank_elsewhere_gets_no_entry_that_could_inherit_a_token() {
+fn an_open_bank_gets_no_entry_that_could_inherit_a_token() {
     let home = Home::new();
     home.guide();
     let before = home.bytes();
-    let voices = [("Gemini CLI", REMOTE, None)];
-    let (state, detail) = home.step(None, &voices, &Banks::new(&[(REMOTE, None)]));
-    assert_eq!(state, "left", "{detail}");
-    assert!(detail.contains("asks for no token"), "{detail}");
+    let gone = home.path.join("gone.token");
+    let port = "http://127.0.0.1:9000";
+    let banks = Banks::new(&[(BANK, None), (port, None), (REMOTE, None)]);
+    // The guide's two settings reach the default address without a token.
+    let voices = [("Gemini CLI", BANK, Some(gone.as_path()))];
+    let (state, detail) = home.step(Some((BANK, None)), &voices, &banks);
+    assert_eq!(state, "current", "{detail}");
+    for (local, voices) in [
+        (Some((port, None)), vec![]),
+        (None, vec![("Gemini CLI", REMOTE, None)]),
+    ] {
+        let (state, detail) = home.step(local, &voices, &banks);
+        assert_eq!(state, "left", "{detail}");
+        assert!(detail.contains("Give this bank a token"), "{detail}");
+        assert!(!detail.contains("--read-code"), "{detail}");
+    }
     assert_eq!(home.bytes(), before);
+    assert!(banks.sent.borrow().is_empty());
 }
 
 #[test]

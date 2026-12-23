@@ -299,7 +299,11 @@ fn a_token_that_arrives_just_before_the_write_keeps_the_entry() {
         seen: Some(&seen),
     }
     .apply_with(|| std::fs::write(&chosen, "token-new").unwrap());
-    assert_eq!(result, Err(Refusal::Failed(CHANGED.into())));
+    assert!(
+        matches!(&result, Err(Refusal::Failed(why)) if why.starts_with(CHANGED)),
+        "{result:?}"
+    );
+    registrations::check_antigravity_recovery(&config).unwrap();
     assert_eq!(home.bytes(), before);
     assert_eq!(home.named_token().as_deref(), Some("token-new"));
     // The unused copy is gone again; its receipt names a file nobody has.

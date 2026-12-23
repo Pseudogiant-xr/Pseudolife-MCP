@@ -217,6 +217,7 @@ fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one()
         &path,
         b"before",
         b"after",
+        || Ok(()),
         || {
             assert!(check_antigravity_recovery(&path).is_err());
             fs::write(&path, b"concurrent edit").unwrap();
@@ -234,6 +235,18 @@ fn antigravity_conflict_restores_the_actual_save_without_replacing_a_later_one()
     restore_displaced(&path, &previous, b"after").unwrap();
     assert_eq!(fs::read(path).unwrap(), b"later save");
     assert_eq!(fs::read(previous).unwrap(), b"earlier save");
+}
+
+#[test]
+fn a_write_nobody_wants_any_more_leaves_the_file_and_no_marker() {
+    let f = Fixture::new();
+    let path = f.0.join("mcp_config.json");
+    crate::board::state::atomic_create(&path, b"before").unwrap();
+    let error = write_antigravity_if(&path, b"before", b"after", || Err("changed".into()));
+    assert!(error.unwrap_err().starts_with("changed"));
+    assert_eq!(fs::read(&path).unwrap(), b"before");
+    check_antigravity_recovery(&path).unwrap();
+    write_antigravity(&path, b"before", b"after").unwrap();
 }
 
 #[test]
