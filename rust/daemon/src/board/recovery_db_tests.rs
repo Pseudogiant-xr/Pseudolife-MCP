@@ -2,10 +2,11 @@
 //! maintainer's name, on a disposable bank: who a lease passes to when a
 //! session misses its turn (`leases`), which ring a listening session is
 //! handed first and whose allowance it spends (`wakes`), and the actions the
-//! maintainer signs with a passkey (`signed_actions`). Each test names the
+//! maintainer signs with a passkey (`signed_actions`). `mail` borrows the
+//! fixture for ordinary mail between sessions. Each test names the
 //! retired harness scenario it replaces (#2547); the scenarios stand at
 //! `feb45ef00` under `rust/daemon/harness/board/`. Run through `python -m
-//! board.boundary --lease-recovery`, `--wake-order` and `--signed-actions`
+//! board.boundary --lease-recovery`, `--wake-order`, `--signed-actions` and `--mail`
 //! (the test PostgreSQL and the offline embedding fixture, since a send
 //! waits for the full service).
 //!
@@ -30,6 +31,7 @@
 //! [`Fixture::new`] clears what an earlier test could leave in the way.
 
 mod leases;
+mod mail;
 mod signed_actions;
 mod wakes;
 
@@ -359,14 +361,24 @@ impl Fixture {
         .await;
     }
 
-    // ── the maintainer's calls ─────────────────────────────────────────────
-
-    async fn http(&self, method: &str, route: &str, body: Option<&Value>) -> (u16, Value) {
-        let request = Request::builder()
+    /// One HTTP request with the fixture's bearer and `headers`: the status
+    /// and the answer.
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &HashMap<String, String>,
+        body: Option<&Value>,
+    ) -> (u16, Value) {
+        let mut request = Request::builder()
             .method(method)
-            .uri(format!("/api/maintainer{route}"))
+            .uri(path)
             .header("authorization", format!("Bearer {TOKEN}"))
-            .header("content-type", "application/json")
+            .header("content-type", "application/json");
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let request = request
             .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
             .unwrap();
         // A task of its own, as the server runs each request: the maintainer
@@ -380,6 +392,13 @@ impl Fixture {
             .await
             .unwrap();
         (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    // ── the maintainer's calls ─────────────────────────────────────────────
+
+    async fn http(&self, method: &str, route: &str, body: Option<&Value>) -> (u16, Value) {
+        let path = format!("/api/maintainer{route}");
+        self.request(method, &path, &HashMap::new(), body).await
     }
 
     async fn accepted(&self, route: &str, body: &Value) -> Value {
