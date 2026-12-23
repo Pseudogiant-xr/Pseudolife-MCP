@@ -236,7 +236,9 @@ def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
     import pgdisposable as pg
     if pg.SLICE != "pgs":
         raise ValueError("writer guard requires the pgs fixture slice")
-    result = {}
+    # First, because a check below that times out ends this function, while
+    # these report their own failures and never raise.
+    result = database_tests.run_all(binary, client, env, pg) if PLATFORM == "linux" else {}
     for variant in ("control", "mutant"):
         name = pg.name(pg.PREFIX + str(time.time_ns()))
         dsn = pg.create(name)
@@ -274,7 +276,6 @@ def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
         # These database checks cover shared SQL and service state. The
         # separately stressed pairing cases cover real daemons on Windows.
         result.update(bank_identity_checks(binary, env, pg))
-        result.update(database_tests.run_all(binary, client, env, pg))
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(f"writer guard: {'0 diffs / mutant caught' if all(v['accepted'] for v in result.values()) else 'FAIL'}", flush=True)
     return int(not all(value["accepted"] for value in result.values()))
@@ -377,16 +378,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.part:
             command += ["--part", str(args.part)]
         flags = ["--check-goldens"] + ([] if args.part == 1 else ["--mutants"])
-        code = subprocess.run([*command, *flags, "--out", str(output)], cwd=REPO, env=env).returncode
-        if code or args.part == 1:
-            return code
+        startup = subprocess.run([*command, *flags, "--out", str(output)], cwd=REPO, env=env).returncode
+        if args.part == 1:
+            return startup
+        # A failed comparison keeps nothing below from running, so one run
+        # shows every failure.
         retry_output = args.out.resolve().with_name(args.out.stem + "-clock-retry" + args.out.suffix)
         retry = [sys.executable, str(HERE / "clock_retry_cases.py"), "--rust-test-bin", str(binary)]
         retry_flags = ["--check-goldens", "--mutants"]
-        code = subprocess.run([*retry, *retry_flags, "--out", str(retry_output)], cwd=REPO, env=env).returncode
-        if code:
-            return code
-        return writer_guard(binary, client, env, args.out.resolve().with_name(args.out.stem + "-writer-guard" + args.out.suffix))
+        clock_retry = subprocess.run([*retry, *retry_flags, "--out", str(retry_output)],
+                                     cwd=REPO, env=env).returncode
+        guard = writer_guard(binary, client, env,
+                             args.out.resolve().with_name(args.out.stem + "-writer-guard" + args.out.suffix))
+        return startup or clock_retry or guard
     except ValueError as error:
         print(f"startup CI refused: {error}", file=sys.stderr)
         return 1

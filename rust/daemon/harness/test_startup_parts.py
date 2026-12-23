@@ -124,16 +124,16 @@ class SessionFixtureControls(unittest.TestCase):
 
 
 class StartupParts(unittest.TestCase):
-    def run_part(self, *part):
+    def run_part(self, *part, failing=(), guard_code=0):
         commands = []
 
         def fake_run(command, **kwargs):
             commands.append(list(map(str, command)))
-            return subprocess.CompletedProcess(command, 0, "", "")
+            return subprocess.CompletedProcess(command, int(script(commands[-1]) in failing), "", "")
 
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(startup_ci.subprocess, "run", side_effect=fake_run), \
-                patch.object(startup_ci, "writer_guard", return_value=0) as guard:
+                patch.object(startup_ci, "writer_guard", return_value=guard_code) as guard:
             binary = Path(tmp) / "daemon-test"
             binary.write_bytes(b"")
             code = startup_ci.main(["--no-build", "--rust-test-bin", str(binary), *part,
@@ -141,7 +141,7 @@ class StartupParts(unittest.TestCase):
         cells = [command for command in commands if script(command) == "startup_cases.py"]
         retries = [command for command in commands if script(command) == "clock_retry_cases.py"]
         self.assertFalse([command for command in commands if command[0] == "cargo"])
-        self.assertEqual(code, 0)
+        self.assertEqual(code, int(bool(failing or guard_code)))
         self.assertEqual(len(cells), 1)
         return cells[0], retries, guard.called
 
@@ -193,6 +193,14 @@ class StartupParts(unittest.TestCase):
         self.assertEqual(len(retries), 1)
         self.assertIn("--mutants", retries[0])
         self.assertTrue(guarded)
+
+    def test_part_two_runs_every_check_after_a_failed_one(self):
+        # One run shows every failure, the 42 database tests' (#2504) too.
+        cells, retry = "startup_cases.py", "clock_retry_cases.py"
+        for failing, guard_code in (((cells,), 0), ((retry,), 0), ((cells, retry), 0), ((), 1), ((cells, retry), 1)):
+            with self.subTest(failing=failing, guard_code=guard_code):
+                _, retries, guarded = self.run_part("--part", "2", failing=failing, guard_code=guard_code)
+                self.assertEqual((len(retries), guarded), (1, True))
 
     def test_without_a_part_every_cell_and_control_runs(self):
         cells, retries, guarded = self.run_part()

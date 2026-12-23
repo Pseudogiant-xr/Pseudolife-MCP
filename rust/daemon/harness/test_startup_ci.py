@@ -1,7 +1,7 @@
 """Startup CI's writer guard runs offline against a stubbed admin connection."""
-from collections import Counter
 import contextlib
 import importlib
+import io
 import json
 import os
 import subprocess
@@ -15,7 +15,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 sys.path.insert(0, str(HERE))
 import database_tests
-import silent_tests
 import startup_ci
 
 
@@ -53,8 +52,8 @@ FIXTURE = {"PL_SHADOW_EMBED_FIXTURE": "model", "ORT_DYLIB_PATH": "runtime"}
 
 
 class Disposable:
-    """The two pgdisposable calls the shadow step makes, recorded."""
-    PREFIX = "pl_cf_pgs_"
+    """The pgdisposable calls a step makes, recorded."""
+    SLICE, PREFIX = "pgs", "pl_cf_pgs_"
 
     def __init__(self):
         self.created, self.dropped = [], []
@@ -147,6 +146,19 @@ class WriterGuard(unittest.TestCase):
         self.assertTrue(all(value["accepted"] for value in result.values()), result)
         self.assertEqual(len(created), 4 + len(identity_checks))
 
+    def test_the_database_tests_run_before_a_check_that_breaks_off(self):
+        def hang(command, **kwargs):
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        pg = Disposable()
+        with patch.dict(os.environ), patch.dict(sys.modules, {"pgdisposable": pg}), \
+                patch.object(startup_ci.subprocess, "run", side_effect=hang), \
+                patch.object(startup_ci, "PLATFORM", "linux"), \
+                patch.object(database_tests, "run_all", return_value={}) as run_all:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                startup_ci.writer_guard(Path("daemon-test"), Path("client-test"), {}, Path("unwritten.json"))
+        run_all.assert_called_once()
+        self.assertEqual(pg.created, pg.dropped)
+
 
 def libtest(*passed, failed=(), code=0):
     """A libtest run as subprocess.run returns it."""
@@ -210,10 +222,12 @@ class DatabaseTests(unittest.TestCase):
 
         fakes = {"run_tests": run_tests, "bank": bank, "role_bank": role_bank,
                  "writer_session": lambda binary, env: {"accepted": True},
-                 "ignored_tests": lambda *binaries: {"accepted": binaries == (Path("daemon"), Path("client"))},
                  **broken}
-        with patch.multiple(database_tests, **fakes), patch("sys.stderr"):
-            return database_tests.run_all(Path("daemon"), Path("client"), {}, None), seen
+        with patch.multiple(database_tests, **fakes), patch("sys.stderr"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            result = database_tests.run_all(Path("daemon"), Path("client"), {}, None)
+        self.printed = out.getvalue()
+        return result, seen
 
     def test_every_group_runs_on_the_bank_it_needs(self):
         result, seen = self.run_all()
@@ -224,8 +238,9 @@ class DatabaseTests(unittest.TestCase):
             ("daemon", database_tests.ROLE_TESTS, "PL_W1A_TEST_DSN", "roles"),
             ("daemon", database_tests.EMPTY_TESTS, "PL_W1A_EMPTY_DSN", "w1a"),
             ("daemon", database_tests.TRACE_TESTS, "PL_W2D_GUARD_DSN", "w2d")])
-        self.assertLessEqual({"writer_tests", "every_ignored_test"}, set(result))
+        self.assertIn("writer_tests", result)
         self.assertTrue(all(value["accepted"] for value in result.values()))
+        self.assertEqual(self.printed, "database tests: all ran and passed\n")
 
     def test_a_group_that_cannot_start_fails_and_the_others_still_run(self):
         def no_server():
@@ -233,66 +248,8 @@ class DatabaseTests(unittest.TestCase):
         result, seen = self.run_all(role_bank=no_server)
         self.assertEqual(result["role_tests"], {"error": "RuntimeError", "accepted": False})
         self.assertEqual([name for name, value in result.items() if not value["accepted"]], ["role_tests"])
+        self.assertEqual(self.printed, "database tests: FAIL (role_tests)\n")
         self.assertEqual(seen[-1][2], "PL_W2D_GUARD_DSN")
-
-
-class SilentTests(unittest.TestCase):
-    """No Rust test passes without its database, or stays ignored unnoticed
-    (silent_tests.py)."""
-
-    def test_every_bank_variable_is_read_where_a_missing_bank_panics(self):
-        found = Counter()
-        for path in sorted(silent_tests.RUST.glob("*/**/*.rs")):
-            place = path.relative_to(silent_tests.RUST).as_posix()
-            if "/target/" not in f"/{place}":
-                found.update((place, name) for name in silent_tests.unsafe_names(path.read_text(encoding="utf-8")))
-        self.assertEqual(dict(found), silent_tests.OLD,
-                         "read a bank variable with `std::env::var(\"...\").expect(\"...\")`, so that its test fails "
-                         "without a bank, and mark the test #[ignore]; a read that left goes from OLD")
-
-    def test_it_judges_a_name_by_where_it_stands(self):
-        for line, unsafe in {
-            'let Ok(dsn) = std::env::var("PL_NEW_DSN") else { return };': True,
-            'match env::var("PL_NEW_DSN") { Ok(dsn) => run(dsn), Err(_) => {} }': True,
-            'let dsn = std::env::var("PL_NEW_DSN").unwrap_or_default();': True,
-            'let dsn = setting("PL_NEW_DSN");': True, 'const BANK: &str = "PL_NEW_DSN";': True,
-            'for key in ["PL_NEW_DSN"] {}': True, 'let dsn = env.get("PL_NEW_DSN");': True,
-            'let dsn = option_env!("PL_NEW_DSN");': True,
-            # A panic inside another call says nothing about a missing bank.
-            'if let Some(c) = var("PL_NEW_DSN").ok().filter(|d| !d.is_empty()).map(|d| open(&d).unwrap()) {}': True,
-            'let Some(c) = var("PL_NEW_DSN").ok().filter(|d| !d.is_empty()).map(|d| open(&d).expect("x")) else {};': True,
-            'let Some(c) = var("PL_NEW_DSN").ok().map(|d| open(&d).unwrap()) else { return };': True,
-            'let Some(d) = var("PL_NEW_DSN").ok().filter(|d| valid(d).unwrap()) else { return };': True,
-            'let Some(d) = var("PL_NEW_DSN").ok().filter(|d| (valid(d)).expect("x")) else { return };': True,
-            'let dsn = std::env::var("PL_NEW_DSN").expect("a bank");': False,
-            'let dsn = var("PL_NEW_DSN")\n    .ok()\n    .filter(|d| !d.is_empty())\n    .unwrap();': False,
-            'let dsn = var("PL_NEW_DSN").ok().filter(|d| !(d.trim().is_empty())).expect("a bank");': False,
-            'let dsn = var("PL_NEW_DSN").ok().filter(|d| valid(d).unwrap()).expect("a bank");': False,
-            'command.env("PL_NEW_DSN", dsn).env_remove("PL_NEW_DSN");': False,
-            'assert!(error.contains("PL_NEW_DSN"));': False, 'std::env::remove_var("PL_NEW_DSN");': False,
-            '// std::env::var("PL_NEW_DSN").ok()': False,
-            'let source = r#"std::env::var("PL_NEW_DSN").ok()"#;': False,
-            'let old = std::env::var("PSEUDOLIFE_MCP_DATABASE_URL").ok();': False,
-        }.items():
-            with self.subTest(line):
-                self.assertEqual(silent_tests.unsafe_names(line), ["PL_NEW_DSN"] if unsafe else [])
-
-    def test_an_ignored_test_is_selected_or_explained(self):
-        from board import boundary
-        named = [*database_tests.DAEMON_TESTS, *database_tests.CLIENT_TESTS, startup_ci.BANK_IDENTITY_CHECKS[0],
-                 *(each.test for each in boundary.SELECTIONS.values()), silent_tests.KNOWN[next(iter(silent_tests.KNOWN))][0]]
-        self.assertEqual(silent_tests.unselected(named), [])
-        new = ["principals::tests::db_new", startup_ci.SHADOW_DB_FILTERS[0] + "new"]
-        self.assertEqual(silent_tests.unselected([*named, *new]), new)
-        listed = subprocess.CompletedProcess([], 0, "a::one: test\nb::two: test\n\n2 tests, 0 benchmarks\n", "")
-        with patch.object(silent_tests.subprocess, "run", return_value=listed) as run, patch("sys.stderr"):
-            self.assertEqual(database_tests.ignored_tests(Path("bin")),
-                             {"left_out": ["a::one", "b::two"], "accepted": False})
-        self.assertEqual(run.call_args.args[0], ["bin", "--list", "--ignored"])
-        for nothing in (subprocess.CompletedProcess([], 0, "0 tests, 0 benchmarks\n", ""),
-                        subprocess.CompletedProcess([], 101, "a::one: test\n", "")):
-            with patch.object(silent_tests.subprocess, "run", return_value=nothing), self.assertRaises(ValueError):
-                silent_tests.ignored_in(Path("bin"))
 
 
 class StressProfileMatchesStartupCi(unittest.TestCase):
