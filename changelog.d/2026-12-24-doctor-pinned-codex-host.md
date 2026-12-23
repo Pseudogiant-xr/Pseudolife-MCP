@@ -4,6 +4,8 @@
   When Codex's copy of the hooks was then missing or different,
   `pseudolife-mcp doctor` still sent the user to Codex's plugin manager, which
   only fetches the same release again. Doctor now names the clients' update
-  with the daemon's release, and for a missing copy the reinstall after it. A
-  marketplace on the default branch, a branch you chose or a fork keeps the
-  advice it had.
+  with the daemon's release. For a copy that is missing, or that differs
+  although the marketplace is at the daemon's release already, it also names
+  the reinstall with Codex closed. A copy that is that release while the daemon
+  serves other hooks gets the step for the daemon. A marketplace on the default
+  branch, a branch you chose or a fork keeps the advice it had.

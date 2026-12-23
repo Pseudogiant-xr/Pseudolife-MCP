@@ -824,15 +824,21 @@ fn a_codex_marketplace_pinned_to_a_release_gets_the_updates_step() {
     let ours = "source_type = \"git\"\nsource = \"https://github.com/Pseudogiant-xr/Pseudolife-MCP.git\"\n";
     let fork = "source_type = \"git\"\nsource = \"https://github.com/example/Pseudolife-MCP.git\"\nref = \"v0.1.0\"\n";
     let pinned = format!("{ours}ref = \"v0.1.0\"\n");
+    let same = format!("{ours}ref = \"v{version}\"\n");
     let branch = format!("{ours}ref = \"my-branch\"\n");
-    for (name, marketplace, copy, is_pinned) in [
-        ("pinned, copy missing", pinned.as_str(), false, true),
-        ("pinned, copy edited", pinned.as_str(), true, true),
+    let older = Some("follows release v0.1.0");
+    let already = format!("follows the daemon's release v{version}");
+    let (none, already) = (None, Some(already.as_str()));
+    for (name, marketplace, copy, follows) in [
+        ("pinned, copy missing", pinned.as_str(), false, older),
+        ("pinned, copy edited", pinned.as_str(), true, older),
+        // Already at the daemon's release, where the update moves nothing.
+        ("current pin, copy edited", same.as_str(), true, already),
         // The near misses keep today's advice.
-        ("default branch, copy missing", ours, false, false),
-        ("default branch, copy edited", ours, true, false),
-        ("a branch", branch.as_str(), true, false),
-        ("a fork at a tag", fork, true, false),
+        ("default branch, copy missing", ours, false, none),
+        ("default branch, copy edited", ours, true, none),
+        ("a branch", branch.as_str(), true, none),
+        ("a fork at a tag", fork, true, none),
     ] {
         let home = Home::new();
         let codex = home.0.join("codex");
@@ -864,14 +870,20 @@ fn a_codex_marketplace_pinned_to_a_release_gets_the_updates_step() {
         assert!(line.contains("/hooks"), "{name}: {line}");
         assert_eq!(
             line.contains("plugin manager"),
-            !is_pinned,
+            follows.is_none(),
             "{name}: {line}"
         );
         assert_eq!(
             line.contains(&format!(
-                "follows release v0.1.0; run pseudolife-mcp update --clients-only --tag {version}, which"
+                "{}; run pseudolife-mcp update --clients-only --tag {version}, which",
+                follows.unwrap_or_default()
             )),
-            is_pinned,
+            follows.is_some(),
+            "{name}: {line}"
+        );
+        assert_eq!(
+            line.contains("codex plugin add"),
+            follows.is_some_and(|_| !copy || follows == already),
             "{name}: {line}"
         );
         assert!(!line.contains("marketplace upgrade"), "{name}: {line}");

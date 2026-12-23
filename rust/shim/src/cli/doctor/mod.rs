@@ -590,27 +590,55 @@ fn dreams(health: Option<&Map<String, Value>>) -> Value {
 }
 
 /// The step for a Codex plugin copy that is missing or differs from the
-/// daemon's hooks, when its marketplace follows the release tag `pinned`:
-/// the clients' update, which moves that pin and its copy to a release.
-/// Codex's plugin manager would only fetch the pinned release again (#2314).
-/// `None` for any other verdict, whose own detail stands. The update names
-/// the daemon's release, as [`version_recovery`] does, since a plain one
-/// follows the newest and stops once the daemon runs that.
-fn pinned_copy_advice(checked: &Value, pinned: &str, daemon_version: &str) -> Option<String> {
-    let tag = crate::setup::codex::marketplace::release_ref(daemon_version)
+/// daemon's hooks, when its marketplace follows the release tag `pinned`.
+/// Codex's plugin manager would only fetch that release again (#2314). The
+/// clients' update moves the marketplace to the daemon's release; it is told
+/// which, as [`version_recovery`] does, since a plain one follows the newest
+/// and stops once the daemon runs that. Where the marketplace follows that
+/// release already, the update has nothing to move: a copy that is not the
+/// release takes a reinstall, and one that is (`intact`,
+/// [`crate::setup::codex::marketplace::settled`]) means that the daemon's own
+/// hooks are another build's. Only the user's own `config.toml` is read here;
+/// when another Codex layer sets the marketplace too, the update leaves it
+/// and says so. `None` for any other verdict, whose own detail stands.
+fn pinned_copy_advice(
+    checked: &Value,
+    pinned: &str,
+    daemon_version: &str,
+    intact: bool,
+) -> Option<String> {
+    const REINSTALL: &str =
+        "reinstall it with Codex closed (codex plugin add pseudolife-memory@pseudolife-mcp)";
+    if checked["source"] != "plugin" {
+        return None;
+    }
+    let target = crate::setup::codex::marketplace::release_ref(daemon_version);
+    let tag = target
+        .as_ref()
         .map_or(String::new(), |_| format!(" --tag {daemon_version}"));
     let update = format!("run pseudolife-mcp update --clients-only{tag}");
-    Some(match checked["state"].as_str()? {
-        "plugin-managed" => format!(
-            "Codex runs the plugin's hooks but its copy is missing, and its marketplace follows release {pinned}; {update}, which installs the copy again; if it is still missing, reinstall it with Codex closed (codex plugin add pseudolife-memory@pseudolife-mcp), then inspect /hooks"
-        ),
-        "behind" => format!(
-            "Codex's plugin scripts are behind the daemon's, and its marketplace follows release {pinned}; {update}, which moves the marketplace and its copy to that release"
-        ),
-        "stale" => format!(
-            "Codex's hook definition differs from the daemon's or could not be verified, and its marketplace follows release {pinned}; {update}, which moves the marketplace and its copy to that release, then review /hooks before approving"
-        ),
+    let found = match checked["state"].as_str()? {
+        "plugin-managed" => {
+            return Some(format!(
+                "Codex runs the plugin's hooks but its copy is missing, and its marketplace follows release {pinned}; {update}, which installs the copy again; if it is still missing, {REINSTALL}, then inspect /hooks"
+            ));
+        }
+        "behind" => "Codex's plugin scripts are behind the daemon's",
+        "stale" => "Codex's hook definition differs from the daemon's or could not be verified",
         _ => return None,
+    };
+    Some(if intact {
+        format!(
+            "Codex's plugin copy is release {pinned}, which its marketplace follows, but the daemon serves other hooks; update the daemon and the clients to one release (pseudolife-mcp update), then review Codex /hooks"
+        )
+    } else if target.as_deref() == Some(pinned) {
+        format!(
+            "{found}, and its marketplace already follows the daemon's release {pinned}; {update}, which fetches that release again; if the copy still differs, {REINSTALL}, then review /hooks"
+        )
+    } else {
+        format!(
+            "{found}, and its marketplace follows release {pinned}; {update}, which moves the marketplace and its copy to the release it installs or says why it leaves them, then review /hooks"
+        )
     })
 }
 
@@ -619,6 +647,7 @@ async fn health_details(
     health: &Map<String, Value>,
     hooks: clients::CodexHooks,
 ) -> (String, String) {
+    use crate::setup::codex::marketplace;
     let daemon_version = match health.get("version") {
         Some(Value::String(text)) if !text.is_empty() => text.clone(),
         // A version that is not text is not one doctor can compare.
@@ -640,11 +669,11 @@ async fn health_details(
                     }
                     None => {
                         let state = checked["state"].as_str().unwrap_or("unknown");
-                        let pinned = crate::setup::codex::marketplace::pinned_release(
-                            &crate::runtime::registrations::codex_home(),
-                        );
-                        let advice = pinned.and_then(|pinned| {
-                            pinned_copy_advice(&checked, &pinned, &daemon_version)
+                        let home = crate::runtime::registrations::codex_home();
+                        let advice = marketplace::pinned_release(&home).and_then(|pinned| {
+                            let intact = marketplace::settled(&home, &daemon_version)
+                                .is_some_and(|pin| pin["state"] == marketplace::CURRENT);
+                            pinned_copy_advice(&checked, &pinned, &daemon_version, intact)
                         });
                         match advice
                             .as_deref()
@@ -1426,12 +1455,15 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_copys_advice_names_the_daemons_release_and_leaves_other_verdicts() {
-        let advice = |state: &str, daemon: &str| {
-            pinned_copy_advice(&json!({"state": state, "detail": "d"}), "v0.31.0", daemon)
+    fn a_pinned_copys_advice_fits_its_marketplace_and_leaves_other_verdicts() {
+        let advice = |state: &str, pinned: &str, daemon: &str, intact: bool| {
+            let checked = json!({"state": state, "source": "plugin", "detail": "d"});
+            pinned_copy_advice(&checked, pinned, daemon, intact)
         };
+        const REINSTALL: &str =
+            "with Codex closed (codex plugin add pseudolife-memory@pseudolife-mcp)";
         for state in ["plugin-managed", "behind", "stale"] {
-            let text = advice(state, "0.32.0").unwrap();
+            let text = advice(state, "v0.31.0", "0.32.0", false).unwrap();
             assert!(text.contains("follows release v0.31.0"), "{text}");
             assert!(
                 text.contains("; run pseudolife-mcp update --clients-only --tag 0.32.0, which"),
@@ -1439,12 +1471,30 @@ mod tests {
             );
             // A version no release carries (none read, a build suffix) is no tag.
             for daemon in ["unknown", "0.32.0+local"] {
-                let text = advice(state, daemon).unwrap();
+                let text = advice(state, "v0.31.0", daemon, false).unwrap();
                 assert!(
                     text.contains("; run pseudolife-mcp update --clients-only, which"),
                     "{text}"
                 );
             }
+            // The marketplace is at the daemon's release already: the update
+            // moves nothing, so the reinstall is named too.
+            let text = advice(state, "v0.32.0", "0.32.0", false).unwrap();
+            assert!(!text.contains("moves the marketplace"), "{text}");
+            assert!(text.contains(REINSTALL), "{text}");
+        }
+        for state in ["behind", "stale"] {
+            // The copy is that release and still differs: a daemon built from
+            // a checkout, which no step on the copy can match.
+            let text = advice(state, "v0.32.0", "0.32.0", true).unwrap();
+            assert!(text.contains("but the daemon serves other hooks"), "{text}");
+            assert!(!text.contains(REINSTALL), "{text}");
+            // Hooks the user installed by hand follow no marketplace.
+            let manual = json!({"state": state, "source": "manual", "detail": "d"});
+            assert_eq!(
+                pinned_copy_advice(&manual, "v0.31.0", "0.32.0", false),
+                None
+            );
         }
         for state in [
             "current",
@@ -1453,7 +1503,7 @@ mod tests {
             "failed",
             "not-configured",
         ] {
-            assert_eq!(advice(state, "0.32.0"), None, "{state}");
+            assert_eq!(advice(state, "v0.31.0", "0.32.0", false), None, "{state}");
         }
     }
 
