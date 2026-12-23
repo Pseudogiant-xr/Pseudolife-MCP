@@ -12,6 +12,7 @@ use tokio_postgres::Client;
 
 use super::cortex::{CortexRecord, CortexStore, SlotKey, norm_key};
 use super::cortex_write::{SUPERSESSION_LOG_CAP, norm_value};
+use super::stored_rows::{Live, Saved, Table, clear};
 
 /// `_CORTEX_LOG_KEY`, `_CORTEX_CURSOR_KEY` (`storage/sync.py`).
 const LOG_KEY: &str = "cortex_supersession_log";
@@ -20,8 +21,8 @@ const CURSOR_KEY: &str = "cortex_dream_cursor";
 /// What the slot rewrite wrote, for the caller to clear its dirty marks.
 #[derive(Debug, Default)]
 pub struct Synced {
-    /// The slots rewritten (cleared from `dirty_slots` on success).
-    pub slots: BTreeSet<SlotKey>,
+    /// The slots rewritten and their rows (`CortexStore::mark_saved`).
+    pub saved: Saved,
     /// `(record index, new facts.id)` for every row inserted.
     pub ids: Vec<(usize, i64)>,
 }
@@ -49,11 +50,15 @@ async fn entity_id(db: &Client, name: &str) -> Result<Option<i64>> {
 /// #2377): delete, then insert their records in record order, one
 /// transaction. Nothing is cleared here: the caller clears what [`Synced`]
 /// names once this returns, so a failed sync retries on the next save, as
-/// Python keeps its dirty marks.
+/// Python keeps its dirty marks. `inserted` receives every row inserted,
+/// committed or not: after a failure the caller tells the store
+/// (`StoredRows::unanswered`), so the retry also deletes a row whose COMMIT
+/// landed with its reply lost.
 pub async fn sync_slots(
     db: &Client,
     store: &CortexStore,
     slots: BTreeSet<SlotKey>,
+    inserted: &mut Vec<(SlotKey, i64)>,
 ) -> Result<Synced> {
     let mut out = Synced::default();
     if slots.is_empty() {
@@ -86,12 +91,36 @@ pub async fn sync_slots(
     })
     .await?;
     out.ids = crate::txn::run(db, |db| {
-        let (rows, slots) = (&rows, &slots);
-        async move { replace_slot_rows(db, slots, rows).await }
+        let (slots, rows, inserted) = (&slots, &rows, &mut *inserted);
+        async move { replace_slot_rows(db, store, slots, rows, inserted).await }
     })
     .await?;
-    out.slots = slots;
+    out.saved = Saved {
+        slots,
+        rows: inserted.clone(),
+    };
     Ok(out)
+}
+
+/// The live rows of `slots`, as the unique indexes see them.
+fn live_rows(store: &CortexStore, slots: &BTreeSet<SlotKey>) -> Vec<Live> {
+    store
+        .records
+        .iter()
+        .filter(|r| matches!(r.status.as_str(), "current" | "contested"))
+        .filter(|r| slots.contains(&r.key))
+        .map(|r| Live {
+            id: r.id,
+            slot: r.key.clone(),
+            status: r.status.clone(),
+            kind: stored_kind(r).to_string(),
+            value_norm: (r.kind == "member").then(|| norm_value(&r.value)),
+        })
+        .collect()
+}
+
+fn stored_kind(r: &CortexRecord) -> &str {
+    if r.kind.is_empty() { "scalar" } else { &r.kind }
 }
 
 /// The second half of `sync_cortex_slots`: when the log or cursor changed,
@@ -111,19 +140,24 @@ pub async fn sync_meta(db: &Client, store: &CortexStore) -> Result<bool> {
     Ok(true)
 }
 
-/// `_replace_slot_rows`: `DELETE ... WHERE (entity_norm, attribute_norm) IN
-/// (sorted slots)`, then one INSERT per row (`_insert_canonical_rows`).
+/// `_replace_slot_rows`: delete the slots' rows, then one INSERT per row
+/// (`_insert_canonical_rows`). Python deleted by stored name; the rows are
+/// deleted by id here, since another build may have stored them under a
+/// name this one never computes (#2485).
 async fn replace_slot_rows(
     db: &Client,
+    store: &CortexStore,
     slots: &BTreeSet<SlotKey>,
     rows: &[Row<'_>],
+    inserted: &mut Vec<(SlotKey, i64)>,
 ) -> Result<Vec<(usize, i64)>, anyhow::Error> {
-    let ents: Vec<&str> = slots.iter().map(|s| s.0.as_str()).collect();
-    let attrs: Vec<&str> = slots.iter().map(|s| s.1.as_str()).collect();
-    db.execute(
-        "DELETE FROM facts WHERE (entity_norm, attribute_norm) IN \
-         (SELECT * FROM unnest($1::text[], $2::text[]))",
-        &[&ents, &attrs],
+    clear(
+        db,
+        Table::Facts,
+        &store.rows,
+        slots,
+        &store.dirty_slots,
+        |s| live_rows(store, s),
     )
     .await?;
     let mut ids = Vec::with_capacity(rows.len());
@@ -138,11 +172,7 @@ async fn replace_slot_rows(
         } else {
             r.freshness_class.as_str()
         };
-        let kind = if r.kind.is_empty() {
-            "scalar"
-        } else {
-            r.kind.as_str()
-        };
+        let kind = stored_kind(r);
         let value_norm = (r.kind == "member").then(|| norm_value(&r.value));
         let version = if r.version == 0 { 1 } else { r.version };
         let (entity_norm, attribute_norm) = (norm_key(&r.entity), norm_key(&r.attribute));
@@ -202,6 +232,7 @@ async fn replace_slot_rows(
             )
             .await?
             .get(0);
+        inserted.push((r.key.clone(), id));
         ids.push((row.index, id));
     }
     Ok(ids)

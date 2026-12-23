@@ -839,6 +839,80 @@ async fn a_rollback_unwinds_a_conversion_reparks_a_settled_contender_and_restore
     .await;
 }
 
+/// An earlier version could leave a list entry beside an equal single value
+/// (#2485). A dream's addition makes the value join that entry, so undoing it
+/// finds one entry and gives the single value back, as without the leftover.
+/// With another entry left the list stays.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_rollback_unwinds_a_conversion_that_joined_a_leftover_entry() {
+    let (svc, ready) = fixture_service().await;
+    let app = app(&svc);
+    for (entity, left) in [("Lamp", &["red"][..]), ("Door", &["red", "green"])] {
+        fact(&app, entity, "colours", "red", None).await;
+        let _ws = ready.write.lock().await;
+        ready.cortex.write(|s| {
+            let key = crate::stores::cortex::slot_key(entity, "colours");
+            let value = s.records[s.current[&key]].clone();
+            for member in left {
+                let mut entry = value.clone();
+                (entry.id, entry.kind, entry.value) = (0, "member".into(), member.to_string());
+                (entry.raw, entry.value_norm) = (Default::default(), None);
+                entry.refresh_derived();
+                s.records.push(entry);
+                let i = s.records.len() - 1;
+                s.members.entry(key.clone()).or_default().push(i);
+            }
+            s.dirty_slots.insert(key);
+        });
+    }
+    let notes = [
+        "The Lamp colours now also include blue.",
+        "The Door colours now also include blue.",
+    ];
+    for text in notes {
+        note(&svc, &ready, text, "conversation").await;
+    }
+    pass_over(
+        &svc,
+        &ready,
+        &notes,
+        &[
+            op("Lamp", "colours", "blue", "add", 0),
+            op("Door", "colours", "blue", "add", 1),
+        ],
+        &[],
+    )
+    .await;
+    before(
+        &ready,
+        "Lamp",
+        "colours",
+        vec![
+            set_member("red", &["agent"], &[]),
+            set_member("blue", &["user"], &["user"]),
+        ],
+    );
+
+    let rolled = rollback(&app, None).await;
+    let (got, _) = details(&rolled);
+    assert_eq!(
+        got,
+        rows(&[
+            ("colours", "member_added", "partial:set_retained"),
+            ("colours", "member_added", "reverted"),
+        ]),
+        "{rolled}"
+    );
+    let value = vec![scalar("red", &["agent"], &[])];
+    holds(&ready, "Lamp", "colours", value, &rolled).await;
+    let entries = vec![
+        set_member("red", &["agent"], &[]),
+        set_member("green", &["agent"], &[]),
+    ];
+    holds(&ready, "Door", "colours", entries, &rolled).await;
+}
+
 /// `dream-rollback-later`: direct writes between the pass and the
 /// rollback. The previous value the user reasserted comes back with both
 /// tiers; a superseded slot since turned into a set refuses the rewrite

@@ -36,8 +36,9 @@ PLATFORM = sys.platform
 # (rust/daemon/src/service_shadow_tests.rs), `db_` prefix. With
 # PL_SHADOW_REFRESH_REQUIRED=1 a test whose inputs are missing panics
 # instead of skipping, and the run must still report this many passed.
-SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_")
-SHADOW_DB_TESTS = 21
+SHADOW_DB_FILTERS = ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
+                     "service::shadow_refresh_tests::stored_names::db_")
+SHADOW_DB_TESTS = 65
 # 2026-11-06, Windows workstation: the first twelve took about 6 s in a debug
 # build. Hosted Windows runners are several times slower and each test
 # opens its own session; 600 s bounds a hang while leaving the part-2
@@ -111,6 +112,7 @@ BANK_IDENTITY_CHECKS = (
     # December 2026 (#1378).
     "dream::run::preimage_tests::rollback_recorded::a_rollback_reverses_each_write_of_the_recorded_dream_pass",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_unwinds_a_conversion_reparks_a_settled_contender_and_restores_a_member",
+    "dream::run::preimage_tests::rollback_recorded::a_rollback_unwinds_a_conversion_that_joined_a_leftover_entry",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_respects_writes_made_after_the_pass",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_retires_a_quarantine_promotion_onto_an_empty_slot",
     "dream::run::preimage_tests::rollback_recorded::a_rollback_restores_the_value_a_quarantine_promotion_replaced",

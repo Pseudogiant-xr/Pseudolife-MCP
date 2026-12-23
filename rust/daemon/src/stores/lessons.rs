@@ -16,6 +16,10 @@ use serde_json::{Value, json};
 use tokio_postgres::Client;
 
 use crate::stores::cortex::{SlotKey, dot_f32, norm_key, slot_key, unit_f32};
+use crate::stores::stored_rows::{
+    Live, Loaded, RecordKey, Saved, StoredRows, Table, clear, decided, leftovers, older_copies,
+    restores, without,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LessonRecord {
@@ -90,9 +94,19 @@ pub struct LessonStore {
     pub records: Vec<LessonRecord>,
     /// Slots mutated since the last storage sync (`dirty_slots`).
     pub dirty_slots: BTreeSet<SlotKey>,
+    /// The `lessons` rows of each slot.
+    pub(crate) rows: StoredRows,
 }
 
 impl LessonStore {
+    /// A committed save: its slots are clean and hold the rows it wrote.
+    pub(crate) fn mark_saved(&mut self, saved: &Saved) {
+        for slot in &saved.slots {
+            self.dirty_slots.remove(slot);
+        }
+        self.rows.saved(saved);
+    }
+
     /// `compact_store` over the lesson store (`memory/compaction.py`):
     /// purge old non-live lessons, their slots dirty. The store keeps no
     /// index to rebuild. Returns the purge count.
@@ -449,8 +463,10 @@ impl LessonStore {
 
     /// `_refresh_source_retired_lessons_locked` (`service.py:5173-5203`):
     /// mirror the cascade's committed retirements, matched by stable record
-    /// identity `(entity_norm, attribute_norm, value, asserted_at)`, onto
-    /// still-current records. Dirty slots are kept.
+    /// identity `(slot, value, asserted_at)`, onto still-current records.
+    /// The slot is the one this build computes from the row's task and
+    /// aspect, as each record's is: a stored name may differ (#2485). Dirty
+    /// slots are kept.
     pub fn mirror_source_retired(
         &mut self,
         retired: &[(String, String, String, f64, Option<f64>)],
@@ -559,6 +575,10 @@ fn json_strings(v: Option<Value>) -> Vec<String> {
 }
 
 /// `hydrate_lessons` over `load_lessons`: every `lessons` row in id order.
+/// What an earlier version left beside rows it did not find (#2485) is put
+/// right here: an older copy of a row is left out, and of two current rows
+/// the older becomes history. Those slots are dirty, so the next save
+/// writes them.
 pub async fn hydrate(client: &Client) -> Result<LessonStore> {
     let rows = crate::txn::with_client(client, |client| async move {
         client
@@ -566,20 +586,25 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
                 "SELECT entity, attribute, value, about, polarity, outcome, confidence::text, \
                  status, origin, support, provenance, asserted_at, last_confirmed, \
                  supersedes_value, superseded_by_value, superseded_at, embedding::real[], \
-                 tx_time, valid_time, hlc_phys, hlc_logical, writer_id, session_id, version \
-                 FROM lessons ORDER BY id",
+                 tx_time, valid_time, hlc_phys, hlc_logical, writer_id, session_id, version, \
+                 id, entity_norm, attribute_norm FROM lessons ORDER BY id",
                 &[],
             )
             .await
     })
     .await?;
-    let mut records = Vec::with_capacity(rows.len());
+    let mut records: Vec<LessonRecord> = Vec::with_capacity(rows.len());
+    let mut stored = StoredRows::default();
+    let mut at_home = Vec::with_capacity(rows.len());
     for r in rows {
         let entity: String = r.get(0);
         let attribute: String = r.get(1);
         let embedding: Option<Vec<f32>> = r.get(16);
+        let key = slot_key(&entity, &attribute);
+        stored.loaded(&key, r.get(24));
+        at_home.push(key.0 == r.get::<_, String>(25) && key.1 == r.get::<_, String>(26));
         records.push(LessonRecord {
-            key: slot_key(&entity, &attribute),
+            key,
             entity,
             attribute,
             value: r.get(2),
@@ -607,21 +632,147 @@ pub async fn hydrate(client: &Client) -> Result<LessonStore> {
             version: r.get(23),
         });
     }
+    let restored = match at_home.iter().all(|home| *home) {
+        true => Default::default(),
+        false => restores(client, "lesson").await?,
+    };
+    let supported = match at_home.iter().all(|home| *home) {
+        true => Default::default(),
+        false => still_supported(client, &records, &at_home).await?,
+    };
+    let restored_at = |r: &LessonRecord| {
+        let record = (r.key.clone(), r.value.clone(), r.asserted_at.to_bits());
+        let restored = restored.get(&record).copied();
+        let supported = supported.get(&record).copied();
+        (r.status == "current").then(|| restored.into_iter().chain(supported).reduce(f64::max))?
+    };
+    let (copies, mut dirty_slots) = older_copies(
+        &records
+            .iter()
+            .zip(&at_home)
+            .map(|(r, &at_home)| Loaded {
+                slot: &r.key,
+                at_home,
+                entity: &r.entity,
+                attribute: &r.attribute,
+                value: &r.value,
+                kind: "",
+                asserted_at: r.asserted_at,
+                last_confirmed: r.last_confirmed,
+                superseded_at: r.superseded_at,
+                restored_at: restored_at(r),
+            })
+            .collect::<Vec<_>>(),
+    );
+    without(&mut records, &copies);
+    let left = leftovers(
+        records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.status == "current")
+            .map(|(i, r)| (i, &r.key, r.last_confirmed)),
+    );
+    for (i, kept) in left {
+        let (at, value) = (records[kept].last_confirmed, records[kept].value.clone());
+        let r = &mut records[i];
+        r.status = "superseded".into();
+        r.superseded_at.get_or_insert(at);
+        r.superseded_by_value = Some(value);
+        dirty_slots.insert(r.key.clone());
+    }
     Ok(LessonStore {
         records,
-        dirty_slots: BTreeSet::new(),
+        dirty_slots,
+        rows: stored,
     })
+}
+
+/// The lessons a forget by note retired in one row and rightly left current
+/// in another, with a time just after that retirement. The load takes it as
+/// the current row's last change, so that row stays (`older_copies`),
+/// whichever of the two was written first.
+///
+/// An earlier version wrote a confirmed lesson beside the row it did not find
+/// (#2485). A forget of the first note then retired the old row, which names
+/// that note alone, and went on serving the new one, which a second note
+/// supports. So that retirement says nothing about a current row of the
+/// record while a note it names is still in the bank, by the forget's own
+/// rule. Once none is, the retirement stands: that version recorded no
+/// lineage for the second note, so it never retired the new row.
+///
+/// Only a retirement for a forgotten note gives way. With a row of the record
+/// that was forgotten by name, replaced or rejected, the row touched last
+/// stands as always. The row's own mark does not tell them apart: a restore
+/// leaves it there, and a later forget by name does not change it. The audit
+/// row a forget by note writes with it does, for the same record and time.
+///
+/// And only the row under today's own name stays, the one that version wrote
+/// and served. So nothing returns that the user had stopped seeing.
+async fn still_supported(
+    client: &Client,
+    records: &[LessonRecord],
+    at_home: &[bool],
+) -> Result<HashMap<RecordKey, f64>> {
+    let key = |r: &LessonRecord| (r.key.clone(), r.value.clone(), r.asserted_at.to_bits());
+    let marked = |r: &LessonRecord| {
+        r.status == "retired" && r.superseded_by_value.as_deref() == Some(SOURCE_FORGOTTEN)
+    };
+    if !records.iter().any(marked) {
+        return Ok(HashMap::new());
+    }
+    let cascade = decided(client, "lesson", "retire", Some("source_cascade")).await?;
+    let cascade: HashSet<(RecordKey, u64)> = cascade
+        .into_iter()
+        .map(|(record, at)| (record, at.to_bits()))
+        .collect();
+    let by_note = |r: &LessonRecord| {
+        marked(r)
+            && r.superseded_at
+                .is_some_and(|at| cascade.contains(&(key(r), at.to_bits())))
+    };
+    let mut retired: HashMap<RecordKey, f64> = HashMap::new();
+    for r in records.iter().filter(|r| by_note(r)) {
+        let at = retired.entry(key(r)).or_default();
+        *at = at.max(r.superseded_at.unwrap_or(0.0));
+    }
+    for r in records
+        .iter()
+        .filter(|r| r.status != "current" && !by_note(r))
+    {
+        retired.remove(&key(r));
+    }
+    let mut out = HashMap::new();
+    let served = records.iter().zip(at_home);
+    for (r, _) in served.filter(|(r, home)| r.status == "current" && **home) {
+        let Some((record, at)) = retired.get_key_value(&key(r)) else {
+            continue;
+        };
+        let notes: Vec<i64> = crate::dream::lessons::entry_ids(&r.provenance).collect();
+        let there = crate::txn::with_client(client, |c| async move {
+            crate::forget_tools::still_in_bank(c, &notes).await
+        })
+        .await?;
+        if !there.is_empty() {
+            out.insert(record.clone(), at.next_up());
+        }
+    }
+    Ok(out)
 }
 
 /// `sync_lesson_slots` (`storage/sync.py:438-450`): the dirty slots' records
 /// (in record order) rewritten in one transaction (`_replace_slot_rows`:
-/// DELETE the sorted slots, then one INSERT per row), each row's subject and
+/// DELETE the slots' rows, then one INSERT per row), each row's subject and
 /// `about` object linked to their graph entities (`_link_entity_ids`).
-/// Returns the slots written, for the caller to clear.
-pub async fn sync_slot_rows(db: &Client, store: &LessonStore) -> Result<BTreeSet<SlotKey>> {
+/// Returns what it wrote, for [`LessonStore::mark_saved`]; `inserted` as in
+/// `cortex_sync::sync_slots`.
+pub async fn sync_slot_rows(
+    db: &Client,
+    store: &LessonStore,
+    inserted: &mut Vec<(SlotKey, i64)>,
+) -> Result<Saved> {
     let slots = store.dirty_slots.clone();
     if slots.is_empty() {
-        return Ok(slots);
+        return Ok(Saved::default());
     }
     let rows = slot_records(store, &slots);
     // `_link_entity_ids` runs before the transaction, a lookup per row.
@@ -635,20 +786,19 @@ pub async fn sync_slot_rows(db: &Client, store: &LessonStore) -> Result<BTreeSet
         links.push((subject, object));
     }
     crate::txn::run(db, |c| {
-        let (slots, rows, links) = (&slots, &rows, &links);
-        async move { write_slot_rows(c, slots, rows, links).await }
+        let (rows, links) = (&rows, &links);
+        async move { write_slot_rows(c, store, slots, rows, links, inserted).await }
     })
-    .await?;
-    Ok(slots)
+    .await
 }
 
 /// `sync_lesson_slots` inside a transaction the caller holds (the curation
 /// restore's `slot_curation_transaction`): the same entity lookups and the
-/// same rewrite, on the borrowed client. Returns the slots written.
-pub async fn sync_slot_rows_in(c: &Client, store: &LessonStore) -> Result<BTreeSet<SlotKey>> {
+/// same rewrite, on the borrowed client. Returns what it wrote.
+pub async fn sync_slot_rows_in(c: &Client, store: &LessonStore) -> Result<Saved> {
     let slots = store.dirty_slots.clone();
     if slots.is_empty() {
-        return Ok(slots);
+        return Ok(Saved::default());
     }
     let rows = slot_records(store, &slots);
     let mut links = Vec::with_capacity(rows.len());
@@ -660,8 +810,7 @@ pub async fn sync_slot_rows_in(c: &Client, store: &LessonStore) -> Result<BTreeS
         };
         links.push((subject, object));
     }
-    write_slot_rows(c, &slots, &rows, &links).await?;
-    Ok(slots)
+    write_slot_rows(c, store, slots, &rows, &links, &mut Vec::new()).await
 }
 
 /// The dirty slots' records, in record order.
@@ -673,66 +822,162 @@ fn slot_records<'s>(store: &'s LessonStore, slots: &BTreeSet<SlotKey>) -> Vec<&'
         .collect()
 }
 
-/// `_replace_slot_rows` for `lessons`, on a client inside a transaction.
+/// `_replace_slot_rows` for `lessons`, on a client inside a transaction:
+/// the slots' rows deleted by id (`stored_rows::clear`), then `rows`
+/// inserted.
 async fn write_slot_rows(
     c: &Client,
-    slots: &BTreeSet<SlotKey>,
+    store: &LessonStore,
+    slots: BTreeSet<SlotKey>,
     rows: &[&LessonRecord],
     links: &[(Option<i64>, Option<i64>)],
-) -> Result<(), tokio_postgres::Error> {
-    let ents: Vec<&str> = slots.iter().map(|s| s.0.as_str()).collect();
-    let attrs: Vec<&str> = slots.iter().map(|s| s.1.as_str()).collect();
-    c.execute(
-        "DELETE FROM lessons WHERE (entity_norm, attribute_norm) IN \
-                 (SELECT * FROM unnest($1::text[], $2::text[]))",
-        &[&ents, &attrs],
-    )
-    .await?;
+    inserted: &mut Vec<(SlotKey, i64)>,
+) -> Result<Saved> {
+    let live = |s: &BTreeSet<SlotKey>| {
+        store
+            .current_records()
+            .filter(|r| s.contains(&r.key))
+            .map(|r| Live {
+                id: 0,
+                slot: r.key.clone(),
+                status: r.status.clone(),
+                kind: String::new(),
+                value_norm: None,
+            })
+            .collect()
+    };
+    let dirty = &store.dirty_slots;
+    let former = clear(c, Table::Lessons, &store.rows, &slots, dirty, live).await?;
+    carry_lineage(c, store, &former).await?;
     for (r, (subject, object)) in rows.iter().zip(links.iter()) {
         let embedding: Option<Vec<f32>> = r.embedding.as_deref().map(<[f32]>::to_vec);
         let version = if r.version == 0 { 1 } else { r.version };
         let origin = r.origin.as_deref().filter(|o| !o.is_empty());
-        c.execute(
-            "INSERT INTO lessons (entity, attribute, entity_norm, attribute_norm, value, \
+        let row = c
+            .query_one(
+                "INSERT INTO lessons (entity, attribute, entity_norm, attribute_norm, value, \
                      about, polarity, outcome, status, confidence, origin, support, provenance, \
                      asserted_at, last_confirmed, supersedes_value, superseded_by_value, \
                      superseded_at, embedding, entity_id, object_entity_id, tx_time, \
                      valid_time, hlc_phys, hlc_logical, writer_id, session_id, version) \
                      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::float8, $11, $12, $13, \
                      $14, $15, $16, $17, $18, $19::real[]::vector, $20, $21, $22, $23, $24, \
-                     $25, $26, $27, $28)",
-            &[
-                &r.entity,
-                &r.attribute,
-                &norm_key(&r.entity),
-                &norm_key(&r.attribute),
-                &r.value,
-                &r.about,
-                &r.polarity,
-                &r.outcome,
-                &r.status,
-                &r.confidence,
-                &origin,
-                &json!(sorted_set(&r.support)),
-                &json!(sorted_set(&r.provenance)),
-                &r.asserted_at,
-                &r.last_confirmed,
-                &r.supersedes_value,
-                &r.superseded_by_value,
-                &r.superseded_at,
-                &embedding,
-                subject,
-                object,
-                &r.tx_time,
-                &r.valid_time,
-                &r.hlc_phys,
-                &r.hlc_logical,
-                &r.writer_id,
-                &r.session_id,
-                &version,
-            ],
-        )
-        .await?;
+                     $25, $26, $27, $28) RETURNING id",
+                &[
+                    &r.entity,
+                    &r.attribute,
+                    &norm_key(&r.entity),
+                    &norm_key(&r.attribute),
+                    &r.value,
+                    &r.about,
+                    &r.polarity,
+                    &r.outcome,
+                    &r.status,
+                    &r.confidence,
+                    &origin,
+                    &json!(sorted_set(&r.support)),
+                    &json!(sorted_set(&r.provenance)),
+                    &r.asserted_at,
+                    &r.last_confirmed,
+                    &r.supersedes_value,
+                    &r.superseded_by_value,
+                    &r.superseded_at,
+                    &embedding,
+                    subject,
+                    object,
+                    &r.tx_time,
+                    &r.valid_time,
+                    &r.hlc_phys,
+                    &r.hlc_logical,
+                    &r.writer_id,
+                    &r.session_id,
+                    &version,
+                ],
+            )
+            .await?;
+        inserted.push((r.key.clone(), row.get(0)));
+    }
+    Ok(Saved {
+        slots,
+        rows: inserted.clone(),
+    })
+}
+
+/// The lineage of the lessons whose rows a save gives today's name (#2488),
+/// in its transaction. A lesson's trusted notes are in `store_decisions`,
+/// under the name its row had when the dream learned it. Both readers look
+/// there by the row's stored name (`forget_tools::retire_lessons_for_entries`,
+/// `dream::lessons::lineage_sources`), so a renamed row would lose them, and
+/// the lesson would outlive its notes. `former` names each renamed slot and a
+/// name its rows had (`stored_rows::clear`).
+///
+/// Each record of the slot with lineage under a former name, for the same
+/// text and assertion time as the readers match it, gets one row under
+/// today's name; the old rows stay as history. Two lessons may share the
+/// former name: the version that gave it kept them as one slot, so text and
+/// time tell them apart. A record without lineage gets none, and no forget
+/// retires it, as before.
+///
+/// The row also names the notes the record itself names. An earlier version
+/// looked under today's name for the lineage of an older row, found none, and
+/// then recorded none for a note that confirmed the lesson. Without that
+/// note, forgetting the first one would retire a lesson the second supports.
+///
+/// The row is as old as the lineage it repeats: `restore_slot` goes by a
+/// slot's newest decision, whatever its action, and must still find the
+/// retirement there.
+async fn carry_lineage(
+    c: &Client,
+    store: &LessonStore,
+    former: &BTreeSet<(SlotKey, SlotKey)>,
+) -> Result<()> {
+    use crate::dream::lessons::{audited_sources, entry_ids};
+    let slots: BTreeSet<&SlotKey> = former.iter().map(|(slot, _)| slot).collect();
+    for slot in slots {
+        let names = former.iter().filter(|(s, _)| s == slot).map(|(_, n)| n);
+        let (entities, attributes): (Vec<&str>, Vec<&str>) =
+            names.map(|n| (n.0.as_str(), n.1.as_str())).unzip();
+        let audits = c
+            .query(
+                "SELECT record, decided_at FROM store_decisions \
+                 WHERE store = 'lesson' AND action = 'lineage' \
+                 AND decided_by = 'lesson_synthesis' AND reason = 'verified_dependencies' \
+                 AND (entity_norm, attribute_norm) IN \
+                 (SELECT * FROM unnest($1::text[], $2::text[]))",
+                &[&entities, &attributes],
+            )
+            .await?;
+        let mut done: HashSet<(&str, u64)> = HashSet::new();
+        for r in store.records.iter().filter(|r| r.key == *slot) {
+            if !done.insert((&r.value, r.asserted_at.to_bits())) {
+                continue;
+            }
+            let mut notes = BTreeSet::new();
+            let mut oldest = f64::INFINITY;
+            for a in &audits {
+                let found = audited_sources(a.get(0), &r.value, r.asserted_at);
+                if !found.is_empty() {
+                    notes.extend(found);
+                    oldest = oldest.min(a.get(1));
+                }
+            }
+            if notes.is_empty() {
+                continue;
+            }
+            notes.extend(entry_ids(&r.provenance));
+            crate::forget_tools::record_store_decision(
+                c,
+                "lesson",
+                (&slot.0, &slot.1),
+                "lineage",
+                Some("lesson_synthesis"),
+                Some("verified_dependencies"),
+                &json!({"lesson": r.value, "asserted_at": r.asserted_at,
+                        "source_entry_ids": notes}),
+                oldest,
+            )
+            .await?;
+        }
     }
     Ok(())
 }

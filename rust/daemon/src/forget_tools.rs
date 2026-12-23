@@ -30,6 +30,25 @@ fn internal(e: impl std::fmt::Display) -> ToolError {
     ToolError::Internal(anyhow::anyhow!(e.to_string()))
 }
 
+/// Every forget, once it holds the write lock: it chooses what to forget
+/// from the resident stores, so it waits while the bank holds a commit they
+/// have not read. A save cancelled after its `COMMIT` landed leaves that
+/// state, and a forget already queued behind it would miss what it wrote.
+/// The next call reads the bank first (`Service::init`).
+#[allow(clippy::result_large_err)]
+fn refuse_until_reread() -> Result<(), ToolError> {
+    if crate::txn::commit_outcome_unknown() {
+        return Err(ToolError::refused(
+            "bank_reread_pending",
+            Some(
+                "an earlier save was interrupted, and the daemon has to read the bank again \
+                 before it can tell what to forget; nothing was forgotten. Call it again",
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The tools this module serves on `/mcp` (`mcp::dispatch::registry`).
 pub fn mcp_tools() -> Vec<(&'static str, crate::mcp::dispatch::ToolFn)> {
     vec![("memory_forget", mcp_memory_forget)]
@@ -82,7 +101,7 @@ fn mcp_memory_forget<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
     })
 }
 
-async fn forget(
+pub(crate) async fn forget(
     svc: &Arc<Service>,
     ready: &Arc<Ready>,
     scope: &str,
@@ -146,6 +165,7 @@ pub(crate) async fn delete(
     let tag_norm = opt_str(a, "tag").map(|t| py_strip(t).to_lowercase());
 
     let mut ws = ready.write.lock().await;
+    refuse_until_reread()?;
     // Match first, mutate second, bands in configured order.
     let matches: Vec<Doomed> = {
         let bank = ready.bank.read().expect("bank lock");
@@ -368,25 +388,24 @@ pub(crate) fn old_record_touched(
     ctx: &OldContext,
 ) -> bool {
     rec.status == "current"
-        && (ctx
-            .traced_only
-            .contains_key(&(rec.key.0.clone(), rec.key.1.clone()))
+        && (ctx.traced_only.contains_key(&rec.key)
+            // The traces an older version stored are under the name it gave
+            // the row (#2485).
+            || ctx
+                .traced_only
+                .contains_key(&(rec.entity_norm.clone(), rec.attribute_norm.clone()))
             || crate::stores::sources::names_any(&rec.provenance, forgotten))
 }
 
-/// One record a forget retires, by the identity both halves share: a
-/// scalar or contender is unique per slot and status, a member by its
-/// normalised value: `cortex_sync` writes `value_norm` as `norm_value` does
-/// today, and a row an older build wrote keeps the form it hydrated with,
-/// so both are matched.
+/// One record a forget retires, by the identity both halves share: its
+/// index in the resident cortex and its `facts` row. Every slot was saved
+/// before the plan, so each record has its row's id. The stored names do
+/// not identify it: another build may have written them (#2485).
 #[derive(Clone, Debug)]
 pub(crate) struct RecordId {
     pub index: usize,
-    pub entity_norm: String,
-    pub attribute_norm: String,
-    pub kind: String,
+    pub row: i64,
     pub status: String,
-    pub value_norm: Option<Vec<String>>,
 }
 
 /// The forget's fact plan, computed once from the resident cortex and
@@ -418,26 +437,10 @@ pub(crate) struct Plan {
 
 fn record_id(s: &crate::stores::cortex::CortexStore, i: usize) -> RecordId {
     let r = &s.records[i];
-    let kind = if r.kind.is_empty() {
-        "scalar"
-    } else {
-        r.kind.as_str()
-    };
     RecordId {
         index: i,
-        entity_norm: r.key.0.clone(),
-        attribute_norm: r.key.1.clone(),
-        kind: kind.to_string(),
+        row: r.id,
         status: r.status.clone(),
-        value_norm: (kind == "member").then(|| {
-            let mut forms = vec![crate::stores::cortex_write::norm_value(&r.value)];
-            if let Some(stored) = r.value_norm.as_ref().filter(|v| !v.is_empty())
-                && !forms.contains(stored)
-            {
-                forms.push(stored.clone());
-            }
-            forms
-        }),
     }
 }
 
@@ -501,34 +504,41 @@ pub(crate) fn plan_retirement(
     plan
 }
 
-/// Which of the `dirty` slots have current or contested `facts` rows that
-/// name any of `tokens` (`entry:<id>` of the forgotten entries): what
+/// Which of the store's dirty slots have current or contested `facts` rows
+/// that name any of `tokens` (`entry:<id>` of the forgotten entries): what
 /// PostgreSQL may hold of them that the resident cortex has already moved
 /// past (a slot forgotten by hand whose save failed holds no resident
-/// record at all). Looked up by slot, on the slot index.
+/// record at all). Looked up by row id, whatever name a row is stored under.
 async fn stored_slots_naming(
     client: &tokio_postgres::Client,
-    dirty: &[crate::stores::cortex::SlotKey],
+    store: &crate::stores::cortex::CortexStore,
     tokens: &[String],
 ) -> Result<Vec<crate::stores::cortex::SlotKey>, tokio_postgres::Error> {
-    if tokens.is_empty() || dirty.is_empty() {
+    let ids = store.rows.of(&store.dirty_slots);
+    if tokens.is_empty() || ids.is_empty() {
         return Ok(Vec::new());
     }
-    let entities: Vec<&str> = dirty.iter().map(|k| k.0.as_str()).collect();
-    let attributes: Vec<&str> = dirty.iter().map(|k| k.1.as_str()).collect();
-    crate::txn::with_client(client, |c| async move {
-        c.query(
-            "SELECT DISTINCT f.entity_norm, f.attribute_norm \
-             FROM unnest($1::text[], $2::text[]) AS d(entity_norm, attribute_norm) \
-             JOIN facts f ON f.entity_norm = d.entity_norm \
-             AND f.attribute_norm = d.attribute_norm \
-             WHERE f.status IN ('current', 'contested') AND f.provenance ?| $3::text[]",
-            &[&entities, &attributes, &tokens],
-        )
-        .await
+    let found: HashSet<i64> = crate::txn::with_client(client, |c| {
+        let ids = &ids;
+        async move {
+            c.query(
+                "SELECT id FROM facts WHERE id = ANY($1) \
+                 AND status IN ('current', 'contested') AND provenance ?| $2::text[]",
+                &[ids, &tokens],
+            )
+            .await
+        }
     })
-    .await
-    .map(|rows| rows.iter().map(|r| (r.get(0), r.get(1))).collect())
+    .await?
+    .iter()
+    .map(|r| r.get(0))
+    .collect();
+    Ok(store
+        .dirty_slots
+        .iter()
+        .filter(|slot| store.rows.of([*slot]).iter().any(|id| found.contains(id)))
+        .cloned()
+        .collect())
 }
 
 /// Which of `ids` are entries that exist and are not superseded.
@@ -696,31 +706,45 @@ async fn forget_entries(
     // lock: a slot where a record, resident or stored, names a forgotten
     // entry. A forget that cannot save them deletes nothing; other slots
     // wait for the next save.
-    let (dirty, mut touched): (Vec<_>, BTreeSet<crate::stores::cortex::SlotKey>) = {
-        let snap = ready.cortex.snapshot();
-        let touched = snap
-            .records
-            .iter()
-            .filter(|r| snap.dirty_slots.contains(&r.key))
-            .filter(|r| crate::stores::sources::names_any(&r.provenance, &forgotten))
-            .map(|r| r.key.clone())
-            .collect();
-        (snap.dirty_slots.iter().cloned().collect(), touched)
-    };
-    if !dirty.is_empty() {
-        let tokens = crate::stores::sources::forgotten_tokens(&forgotten);
-        touched.extend(
-            stored_slots_naming(client, &dirty, &tokens)
-                .await
-                .map_err(internal)?,
-        );
-    }
+    let snap = ready.cortex.snapshot();
+    let mut touched: BTreeSet<crate::stores::cortex::SlotKey> = snap
+        .records
+        .iter()
+        .filter(|r| snap.dirty_slots.contains(&r.key))
+        .filter(|r| crate::stores::sources::names_any(&r.provenance, &forgotten))
+        .map(|r| r.key.clone())
+        .collect();
+    let tokens = crate::stores::sources::forgotten_tokens(&forgotten);
+    touched.extend(
+        stored_slots_naming(client, &snap, &tokens)
+            .await
+            .map_err(internal)?,
+    );
+    // A snapshot kept past here would make the save's write clone the cortex.
+    drop(snap);
     if let Err(e) = crate::fact_set::save_slots(ready, Some(&touched)).await {
         svc.persist_errors.fetch_add(1, Ordering::Relaxed);
         eprintln!("Cortex save failed (NOT durably persisted): {e:#}");
         return Err(internal(format!(
             "memory_forget deleted nothing: facts it would change could not be saved \
              first ({e:#}); retry once the database accepts writes again"
+        )));
+    }
+    // The lesson cascade works on the rows, so a lesson a forgotten entry
+    // supplied is saved first too: an unsaved slot may hold an older lesson
+    // the resident store has already superseded, and retiring only the
+    // newer row would leave the older one current at the next start.
+    let pending = {
+        let lessons = ready.lessons.snapshot();
+        lessons.records.iter().any(|r| {
+            lessons.dirty_slots.contains(&r.key)
+                && crate::stores::sources::names_any(&r.provenance, &forgotten)
+        })
+    };
+    if pending && let Err(e) = save_lessons(svc, ready).await {
+        return Err(internal(format!(
+            "memory_forget deleted nothing: lessons it would change could not be saved \
+             first ({e:?}); retry once the database accepts writes again"
         )));
     }
     // Liveness from PostgreSQL, as the slot cascade read it: every other
@@ -862,25 +886,17 @@ async fn forget_entry_ids(
             // The facts plan, by record identity (#2377): the resident
             // half applies the same plan after commit. Every slot was saved
             // under this lock before the plan, so each retiring record is
-            // exactly one row; anything else is a record the plan did not
-            // name, and the forget rolls back.
-            const WHERE_RECORD: &str = "entity_norm = $1 AND attribute_norm = $2 \
-                AND COALESCE(NULLIF(kind, ''), 'scalar') = $3 AND status = $4 \
-                AND ($5::text[] IS NULL OR value_norm = ANY($5))";
+            // exactly one row, by its id; anything else is a record the
+            // plan did not name, and the forget rolls back.
             if !crate::mutants::active("mcp-forget-facts-kept") {
                 for (r, source) in &plan.retire {
                     let n = c
                         .execute(
-                            &format!(
-                                "UPDATE facts SET status = 'retired', superseded_at = $6, \
-                                 superseded_by_value = $7 WHERE {WHERE_RECORD}"
-                            ),
+                            "UPDATE facts SET status = 'retired', superseded_at = $3, \
+                             superseded_by_value = $4 WHERE id = $1 AND status = $2",
                             &[
-                                &r.entity_norm,
-                                &r.attribute_norm,
-                                &r.kind,
+                                &r.row,
                                 &r.status,
-                                &r.value_norm,
                                 &now,
                                 &format!("forgotten source entry {source}"),
                             ],
@@ -965,6 +981,26 @@ async fn forget_entry_ids(
     .await
 }
 
+/// Which of these notes are still in the bank, and so still support a lesson:
+/// for a forget, and for the start that compares a lesson's rows
+/// (`stores::lessons::still_supported`). A superseded note and a retired
+/// digest are kept as history, and count.
+pub(crate) async fn still_in_bank(
+    c: &tokio_postgres::Client,
+    ids: &[i64],
+) -> Result<HashSet<i64>, tokio_postgres::Error> {
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(
+        c.query("SELECT id FROM entries WHERE id = ANY($1)", &[&ids])
+            .await?
+            .iter()
+            .map(|r| r.get(0))
+            .collect(),
+    )
+}
+
 /// `retire_lessons_for_entries`: lessons whose last trusted lineage source
 /// this forget removes retire, each with a `source_cascade` audit row.
 /// Returns whether any retired.
@@ -1028,14 +1064,7 @@ async fn retire_lessons_for_entries(
             continue;
         }
         let remaining: Vec<i64> = sources.difference(&forgotten).copied().collect();
-        if !remaining.is_empty()
-            && c.query_opt(
-                "SELECT 1 FROM entries WHERE id = ANY($1) LIMIT 1",
-                &[&remaining],
-            )
-            .await?
-            .is_some()
-        {
+        if !still_in_bank(c, &remaining).await?.is_empty() {
             continue; // another source still supports the lesson
         }
         let id: i64 = row.get(0);
@@ -1132,11 +1161,23 @@ pub(crate) async fn ensure_lessons_refreshed(ready: &Ready) -> Result<(), String
 
 /// `_refresh_source_retired_lessons_locked`: mirror the cascade's committed
 /// lesson retirements (`superseded_by_value = 'source_forgotten'`).
+///
+/// This reads every such row, also one of an earlier forget. That one may be
+/// a copy the load left out, still stored until the repair is written: an
+/// earlier version retired the lesson, a user restored it, and the restored
+/// row stands beside the retired one (#2485). It says nothing about the
+/// lesson served, so a retired row with a current one of the same record
+/// (task, aspect, text and time, as `older_copies` compares them) is passed
+/// over. A lesson this cascade retired has none: a slot with copies is
+/// unsaved, and the forget saves it first when it names the forgotten note.
 async fn refresh_source_retired_lessons(ready: &Ready) -> Result<(), ToolError> {
     let rows = crate::txn::with_client(ready.storage.client(), |c| async move {
         c.query(
-            "SELECT entity_norm, attribute_norm, value, asserted_at, superseded_at \
-             FROM lessons WHERE status = 'retired' AND superseded_by_value = $1 ORDER BY id",
+            "SELECT entity, attribute, value, asserted_at, superseded_at \
+             FROM lessons r WHERE status = 'retired' AND superseded_by_value = $1 \
+             AND NOT EXISTS (SELECT 1 FROM lessons c WHERE c.status = 'current' \
+              AND c.entity = r.entity AND c.attribute = r.attribute \
+              AND c.value = r.value AND c.asserted_at = r.asserted_at) ORDER BY id",
             &[&SOURCE_FORGOTTEN],
         )
         .await
@@ -1145,7 +1186,10 @@ async fn refresh_source_retired_lessons(ready: &Ready) -> Result<(), ToolError> 
     .map_err(internal)?;
     let retired: Vec<(String, String, String, f64, Option<f64>)> = rows
         .iter()
-        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3), r.get(4)))
+        .map(|r| {
+            let (task, aspect) = crate::stores::cortex::slot_key(r.get(0), r.get(1));
+            (task, aspect, r.get(2), r.get(3), r.get(4))
+        })
         .collect();
     ready.lessons.write(|s| s.mirror_source_retired(&retired));
     Ok(())
@@ -1163,6 +1207,7 @@ pub(crate) async fn cortex_forget(
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
     let _ws = ready.write.lock().await;
+    refuse_until_reread()?;
     let removed = ready.cortex.write(|c| c.forget(entity, attribute));
     if removed > 0 {
         crate::fact_set::save_cortex(svc, ready).await?;
@@ -1206,6 +1251,7 @@ async fn world_forget(
     attribute: Option<&str>,
 ) -> Result<Value, ToolError> {
     let _ws = ready.write.lock().await;
+    refuse_until_reread()?;
     let now = episodes::now();
     let snaps: Vec<(String, String, Value)> = ready.world.write(|w| {
         let retired = w.retire(entity, attribute, now);
@@ -1240,6 +1286,7 @@ async fn lesson_forget(
     aspect: Option<&str>,
 ) -> Result<Value, ToolError> {
     let _ws = ready.write.lock().await;
+    refuse_until_reread()?;
     let now = episodes::now();
     let snaps: Vec<(String, String, Value)> = ready.lessons.write(|l| {
         let retired = l.retire(task, aspect, now);
@@ -1287,19 +1334,18 @@ async fn write_store_decision(
 pub(crate) async fn save_lessons(svc: &Service, ready: &Ready) -> Result<(), ToolError> {
     ensure_lessons_refreshed(ready).await.map_err(internal)?;
     let snap = ready.lessons.snapshot();
-    let synced = crate::stores::lessons::sync_slot_rows(ready.storage.client(), &snap).await;
+    let mut inserted = Vec::new();
+    let synced =
+        crate::stores::lessons::sync_slot_rows(ready.storage.client(), &snap, &mut inserted).await;
     drop(snap);
-    let slots = synced.map_err(|e| {
+    let saved = synced.map_err(|e| {
+        ready.lessons.write(|s| s.rows.unanswered(&inserted));
         svc.persist_errors
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         eprintln!("Lesson store save failed (NOT durably persisted): {e:#}");
         internal(format!("lesson store save failed: {e:#}"))
     })?;
-    ready.lessons.write(|s| {
-        for key in &slots {
-            s.dirty_slots.remove(key);
-        }
-    });
+    ready.lessons.write(|s| s.mark_saved(&saved));
     Ok(())
 }
 
@@ -1531,28 +1577,38 @@ mod tests {
     }
 
     #[test]
-    fn record_identity_names_members_by_value() {
+    fn record_identity_is_the_stored_row() {
         let mut s = store(&[
             ("member", "current", "Wingspan", &["entry:1"]),
             ("scalar", "contested", "Azul", &["entry:1"]),
         ]);
-        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
-        let (m, c) = (&plan.retire[0].0, &plan.retire[1].0);
-        assert_eq!(
-            (m.kind.as_str(), m.status.as_str(), m.value_norm.clone()),
-            ("member", "current", Some(vec!["wingspan".to_string()]))
-        );
-        assert_eq!((c.kind.as_str(), c.value_norm.is_none()), ("scalar", true));
-        // A member hydrated from a row an older build wrote: both forms.
+        (s.records[0].id, s.records[1].id) = (41, 42);
+        // Another build stored the row under other names: they decide nothing.
+        s.records[0].entity_norm = "stored-elsewhere".into();
         s.records[0].value_norm = Some("wingspan (older form)".into());
         let plan = plan_retirement(&s, &ids(&[1]), |_| true, &Default::default());
-        assert_eq!(
-            plan.retire[0].0.value_norm,
-            Some(vec![
-                "wingspan".to_string(),
-                "wingspan (older form)".to_string()
-            ])
-        );
+        let named: Vec<(usize, i64, &str)> = plan
+            .retire
+            .iter()
+            .map(|(r, _)| (r.index, r.row, r.status.as_str()))
+            .collect();
+        assert_eq!(named, [(0, 41, "current"), (1, 42, "contested")]);
+    }
+
+    /// A record of unknown source is named when the forgotten note was the
+    /// only one traced to it, also under the name an older version stored.
+    #[test]
+    fn a_trace_under_the_stored_name_names_the_kept_record() {
+        let mut s = store(&[("scalar", "current", "Azul", &[])]);
+        let ctx = OldContext {
+            traced_only: [(("stored-elsewhere".into(), "games".into()), 1)].into(),
+        };
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &ctx);
+        assert!(plan.kept_unattributed.is_empty());
+        s.records[0].entity_norm = "stored-elsewhere".into();
+        let plan = plan_retirement(&s, &ids(&[1]), |_| true, &ctx);
+        assert_eq!(plan.kept_unattributed.len(), 1);
+        assert!(plan.retire.is_empty());
     }
 
     #[test]
