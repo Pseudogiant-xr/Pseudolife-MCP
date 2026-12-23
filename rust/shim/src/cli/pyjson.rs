@@ -10,6 +10,7 @@
 //! spelling (`int(lexeme)`, `repr(float(lexeme))`) and dict insertion order;
 //! a duplicate key keeps its first position with its last value.
 use crate::pytext::{float_repr, json_float};
+pub(super) use crate::pytext::{py_space, py_strip};
 use std::{collections::HashMap, fmt::Write as _};
 
 /// A value `json.loads` produced.
@@ -97,33 +98,6 @@ impl J {
             other => py_value_repr(other).encode_utf16().collect(),
         }
     }
-}
-
-/// Python's `str.isspace()`.
-pub(super) fn py_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n'
-            | '\u{b}'
-            | '\u{c}'
-            | '\r'
-            | '\u{1c}'..='\u{1f}'
-            | ' '
-            | '\u{85}'
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-    )
-}
-
-/// Python's `str.strip()` with no argument.
-pub(super) fn py_strip(text: &str) -> &str {
-    text.trim_matches(py_space)
 }
 
 /// The deepest container nesting (the outermost included) each oracle read

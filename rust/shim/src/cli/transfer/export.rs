@@ -173,7 +173,7 @@ fn cell(out: &mut String, kind: Kind, text: Option<&str>, rendering: &Rendering)
         return Some(());
     };
     match kind {
-        Kind::Text => json::write_str(out, text, false),
+        Kind::Text => crate::pytext::json_str(out, text, false),
         Kind::Int => {
             let digits = text.strip_prefix('-').unwrap_or(text);
             if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -196,7 +196,7 @@ fn cell(out: &mut String, kind: Kind, text: Option<&str>, rendering: &Rendering)
             _ => return None,
         }),
         Kind::Jsonb => out.push_str(&json::dumps(&json::loads(text)?, false, None)),
-        Kind::Timestamptz => json::write_str(
+        Kind::Timestamptz => crate::pytext::json_str(
             out,
             &timestamptz(text, rendering).unwrap_or_else(|| text.to_owned()),
             false,
@@ -326,7 +326,7 @@ async fn write_table(
                     line.push_str(", ");
                 }
                 first = false;
-                json::write_str(&mut line, name, false);
+                crate::pytext::json_str(&mut line, name, false);
                 line.push_str(": ");
                 cell(&mut line, *kind, value.as_deref(), rendering).ok_or(Stop::Fail)?;
             }

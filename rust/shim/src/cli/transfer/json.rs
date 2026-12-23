@@ -4,9 +4,8 @@
 //! oracle would reject, or would decode into a value this leaf does not carry
 //! (a lone surrogate, an integer past the 4,300-digit limit, a document deeper
 //! than [`MAX_DEPTH`]), is refused with a diagnostic before any transfer mutation.
-use crate::pytext::json_float;
+use crate::pytext::{json_float, json_str};
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
 /// CPython's default `sys.int_info.default_max_str_digits`.
 const MAX_INT_DIGITS: usize = 4300;
@@ -307,41 +306,6 @@ impl Parser<'_> {
     }
 }
 
-pub(super) fn write_str(out: &mut String, text: &str, ascii: bool) {
-    out.push('"');
-    for value in text.chars() {
-        match value {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\u{0}'..='\u{1f}' => {
-                let _ = write!(out, "\\u{:04x}", value as u32);
-            }
-            '\u{20}'..='\u{7e}' => out.push(value),
-            value if !ascii => out.push(value),
-            value => {
-                let point = value as u32;
-                if point <= 0xffff {
-                    let _ = write!(out, "\\u{point:04x}");
-                } else {
-                    let point = point - 0x10000;
-                    let _ = write!(
-                        out,
-                        "\\u{:04x}\\u{:04x}",
-                        0xd800 + (point >> 10),
-                        0xdc00 + (point & 0x3ff)
-                    );
-                }
-            }
-        }
-    }
-    out.push('"');
-}
-
 /// `json.dumps(value, ensure_ascii=ascii, indent=indent)`.
 pub(super) fn dumps(value: &Value, ascii: bool, indent: Option<usize>) -> String {
     let mut out = String::new();
@@ -361,7 +325,7 @@ fn write(out: &mut String, value: &Value, ascii: bool, indent: Option<usize>, le
         Value::Bool(false) => out.push_str("false"),
         Value::Int(digits) => out.push_str(digits),
         Value::Float(value) => out.push_str(&json_float(*value)),
-        Value::Str(text) => write_str(out, text, ascii),
+        Value::Str(text) => json_str(out, text, ascii),
         Value::Array(items) if items.is_empty() => out.push_str("[]"),
         Value::Object(members) if members.is_empty() => out.push_str("{}"),
         Value::Array(items) => {
@@ -376,7 +340,7 @@ fn write(out: &mut String, value: &Value, ascii: bool, indent: Option<usize>, le
             out.push('{');
             for (index, (key, item)) in members.iter().enumerate() {
                 separator(out, index, indent, level);
-                write_str(out, key, ascii);
+                json_str(out, key, ascii);
                 out.push_str(": ");
                 write(out, item, ascii, indent, level + 1);
             }

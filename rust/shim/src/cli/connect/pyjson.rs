@@ -7,8 +7,8 @@
 //! Python dict does. A lone surrogate (no Rust `String` holds it), nesting
 //! past 100 and integers past 4300 digits are refused with a named cause.
 use super::Refusal;
-use crate::pytext::{float_repr, json_float};
-use std::fmt::Write as _;
+use crate::pytext::{float_repr, json_float, json_str};
+pub(in crate::cli) use crate::pytext::{py_space, py_strip};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::cli) enum J {
@@ -87,33 +87,6 @@ impl J {
             other => py_value_repr(other),
         })
     }
-}
-
-/// Python's `str.isspace()`.
-pub(in crate::cli) fn py_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n'
-            | '\u{b}'
-            | '\u{c}'
-            | '\r'
-            | '\u{1c}'..='\u{1f}'
-            | ' '
-            | '\u{85}'
-            | '\u{a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-    )
-}
-
-/// Python's `str.strip()` with no argument.
-pub(in crate::cli) fn py_strip(text: &str) -> &str {
-    text.trim_matches(py_space)
 }
 
 // Python's recursion limit is ~1000 frames; this reader stays well inside.
@@ -486,41 +459,6 @@ pub(in crate::cli) fn py_value_repr(value: &J) -> String {
     }
 }
 
-fn quoted(text: &str, ascii: bool, out: &mut String) {
-    out.push('"');
-    for value in text.chars() {
-        match value {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\u{0}'..='\u{1f}' => {
-                let _ = write!(out, "\\u{:04x}", value as u32);
-            }
-            '\u{20}'..='\u{7e}' => out.push(value),
-            value if !ascii => out.push(value),
-            value => {
-                let point = value as u32;
-                if point <= 0xffff {
-                    let _ = write!(out, "\\u{point:04x}");
-                } else {
-                    let point = point - 0x10000;
-                    let _ = write!(
-                        out,
-                        "\\u{:04x}\\u{:04x}",
-                        0xd800 + (point >> 10),
-                        0xdc00 + (point & 0x3ff)
-                    );
-                }
-            }
-        }
-    }
-    out.push('"');
-}
-
 fn append(value: &J, ascii: bool, level: usize, out: &mut String) {
     let pad = |out: &mut String, level: usize| {
         out.push('\n');
@@ -531,7 +469,7 @@ fn append(value: &J, ascii: bool, level: usize, out: &mut String) {
         J::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
         J::Int(value) => out.push_str(value),
         J::Float(value) => out.push_str(&json_float(*value)),
-        J::Str(value) => quoted(value, ascii, out),
+        J::Str(value) => json_str(out, value, ascii),
         J::List(values) if values.is_empty() => out.push_str("[]"),
         J::List(values) => {
             out.push('[');
@@ -553,7 +491,7 @@ fn append(value: &J, ascii: bool, level: usize, out: &mut String) {
                     out.push(',');
                 }
                 pad(out, level + 1);
-                quoted(key, ascii, out);
+                json_str(out, key, ascii);
                 out.push_str(": ");
                 append(value, ascii, level + 1, out);
             }
