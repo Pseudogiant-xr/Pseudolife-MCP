@@ -502,7 +502,26 @@ async fn infer_pending(
     let counts = episode_entry_counts(ready);
     let mut roots = closed_roots(log, |e| e.ended_at.is_some_and(|t| t > cursor_ts));
     roots.sort_by(|a, b| by_float(a.ended_at.unwrap_or(0.0), b.ended_at.unwrap_or(0.0)));
-    let client = ready.storage.client();
+    if roots.is_empty() {
+        return Ok(0);
+    }
+    // Every episode with an outcome, read once: the cursor passes only
+    // sessions inference looked at, so where every session logs its own
+    // outcomes all of them stay past it, and one count each held the write
+    // lock through this whole list for every Overview (#2549).
+    let signalled: std::collections::HashSet<String> =
+        crate::txn::with_client(ready.storage.client(), |c| async move {
+            c.query(
+                "SELECT DISTINCT episode_id FROM outcome_signals WHERE episode_id IS NOT NULL",
+                &[],
+            )
+            .await
+        })
+        .await
+        .map_err(internal)?
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
     let mut out = 0;
     for root in roots {
         let ids = subtree(log, &root.id);
@@ -514,18 +533,7 @@ async fn infer_pending(
         {
             continue;
         }
-        let ids2 = ids.clone();
-        let signals: i64 = crate::txn::with_client(client, |c| async move {
-            c.query_one(
-                "SELECT COUNT(*) FROM outcome_signals WHERE episode_id = ANY($1)",
-                &[&ids2],
-            )
-            .await
-            .map(|r| r.get(0))
-        })
-        .await
-        .map_err(internal)?;
-        if signals > 0 {
+        if ids.iter().any(|id| signalled.contains(id)) {
             continue;
         }
         out += 1;

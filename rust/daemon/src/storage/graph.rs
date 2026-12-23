@@ -289,6 +289,29 @@ pub(crate) async fn find_entity_body(client: &Client, name: &str) -> anyhow::Res
     Ok(result)
 }
 
+/// The canonical name `find_entity` resolves each of `names` to, in one
+/// statement: a name that is an entity's canonical is that entity's even
+/// where it is also another's alias, and an unknown name is absent.
+pub(crate) async fn canonicals_for_names_body(
+    client: &Client,
+    names: &[String],
+) -> anyhow::Result<HashMap<String, String>> {
+    Ok(client
+        .query(
+            "SELECT n.name, COALESCE(c.canonical, e.canonical) \
+             FROM (SELECT DISTINCT unnest($1::text[]) AS name) n \
+             LEFT JOIN entities c ON c.canonical = n.name \
+             LEFT JOIN entity_aliases a ON a.alias = n.name \
+             LEFT JOIN entities e ON e.id = a.entity_id \
+             WHERE c.id IS NOT NULL OR e.id IS NOT NULL",
+            &[&names],
+        )
+        .await?
+        .iter()
+        .map(|r| (r.get(0), r.get(1)))
+        .collect())
+}
+
 async fn add_alias_body(client: &Client, alias: &str, id: i64) -> anyhow::Result<()> {
     client
         .execute(
