@@ -1404,7 +1404,10 @@ mod help_tests {
     fn a_short_help_flag_after_an_option_is_its_value() {
         for (args, help) in [
             (&["claude", "--env-file", "-h"][..], false),
-            (&["claude", "--name", "a.service", "--env-file", "-h"], false),
+            (
+                &["claude", "--name", "a.service", "--env-file", "-h"],
+                false,
+            ),
             (&["claude", "--replace-sibling", "-h"], true),
             (&["claude", "--name", "a.service", "-h"], true),
             (&["claude", "--name", "a.service"], false),
