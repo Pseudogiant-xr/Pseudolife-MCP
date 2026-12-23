@@ -46,8 +46,13 @@ pub(super) struct Plan {
     /// place. The entry gets a private copy, because one that named the file
     /// would send a later bank's token to this one.
     copied: bool,
-    /// The copy, until something may name it. Dropping the plan removes it.
+    /// The copy, until the bank has accepted its token. Dropping the plan
+    /// removes it; after that a printed command or the entry may name it.
     copy: Option<crate::setup::files::PrivateEdit>,
+    /// Other registrations send the copied file to the target too.
+    shared: bool,
+    /// The bank accepted what `pair` names, and this is the token.
+    accepted: Option<Option<String>>,
 }
 
 impl Drop for Plan {
@@ -56,14 +61,6 @@ impl Drop for Plan {
             let _ = copy.rollback();
         }
     }
-}
-
-/// How a run that left the entry can be finished.
-pub(super) enum Finish {
-    /// With the token this run had for it.
-    SameToken,
-    /// The bank did not take that token: with another one.
-    NewToken,
 }
 
 /// What the other clients' registrations say, before and after this run.
@@ -234,6 +231,10 @@ fn decide(
     needs_token: bool,
 ) -> Result<Decision, Refusal> {
     let given = ctx.token_file.as_ref().map(PathBuf::from);
+    // What a message can name: a pairing has no file before its code is spent.
+    let named = given
+        .as_deref()
+        .filter(|_| ctx.token_file.as_deref() != Some(super::PAIRED_TOKEN_FILE));
     let change = |file: Option<PathBuf>, whose: Whose| {
         Decision::Change(
             Pair {
@@ -272,9 +273,20 @@ fn decide(
             };
             if !here && !ctx.antigravity_named && !moved && !others.leave(ctx, &pair.url)? {
                 return Ok(Decision::Manual(format!(
-                    "it names {}, which no other registration here names, so it stays there. To move it too: {}. If that bank needs another token, add --read-code or --token-file <file>",
+                    "it names {}, which no other registration here names, so it stays there. To move it too: {}{}",
                     pair.url,
-                    as_it_is(ctx)
+                    connect_command(&ctx.url, named),
+                    if named.is_some() || pair.file.is_none() {
+                        String::new()
+                    } else {
+                        // Its token is for the bank it names. Only the user
+                        // knows whether that bank is the one that moved.
+                        format!(
+                            ". If the bank it names is the one that moved: {}, which sends the entry's own token to {}",
+                            as_it_is(ctx),
+                            ctx.url
+                        )
+                    }
                 )));
             }
             match (&given, &pair.file) {
@@ -328,7 +340,7 @@ fn decide(
                 let known = pair.file.as_deref().filter(|file| others.send(file));
                 Decision::Manual(format!(
                     "it was not written by the installer, so its token file was not used. If it should use this bank: {}",
-                    connect_command(&ctx.url, known)
+                    connect_command(&ctx.url, named.or(known))
                 ))
             }
         }
@@ -449,9 +461,10 @@ pub(super) fn row(ctx: &Ctx, rows: &[Row], needs_token: bool) -> Result<Option<R
             "uses the other clients' token, so the bank sees it as the same principal".to_owned(),
         );
     }
-    // A file that is copied is not opened again for this entry: the copy is
-    // what the bank is asked about (`Plan::stage`).
-    let own = whose == Whose::Own || copy;
+    // A file only this entry uses is read once, and one that is copied is not
+    // opened again for it: the bank is asked about it apart (`check_own`).
+    let shared = pair.file.as_deref().is_some_and(|file| others.send(file));
+    let own = copy || (pair.file.is_some() && !shared);
     found.credential = (!own).then(|| file.map(Cred::File));
     found.antigravity = Some(Plan {
         config,
@@ -471,6 +484,8 @@ pub(super) fn row(ctx: &Ctx, rows: &[Row], needs_token: bool) -> Result<Option<R
         own,
         copied: copy,
         copy: None,
+        shared,
+        accepted: None,
     });
     Ok(Some(found))
 }
@@ -513,39 +528,75 @@ impl Plan {
         Ok(())
     }
 
+    /// The bank accepted `token`. From here on the pair is fixed: its file
+    /// stays, and whatever this run prints or writes names that file. For a
+    /// copy, the other clients must have been checked with the same token.
+    pub(super) fn accept(&mut self, token: Option<&str>) -> Result<(), String> {
+        if self.copied
+            && self.shared
+            && self.source.as_deref().and_then(read_token).as_deref() != token
+        {
+            return Err(
+                "the token file it shares with the other clients changed during the check"
+                    .to_owned(),
+            );
+        }
+        self.copy = None;
+        self.accepted = Some(token.map(str::to_owned));
+        Ok(())
+    }
+
     /// Why the entry was left, with where it stays and what finishes it.
-    pub(super) fn left(&self, ctx: &Ctx, cause: &str, finish: &Finish) -> String {
+    pub(super) fn left(&self, ctx: &Ctx, cause: &str) -> String {
         let stays = self.old.as_ref().map_or_else(
             || "still names no bank".to_owned(),
             |old| format!("still names {}", old.url),
         );
         format!(
             "Google Antigravity was not re-pointed and {stays} ({cause}). To finish it: {}",
-            match finish {
-                Finish::NewToken => connect_command(&ctx.url, None),
-                Finish::SameToken => self.command(ctx),
-            }
+            self.command(ctx)
         )
     }
 
-    /// The command that writes this pair in a later run. It names the token
-    /// file: by then the entry may be another one, and without the file its
-    /// token would be sent instead of the one this run had.
+    /// The command that writes this pair in a later run. It names the file
+    /// with the token the bank accepted: the entry, or the file that token
+    /// came from, may hold another bank's by then. Without an accepted token,
+    /// or when that file holds another one now, it asks for a new one.
     pub(super) fn command(&self, ctx: &Ctx) -> String {
-        let file = match &self.copy {
-            // This copy goes with the plan.
-            Some(_) => &self.source,
-            None => &self.pair.file,
+        match (&self.accepted, &self.pair.file) {
+            (Some(_), None) => as_it_is(ctx),
+            (Some(token), Some(file)) if read_token(file) == *token => {
+                connect_command(&ctx.url, Some(file))
+            }
+            _ => connect_command(&ctx.url, None),
+        }
+    }
+
+    /// Why the entry this run wrote is not what it left, or `None`. `now` is
+    /// its row, read again at the end of the run.
+    pub(super) fn disturbed(&self, ctx: &Ctx, now: Option<&Row>) -> Option<String> {
+        let why = match now.map(|row| (row.state, row)) {
+            Some(("current", _)) if self.stands() => return None,
+            Some(("current", _)) => format!(
+                "it names this bank with other settings than connect wrote. connect leaves such an entry alone: check it in {}, for a setting such as disabled",
+                self.config.display()
+            ),
+            Some(("change", _)) => format!(
+                "it names another connection again. To put this one back: {}",
+                self.command(ctx)
+            ),
+            Some((_, row)) if !row.detail.is_empty() && row.state != "absent" => row.detail.clone(),
+            _ => "it is gone. To have it again, rerun the installer with --client antigravity"
+                .to_owned(),
         };
-        file.as_deref().map_or_else(
-            || as_it_is(ctx),
-            |file| connect_command(&ctx.url, Some(file)),
-        )
+        Some(format!(
+            "Google Antigravity's entry was written and is not as this run left it: {why}"
+        ))
     }
 
     /// Write the pair. `verified` is the token the target accepted, for an
     /// entry that names a token file. Returns the backup.
-    pub(super) fn apply(&mut self, verified: Option<&str>) -> Result<PathBuf, String> {
+    pub(super) fn apply(&self, verified: Option<&str>) -> Result<PathBuf, String> {
         self.apply_with(verified, || {})
     }
 
@@ -557,12 +608,12 @@ impl Plan {
     }
 
     /// Whether the configuration still holds exactly that entry.
-    pub(super) fn stands(&self) -> bool {
+    fn stands(&self) -> bool {
         read(&self.config).is_ok_and(|(_, data)| entry_of(&data) == self.written())
     }
 
     fn apply_with(
-        &mut self,
+        &self,
         verified: Option<&str>,
         mut before_write: impl FnMut(),
     ) -> Result<PathBuf, String> {
@@ -586,10 +637,8 @@ impl Plan {
             }
             data["mcpServers"][SERVER] = self.written();
             let after = serde_json::to_vec_pretty(&data).map_err(|error| error.to_string())?;
-            // The receipt comes before the entry. From here on a reader may
-            // have seen the pair, so its copy stays whatever happens.
+            // The receipt comes before the entry.
             record(&self.config, &self.pair)?;
-            self.copy = None;
             before_write();
             let cause = match retry_sharing(|| {
                 check_antigravity_recovery(&self.config)?;
@@ -669,6 +718,8 @@ mod tests {
                 own: false,
                 copied: false,
                 copy: None,
+                shared: false,
+                accepted: Some(None),
             }
         }
     }
@@ -683,7 +734,7 @@ mod tests {
     #[test]
     fn a_save_during_the_write_is_merged_and_an_edited_entry_wins() {
         let fixture = Fixture::new();
-        let mut plan = fixture.plan();
+        let plan = fixture.plan();
         let config = plan.config.clone();
         let mut saves = 0;
         plan.apply_with(None, || {
@@ -701,7 +752,7 @@ mod tests {
         assert_eq!(data["mcpServers"][SERVER]["env"], settings(&plan.pair));
 
         let fixture = Fixture::new();
-        let mut plan = fixture.plan();
+        let plan = fixture.plan();
         let config = plan.config.clone();
         let error = plan
             .apply_with(None, || {
@@ -717,7 +768,7 @@ mod tests {
 
         // A client that never stops saving ends the step, not the machine.
         let fixture = Fixture::new();
-        let mut plan = fixture.plan();
+        let plan = fixture.plan();
         let config = plan.config.clone();
         let mut saves = 0;
         let error = plan
@@ -737,7 +788,7 @@ mod tests {
     #[test]
     fn another_setup_or_update_is_not_waited_for() {
         let fixture = Fixture::new();
-        let mut plan = fixture.plan();
+        let plan = fixture.plan();
         let before = std::fs::read(&plan.config).unwrap();
         let held =
             crate::setup::files::TransactionLock::acquire_for(&plan.config, "Antigravity").unwrap();
@@ -780,25 +831,29 @@ mod tests {
         assert_eq!(copies(), 1);
         drop(plan);
         assert_eq!(copies(), 0);
-        // Refused before the write: nobody can have seen it.
+        // Once the bank has accepted it, a command or the entry may name it.
         let mut plan = staged();
-        save(&plan.config, |data| {
-            data["mcpServers"][SERVER]["args"] = json!(["mine"]);
-        });
-        plan.apply(Some("one")).unwrap_err();
-        drop(plan);
-        assert_eq!(copies(), 0);
-        // A write that fails may still have been seen: the copy stays.
-        let mut plan = staged();
-        let config = plan.config.clone();
-        plan.apply_with(Some("one"), || {
-            save(&config, |data| {
-                data["mcpServers"][SERVER]["args"] = json!(["mine"]);
-            });
-        })
-        .unwrap_err();
+        plan.accept(Some("one")).unwrap();
         drop(plan);
         assert_eq!(copies(), 1);
+    }
+
+    #[test]
+    fn a_copy_is_accepted_only_as_the_other_clients_were_checked() {
+        let fixture = Fixture::new();
+        let shared = fixture.0.join(".pseudolife-mcp").join("claude-code.token");
+        crate::cli::connect::files::write_token_file(&shared, b"one")
+            .unwrap_or_else(|_| panic!("the token file could not be written"));
+        let mut plan = fixture.plan();
+        plan.source = Some(shared.clone());
+        plan.pair.file = Some(shared.clone());
+        (plan.copied, plan.shared, plan.accepted) = (true, true, None);
+        plan.stage().unwrap();
+        std::fs::write(&shared, "two").unwrap();
+        assert!(plan.accept(Some("one")).unwrap_err().contains("changed"));
+        assert!(plan.accepted.is_none());
+        std::fs::write(&shared, "one").unwrap();
+        plan.accept(Some("one")).unwrap();
     }
 
     #[test]

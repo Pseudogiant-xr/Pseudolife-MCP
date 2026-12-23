@@ -919,6 +919,13 @@ fn stop_before_antigravity(home: &Home, url: &str, args: &[&str]) -> Vec<String>
     let output = home.connect(url, args);
     exits(&output, 5);
     let told = err(&output);
+    // The same command stands on the screen before anything is written, for
+    // a run that cannot say anything any more.
+    let (_, early) = out(&output)
+        .split_once("If this run is stopped before that: ")
+        .map(|(a, b)| (a.to_owned(), b.lines().next().unwrap().to_owned()))
+        .unwrap();
+    assert!(told.trim_end().ends_with(&early), "{output:?}");
     assert!(told.contains("setup is in progress"), "{output:?}");
     assert_eq!(std::fs::read(home.config()).unwrap(), before);
     lock.unlock().unwrap();
@@ -967,13 +974,23 @@ fn the_named_command_finishes_a_run_that_stopped_before_antigravity() {
             let command = stop_before_antigravity(&home, &bank.url, &args);
             let before = std::fs::read(home.config()).unwrap();
             // The plain command again leaves it, and says so.
-            let plain = home.connect(&bank.url, &["--yes"]);
+            let sent = bank.tokens();
+            let plain = home.connect(&bank.url, &args);
             exits(&plain, 0);
-            assert!(
-                out(&plain).contains("  manual   antigravity registration"),
-                "{plain:?}"
-            );
+            let told = out(&plain);
+            assert!(told.contains("  manual   antigravity registration"), "{told}");
+            if given {
+                // It names the file the user gave, never the entry's own.
+                assert!(
+                    told.contains(&format!("--token-file '{fresh}' --client antigravity")),
+                    "{told}"
+                );
+                assert!(!told.contains("the entry's own token"), "{told}");
+            } else {
+                assert!(told.contains("which sends the entry's own token to"), "{told}");
+            }
             assert_eq!(std::fs::read(home.config()).unwrap(), before);
+            assert_eq!(bank.tokens(), sent);
             let mut named: Vec<&str> = command.iter().map(String::as_str).collect();
             named.push("--yes");
             exits(&home.run(&named, ""), 0);
@@ -985,6 +1002,57 @@ fn the_named_command_finishes_a_run_that_stopped_before_antigravity() {
             assert_eq!(home.tree(), after, "{kind}");
         }
     }
+}
+
+/// The run stops after the check of a file the installers rewrite, and an
+/// installer rewrites it. The command names what the bank accepted.
+#[test]
+fn the_named_command_never_sends_what_a_file_holds_later() {
+    let bank = Daemon::start(true, &["fresh"]);
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    let fresh = home.token("claude-code.token", "fresh");
+    home.install(&bank.url, &own);
+    home.claude("http://127.0.0.1:9", &own);
+    // The same address with a new token: nothing in the entry shows later
+    // that it was to change, so the line on the screen has to.
+    let args = ["--token-file", fresh.as_str(), "--yes"];
+    let command = stop_before_antigravity(&home, &bank.url, &args);
+    std::fs::write(&fresh, "another-bank").unwrap();
+    let mut named: Vec<&str> = command.iter().map(String::as_str).collect();
+    named.push("--yes");
+    exits(&home.run(&named, ""), 0);
+    let entry = home.entry();
+    let (url, file) = pair(&entry);
+    assert_eq!(url, bank.url);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "fresh");
+    assert_eq!(bank.tokens(), ["fresh"]);
+}
+
+/// A file only Antigravity uses changes between the bank's two checks: what
+/// was read once is sent, and the entry is not written.
+#[test]
+fn a_given_token_file_that_changes_during_the_check_is_not_sent() {
+    let bank = Daemon::start(true, &["fresh"]);
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    let fresh = home.token("fresh.token", "fresh");
+    home.install("http://127.0.0.1:9", &own);
+    let before = std::fs::read(home.config()).unwrap();
+    let file = fresh.clone();
+    *bank.after_check.lock().unwrap() = Some(Box::new(move || {
+        std::fs::write(&file, "another-bank").unwrap();
+    }));
+    let changed = home.connect(&bank.url, &["--token-file", &fresh, "--yes"]);
+    exits(&changed, 1);
+    // Nor does the command name a file that holds something else by now.
+    assert!(
+        err(&changed).contains("its token file changed after it was checked")
+            && err(&changed).contains("--read-code --client antigravity"),
+        "{changed:?}"
+    );
+    assert_eq!(bank.tokens(), ["fresh"]);
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
 }
 
 /// The token file changes between the bank's two checks, or after them: only
@@ -1154,20 +1222,30 @@ fn a_move_takes_only_the_moved_banks_entry() {
 /// different one there before the run ends: that is not a finished move.
 #[test]
 fn an_entry_replaced_right_after_the_write_is_reported() {
-    for replacement in [
-        json!({"command": "/opt/mine", "args": [], "env": {}}),
-        Value::Null,
-        json!("disabled"),
+    for (replacement, says) in [
+        (
+            json!({"command": "/opt/mine", "args": [], "env": {}}),
+            "a customised entry, left as it is",
+        ),
+        (Value::Null, "it is gone. To have it again, rerun the installer"),
+        (json!("disabled"), "for a setting such as disabled"),
+        (json!("token"), "is missing. Give it another"),
     ] {
         let bank = Daemon::start(true, &["gravity"]);
         let home = Home::with_antigravity();
         let own = home.token("own.token", "gravity");
         home.install("http://127.0.0.1:9", &own);
         let (config, put, url) = (home.config(), replacement.clone(), bank.url.clone());
+        let token = own.clone();
         *bank.after_write.lock().unwrap() = Some(Box::new(move || {
             let mut data: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
             // The handshake asks for the health too, before the write.
             if data["mcpServers"][SERVER]["env"][URL] != url {
+                return;
+            }
+            if put == "token" {
+                // The entry stands, and what it names is gone.
+                let _ = std::fs::remove_file(&token);
                 return;
             }
             if put == "disabled" {
@@ -1196,10 +1274,12 @@ fn an_entry_replaced_right_after_the_write_is_reported() {
             row["detail"]
                 .as_str()
                 .unwrap()
-                .contains("is no longer what was written"),
+                .contains(says),
             "{row}"
         );
-        if replacement == "disabled" {
+        if replacement == "token" {
+            assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+        } else if replacement == "disabled" {
             assert_eq!(home.entry()["disabled"], json!(true));
         } else {
             assert_eq!(home.entry(), replacement);

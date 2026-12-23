@@ -42,7 +42,6 @@ pub(super) mod terminal;
 mod url;
 mod user_env;
 
-use antigravity::Finish;
 use discover::{Ctx, Row};
 use pyjson::J;
 
@@ -1263,6 +1262,8 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         }
     }
     let mut created: Vec<PathBuf> = Vec::new();
+    // The same file, by identity.
+    let mut typed = None;
     if args.read_token
         && let Some(token_file) = &token_file
     {
@@ -1288,7 +1289,13 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             &data,
             "stdin (--read-token)",
         ) {
-            Ok(()) => created.push(PathBuf::from(token_file)),
+            Ok(()) => {
+                let path = PathBuf::from(token_file);
+                typed = crate::board::state::open(&path)
+                    .ok()
+                    .map(|made| (path.clone(), made.identity));
+                created.push(path);
+            }
             Err(files::TokenFail::Helper(message)) => {
                 return Ok(report.fail(EXIT_USAGE, format!("{message}; nothing was changed")));
             }
@@ -1386,7 +1393,7 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
     if let Some(plan) = at.and_then(|at| rows[at].antigravity.as_mut())
         && let Err(cause) = plan.stage()
     {
-        antigravity_left = Some(plan.left(&ctx, &cause, &Finish::SameToken));
+        antigravity_left = Some(plan.left(&ctx, &cause));
     }
     // What its token file holds before the check: what is written for it must
     // still be what the target accepted.
@@ -1421,15 +1428,23 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
                 warnings.extend(warning);
             }
             Err(cause) => {
-                antigravity_left = Some(plan.left(&ctx, &cause, &Finish::NewToken));
-                if changes == 1 {
-                    // The token this run was given is of no use.
-                    for path in &created {
-                        let _ = std::fs::remove_file(path);
-                    }
+                antigravity_left = Some(plan.left(&ctx, &cause));
+                if changes == 1
+                    && let Some((path, identity)) = &typed
+                    && crate::board::state::open(path).is_ok_and(|now| now.identity == *identity)
+                {
+                    // The token typed for this entry alone is of no use. A
+                    // file somebody has put there since is not this run's.
+                    let _ = std::fs::remove_file(path);
                 }
             }
         }
+    }
+    if antigravity_left.is_none()
+        && let Some(plan) = at.and_then(|at| rows[at].antigravity.as_mut())
+        && let Err(cause) = plan.accept(antigravity_token.as_deref())
+    {
+        antigravity_left = Some(plan.left(&ctx, &cause));
     }
     if changes == 1
         && let (Some(at), Some(line)) = (at, &antigravity_left)
@@ -1446,6 +1461,18 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             // this run created stays.
             return Ok(EXIT_STDERR_REFUSED);
         }
+    }
+
+    // Antigravity comes last, and nothing is remembered between runs: this
+    // line is what finishes a run that is stopped before that.
+    if changes > 1
+        && antigravity_left.is_none()
+        && let Some(plan) = at.and_then(|at| rows[at].antigravity.as_ref())
+    {
+        report.say(&format!(
+            "  Google Antigravity is written last. If this run is stopped before that: {}",
+            plan.command(&ctx)
+        ));
     }
 
     // ---- apply, all or nothing ----
@@ -1503,11 +1530,11 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
     // ---- Google Antigravity's entry, once the others stand ----
     let mut late_failures = Vec::new();
     if let Some(at) = at {
-        let plan = rows[at].antigravity.as_mut().expect("its change row");
+        let plan = rows[at].antigravity.as_ref().expect("its change row");
         if antigravity_left.is_none() {
             match plan.apply(antigravity_token.as_deref()) {
                 Ok(backup) => rows[at].backup = Some(show(&backup)),
-                Err(cause) => antigravity_left = Some(plan.left(&ctx, &cause, &Finish::SameToken)),
+                Err(cause) => antigravity_left = Some(plan.left(&ctx, &cause)),
             }
         }
         if let Some(line) = &antigravity_left {
@@ -1610,23 +1637,18 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         add_antigravity(&ctx, &mut rows, auth_required)?;
         Ok(rows)
     });
-    // The entry this run wrote must still be there: Antigravity saves the
-    // file itself, and another entry than ours is its user's to look at.
+    // The entry this run wrote must still be there and usable: Antigravity
+    // saves the file itself, and what is there now is its user's to look at.
     if antigravity_left.is_none()
         && let Some(at) = at
-        && !rows[at]
-            .antigravity
-            .as_ref()
-            .is_some_and(antigravity::Plan::stands)
+        && let Ok(again) = &again
+        && let Some(line) = rows[at].antigravity.as_ref().and_then(|plan| {
+            plan.disturbed(
+                &ctx,
+                again.iter().find(|row| row.client == antigravity::CLIENT),
+            )
+        })
     {
-        let line = format!(
-            "Google Antigravity's entry was written and is no longer what was written: something saved {} since. Look at it, and if it should use this bank: {}",
-            rows[at].file.as_deref().unwrap_or("its configuration"),
-            rows[at]
-                .antigravity
-                .as_ref()
-                .map_or_else(String::new, |plan| plan.command(&ctx))
-        );
         rows[at].leave(&line);
         report.rows = rows.iter().map(Row::public).collect();
         late_failures.push(line.clone());
