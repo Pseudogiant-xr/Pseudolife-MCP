@@ -272,7 +272,7 @@ async fn an_endpoint_with_a_key_is_never_taken_for_an_older_shim() {
         assert_eq!(build(&cfg).await.1, "fallback");
         assert_eq!(shim.seen(), Vec::<String>::new());
         // The status says what the list says, and promises nothing.
-        let shown = status_extractor_fields(&cfg, None).await;
+        let shown = status_extractor_fields_with(&cfg, None, &|_| None).await;
         assert!(!shown.contains_key("primary_model_note"), "{name}");
         assert_eq!(shown["primary_healthy"], false);
         let served = &shown["primary_model_served"];
@@ -284,7 +284,7 @@ async fn an_endpoint_with_a_key_is_never_taken_for_an_older_shim() {
         // A new list is read without the key.
         let fresh = older_shim(Cli::Works);
         cfg.extractor_base_url = Some(fresh.url.clone());
-        let _ = status_extractor_fields(&cfg, None).await;
+        let _ = status_extractor_fields_with(&cfg, None, &|_| None).await;
         assert!(!fresh.seen().contains(&"with the key".to_string()));
     }
 }
@@ -450,8 +450,9 @@ fn config(primary: &str, model: &str, fallback: Option<&str>) -> DreamConfig {
     }
 }
 
+/// The status over an empty environment: the process' own may hold a real key.
 async fn status(primary: &str, model: &str, fallback: Option<&str>) -> Map<String, Value> {
-    status_extractor_fields(&config(primary, model, fallback), None).await
+    status_extractor_fields_with(&config(primary, model, fallback), None, &|_| None).await
 }
 
 async fn build(cfg: &DreamConfig) -> Built {
