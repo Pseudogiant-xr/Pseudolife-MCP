@@ -10,6 +10,7 @@
 #   ops/backup.sh --keep-days 0   # remove every backup a day old or more
 #   ops/backup.sh --mirror-keep 2  # cap the mirror at the newest 2 per kind
 #   ops/backup.sh --accept-row-drop  # rotate despite a held row-count gate
+#   ops/backup.sh --no-rotate      # remove nothing older, here or on the mirror
 #
 # Runs pg_dump INSIDE the container (no local postgres client needed).
 # Each dump gets a pseudolife_manifest-<stamp>.json of its per-table row
@@ -38,6 +39,7 @@ MIRROR_DIR="${PSEUDOLIFE_BACKUP_MIRROR:-}"
 MIRROR_KEEP="${PSEUDOLIFE_BACKUP_MIRROR_KEEP:-0}"
 MAX_ROW_DROP_PERCENT=25
 ACCEPT_ROW_DROP=0
+NO_ROTATE=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -51,6 +53,7 @@ while [ $# -gt 0 ]; do
         --mirror-keep) MIRROR_KEEP="$2"; shift 2 ;;
         --max-row-drop-percent) MAX_ROW_DROP_PERCENT="$2"; shift 2 ;;
         --accept-row-drop) ACCEPT_ROW_DROP=1; shift ;;
+        --no-rotate)   NO_ROTATE=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -283,8 +286,9 @@ fi
 # Rotation. Rejected .part artifacts age out on the same window: they are
 # kept as evidence (see the completeness check above), but a dump that keeps
 # failing must not pile up full-size files forever on a machine that is
-# already having a bad day. A held row-count gate skips it all.
-if [ "$rotation" != held ]; then
+# already having a bad day. A held row-count gate skips it all, and so does
+# --no-rotate: a restore's safety backup must not remove what it restores.
+if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
     find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
 fi
 
@@ -307,7 +311,7 @@ if [ -n "$MIRROR_DIR" ]; then
             mirror_one "$state_out" || mirror_ok=0
         fi
         mirror_one "$manifest_out" || mirror_ok=0
-        if [ "$rotation" != held ]; then
+        if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
             for pat in 'pseudolife_memory-.*\.sql\.gz' 'pseudolife_state-.*\.tgz' 'pseudolife_manifest-.*\.json'; do
                 if [ "$MIRROR_KEEP" -gt 0 ]; then
                     ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r \
@@ -341,6 +345,8 @@ fi
 
 if [ "$rotation" = held ]; then
     echo "WARNING: Backup complete, but rotation is HELD by the row-count gate (see above). Nothing was deleted." >&2
+elif [ "$NO_ROTATE" -eq 1 ]; then
+    echo "Backup complete in $OUT_DIR. Nothing older was removed (--no-rotate)."
 else
     echo "Backup complete. Retained last $KEEP_DAYS days in $OUT_DIR"
 fi

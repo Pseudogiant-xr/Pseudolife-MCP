@@ -46,7 +46,10 @@ param(
     [ValidateRange(0, 100)][int]$MaxRowDropPercent = 25,
     # Acknowledge an intended drop: rotate anyway, and make this run the new
     # baseline. Without it the hold is sticky, run after run.
-    [switch]$AcceptRowDrop
+    [switch]$AcceptRowDrop,
+    # Remove nothing older, here or on the mirror: a restore's safety backup
+    # must not remove what it restores.
+    [switch]$NoRotate
 )
 
 $ErrorActionPreference = "Stop"
@@ -289,8 +292,9 @@ try {
 # failing must not pile up full-size files forever on a machine that is
 # already having a bad day. Listed explicitly because the Windows filter
 # `*.sql.gz` does NOT match `*.sql.gz.part` — which is also why a rejected
-# artifact cannot masquerade as a backup. A held row-count gate skips it all.
-if ($rotation -ne "held") {
+# artifact cannot masquerade as a backup. A held row-count gate skips it all,
+# and so does -NoRotate.
+if ($rotation -ne "held" -and -not $NoRotate) {
     foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_memory-*.sql.gz.part",
                      "pseudolife_state-*.tgz", "pseudolife_manifest-*.json") {
         Get-ChildItem $OutDir -Filter $pat |
@@ -320,7 +324,7 @@ if ($MirrorDir) {
                 Write-Warning "mirror copy missing or size mismatch: $m"
             }
         }
-        if ($rotation -ne "held") {
+        if ($rotation -ne "held" -and -not $NoRotate) {
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
                 if ($MirrorKeep -gt 0) {
@@ -355,6 +359,8 @@ try {
 
 if ($rotation -eq "held") {
     Write-Warning "Backup complete, but rotation is HELD by the row-count gate (see above). Nothing was deleted."
+} elseif ($NoRotate) {
+    Write-Host "Backup complete in $OutDir. Nothing older was removed (-NoRotate)."
 } else {
     Write-Host "Backup complete. Retained last $KeepDays days in $OutDir"
 }
