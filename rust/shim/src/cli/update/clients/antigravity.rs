@@ -450,9 +450,13 @@ fn checked(known: &Known, named: Option<&str>, probe: &dyn Probe) -> Result<Cred
         ))
     };
     if !probe.needs_token(url).ok_or_else(unanswered)? {
-        // Under another spelling this can be another bank than the entry's.
-        if let Some(own) = named {
-            return Err(unknown(format!("the bank at {url} asks for no token"), own));
+        match named {
+            None => {}
+            Some(own) if own == url => return Err(Missing::Unknown(open_bank(own))),
+            // Under another spelling this can be another bank than the entry's.
+            Some(own) => {
+                return Err(unknown(format!("the bank at {url} asks for no token"), own));
+            }
         }
         // An entry without a token file takes a token from Antigravity's own
         // environment, which may belong to another bank. So none is written:

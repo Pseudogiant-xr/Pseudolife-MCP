@@ -408,13 +408,13 @@ fn a_repeat_names_the_address_this_run_was_given() {
         assert_eq!(again(origin, url), format!("{command} --daemon-url {url}"));
     }
     // A shell can expand the brackets of an IPv6 address.
-    let quoted = seams::quote("http://[::1]:9000");
+    let quoted = "\"http://[::1]:9000\"";
     assert_eq!(
         again(Origin::Explicit, "http://[::1]:9000/"),
         format!("{command} --daemon-url {quoted}")
     );
     assert!(open_bank("http://[::1]:9000").contains(&format!(" connect {quoted} --client")));
-    assert!(entry::connect_command("http://[::1]:9000", None).contains(&quoted));
+    assert!(entry::connect_command("http://[::1]:9000", None).contains(quoted));
     assert!(entry::connect_command(ANY_BANK, None).contains(&format!(" connect {ANY_BANK} ")));
     // Never a credential in what the user, or a log, reads.
     for url in [
@@ -423,6 +423,38 @@ fn a_repeat_names_the_address_this_run_was_given() {
     ] {
         assert_eq!(again(Origin::Explicit, url), command);
     }
+}
+
+/// What the entry's own bank said about tokens stands when a second question
+/// to it gets no answer.
+#[test]
+fn an_open_bank_that_stops_answering_still_gets_its_command() {
+    struct Once(std::cell::Cell<bool>);
+    impl Probe for Once {
+        fn needs_token(&self, _: &str) -> Option<bool> {
+            (!self.0.replace(true)).then_some(false)
+        }
+        fn accepts(&self, _: &str, _: &str) -> Answer {
+            Answer::Unclear
+        }
+    }
+    let home = Home::new();
+    let port = "http://127.0.0.1:9000";
+    let pair = Pair {
+        url: port.into(),
+        file: Some(home.path.join("gone.token")),
+    };
+    entry::record(&home.config(), &pair).unwrap();
+    home.write(entry::settings(&pair));
+    let item = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": port}});
+    let voices = || Ok(vec![voice(&home.config(), "codex", &item, None).unwrap()]);
+    let once = Once(false.into());
+    let row = step(&home.config(), &home.layout, || None, voices, &once).unwrap();
+    let detail = row["detail"].as_str().unwrap();
+    assert!(
+        detail.ends_with(&format!("connect {port} --client antigravity")),
+        "{detail}"
+    );
 }
 
 /// Following the command repairs the entry, it never moves it to another bank.

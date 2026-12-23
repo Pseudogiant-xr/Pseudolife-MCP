@@ -355,12 +355,14 @@ pub(in crate::cli) fn inspect(config: &Path, launcher: &Path) -> Result<Entry, S
     ))
 }
 
-/// An address as one argument of a printed command. A plain one stays as it
-/// is, because `cmd` knows no single quotes; a shell can expand `[::1]`.
+/// An address as one argument of a printed command. A shell can expand the
+/// brackets of `[::1]`, and `cmd` knows only double quotes, which work in all.
 pub(in crate::cli) fn argument(url: &str) -> String {
     let plain = |c: char| c.is_ascii_alphanumeric() || ":/._-".contains(c);
     if url.starts_with('<') || url.chars().all(plain) {
         url.to_owned()
+    } else if url.chars().all(|c| plain(c) || "[]".contains(c)) {
+        format!("\"{url}\"")
     } else {
         crate::cli::update::seams::quote(url)
     }
