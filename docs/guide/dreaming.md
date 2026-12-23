@@ -1779,10 +1779,10 @@ Step C drains. It carries:
   `last_error_at`), and for a refused reply what to change (`next_step`).
   `last_error` is always one of the daemon's own phrases: an HTTP status, a
   time-out, a connection that was refused, failed or closed early, or a
-  reply that was not only JSON. What the endpoint answered, and any other
-  error, is only in the daemon log. A second or third opinion that fails
-  counts for its judge, and `last_error` says which. A sweep without an
-  error clears it, and so does a daemon restart;
+  reply that was not only JSON; for anything else it points to the daemon
+  log. The error's full text is only in the daemon log. A second or third
+  opinion that fails counts for its judge, and `last_error` says which. A
+  sweep without an error clears it, and so does a daemon restart;
 - `attention: {needed, reasons, queues, seen}`, where `queues` names the
   ones that wait too long or hold too much, and `seen` those among them
   whose judge applies verdicts and has been through what is late;
