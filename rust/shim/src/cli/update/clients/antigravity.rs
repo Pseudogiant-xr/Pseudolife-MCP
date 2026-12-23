@@ -293,10 +293,17 @@ impl Probe for Http {
     }
 }
 
-/// What this machine's own configuration agrees on. Nothing is sent.
-fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Known, Missing> {
+/// What this machine's own configuration agrees on. Nothing is sent. An entry
+/// of our own already names its bank, `named`, so a command to finish it never
+/// names another one.
+fn known(
+    named: Option<&str>,
+    local: Option<Local>,
+    voices: Result<Vec<Voice>, String>,
+) -> Result<Known, Missing> {
+    let any = named.unwrap_or(ANY_BANK);
     let voices = voices.map_err(|why| {
-        let url = local.as_ref().map_or(ANY_BANK, |local| &local.url);
+        let url = local.as_ref().map_or(any, |local| &local.url);
         unknown(
             format!("another client's registration could not be read ({why})"),
             url,
@@ -313,7 +320,7 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
     let Some((who, url)) = first else {
         return Err(unknown(
             "this machine does not know your bank's address and token".into(),
-            ANY_BANK,
+            any,
         ));
     };
     if let Some(other) = voices.iter().find(|voice| !same_bank(&voice.url, url)) {
@@ -322,7 +329,7 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
                 "this machine names two banks: {who} {url}, {} {}",
                 other.who, other.url
             ),
-            ANY_BANK,
+            any,
         ));
     }
     let url = url.to_owned();
@@ -484,7 +491,7 @@ fn step(
                 ),
             ));
         }
-        Entry::Guide => known(local(), voices()),
+        Entry::Guide => known(None, local(), voices()),
         Entry::Installed(pair) => {
             // The bank decides whether our entry works, not what the other
             // clients hold: a token it accepts is nobody's to replace.
@@ -502,7 +509,7 @@ fn step(
                 return Some(current(pair));
             }
             let local = local().filter(|local| same_bank(&local.url, &pair.url));
-            let known = known(local, voices());
+            let known = known(Some(&pair.url), local, voices());
             if answer == Answer::Unclear {
                 let newer = known
                     .ok()
@@ -533,7 +540,7 @@ fn step(
         {
             return Err(unknown(
                 format!("the other clients use {}", known.url),
-                &known.url,
+                &pair.url,
             ));
         }
         let credential = checked(&known, probe)?;

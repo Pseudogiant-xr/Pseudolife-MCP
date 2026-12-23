@@ -385,6 +385,43 @@ fn a_repair_never_borrows_a_token_or_ignores_another_bank() {
     }
 }
 
+/// Following the command repairs the entry, it never moves it to another bank.
+#[test]
+fn the_command_for_an_entry_of_our_own_names_its_own_bank() {
+    let home = Home::new();
+    let pair = Pair {
+        url: REMOTE.into(),
+        file: Some(home.token("own.token", "token-old")),
+    };
+    entry::record(&home.config(), &pair).unwrap();
+    home.write(entry::settings(&pair));
+    let before = home.bytes();
+    let (r, o) = (home.token("r", "token-r"), home.token("o", "token-o"));
+    let (same, other) = (
+        ("Gemini CLI", REMOTE, Some(r.as_path())),
+        ("Codex", OTHER, Some(o.as_path())),
+    );
+    let banks = Banks::new(&[(REMOTE, Some("token-new")), (OTHER, Some("token-o"))]);
+    let all = |voices: &[_]| home.step(None, voices, &banks);
+    // The others use another bank, two banks, this bank with a token it does
+    // not accept either, or nothing is known.
+    for (state, detail) in [all(&[other]), all(&[same, other]), all(&[same]), all(&[])] {
+        assert_eq!(state, "left", "{detail}");
+        let command = format!("pseudolife-mcp connect {REMOTE} ");
+        assert!(detail.contains(&command), "{detail}");
+        assert_eq!(detail.matches("pseudolife-mcp connect ").count(), 1);
+    }
+    // A registration that cannot be read.
+    let unread = || Err("x".to_owned());
+    let row = step(&home.config(), &home.layout, || None, unread, &banks).unwrap();
+    let detail = row["detail"].as_str().unwrap();
+    assert!(detail.contains(&format!("connect {REMOTE} ")), "{detail}");
+    assert_eq!(home.bytes(), before);
+    // The entry's own token went only to its own bank.
+    let sent = banks.sent.borrow();
+    assert!(sent.iter().all(|(url, _)| url == REMOTE), "{sent:?}");
+}
+
 #[test]
 fn an_unknown_or_contradicted_bank_changes_nothing_and_names_one_command() {
     let file = |home: &Home, name: &str, token: &str| home.token(name, token);
