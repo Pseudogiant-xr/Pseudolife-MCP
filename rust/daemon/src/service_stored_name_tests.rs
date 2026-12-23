@@ -248,6 +248,142 @@ impl Bank {
         self.restart().await;
     }
 
+    /// The lineage row the dream writes with a lesson: the notes it was
+    /// drawn from, under a stored `name`.
+    async fn lineage(&self, name: &str, text: &str, now: f64, ids: &[i64]) {
+        self.shadow
+            .side
+            .execute(
+                "INSERT INTO store_decisions (store, entity_norm, attribute_norm, action, \
+                 decided_by, reason, record, decided_at) VALUES ('lesson', $1, 'approach', \
+                 'lineage', 'lesson_synthesis', 'verified_dependencies', $2, $3)",
+                &[
+                    &name,
+                    &json!({"lesson": text, "asserted_at": now, "source_entry_ids": ids}),
+                    &now,
+                ],
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The notes and the time of each lineage row under a stored name.
+    async fn lineage_under(&self, name: &str) -> Vec<(Value, f64)> {
+        self.shadow
+            .side
+            .query(
+                "SELECT record->'source_entry_ids', decided_at FROM store_decisions \
+                 WHERE store = 'lesson' AND action = 'lineage' AND entity_norm = $1 ORDER BY id",
+                &[&name],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| (r.get(0), r.get(1)))
+            .collect()
+    }
+
+    /// A lesson the dream of another version drew from the note `id`: its
+    /// row and its lineage stand under `name`.
+    async fn learned(&self, task: &str, name: &str, text: &str, now: f64, id: i64) {
+        self.lesson(task, text, now).await;
+        self.shadow
+            .exec(&format!(
+                "UPDATE lessons SET provenance = '[\"entry:{id}\"]' WHERE entity = '{task}'"
+            ))
+            .await;
+        self.lineage(name, text, now, &[id]).await;
+        self.stored_as(task, name).await;
+    }
+
+    /// The dream draws the lesson from the note `id`: its own write and its
+    /// save, in one transaction, as `synthesize` makes them.
+    async fn dream(&self, task: &str, text: &str, now: f64, id: i64) {
+        let claim = crate::dream::stage_calls::LessonClaim {
+            task: task.into(),
+            aspect: "approach".into(),
+            lesson: text.into(),
+            about: None,
+            polarity: "+".into(),
+            outcome: "success".into(),
+            confidence: 0.9,
+        };
+        let emb: Arc<[f32]> = vec![1.0_f32; crate::bank::DIM].into();
+        let provenance = [format!("entry:{id}")];
+        let mut staged = (*self.ready.lessons.snapshot()).clone();
+        let store = &mut staged;
+        crate::txn::run(self.ready.storage.client(), |c| async move {
+            let w = crate::stores::lessons::LessonWrite {
+                about: None,
+                outcome: "success",
+                polarity: "+",
+                confidence: 0.9,
+                origin: Some("agent"),
+                provenance: &provenance,
+                support: &[],
+                now,
+                hlc: Some(((now * 1000.0) as i64, 0)),
+                valid_time: None,
+                writer_id: None,
+                session_id: None,
+            };
+            crate::dream::lessons::write_claim(c, store, &claim, &emb, w, now)
+                .await
+                .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            let saved = crate::stores::lessons::sync_slot_rows_in(c, store).await?;
+            store.mark_saved(&saved);
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .unwrap();
+        self.ready.lessons.write(|s| *s = staged);
+    }
+
+    /// Forgets the note, and says whether the lesson is still served, now
+    /// and after a restart, which must agree.
+    async fn stands_without(&self, note: &str, task: &str) -> bool {
+        self.forget_note(note).await.unwrap();
+        crate::forget_tools::ensure_lessons_refreshed(&self.ready)
+            .await
+            .unwrap();
+        let served = !self.lesson_current(task).is_empty();
+        self.restart().await;
+        assert_eq!(
+            !self.lesson_current(task).is_empty(),
+            served,
+            "{task}: another answer after a restart"
+        );
+        served
+    }
+
+    /// Every value of the three tables, whatever its status and stored name.
+    async fn values(&self) -> std::collections::BTreeSet<(String, String, String, String)> {
+        let mut out = std::collections::BTreeSet::new();
+        for table in TABLES {
+            for r in self
+                .shadow
+                .side
+                .query(
+                    &format!("SELECT entity, attribute, value FROM {table}"),
+                    &[],
+                )
+                .await
+                .unwrap()
+            {
+                out.insert((table.into(), r.get(0), r.get(1), r.get(2)));
+            }
+        }
+        out
+    }
+
+    /// No lesson and no decision is left, in the bank or in memory.
+    async fn no_lessons(&self) {
+        self.shadow
+            .exec("DELETE FROM lessons; DELETE FROM store_decisions")
+            .await;
+        self.restart().await;
+    }
+
     fn lesson_current(&self, task: &str) -> Vec<String> {
         let snap = self.ready.lessons.snapshot();
         snap.records
@@ -364,6 +500,19 @@ impl Bank {
                 "INSERT INTO {table} (entity_norm, value, {columns}) SELECT '{name}' || \
                  CASE WHEN entity = '{MICRO}' THEN '' ELSE '-' || entity_norm END, value, \
                  {columns} FROM {table}"
+            ))
+            .await;
+    }
+
+    /// The row an earlier version wrote under today's name beside a lesson's
+    /// row it did not find. Under a name both compute there is one row.
+    async fn written_beside(&self, task: &str) {
+        let home = crate::stores::cortex::norm_key(task);
+        let columns = self.copied_columns("lessons").await;
+        self.shadow
+            .exec(&format!(
+                "INSERT INTO lessons (entity_norm, value, {columns}) SELECT '{home}', value, \
+                 {columns} FROM lessons WHERE entity = '{task}' AND entity_norm <> '{home}'"
             ))
             .await;
     }
@@ -1841,6 +1990,306 @@ async fn db_a_forgotten_note_retires_no_restored_lesson() {
         );
     }
     bank.shadow.exec("DELETE FROM store_decisions").await;
+    bank.close().await;
+}
+
+/// A lesson is still retired with its only note once a save has given its row
+/// today's name: a change to the lesson, the repair of a bank holding a copy
+/// of the row, or another lesson that needs the name it is stored under.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_renamed_lesson_still_goes_with_its_note() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let mut k = 0;
+    for (task, name) in CASES {
+        for renamed_by in ["a change", "the repair", "another lesson"] {
+            k += 1;
+            let case = format!("{name}, {renamed_by}");
+            let note = format!("the note of case {k}");
+            let id = bank.note(&note, k).await;
+            bank.learned(task, name, "measure", 1000.0, id).await;
+            match renamed_by {
+                "a change" => bank.lesson(task, "measure", 2000.0).await,
+                "the repair" => {
+                    bank.written_beside(task).await;
+                    bank.restart().await;
+                    bank.autosave().await;
+                }
+                _ => bank.lesson(GREEK, "another", 2000.0).await,
+            }
+            assert_eq!(bank.lesson_current(task), ["measure"], "{case}");
+            if (name, renamed_by) != (OTHER_NAME, "another lesson") {
+                let home = crate::stores::cortex::norm_key(task);
+                assert_eq!(bank.under("lessons", &home).await, 1, "{case}");
+            }
+            assert!(!bank.stands_without(&note, task).await, "{case}: served on");
+            bank.no_lessons().await;
+        }
+    }
+    bank.close().await;
+}
+
+/// A lesson that a second note confirmed stays while either note is there,
+/// and goes with the last: the dream confirming it in the save that renames
+/// its row, and a bank where an earlier version did so, which recorded no
+/// lineage for the second note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_confirmed_lesson_stays_until_both_notes_are_forgotten() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let mut k = 0;
+    for (task, name) in CASES {
+        for confirmed_earlier in [false, true] {
+            for first_goes_first in [true, false] {
+                k += 2;
+                let case = format!("{name}, {confirmed_earlier}, {first_goes_first}");
+                let notes = [
+                    format!("the first note {k}"),
+                    format!("the second note {k}"),
+                ];
+                let first = bank.note(&notes[0], k).await;
+                let second = bank.note(&notes[1], k + 1).await;
+                bank.learned(task, name, "measure", 1000.0, first).await;
+                if confirmed_earlier {
+                    let home = crate::stores::cortex::norm_key(task);
+                    bank.written_beside(task).await;
+                    bank.shadow
+                        .exec(&format!(
+                            "UPDATE lessons SET last_confirmed = 2000, provenance = \
+                             '[\"entry:{first}\", \"entry:{second}\"]' \
+                             WHERE entity_norm = '{home}'"
+                        ))
+                        .await;
+                    if home == name {
+                        // Under a name both compute, that version did record it.
+                        bank.lineage(name, "measure", 1000.0, &[second]).await;
+                    }
+                    bank.restart().await;
+                    bank.autosave().await;
+                } else {
+                    bank.dream(task, "measure", 2000.0, second).await;
+                }
+                assert_eq!(
+                    bank.rows("lessons", task).await,
+                    vec![row("measure", "current")],
+                    "{case}"
+                );
+                let (one, other) = match first_goes_first {
+                    true => (&notes[0], &notes[1]),
+                    false => (&notes[1], &notes[0]),
+                };
+                assert!(
+                    bank.stands_without(one, task).await,
+                    "{case}: retired though a note still supports it"
+                );
+                assert!(!bank.stands_without(other, task).await, "{case}: served on");
+                bank.no_lessons().await;
+            }
+        }
+    }
+    bank.close().await;
+}
+
+/// Two lessons whose lineage stands under one stored name, alike in text or
+/// in time but not in both: each goes with its own note, and the other stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_two_lessons_under_one_name_keep_their_own_notes() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let mut k = 0;
+    for (text, now) in [("measure", 2000.0), ("measure twice", 1000.0)] {
+        for micro_goes in [true, false] {
+            k += 2;
+            let notes = [format!("the micro note {k}"), format!("the greek note {k}")];
+            let micro = bank.note(&notes[0], k).await;
+            let greek = bank.note(&notes[1], k + 1).await;
+            bank.learned(MICRO, GREEK_NAME, "measure", 1000.0, micro)
+                .await;
+            // Its name is taken, so the other lesson's row moves.
+            bank.dream(GREEK, text, now, greek).await;
+            assert_eq!(
+                bank.lineage_under(GREEK_NAME).await.len(),
+                2,
+                "the lineage of both"
+            );
+            let home = crate::stores::cortex::norm_key(MICRO);
+            assert_eq!(
+                bank.lineage_under(&home).await,
+                [(json!([micro]), 1000.0)],
+                "{text}"
+            );
+            let (note, gone, stays, left) = match micro_goes {
+                true => (&notes[0], MICRO, GREEK, text),
+                false => (&notes[1], GREEK, MICRO, "measure"),
+            };
+            assert!(!bank.stands_without(note, gone).await, "{gone}: served on");
+            assert_eq!(bank.lesson_current(stays), [left]);
+            bank.no_lessons().await;
+        }
+    }
+    bank.close().await;
+}
+
+/// The lineage row belongs to the save: a save the database refuses writes
+/// none, the retry writes one, and later saves and starts write no more. A
+/// lesson without lineage, which no forget retires, gets none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_repeated_save_writes_one_lineage_row() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let home = crate::stores::cortex::norm_key(MICRO);
+    bank.learned(MICRO, OTHER_NAME, "measure", 1000.0, 1).await;
+    bank.shadow
+        .exec(
+            "ALTER TABLE lessons ADD CONSTRAINT stored_name_test_refusal \
+             CHECK (last_confirmed < 2000)",
+        )
+        .await;
+    bank.try_lesson(MICRO, "measure", 2000.0).await.unwrap_err();
+    assert_eq!(bank.lineage_under(&home).await, []);
+    assert_eq!(bank.under("lessons", OTHER_NAME).await, 1);
+    bank.shadow
+        .exec("ALTER TABLE lessons DROP CONSTRAINT stored_name_test_refusal")
+        .await;
+    let one = [(json!([1]), 1000.0)];
+    bank.autosave().await;
+    assert!(bank.clean());
+    assert_eq!(bank.lineage_under(&home).await, one);
+    bank.lesson(MICRO, "measure", 3000.0).await;
+    bank.restart().await;
+    bank.lesson(MICRO, "measure", 4000.0).await;
+    assert_eq!(bank.lineage_under(&home).await, one);
+    assert_eq!(bank.lineage_under(OTHER_NAME).await, one, "history");
+    bank.no_lessons().await;
+
+    bank.learned(MICRO, OTHER_NAME, "measure", 1000.0, 1).await;
+    bank.shadow.exec("DELETE FROM store_decisions").await;
+    bank.lesson(MICRO, "measure", 2000.0).await;
+    assert_eq!(bank.lineage_under(&home).await, []);
+    bank.no_lessons().await;
+    bank.close().await;
+}
+
+/// A retired lesson's row is renamed too. `restore_slot` still finds its
+/// retirement when only the audit row is left of it, and the lesson it gives
+/// back goes with its note again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_renamed_lesson_can_still_be_restored() {
+    use crate::graph_review_tools::slots::Store;
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let home = crate::stores::cortex::norm_key(MICRO);
+    let id = bank.note("the restored lesson's note", 1).await;
+    for row_purged in [false, true] {
+        bank.learned(MICRO, OTHER_NAME, "measure", 1000.0, id).await;
+        bank.forget("lesson", MICRO).await;
+        assert_eq!(bank.lineage_under(&home).await, [(json!([id]), 1000.0)]);
+        if row_purged {
+            bank.shadow.exec("DELETE FROM lessons").await;
+        }
+        bank.restart().await;
+        let out = bank.restore(Store::Lesson, MICRO, "approach").await;
+        assert_eq!(out["restored"], json!(1), "{row_purged}: {out}");
+        assert_eq!(bank.lesson_current(MICRO), ["measure"]);
+        if !row_purged {
+            assert!(
+                !bank
+                    .stands_without("the restored lesson's note", MICRO)
+                    .await,
+                "served on"
+            );
+        }
+        bank.no_lessons().await;
+    }
+    bank.close().await;
+}
+
+/// The repair of a damaged bank deletes duplicates of a record only: every
+/// value stored before it, of any status and under any name, is stored after
+/// it. The one exception is a list member stored twice in two spellings,
+/// which one list cannot hold: the spelling confirmed last stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_the_repair_keeps_every_value() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let (pair, twin) = ("jitter \u{b5}s", "jitter \u{3bc}s");
+    for entity in [MICRO, ASCII] {
+        bank.set(entity, "first").await;
+        bank.set(entity, "second").await;
+        for member in ["alpha", "beta", "gamma"] {
+            bank.add(entity, member).await;
+        }
+        bank.remove(entity, "gamma").await;
+        for (value, now) in [("1", 1000.0), ("2", 2000.0)] {
+            bank.world(entity, value, now).await;
+            bank.lesson(entity, &format!("measure {value}"), now).await;
+        }
+    }
+    // Each row again under another name, as an earlier version left them,
+    // then changes made beside them, and older values left as current.
+    for table in TABLES {
+        bank.copy_rows(table, OTHER_NAME).await;
+    }
+    bank.set(MICRO, "third").await;
+    bank.remove(MICRO, "alpha").await;
+    bank.forget("world", MICRO).await;
+    bank.lesson(MICRO, "measure 3", 3000.0).await;
+    for (table, value, old) in [
+        ("facts", "third", "left as current"),
+        ("facts", "beta", "BETA"),
+        ("lessons", "measure 3", "measure 0"),
+    ] {
+        bank.leave_behind(table, MICRO, value, old, "latency-once-more")
+            .await;
+    }
+    // And one stored under the name another one needs.
+    bank.set(pair, "micro").await;
+    bank.world(pair, "micro", 1000.0).await;
+    bank.lesson(pair, "micro", 1000.0).await;
+    bank.stored_as(pair, "jitter-\u{3bc}s").await;
+    let mut before = bank.values().await;
+    let rows = async || {
+        let mut n = 0;
+        for table in TABLES {
+            for entity in [MICRO, ASCII] {
+                n += bank.rows(table, entity).await.len();
+            }
+        }
+        n
+    };
+    let stored = rows().await;
+    bank.restart().await;
+    assert!(!bank.clean());
+    bank.autosave().await;
+    assert!(rows().await < stored, "nothing was repaired");
+    bank.set(twin, "greek").await;
+    bank.world(twin, "greek", 5000.0).await;
+    bank.lesson(twin, "greek", 5000.0).await;
+    bank.restart().await;
+    assert!(bank.clean());
+    let spelling = |v: &str| ("facts".into(), MICRO.into(), "uses".into(), v.to_string());
+    assert!(before.remove(&spelling("BETA")), "stored twice");
+    let after = bank.values().await;
+    assert!(after.contains(&spelling("beta")));
+    let gone: Vec<_> = before.difference(&after).collect();
+    assert!(gone.is_empty(), "no longer stored: {gone:?}");
     bank.close().await;
 }
 

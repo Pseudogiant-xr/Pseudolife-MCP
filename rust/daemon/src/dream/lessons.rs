@@ -255,24 +255,38 @@ async fn lineage_sources(
         .await?;
     let mut out = HashSet::new();
     for r in rows {
-        let Some(Value::Object(audit)) = r.get::<_, Option<Value>>(0) else {
-            continue;
-        };
-        if audit.get("lesson").and_then(Value::as_str) != Some(lesson)
-            || audit.get("asserted_at").and_then(Value::as_f64) != Some(asserted_at)
-            || audit.get("asserted_at").is_some_and(Value::is_boolean)
-        {
-            continue;
-        }
-        if let Some(Value::Array(ids)) = audit.get("source_entry_ids") {
-            out.extend(
-                ids.iter()
-                    .filter(|v| v.is_i64() || v.is_u64())
-                    .filter_map(Value::as_i64),
-            );
-        }
+        out.extend(audited_sources(r.get(0), lesson, asserted_at));
     }
     Ok(out)
+}
+
+/// The source entries one lineage row names, if it is of exactly this lesson.
+pub(crate) fn audited_sources(record: Option<Value>, lesson: &str, asserted_at: f64) -> Vec<i64> {
+    let Some(Value::Object(audit)) = record else {
+        return Vec::new();
+    };
+    if audit.get("lesson").and_then(Value::as_str) != Some(lesson)
+        || audit.get("asserted_at").and_then(Value::as_f64) != Some(asserted_at)
+        || audit.get("asserted_at").is_some_and(Value::is_boolean)
+    {
+        return Vec::new();
+    }
+    match audit.get("source_entry_ids") {
+        Some(Value::Array(ids)) => ids
+            .iter()
+            .filter(|v| v.is_i64() || v.is_u64())
+            .filter_map(Value::as_i64)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The notes a lesson's provenance names (`entry:<id>`).
+pub(crate) fn entry_ids(provenance: &[String]) -> impl Iterator<Item = i64> + '_ {
+    provenance
+        .iter()
+        .filter_map(|p| p.strip_prefix("entry:"))
+        .filter_map(|n| n.parse().ok())
 }
 
 /// `consume_signals(ids)`: the rows newly marked consumed.
@@ -831,7 +845,7 @@ fn duplicate(
 /// One claim's write inside its savepoint: the staged store write and
 /// graph link, then the lineage audit for the sources it newly verifies.
 #[allow(clippy::too_many_arguments)]
-async fn write_claim(
+pub(crate) async fn write_claim(
     c: &Client,
     staged: &mut LessonStore,
     claim: &LessonClaim,
@@ -850,11 +864,7 @@ async fn write_claim(
         &w,
     )
     .await?;
-    let mut source_ids: Vec<i64> = provenance
-        .iter()
-        .filter_map(|p| p.strip_prefix("entry:"))
-        .filter_map(|n| n.parse().ok())
-        .collect();
+    let mut source_ids: Vec<i64> = entry_ids(provenance).collect();
     source_ids.sort_unstable();
     let (key, value, asserted_at) = {
         let r = &staged.records[i];

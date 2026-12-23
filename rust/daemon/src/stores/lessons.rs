@@ -768,7 +768,8 @@ async fn write_slot_rows(
             .collect()
     };
     let dirty = &store.dirty_slots;
-    clear(c, Table::Lessons, &store.rows, &slots, dirty, live).await?;
+    let former = clear(c, Table::Lessons, &store.rows, &slots, dirty, live).await?;
+    carry_lineage(c, store, &former).await?;
     for (r, (subject, object)) in rows.iter().zip(links.iter()) {
         let embedding: Option<Vec<f32>> = r.embedding.as_deref().map(<[f32]>::to_vec);
         let version = if r.version == 0 { 1 } else { r.version };
@@ -821,6 +822,85 @@ async fn write_slot_rows(
         slots,
         rows: inserted.clone(),
     })
+}
+
+/// The lineage of the lessons whose rows a save gives today's name (#2488),
+/// in its transaction. A lesson's trusted notes are in `store_decisions`,
+/// under the name its row had when the dream learned it. Both readers look
+/// there by the row's stored name (`forget_tools::retire_lessons_for_entries`,
+/// `dream::lessons::lineage_sources`), so a renamed row would lose them, and
+/// the lesson would outlive its notes. `former` names each renamed slot and a
+/// name its rows had (`stored_rows::clear`).
+///
+/// Each record of the slot with lineage under a former name, for the same
+/// text and assertion time as the readers match it, gets one row under
+/// today's name; the old rows stay as history. Two lessons may share the
+/// former name: the version that gave it kept them as one slot, so text and
+/// time tell them apart. A record without lineage gets none, and no forget
+/// retires it, as before.
+///
+/// The row also names the notes the record itself names. An earlier version
+/// looked under today's name for the lineage of an older row, found none, and
+/// then recorded none for a note that confirmed the lesson. Without that
+/// note, forgetting the first one would retire a lesson the second supports.
+///
+/// The row is as old as the lineage it repeats: `restore_slot` goes by a
+/// slot's newest decision, whatever its action, and must still find the
+/// retirement there.
+async fn carry_lineage(
+    c: &Client,
+    store: &LessonStore,
+    former: &BTreeSet<(SlotKey, SlotKey)>,
+) -> Result<()> {
+    use crate::dream::lessons::{audited_sources, entry_ids};
+    let slots: BTreeSet<&SlotKey> = former.iter().map(|(slot, _)| slot).collect();
+    for slot in slots {
+        let names = former.iter().filter(|(s, _)| s == slot).map(|(_, n)| n);
+        let (entities, attributes): (Vec<&str>, Vec<&str>) =
+            names.map(|n| (n.0.as_str(), n.1.as_str())).unzip();
+        let audits = c
+            .query(
+                "SELECT record, decided_at FROM store_decisions \
+                 WHERE store = 'lesson' AND action = 'lineage' \
+                 AND decided_by = 'lesson_synthesis' AND reason = 'verified_dependencies' \
+                 AND (entity_norm, attribute_norm) IN \
+                 (SELECT * FROM unnest($1::text[], $2::text[]))",
+                &[&entities, &attributes],
+            )
+            .await?;
+        let mut done: HashSet<(&str, u64)> = HashSet::new();
+        for r in store.records.iter().filter(|r| r.key == *slot) {
+            if !done.insert((&r.value, r.asserted_at.to_bits())) {
+                continue;
+            }
+            let mut notes = BTreeSet::new();
+            let mut oldest = f64::INFINITY;
+            for a in &audits {
+                let found = audited_sources(a.get(0), &r.value, r.asserted_at);
+                if !found.is_empty() {
+                    notes.extend(found);
+                    oldest = oldest.min(a.get(1));
+                }
+            }
+            if notes.is_empty() {
+                continue;
+            }
+            notes.extend(entry_ids(&r.provenance));
+            crate::forget_tools::record_store_decision(
+                c,
+                "lesson",
+                (&slot.0, &slot.1),
+                "lineage",
+                Some("lesson_synthesis"),
+                Some("verified_dependencies"),
+                &json!({"lesson": r.value, "asserted_at": r.asserted_at,
+                        "source_entry_ids": notes}),
+                oldest,
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// `norm_name(name)` as `find_entity` sends it. psycopg refuses a

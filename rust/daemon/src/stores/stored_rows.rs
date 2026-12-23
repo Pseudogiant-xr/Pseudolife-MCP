@@ -174,6 +174,31 @@ impl Table {
     }
 }
 
+/// The names other than its own that the lessons' rows of each of `slots`
+/// stand under, as `(slot, stored name)`.
+async fn former_names(
+    c: &Client,
+    rows: &StoredRows,
+    slots: &BTreeSet<SlotKey>,
+) -> Result<BTreeSet<(SlotKey, SlotKey)>> {
+    let mut out = BTreeSet::new();
+    for slot in slots {
+        let ids = rows.of([slot]);
+        if ids.is_empty() {
+            continue;
+        }
+        let names = c
+            .query(
+                "SELECT DISTINCT entity_norm, attribute_norm FROM lessons WHERE id = ANY($1) \
+                 AND (entity_norm, attribute_norm) <> ($2, $3)",
+                &[&ids, &slot.0, &slot.1],
+            )
+            .await?;
+        out.extend(names.iter().map(|r| (slot.clone(), (r.get(0), r.get(1)))));
+    }
+    Ok(out)
+}
+
 /// The row in a save's way belongs to a slot that is itself waiting to be
 /// saved and was not part of this save: its stored rows are not the ones the
 /// store holds, so they cannot be moved as they are. Saving every waiting
@@ -206,6 +231,11 @@ impl std::error::Error for UnsavedNeighbour {}
 /// it would leave the fact behind. The save then fails, nothing is deleted,
 /// and the next call reads the bank again first
 /// ([`crate::txn::reread_the_bank`]).
+///
+/// Returns the names the deleted and moved rows of lessons stood under, with
+/// their slots, where they are not the slot's own: the lineage of those
+/// lessons stands there too (`stores::lessons::carry_lineage`). Nothing for
+/// the other tables.
 pub async fn clear(
     c: &Client,
     table: Table,
@@ -213,9 +243,14 @@ pub async fn clear(
     slots: &BTreeSet<SlotKey>,
     dirty: &BTreeSet<SlotKey>,
     live: impl Fn(&BTreeSet<SlotKey>) -> Vec<Live>,
-) -> Result<()> {
+) -> Result<BTreeSet<(SlotKey, SlotKey)>> {
     let name = table.name();
     let own = rows.of(slots);
+    let lessons = matches!(table, Table::Lessons);
+    let mut former = match lessons {
+        true => former_names(c, rows, slots).await?,
+        false => BTreeSet::new(),
+    };
     if !own.is_empty() {
         c.execute(&format!("DELETE FROM {name} WHERE id = ANY($1)"), &[&own])
             .await?;
@@ -246,7 +281,10 @@ pub async fn clear(
         names = next;
     }
     if moving.is_empty() {
-        return Ok(());
+        return Ok(former);
+    }
+    if lessons {
+        former.extend(former_names(c, rows, &moving).await?);
     }
     // Two steps, since the indexes check each row as it changes and two
     // slots may trade names: out of every name, then into their own.
@@ -276,7 +314,7 @@ pub async fn clear(
         )
         .await?;
     }
-    Ok(())
+    Ok(former)
 }
 
 /// One row as a load compares it with the others of its slot.
