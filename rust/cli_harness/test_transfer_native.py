@@ -431,6 +431,11 @@ def _decision(record):
             "action": "retire", "record": record, "decided_at": 1}
 
 
+def _event(entry_id):
+    return {"id": 1, "recorded_at": 1, "actor": "a", "actor_norm": "a", "description": "d",
+            "description_norm": "d", "src_entry_id": entry_id}
+
+
 def _next_entry_id(bank):
     """The id the bank gives the next note stored after the import."""
     with _bank.connect(bank) as conn:
@@ -441,9 +446,7 @@ def _next_entry_id(bank):
     pytest.param("lessons", _record(["episode:e", "entry:41", "signal:900"]), id="lesson"),
     pytest.param("lessons", _record(["entry:41"], status="superseded"), id="superseded-lesson"),
     pytest.param("facts", _record(["entry:3", "hand", "entry:41"]), id="fact"),
-    pytest.param("chronicle_events", {"id": 1, "recorded_at": 1, "actor": "a", "actor_norm": "a",
-                                      "description": "d", "description_norm": "d",
-                                      "src_entry_id": 41}, id="dated-event"),
+    pytest.param("chronicle_events", _event(41), id="dated-event"),
     pytest.param("store_decisions", _decision({"lesson": "x", "provenance": ["entry:41"]}),
                  id="retired-lesson"),
     pytest.param("store_decisions", _decision(
@@ -469,6 +472,7 @@ def test_an_id_a_record_still_names_is_not_given_to_a_new_note(native, tmp_path,
     ["entry:", "entry:x", "entry:0", "entry:-9", "entry:009", "entry:9 ", " entry:9", "entry:9x",
      "entry:9223372036854775807", "entry:99999999999999999999", "Entry:9", "note entry:9"],
     [9, None, True, 9.5, {"entry": 9}, ["x"]],
+    [[["entry:9"]], {"id": "entry:9"}],  # lists in lists: no form the daemon writes
     [], "entry", 9, {"entry": "entry-9"},
 ])
 def test_provenance_without_a_later_id_leaves_the_next_id_as_it_was(native, tmp_path, bank, provenance):
@@ -478,7 +482,9 @@ def test_provenance_without_a_later_id_leaves_the_next_id_as_it_was(native, tmp_
         "lessons.jsonl": json.dumps(_record(provenance)),
         "facts.jsonl": json.dumps(_record(provenance)),
         "store_decisions.jsonl": json.dumps(_decision(
-            {"provenance": provenance, "source_entry_ids": ["9", None, -9, 10 ** 15, 3]}))})
+            {"provenance": provenance, "source_entry_ids": ["9", None, -9, 10 ** 15, [[9]], 3]})),
+        # A number no daemon gave out; taking it would leave no id for another note.
+        "chronicle_events.jsonl": json.dumps(_event(2 ** 63 - 1))})
     code, stdout, stderr = native("import", "bank.zip", dsn=_bank.url(bank))
     assert code == 0 and "imported:" in stdout and not stderr
     assert _next_entry_id(bank) == 6

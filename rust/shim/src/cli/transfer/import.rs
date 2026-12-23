@@ -40,25 +40,30 @@ const BACKFILL: &str = "INSERT INTO memory_trace_invalidations \
 /// Only a token in the daemon's own form counts, of at most 15 digits: the
 /// daemon counts ids up one by one, so a longer number is no id it gave out,
 /// and moving the sequence near the bigint limit would leave a bank that can
-/// store nothing. jsonpath's lax mode skips values of any other shape, so no
-/// archive that imports today is refused here.
+/// store nothing. A dated event's id has no foreign key and the same bound.
+/// An error here would refuse an archive that imports today, so the type is
+/// asked for by name: jsonpath's lax mode unwraps one level of a nested list
+/// for the filter and another for the comparison, and without it a list
+/// passes and fails the cast.
 const ENTRY_HIGHWATER: &str = r#"SELECT GREATEST(
     COALESCE((SELECT MAX(id) FROM entries), 0),
     COALESCE((SELECT MAX(source_entry_id) FROM memory_trace_invalidations), 0),
     COALESCE((SELECT MAX(entry_id) FROM entry_reinstatement_decisions), 0),
-    COALESCE((SELECT MAX(src_entry_id) FROM chronicle_events), 0),
+    COALESCE((SELECT MAX(src_entry_id) FROM chronicle_events
+        WHERE src_entry_id < 1000000000000000), 0),
     COALESCE((SELECT MAX(substr(token #>> '{}', 7)::bigint) FROM (
         SELECT jsonb_path_query(provenance,
-            '$[*] ? (@ like_regex "^entry:[1-9][0-9]{0,14}$")') FROM lessons
+            '$[*] ? (@.type() == "string" && @ like_regex "^entry:[1-9][0-9]{0,14}$")') FROM lessons
         UNION ALL SELECT jsonb_path_query(provenance,
-            '$[*] ? (@ like_regex "^entry:[1-9][0-9]{0,14}$")') FROM facts
+            '$[*] ? (@.type() == "string" && @ like_regex "^entry:[1-9][0-9]{0,14}$")') FROM facts
         UNION ALL SELECT jsonb_path_query(record,
-            '$.**.provenance[*] ? (@ like_regex "^entry:[1-9][0-9]{0,14}$")')
+            '$.**.provenance[*] ? (@.type() == "string" && @ like_regex "^entry:[1-9][0-9]{0,14}$")')
             FROM store_decisions
     ) AS named(token)), 0),
     COALESCE((SELECT MAX(floor((id #>> '{}')::numeric))::bigint FROM (
         SELECT jsonb_path_query(record,
-            '$.**.source_entry_ids[*] ? (@ >= 1 && @ < 1000000000000000)')
+            '$.**.source_entry_ids[*] ? (@.type() == "number"
+                && @ >= 1 && @ < 1000000000000000)')
             FROM store_decisions
     ) AS lineage(id)), 0))"#;
 
