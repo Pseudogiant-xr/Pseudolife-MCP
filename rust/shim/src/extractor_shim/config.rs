@@ -31,6 +31,7 @@ impl Kind {
             Self::Claude => &[
                 // >>> extractor catalogue: claude shim models >>>
                 "claude-opus-5",
+                "claude-opus-5-6",
                 "claude-opus-5-5",
                 "claude-sonnet-5-5",
                 "claude-sonnet-5",
@@ -38,20 +39,40 @@ impl Kind {
                 "claude-haiku-4-5",
                 "claude-fable-5-1",
                 "claude-fable-5",
+                "claude-sonnet-5-6",
+                "claude-fable-5-2",
                 // <<< extractor catalogue: claude shim models <<<
             ],
             Self::Codex => &[
                 // >>> extractor catalogue: openai shim models >>>
-                "gpt-5.6-sol",
-                "gpt-5.6-terra",
+                "gpt-6.1-terra",
                 "gpt-5.6-luna",
                 "gpt-6-sol",
                 "gpt-6-luna",
                 "gpt-6.1-sol",
+                "gpt-6.2-sol",
+                "gpt-6.3-astra",
                 // <<< extractor catalogue: openai shim models <<<
             ],
         }
     }
+    /// The effort `model` runs at when neither the request nor the shim's
+    /// own settings chose one; `None` leaves it to the CLI. Decided per call
+    /// and never written to the settings, so it stops applying as soon as
+    /// another model is picked.
+    pub fn default_effort(self, model: &str) -> Option<&'static str> {
+        const EFFORTS: &[(&str, &str)] = &[
+            // >>> extractor catalogue: default effort >>>
+            ("claude-opus-5-6", "high"),
+            // <<< extractor catalogue: default effort <<<
+        ];
+        EFFORTS
+            .iter()
+            .find(|(id, _)| *id == model)
+            .map(|(_, effort)| *effort)
+    }
+    /// The model a request is served with: a concrete id of this kind's own
+    /// family, else the launch model; a retired id is its successor.
     pub fn resolve_model(self, requested: Option<&str>, default: &str) -> String {
         let model = requested
             .filter(|s| match self {
@@ -59,7 +80,47 @@ impl Kind {
                 Self::Codex => s.starts_with("gpt-") || s.starts_with("codex-"),
             })
             .unwrap_or(default);
-        model.into()
+        Retired::find(model)
+            .map_or(model, |gone| gone.successor)
+            .into()
+    }
+}
+
+/// A model its provider retires, and the one the shim serves in its place.
+/// Every place that can still name the old one (`ops/.env`, a unit's or
+/// task's settings, a flag, the Console's override, a judge's model) reaches
+/// a provider only through a shim's launch model or a request to it, so both
+/// of those look here and no stored setting is rewritten. No date is
+/// checked: the successor serves from the release that lists it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Retired {
+    pub id: &'static str,
+    pub successor: &'static str,
+    on: &'static str,
+}
+
+const RETIRED: &[(&str, &str, &str)] = &[
+    // >>> extractor catalogue: retired models >>>
+    ("gpt-5.6-terra", "gpt-6.1-terra", "23 December 2026"),
+    ("gpt-5.6-sol", "gpt-6.2-sol", "23 December 2026"),
+    // <<< extractor catalogue: retired models <<<
+];
+
+impl Retired {
+    pub fn all() -> impl Iterator<Item = Self> {
+        RETIRED
+            .iter()
+            .map(|&(id, successor, on)| Self { id, successor, on })
+    }
+    pub fn find(model: &str) -> Option<Self> {
+        Self::all().find(|gone| gone.id == model)
+    }
+    /// The one sentence the shim's log, `/health` and `/models` say.
+    pub fn note(&self) -> String {
+        format!(
+            "OpenAI's retirement date for {} in Codex is {}, so this shim serves {} in its place.",
+            self.id, self.on, self.successor
+        )
     }
 }
 
@@ -81,6 +142,8 @@ pub(super) struct Config {
     pub cli: PathBuf,
     pub cwd: Option<PathBuf>,
     pub model: String,
+    /// The retired model the settings still name, which `model` replaces.
+    pub retired: Option<Retired>,
     pub host: String,
     pub port: u16,
     pub timeout: Duration,
@@ -97,7 +160,7 @@ impl Config {
     // Serialize only values the shim actually uses, after defaults, overrides
     // and path resolution. Unrelated ops/.env values must never enter this hash.
     pub fn fingerprint(&self) -> String {
-        let values = serde_json::json!([
+        let mut values = serde_json::json!([
             self.kind.name(),
             self.cli,
             self.cwd,
@@ -112,6 +175,11 @@ impl Config {
             self.managed,
             self.log
         ]);
+        // The model alone cannot tell a retired setting from its successor,
+        // and a shim kept running across that edit would keep the old note.
+        if let (Some(gone), Some(list)) = (self.retired, values.as_array_mut()) {
+            list.push(gone.id.into());
+        }
         format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(&values).expect("settings JSON"))
@@ -988,11 +1056,11 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<Option<Config>, String> {
             "model".into(),
             match kind {
                 // >>> extractor catalogue: managed claude default >>>
-                Kind::Claude if managed => "claude-opus-5-5",
+                Kind::Claude if managed => "claude-opus-5-6",
                 // <<< extractor catalogue: managed claude default <<<
                 Kind::Claude => "claude-sonnet-5",
                 // >>> extractor catalogue: codex default >>>
-                Kind::Codex => "gpt-5.6-terra",
+                Kind::Codex => "gpt-6.1-terra",
                 // <<< extractor catalogue: codex default <<<
             }
             .into(),
@@ -1120,11 +1188,13 @@ pub(super) fn parse(args: Vec<OsString>) -> Result<Option<Config>, String> {
             PathBuf::from(s)
         }
     });
+    let retired = Retired::find(&vals["model"]);
     Ok(Some(Config {
         kind,
         cli,
         cwd,
-        model: vals["model"].clone(),
+        model: kind.resolve_model(None, &vals["model"]),
+        retired,
         host: vals["host"].clone(),
         port,
         timeout,
@@ -1791,5 +1861,93 @@ mod cli_lookup_tests {
         );
         found.localappdata = Some("relative".into());
         assert!(locate_cli("codex", None, Kind::Codex, &found).is_err());
+    }
+}
+
+#[cfg(test)]
+mod retired_model_tests {
+    use super::{Config, Kind, Retired, parse};
+    use std::{ffi::OsString, fs};
+
+    fn codex(args: &[&str]) -> Config {
+        let mut args: Vec<OsString> = args.iter().map(Into::into).collect();
+        args.insert(0, "codex".into());
+        args.extend([
+            "--cli".into(),
+            std::env::current_exe().unwrap().into_os_string(),
+        ]);
+        parse(args).unwrap().unwrap()
+    }
+
+    /// Every way a stored or passed model reaches a provider: a request
+    /// (the Console's override, a judge), a flag, and the settings file a
+    /// unit or task starts the shim with.
+    #[test]
+    fn a_retired_model_is_served_by_its_successor_wherever_it_is_set() {
+        for (gone, successor) in [
+            ("gpt-5.6-terra", "gpt-6.1-terra"),
+            ("gpt-5.6-sol", "gpt-6.2-sol"),
+        ] {
+            assert_eq!(
+                Kind::Codex.resolve_model(Some(gone), "gpt-6-luna"),
+                successor
+            );
+            let flag = codex(&["--model", gone]);
+            assert_eq!(flag.model, successor);
+            assert_eq!(flag.retired, Retired::find(gone));
+            let env = std::env::temp_dir().join(format!("pl-retired-{}.env", uuid::Uuid::new_v4()));
+            fs::write(&env, format!("PSEUDOLIFE_CODEX_SHIM_MODEL={gone}\n")).unwrap();
+            let stored = codex(&["--env-file", env.to_str().unwrap()]);
+            // Nothing stored is rewritten.
+            assert_eq!(
+                fs::read_to_string(&env).unwrap(),
+                format!("PSEUDOLIFE_CODEX_SHIM_MODEL={gone}\n")
+            );
+            let _ = fs::remove_file(&env);
+            assert_eq!(stored.model, successor);
+            // A request that names no concrete model gets the same one.
+            assert_eq!(
+                Kind::Codex.resolve_model(Some("extractor"), &stored.model),
+                successor
+            );
+        }
+    }
+
+    #[test]
+    fn a_successor_is_listed_and_no_retired_model_is() {
+        for gone in Retired::all() {
+            assert!(Kind::Codex.models().contains(&gone.successor));
+            assert!(!Kind::Codex.models().contains(&gone.id));
+            assert!(Retired::find(gone.successor).is_none(), "a chain");
+        }
+    }
+
+    #[test]
+    fn every_other_model_is_served_as_named() {
+        for model in [
+            "gpt-5.6-luna",
+            "gpt-6.1-terra",
+            "gpt-5.6-terra-mini",
+            "codex-mini",
+        ] {
+            assert_eq!(Kind::Codex.resolve_model(Some(model), "gpt-6-luna"), model);
+        }
+        let live = codex(&[]);
+        assert_eq!((live.model.as_str(), live.retired), ("gpt-6.1-terra", None));
+    }
+
+    /// An installer keeps a running shim whose settings match. A retired
+    /// setting and its successor serve the same model but not the same note,
+    /// so they must not match; the same setting twice must.
+    #[test]
+    fn a_retired_setting_and_its_successor_are_different_settings() {
+        let retired = codex(&["--model", "gpt-5.6-terra"]);
+        let successor = codex(&["--model", "gpt-6.1-terra"]);
+        assert_eq!(retired.model, successor.model);
+        assert_ne!(retired.fingerprint(), successor.fingerprint());
+        assert_eq!(
+            retired.fingerprint(),
+            codex(&["--model", "gpt-5.6-terra"]).fingerprint()
+        );
     }
 }

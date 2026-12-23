@@ -126,7 +126,7 @@ export interface DreamStatus {
    *  null while dreams are healthy. */
   stall_line?: string | null;
   extractor_mode?: string;
-  primary_healthy?: boolean;
+  primary_healthy?: boolean | null;
   error?: string;
   detail?: string;
 }

@@ -546,13 +546,13 @@ pub(crate) fn evidence(v: &Value) -> Value {
 }
 
 /// `observed_model(extractor)`: a launch-default alias asks the endpoint
-/// (`fetch_served_model`); any other name reports its last served model.
+/// (`Compat::served_model`); any other name reports its last served model.
 pub(crate) async fn observed_model(ex: &Compat, served: Option<&str>) -> Option<String> {
     if !ex.base_url.is_empty()
         && matches!(ex.model.as_str(), "extractor" | "bench" | "judge")
         && !crate::mutants::active("mcp-dream-judge-alias-unprobed")
     {
-        return crate::dream::extractor::fetch_served_model(&ex.base_url).await;
+        return ex.served_model().await;
     }
     served.map(str::to_string)
 }

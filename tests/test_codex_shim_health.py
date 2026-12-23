@@ -44,18 +44,18 @@ def test_parse_args_defaults_to_terra_on_its_own_port():
     # (distill_datagen_events.py); the shims must run side by side.
     args = shim._parse_args([])
     assert args.port == 8086
-    assert args.model == "gpt-5.6-terra"
+    assert args.model == "gpt-6.1-terra"
     assert args.host == "127.0.0.1"
 
 
 def test_argv_reads_prompt_from_stdin_as_json_events():
     # `codex exec -` takes the prompt on stdin; --json gives an explicit
     # event contract instead of trusting bare stdout to be banner-free.
-    argv = shim.CodexCli(Path("codex"), "gpt-5.6-terra", 30.0)._argv(None)
+    argv = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)._argv(None)
     assert argv[1] == "exec"
     assert "-" in argv
     assert "--json" in argv
-    assert argv[argv.index("--model") + 1] == "gpt-5.6-terra"
+    assert argv[argv.index("--model") + 1] == "gpt-6.1-terra"
 
 
 def test_argv_disables_agent_tools_for_a_pure_completion():
@@ -90,16 +90,62 @@ def test_argv_isolates_the_call_from_the_hosts_codex_config():
 def test_resolve_model_per_request_override_mirrors_claude_shim():
     # The Console Dreamer card switches the dreamer live by naming a concrete
     # model in the request; endpoint aliases keep the launch default.
-    assert shim.resolve_model("gpt-5.6-sol", "gpt-5.6-terra") == "gpt-5.6-sol"
-    assert shim.resolve_model("codex-mini", "gpt-5.6-terra") == "codex-mini"
+    assert shim.resolve_model("gpt-6.2-sol", "gpt-6.1-terra") == "gpt-6.2-sol"
+    assert shim.resolve_model("codex-mini", "gpt-6.1-terra") == "codex-mini"
     for alias in ("extractor", "bench", "", None, "claude-opus-5"):
-        assert shim.resolve_model(alias, "gpt-5.6-terra") == "gpt-5.6-terra"
+        assert shim.resolve_model(alias, "gpt-6.1-terra") == "gpt-6.1-terra"
+
+
+def test_a_retired_model_is_served_by_its_successor_and_said(capsys):
+    # OpenAI's retirement date for both is 23 December 2026: a request, the
+    # Console's override or a stored launch model that still names one gets
+    # its successor, and the log, /health and /models say so in one sentence.
+    for gone, successor in (("gpt-5.6-terra", "gpt-6.1-terra"),
+                            ("gpt-5.6-sol", "gpt-6.2-sol")):
+        assert shim.resolve_model(gone, "gpt-6-luna") == successor
+        assert shim.resolve_model("extractor", gone) == successor
+        cli = shim.CodexCli(Path("codex"), gone, 30.0)
+        assert (cli.model, cli.retired) == (successor, gone)
+        note = shim.retired_note(gone)
+        assert gone in note and successor in note and "23 December 2026" in note
+        assert cli.noted({"status": "ok"}) == {"status": "ok", "note": note}
+    # Named by a request alone (a judge's model): /health says so, and nothing
+    # is logged on the request's way to the successor.
+    live = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)
+    for model in (None, "extractor", "gpt-6.2-sol"):
+        live.note_retired_request(model)
+    assert live.retired is None and live.noted({"status": "ok"}) == {"status": "ok"}
+    capsys.readouterr()
+    live.note_retired_request("gpt-5.6-sol")
+    live.note_retired_request("gpt-5.6-sol")
+    note = shim.retired_note("gpt-5.6-sol")
+    assert capsys.readouterr().out == ""
+    assert live.noted({"status": "ok"}) == {"status": "ok", "note": note}
+
+
+def test_a_log_nobody_reads_does_not_fail_the_request_it_describes(monkeypatch):
+    # The call's own log line comes before its reply is returned: with the
+    # shim's stdout gone, a good reply was lost to an HTTP 500.
+    class Gone:
+        def write(self, _text):
+            raise BrokenPipeError
+
+        def flush(self):
+            raise BrokenPipeError
+
+    cli = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)
+    _stub_run(cli, stdout=b'{"type":"item.completed","item":'
+                          b'{"type":"agent_message","text":"ok"}}')
+    monkeypatch.setattr(shim.sys, "stdout", Gone())
+    cli.note_retired_request("gpt-5.6-sol")
+    assert cli.chat("sys", "hi", model="gpt-6.2-sol") == "ok"
+    assert cli.noted({"status": "ok"})["note"] == shim.retired_note("gpt-5.6-sol")
 
 
 def test_chat_threads_the_per_request_model_into_argv():
     # Without this, the card's override would flip the response's model echo
     # while every real call still ran the launch default.
-    cli = shim.CodexCli(Path("codex"), "gpt-5.6-terra", 30.0)
+    cli = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)
     seen = _stub_run(cli, stdout=b'{"type":"item.completed","item":'
                                  b'{"type":"agent_message","text":"ok"}}')
     cli.chat("sys", "hi", model="gpt-5.6-luna")
@@ -107,7 +153,7 @@ def test_chat_threads_the_per_request_model_into_argv():
     assert argv[argv.index("--model") + 1] == "gpt-5.6-luna"
     cli.chat("sys", "hi")
     argv = seen["argv"]
-    assert argv[argv.index("--model") + 1] == "gpt-5.6-terra"
+    assert argv[argv.index("--model") + 1] == "gpt-6.1-terra"
 
 
 def test_argv_installs_system_prompt_as_model_instructions(tmp_path):
@@ -333,7 +379,7 @@ def test_models_listing_leads_with_the_launch_model():
 def test_chat_completions_round_trips_the_resolved_model(monkeypatch):
     # A concrete gpt-* in the request must reach chat() AND be echoed in the
     # response's model field (the Console card reads the echo).
-    cli = shim.CodexCli(Path("codex"), "gpt-5.6-terra", 30.0)
+    cli = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)
     seen = {}
 
     def _chat(system, user, model=None, effort=None):
@@ -344,15 +390,15 @@ def test_chat_completions_round_trips_the_resolved_model(monkeypatch):
     try:
         req = urllib.request.Request(
             f"{base}/v1/chat/completions",
-            data=json.dumps({"model": "gpt-5.6-sol", "messages": [
+            data=json.dumps({"model": "gpt-6.2-sol", "messages": [
                 {"role": "user", "content": "hi"}]}).encode(),
             headers={"content-type": "application/json"})
         with urllib.request.urlopen(req) as r:
             out = json.load(r)
     finally:
         srv.shutdown()
-    assert seen["model"] == "gpt-5.6-sol"
-    assert out["model"] == "gpt-5.6-sol"
+    assert seen["model"] == "gpt-6.2-sol"
+    assert out["model"] == "gpt-6.2-sol"
     assert out["choices"][0]["message"]["content"] == "pong"
 
 
@@ -422,7 +468,7 @@ _OK_STREAM = (b'{"type":"item.completed","item":'
 def test_chat_threads_reasoning_effort_into_argv():
     # Request effort wins over the launch default (mirrors resolve_model's
     # precedence for the model).
-    cli = shim.CodexCli(Path("codex"), "gpt-5.6-terra", 30.0,
+    cli = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0,
                         reasoning_effort="medium")
     seen = _stub_run(cli, stdout=_OK_STREAM)
     cli.chat("sys", "hi", effort="high")
@@ -434,7 +480,7 @@ def test_chat_threads_reasoning_effort_into_argv():
 def test_no_effort_omits_the_config_key():
     # Unset everywhere: the key is never passed, so the CLI runs at its own
     # per-model default (the host config.toml is not loaded).
-    cli = shim.CodexCli(Path("codex"), "gpt-5.6-terra", 30.0)
+    cli = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)
     seen = _stub_run(cli, stdout=_OK_STREAM)
     cli.chat("sys", "hi")
     assert not any("model_reasoning_effort" in a for a in seen["argv"])
@@ -443,7 +489,7 @@ def test_no_effort_omits_the_config_key():
 def test_chat_completions_thread_reasoning_effort(monkeypatch):
     # The daemon's extra_body lands the field in the request JSON; the
     # handler must hand it to chat() or the knob silently does nothing.
-    cli = shim.CodexCli(Path("codex"), "gpt-5.6-terra", 30.0)
+    cli = shim.CodexCli(Path("codex"), "gpt-6.1-terra", 30.0)
     seen = {}
 
     def _chat(system, user, model=None, effort=None):
