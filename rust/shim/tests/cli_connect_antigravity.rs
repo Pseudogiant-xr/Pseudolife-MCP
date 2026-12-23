@@ -1030,8 +1030,7 @@ fn a_file_the_installers_rewrite_is_copied_and_never_named() {
         let home = Home::with_antigravity();
         let own = home.token("own.token", "another");
         home.install("http://127.0.0.1:9", &own);
-        std::os::unix::fs::symlink(&own, home.0.join(".pseudolife-mcp/claude-code.token"))
-            .unwrap();
+        std::os::unix::fs::symlink(&own, home.0.join(".pseudolife-mcp/claude-code.token")).unwrap();
         let before = std::fs::read(home.config()).unwrap();
         let left = home.connect(&bank.url, &["--yes"]);
         exits(&left, 3);
