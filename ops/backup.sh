@@ -60,6 +60,8 @@ done
 case "$MIRROR_KEEP" in
     ''|*[!0-9]*) echo "--mirror-keep must be a non-negative integer" >&2; exit 2 ;;
 esac
+# As a decimal, also with leading zeros; ten digits are more than any mirror holds.
+if [[ $MIRROR_KEEP =~ ^0*([0-9]{0,9})$ ]]; then MIRROR_KEEP=$((10#0${BASH_REMATCH[1]})); else MIRROR_KEEP=999999999; fi
 # Asked of the find that will use it, before anything is written.
 if [[ $KEEP_DAYS =~ ^[[:space:]]*- ]] || ! find / -maxdepth 0 -mtime +"$KEEP_DAYS" > /dev/null 2>&1; then
     echo "--keep-days must be a number of days (on macOS a whole number), 0 or more, got '$KEEP_DAYS'" >&2; exit 2
@@ -162,6 +164,7 @@ manifest_usable() { # $1 = manifest file
 candidates=""
 legacy=""
 list_failures=""
+orphans=0
 # Stamp-shaped names only: a tagged artifact (a migration cutover dump)
 # sorts above every date stamp and is not a routine backup.
 legacy_re='^pseudolife_memory-[0-9]{8}-[0-9]{6}\.sql\.gz$'
@@ -173,9 +176,12 @@ for d in "$OUT_DIR" ${MIRROR_DIR:+"$MIRROR_DIR"}; do
         continue
     fi
     for f in "$d"/pseudolife_manifest-*.json; do
-        # On the mirror only beside its dump: a copy that failed can leave it alone.
+        # On the mirror a manifest can stand without its dump, after a copy that
+        # failed or during one. It is history then, but no baseline.
         n="${f##*/pseudolife_manifest-}"
-        [ "$d" = "$OUT_DIR" ] || [ -f "$d/pseudolife_memory-${n%.json}.sql.gz" ] || continue
+        if [ "$d" != "$OUT_DIR" ] && [ -f "$f" ] && [ ! -f "$d/pseudolife_memory-${n%.json}.sql.gz" ]; then
+            orphans=$((orphans + 1)); continue
+        fi
         if [ -f "$f" ]; then candidates="$candidates$(basename "$f")"$'\t'"$f"$'\n'; fi
     done
     for f in "$d"/pseudolife_memory-*.sql.gz; do
@@ -212,6 +218,7 @@ if [ "$n_candidates" -eq 0 ]; then
         unusable="${unusable:+$unusable, }$name"
     done < <(printf '%s' "$legacy" | sort -t $'\t' -k1,1 -r -s)
 fi
+n_history=$((n_history + orphans))
 [ -z "$unusable" ] || echo "WARNING: skipped unusable backup baseline(s): $unusable" >&2
 baseline_count() { # $1 = table
     if [ -n "$baseline_scan" ]; then scan_count "$baseline_scan" "$1"
@@ -280,7 +287,7 @@ fi
 state_out="$OUT_DIR/pseudolife_state-$stamp.tgz"
 state_tmp="/tmp/pl_state-$stamp.tgz"
 if docker exec "$DAEMON_CONTAINER" sh -c "tar czf $state_tmp -C /data ." \
-    && docker cp "$DAEMON_CONTAINER:$state_tmp" "$state_out" \
+    && { docker cp "$DAEMON_CONTAINER:$state_tmp" "$state_out" || { rm -f "$state_out"; false; }; } \
     && docker exec "$DAEMON_CONTAINER" rm -f "$state_tmp" \
     && [ -s "$state_out" ]; then
     echo "State volume -> $state_out"
@@ -309,28 +316,31 @@ if [ -n "$MIRROR_DIR" ]; then
         { [ -f "$MIRROR_DIR/$2" ] && [ "$(wc -c < "$MIRROR_DIR/$2")" -eq "$(wc -c < "$1")" ]; } 2>/dev/null
     }
     renamed() { whole "$1" "$2" && [ ! -e "$MIRROR_DIR/$2.part" ]; }
-    clear_old_parts() { # what a killed run left: exactly our names, from an earlier day by our own clock
-        local f day
+    clear_old_parts() { # what a killed run left: exactly our names, from before yesterday by our own clock
+        local f day yesterday # a run that began before midnight may still be copying
+        yesterday="$(date -d yesterday +%Y%m%d 2>/dev/null || date -v-1d +%Y%m%d 2>/dev/null || echo 0)"
         local part_re='^pseudolife_(memory-[0-9]{8}-[0-9]{6}\.sql\.gz|state-[0-9]{8}-[0-9]{6}\.tgz|manifest-[0-9]{8}-[0-9]{6}\.json)\.part$'
         for f in "$MIRROR_DIR"/pseudolife_*.part; do
             if [[ ${f##*/} =~ $part_re ]]; then
                 day="${f##*/pseudolife_}"; day="${day#*-}"; day="${day%%-*}"
-                [ "$day" -ge "${stamp%-*}" ] || rm -f "$f" 2>/dev/null || true
+                [ "$day" -ge "$yesterday" ] || rm -f "$f" 2>/dev/null || true
             fi
         done
     }
     same_folder=0
+    why="" # what stopped this run on the mirror
     mirror_the_set() { # non-zero when the set could not be confirmed on the mirror
         local a n wait
-        mkdir -p "$MIRROR_DIR" 2>/dev/null || return 1
+        why="$(mkdir -p "$MIRROR_DIR" 2>&1)" || return 1
         # The backup folder itself, under whatever path, shows the first file at once.
         n="$(basename "$out").part"
-        { : > "$MIRROR_DIR/$n"; } 2>/dev/null || return 1
+        why="$({ true > "$MIRROR_DIR/$n"; } 2>&1)" || return 1
         if [ -e "$OUT_DIR/$n" ]; then same_folder=1; return 1; fi
         if [ "$NO_ROTATE" -eq 0 ]; then clear_old_parts; fi
         for a in "${mirror_set[@]}"; do
             n="$(basename "$a").part"
-            cp "$a" "$MIRROR_DIR/$n" 2>/dev/null && whole "$a" "$n" || return 1
+            why="$(cp "$a" "$MIRROR_DIR/$n" 2>&1)" || return 1
+            whole "$a" "$n" || { why="the copy $n is not complete"; return 1; }
         done
         for a in "${mirror_set[@]}"; do
             n="$(basename "$a")"
@@ -339,10 +349,10 @@ if [ -n "$MIRROR_DIR" ]; then
             # sync client can hold a new file for some seconds.
             for wait in 0 2 8; do
                 sleep "$wait"
-                mv -f "$MIRROR_DIR/$n.part" "$MIRROR_DIR/$n" 2>/dev/null || true
+                why="$(mv -f "$MIRROR_DIR/$n.part" "$MIRROR_DIR/$n" 2>&1)" || true
                 if renamed "$a" "$n"; then break; fi
             done
-            renamed "$a" "$n" || return 1
+            renamed "$a" "$n" || { why="could not rename $n.part${why:+ ($why)}"; return 1; }
             echo "Mirrored to $MIRROR_DIR/$n"
         done
     }
@@ -380,7 +390,9 @@ if [ -n "$MIRROR_DIR" ]; then
             echo "WARNING: the mirror $MIRROR_DIR is the backup folder itself; nothing was mirrored" >&2
         else
             newest="$(ls -1 "$MIRROR_DIR" 2>/dev/null | grep -E "$legacy_re" | sort | tail -n 1 || true)"
-            echo "WARNING: backup mirror failed (primary backup is safe): this run's files could not be confirmed in $MIRROR_DIR. No older backup was removed there; its newest dump is ${newest:-unknown}." >&2
+            # With its size: a broken copy of an older version keeps its name.
+            [ -z "$newest" ] || newest="$newest ($(wc -c < "$MIRROR_DIR/$newest" 2>/dev/null | tr -d ' ' || true) bytes)"
+            echo "WARNING: backup mirror failed (primary backup is safe): ${why:-no error was reported}. This run's files could not be confirmed in $MIRROR_DIR. No older backup was removed there; its newest dump is ${newest:-unknown}." >&2
         fi
     fi
 fi

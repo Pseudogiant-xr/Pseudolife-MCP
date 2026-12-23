@@ -5403,12 +5403,13 @@ documents since v57, are in Postgres).
   name (such as a migration's `pg18cut`), which sort above a date, the mirror
   holds one more than N until you move or delete such a dump.
   The files are copied with `.part` at the end of their names, checked and
-  then renamed, the dump last, so a dump under its normal name is complete
-  and the mirror must allow renaming. A run that fails there (a full drive, a
-  share that drops out) prints a warning, removes no older backup and still
-  exits 0, because the backup in `data\backups\` is safe. With no room for
-  one more backup, every run warns until you free some space. A mirror that
-  is the backup folder itself is skipped.
+  then renamed, the dump last, so the mirror must allow renaming. A run that
+  fails there (a full drive, a share that drops out) prints a warning with
+  the reason, removes no older backup and still exits 0, because the backup in
+  `data\backups\` is safe. With no room for one more backup, every run warns
+  until you free some space. A broken copy left by an earlier version keeps
+  its normal name and shows by its size; you can delete it. A mirror that is
+  the backup folder itself is skipped.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add

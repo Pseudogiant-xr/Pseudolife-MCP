@@ -58,6 +58,8 @@ $ErrorActionPreference = "Stop"
 $days = if ("$KeepDays".Trim()) { $KeepDays -as [double] }
 if (-not ($null -ne $days -and $days -ge 0)) { throw "-KeepDays must be a number of days, 0 or more, got '$KeepDays'" }
 $KeepDays = $days
+# Further back than dates go, no file is old enough.
+$cutoff = try { (Get-Date).AddDays(-$KeepDays) } catch { [datetime]::MinValue }
 $count = if ("$MirrorKeep".Trim()) { $MirrorKeep -as [double] }
 if (-not ($null -ne $count -and $count -ge 0 -and $count -le 10000 -and $count -eq [math]::Floor($count))) {
     throw "-MirrorKeep (or PSEUDOLIFE_BACKUP_MIRROR_KEEP) must be a whole number from 0 to 10000, got '$MirrorKeep'"
@@ -189,6 +191,7 @@ if ($MirrorDir -and (Test-Path -LiteralPath $MirrorDir)) { $searchDirs += $Mirro
 $candidates = @()
 $legacyDumps = @()
 $listFailures = @()
+$orphans = 0
 foreach ($d in $searchDirs) {
     try {
         $files = @(Get-ChildItem -LiteralPath $d -File)
@@ -197,9 +200,16 @@ foreach ($d in $searchDirs) {
         $listFailures += $d
         continue
     }
-    # On the mirror only beside its dump: a copy that failed can leave it alone.
-    $candidates += @($files | Where-Object { $_.Name -like "pseudolife_manifest-*.json" -and ($d -eq $OutDir -or
-                $files.Name -contains ($_.Name -replace '^pseudolife_manifest-(.*)\.json$', 'pseudolife_memory-$1.sql.gz')) })
+    $manifests = @($files | Where-Object { $_.Name -like "pseudolife_manifest-*.json" })
+    if ($d -ne $OutDir) {
+        # On the mirror a manifest can stand without its dump, after a copy
+        # that failed or during one. It is history then, but no baseline.
+        $paired = @($manifests | Where-Object {
+                $files.Name -contains ($_.Name -replace '^pseudolife_manifest-(.*)\.json$', 'pseudolife_memory-$1.sql.gz') })
+        $orphans += $manifests.Count - $paired.Count
+        $manifests = $paired
+    }
+    $candidates += $manifests
     # Stamp-shaped names only: a tagged artifact (a migration cutover dump)
     # sorts above every date stamp and is not a routine backup.
     $legacyDumps += @($files | Where-Object {
@@ -229,7 +239,7 @@ if ($candidates.Count -eq 0) {
     }
 }
 if ($unusable) { Write-Warning ("skipped unusable backup baseline(s): " + ($unusable -join ", ")) }
-$history = $candidates.Count + $(if ($candidates.Count -eq 0) { $legacyDumps.Count } else { 0 })
+$history = $orphans + $candidates.Count + $(if ($candidates.Count -eq 0) { $legacyDumps.Count } else { 0 })
 $blind = (-not $baseline) -and ($history -gt 0 -or $listFailures.Count -gt 0)
 $drops = @()
 if ($baseline) {
@@ -287,6 +297,10 @@ try {
     docker exec $DaemonContainer sh -c "tar czf $stateTmp -C /data ."
     if ($LASTEXITCODE -ne 0) { throw "tar failed inside container $DaemonContainer" }
     docker cp "${DaemonContainer}:$stateTmp" $stateOut
+    if ($LASTEXITCODE -ne 0) {
+        Remove-Item -LiteralPath $stateOut -Force -ErrorAction SilentlyContinue # a piece of an archive is none
+        throw "docker cp from $DaemonContainer failed"
+    }
     docker exec $DaemonContainer rm -f $stateTmp
     if (-not (Test-Path $stateOut) -or (Get-Item $stateOut).Length -eq 0) {
         throw "state artifact missing or empty: $stateOut"
@@ -307,7 +321,7 @@ if ($rotation -ne "held" -and -not $NoRotate) {
     foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_memory-*.sql.gz.part",
                      "pseudolife_state-*.tgz", "pseudolife_manifest-*.json") {
         Get-ChildItem $OutDir -Filter $pat |
-            Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
+            Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt $cutoff } |
             Remove-Item -Force
     }
 }
@@ -334,11 +348,13 @@ if ($MirrorDir) {
         $sameFolder = Test-Path -LiteralPath "$out.part"
         if ($sameFolder) { throw "the mirror is the backup folder itself" }
         if (-not $NoRotate) {
-            # What a killed run left: exactly our names, from an earlier day by our own clock.
+            # What a killed run left: exactly our names, from before yesterday by our own
+            # clock, because a run that began before midnight may still be copying.
+            $yesterday = [int](Get-Date).AddDays(-1).ToString("yyyyMMdd", [Globalization.CultureInfo]::InvariantCulture)
             $partName = '^pseudolife_(?:memory-(\d{8})-\d{6}\.sql\.gz|state-(\d{8})-\d{6}\.tgz|manifest-(\d{8})-\d{6}\.json)\.part$'
             try {
                 Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_*.part" |
-                    Where-Object { $_.Name -match $partName -and [int]"$($Matches[1])$($Matches[2])$($Matches[3])" -lt [int]$stamp.Substring(0, 8) } |
+                    Where-Object { $_.Name -match $partName -and [int]"$($Matches[1])$($Matches[2])$($Matches[3])" -lt $yesterday } |
                     Remove-Item -Force -ErrorAction SilentlyContinue
             } catch { } # they only take space
         }
@@ -372,7 +388,9 @@ if ($MirrorDir) {
         } else {
             $newest = try {
                 (Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_memory-*.sql.gz" |
-                    Where-Object { $_.Name -match '^pseudolife_memory-\d{8}-\d{6}\.sql\.gz$' } | Sort-Object Name | Select-Object -Last 1).Name
+                    Where-Object { $_.Name -match '^pseudolife_memory-\d{8}-\d{6}\.sql\.gz$' } | Sort-Object Name | Select-Object -Last 1 |
+                    # With its size: a broken copy of an older version keeps its name.
+                    ForEach-Object { "$($_.Name) ($($_.Length) bytes)" })
             } catch { }
             if (-not $newest) { $newest = "unknown" }
             Write-Warning ("backup mirror failed (primary backup is safe): $reason. This run's files could not be " +
@@ -387,7 +405,7 @@ if ($MirrorDir) {
                 $older = if ($MirrorKeep -gt 0) {
                     $older | Sort-Object Name -Descending | Select-Object -Skip $MirrorKeep
                 } else {
-                    $older | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) }
+                    $older | Where-Object { $_.LastWriteTime -lt $cutoff }
                 }
                 foreach ($f in @($older)) {
                     if ($f.Name -like $own) { continue }
