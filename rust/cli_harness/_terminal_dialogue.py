@@ -10,6 +10,7 @@ of its own (Windows, through ``_windows_pair_console.py``) and plays steps:
 * ``{"called": action}``: wait until the fixture recorded that call;
 * ``{"interrupt": true}``: Ctrl-C; ``{"end": true}``: end of input (POSIX).
 
+``readonly`` gives the command its input without the right to write to it.
 It returns ``{"exit_code", "screen"}`` once the command has ended.
 """
 from __future__ import annotations
@@ -63,11 +64,11 @@ def play(steps, state: Path, *, screen, send, interrupt, end, alive) -> None:
                 time.sleep(0.02)
 
 
-def talk(command, env, steps, state: Path, folder: Path) -> dict:
-    return (_windows if os.name == "nt" else _posix)(command, env, steps, state, folder)
+def talk(command, env, steps, state: Path, folder: Path, readonly: bool = False) -> dict:
+    return (_windows if os.name == "nt" else _posix)(command, env, steps, state, folder, readonly)
 
 
-def _posix(command, env, steps, state, _folder):
+def _posix(command, env, steps, state, _folder, readonly):
     import pty
     import signal
     import threading
@@ -84,7 +85,9 @@ def _posix(command, env, steps, state, _folder):
                 return
             text.extend(chunk)
 
-    process = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave, env=env)
+    stdin = os.open(os.ttyname(slave), os.O_RDONLY | os.O_NOCTTY) if readonly else os.dup(slave)
+    process = subprocess.Popen(command, stdin=stdin, stdout=slave, stderr=slave, env=env)
+    os.close(stdin)
     os.close(slave)
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
@@ -108,9 +111,9 @@ def _posix(command, env, steps, state, _folder):
         os.close(master)
 
 
-def _windows(command, env, steps, state, folder):
+def _windows(command, env, steps, state, folder, readonly):
     script = folder / "dialogue.json"
-    script.write_text(json.dumps({"steps": steps, "state": str(state)}), encoding="utf-8")
+    script.write_text(json.dumps({"steps": steps, "state": str(state), "readonly": readonly}), encoding="utf-8")
     result = folder / "dialogue-result.json"
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW

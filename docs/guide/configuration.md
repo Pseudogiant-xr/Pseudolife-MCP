@@ -1591,9 +1591,9 @@ publishes. With two such containers it prints one ready command for each. Every
 step then uses only that container; `--container <name>` and `--port` choose
 for yourself. It reads and writes the daemon's config and the bank from the
 daemon's own environment (inside the container on the Docker tier). It needs a
-bearer only for the sign-in part of the link and takes the one in its own
-environment, else the container's; with neither, the page asks you to sign in
-another way first. A stopped daemon, or a computer that runs none, gets a
+bearer of the owner's only for the sign-in part of the link, and takes the one
+in its own environment, else the container's; with neither, the page asks you
+to sign in first, as the owner of the bank. A stopped daemon, or a computer that runs none, gets a
 message with the next command.
 
 `pseudolife-mcp doctor` reports the state in its `maintainer_passkeys`

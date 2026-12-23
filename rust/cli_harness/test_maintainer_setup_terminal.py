@@ -64,6 +64,8 @@ a = a[1:]
 if a == ["setup", "--host-state"]:
     print(json.dumps({"config_path": "/data/config.yaml", "rp_id": "localhost", "origin": state["origin"],
                       "problem": None, "keys": state["keys"], "codes": state["codes"], "keys_error": None}))
+elif a == ["setup", "--host-owner"] and not state.get("old_image"):
+    print(json.dumps({"owner": state.get("container_owner", True)}))
 elif a[:2] == ["setup", "--host-reject"] and not state.get("old_image"):
     if state.pop("yes_first", False):  # another window's yes got there first
         for k in state["keys"]: k["state"] = "active"
@@ -150,10 +152,10 @@ class Host:
     def __exit__(self, *_):
         self.daemon.close()
 
-    def talk(self, *steps):
+    def talk(self, *steps, readonly=False):
         """The conversation; the whole screen on one line, and the exit code."""
         result = talk([self.candidate, "maintainer", "setup", *self.arguments], self.env, list(steps),
-                      self.state, self.folder)
+                      self.state, self.folder, readonly)
         return result["exit_code"], result["screen"].replace("\n", "")
 
     def now(self):
@@ -184,16 +186,17 @@ def test_one_link_one_question_and_done(tmp_path):
         assert len(host.calls("enrol-code")) == 1
 
 
+@pytest.mark.parametrize("readonly", [False, True], ids=["usual", "input-without-write-right"])
 @pytest.mark.parametrize("early", ["y", "n"])
-def test_what_was_typed_before_the_question_appeared_never_answers_it(tmp_path, early):
+def test_what_was_typed_before_the_question_appeared_never_answers_it(tmp_path, early, readonly):
     """The first question of a run comes after several silent calls: a person
     who types meanwhile has not seen the key."""
     with Host(tmp_path, keys=[key()]) as host:
         code, screen = host.talk({"send": early}, {"send": early}, {"expect": ASK}, {"send": ""},
-                                 {"expect": ASK, "times": 2}, {"interrupt": True})
+                                 {"expect": ASK, "times": 2}, {"interrupt": True}, readonly=readonly)
         assert code == 130, screen
         assert host.calls() == [] and host.now()["keys"][0]["state"] == "pending"
-    if early == "n":
+    if early == "n" or readonly:
         return
     with Host(tmp_path, "--replace", keys=[active()]) as host:
         code, screen = host.talk({"send": early}, {"expect": "[y/N]:"}, {"send": ""})
@@ -342,14 +345,38 @@ def test_the_containers_own_bearer_signs_in_when_the_host_has_none(tmp_path):
         assert f"code={SIGNIN}&to=settings" in screen and host.calls("console")
 
 
+NOT_OWNER = {"error": "principal_not_allowed", "reason": "not_owner"}
+
+
 def test_a_token_that_is_not_the_owners_makes_no_link(tmp_path):
+    """The board admits this client, so it reads the keys; but a key made after
+    its sign-in would not sign the owner in."""
     with Host(tmp_path) as host:
-        # The daemon admits this client, but not to the owner's keys.
-        host.daemon.routes["/api/maintainer"] = json_body({"error": "principal_not_admitted"}, 403)
+        host.daemon.routes["/api/console/passkey-bind"] = json_body(NOT_OWNER, 403)
         host.daemon.routes["/api/console/link"] = json_body({"code": "XXXX-XXXX-XXXX", "url": ""})
         _, screen = host.talk({"expect": "Waiting for the key."}, {"interrupt": True})
         assert f"code={SIGNIN}&to=settings" in screen and "XXXX" not in screen, screen
         assert host.calls("console")
+        # The owner's own token, with no key made yet to put a challenge to.
+        host.daemon.routes["/api/console/passkey-bind"] = json_body({"error": "maintainer_not_enrolled"}, 409)
+        _, screen = host.talk({"expect": "Waiting for the key."}, {"interrupt": True})
+        assert "code=XXXX-XXXX-XXXX&to=settings" in screen, screen
+
+
+def test_without_any_token_of_the_owners_the_link_says_who_must_sign_in(tmp_path):
+    with Host(tmp_path, container_owner=False) as host:
+        host.daemon.routes["/api/console/passkey-bind"] = json_body(NOT_OWNER, 403)
+        _, screen = host.talk({"expect": "Waiting for the key."}, {"interrupt": True})
+        assert f"/ui/#/signin?to=settings&key={CODE}" in screen, screen
+        assert "sign in as the owner of this bank" in screen and not host.calls("console")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a console tells the end of input only to somebody who reads")
+def test_the_end_of_input_while_waiting_ends_the_command(tmp_path):
+    with Host(tmp_path) as host:
+        code, screen = host.talk({"expect": "Waiting for the key."}, {"end": True})
+        assert code == 4 and "Stopped. Run" in screen, screen
+        assert host.calls("confirm", "reject", "revoke") == []
 
 
 def test_a_daemon_that_never_read_the_address_is_restarted_first(tmp_path):

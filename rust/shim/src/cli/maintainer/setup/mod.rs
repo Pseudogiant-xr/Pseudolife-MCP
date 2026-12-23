@@ -13,7 +13,7 @@ mod tailnet;
 pub(crate) use tailnet::permission_fix as tailscale_permission_fix;
 
 use crate::pg;
-use prompt::{Answer, interactive};
+use prompt::{Answer, Terminal, interactive};
 use serde_json::{Value, json};
 use std::ffi::OsString;
 use system::Tier;
@@ -134,7 +134,7 @@ fn parse(values: &[String]) -> Result<Args> {
     }
     Ok(args)
 }
-async fn consent(args: &Args) -> Result<()> {
+async fn consent(args: &Args, terminal: &mut Terminal) -> Result<()> {
     if args.yes {
         return Ok(());
     }
@@ -144,9 +144,15 @@ async fn consent(args: &Args) -> Result<()> {
             2,
         ));
     }
-    match prompt::ask("Make these changes? [y/N]: ").await {
-        Answer::Line(line) if matches!(line.to_lowercase().as_str(), "y" | "yes") => Ok(()),
-        _ => Err(Error::new("declined; nothing changed", 2)),
+    match terminal.ask("Make these changes? [y/N]: ").await {
+        Ok(Answer::Line(line)) if matches!(line.to_lowercase().as_str(), "y" | "yes") => Ok(()),
+        Ok(_) => Err(Error::new("declined; nothing changed", 2)),
+        Err(error) => Err(Error::new(
+            format!(
+                "this terminal cannot ask ({error}); nothing changed: run this in another terminal, or rerun with --yes"
+            ),
+            2,
+        )),
     }
 }
 
@@ -282,6 +288,11 @@ async fn host(args: &[&str]) -> Result<Value> {
                 json!({"config_path":path,"rp_id":rp,"origin":origin,"problem":problem,"keys":keys,"codes":codes,"keys_error":error}),
             )
         }
+        // Whether this environment's own bearer may make a key that signs in.
+        ["--host-owner"] => {
+            let owner = system::owner(system::PORT, system::own_token().as_deref()).await;
+            Ok(json!({"owner": owner}))
+        }
         // Remove a key only while it waits for its owner's answer.
         ["--host-reject", prefix] => {
             let mut session = session().await?;
@@ -296,7 +307,7 @@ async fn host(args: &[&str]) -> Result<Value> {
             config::write(rp, origin)
         }
         _ => Err(Error::new(
-            "usage: pseudolife-mcp maintainer setup --host-state | --host-write <rp_id> <origin> | --host-reject <prefix>",
+            "usage: pseudolife-mcp maintainer setup --host-state | --host-write <rp_id> <origin> | --host-owner | --host-reject <prefix>",
             2,
         )),
     }
@@ -406,6 +417,7 @@ async fn setup(args: Args, waiting: keys::Waiting) -> Result<u8> {
             "the daemon at {url} does not report \"auth\": true; maintainer passkeys need a daemon that requires a bearer token (an install without --no-token, or PSEUDOLIFE_MCP_TOKEN(S) in its environment)"
         )));
     }
+    let mut terminal = Terminal::new();
     if matches!(tier, Tier::Local) {
         refuse_lite()?;
     }
@@ -505,7 +517,7 @@ async fn setup(args: Args, waiting: keys::Waiting) -> Result<u8> {
         for line in &plan {
             println!("  {line}");
         }
-        consent(&args).await?;
+        consent(&args, &mut terminal).await?;
         if let (Some(https), Some(ts)) = (serve, &ts) {
             tailnet::serve(ts, https, port).await?;
         }
@@ -550,6 +562,7 @@ async fn setup(args: Args, waiting: keys::Waiting) -> Result<u8> {
         port,
         resume,
         waiting,
+        terminal,
     };
     let keys = keys::Keys::read(&state).ok_or_else(|| session.unreadable(&state))?;
     session.run(keys, args.replace, plan.is_empty()).await

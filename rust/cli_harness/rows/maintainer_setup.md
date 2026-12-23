@@ -73,8 +73,10 @@ container that restarts, another window that answers first, wrong codes, a newer
 link, `--replace` with one key and with several, no bearer on the host, and
 containers under other names. Ctrl-C no longer removes a new key: it waits.
 
-Each question is printed first, then discards what the terminal still holds,
-and only then reads, so nothing typed earlier answers it. `n` goes through the
+A question has an answer only when it was printed, what the terminal still held
+was thrown away, and a new line was read after that; if one of the first two
+fails, nothing was asked and nothing is decided. The private `--host-owner`
+tells whether the container's own bearer is the owner's. `n` goes through the
 private `--host-reject <prefix>`, which ends a key only while it is pending, in
 one transaction (`test_maintainer_setup_native.py`, on a disposable bank); an
 image from before it gets a fresh look and then `revoke`.

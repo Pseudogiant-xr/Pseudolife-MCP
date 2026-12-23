@@ -251,27 +251,50 @@ pub(super) fn no_daemon(tier: &Tier, port: u16, resume: &str) -> Error {
     })
 }
 
-/// A one-time sign-in code for the link, as `pseudolife-mcp console` gets
-/// one: with this environment's bearer, else with the one the daemon's
-/// container was given. `None` when neither can: the person then signs in
-/// another way, and the key code still works. Only the code is taken from an
-/// answer, never an address.
-pub(super) async fn signin_code(tier: &Tier, port: u16) -> Option<String> {
-    let url = format!("http://127.0.0.1:{port}");
-    let token = crate::credentials::CredentialProvider::from_environment()
+/// This environment's own bearer.
+pub(super) fn own_token() -> Option<String> {
+    crate::credentials::CredentialProvider::from_environment()
         .ok()
         .and_then(|provider| provider.snapshot().ok())
-        .and_then(|snapshot| snapshot.token().map(str::to_owned));
-    // A client's own token may not be the owner's: a link made with it would
-    // sign the browser in as somebody who may not use keys here.
-    let token = match token {
-        Some(token) => get(&url, "/api/maintainer", Some(&token))
-            .await
-            .is_none_or(|(status, _)| status != 403)
-            .then_some(token),
-        None => None,
-    };
-    if let Some(token) = token {
+        .and_then(|snapshot| snapshot.token().map(str::to_owned))
+}
+
+/// Whether the daemon takes this bearer for the bank owner's, whose keys sign
+/// in to the Console. Being admitted to the board is not enough for that. The
+/// route that binds a key to a sign-in asks exactly this first and answers
+/// 403 for anybody else; an empty body only asks. `None`: it cannot be told,
+/// as with a daemon from before that route.
+pub(super) async fn owner(port: u16, token: Option<&str>) -> Option<bool> {
+    let reply = crate::cli::hook_http::call_json(
+        &format!("http://127.0.0.1:{port}"),
+        "/api/console/passkey-bind",
+        Some(format!("Bearer {}", token?).as_bytes()),
+        Some(b"{}"),
+        Duration::from_secs(10),
+        (Some(65_536), Some(65_536)),
+    )
+    .await
+    .ok()?;
+    match reply.status {
+        403 => Some(false),
+        // A challenge, or no key yet to put one to.
+        200 | 409 => Some(true),
+        _ => None,
+    }
+}
+
+/// A one-time sign-in code for the link, as `pseudolife-mcp console` gets
+/// one: with this environment's bearer, else with the one the daemon's
+/// container was given, and with neither when it is known not to be the
+/// owner's: a key made after such a sign-in would not sign the owner in.
+/// `None`: the person signs in another way, and the key code still works.
+/// Only the code is taken from an answer, never an address.
+pub(super) async fn signin_code(tier: &Tier, port: u16) -> Option<String> {
+    let url = format!("http://127.0.0.1:{port}");
+    let token = own_token();
+    if let Some(token) = token
+        && owner(port, Some(&token)).await != Some(false)
+    {
         let body = serde_json::json!({"origin": url}).to_string();
         let reply = crate::cli::hook_http::call_json(
             &url,
@@ -290,6 +313,12 @@ pub(super) async fn signin_code(tier: &Tier, port: u16) -> Option<String> {
         }
     }
     if matches!(tier, Tier::Local) {
+        return None;
+    }
+    // An image from before `--host-owner` cannot tell: its bearer is used.
+    if let Ok(answer) = host(tier, &["--host-owner"]).await
+        && answer["owner"] == false
+    {
         return None;
     }
     let output = run(
@@ -350,6 +379,7 @@ pub(super) async fn host(tier: &Tier, args: &[&str]) -> Result<Value> {
     let doing = match args[0] {
         "--host-state" => "reading the daemon's config",
         "--host-reject" => "removing the key",
+        "--host-owner" => "asking who the owner is",
         _ => "writing the daemon's config",
     };
     let code = if reading { 4 } else { 5 };

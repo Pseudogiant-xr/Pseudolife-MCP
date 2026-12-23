@@ -10,7 +10,7 @@
 //! closed terminal leaves a waiting key as it is.
 use super::{
     Error, Result,
-    prompt::{self, Answer},
+    prompt::{Answer, Terminal},
     system::{self, Tier},
 };
 use crate::board::identity::hex_hash;
@@ -178,6 +178,7 @@ pub(super) struct Session {
     /// The command that goes on from here, as this run was started.
     pub resume: String,
     pub waiting: Waiting,
+    pub terminal: Terminal,
 }
 
 /// What a printed link came to.
@@ -332,7 +333,21 @@ impl Session {
         }
         println!("  ID     {}", printable(&key.prefix));
         println!("The page where you made it shows the same ID.");
-        let mine = prompt::decide("Is this yours? y uses it, n removes it [y/n]: ").await;
+        let mine = self
+            .terminal
+            .decide("Is this yours? y uses it, n removes it [y/n]: ")
+            .await;
+        let mine = match mine {
+            Ok(mine) => mine,
+            Err(error) => {
+                self.note(None);
+                return Err(Error::refused(format!(
+                    "this terminal cannot ask ({error}). Nothing was decided: {} still waits. Run `{}` in another terminal",
+                    quoted(&key.label),
+                    self.resume
+                )));
+            }
+        };
         let Some(mine) = mine else {
             println!(
                 "\nNothing was decided: {} still waits. Run this again, today or later: {}",
@@ -420,7 +435,8 @@ impl Session {
                 quoted(&key.label)
             );
             let prefix = key.prefix.clone();
-            return match prompt::ask(&question).await {
+            let answer = self.terminal.ask(&question).await;
+            return match self.asked(answer)? {
                 Answer::Line(line) if matches!(line.to_lowercase().as_str(), "y" | "yes") => {
                     self.remove(&["revoke", "--", &prefix]).await?;
                     println!("Removed.");
@@ -447,11 +463,11 @@ impl Session {
             .iter()
             .map(|k| (k.prefix.clone(), quoted(&k.label)))
             .collect();
-        let answer = prompt::ask(
-            "Type its number, or all to remove every key and make a new one. Enter changes nothing: ",
-        )
-        .await;
-        let line = match answer {
+        let answer = self
+            .terminal
+            .ask("Type its number, or all to remove every key and make a new one. Enter changes nothing: ")
+            .await;
+        let line = match self.asked(answer)? {
             Answer::Line(line) => line.to_lowercase(),
             Answer::Closed => String::new(),
         };
@@ -474,6 +490,16 @@ impl Session {
             "Removed {label}. To add a new key: Console, Settings, Your passkeys, Add another device."
         );
         Ok(Some(0))
+    }
+
+    /// `--replace` goes on only from a question that was really asked.
+    fn asked(&self, answer: std::io::Result<Answer>) -> Result<Answer> {
+        answer.map_err(|error| {
+            Error::refused(format!(
+                "this terminal cannot ask ({error}). Nothing changed: run `{} --replace` in another terminal",
+                self.resume
+            ))
+        })
     }
 
     async fn remove(&self, args: &[&str]) -> Result<()> {
@@ -539,7 +565,7 @@ impl Session {
         let mut away = false;
         loop {
             tokio::select! {
-                answer = prompt::next() => match answer {
+                answer = self.terminal.next() => match answer {
                     Answer::Closed => return Ok(Wait::Closed),
                     Answer::Line(_) if offered => return Ok(Wait::NewLink),
                     // Before that an Enter is only an Enter: a new link would
@@ -578,14 +604,15 @@ impl Session {
                 }
                 Look::RunOut if !offered => {
                     offered = true;
-                    prompt::say_fresh("The link has run out. Press Enter for a new one:\n");
+                    self.terminal
+                        .offer("The link has run out. Press Enter for a new one:\n");
                 }
                 Look::Burnt if !offered => {
                     offered = true;
                     println!(
                         "The key code was typed wrong {TRIES} times, so it no longer works. If that was not you, someone else tried."
                     );
-                    prompt::say_fresh("Press Enter for a new link:\n");
+                    self.terminal.offer("Press Enter for a new link:\n");
                 }
                 Look::RunOut | Look::Burnt => {}
             }
@@ -672,7 +699,7 @@ fn link_text(origin: &str, code: &str, signin: Option<&str>, lead: &str) -> Vec<
             "Cannot open it? Go to {origin}/ui/ and type the sign-in code {signin}, then in Settings the key code {code}."
         ),
         None => format!(
-            "Cannot open it? Go to {origin}/ui/, sign in, and type the key code {code} in Settings, Your passkeys."
+            "The page asks you to sign in first: sign in as the owner of this bank. Cannot open the link? Go to {origin}/ui/, sign in, and type the key code {code} in Settings, Your passkeys."
         ),
     });
     if let Some(port) = localhost_port(origin) {
