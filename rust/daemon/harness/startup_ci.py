@@ -150,6 +150,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::members_hint_tests::an_add_beside_a_contained_member_is_tallied",
     "dream::run::members_hint_tests::the_hint_ranks_hydrated_members_by_their_own_embedding",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
+    # Issue #2278: search shows a disputed set as memory_fact_get does.
+    "fact_resolve::hint_tests::a_search_shows_a_contested_set_until_it_is_settled",
     # Issue #2392: a long rewrite's answer stays short through the tool.
     "fact_set::echo_tests::a_long_rewrite_answers_its_kind_and_lengths_through_the_tool",
     # Issue #1516: a merge keeps the folded entity's review rows.
