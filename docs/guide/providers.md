@@ -17,6 +17,7 @@ run.
 | Claude Code | stdio shim / HTTP | SessionStart hook or plugin | UserPromptSubmit hook | `~/.claude/CLAUDE.md` |
 | Claude Desktop | stdio shim (entry written to `claude_desktop_config.json`) | — | — | — (server `instructions` only) |
 | OpenAI Codex | stdio shim / HTTP | SessionStart hook (trust required\*) | UserPromptSubmit hook | `~/.codex/AGENTS.md` |
+| Google Antigravity | stdio shim (entry written to `~/.gemini/config/mcp_config.json`) | none | none | none (server `instructions` only) |
 | Gemini CLI | stdio shim / HTTP | — | — | `~/.gemini/GEMINI.md` |
 | Other MCP agent | stdio / HTTP (pasted config) | — | — | `AGENTS.md` (your path) |
 
@@ -113,8 +114,8 @@ hooks/commands layer. It is the only path that registers the session
 identity with the daemon (SessionStart forwards Claude Code's own
 `session_id`) and closes the episode on SessionEnd. Its `Stop` hook (on by
 default since 2026-09-28, `PSEUDOLIFE_AGENT_WAKE_HOOK=0` turns it off) also
-wakes an idle session when board mail that clears its declared need arrives
-(see
+wakes an idle session when the daemon rings it for board mail, such as mail
+that clears its declared need (see
 [Configuration](configuration.md#waking-an-idle-claude-code-session-the-stop-hook)).
 
 `ops/install-hook.*` is the non-plugin fallback. It installs:
@@ -840,30 +841,8 @@ created); the token itself never goes on the command line.
 > (set `GEMINI_API_KEY`); enterprise Gemini Code Assist licenses keep
 > working unchanged.
 
-If you migrated to **Google Antigravity**, open it once to create
-`~/.gemini/config`. Run the installer with `--client antigravity`
-(`-Client antigravity` in PowerShell). For a remote bank, use the
-[client-only install](remote-bank.md) with that bank's daemon URL and
-private token file. Gemini CLI is optional. With no saved or explicit client
-selection, unattended shim installs detect the Antigravity config directory.
-An explicit list must include `antigravity` to select it. The `all` alias
-still selects Claude Code, Codex and Gemini CLI.
-
-The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
-It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
-`PSEUDOLIFE_MCP_DAEMON_URL` and, for a protected bank,
-`PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry.
-Rerunning repairs the older two-variable example when its command resolves
-to the installed launcher. If you customised the entry, check the daemon
-URL and token file together before restarting. Never point a token file at
-a different bank. A client update recognises the installed launcher and
-keeps the connection settings. The standalone `connect` command does not
-change this file.
-
-A running Antigravity picks the file up from the refresh button in
-Settings → Customizations → Installed MCP Servers, and asks per-tool
-approval on first use. Verified live 2026-08-31: tools discovered, search
-and fact writes round-tripped, writes attributed as writer `antigravity`.
+If you migrated to Antigravity, see [Google Antigravity](#google-antigravity).
+It does not need Gemini CLI.
 
 `PSEUDOLIFE_MCP_NO_SPAWN=1` belongs on Docker-tier shim registrations
 (every provider): it makes the shim wait for the compose container instead
@@ -874,6 +853,135 @@ standing file supplies the policy: the installer offers to append the block
 to `~/.gemini/GEMINI.md` (Gemini's default context file on a stock install;
 it also reads `AGENTS.md` where that has been configured as the context
 file name).
+
+## Google Antigravity
+
+Antigravity runs the stdio shim from an entry in
+`~/.gemini/config/mcp_config.json`. The installer writes that entry. It sets
+up no hooks and no standing file for Antigravity.
+
+### Set up Antigravity
+
+1. Open Antigravity once, so that `~/.gemini/config` exists.
+2. Run the installer and pick Antigravity (6) in its menu, or name it with
+   `--client`. On the bank's own host, name every client you use, because the
+   list you name replaces the saved one:
+
+   ```bash
+   ops/install.sh --client claude,antigravity        # Windows: ops\install.ps1 -Client claude,antigravity
+   ```
+
+   For a bank on another machine, use the [client-only
+   install](remote-bank.md#with-the-installer-client-only-path) with
+   `--client antigravity`, the bank's URL and a pairing code or a private
+   token file:
+
+   ```bash
+   ops/install.sh --client-only --daemon-url <url> --client antigravity --pairing-code <code>
+   ```
+
+3. In Antigravity, open Settings → Customizations → Installed MCP Servers
+   and press refresh. It asks for approval the first time each tool is used.
+
+Without a client list, an unattended first install adds Antigravity when
+`~/.gemini/config` exists. A rerun adds it too, unless you chose the saved
+list yourself, by flag or at the prompt; then name it. The `all` alias selects
+Claude Code, Codex and Gemini CLI only. `pseudolife-mcp update` never adds an
+entry. Where this machine knows the bank's address and a token that the bank
+accepts, it completes an old entry with only the first two settings below. It
+repairs an entry that Pseudolife wrote if that address is exactly the one in
+the entry. Otherwise it leaves the entry. The `antigravity` line of its output
+says which, even when the update itself succeeded, and what to run if you need
+to act.
+
+The entry sets `PSEUDOLIFE_WRITER_ID=antigravity`,
+`PSEUDOLIFE_MCP_NO_SPAWN=1`, `PSEUDOLIFE_MCP_DAEMON_URL` and, for a bank that
+needs a token, `PSEUDOLIFE_MCP_TOKEN_FILE`. The token itself never goes in
+the entry. Discovery, search, fact writes and the writer id `antigravity`
+were checked in a live Antigravity on 31 August 2026, with an entry written
+by hand.
+
+### Antigravity's token file
+
+`PSEUDOLIFE_MCP_TOKEN_FILE` in the entry names the file in use:
+
+- **Bank on this machine:** `~/.pseudolife-mcp/antigravity-local.<id>.token`.
+  The installer writes it, with a new `<id>` each time.
+- **Bank on another machine:** the file you gave as `--token-file`, or the
+  one pairing wrote (`~/.pseudolife-mcp/antigravity.token` when Antigravity
+  is the only client of that run).
+- **A token your other clients use too:** Antigravity can get its own copy,
+  `~/.pseudolife-mcp/antigravity-local.<id>.token`. The bank then sees them as
+  one principal.
+
+Leave the `antigravity-entry.*.owner` files in `~/.pseudolife-mcp` where they
+are. They show the installer, `update` and `connect` that Pseudolife wrote the
+entry.
+
+If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
+a token for the principal `antigravity` to that map and rerun the installer.
+Without one, the installer stops with "Configure a token for the antigravity
+principal."
+
+### After the bank moves to another address
+
+`pseudolife-mcp move` takes the entry along on the machine that runs it. On
+every other machine, run `pseudolife-mcp connect <new url>`, which moves the
+other clients there too. If the entry stays behind, the output says why and
+what to run.
+
+`connect` shows its plan and asks before it writes. Read the plan first: on
+Windows it can also change the address in your user environment, which other
+programs use. After a change, restart Antigravity: until its MCP servers start
+again, it uses the old settings.
+
+### An entry you customised
+
+An entry is customised when it has your own command, argument, setting, token
+or other key in it. Pseudolife never changes such an entry. The installer then
+says "Custom entry preserved", `update` reports it as `left`, and `connect` as
+`manual` when it names another bank. You have nothing to do while Antigravity
+reaches your bank.
+
+If it does not, check these yourself:
+
+1. `command` is the installed launcher's full path
+   (`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, written out in full,
+   or `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows).
+2. `PSEUDOLIFE_MCP_DAEMON_URL` and `PSEUDOLIFE_MCP_TOKEN_FILE` are both set,
+   for the same bank. For a new token, run `pseudolife-mcp pair <url>
+   --read-code` ([pairing](remote-bank.md#adding-a-machine-invite-and-pair)),
+   which changes no client, and name the file that it wrote.
+
+To hand the entry back to Pseudolife, remove `pseudolife-memory` from
+`mcpServers`, leave the other servers, and rerun the installer with
+Antigravity in its client list.
+
+An entry you typed yourself without such changes can be taken along or left as
+it is. The output of `connect` says which, and what to run if it was left on
+another bank.
+
+### Setup reports an interrupted recovery
+
+"Interrupted Antigravity recovery" means that an earlier change to
+`mcp_config.json` was cut short, for example by a crash. Pseudolife then
+stops, because only you can say which version you want. The message names a
+folder, `.client-native-backup-<id>` in `~/.gemini/config`. Until you clear
+it, the installer, `update` and `connect` leave the entry as it is, and
+`update` removes no old runtimes. If no other client is registered, `update`
+does not move the client either.
+
+1. Close Antigravity. Delete nothing.
+2. Copy the current `mcp_config.json`, if there is one, to another place.
+3. Compare it with the files in the named folder: `observed`, `pending`,
+   `previous` and `contested`, where they exist. On Windows, also look for a
+   `.client-native-pending-<id>` file beside `mcp_config.json`. Judge them by
+   their content, not by their names.
+4. Save the version with the servers and settings you want as
+   `mcp_config.json`.
+5. Move the named folder out of `~/.gemini/config`. Keep it until Antigravity
+   works.
+6. Rerun the installer with Antigravity in its client list.
 
 ## Other MCP agents (Cursor, Windsurf, Zed, Copilot CLI, …)
 
@@ -937,10 +1045,10 @@ holdout — it reads `CLAUDE.md` — but a `CLAUDE.md` whose **first line is
 
 Each first-class provider's shim registration carries its own
 `PSEUDOLIFE_WRITER_ID` (`claude-code` / `claude-desktop` / `codex` /
-`gemini`), which the shim forwards as the `X-PL-Writer` header — so a
-shared bank can tell which agent wrote what, and toolset tiers can be keyed
-per client. HTTP registrations cannot carry env; there the daemon-side
-default in `ops/.env` applies (the installer sets it to the single selected provider's id, or the
-neutral `mcp-client` for multi-provider and generic installs). Details:
-[session identity](configuration.md#session-identity) and
+`gemini` / `antigravity`), which the shim forwards as the `X-PL-Writer` header
+— so a shared bank can tell which agent wrote what, and toolset tiers can be
+keyed per client. HTTP registrations cannot carry env; there the daemon-side
+default in `ops/.env` applies (the installer sets it to the single selected
+provider's id, or the neutral `mcp-client` for multi-provider and generic
+installs). Details: [session identity](configuration.md#session-identity) and
 [toolset tiers](configuration.md#toolset-tiers).

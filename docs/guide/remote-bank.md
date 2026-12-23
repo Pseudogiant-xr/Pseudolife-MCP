@@ -259,7 +259,7 @@ set up with a copied token included):
 
 ```bash
 pseudolife-mcp pair http://100.64.0.2:8765 7K3Q-M9XA-2PDF
-pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point every client
+pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point the registered clients
 ```
 
 `pair` mints the bearer token on the new machine, writes it to an
@@ -423,11 +423,11 @@ Pair it: run `pseudolife-mcp invite <name>` on the daemon host, then give
 the code to the installer below (`--pairing-code` / `-PairingCode`, or
 pasted where it asks for the token), or, where the shim is installed, run
 `pseudolife-mcp pair <url> --read-code`, or `pseudolife-mcp connect <url>
---read-code` to also re-point the clients already registered ([Adding a
-machine](#adding-a-machine-invite-and-pair)). Pairing writes the token
-file for you. A token pasted or copied from the daemon's environment still
-works as the fallback, and the installer's closing lines then say how to
-pair if another machine uses the same token.
+--read-code` to also re-point the clients already registered
+([Adding a machine](#adding-a-machine-invite-and-pair)).
+Pairing writes the token file for you. A token pasted or copied from the
+daemon's environment still works as the fallback, and the installer's closing
+lines then say how to pair if another machine uses the same token.
 
 ### The token file
 
@@ -514,7 +514,9 @@ The registrars then create only what is still missing. Entries connect does
 not rewrite (a project-scoped Claude Code entry, for example) are named, for
 you to change by hand. A shim too old to have `connect` (one a running
 session kept in place) only gets a warning: that run leaves existing
-registrations as they are, as before.
+registrations as they are, as before. A [Google Antigravity
+entry](providers.md#an-entry-you-customised) that you customised is also left
+as it is, and named.
 
 The installer takes one token file per run, so run it once per client, each
 with that client's own pairing code (one `pseudolife-mcp invite <name>` per
@@ -558,12 +560,13 @@ token rotation therefore has to be written to both places.
 ### Keeping the client up to date
 
 A client machine's shim is not moved when the daemon is updated on its own
-host. `pseudolife-mcp update` (or `update --clients-only`) on the client
-machine installs the daemon's release as a new shim runtime and refreshes
-the plugin cache and the Codex step. The client-only installer offers to
-have that happen daily (one question, default no; `--client-update-schedule
-yes` or `-ClientUpdateSchedule yes` answers it at 04:30, `HH:MM` at that
-time, `no` skips it). Without the installer, or to change the time, once:
+host. On the client machine, `pseudolife-mcp update --clients-only
+--daemon-url <url>`, with the bank's address, installs the daemon's release as
+a new shim runtime and refreshes the plugin cache and the Codex step. The
+client-only installer offers to have that happen daily (one question, default
+no; `--client-update-schedule yes` or `-ClientUpdateSchedule yes` answers it
+at 04:30, `HH:MM` at that time, `no` skips it). Without the installer, or to
+change the time, once:
 
 ```bash
 pseudolife-mcp update --schedule 04:30 --daemon-url <url>
@@ -653,9 +656,9 @@ pseudolife-mcp connect http://100.64.0.2:8765 --dry-run   # the plan; writes not
 pseudolife-mcp connect http://100.64.0.2:8765             # asks once, then applies
 ```
 
-It finds every registration of the shim (Claude Code, Codex, Claude
-Desktop, Gemini CLI) and the copies the plugin hooks read (the `env` block
-of `~/.claude/settings.json`, and Codex's `~/.codex/pseudolife/connection.json`),
+It finds the shim's registrations in Claude Code, Codex, Claude Desktop,
+Gemini CLI and Google Antigravity, and the copies the plugin hooks read (the
+`env` block of `~/.claude/settings.json`, and Codex's `~/.codex/pseudolife/connection.json`),
 and reports each as `current`, `change`, `manual` (found but not written; the
 line says what to do) or `absent` (with the command that registers it;
 `connect` never creates a registration). Only the daemon URL, the token-file
@@ -663,11 +666,16 @@ path and, for a daemon on another machine, `PSEUDOLIFE_MCP_NO_SPAWN=1`
 change; the command, writer id and anything else in an entry stay as they
 are.
 
-Before writing anything it proves the target accepts every credential it
-would point there: the shim's owner-only check of each token file, an
-authenticated request, and an MCP handshake. A refusal exits 4 with nothing
-written. The writes are all or nothing: each file is backed up beside itself
-first, and if one write fails the files already written are restored.
+Before writing anything it proves the target accepts every credential it would
+point there: the shim's owner-only check of each token file, an authenticated
+request, and an MCP handshake. A refusal exits 4 with nothing written. The
+writes are all or nothing: each file is backed up beside itself first, and if
+one write fails the files already written are restored.
+
+Google Antigravity's entry is separate from both rules. It is written last, and
+when only its own token or its own write fails, the other clients stay moved.
+Read the report before you restart anything. An entry [you
+customised](providers.md#an-entry-you-customised) is never changed.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.
@@ -683,10 +691,16 @@ first, and if one write fails the files already written are restored.
   (it refuses a file that exists).
 - **Not written:** project-scoped Claude Code entries (`projects[...]` in
   `~/.claude.json`, a `.mcp.json`), a project's `.claude/settings*.json`,
-  non-stdio registrations, Claude Desktop's old `pseudolife-memory` entry
-  name (the installer's Desktop step migrates it), Codex settings that come
-  from another Codex config layer, and a `PSEUDOLIFE_MCP_DAEMON_URL` in your
-  shell environment. Edit those by hand.
+  non-stdio registrations, Codex settings that come from another Codex config
+  layer, and a `PSEUDOLIFE_MCP_DAEMON_URL` in your shell environment. Edit
+  those by hand.
+- **Claude Desktop's old entry name:** an entry that the installer wrote as
+  `pseudolife-memory` changes only when you name the app and bring it a login:
+  `pseudolife-mcp connect <url> --read-code --client claude-desktop`, or
+  `--token-file <file>` in place of `--read-code`. For a bank without tokens,
+  `--client claude-desktop` is enough. In every other run the entry stays as it
+  is, and the output names the command. It keeps its name until the installer
+  renames it.
 - **Also re-pointed by the native client:**
   - **The Windows User-scope environment:** on Windows, a User-scope
     `PSEUDOLIFE_MCP_DAEMON_URL` that names another daemon is a `change` row
@@ -735,7 +749,8 @@ first, and if one write fails the files already written are restored.
     - A scheduled task's settings (power and idle conditions, wake) and its
       other fields are not compared; re-creating a task resets them.
 - **Afterwards:** restart the sessions the report lists (and fully quit and
-  relaunch Claude Desktop when its entry changed). Each session gets a new
+  relaunch Claude Desktop when its entry changed; restart Google Antigravity
+  when its entry changed). Each session gets a new
   board address on the new URL.
 - **Rolling back:** run `connect` with the old URL, or restore the backups
   the report names.
@@ -806,7 +821,11 @@ The move, in order:
 5. Starts the target once and waits until `--target-url` serves the moved
    bank.
 6. Writes `/data/moved.json` into the stopped source: the commit point.
-7. Points this machine's clients at the target.
+7. Points this machine's clients at the target with `connect`. If Google
+   Antigravity's entry could not follow, the move is still done, and it lists
+   the reason and the command under "finish by hand". Restart Antigravity
+   after the move: until then it uses the old address, and `move` does not
+   remind you.
 
 **Before the commit point**, a failure or an interrupt rolls the move back.
 The target is proved stopped and gated before the source's fence lifts and
@@ -1291,7 +1310,7 @@ revoked token from an unknown one, so the line says only "refused". Fix it by
 pairing again: on the daemon host run `pseudolife-mcp invite <name>`, then on
 this machine `pseudolife-mcp connect <daemon-url> --read-code`, which pairs
 and repoints this machine's clients (`pair` alone leaves them on the refused
-token). New sessions pick it up.
+token). New sessions pick it up. Restart Google Antigravity if you use it.
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another

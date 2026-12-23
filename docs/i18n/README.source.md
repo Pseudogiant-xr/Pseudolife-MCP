@@ -1,4 +1,4 @@
-<!-- i18n-source: v18 (2026-12-14) — canonical English text for the translated
+<!-- i18n-source: v19 (2026-12-23) — canonical English text for the translated
      front doors in this directory. Translators: keep every fenced code block
      byte-identical (commands are never translated); keep "Pseudolife-MCP",
      "Claude Code", "Codex", "MCP", "Cortex Console", and tool names like
@@ -67,9 +67,10 @@ it backs the stopped bank up and restores it into the new Docker bank.
 
 For a long-lived bank: the bundled extractor,
 external volumes, health-checked services, and backup/rollback tooling.
-Requires Docker and at least one MCP-capable coding agent — Claude Code,
-Codex, and Gemini CLI are wired end-to-end; anything else gets paste-ready
-config. One command from clone to first memory:
+Requires Docker and at least one MCP-capable coding agent. The installer
+registers Claude Code, Claude Desktop, Codex, Gemini CLI and Google
+Antigravity; anything else gets paste-ready config. One command from clone to
+first memory:
 
 ```bash
 git clone https://github.com/Pseudogiant-xr/Pseudolife-MCP.git

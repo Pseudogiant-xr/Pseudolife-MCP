@@ -698,8 +698,8 @@ If the manager must perform the redeploy itself, first run the standalone
 backup below and retain the old image tag for rollback. Set
 `PSEUDOLIFE_IMAGE_TAG` in both manager and host env file to the chosen
 published release, redeploy the unchanged stack, and verify `/health` and
-a memory call. Run `pseudolife-mcp update --clients-only --tag <that-version>`
-on client machines afterwards.
+a memory call. On client machines, run `pseudolife-mcp update --clients-only
+--daemon-url <url>` afterwards, with the bank's address.
 
 Before the manager's **next redeploy**, set `PSEUDOLIFE_IMAGE_TAG` in both
 its environment and the host env file to the version the successful update
