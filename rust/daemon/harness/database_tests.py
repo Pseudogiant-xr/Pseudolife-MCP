@@ -143,11 +143,13 @@ def run_tests(binary: Path, tests: tuple[str, ...], env: dict, variable: str, ds
 
 
 def without_a_database(program: str, binary: Path, env: dict) -> dict:
-    """With no database named, every test a script runs must fail.
+    """With no database named, every test a script runs must fail, for that reason.
 
     One that passes would pass in CI as well on the day its script stops
-    naming a database, or names it wrong. The names are the executable's own,
-    so a test that is ignored and run by nothing is refused here too."""
+    naming a database, or names it wrong. So might one that fails for want of
+    something else, which its script still supplies on that day. The names are
+    the executable's own, so a test that is ignored and run by nothing is
+    refused here too."""
     make_runnable(binary)
     ignored = ignored_tests.ignored_in(binary)
     tests = [test for test in ignored if ignored_tests.run_in_ci(program, test)]
@@ -157,12 +159,18 @@ def without_a_database(program: str, binary: Path, env: dict) -> dict:
     run = subprocess.run([str(binary), "--ignored", "--exact", *tests], cwd=REPO, env=child, capture_output=True,
                          text=True, encoding="utf-8", errors="replace", timeout=GROUP_TIMEOUT_S)
     failed = re.search(r"^test result: FAILED\. 0 passed; (\d+) failed;", run.stdout, re.M)
-    accepted = not left and failed is not None and int(failed[1]) == len(tests)
+    passed = re.findall(r"^test (\S+) \.\.\. ok$", run.stdout, re.M)
+    said = dict(re.findall(r"^---- (\S+) stdout ----$(.*?)(?=^---- |^failures:$|\Z)", run.stdout, re.M | re.S))
+    other = [test for test in tests if test not in passed and "names no test database" not in said.get(test, "")]
+    accepted = not left and not other and failed is not None and int(failed[1]) == len(tests)
     if left:
         print(ignored_tests.refusal(left), file=sys.stderr)
-    for test in re.findall(r"^test (\S+) \.\.\. ok$", run.stdout, re.M):
+    for test in passed:
         print(f"{test} passed without a database: take it from bank_for_tests, which panics when none is named",
               file=sys.stderr)
+    for test in other:
+        print(f"{test} failed for another reason than its missing database: take the database first, so that "
+              "this run can tell", file=sys.stderr)
     if not accepted:
         print(run.stdout[-2000:], run.stderr[-2000:], sep="\n", file=sys.stderr)
     return {"exit_code": run.returncode, "failed": int(failed[1]) if failed else None, "accepted": accepted}

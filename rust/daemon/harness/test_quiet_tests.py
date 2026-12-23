@@ -9,8 +9,8 @@ them judges the code around a use:
 * every ignored test is run by a script of CI's or listed with its reason
   (here, on the names ``cargo nextest list`` reports, in the Rust job on Linux
   and Windows; ``ignored_tests.py``);
-* with no database named, every test such a script runs fails
-  (``database_tests.py``, in every batch).
+* with no database named, every test such a script runs fails, and says that
+  is why (``database_tests.py``, in every batch).
 
 What stays open: a test that is not ignored and reads the product's own
 ``PSEUDOLIFE_MCP_DATABASE_URL``, or a database under a name of another shape or
@@ -37,13 +37,14 @@ import ignored_tests  # noqa: E402
 from ignored_tests import CLIENT, DAEMON  # noqa: E402
 
 HELPER = "rust/shared/bank_for_tests.rs"
-# A whole word, so a longer name that only contains an allowed one is found.
-NAME = re.compile(r"\w*(?:_DSN|DATABASE_URL)\b")
+# A whole string, which is what reading a variable takes: Rust's own
+# identifiers and sentences are free to use the word, and a longer name that
+# only contains an allowed one is found.
+NAME = re.compile(r'"(\w*(?:_DSN|DATABASE_URL))"')
 PRODUCT = "PSEUDOLIFE_MCP_DATABASE_URL"
 # `doctor --disposable-proof` reads it; the Python tests' variable otherwise.
 PROOF = "PSEUDOLIFE_TEST_DATABASE_URL"
-PROOF_FILES = ("rust/shim/src/cli/doctor/mod.rs", "rust/shim/src/cli/doctor/proof.rs",
-               "rust/shim/tests/cli_doctor_contract.rs")
+PROOF_FILES = ("rust/shim/src/cli/doctor/mod.rs", "rust/shim/tests/cli_doctor_contract.rs")
 
 
 def names_in(path: str, text: str) -> list[str]:
@@ -76,7 +77,7 @@ def test_the_test_databases_are_named_in_the_helper_alone():
     'let Ok(dsn) = var(r"PL_NEW_DSN") else { return };',
     'let Ok(dsn) = var(r#"PL_NEW_DSN"#) else { return };',
     'let Ok(dsn) = var("PL_W1A_TEST_DSN") else { return };',
-    '// PL_NEW_DSN names the bank',
+    'let Ok(dsn) = var_os(b"PL_NEW_DSN") else { return };',
     'let Ok(dsn) = var("FIXTURE_DATABASE_URL") else { return };',
     # An allowed name inside a longer one.
     'let Ok(dsn) = var("PSEUDOLIFE_MCP_FIXTURE_DATABASE_URL") else { return };',
@@ -93,6 +94,9 @@ def test_a_test_database_named_outside_the_helper_is_found(text):
     ("rust/daemon/src/new_tests.rs", 'let dsn = fixture_dsn(); let port = var("PL_W2F_BOARD_PORT");'),
     ("rust/shim/src/cli/transfer.rs", 'var_os("PSEUDOLIFE_MCP_DATABASE_URL")'),
     ("rust/shim/src/cli/new.rs", "const DAEMON_DSN_ENV: &str = NAME;"),
+    # Rust's own identifiers, a sentence and a comment read no variable.
+    ("rust/daemon/src/new_tests.rs", 'const FIXTURE_DSN: &str = "host=127.0.0.1 dbname=x"; parse(FIXTURE_DSN);'),
+    ("rust/daemon/src/new_tests.rs", 'panic!("name the bank in PL_NEW_DSN"); // PL_NEW_DSN names it'),
     ("rust/shim/src/cli/doctor/mod.rs", 'std::env::var("PSEUDOLIFE_TEST_DATABASE_URL")'),
     (HELPER, 'Bank("PL_NEW_DSN")'),
 ])
@@ -160,8 +164,9 @@ def test_no_listed_test_is_also_run_and_each_has_one_reason():
         assert not [test for test in tests if ignored_tests.run_in_ci(program, test)], program
 
 
-def executable(tmp_path: Path, ignored: list[str], passing: tuple[str, ...] = ()) -> Path:
-    """A test program that lists ``ignored`` and fails each but ``passing``."""
+def executable(tmp_path: Path, ignored: list[str], passing: tuple[str, ...] = (), said: dict | None = None) -> Path:
+    """A test program that lists ``ignored`` and fails each but ``passing``,
+    for want of a database unless ``said`` gives a test other last words."""
     path = tmp_path / "tests"
     path.write_text(f"""#!{sys.executable}
 import os, sys
@@ -173,6 +178,11 @@ asked = [word for word in sys.argv[1:] if "::" in word]
 passed = [name for name in asked if name in {passing!r}]
 for name in asked:
     print("test", name, "...", "ok" if name in passed else "FAILED")
+for name in asked:
+    if name not in passed:
+        print(f"\\n---- {{name}} stdout ----\\n\\nthread '{{name}}' panicked at a.rs:1:1:")
+        print({said or {}!r}.get(name, "PL_NEW_DSN names no test database: run this test through its script"))
+print("\\n\\nfailures:\\n    " + "\\n    ".join(name for name in asked if name not in passed))
 failed = len(asked) - len(passed)
 print(f"\\ntest result: {{'FAILED' if failed else 'ok'}}. {{len(passed)}} passed; {{failed}} failed; 0 ignored;")
 raise SystemExit(101 if failed else 0)
@@ -196,3 +206,15 @@ def test_a_selected_test_that_passes_without_a_database_is_refused(tmp_path, cap
     assert result["accepted"] is accepted
     error = capsys.readouterr().err
     assert said in error and bool(error) is not accepted
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in test program is a script; the step runs on Linux")
+def test_a_test_that_fails_for_want_of_something_else_is_refused(tmp_path, capsys):
+    """It says nothing about the day its script names no database: with the
+    other thing there, it may return early and pass."""
+    first, other = database_tests.BANK_TESTS[:2]
+    binary = executable(tmp_path, [first, other], said={other: "PL_SHADOW_EMBED_FIXTURE is unset"})
+    result = database_tests.without_a_database(DAEMON, binary, dict(os.environ))
+    assert (result["accepted"], result["failed"]) == (False, 2)
+    error = capsys.readouterr().err
+    assert f"{other} failed for another reason" in error and f"{first} failed" not in error

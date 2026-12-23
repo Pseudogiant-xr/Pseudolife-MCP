@@ -3,9 +3,11 @@
 //! A script creates the database, names it in the variable and runs the test,
 //! which is `#[ignore]` so that an ordinary run reports it as ignored. Asked
 //! for without its database a test panics here, naming the variable. It
-//! cannot look for the variable itself and carry on without one: the names
-//! stand in no other Rust file (`rust/daemon/harness/test_quiet_tests.py`
-//! searches for them).
+//! cannot look for the variable itself and carry on without one: no other
+//! Rust file holds such a name as a string
+//! (`rust/daemon/harness/test_quiet_tests.py` searches for them).
+//! Take the database before anything else a test needs: the CI step that
+//! runs these tests without one accepts no other reason to fail.
 //!
 //! A test changes the database it is given, so one whose name is not a
 //! test's is refused here too, before anything connects. Every script names
@@ -72,13 +74,19 @@ impl Bank {
         {
             return Ok(dsn);
         }
-        // The name alone: the address can carry a password.
+        // The name alone, and only a plain one: an address can carry a
+        // password, also one given by mistake as the database's name.
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+        let shown = match name {
+            None => "(none, or an address that cannot be read)",
+            Some(name) if name.bytes().all(plain) => name,
+            Some(_) => "(not a plain name)",
+        };
         Err(format!(
-            "{} names the database {:?}, which is not a test's: this test changes its database, \
-             so the name must be pl_cf_ and lower-case letters, digits or _, as the test scripts \
-             name theirs",
-            self.0,
-            name.unwrap_or("(none, or an address that cannot be read)")
+            "{} names the database {shown:?}, which is not a test's: this test changes its \
+             database, so the name must be pl_cf_ and lower-case letters, digits or _, as the \
+             test scripts name theirs",
+            self.0
         ))
     }
 }
@@ -119,6 +127,8 @@ fn a_database_that_is_not_a_tests_is_refused() {
     for dsn in ["postgresql://u:secret@h", "password=secret", "secret"] {
         refused(dsn, "(none");
     }
+    // An address given as the database's name is not repeated either.
+    refused("host=h dbname=postgresql://u:secret@h/x", "(not a plain name)");
 }
 
 #[test]

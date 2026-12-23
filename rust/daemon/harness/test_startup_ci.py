@@ -343,6 +343,27 @@ class OnlyItsOwnServer(unittest.TestCase):
                                      env=env, cwd=repo, capture_output=True, text=True, timeout=60)
                 self.assertEqual(run.stdout.split(), ["None", "None", "kept"], run.stderr[-500:])
 
+    def test_the_live_bank_guard_still_knows_that_a_service_chose_the_bank(self):
+        repo = str(HERE.parents[2])
+        ask = ("; from rust.harness_support import database_guard as guard\ntry: print(guard.is_production_database("
+               "'pl_cf_pgs_1'))\nexcept guard.ProductionDatabaseError: print('refused')")
+        base = {key: value for key, value in os.environ.items() if key != "_PSEUDOLIFE_PRODUCTION_DB"}
+        for live, service, expected in (
+                # The service's bank is not knowable here, whatever PGDATABASE says.
+                ("host=localhost", "live", "refused"), ("host=localhost service=live", None, "refused"),
+                # The address names its bank, or no service has a say.
+                ("host=localhost dbname=other", "live", "False"), ("host=localhost", None, "False")):
+            env = dict(base, PSEUDOLIFE_MCP_DATABASE_URL=live, PGDATABASE="other",
+                       PYTHONPATH=os.pathsep.join([str(HERE), repo]))
+            env.pop("PGSERVICE", None)
+            if service:
+                env["PGSERVICE"] = service
+            for module in ("pgdisposable", "rust.cli_harness.rows._bank", "rust.cli_harness.rows._cluster"):
+                with self.subTest(module, live=live, service=service):
+                    run = subprocess.run([sys.executable, "-c", f"import {module}{ask}"], env=env, cwd=repo,
+                                         capture_output=True, text=True, timeout=60)
+                    self.assertEqual(run.stdout.strip(), expected, run.stderr[-500:])
+
 
 class StressProfileMatchesStartupCi(unittest.TestCase):
     """rust/ci/stress.py's shadow-refresh profile must give the tests what
