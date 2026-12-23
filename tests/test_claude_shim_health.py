@@ -245,6 +245,27 @@ def test_no_effort_omits_the_flag():
     assert "--effort" not in captured["cmd"]
 
 
+def test_the_default_model_runs_at_high_unless_something_chose_another():
+    captured = {}
+
+    def fake_run(cmd, payload):
+        captured["cmd"] = list(cmd)
+        return 0, b'{"result": "ok"}', b""
+
+    def effort(launch=None, **call):
+        cli = shim.ClaudeCli(Path("claude.exe"), "claude-opus-5-6", 30.0,
+                             reasoning_effort=launch)
+        cli._run = fake_run
+        cli.chat("sys", "user", **call)
+        cmd = captured["cmd"]
+        return cmd[cmd.index("--effort") + 1] if "--effort" in cmd else None
+
+    assert effort() == "high"
+    assert effort(effort="low") == "low"
+    assert effort(launch="medium") == "medium"
+    assert effort(model="claude-opus-5-5") is None
+
+
 def test_chat_completions_thread_reasoning_effort(monkeypatch):
     # Mirror of the codex shim's handler pin: the daemon's extra_body lands
     # the field in the request JSON; the handler must hand it to chat() or
