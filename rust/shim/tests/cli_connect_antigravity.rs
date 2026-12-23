@@ -1023,18 +1023,24 @@ fn a_file_the_installers_rewrite_is_copied_and_never_named() {
     std::fs::write(&shared, "another bank's").unwrap();
     assert_eq!(std::fs::read_to_string(copy).unwrap(), "claude");
 
-    // The entry names such a file, which nobody sends to the target now.
-    let home = Home::with_antigravity();
-    let shared = home.token("claude-code.token", "another");
-    home.install("http://127.0.0.1:9", &shared);
-    let before = std::fs::read(home.config()).unwrap();
-    let left = home.connect(&bank.url, &["--yes"]);
-    exits(&left, 3);
-    assert!(
-        out(&left).contains("is one the installers rewrite"),
-        "{left:?}"
-    );
-    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    // The file an entry of ours names has become one of them, and nobody
+    // sends it to the target: whose token it holds now is not known.
+    #[cfg(unix)]
+    {
+        let home = Home::with_antigravity();
+        let own = home.token("own.token", "another");
+        home.install("http://127.0.0.1:9", &own);
+        std::os::unix::fs::symlink(&own, home.0.join(".pseudolife-mcp/claude-code.token"))
+            .unwrap();
+        let before = std::fs::read(home.config()).unwrap();
+        let left = home.connect(&bank.url, &["--yes"]);
+        exits(&left, 3);
+        assert!(
+            out(&left).contains("is one the installers rewrite"),
+            "{left:?}"
+        );
+        assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    }
     assert_eq!(bank.tokens(), ["claude"]);
 }
 
