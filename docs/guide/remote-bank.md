@@ -671,16 +671,10 @@ authenticated request, and an MCP handshake. A refusal exits 4 with nothing
 written. The writes are all or nothing: each file is backed up beside itself
 first, and if one write fails the files already written are restored.
 
-Google Antigravity's entry is written last and on its own. `connect` changes an
-entry that Pseudolife wrote, and in two cases one you typed yourself ([which
-ones](providers.md#an-entry-you-customised)). If the target refuses a token
-file that only Antigravity's entry uses, the other clients still move, the
-entry stays complete on the old bank, and the report prints the command that
-finishes it (exit 5, or 4 with nothing written when it was the only change). If
-another client uses the refused token file too, nothing is written, as above.
-An entry for another address than the one your other clients leave stays there,
-and the report prints the command that moves it. `localhost`, `127.0.0.1` and
-`::1` count as different addresses here.
+Google Antigravity's entry is written last and on its own. If it did not
+follow, the report says why, whether the other clients were changed, and what
+to run. An entry [you customised](providers.md#an-entry-you-customised) is
+never changed.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.

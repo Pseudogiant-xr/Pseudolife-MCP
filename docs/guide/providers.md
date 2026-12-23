@@ -918,8 +918,7 @@ If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
 a token for the principal `antigravity` to that map and rerun the installer.
 Without one, the installer stops with "Configure a token for the antigravity
 principal." If Antigravity already has an entry, you can [pair
-it](remote-bank.md#adding-a-machine-invite-and-pair) instead:
-`pseudolife-mcp connect <url> --read-code --client antigravity`.
+it](#when-the-bank-or-its-token-changes) instead.
 
 ### When the bank or its token changes
 
@@ -929,15 +928,17 @@ Pseudolife wrote. The last row is for an older entry that you typed:
 | What changed | What brings Antigravity along |
 | --- | --- |
 | The bank moved to another address | `pseudolife-mcp move` on the machine that runs it. On every other machine, `pseudolife-mcp connect <new url>`, which moves the other clients there too |
-| The token of a bank on this machine | Once the bank runs with the new token: `pseudolife-mcp update --clients-only`, or an installer rerun with Antigravity in its client list. If you named the token file yourself, use the installer rerun |
-| The token of a bank on another machine | [Pair again](remote-bank.md#adding-a-machine-invite-and-pair): `pseudolife-mcp connect <url> --read-code --client antigravity`. Without `--client`, it points every client here at that bank, with the new token |
-| The token file is missing | `pseudolife-mcp update --clients-only`. It needs the bank on this machine, or other clients that all use one bank and one token. Otherwise pair again, as in the row above |
-| Nothing, but the entry has only `PSEUDOLIFE_WRITER_ID` and `PSEUDOLIFE_MCP_NO_SPAWN`, as older versions of this guide showed it | The next `pseudolife-mcp update` adds the address and, where the bank needs one, the token file, under the same condition |
+| The token of a bank on this machine | Once the bank runs with the new token: `pseudolife-mcp update --clients-only`, or an installer rerun with Antigravity in its client list. |
+| The token of a bank on another machine | Pair Antigravity under a new name that no other client uses: `pseudolife-mcp invite <new name>` on the bank's machine, then `pseudolife-mcp connect <url> --read-code --client antigravity` here. If your other clients lost access too, [pair the machine again](remote-bank.md#troubleshooting) instead |
+| The token file is missing | `pseudolife-mcp update --clients-only`. It needs the bank on this machine, or other clients that all use one bank and one token. Otherwise pair Antigravity, as in the row above |
+| Nothing, but the entry has only `PSEUDOLIFE_WRITER_ID` and `PSEUDOLIFE_MCP_NO_SPAWN`, as older versions of this guide showed it | The next `pseudolife-mcp update` adds the address and, where the bank needs one, the token file, under the same condition. Otherwise pair Antigravity, as above |
 
-`connect` shows what it will change and asks before it writes. When a command
-cannot change the entry, it leaves it as it was and prints the reason and, if
-you need to act, what to run. After a change, restart Antigravity: until its
-MCP servers start again, it uses the old settings.
+`connect` shows its plan and asks before it writes. Read the plan first: on
+Windows it can also change the address in your user environment, which other
+programs use. When a command cannot change the entry, it leaves it as it was
+and prints the reason and, if you need to act, what to run. After a change,
+restart Antigravity: until its MCP servers start again, it uses the old
+settings.
 
 ### An entry you customised
 
@@ -961,15 +962,9 @@ To hand the entry back to Pseudolife, remove `pseudolife-memory` from
 `mcpServers`, leave the other servers, and rerun the installer with
 Antigravity in its client list.
 
-An entry you typed yourself with exactly the installer's settings is not
-customised, but nothing shows that Pseudolife wrote it. `connect` and `move`
-take it along when it names the same address and token file as another client
-here. Otherwise it stays as it is, and the installer and `connect` print the
-command that hands it over.
-
-An entry you typed with only the two old settings is not customised either.
-`update` completes it (see the table above), and `connect` does the same for a
-bank on another machine.
+An entry you typed yourself without such changes can be taken along or left as
+it is. The output of `connect` says which, and what to run if it was left on
+another bank.
 
 ### Setup reports an interrupted recovery
 
