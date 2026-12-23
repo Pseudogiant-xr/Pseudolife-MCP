@@ -10430,9 +10430,14 @@ also capped (below, and by the daemon's `wake` caps under
   session-end and coordination-start hooks say why on stderr; the Stop gate
   and the subagent-board hook keep their stderr closed, so for them the
   refusal shows only as a `token` line with value `rejected` in the digest
-  directory's `ledger.log` (no path or token). This applies to the bash
-  hooks (Linux, macOS, Git Bash); the native-Windows PowerShell hooks
-  (`lifecycle.ps1`) check only the token file itself today.
+  directory's `ledger.log` (no path or token). The hooks also compare the
+  daemon address with the one a stored token file names
+  ([Token files stored for an address](#token-files-stored-for-an-address)):
+  when `pseudolife-bank-address` beside the file does not hold the address
+  letter for letter, they ask the native client (`pseudolife-mcp
+  token-address-check`), and without its yes they send nothing. This applies
+  to the bash hooks (Linux, macOS, Git Bash); the native-Windows PowerShell
+  hooks (`lifecycle.ps1`) make the same checks and say nothing on stderr.
 - **The woke marker.** After a wake fires, the hook posts once to the daemon
   that this address's turn is starting, `POST /api/hook/woke?agent=<id>` (in
   the background, 2 s, the same bearer and URL as the gate, so a daemon that
@@ -11615,6 +11620,8 @@ and the fix for each:
 | `credential path must not contain redirects` | A folder on the path is a link another account could change, or a Windows reparse point that is not a link. The shim's stderr and the error name the link and the one fix ([Private files behind a symlink or junction](#private-files-behind-a-symlink-or-junction)). |
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
+| `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. To use the address in use, run `pseudolife-mcp invite <name>` on its host, then `pseudolife-mcp connect <address> --read-code` here. |
+| `the file that names the token's address is damaged` | The file `pseudolife-bank-address` beside it does not hold one address. Pair this machine again, as above. |
 
 **Repairing a token file:** fix the file by hand as the account that runs
 the shim: `chmod 600 <file>` on Linux and macOS, and on Windows
@@ -11650,6 +11657,23 @@ write refuses with `credential file permissions could not be protected`
 and the Windows error; move the file to a folder you have full control of,
 such as one under your user profile. This applies to every private file
 Pseudolife writes: token files and client configs.
+
+### Token files stored for an address
+
+A token file that Pseudolife stores for a bank lies in a folder of that
+bank's address, `~/.pseudolife-mcp/banks/<key>/<app>.token`, and the file
+`pseudolife-bank-address` beside it holds the address in one line. (No
+command writes such files yet.) Whatever sends the token compares that
+address with the one it is about to use: the shim, the commands and the
+plugin's hooks. If they differ, or the file is damaged, the token is not
+sent. The shim then exits at startup, and the message names both addresses
+and the command that pairs this machine with the one in use.
+
+Spelling makes no difference: capitals, a slash at the end, a port left out
+when it is 80 or 443, a long form of an IPv6 address and an international
+host name all count as the address they mean. `localhost`, `127.0.0.1` and
+`[::1]` are three addresses. A token file without `pseudolife-bank-address`
+beside it, such as one you made yourself, is used as it is.
 
 ## Claude Code plugin
 

@@ -114,6 +114,11 @@ pub fn dispatch(mode: Option<&str>) -> Option<ExitCode> {
             std::env::args_os().skip(2).collect(),
         )));
     }
+    if mode == "token-address-check" {
+        return Some(ExitCode::from(crate::bank_store::hook_command(
+            std::env::args_os().skip(2).collect(),
+        )));
+    }
     if mode == "migrate-flat" {
         return Some(ExitCode::from(migrate_flat::run(
             std::env::args_os().skip(2).collect(),

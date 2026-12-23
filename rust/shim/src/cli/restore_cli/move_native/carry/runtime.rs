@@ -596,7 +596,7 @@ fn verify_local(url: &str, probe: &str) -> Result<(), String> {
     while std::time::Instant::now() < deadline {
         if super::super::get_json(&format!("{url}/health"))
             .is_ok_and(|health| health["auth"] == true)
-            && seams::authenticated_read(url, probe)
+            && seams::authenticated_read(&crate::bank_store::given(url, probe))
         {
             return Ok(());
         }

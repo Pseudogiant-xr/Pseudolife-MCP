@@ -702,7 +702,7 @@ async fn briefing(argv: &[Argument]) -> u8 {
     }
     // The token file the installers write wins over the variable, as in
     // prompt-hook and the shim; an unusable credential sends no request.
-    let Some(credentials) = crate::credentials::CredentialProvider::from_environment()
+    let Some(credentials) = crate::credentials::CredentialProvider::from_environment(&url)
         .ok()
         .and_then(|provider| provider.snapshot().ok())
     else {
@@ -859,7 +859,10 @@ async fn prompt_hook() -> Option<()> {
     let directory_path = mark_directory()?;
     let mark = directory_path.join(format!("{:x}.mark", Sha256::digest(session.as_bytes())));
     let since = first_line(&mark);
-    let credentials = crate::credentials::CredentialProvider::from_environment()
+    // The credential is looked at first, as ever: an address that cannot be
+    // used is named only when there is a credential to send.
+    let address = crate::daemon_url::from_environment().unwrap_or_default();
+    let credentials = crate::credentials::CredentialProvider::from_environment(&address)
         .ok()?
         .snapshot()
         .ok()?;
