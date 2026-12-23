@@ -2041,8 +2041,13 @@ fn repoint_line(record: &Record, detail: &str) -> String {
     } else {
         format!("<a file holding a token of {}'s>", record.target)
     };
+    let leaving = if record.source.health_url.is_empty() {
+        String::new()
+    } else {
+        format!(" --leaving {}", record.source.health_url)
+    };
     format!(
-        "pseudolife-mcp connect {} --token-file {argument} --yes   # {detail}",
+        "pseudolife-mcp connect {} --token-file {argument}{leaving} --yes   # {detail}",
         record.target_url
     )
 }

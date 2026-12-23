@@ -713,7 +713,9 @@ fn repointed(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Result<Option<S
             Ok(left.map(|left| format!("Google Antigravity's entry on this machine: {left}")))
         }
         // The others are done, and this entry is all that is not.
-        (Some(_), Some(left)) if error == Some(left) => Ok(Some(left.to_owned())),
+        (Some(_), Some(left)) if report["only_antigravity_left"] == true => {
+            Ok(Some(left.to_owned()))
+        }
         (code, _) => Err(format!(
             "connect {}: {}",
             code.map_or_else(
@@ -739,20 +741,21 @@ mod tests {
 
     #[test]
     fn a_move_says_what_is_left_of_antigravitys_entry() {
-        let report = |state: &str, detail: &str, error: Option<&str>| {
+        let report = |state: &str, detail: &str, error: Option<&str>, only: bool| {
             serde_json::to_vec(&serde_json::json!({
                 "rows": [
                     {"client": "codex", "state": "manual", "detail": "not this one"},
                     {"client": "antigravity", "state": state, "detail": detail},
                 ],
                 "error": error,
+                "only_antigravity_left": only,
             }))
             .unwrap()
         };
-        let done = report("change", "", None);
+        let done = report("change", "", None, false);
         assert_eq!(repointed(Some(0), &done, b""), Ok(None));
         assert_eq!(repointed(Some(3), b"", b""), Ok(None));
-        let custom = report("manual", "customised", None);
+        let custom = report("manual", "customised", None, false);
         for code in [0, 3] {
             assert_eq!(
                 repointed(Some(code), &custom, b""),
@@ -762,19 +765,26 @@ mod tests {
             );
         }
         // Only Antigravity's step failed: the others are done.
-        let late = report("manual", "still names A", Some("still names A"));
-        assert_eq!(
-            repointed(Some(5), &late, b""),
-            Ok(Some("still names A".to_owned()))
-        );
+        let late = report("manual", "still names A", Some("still names A. x"), true);
+        for code in [1, 4, 5] {
+            assert_eq!(
+                repointed(Some(code), &late, b""),
+                Ok(Some("still names A".to_owned()))
+            );
+        }
         // Something else failed too, or first.
-        let both = report("manual", "still names A", Some("still names A. Also: x"));
+        let both = report(
+            "manual",
+            "still names A",
+            Some("still names A. Also: x"),
+            false,
+        );
         assert_eq!(
             repointed(Some(5), &both, b""),
             Err("connect exited 5: still names A. Also: x".to_owned())
         );
         assert_eq!(
-            repointed(Some(4), &report("change", "", Some("refused")), b""),
+            repointed(Some(4), &report("change", "", Some("refused"), false), b""),
             Err("connect exited 4: refused".to_owned())
         );
         assert_eq!(

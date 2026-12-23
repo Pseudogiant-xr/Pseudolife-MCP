@@ -108,6 +108,12 @@ pub(super) fn manual(
 }
 
 impl Row {
+    /// The change was not made, and why.
+    pub(super) fn leave(&mut self, detail: &str) {
+        self.state = "manual";
+        self.detail = detail.to_owned();
+    }
+
     pub(super) fn public(&self) -> J {
         let text = |value: &Option<String>| value.clone().map_or(J::Null, J::Str);
         J::Dict(vec![

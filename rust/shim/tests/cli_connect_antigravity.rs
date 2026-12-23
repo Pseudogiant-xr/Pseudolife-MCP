@@ -62,6 +62,9 @@ struct Daemon {
     seen: Seen,
     /// Runs at the board check, connect's last request before it writes.
     before_write: Arc<Mutex<Option<Hook>>>,
+    /// Runs at every health check but the first: the last one is after the
+    /// writes and before connect reads the files again.
+    after_write: Arc<Mutex<Option<Hook>>>,
 }
 
 fn answer(id: &Value, method: &str) -> Value {
@@ -87,15 +90,17 @@ impl Daemon {
         let seen = Seen::default();
         let before_write = Arc::new(Mutex::new(None::<Hook>));
         let accepted: Arc<Vec<String>> = Arc::new(tokens.iter().map(|t| (*t).to_owned()).collect());
+        let after_write = Arc::new(Mutex::new(None::<Hook>));
         let (record, hook) = (seen.clone(), before_write.clone());
+        let after = after_write.clone();
         let paired = Arc::new(Mutex::new(None));
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
                 let (record, hook, accepted) = (record.clone(), hook.clone(), accepted.clone());
-                let paired = paired.clone();
+                let (paired, after) = (paired.clone(), after.clone());
                 std::thread::spawn(move || {
-                    let _ = Self::serve(stream, auth, &accepted, &paired, &record, &hook);
+                    let _ = Self::serve(stream, auth, &accepted, &paired, &record, [&hook, &after]);
                 });
             }
         });
@@ -103,6 +108,7 @@ impl Daemon {
             url,
             seen,
             before_write,
+            after_write,
         }
     }
 
@@ -112,7 +118,7 @@ impl Daemon {
         accepted: &[String],
         paired: &Mutex<Option<String>>,
         record: &Seen,
-        hook: &Mutex<Option<Hook>>,
+        [hook, after]: [&Mutex<Option<Hook>>; 2],
     ) -> std::io::Result<()> {
         let mut reader = BufReader::new(stream.try_clone()?);
         let mut line = String::new();
@@ -146,7 +152,18 @@ impl Daemon {
         let allowed =
             !auth || accepted.contains(&token) || paired.lock().unwrap().as_ref() == Some(&hash);
         let mut extra = "";
+        let checks = record
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(seen, _)| seen == "/health")
+            .count();
         let (status, body) = if path == "/health" {
+            if checks > 1
+                && let Some(hook) = after.lock().unwrap().as_mut()
+            {
+                hook();
+            }
             let health = json!({"status": "ok", "auth": auth, "version": "0.0.0-fixture"});
             (200, health.to_string())
         } else if path.starts_with("/api/hook/coordination-start") {
@@ -519,12 +536,19 @@ fn a_token_the_new_bank_refuses_leaves_the_old_pair_and_the_others_move() {
         .unwrap();
     assert_eq!(row["state"], "manual");
     assert_eq!(row["detail"], report["error"]);
+    assert_eq!(report["only_antigravity_left"], true);
 
     // The command it names finishes the job, and asked alone about the
     // entry's own token connect refuses with nothing written.
     let alone = home.connect(&new.url, &["--client", "antigravity", "--yes"]);
     exits(&alone, 4);
     assert!(err(&alone).contains("Nothing was written"), "{alone:?}");
+    let args = ["--client", "antigravity", "--yes", "--json"];
+    let alone = home.connect(&new.url, &args);
+    exits(&alone, 4);
+    let alone: Value = serde_json::from_slice(&alone.stdout).unwrap();
+    assert_eq!(alone["only_antigravity_left"], true);
+    assert_eq!(alone["rows"][0]["state"], "manual");
     assert_eq!(std::fs::read(home.config()).unwrap(), before);
     let args = ["--client", "antigravity", "--token-file", &claude, "--yes"];
     exits(&home.connect(&new.url, &args), 0);
@@ -695,6 +719,12 @@ fn a_rollback_of_the_others_never_meets_an_antigravity_write() {
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
     exits(&failed, 1);
     assert!(out(&failed).contains("restored"), "{failed:?}");
+    assert!(
+        !home
+            .0
+            .join(".pseudolife-mcp/antigravity-pending.json")
+            .exists()
+    );
     assert_eq!(
         [&config, &gemini, &home.config()].map(|path| std::fs::read(path).unwrap()),
         before
@@ -845,26 +875,28 @@ fn a_save_during_the_run_is_kept_and_a_changed_entry_is_left() {
     assert_eq!(pair(&home.entry()), ("http://127.0.0.1:9", own.as_str()));
 }
 
+/// Run connect while another setup holds Antigravity's lock: the others are
+/// written, its entry is not, and the step stays recorded.
+fn stop_before_antigravity(home: &Home, url: &str, args: &[&str]) {
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(home.config().with_file_name(".pseudolife-setup.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let before = std::fs::read(home.config()).unwrap();
+    let output = home.connect(url, args);
+    exits(&output, 5);
+    assert!(err(&output).contains("setup is in progress"), "{output:?}");
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    lock.unlock().unwrap();
+}
+
 /// The others are written and Antigravity's step is not reached, as when the
 /// run is stopped there: the same command finishes it, whatever it knew.
 #[test]
 fn a_rerun_finishes_what_a_stopped_run_left() {
     let bank = Daemon::start(true, &["claude", "gravity", "fresh"]);
-    let next = Daemon::start(true, &["claude", "gravity", "fresh"]);
-    let stopped = |home: &Home, url: &str, args: &[&str]| {
-        let lock = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(home.config().with_file_name(".pseudolife-setup.lock"))
-            .unwrap();
-        lock.lock().unwrap();
-        let before = std::fs::read(home.config()).unwrap();
-        let output = home.connect(url, args);
-        exits(&output, 5);
-        assert!(err(&output).contains("setup is in progress"), "{output:?}");
-        assert_eq!(std::fs::read(home.config()).unwrap(), before);
-        lock.unlock().unwrap();
-    };
     let start = |url: &str| {
         let home = Home::with_antigravity();
         let claude = home.token("claude.token", "claude");
@@ -877,27 +909,32 @@ fn a_rerun_finishes_what_a_stopped_run_left() {
     // Its own token, at a new address.
     let (home, own) = start(away);
     let old = std::fs::read(home.config()).unwrap();
-    stopped(&home, &bank.url, &["--yes"]);
+    stop_before_antigravity(&home, &bank.url, &["--yes"]);
     exits(&home.connect(&bank.url, &["--yes"]), 0);
     assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
-    // Antigravity saves its older copy later: the pair is a true one, and
-    // the next run puts the new one back.
+    // Antigravity saves its older copy later. The pair is a true one, the
+    // step is long done, and nobody asked again: it stays, with the command.
     std::fs::write(home.config(), &old).unwrap();
-    exits(&home.connect(&bank.url, &["--yes"]), 0);
-    assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+    let late = home.connect(&bank.url, &["--yes"]);
+    exits(&late, 0);
+    assert!(out(&late).contains("so it stays there"), "{late:?}");
+    assert_eq!(std::fs::read(home.config()).unwrap(), old);
 
-    // The others move on before it was finished.
-    let (home, own) = start(away);
-    stopped(&home, &bank.url, &["--yes"]);
-    exits(&home.connect(&next.url, &["--yes"]), 0);
-    assert_eq!(pair(&home.entry()), (next.url.as_str(), own.as_str()));
+    // The others move on before it was finished: what was approved for one
+    // bank is not sent to the next.
+    let (home, _) = start(away);
+    stop_before_antigravity(&home, &bank.url, &["--yes"]);
+    let onward = Daemon::start(true, &["claude", "gravity"]);
+    exits(&home.connect(&onward.url, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()).0, away);
+    assert_eq!(onward.tokens(), ["claude"]);
 
     // A new token, at a new address and at the same one: a pairing code is
     // spent by then, so the plain command must do.
     for from in [away, bank.url.as_str()] {
         let (home, _) = start(from);
         let fresh = home.token("fresh.token", "fresh");
-        stopped(&home, &bank.url, &["--token-file", &fresh, "--yes"]);
+        stop_before_antigravity(&home, &bank.url, &["--token-file", &fresh, "--yes"]);
         exits(&home.connect(&bank.url, &["--yes"]), 0);
         assert_eq!(pair(&home.entry()), (bank.url.as_str(), fresh.as_str()));
         exits(&home.connect(&bank.url, &["--yes"]), 0);
@@ -1001,6 +1038,95 @@ fn a_file_the_installers_rewrite_is_copied_and_never_named() {
     assert_eq!(bank.tokens(), ["claude"]);
 }
 
+/// A step a stopped run left has no say once the user has chosen again.
+#[test]
+fn a_stopped_step_gives_way_to_a_later_choice() {
+    let (first, second) = (
+        Daemon::start(true, &["claude", "gravity"]),
+        Daemon::start(true, &["claude", "gravity"]),
+    );
+    let start = || {
+        let home = Home::with_antigravity();
+        let claude = home.token("claude.token", "claude");
+        let own = home.token("own.token", "gravity");
+        home.install(&first.url, &own);
+        home.claude(&first.url, &claude);
+        stop_before_antigravity(&home, &second.url, &["--yes"]);
+        (home, own)
+    };
+    let stays = |home: &Home, own: &str| {
+        let again = home.connect(&second.url, &["--yes"]);
+        exits(&again, 0);
+        assert!(out(&again).contains("so it stays there"), "{again:?}");
+        assert_eq!(pair(&home.entry()), (first.url.as_str(), own));
+    };
+    // The user names the client's old bank, or reruns the installer for it.
+    let (home, own) = start();
+    let args = ["--client", "antigravity", "--yes"];
+    exits(&home.connect(&first.url, &args), 0);
+    stays(&home, &own);
+    let (home, own) = start();
+    home.install(&first.url, &own);
+    stays(&home, &own);
+    // Asked again, it goes.
+    exits(&home.connect(&second.url, &args), 0);
+    assert_eq!(pair(&home.entry()), (second.url.as_str(), own.as_str()));
+}
+
+/// Every form of ours is finished with the token that was paired, also at a
+/// bank on this machine and at the address the entry already names.
+#[test]
+fn a_stopped_pairing_is_finished_without_its_code() {
+    let bank = Daemon::start(true, &["fresh"]);
+    for kind in ["guide", "by hand", "installed"] {
+        let home = Home::with_antigravity();
+        let own = home.token("own.token", "gravity");
+        let fresh = home.token("claude-code.token", "fresh");
+        home.install(&bank.url, &own);
+        if kind != "installed" {
+            let mut entry = json!({"command": home.launcher(), "args": [], "env": {
+                "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1"}});
+            if kind == "by hand" {
+                entry["env"][URL] = json!(bank.url);
+                entry["env"][FILE] = json!(home.token("hand.token", "gravity"));
+            }
+            home.write_entry(&entry);
+        }
+        home.claude("http://127.0.0.1:9", &own);
+        let args = ["--token-file", fresh.as_str(), "--yes", "--client"];
+        stop_before_antigravity(
+            &home,
+            &bank.url,
+            &[&args[..], &["claude-code,antigravity"]].concat(),
+        );
+        // The installers write another bank's token into that file.
+        std::fs::write(&fresh, "another bank's").unwrap();
+        let args = ["--yes", "--client", "antigravity"];
+        exits(&home.connect(&bank.url, &args), 0);
+        let entry = home.entry();
+        let (url, file) = pair(&entry);
+        assert_eq!(url, bank.url, "{kind}");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "fresh", "{kind}");
+        let after = home.tree();
+        exits(&home.connect(&bank.url, &args), 0);
+        assert_eq!(home.tree(), after, "{kind}");
+    }
+    assert_eq!(bank.tokens(), ["fresh"]);
+}
+
+/// Another client writes its token file setting with `~`.
+#[test]
+fn a_shared_token_file_is_named_in_full() {
+    let bank = Daemon::start(true, &["claude"]);
+    let home = Home::with_antigravity();
+    let file = home.token("c.token", "claude");
+    home.claude("http://127.0.0.1:9", "~/.pseudolife-mcp/c.token");
+    home.write_entry(&json!({"command": home.launcher(), "args": [], "env": {
+        "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1"}}));
+    exits(&home.connect(&bank.away(), &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (bank.away().as_str(), file.as_str()));
+}
+
 /// `move` names the address its bank had: a lone entry for some other bank
 /// is not the one that moved.
 #[test]
@@ -1021,10 +1147,59 @@ fn a_move_takes_only_the_moved_banks_entry() {
     assert!(out(&left).contains("so it stays there"), "{left:?}");
     assert_eq!(std::fs::read(home.config()).unwrap(), before);
     assert!(new.tokens().is_empty());
-    let old = other.url.replace("127.0.0.1", "localhost");
-    exits(&home.connect(&new.url, &["--yes", "--leaving", &old]), 0);
+    let old = other.url.as_str();
+    exits(&home.connect(&new.url, &["--yes", "--leaving", old]), 0);
     assert_eq!(pair(&home.entry()), (new.url.as_str(), own.as_str()));
     exits(&home.connect(&new.url, &["--leaving", "nowhere"]), 2);
+}
+
+/// The entry is written, and Antigravity's user or another program puts a
+/// different one there before the run ends: that is not a finished move.
+#[test]
+fn an_entry_replaced_right_after_the_write_is_reported() {
+    for replacement in [
+        json!({"command": "/opt/mine", "args": [], "env": {}}),
+        Value::Null,
+    ] {
+        let bank = Daemon::start(true, &["gravity"]);
+        let home = Home::with_antigravity();
+        let own = home.token("own.token", "gravity");
+        home.install("http://127.0.0.1:9", &own);
+        let (config, put, url) = (home.config(), replacement.clone(), bank.url.clone());
+        *bank.after_write.lock().unwrap() = Some(Box::new(move || {
+            let mut data: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+            // The handshake asks for the health too, before the write.
+            if data["mcpServers"][SERVER]["env"][URL] != url {
+                return;
+            }
+            if put.is_null() {
+                data["mcpServers"].as_object_mut().unwrap().remove(SERVER);
+            } else {
+                data["mcpServers"][SERVER] = put.clone();
+            }
+            std::fs::write(&config, data.to_string()).unwrap();
+        }));
+        let output = home.connect(&bank.url, &["--yes", "--json"]);
+        exits(&output, 5);
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["only_antigravity_left"], true);
+        let row = report["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["client"] == "antigravity")
+            .unwrap();
+        assert_eq!(row["state"], "manual");
+        assert_eq!(row["detail"], report["error"]);
+        assert!(
+            row["detail"]
+                .as_str()
+                .unwrap()
+                .contains("is no longer what was written"),
+            "{row}"
+        );
+        assert_eq!(home.entry(), replacement);
+    }
 }
 
 /// An interrupted write leaves its marker: connect reports it, touches
