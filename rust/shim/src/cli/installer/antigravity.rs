@@ -169,8 +169,8 @@ pub(in crate::cli) fn rewritten_in_place(config: &Path, file: &Path) -> bool {
         || local_client_file(config, file)
 }
 
-/// Whether the installer keeps the local bank's token for another client in
-/// this file. It writes the file before that client's registration.
+/// Whether the installer keeps the token of the bank on this machine for
+/// another client in this file. A client-only setup may fill it as well.
 pub(in crate::cli) fn local_client_file(config: &Path, file: &Path) -> bool {
     store(config).is_ok_and(|store| {
         ["claude-code", "claude-desktop", "gemini"]
@@ -281,8 +281,23 @@ pub(in crate::cli) struct Setup<'a> {
     /// The name the generated token files derive from.
     pub base: PathBuf,
     pub caller: Caller,
-    /// The entry the caller decided about. Another one by now is left alone.
-    pub seen: Option<&'a Entry>,
+    /// What the caller decided about. Anything else by now is left alone.
+    pub seen: Option<&'a Seen>,
+}
+
+/// An entry as it was judged, with what its token file then held.
+pub(in crate::cli) struct Seen {
+    pub entry: Entry,
+    pub token: Option<Option<String>>,
+}
+impl Seen {
+    fn still(&self, entry: &Entry) -> bool {
+        self.entry == *entry
+            && match entry {
+                Entry::Installed(pair) => pair.file.as_deref().map(read_token) == self.token,
+                _ => true,
+            }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -423,7 +438,7 @@ impl Setup<'_> {
             .as_object_mut()
             .ok_or_else(|| left("Expected an mcpServers object."))?;
         let whose = classify(servers.get(SERVER), config, self.launcher);
-        if self.seen.is_some_and(|seen| *seen != whose) {
+        if self.seen.is_some_and(|seen| !seen.still(&whose)) {
             return Err(failed(
                 "Antigravity's entry changed during this update, so it was not written.",
             ));
@@ -462,10 +477,13 @@ impl Setup<'_> {
         }
         // The entry gets a copy of a file that a later setup rewrites.
         let copied = match &self.credential {
-            Credential::File(file) if rewritten_in_place(self.config, file) => read_token(file),
+            Credential::File(file) if rewritten_in_place(self.config, file) => {
+                let token =
+                    read_token(file).ok_or_else(|| left("Supply a usable private token file."))?;
+                Some(Credential::Bank(Some(token)))
+            }
             _ => None,
         };
-        let copied = copied.map(|token| Credential::Bank(Some(token)));
         let mut token_file = None;
         let pair = Pair {
             url: self.url.to_owned(),

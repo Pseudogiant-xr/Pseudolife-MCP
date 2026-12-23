@@ -799,26 +799,31 @@ impl Update {
             self.o.origin != options::Origin::Saved,
         )
     }
-    pub fn daemon_present(&self) -> Result<bool> {
+    /// Whether Docker here has the daemon's container; `None` when an
+    /// installed Docker did not say.
+    pub(crate) fn daemon_container(&self) -> Option<bool> {
         // `update_cli`: `if not which(self.docker) and self.docker == "docker"`
         // is a client install; `which` finds only an absolute PATH entry's
         // docker, never one in the current directory.
         if self.docker == "docker"
             && crate::cli::program_lookup::find_program_path("docker").is_none()
         {
-            return Ok(false);
+            return Some(false);
         }
         let (code, out) = self.docker_call(&["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]);
         if code == 0 {
-            return Ok(true);
+            return Some(true);
         }
         // Missing Docker and a confirmed absent container both mean a native
         // client install. An unavailable Docker engine never means absence.
-        if out.contains("missing executable")
+        let absent = out.contains("missing executable")
             || out.to_ascii_lowercase().contains("no such object")
-            || out.to_ascii_lowercase().contains("no such container")
-        {
-            return Ok(false);
+            || out.to_ascii_lowercase().contains("no such container");
+        absent.then_some(false)
+    }
+    pub fn daemon_present(&self) -> Result<bool> {
+        if let Some(present) = self.daemon_container() {
+            return Ok(present);
         }
         if reqwest::Url::parse(&self.o.daemon_url)
             .ok()

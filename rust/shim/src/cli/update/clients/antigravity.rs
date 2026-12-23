@@ -10,7 +10,8 @@
 use super::super::{DAEMON_CONTAINER, Update, engine, seams, truthy};
 use super::result;
 use crate::cli::installer::antigravity::{
-    self as entry, Caller, Credential, Done, Entry, Pair, Refusal, Setup, read_token, same_bank,
+    self as entry, Caller, Credential, Done, Entry, Pair, Refusal, Seen, Setup, read_token,
+    same_bank,
 };
 use crate::cli::installer::credentials::token_for;
 use crate::runtime::{self, registrations};
@@ -43,22 +44,30 @@ enum Held {
     /// It names no token, or none that it binds to an address of its own.
     None,
     Token(String),
-    /// A bearer for an MCP address, whose host may route other paths to
-    /// another server: compared with the others, never sent.
-    Bearer(String),
+    /// The token in a file that the installer also fills for a bank on this
+    /// machine. `settle` decides which of the two it is.
+    Shared(String),
+    /// A token that may belong elsewhere, and why: compared, never sent.
+    Compared(String, &'static str),
     /// It names a token file that cannot be read.
     Unusable(PathBuf),
 }
 
-/// An address and token that belong together. No token: nobody here names one.
+/// The address this machine agrees on and the token that belongs to it, or why
+/// there is none: that matters only to a bank that asks for one.
 struct Known {
     url: String,
-    token: Option<String>,
+    token: Result<String, Missing>,
 }
+
+const LOCAL_FILE: &str =
+    "the installer also keeps the token of the bank on this machine in that file";
+/// A proxy can route other paths of the MCP address to another server.
+const MCP_ONLY: &str = "it is registered for the MCP address alone";
 
 /// Why nothing is written: `Unknown` until the user acts, `Unanswered` when
 /// the next run can succeed.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Missing {
     Unknown(String),
     Unanswered(String),
@@ -165,11 +174,16 @@ fn voice(
             .flatten()
             .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
             .and_then(|(_, value)| text(value))
-            .and_then(|value| value.strip_prefix("Bearer ").map(str::to_owned));
+            .and_then(|value| {
+                // The daemon accepts the scheme in any case.
+                let (scheme, token) = value.split_once(char::is_whitespace)?;
+                let bearer = scheme.eq_ignore_ascii_case("bearer");
+                bearer.then(|| token.trim().to_owned())
+            });
         return Ok(Voice {
             url: parsed.origin().ascii_serialization(),
             who,
-            token: bearer.map_or(Held::None, Held::Bearer),
+            token: bearer.map_or(Held::None, |token| Held::Compared(token, MCP_ONLY)),
         });
     }
     let env = &item["env"];
@@ -183,14 +197,8 @@ fn voice(
     let file = text(&env["PSEUDOLIFE_MCP_TOKEN_FILE"]).map(PathBuf::from);
     let token = match (file, text(&env["PSEUDOLIFE_MCP_TOKEN"])) {
         _ if named.is_none() => Held::None,
-        // The installer refills these with the local bank's token before it
-        // reaches the registration, which may still name an earlier bank.
-        (Some(file), _)
-            if !crate::daemon_url::is_loopback(&url) && entry::local_client_file(config, &file) =>
-        {
-            Held::None
-        }
         (Some(file), _) => match file.is_absolute().then(|| read_token(&file)).flatten() {
+            Some(token) if entry::local_client_file(config, &file) => Held::Shared(token),
             Some(token) => Held::Token(token),
             None => Held::Unusable(file),
         },
@@ -198,6 +206,26 @@ fn voice(
         (None, None) => Held::None,
     };
     Ok(Voice { who, url, token })
+}
+
+/// Whose token a client's default file holds. A client-only setup fills it for
+/// the bank its registration names, which a tunnel can put on loopback. An install of a bank on this machine
+/// fills it for that one, before it reaches the registration but after the
+/// bank's container exists. So `no_container` is asked after the files were
+/// read: then no such install can have written what we read.
+fn settle(mut voices: Vec<Voice>, no_container: impl Fn() -> bool) -> Vec<Voice> {
+    let shared = |voice: &Voice| matches!(voice.token, Held::Shared(_));
+    let remote = voices.iter().any(shared) && no_container();
+    for voice in &mut voices {
+        if let Held::Shared(token) = &voice.token {
+            voice.token = if remote {
+                Held::Token(token.clone())
+            } else {
+                Held::Compared(token.clone(), LOCAL_FILE)
+            };
+        }
+    }
+    voices
 }
 
 fn voices(config: &Path) -> Result<Vec<Voice>, String> {
@@ -303,59 +331,70 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
             ANY_BANK,
         ));
     }
-    match local.as_ref().map(|local| &local.token) {
-        Some(Ok(Some(token))) => {
-            return Ok(Known {
-                url: url.to_owned(),
-                token: Some(token.clone()),
-            });
-        }
+    let url = url.to_owned();
+    Ok(match local.map(|local| local.token) {
+        Some(Ok(Some(token))) => Known {
+            url,
+            token: Ok(token),
+        },
         // Never another client's token when this bank gives each its own.
-        Some(Err(why)) => return Err(unknown(why.clone(), url)),
-        Some(Ok(None)) | None => {}
-    }
+        Some(Err(why)) => Known {
+            token: Err(unknown(why, &url)),
+            url,
+        },
+        Some(Ok(None)) | None => match shared_token(&voices, &url) {
+            // A token goes only to the address its own registration names.
+            Ok((url, token)) => Known {
+                url,
+                token: Ok(token),
+            },
+            Err(why) => Known {
+                token: Err(unknown(why, &url)),
+                url,
+            },
+        },
+    })
+}
+
+/// The one token every client uses, with the address its registration names.
+fn shared_token(voices: &[Voice], url: &str) -> Result<(String, String), String> {
     let mut agreed: Option<(&Voice, &String)> = None;
-    // The bearers that are only compared come last.
+    let mut why = format!("no other client on this machine names a token for {url}");
+    // The tokens that are only compared come last.
     let (sent, compared): (Vec<_>, Vec<_>) = voices
         .iter()
-        .partition(|voice| !matches!(voice.token, Held::Bearer(_)));
+        .partition(|voice| !matches!(voice.token, Held::Compared(..)));
     for voice in sent.into_iter().chain(compared) {
         match (&voice.token, agreed) {
-            (Held::None, _) => {}
             (Held::Unusable(file), _) => {
-                return Err(unknown(
-                    format!(
-                        "the token file {} names ({}) cannot be used",
-                        voice.who,
-                        file.display()
-                    ),
-                    url,
+                return Err(format!(
+                    "the token file {} names ({}) cannot be used",
+                    voice.who,
+                    file.display()
                 ));
             }
             (Held::Token(token), None) => agreed = Some((voice, token)),
-            (Held::Token(token) | Held::Bearer(token), Some((first, held))) if token != held => {
-                return Err(unknown(
-                    format!(
-                        "{} and {} use different tokens for {url}",
-                        first.who, voice.who
-                    ),
-                    url,
+            (Held::Token(token) | Held::Compared(token, _), Some((first, held)))
+                if token != held =>
+            {
+                return Err(format!(
+                    "{} and {} use different tokens for {url}",
+                    first.who, voice.who
                 ));
             }
-            (Held::Token(_) | Held::Bearer(_), _) => {}
+            (Held::Compared(_, reason), None) => {
+                why = format!(
+                    "the token {} uses for {url} was not taken, because {reason}",
+                    voice.who
+                );
+            }
+            // `settle` leaves no shared one.
+            (Held::None | Held::Shared(_), _) | (Held::Token(_) | Held::Compared(..), Some(_)) => {}
         }
     }
-    Ok(match agreed {
-        // A token goes only to the address its own registration names.
-        Some((voice, token)) => Known {
-            url: voice.url.clone(),
-            token: Some(token.clone()),
-        },
-        None => Known {
-            url: url.to_owned(),
-            token: None,
-        },
-    })
+    agreed
+        .map(|(voice, token)| (voice.url.clone(), token.clone()))
+        .ok_or(why)
 }
 
 fn unanswered(url: &str) -> String {
@@ -369,12 +408,7 @@ fn checked(known: &Known, probe: &dyn Probe) -> Result<Credential, Missing> {
     if !probe.needs_token(url).ok_or_else(unanswered)? {
         return Ok(Credential::Bank(None));
     }
-    let Some(token) = &known.token else {
-        return Err(unknown(
-            format!("no other client on this machine names a token for {url}"),
-            url,
-        ));
-    };
+    let token = known.token.as_ref().map_err(Clone::clone)?;
     match probe.accepts(url, token) {
         // What was checked is what gets published: a file another client
         // names can later hold the token of another bank.
@@ -417,6 +451,7 @@ fn step(
     };
     // What is wrong with an entry of our own that needs a repair.
     let mut broken = None;
+    let mut held = None;
     let known = match &found {
         Entry::Absent => return None,
         Entry::Custom => {
@@ -438,7 +473,7 @@ fn step(
         Entry::Installed(pair) => {
             // The bank decides whether our entry works, not what the other
             // clients hold: a token it accepts is nobody's to replace.
-            let held = pair.file.as_deref().map(read_token);
+            held = pair.file.as_deref().map(read_token);
             let answer = match &held {
                 None => match probe.needs_token(&pair.url) {
                     Some(false) => Answer::Accepted,
@@ -454,14 +489,17 @@ fn step(
             let local = local().filter(|local| same_bank(&local.url, &pair.url));
             let known = known(local, voices());
             if answer == Answer::Unclear {
-                let newer = known.is_ok_and(|known| {
-                    known.token.is_some() && held.is_none_or(|held| held != known.token)
-                });
-                return Some(if newer {
-                    result("failed", unanswered(&pair.url))
-                } else {
-                    current(pair)
-                });
+                let newer = known
+                    .ok()
+                    .and_then(|known| known.token.ok())
+                    .is_some_and(|token| held != Some(Some(token)));
+                return Some(result(
+                    if newer { "failed" } else { "left" },
+                    format!(
+                        "the bank at {} did not answer, so Antigravity's connection was not checked and its entry was not changed. {RETRY}",
+                        pair.url
+                    ),
+                ));
             }
             broken = Some(if held == Some(None) {
                 "Antigravity's token file cannot be used".to_owned()
@@ -503,6 +541,10 @@ fn step(
         Ok(base) => base,
         Err(why) => return Some(result("left", why)),
     };
+    let seen = Seen {
+        entry: found.clone(),
+        token: held,
+    };
     let done = Setup {
         config,
         launcher: &layout.launcher,
@@ -511,7 +553,7 @@ fn step(
         credential,
         base,
         caller: Caller::Update,
-        seen: Some(&found),
+        seen: Some(&seen),
     }
     .apply();
     Some(match done {
@@ -539,9 +581,23 @@ impl Update {
             if self.report.tier == "client" {
                 return None;
             }
+            // This host has a bank. When Docker does not show how it is set
+            // up, its token rules are unknown.
+            let unseen = || {
+                let url = crate::daemon_url::validate(&self.o.daemon_url).ok()?;
+                crate::daemon_url::is_loopback(&url).then(|| Local {
+                    token: Err(format!(
+                        "Docker did not show how the bank at {url} is set up"
+                    )),
+                    url,
+                })
+            };
             let container = match &self.maintainer_context {
                 Some((args, env)) => {
-                    engine::container(self, args, Some(env), super::super::DAEMON_SERVICE).ok()?
+                    match engine::container(self, args, Some(env), super::super::DAEMON_SERVICE) {
+                        Ok(container) => container,
+                        Err(_) => return unseen(),
+                    }
                 }
                 None => DAEMON_CONTAINER.to_owned(),
             };
@@ -561,14 +617,7 @@ impl Update {
                 .ok()
                 .filter(|_| code == 0);
             let Some(running) = running else {
-                // This host has a bank, and its token rules are unknown.
-                let url = crate::daemon_url::validate(&self.o.daemon_url).ok()?;
-                return crate::daemon_url::is_loopback(&url).then(|| Local {
-                    token: Err(format!(
-                        "Docker did not show how the bank at {url} is set up"
-                    )),
-                    url,
-                });
+                return unseen();
             };
             let bank = local(running.get(0)?, &self.o.daemon_url)?;
             Some(match here {
@@ -584,7 +633,11 @@ impl Update {
                 },
             })
         };
-        step(&config, &layout, local, || voices(&config), &Http)
+        let voices = || {
+            let found = voices(&config)?;
+            Ok(settle(found, || self.daemon_container() == Some(false)))
+        };
+        step(&config, &layout, local, voices, &Http)
     }
 }
 
