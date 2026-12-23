@@ -171,6 +171,13 @@ impl Bank {
             .unwrap()
     }
 
+    /// Whether a value of `entity` waits for a decision.
+    fn undecided(&self, entity: &str) -> bool {
+        let snap = self.ready.cortex.snapshot();
+        let mut records = snap.records.iter();
+        records.any(|r| r.entity == entity && r.status == "contested")
+    }
+
     fn members(&self, entity: &str) -> Vec<String> {
         let snap = self.ready.cortex.snapshot();
         let mut out: Vec<String> = snap
@@ -532,6 +539,68 @@ impl Bank {
                  {columns} FROM lessons WHERE entity = '{task}' AND entity_norm <> '{home}'"
             ))
             .await;
+    }
+
+    /// A single value and a list member of [`MICRO`] with these rows
+    /// ([`HISTORIES`]), each one record; "" is today's own name.
+    async fn history(&self, rows: &[(&str, &str, f64, f64)]) {
+        self.set(MICRO, "value").await;
+        self.add(MICRO, "alpha").await;
+        let columns = self.copied_columns("facts").await;
+        let home = crate::stores::cortex::norm_key(MICRO);
+        self.shadow
+            .exec("CREATE TABLE stored_name_model AS SELECT * FROM facts; DELETE FROM facts")
+            .await;
+        for &(name, end, at, confirmed) in rows {
+            let name = if name.is_empty() { home.as_str() } else { name };
+            let (status, by) = match end {
+                "note" => ("'retired'", "'forgotten source entry 7'"),
+                "ended" => ("'retired'", "NULL"),
+                "replaced" => ("'superseded'", "'another'"),
+                "self" => ("'superseded'", "value"),
+                "waiting" => ("'contested'", "NULL"),
+                "removed" => (
+                    "CASE kind WHEN 'member' THEN 'removed' ELSE 'superseded' END",
+                    "CASE kind WHEN 'member' THEN NULL ELSE 'another' END",
+                ),
+                _ => ("'current'", "NULL"),
+            };
+            self.shadow
+                .exec(&format!(
+                    "INSERT INTO facts (entity_norm, value, {columns}) SELECT 'model', value, \
+                     {columns} FROM stored_name_model; \
+                     UPDATE facts SET entity_norm = '{name}', status = {status}, \
+                     superseded_by_value = {by}, superseded_at = NULLIF({at:?}, 0), \
+                     last_confirmed = {confirmed:?}, asserted_at = 1000 \
+                     WHERE entity_norm = 'model'"
+                ))
+                .await;
+        }
+        self.shadow.exec("DROP TABLE stored_name_model").await;
+    }
+
+    /// Both are served, or neither is, and the table says the same to a graph
+    /// name, also while the repair is not saved.
+    async fn serves(&self, stands: bool, case: &str) {
+        let members: &[&str] = if stands { &["alpha"] } else { &[] };
+        assert_eq!(self.members(MICRO), members, "{case}");
+        assert_eq!(self.value(MICRO).is_some(), stands, "{case}");
+        assert!(!self.undecided(MICRO), "{case}: an open question");
+        let home = crate::stores::cortex::norm_key(MICRO);
+        for attribute in ["target", "uses"] {
+            let mut found = false;
+            for name in [home.as_str(), GREEK_NAME, OTHER_NAME] {
+                found |= crate::stores::cortex::has_current_row(
+                    self.ready.storage.client(),
+                    MICRO,
+                    attribute,
+                    &format!("{name}-{attribute}"),
+                )
+                .await
+                .unwrap();
+            }
+            assert_eq!(found, stands, "{case}: {attribute} in the table");
+        }
     }
 
     /// The ids of the entity's rows.
@@ -2234,79 +2303,341 @@ async fn db_the_repair_keeps_a_lesson_another_note_supports() {
     bank.close().await;
 }
 
-/// The versions 0.28.0 to 0.29.0 retired the old row of a fact or list member
-/// with its note, and went on serving the row they had written beside it. The
-/// repair goes by the later change, so the fact is retired, also when another
-/// note had confirmed it. That does not depend on when the repair is saved: a
-/// forget of the other note before or after changes nothing. The value is still
-/// in the history, as `memory_history` shows it.
+/// The histories a fact or list member can have on a bank that 0.23.0 to 0.29.0
+/// used: its rows, each as (stored name, how it ended, when, confirmed last),
+/// and whether an update serves it. "note" is that version's forget by note,
+/// which retired by stored name; "self" the copy its start set aside.
+type History<'h> = (&'h str, &'h [(&'h str, &'h str, f64, f64)], bool);
+
+const HISTORIES: [History<'static>; 26] = [
+    (
+        "written again with its list or fact, its old row forgotten",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "current", 0.0, 1000.0),
+        ],
+        true,
+    ),
+    (
+        "the same, the new row written first",
+        &[
+            ("", "current", 0.0, 1000.0),
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+        ],
+        true,
+    ),
+    (
+        "confirmed before the forget",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "current", 0.0, 2000.0),
+        ],
+        true,
+    ),
+    (
+        "confirmed after the forget",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "current", 0.0, 4000.0),
+        ],
+        true,
+    ),
+    (
+        "with the copies of two starts",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "self", 1000.0, 1000.0),
+            ("", "self", 2000.0, 1000.0),
+            ("", "current", 0.0, 2000.0),
+        ],
+        true,
+    ),
+    // A bank taken back to the Python daemon and forward again: a start set the
+    // copy under today's name aside, and wrote that after the row that stayed.
+    (
+        "a copy set aside at a start, written last",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "current", 0.0, 2000.0),
+            ("", "self", 2000.0, 1000.0),
+        ],
+        true,
+    ),
+    (
+        "old rows under two names",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            (OTHER_NAME, "note", 3500.0, 1000.0),
+            ("", "current", 0.0, 1000.0),
+        ],
+        true,
+    ),
+    (
+        "every note forgotten there, so both rows went",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "note", 3500.0, 2000.0),
+        ],
+        false,
+    ),
+    (
+        "removed, then its note forgotten",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "removed", 2500.0, 1000.0),
+        ],
+        false,
+    ),
+    (
+        "removed, back at a start, then its note forgotten",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "removed", 2500.0, 1000.0),
+            ("", "current", 0.0, 1000.0),
+        ],
+        false,
+    ),
+    // The user removed the value, a start of 0.29.0 showed it again, and a new
+    // note or the user gave it again. Only then its old note was forgotten.
+    // This row expected the value to go, because it had once been removed. But
+    // the removal is older than the value given again, 0.29.0 went on serving
+    // it, and the same steps under a plain name keep it.
+    (
+        "removed, back and given again, then its old note forgotten",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "removed", 2500.0, 1000.0),
+            ("", "current", 0.0, 2800.0),
+        ],
+        true,
+    ),
+    (
+        "the same, the row it was given again in written first",
+        &[
+            ("", "current", 0.0, 2800.0),
+            ("", "removed", 2500.0, 1000.0),
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+        ],
+        true,
+    ),
+    (
+        "replaced, back at a start, then its note forgotten",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "replaced", 2500.0, 1000.0),
+            ("", "current", 0.0, 1000.0),
+        ],
+        false,
+    ),
+    (
+        "rolled back, back at a start, then its note forgotten",
+        &[
+            (GREEK_NAME, "note", 3000.0, 1000.0),
+            ("", "ended", 2500.0, 1000.0),
+            ("", "current", 0.0, 1000.0),
+        ],
+        false,
+    ),
+    (
+        "its newer note forgotten, served again from the old row",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "note", 3000.0, 2000.0),
+        ],
+        true,
+    ),
+    (
+        "the same, the old row written last",
+        &[
+            ("", "note", 3000.0, 2000.0),
+            (GREEK_NAME, "current", 0.0, 1000.0),
+        ],
+        true,
+    ),
+    (
+        "the same, with the copy of a later start",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "note", 3000.0, 2000.0),
+            ("", "current", 0.0, 1000.0),
+        ],
+        true,
+    ),
+    (
+        "removed too, served again from the old row",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "removed", 2500.0, 1000.0),
+            ("", "note", 3000.0, 2000.0),
+        ],
+        false,
+    ),
+    (
+        "the old row rolled back, not forgotten with a note",
+        &[
+            (GREEK_NAME, "ended", 3000.0, 1000.0),
+            ("", "current", 0.0, 2000.0),
+        ],
+        false,
+    ),
+    (
+        "removed under today's name, the old row left",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "removed", 2500.0, 1000.0),
+        ],
+        false,
+    ),
+    (
+        "removed under the old name, confirmed later under today's",
+        &[
+            (GREEK_NAME, "removed", 1500.0, 1000.0),
+            ("", "current", 0.0, 2000.0),
+        ],
+        true,
+    ),
+    (
+        "accepted, put up again at a start, that copy rejected",
+        &[
+            (GREEK_NAME, "waiting", 0.0, 1000.0),
+            ("", "current", 0.0, 2000.0),
+            ("", "ended", 3000.0, 1000.0),
+        ],
+        true,
+    ),
+    (
+        "accepted, put up again at a start, that copy replaced by another value",
+        &[
+            (GREEK_NAME, "waiting", 0.0, 1000.0),
+            ("", "replaced", 3000.0, 1000.0),
+            ("", "current", 0.0, 2000.0),
+        ],
+        true,
+    ),
+    (
+        "accepted, its copy rejected, then removed or replaced",
+        &[
+            (GREEK_NAME, "waiting", 0.0, 1000.0),
+            ("", "ended", 3000.0, 1000.0),
+            ("", "removed", 3500.0, 2000.0),
+        ],
+        false,
+    ),
+    (
+        "rejected, and nothing accepted",
+        &[
+            (GREEK_NAME, "waiting", 0.0, 1000.0),
+            ("", "ended", 3000.0, 1000.0),
+        ],
+        false,
+    ),
+    (
+        "ended and current under today's name alone: nothing to repair",
+        &[
+            ("", "replaced", 2500.0, 1000.0),
+            ("", "current", 0.0, 1000.0),
+        ],
+        true,
+    ),
+];
+
+/// An update hides nothing that the version before still served, or served
+/// again at its next start, unless someone removed or replaced it, and it
+/// decides that from the stored rows alone. So it answers the same however the
+/// first save goes, also with another note forgotten before it, and a graph
+/// name finds the fact in the table exactly when the daemon serves it. A
+/// rejected value never waits for a decision again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn db_a_fact_retired_with_its_note_stays_retired() {
+async fn db_an_update_keeps_what_the_version_before_served() {
     let Some(dsn) = test_dsn() else { return };
     let Some(model) = fixture_model() else { return };
     let _guard = DB.lock().await;
     let _flag = crate::txn::tests::TESTS.lock().await;
     let bank = Bank::open(&dsn, &model).await;
+    let mut k = 0;
+    for (what, rows, stands) in HISTORIES {
+        for first_save in ["comes", "fails", "never comes"] {
+            k += 1;
+            let case = format!("{what}; the first save {first_save}");
+            bank.history(rows).await;
+            let id = bank.note("another note", k).await;
+            bank.shadow
+                .exec(&format!(
+                    "INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, \
+                     created_at) SELECT DISTINCT entity_norm, attribute_norm, {id}, 1 FROM facts"
+                ))
+                .await;
+            bank.restart().await;
+            bank.serves(stands, &case).await;
+            bank.forget_note("another note").await.unwrap();
+            bank.serves(stands, &case).await;
+            match first_save {
+                "comes" => bank.autosave().await,
+                "fails" => {
+                    bank.refuse("facts").await;
+                    let waiting = !bank.clean();
+                    let saved = crate::fact_set::save_cortex(&bank.shadow.service, &bank.ready);
+                    assert_eq!(saved.await.is_err(), waiting, "{case}");
+                    bank.accept("facts").await;
+                }
+                _ => {}
+            }
+            bank.serves(stands, &case).await;
+            bank.restart().await;
+            bank.serves(stands, &case).await;
+            bank.autosave().await;
+            bank.serves(stands, &case).await;
+            bank.restart().await;
+            assert!(bank.clean(), "{case}");
+            bank.serves(stands, &case).await;
+            for name in [GREEK_NAME, OTHER_NAME] {
+                assert_eq!(bank.under("facts", name).await, 0, "{case}");
+            }
+            bank.shadow
+                .exec("DELETE FROM facts; DELETE FROM entries")
+                .await;
+            bank.restart().await;
+        }
+    }
+    bank.close().await;
+}
+
+/// A graph name that is a fact's slot key finds the fact's node, and a node of
+/// its own once the fact has ended: the same one before the start's repair is
+/// saved as after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_graph_name_finds_the_same_node_before_and_after_the_first_save() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
     let home = crate::stores::cortex::norm_key(MICRO);
-    for (k, (saved_before, saved_after, listed)) in [
-        (true, true, false),
-        (false, true, false),
-        (false, false, false),
-        (false, false, true),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        bank.set(MICRO, "value").await;
-        bank.add(MICRO, "alpha").await;
-        let columns = bank.copied_columns("facts").await;
-        let id = bank.note("the second note", k + 1).await;
-        bank.shadow
-            .exec(&format!(
-                "INSERT INTO facts (entity_norm, value, {columns}) SELECT '{GREEK_NAME}', value, \
-                 {columns} FROM facts; \
-                 UPDATE facts SET status = 'retired', superseded_at = last_confirmed + 100, \
-                 superseded_by_value = 'forgotten source entry 7', \
-                 last_confirmed = last_confirmed - 100 WHERE entity_norm = '{GREEK_NAME}'; \
-                 INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
-                 VALUES ('{home}', 'target', {id}, 1), ('{home}', 'uses', {id}, 1)"
-            ))
-            .await;
-        if listed {
-            bank.add(MICRO, "gamma").await;
-        }
-        bank.restart().await;
-        if saved_before {
-            bank.autosave().await;
-        }
-        bank.forget_note("the second note").await.unwrap();
-        if saved_after {
-            bank.autosave().await;
-        }
-        for restarted in [false, true] {
-            if restarted {
-                bank.restart().await;
+    for (what, rows, stands) in HISTORIES {
+        for saved in [false, true] {
+            bank.history(rows).await;
+            bank.restart().await;
+            if saved {
+                bank.autosave().await;
             }
-            assert_eq!(bank.value(MICRO), None, "{saved_before}, {saved_after}");
-            let others: &[&str] = if listed { &["gamma"] } else { &[] };
-            assert_eq!(bank.members(MICRO), others);
-            for (attribute, value) in [("target", "value"), ("uses", "alpha")] {
-                let snap = bank.ready.cortex.snapshot();
-                let past = crate::read::history::history(&snap, MICRO, attribute, None, false, 0.0);
-                let shown = past["versions"].as_array().unwrap();
-                assert!(shown.iter().any(|v| v["value"] == value), "{past}");
-            }
+            let name = format!("{home}-target");
+            let node = crate::graph_write_tools::resolve_or_create(
+                bank.ready.storage.client(),
+                &name,
+                None,
+            )
+            .await
+            .unwrap();
+            let owner = if stands { MICRO } else { name.as_str() };
+            assert_eq!(
+                node["canonical"],
+                json!(crate::storage::graph::norm_name(owner)),
+                "{what}; saved {saved}"
+            );
+            bank.shadow
+                .exec("DELETE FROM facts; DELETE FROM entities")
+                .await;
+            bank.restart().await;
         }
-        bank.autosave().await;
-        let mut stored = vec![row("alpha", "retired"), row("value", "retired")];
-        if listed {
-            stored.insert(1, row("gamma", "current"));
-        }
-        assert_eq!(bank.rows("facts", MICRO).await, stored);
-        bank.shadow
-            .exec("DELETE FROM facts; DELETE FROM entries")
-            .await;
-        bank.restart().await;
     }
     bank.close().await;
 }

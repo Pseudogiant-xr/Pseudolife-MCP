@@ -12,7 +12,7 @@
 //! `members` or `contested` under the record's `key`. The write primitives
 //! live in `cortex_write.rs`, their persistence in `cortex_sync.rs`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
 use anyhow::{Result, bail};
@@ -618,6 +618,135 @@ fn check_dimension(id: i64, embedding: Option<&[f32]>, dim: usize) -> Result<()>
     Ok(())
 }
 
+/// What a retired fact's `superseded_by_value` starts with when a forget of
+/// its note retired it (`forget_tools`), in every version.
+const NOTE_FORGOTTEN: &str = "forgotten source entry ";
+
+/// A `facts` row as a load compares it with the others of its slot.
+struct StoredFact<'r> {
+    row: Loaded<'r>,
+    status: &'r str,
+    /// `superseded_by_value`: what replaced it, or why it was retired.
+    ended_by: &'r str,
+}
+
+/// The rows that say nothing against a current row of the same record, by
+/// index. They drop out of the comparison by time (`left_out`), whatever name
+/// they or the current row stand under, so an update hides nothing the version
+/// before still served, or served again at its next start. What is left
+/// decides as always: a removal or a replacement counts, unless the value was
+/// given again after it.
+///
+/// - Retired for a forgotten note. 0.23.0 to 0.29.0 retired by stored name:
+///   once all notes linked to one name were forgotten, every current row under
+///   it went, also one another note supports and one added by hand. The
+///   record's row under the other name stayed current. Later versions never
+///   retire such a record, since its sources are not fully known. What this
+///   leaves: a value whose notes were all forgotten there stays until it is
+///   forgotten once more.
+/// - Ended in any way, when the record still waits for a decision under its
+///   old name. Beside a current row, a row still waiting under the old name
+///   shows that the ended copies of that record were copies of the question
+///   and not of the value: the value was accepted, and each later start put the
+///   old copy up again, to be rejected or to give way to another value. A
+///   dream rollback is not such a case. It leaves the same row as a rejection,
+///   but for a value that *was* current, so its old row does not wait. That is
+///   the user's own undo, and a value rolled back must not return.
+/// - Set aside as replaced by its own value. Each start of those versions did
+///   that to the older of two current rows. Nobody asked for it.
+///
+/// The stored rows alone decide. Whether another note supports the row was
+/// asked before, in three ways, and each failed: a link names a list and not a
+/// member, a note's text names other words too, and a link can be gone before
+/// the load's choice is saved (#2485).
+fn says_nothing(facts: &[StoredFact<'_>]) -> Vec<usize> {
+    fn key<'r>(f: &StoredFact<'r>) -> (&'r str, &'r str, &'r str, &'r str, u64) {
+        let r = &f.row;
+        let at = r.asserted_at.to_bits();
+        (r.entity, r.attribute, r.value, r.kind, at)
+    }
+    let current: HashSet<_> = (facts.iter())
+        .filter(|f| f.status == "current")
+        .map(key)
+        .collect();
+    let waiting: HashSet<_> = (facts.iter())
+        .filter(|f| f.status == "contested" && !f.row.at_home)
+        .map(key)
+        .collect();
+    (facts.iter().enumerate())
+        .filter(|(_, f)| current.contains(&key(f)))
+        .filter(|(_, f)| match f.status {
+            "current" | "contested" => false,
+            _ if waiting.contains(&key(f)) => true,
+            "retired" => f.ended_by.starts_with(NOTE_FORGOTTEN),
+            "superseded" => f.ended_by == f.row.value,
+            _ => false,
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The rows a load of facts leaves out, by index, and their slots: the older
+/// copies of each record (`older_copies`), after those that say nothing.
+fn left_out(mut facts: Vec<StoredFact<'_>>) -> (BTreeSet<usize>, BTreeSet<SlotKey>) {
+    for i in says_nothing(&facts) {
+        let row = &mut facts[i].row;
+        (row.last_confirmed, row.superseded_at) = (f64::NEG_INFINITY, None);
+    }
+    older_copies(&facts.into_iter().map(|f| f.row).collect::<Vec<_>>())
+}
+
+/// Whether a fact with this text has a current row under `name`, as the table
+/// will say once the start's repair is saved. Until then it still holds the
+/// rows the load left out, and the row that stays may have an old name: the
+/// save gives a slot with copies today's. This asks the load's own question of
+/// the rows of the one fact, so the answer is the same before and after it.
+pub(crate) async fn has_current_row(
+    c: &Client,
+    entity: &str,
+    attribute: &str,
+    name: &str,
+) -> Result<bool, tokio_postgres::Error> {
+    let rows = c
+        .query(
+            "SELECT entity_norm, attribute_norm, value, COALESCE(NULLIF(kind, ''), 'scalar'), \
+             status, COALESCE(superseded_by_value, ''), asserted_at, last_confirmed, \
+             superseded_at FROM facts WHERE entity = $1 AND attribute = $2 ORDER BY id",
+            &[&entity, &attribute],
+        )
+        .await?;
+    let slot = slot_key(entity, attribute);
+    let facts: Vec<StoredFact<'_>> = rows
+        .iter()
+        .map(|r| StoredFact {
+            row: Loaded {
+                slot: &slot,
+                at_home: slot.0 == r.get::<_, &str>(0) && slot.1 == r.get::<_, &str>(1),
+                entity,
+                attribute,
+                value: r.get(2),
+                kind: r.get(3),
+                asserted_at: r.get(6),
+                last_confirmed: r.get(7),
+                superseded_at: r.get(8),
+                restored_at: None,
+            },
+            status: r.get(4),
+            ended_by: r.get(5),
+        })
+        .collect();
+    let (gone, repaired) = left_out(facts);
+    Ok(rows.iter().enumerate().any(|(i, r)| {
+        let (entity, attribute) = match repaired.is_empty() {
+            true => (r.get(0), r.get(1)),
+            false => (slot.0.as_str(), slot.1.as_str()),
+        };
+        format!("{entity}-{attribute}") == name
+            && r.get::<_, &str>(4) == "current"
+            && !gone.contains(&i)
+    }))
+}
+
 async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
     let rows = client
         .query(
@@ -691,22 +820,26 @@ async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
     // What an earlier version left beside rows it did not find (#2485) is
     // put right here, before the indexes: each slot changed is dirty, so
     // the next save writes it.
-    let (copies, mut changed) = older_copies(
-        &records
+    let (copies, mut changed) = left_out(
+        records
             .iter()
-            .map(|r| Loaded {
-                slot: &r.key,
-                at_home: r.key.0 == r.entity_norm && r.key.1 == r.attribute_norm,
-                entity: &r.entity,
-                attribute: &r.attribute,
-                value: &r.value,
-                kind: &r.kind,
-                asserted_at: r.asserted_at,
-                last_confirmed: r.last_confirmed,
-                superseded_at: r.superseded_at,
-                restored_at: None,
+            .map(|r| StoredFact {
+                row: Loaded {
+                    slot: &r.key,
+                    at_home: r.key.0 == r.entity_norm && r.key.1 == r.attribute_norm,
+                    entity: &r.entity,
+                    attribute: &r.attribute,
+                    value: &r.value,
+                    kind: &r.kind,
+                    asserted_at: r.asserted_at,
+                    last_confirmed: r.last_confirmed,
+                    superseded_at: r.superseded_at,
+                    restored_at: None,
+                },
+                status: &r.status,
+                ended_by: r.superseded_by_value.as_deref().unwrap_or(""),
             })
-            .collect::<Vec<_>>(),
+            .collect(),
     );
     without(&mut records, &copies);
     changed.extend(super::cortex_members::merge_repeated_members(&mut records));

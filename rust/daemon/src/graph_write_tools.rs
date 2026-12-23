@@ -127,12 +127,24 @@ async fn find_fact_slot_entity_body(
     c: &Client,
     key: &str,
 ) -> Result<Option<String>, tokio_postgres::Error> {
-    Ok(c.query_opt(
-        "SELECT entity FROM facts WHERE status = 'current' AND entity_norm || '-' || attribute_norm = $1 LIMIT 1",
-        &[&key],
-    )
-    .await?
-    .map(|r| r.get::<_, String>(0)))
+    let owners = c
+        .query(
+            "SELECT DISTINCT entity, attribute FROM facts \
+             WHERE entity_norm || '-' || attribute_norm = $1",
+            &[&key],
+        )
+        .await?;
+    for owner in owners {
+        let (entity, attribute): (String, String) = (owner.get(0), owner.get(1));
+        // Until the start's repair is saved, the table also holds current rows
+        // the load left out, and the one it kept may stand under an old name
+        // beside an ended one under this (#2485). The name must find the same
+        // node before and after that save.
+        if crate::stores::cortex::has_current_row(c, &entity, &attribute, key).await? {
+            return Ok(Some(entity));
+        }
+    }
+    Ok(None)
 }
 
 /// `_resolve_or_create_entity` (`service.py:7570-7599`) without the dream's
