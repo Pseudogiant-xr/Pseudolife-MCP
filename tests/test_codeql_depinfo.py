@@ -437,7 +437,7 @@ def test_an_exception_covers_its_own_file_and_package_only(fl):
     assert len(report.data_problems) == 1 and "pseudolife-daemon lib" in report.data_problems[0]
 
 
-CLIENT, DAEMON = "pseudolife-stdio", "pseudolife-daemon"
+CLIENT, DAEMON, LIBRARY = "pseudolife-stdio", "pseudolife-daemon", "pseudolife-shared"
 
 
 def _included(w):
@@ -602,7 +602,7 @@ def test_every_exception_is_a_real_file_in_a_data_folder_that_a_ci_build_judges(
     # The all-targets build runs for every pull request and batch that changes
     # Rust, and ships each package it expects unless NEVER_SHIPS names it whole.
     judged = {p for p in CHECKED[ALL][0].split(",") if (p, None) not in dep.NEVER_SHIPS}
-    assert judged == {CLIENT, DAEMON} and "--features" not in ALL_CMD
+    assert judged == {CLIENT, DAEMON, LIBRARY} and "--features" not in ALL_CMD
     for (package, path), why in dep.SHIPPED_DATA.items():
         assert (ROOT / path).is_file() and _data_folder(path) and why.strip(), (package, path)
         assert package in judged, f"no CI build ships {package}, so nothing would judge its entry"
