@@ -29,6 +29,8 @@ enum Cli {
 struct Server {
     /// The next `/models` answers; the last one stays.
     lists: Vec<(u16, Vec<u8>)>,
+    /// A proxy in front asks for the key `k`, also for `/models`.
+    locked: bool,
     launch: Option<&'static str>,
     cli: Cli,
 }
@@ -60,6 +62,7 @@ fn endpoint(list: (u16, &[u8]), launch: Option<&'static str>, cli: Cli) -> Endpo
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let server = Arc::new(Mutex::new(Server {
         lists: vec![(list.0, list.1.to_vec())],
+        locked: false,
         launch,
         cli,
     }));
@@ -96,6 +99,10 @@ fn answer(
     let json = |status: u16, body: Value| (status, body.to_string().into_bytes(), 0);
     if line.starts_with("GET /v1/models") {
         seen.lock().unwrap().push("GET /models".into());
+        let key = line.to_ascii_lowercase();
+        if server.locked && !key.contains("authorization: bearer k\r\n") {
+            return json(401, json!({"detail": "no key"}));
+        }
         let list = match server.lists.len() {
             1 => server.lists[0].clone(),
             _ => server.lists.remove(0),
@@ -131,15 +138,18 @@ fn answer(
         _ => 0,
     };
     let (status, body, _) = if works(&ran) {
-        let content = r#"{"claims": [], "verdicts": [{"n": 1}]}"#;
+        let content = r#"{"claims": [{"entity": "controller", "attribute": "port",
+            "value": "8100", "source": 1}], "verdicts": [{"n": 1}]}"#;
         json(
             200,
             json!({"model": ran, "choices": [{"message": {"content": content}}]}),
         )
     } else if cli == Cli::TooOld {
-        let said = format!(
-            "codex exec rc=1: codex exec failed: The '{ran}' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again."
-        );
+        // As `codex exec` prints it: the sentence inside the error object.
+        let object = json!({"type": "error", "status": 400, "error": {
+            "type": "invalid_request_error",
+            "message": format!("The '{ran}' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.")}});
+        let said = format!("codex exec rc=1: codex exec failed: {object}");
         json(500, json!({"error": said}))
     } else {
         json(500, json!({"error": format!("{ran} failed")}))
@@ -233,11 +243,22 @@ async fn any_name_an_older_shim_does_not_know_reaches_the_successor() {
         dream(&primary).await.unwrap();
         let first = shim.seen();
         assert_eq!(first[first.len() - 2..], TERRA, "{name}");
+        assert_eq!(primary.recorded_model(), "gpt-6.1-terra");
         // Known to be such a shim from then on, so no call fails first.
         dream(&primary).await.unwrap();
         assert_eq!(shim.seen(), TERRA, "{name}");
-        assert_eq!(primary.recorded_model(), "gpt-6.1-terra");
     }
+}
+
+/// The list is asked for with the key the calls carry.
+#[tokio::test]
+async fn a_shim_behind_a_proxy_that_asks_for_a_key_is_known_too() {
+    let shim = older_shim(Cli::Works);
+    shim.now(|s| s.locked = true);
+    let key = Some("k".to_string());
+    let primary = Compat::new(&shim.url, "extractor", key, 64, 10.0, None);
+    dream(&primary).await.unwrap();
+    assert_eq!(shim.seen(), TERRA);
 }
 
 /// An unclear answer to `/models` changes nothing and settles nothing.
@@ -257,8 +278,8 @@ async fn an_unclear_list_is_asked_again() {
     // And by the next call, when it stayed unclear for the whole first one.
     let shim = older_shim(Cli::Works);
     let list = shim.server.lock().unwrap().lists[0].clone();
-    let html = (200, b"<html>starting</html>".to_vec());
-    shim.now(|s| s.lists = vec![(BUSY.0, BUSY.1.to_vec()), html, list]);
+    let error = (200, br#"{"error": "upstream starting"}"#.to_vec());
+    shim.now(|s| s.lists = vec![(BUSY.0, BUSY.1.to_vec()), error, list]);
     let primary = calls(&shim.url, "extractor");
     assert!(dream(&primary).await.is_err());
     assert_eq!(shim.seen(), recovered[..3]);
@@ -348,15 +369,27 @@ async fn a_run_records_the_model_that_answered() {
         assert_eq!(call.recorded_model(), set);
         dream(&call).await.unwrap();
         assert_eq!(call.recorded_model(), ran);
+        // A later entry of the batch that failed takes nothing back, and a
+        // reply without claims adds nothing.
+        shim.now(|s| s.cli = Cli::TooOld);
+        assert!(dream(&call).await.is_err());
+        shim.now(|s| s.cli = Cli::Works);
+        assert_eq!(call.recorded_model(), ran);
     }
+    // Two models wrote one run's claims: neither is claimed for all of it.
+    let call = calls(&shim.url, "extractor");
+    call.took_claims_of(&json!({"model": "gpt-6.1-terra"}));
+    call.took_claims_of(&json!({"model": "gpt-6.1-sol"}));
+    call.took_claims_of(&json!({"model": "gpt-6.1-terra"}));
+    assert_eq!(call.recorded_model(), "gpt-6.1-terra, gpt-6.1-sol");
 }
 
 /// The reply's model name is the endpoint's own text.
 #[test]
 fn only_a_model_id_is_taken_from_a_reply_into_the_record() {
-    let call = calls("http://127.0.0.1:9/v1", "extractor");
     let recorded = |named: &str| {
-        *call.replied.0.lock().unwrap() = Some(named.to_string());
+        let call = calls("http://127.0.0.1:9/v1", "extractor");
+        call.took_claims_of(&json!({"model": named}));
         call.recorded_model()
     };
     for id in ["gpt-6.1-terra", "org/model:latest", "claude-opus-5-6@2026"] {
@@ -416,7 +449,7 @@ async fn an_older_shim_keeps_the_dream_while_its_successor_answers() {
     assert!(note.contains("asks this shim for gpt-6.1-terra"), "{note}");
     assert_eq!(shim.seen(), ["GET /models"]);
     assert_eq!(chosen(&shim.url, &sidecar.url).await, "primary");
-    assert_eq!(shim.seen()[1..], TERRA);
+    assert_eq!(shim.seen(), TERRA);
     // One short call stands for the next five minutes of dreams.
     assert_eq!(chosen(&shim.url, &sidecar.url).await, "primary");
     assert_eq!(shim.seen(), ["GET /models"]);
@@ -436,11 +469,24 @@ async fn only_the_check_s_own_error_gives_up_an_older_shim() {
     shim.now(|s| s.cli = Cli::Works);
     shim.seen();
     assert_eq!(chosen(&shim.url, &sidecar.url).await, "primary");
-    assert_eq!(shim.seen()[1..], TERRA, "asked, not remembered");
+    assert_eq!(shim.seen(), TERRA, "asked, not remembered");
 
-    let unclear = older_shim(Cli::Works);
-    unclear.now(|s| s.lists.insert(0, (BUSY.0, BUSY.1.to_vec())));
-    assert_eq!(chosen(&unclear.url, &sidecar.url).await, "primary");
+    // The list that led to the check says which model it asks for, so no
+    // later answer to `/models` can turn it into a question about another.
+    let list = shim_0_31("gpt-5.6-terra");
+    let error: (u16, &[u8]) = (200, br#"{"error": "upstream starting"}"#);
+    for unclear in [BUSY, error] {
+        let shim = older_shim(Cli::Works);
+        let unclear = (unclear.0, unclear.1.to_vec());
+        shim.now(|s| s.lists = vec![unclear.clone(), (200, list.clone()), unclear]);
+        assert_eq!(chosen(&shim.url, &sidecar.url).await, "primary");
+        let want = [
+            "GET /models",
+            "GET /models",
+            "gpt-6.1-terra -> gpt-6.1-terra",
+        ];
+        assert_eq!(shim.seen(), want);
+    }
 
     let mut cfg = config("", "extractor", Some(&sidecar.url));
     cfg.extractor_timeout_seconds = 0.4;
@@ -459,7 +505,7 @@ async fn a_shim_that_cannot_answer_still_gives_way_to_the_fallback() {
     let broken = older_shim(Cli::Broken);
     let (_, which, probe) = build(&config(&broken.url, "extractor", Some(&sidecar.url))).await;
     assert_eq!(which, "fallback");
-    assert_eq!(broken.seen()[1..], TERRA);
+    assert_eq!(broken.seen(), TERRA);
     // The record quotes what the successor said, not the launch model.
     let probe = probe.unwrap();
     assert_eq!(probe.detail.as_deref(), Some("gpt-6.1-terra failed"));
@@ -495,13 +541,29 @@ async fn a_codex_cli_too_old_for_the_successor_is_named_as_the_cause() {
     use crate::dream::stall_text::cause;
     let shim = older_shim(Cli::TooOld);
     let failed = dream(&calls(&shim.url, "extractor")).await.unwrap_err();
-    let (named, said, _) = failure_cause(&failed);
-    assert_eq!(named, cause::CODEX_REFUSED_MODEL);
-    assert!(said.unwrap().contains("'gpt-6.1-terra' model requires"));
+    assert_eq!(failure_cause(&failed).0, cause::CODEX_REFUSED_MODEL);
     let sidecar = endpoint(NO_PAGE, None, Cli::Works);
     let (_, which, probe) = build(&config(&shim.url, "extractor", Some(&sidecar.url))).await;
     assert_eq!(which, "fallback");
     assert_eq!(probe.unwrap().cause, cause::CODEX_REFUSED_MODEL);
+    // A health check of this release's shim that failed on it, in either of
+    // OpenAI's sentences; one that only mentions Codex is not that.
+    for (said, want) in [
+        (
+            "The 'gpt-6.1-terra' model requires a newer version of Codex.",
+            cause::CODEX_REFUSED_MODEL,
+        ),
+        (
+            "The 'x' model is not supported when using Codex with a ChatGPT account.",
+            cause::CODEX_REFUSED_MODEL,
+        ),
+        ("a newer version of Codex is available", cause::CLI_ERROR),
+    ] {
+        let long = format!("{}{said}", "codex exec failed: ".repeat(12));
+        let body = json!({"status": "cli_error", "detail": long}).to_string();
+        let probe = probe_answer_cause("/health", 503, body.as_bytes(), &[]);
+        assert_eq!(probe.cause, want, "{said}");
+    }
 }
 
 /// The dream status passes on a shim's own sentence about the model it is

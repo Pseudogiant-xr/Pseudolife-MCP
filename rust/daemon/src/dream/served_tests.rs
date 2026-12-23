@@ -88,8 +88,6 @@ fn only_an_older_codex_shim_is_asked_for_another_model() {
         &claude_shim,
         &this_release,
         br#"{"data": []}"#,
-        br#"{"data": "extractor bench gpt-5.6-terra"}"#,
-        b"{}",
     ] {
         let served = read(body);
         for model in ["extractor", "gpt-5.6-terra", "gpt-5.6-sol", "claude-opus-5"] {
@@ -98,8 +96,17 @@ fn only_an_older_codex_shim_is_asked_for_another_model() {
         }
         assert!(!served.launch_retired());
     }
-    // What is no JSON object is no list, so it settles nothing.
-    assert!(Served::read(b"<html>").is_none() && Served::read(b"[]").is_none());
+    // What has no `data` array is no list, so it settles nothing.
+    for body in [
+        b"<html>".as_slice(),
+        b"[]",
+        b"{}",
+        br#"{"error": "upstream starting"}"#,
+        br#"{"data": "extractor bench gpt-5.6-terra"}"#,
+        br#"{"data": null}"#,
+    ] {
+        assert!(Served::read(body).is_none());
+    }
     let first = read(&own_server).first;
     assert_eq!(first.as_deref(), Some("gpt-5.6-terra"));
 }
@@ -169,18 +176,21 @@ fn a_remembered_list_only_says_when_to_ask() {
     assert!(!asks("qwen") && !asks("gpt-6.1-terra"));
     // An older shim, with or without the URL's last slash: every name it
     // would answer with its launch model.
-    remember(&format!("{url}/"), Some(&old), later(1), ttl);
+    remember(&format!("{url}/"), Some(old.clone()), later(1), ttl);
     assert!(known(url).unwrap().launch_retired() && asks("qwen"));
     assert!(!asks("gpt-6.1-terra"));
     // An unclear answer is no list, and leaves the reason to ask.
-    remember(url, None, later(2), ttl);
+    assert!(remember(url, None, later(2), ttl).is_none());
     assert!(!known(url).unwrap().launch_retired() && asks("qwen"));
     // Another server said so: no more asking while that is fresh.
-    remember(url, Some(&other), later(4), ttl);
+    remember(url, Some(other.clone()), later(4), ttl);
     assert!(!asks("qwen") && !asks("extractor"));
-    // A read that began before it and ends after it changes nothing.
-    remember(url, Some(&old), later(3), ttl);
-    assert!(!asks("extractor"));
-    remember(url, Some(&other), later(5), Duration::ZERO);
+    // A read that began before it and ends after it changes nothing, and
+    // the call that made it goes by the later answer.
+    let stands = remember(url, Some(old.clone()), later(3), ttl).unwrap();
+    assert!(!stands.launch_retired() && !asks("extractor"));
+    remember(url, None, later(5), ttl);
+    assert!(remember(url, Some(old), later(4), ttl).is_none());
+    remember(url, Some(other), later(6), Duration::ZERO);
     assert!(known(url).is_none() && asks("extractor") && !asks("qwen"));
 }

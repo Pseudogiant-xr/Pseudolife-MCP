@@ -259,12 +259,11 @@ pub(super) fn nameable_model(model: &str) -> bool {
 
 /// Whether a shim's answer quotes OpenAI refusing its Codex CLI the model:
 /// both sentences it has for a CLI too old for the model, the second also
-/// for a plan without it.
-pub(super) fn codex_refused(detail: Option<&str>) -> bool {
-    detail.is_some_and(|line| {
-        line.contains("requires a newer version of Codex")
-            || line.contains("model is not supported when using Codex")
-    })
+/// for a plan without it. Read from the whole answer, since the quoted
+/// detail is cut and Codex may print the sentence inside an error object.
+pub(super) fn codex_refused(answer: &str) -> bool {
+    answer.contains("requires a newer version of Codex")
+        || answer.contains("model is not supported when using Codex")
 }
 
 /// Where the upstream's own words are, when the record kept them: the
@@ -354,6 +353,11 @@ fn cause_and_fix(record: &Map<String, Value>, where_: Option<&str>, audience: Au
                 "{s} does not serve {model}{serving}; set its model to one its /models lists ({model_setting})"
             )
         }
+        // The shim's own check runs its own model, which the setting for the
+        // calls does not change.
+        cause::CODEX_REFUSED_MODEL if fallback => format!(
+            "OpenAI refused the Codex CLI behind {s} the model{serving}; update the Codex CLI on the machine running the shim, as an older one is refused newer models, or if it is current the ChatGPT plan lacks the model: rerun the installer with a `--model` it has, and clear a Console model override that names another{said}"
+        ),
         cause::CODEX_REFUSED_MODEL => format!(
             "OpenAI refused the Codex CLI behind {s} the model{serving}; update the Codex CLI on the machine running the shim, as an older one is refused newer models, or if it is current set a model the ChatGPT plan has ({model_setting}){said}"
         ),

@@ -1115,3 +1115,25 @@ fn a_forced_fallback_pass_is_recorded_as_the_fallbacks() {
         assert!(line.contains(setting), "{configured}: {line}");
     }
 }
+
+/// The setting that helps depends on whose model OpenAI refused: the one the
+/// daemon's calls name, or the one the shim's own check runs.
+#[test]
+fn a_refused_codex_cli_is_told_the_update_and_the_setting_that_reaches_it() {
+    let line = |reason: &str| {
+        line_of(serde_json::json!({"since": 1.0, "reason": reason,
+            "cause": cause::CODEX_REFUSED_MODEL, "consecutive_failures": 2,
+            "last_error": "HTTP 500"}))
+    };
+    let call = line("extractor_error");
+    let check = line("served_by_fallback");
+    for text in [&call, &check] {
+        assert!(
+            text.contains("update the Codex CLI on the machine running the shim"),
+            "{text}"
+        );
+    }
+    assert!(call.contains("Dreamer card") && !call.contains("--model"));
+    assert!(check.contains("rerun the installer with a `--model`"));
+    assert!(check.contains("the fallback is serving"));
+}

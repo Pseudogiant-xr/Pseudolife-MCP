@@ -121,4 +121,14 @@ describe("extractor chip", () => {
     expect(extractorChip({ ...fb, primary_healthy: true, last_dream_extractor: { which: "fallback" } })?.tone).toBe("warn");
     expect(extractorChip({ ...fb, primary_healthy: true, last_dream_extractor: { which: "primary" } })?.tone).toBe("ok");
   });
+
+  it("never calls a primary healthy whose health is not known yet", () => {
+    for (const primary_healthy of [null, undefined]) {
+      const idle = extractorChip({ ...fb, primary_healthy });
+      expect(idle).toMatchObject({ text: "extractor primary not known yet", tone: "" });
+      const after = extractorChip({ ...fb, primary_healthy, last_dream_extractor: { which: "fallback" } });
+      expect(after?.tone).toBe("warn");
+      expect(after?.title).not.toMatch(/healthy/);
+    }
+  });
 });

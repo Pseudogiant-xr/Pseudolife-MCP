@@ -86,17 +86,17 @@ pub(super) struct Served {
 }
 
 impl Served {
-    /// `None` when the body is no JSON object, so not a list at all.
+    /// `None` when the body has no `data` array, so is no list at all: an
+    /// error a proxy sends with a 200 says nothing about the server.
     pub(super) fn read(body: &[u8]) -> Option<Self> {
         let first = super::extractor::served_id(body);
         let Ok(Value::Object(mut answer)) = serde_json::from_slice::<Value>(body) else {
             return None;
         };
         let ids: Vec<&str> = answer
-            .get("data")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+            .get("data")?
+            .as_array()?
+            .iter()
             .filter_map(|entry| entry.get("id")?.as_str())
             .collect();
         // Exactly what every released Codex shim lists: both aliases and the
@@ -211,16 +211,22 @@ pub(super) fn served_as_named(model: &str) -> bool {
     (model.starts_with("gpt-") || model.starts_with("codex-")) && Retired::find(model).is_none()
 }
 
-/// Keep what a read begun at `asked` said (`None`: unclear), unless a later
-/// one has answered since.
-pub(super) fn remember(base_url: &str, list: Option<&Served>, asked: Instant, ttl: Duration) {
+/// Keep what a read begun at `asked` said (`None`: unclear) and return what
+/// now stands: the read's own answer, or that of a read begun later that has
+/// answered since, because the server may have changed in between.
+pub(super) fn remember(
+    base_url: &str,
+    list: Option<Served>,
+    asked: Instant,
+    ttl: Duration,
+) -> Option<Served> {
     let mut cache = remembered().lock().expect("served cache");
     let key = base_url.trim_end_matches('/').to_string();
     let last = cache.get(&key);
-    if last.is_some_and(|last| last.asked > asked) {
-        return;
+    if let Some(later) = last.filter(|last| last.asked > asked) {
+        return later.clear.then(|| later.served.clone());
     }
-    let entry = match list {
+    let entry = match &list {
         Some(list) => Remembered {
             served: list.clone(),
             asked,
@@ -237,6 +243,7 @@ pub(super) fn remember(base_url: &str, list: Option<&Served>, asked: Instant, tt
         },
     };
     cache.insert(key, entry);
+    list
 }
 
 /// What the last calls for a model of an older shim said, for a shim whose
