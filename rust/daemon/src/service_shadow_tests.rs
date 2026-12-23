@@ -12,7 +12,7 @@ use crate::shadow::tests::{CLEAR, DB, required, test_dsn, vector};
 
 /// The fixture model and the runtime, or `None` to skip (a panic when the
 /// database tests are required).
-fn fixture_model() -> Option<PathBuf> {
+pub(crate) fn fixture_model() -> Option<PathBuf> {
     let model = std::env::var_os("PL_SHADOW_EMBED_FIXTURE").filter(|v| !v.is_empty());
     let runtime = std::env::var_os("ORT_DYLIB_PATH").filter(|v| !v.is_empty());
     match (model, runtime) {
@@ -27,24 +27,32 @@ fn fixture_model() -> Option<PathBuf> {
     }
 }
 
-struct Shadow {
-    service: Arc<Service>,
+pub(crate) struct Shadow {
+    pub service: Arc<Service>,
     side: tokio_postgres::Client,
     side_task: tokio::task::JoinHandle<()>,
     dir: PathBuf,
 }
 
 impl Shadow {
-    async fn open(dsn: &str, model: &std::path::Path) -> Shadow {
-        Shadow::open_with(dsn, model, true).await
+    pub(crate) async fn open(dsn: &str, model: &std::path::Path) -> Shadow {
+        Shadow::open_with(dsn, model, true, true).await
+    }
+
+    /// A restart: this service closed, a fresh one started cold on the same
+    /// bank as it stands.
+    pub(crate) async fn reopen(self, dsn: &str, model: &std::path::Path) -> Shadow {
+        let read_only = self.service.config.read_only;
+        self.close().await;
+        Shadow::open_with(dsn, model, read_only, false).await
     }
 
     /// The same fixture service in writer mode.
     async fn open_writer(dsn: &str, model: &std::path::Path) -> Shadow {
-        Shadow::open_with(dsn, model, false).await
+        Shadow::open_with(dsn, model, false, true).await
     }
 
-    async fn open_with(dsn: &str, model: &std::path::Path, read_only: bool) -> Shadow {
+    async fn open_with(dsn: &str, model: &std::path::Path, read_only: bool, clear: bool) -> Shadow {
         let defaults = Config::default();
         let config = Config {
             read_only,
@@ -72,7 +80,9 @@ impl Shadow {
         // What `install` sets at startup.
         let _ = service.handle.set(Arc::downgrade(&service));
         let storage = Arc::new(Storage::open(dsn).await.unwrap());
-        storage.client().batch_execute(CLEAR).await.unwrap();
+        if clear {
+            storage.client().batch_execute(CLEAR).await.unwrap();
+        }
         let embedder = Embedder::load_config(&service.config.embedding, Some(model), 1).unwrap();
         assert_eq!(embedder.embedding_dim(), crate::bank::DIM);
         {
@@ -136,7 +146,7 @@ impl Shadow {
         assert_eq!(bank.matrix, fresh.matrix);
     }
 
-    async fn close(self) {
+    pub(crate) async fn close(self) {
         let storage = self.service.inner.lock().await.storage.take();
         self.service.update(|s| {
             s.storage = None;
