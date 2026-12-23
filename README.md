@@ -877,11 +877,9 @@ The backup stays visible and deliberate: nothing here automates it away.
 shim itself runs from wherever it was registered, so use its full path when
 `pseudolife-mcp` is not on `PATH`.
 
-**A client-only machine** (the daemon on another host): `update` and
-`--clients-only` move this machine's clients to the daemon's release. If
-that endpoint is silent or reports no version, retry with
-`pseudolife-mcp update --daemon-url https://memory.example.com` for the
-running daemon.
+**A client-only machine** (the daemon on another host): `pseudolife-mcp
+update --daemon-url https://memory.example.com`, with your bank's address,
+moves this machine's clients to the daemon's release.
 
 **What it refuses.** Docker update, backup and restore require at least
 **8 GiB free** on the filesystems their preflight checks; a low-space
@@ -913,13 +911,13 @@ plugin cache by itself whenever the daemon is newer than it; the daemon
 recreate stays a deliberate command.
 
 **A daily scheduled update.** On a headless host,
-`pseudolife-mcp update --schedule 03:30` installs a daily task or timer
-that applies a new release only while `updates.unattended_daemon: true` is
-set and no session is active on the agent board, with the same backup and
+`pseudolife-mcp update --schedule 03:30` installs a daily task or timer that
+applies a new release only while `updates.unattended_daemon: true` is set
+and no session is active on the agent board, with the same backup and
 rollback tag, and posts a board notice either way. On a client-only machine
-the same command installs a daily job that moves its shim and plugin cache
-to the daemon's release, and the client-only installer offers to set that
-job up.
+the same command with `--daemon-url <url>` installs a daily job that moves
+its shim and plugin cache to the daemon's release, and the client-only
+installer offers to set that job up.
 
 ### Codex hook approvals across updates
 
