@@ -188,7 +188,7 @@ fn cell(out: &mut String, kind: Kind, text: Option<&str>, rendering: &Rendering)
                 "-Infinity" => f64::NEG_INFINITY,
                 _ => text.parse::<f64>().ok().filter(|v| v.is_finite())?,
             };
-            out.push_str(&json::json_float(value));
+            out.push_str(&crate::pytext::json_float(value));
         }
         Kind::Bool => out.push_str(match text {
             "t" => "true",

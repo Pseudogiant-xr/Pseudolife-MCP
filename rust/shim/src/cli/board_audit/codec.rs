@@ -166,13 +166,7 @@ pub(super) fn python_compact(value: &J, ascii: bool, sorted: bool, out: &mut Str
         J::Null => out.push_str("null"),
         J::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
         J::Int(value) => out.push_str(value),
-        J::Float(value) if value.is_nan() => out.push_str("NaN"),
-        J::Float(value) if value.is_infinite() => out.push_str(if *value > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
-        }),
-        J::Float(value) => out.push_str(&finite_float(*value).ok()?),
+        J::Float(value) => out.push_str(&crate::pytext::json_float(*value)),
         J::Str(_) | J::Wtf(_) => quote(value, ascii, out)?,
         J::List(items) => {
             out.push('[');

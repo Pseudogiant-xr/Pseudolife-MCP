@@ -1255,7 +1255,7 @@ fn py_number(number: &serde_json::Number) -> String {
         return u.to_string();
     }
     let f = number.as_f64().unwrap_or(0.0);
-    crate::cli::connect::pyjson::float_repr(f)
+    crate::pytext::float_repr(f)
 }
 
 /// Python's `json.dumps(value, ensure_ascii=True)` with the given key order

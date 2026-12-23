@@ -9,6 +9,7 @@
 //! up to the caller's measured recursion limit. Values keep Python's number
 //! spelling (`int(lexeme)`, `repr(float(lexeme))`) and dict insertion order;
 //! a duplicate key keeps its first position with its last value.
+use crate::pytext::{float_repr, json_float};
 use std::{collections::HashMap, fmt::Write as _};
 
 /// A value `json.loads` produced.
@@ -550,115 +551,6 @@ fn repr_into(value: &J, out: &mut String) {
     }
 }
 
-/// Python float repr (`float_repr_style == 'short'`): the shortest digit
-/// string that reads back as `value` and, among those, the one nearest to
-/// it, an exact tie going to the even digit (David Gay's mode 0). Rust's
-/// shortest formatting fixes the digit count; the digits themselves are
-/// the correctly rounded (half to even) prefix of the exact binary value
-/// whenever that prefix reads back, else Rust's own.
-pub(super) fn float_repr(value: f64) -> String {
-    if value.is_nan() {
-        return "nan".to_owned();
-    }
-    if value.is_infinite() {
-        return if value < 0.0 { "-inf" } else { "inf" }.to_owned();
-    }
-    if value == 0.0 {
-        return if value.is_sign_negative() {
-            "-0.0"
-        } else {
-            "0.0"
-        }
-        .to_owned();
-    }
-    let magnitude = value.abs();
-    let (digits, exponent) = shortest_digits(magnitude);
-    let mut out = String::new();
-    if value.is_sign_negative() {
-        out.push('-');
-    }
-    if !(-4..16).contains(&exponent) {
-        out.push_str(&digits[..1]);
-        if digits.len() > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
-        }
-        let sign = if exponent < 0 { '-' } else { '+' };
-        let _ = write!(out, "e{sign}{:02}", exponent.abs());
-    } else {
-        let point = exponent + 1;
-        if point <= 0 {
-            out.push_str("0.");
-            out.extend(std::iter::repeat_n('0', (-point) as usize));
-            out.push_str(&digits);
-        } else if point as usize >= digits.len() {
-            out.push_str(&digits);
-            out.extend(std::iter::repeat_n('0', point as usize - digits.len()));
-            out.push_str(".0");
-        } else {
-            let point = point as usize;
-            out.push_str(&digits[..point]);
-            out.push('.');
-            out.push_str(&digits[point..]);
-        }
-    }
-    out
-}
-
-/// Mantissa and decimal exponent of `format!("{:e}")`.
-fn scientific(text: &str) -> (String, i32) {
-    let (mantissa, power) = text.split_once('e').unwrap_or((text, "0"));
-    (
-        mantissa.chars().filter(|c| *c != '.').collect(),
-        power.parse().unwrap_or(0),
-    )
-}
-
-/// The significant digits (no trailing zeros) and decimal exponent of
-/// CPython's repr of a positive finite `value`.
-fn shortest_digits(value: f64) -> (String, i32) {
-    let (rust, rust_exponent) = scientific(&format!("{value:e}"));
-    let rust = rust.trim_end_matches('0').to_owned();
-    let count = rust.len().max(1);
-    // Every binary64 has a finite decimal expansion of at most 767
-    // significant digits: this precision prints it exactly.
-    let (exact, exponent) = scientific(&format!("{value:.800e}"));
-    let exact = exact.as_bytes();
-    let mut kept: Vec<u8> = exact[..count].to_vec();
-    let rest = &exact[count..];
-    let up = match rest.first() {
-        Some(b'6'..=b'9') => true,
-        Some(b'5') => rest[1..].iter().any(|d| *d != b'0') || kept[count - 1] % 2 == 1,
-        _ => false,
-    };
-    let mut exponent = exponent;
-    if up {
-        let mut index = count;
-        loop {
-            if index == 0 {
-                kept.insert(0, b'1');
-                kept.pop();
-                exponent += 1;
-                break;
-            }
-            index -= 1;
-            if kept[index] == b'9' {
-                kept[index] = b'0';
-            } else {
-                kept[index] += 1;
-                break;
-            }
-        }
-    }
-    let nearest = String::from_utf8(kept).unwrap_or_default();
-    let candidate = format!("{}.{}e{exponent}", &nearest[..1], &nearest[1..]);
-    if candidate.parse::<f64>().ok() == Some(value) {
-        (nearest.trim_end_matches('0').to_owned(), exponent)
-    } else {
-        (rust, rust_exponent)
-    }
-}
-
 fn quoted(units: &[u16], ascii: bool, out: &mut String) {
     out.push('"');
     for item in char::decode_utf16(units.iter().copied()) {
@@ -702,13 +594,7 @@ fn scalar(value: &J, ascii: bool, out: &mut String) {
         J::Null => out.push_str("null"),
         J::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
         J::Int(value) => out.push_str(value),
-        J::Float(value) if value.is_nan() => out.push_str("NaN"),
-        J::Float(value) if value.is_infinite() => out.push_str(if *value > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
-        }),
-        J::Float(value) => out.push_str(&float_repr(*value)),
+        J::Float(value) => out.push_str(&json_float(*value)),
         other => quoted(&string_units(other).unwrap_or_default(), ascii, out),
     }
 }
@@ -838,46 +724,6 @@ mod tests {
             loads_unique(r#"{"a":1,"a":2,"bad":"#, PAIR_DEPTH),
             Err(Some(Refused::NotJson))
         );
-    }
-
-    #[test]
-    fn float_repr_matches_python() {
-        for (value, expected) in [
-            (1e16, "1e+16"),
-            (1e15, "1000000000000000.0"),
-            (1e-4, "0.0001"),
-            (1e-5, "1e-05"),
-            (1.5, "1.5"),
-            (-2.0, "-2.0"),
-            (0.1, "0.1"),
-            (123456.789, "123456.789"),
-            (1.5e300, "1.5e+300"),
-            // 2^49 + 0.25: an exact tie at sixteen digits.
-            (562_949_953_421_312.0 + 0.25, "562949953421312.2"),
-            (5e-324, "5e-324"),
-            (f64::MAX, "1.7976931348623157e+308"),
-        ] {
-            assert_eq!(float_repr(value), expected);
-        }
-    }
-
-    /// CPython 3.11's repr of binary64 values with exact decimal ties at
-    /// the shortest length, plus master's random and boundary table.
-    #[test]
-    fn float_repr_matches_cpython_tables() {
-        for table in [
-            include_str!("pairing/float_repr_ties.tsv"),
-            include_str!("../../tests/cli_audit_float_repr.tsv"),
-        ] {
-            for line in table
-                .lines()
-                .filter(|l| !l.starts_with('#') && !l.is_empty())
-            {
-                let (bits, expected) = line.split_once('\t').expect("bits TAB repr");
-                let value = f64::from_bits(u64::from_str_radix(bits, 16).unwrap());
-                assert_eq!(float_repr(value), expected, "bits {bits}");
-            }
-        }
     }
 
     #[test]
