@@ -8025,8 +8025,9 @@ def test_stacked_build_expect_names_the_parent_batch_holding_a_member(world, sta
     assert _build("--stacked", "--expect", "11") == 0, capsys.readouterr()
 
 
-@pytest.mark.parametrize("late", [False, True], ids=["folded-both", "batch-holds-one-more"])
-def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, capsys, late):
+@pytest.mark.parametrize("extra", ["", "batch", "cut"],
+                         ids=["folded-both", "batch-holds-one-more", "cut-adds-its-own"])
+def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, capsys, extra):
     # #2544: the batch and the cut each merged #10 and #12, so git has two
     # merge bases and names one, which lacks the other's fragment. What the
     # merge leaves decides, and it leaves nothing the cut folded.
@@ -8034,10 +8035,9 @@ def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, ca
     world.advance_master({"pyproject.toml": _cut("0.19.0"), "changelog.d/README.md": "readme\n"})
     world.gh.add(10, world.pr(10, {"a.txt": "a\n", FRAGMENT_A: "### Added (a)\n"}))
     world.gh.add(12, world.pr(12, {"b.txt": "b\n", FRAGMENT_B: "### Added (b)\n"}))
-    if late:
+    if extra == "batch":
         world.gh.add(13, world.pr(13, {"c.txt": "c\n", fragment_c: "### Added (c)\n"}))
     assert _publish(world) == 0, capsys.readouterr()
-    batch = world.gh.pr(900)["headRefOid"]
 
     seed = world.gh.seed
     _git(seed, "switch", "-q", "-C", "pr-11", "origin/master")
@@ -8045,7 +8045,10 @@ def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, ca
         _git(seed, "merge", "-q", "--no-ff", "--no-edit", member)
     _git(seed, "rm", "-q", FRAGMENT_A, FRAGMENT_B)
     (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
-    _git(seed, "commit", "-q", "-a", "-m", "cut 0.19.1", "-m", "Changelog: none - a test fixture")
+    if extra == "cut":
+        (seed / fragment_c).write_text("### Added (c)\n", encoding="utf-8", newline="\n")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-q", "-m", "cut 0.19.1", "-m", "Changelog: none - a test fixture")
     _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/11/head")
     world.gh.add(11, _git(seed, "rev-parse", "HEAD"))
     work = world.work.parent / "stack workspace"
@@ -8056,15 +8059,36 @@ def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, ca
     assert _build("--stacked") == 0, capsys.readouterr()
 
     out = capsys.readouterr().out
-    if late:
+    if extra:
         line = next(line for line in out.splitlines() if line.startswith("  dropped #11: "))
-        assert (f"merging it onto the open batch's head {batch[:12]} leaves 1 changelog fragment(s) "
+        assert (f"merging it onto the open batch #900 leaves 1 changelog fragment(s) "
                 f"unfolded ({fragment_c})") in line, line
-        assert "once that batch has landed, merge master forward" in line, line
+        # The cut's own fragment is folded at once; the batch's comes with it.
+        assert ("once #900 has landed, merge master forward, run" in line) == (extra == "batch"), line
+        assert ("merge master forward" in line) == (extra == "batch"), line
         assert "merged #11 " not in out
     else:
         assert "#11 is a release cut; it is batched alone" in out and "merged #11 " in out, out
         assert "unfolded" not in out, out
+
+
+def test_a_fragment_master_edited_after_the_fold_names_the_conflict(world, capsys):
+    # The cut deleted it, master changed it: git keeps master's text and
+    # reports a conflict, which has to be resolved before it is folded.
+    world.advance_master({"pyproject.toml": _cut("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
+    sha10 = _fold_cut(world, 10, "0.19.1", fold=(FRAGMENT_A,))
+    world.advance_master({FRAGMENT_A: "### Added (a, corrected)\n"})
+    sha11 = world.pr(11, {"b.txt": "b\n"})
+    world.gh.add(10, sha10, labeled_at="2026-10-19T09:00:00Z")
+    world.gh.add(11, sha11, labeled_at="2026-10-19T09:30:00Z")
+
+    assert _build() == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    line = next(line for line in out.splitlines() if line.startswith("  dropped #10: "))
+    assert f"unfolded ({FRAGMENT_A})" in line, line
+    assert f"merge master forward and resolve its conflict in {FRAGMENT_A}, run" in line, line
+    assert "merged #11 " in out, out
 
 
 def test_a_cut_whose_merge_cannot_be_read_stops_the_build(world, monkeypatch, capsys):

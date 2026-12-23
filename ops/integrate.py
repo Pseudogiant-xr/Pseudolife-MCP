@@ -1447,35 +1447,43 @@ def _is_release_cut(base_sha: str, m: Member) -> bool:
     return common.returncode == 0 and _changes_release_version(common.stdout.strip(), m.sha)
 
 
-def _unfolded_reason(base_sha: str, m: Member) -> str | None:
+def _unfolded_reason(base_sha: str, m: Member, stack: StackParent | None = None) -> str | None:
     """Why a release cut may not merge onto ``base_sha``: the merge would
-    leave changelog fragments unfolded.
+    leave changelog fragments unfolded. ``stack`` is the open batch whose
+    head ``base_sha`` is, in a stacked build.
 
     Read from the tree the merge writes, never worked out from one fork
     point: a cut and an open batch that each merged the same pull requests
     have several merge bases, and a fragment missing from the one git names
     looked as if it had landed after the fold (#2544)."""
     merged = git("merge-tree", "--write-tree", "--name-only", "--no-messages", base_sha, m.sha, check=False)
-    # Exit 1 is a conflict, which the merge itself reports; its tree still
-    # holds a fragment the cut folded and the base changed.
-    if merged.returncode not in (0, 1) or not merged.stdout.strip():
+    lines = merged.stdout.splitlines()
+    # Exit 1 is a conflict: git still writes a tree, and it holds a fragment
+    # the cut folded and the base changed.
+    if merged.returncode not in (0, 1) or not lines:
         raise Refusal(f"cannot tell which changelog fragments release cut #{m.number} leaves unfolded: "
                       f"`git merge-tree` of {base_sha[:12]} and {m.sha[:12]} exited {merged.returncode} "
                       f"({merged.stderr.strip() or 'no tree'})")
-    unfolded = sorted(_fragments(merged.stdout.splitlines()[0]))
+    unfolded = sorted(_fragments(lines[0]))
     if not unfolded:
         return None
-    # A stacked build merges onto the open batch, whose fragments master does
-    # not have yet, so merging master forward helps only after it landed.
-    stacked = base_sha != _out("rev-parse", f"{REMOTE}/{BASE}")
-    onto = f"the open batch's head {base_sha[:12]}" if stacked else BASE
-    return (f"it is a release cut, but merging it onto {onto} leaves "
+    # What the cut's own head holds is folded there at once; the rest comes
+    # with the base, and from an open batch only once that has landed.
+    theirs = set(unfolded) - _fragments(m.sha)
+    waits = bool(stack and theirs - _fragments(stack.master))
+    steps = []
+    if theirs:
+        # `build` resolves these two generated files itself.
+        conflicts = sorted({line for line in lines[1:] if line} - {CI_BUDGET, CENSUS_JSON})
+        steps.append((f"once #{stack.number} has landed, " if waits else "") + f"merge {BASE} forward"
+                     + (f" and resolve its conflict in {', '.join(conflicts)}" if conflicts else ""))
+    steps += ["run `python ops/assemble_changelog.py` again", "rerun the cut's pinned tests",
+              "then re-apply the label"]
+    return (f"it is a release cut, but merging it onto "
+            f"{f'the open batch #{stack.number}' if stack else BASE} leaves "
             f"{len(unfolded)} changelog fragment(s) unfolded "
             f"({', '.join(unfolded[:3])}{', ...' if len(unfolded) > 3 else ''}), "
-            "so the release would ship changes its notes do not describe; "
-            f"{'once that batch has landed, ' if stacked else ''}merge "
-            f"{BASE} forward, run `python ops/assemble_changelog.py` again, "
-            "rerun the cut's pinned tests, then re-apply the label")
+            f"so the release would ship changes its notes do not describe; {', '.join(steps)}")
 
 
 def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None = None) -> list[Member]:
@@ -1509,7 +1517,7 @@ def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None =
         # cannot run on a member this cut defers does not stop it.
         if _hygiene_verdict(plan, m):
             continue
-        reason = _unfolded_reason(plan.base_sha, m)
+        reason = _unfolded_reason(plan.base_sha, m, plan.stacked_parent)
         if reason:
             plan.dropped.append(Dropped(m, reason))
             print(f"  dropped #{m.number}: {reason}")
@@ -2541,7 +2549,8 @@ def _carried_reason(freeze, carried: list[int]) -> str:
             "an exception")
 
 
-def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str]:
+def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass,
+                stack: StackParent | None = None) -> list[str]:
     """What would still refuse a member that sits this batch out as not
     ready, once it is: the checks `_merge_members` runs only after
     readiness, judged against master alone. Without this, a pending replay
@@ -2561,7 +2570,7 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str
         reasons.append(_carried_reason(freeze, carried))
         judged = True
     if _is_release_cut(base_sha, m):
-        unfolded = _unfolded_reason(base_sha, m)
+        unfolded = _unfolded_reason(base_sha, m, stack)
         if unfolded:
             reasons.append(unfolded)
     try:
@@ -2592,11 +2601,12 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str
     return list(dict.fromkeys(reasons))
 
 
-def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]], freeze, prepass: _Prepass) -> None:
+def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]], freeze, prepass: _Prepass,
+                       stack: StackParent | None = None) -> None:
     """Report only: it never refuses, so a build it follows stands as built."""
     for m, _ in waiting:
         try:
-            later = _once_ready(base_sha, m, freeze, prepass)
+            later = _once_ready(base_sha, m, freeze, prepass, stack)
         except Refusal as error:
             later = [f"it could not be judged further ({error})"]
         print(f"  #{m.number}, once ready: " + ("nothing else refuses it" if not later else
@@ -5227,11 +5237,13 @@ def build(args: argparse.Namespace) -> int:
         _require_merged_stack_parent(source, master, _stack_parent_view(source.stacked_parent.number))
     open_prs = _open_batches()
     parent = _open_stack_parent(open_prs, master) if args.stacked else None
+    stack = None
     if parent:
         if _out("rev-parse", "HEAD") != master:
             raise Refusal(f"HEAD is not {REMOTE}/{BASE}; switch the second worktree to "
                           f"`git switch --detach {REMOTE}/{BASE}` and retry --stacked")
         base_sha = parent.head
+        stack = StackParent(parent.pr, parent.branch, master)
     elif open_prs:
         raise Refusal("a batch is already open: " + ", ".join(
             f"#{n} ({name})" for n, name, _, _ in open_prs)
@@ -5270,13 +5282,12 @@ def build(args: argparse.Namespace) -> int:
             except Refusal as error:
                 print(f"  (what would refuse them once ready could not be judged: {error})")
             else:
-                _report_once_ready(base_sha, waiting, freeze, prepass)
+                _report_once_ready(base_sha, waiting, freeze, prepass, stack)
         return 0
     n = max(_used_numbers(args.date, stacked=bool(parent)), default=0) + 1
     prefix = STACKED_PREFIX if parent else PREFIX
     plan = Plan(branch=f"{prefix}{args.date}-batch-{n}", base_sha=base_sha, label=args.label)
-    if parent:
-        plan.stacked_parent = StackParent(parent.pr, parent.branch, master)
+    plan.stacked_parent = stack
     print(f"{'[dry run] ' if args.dry_run else ''}building {plan.branch} "
           f"from {parent.branch if parent else f'{REMOTE}/{BASE}'} {base_sha[:12]}")
     if args.dry_run:
@@ -5320,7 +5331,7 @@ def build(args: argparse.Namespace) -> int:
     for d in plan.dropped:
         print(f"  left out #{d.member.number}: {d.reason}")
     if waiting and judged:
-        _report_once_ready(base_sha, waiting, *judged)
+        _report_once_ready(base_sha, waiting, *judged, stack)
     if len(plan.merged) < MIN_MEMBERS:
         merged = ", ".join(f"#{m.number}" for m in plan.merged) or "none"
         print(f"{merged} merged cleanly; no batch built.")
