@@ -161,11 +161,40 @@ OWN_FILES_SCENARIOS: dict[str, tuple[float | str, int | None]] = {
     "own_keep_signed": ("+7", None),
     "own_keep_1": (1, None),
     "own_mirror_keep_1_tagged": (7, 1),
-    # Every copy to the mirror cut short (a full disk, a share that drops out).
-    "own_failed_copy_tagged": (7, 1),
     # The mirror is the backup folder itself.
     "own_same_folder_tagged": (7, 1),
 }
+
+
+# One entry per way the mirror step can fail (#2513): (fault, -MirrorKeep).
+# A fault is "<what happens>:<the kind it happens to>", no kind for all three.
+# Each scenario runs the script twice, the second time without the fault.
+MIRROR_FAULTS: dict[str, tuple[str, int]] = {
+    "fault_copy_short": ("copy-short:memory", 2),
+    "fault_copy_error": ("copy-error:", 2),
+    "fault_copy_leaves_nothing": ("copy-nothing:memory", 2),
+    "fault_copy_state": ("copy-error:state", 2),
+    "fault_copy_manifest": ("copy-short:manifest", 2),
+    "fault_copy_by_age": ("copy-short:memory", 0),
+    "fault_copy_tagged": ("copy-short:memory", 1),
+    "fault_rename_dump": ("rename-error:memory", 2),
+    # These two end well. The rename is done, but the answer is an error (a
+    # reply that got lost); or another program holds the new file for a moment.
+    "fault_rename_reply_lost": ("rename-reply-lost:", 2),
+    "fault_rename_once": ("rename-once:state", 2),
+}
+# The same staging, one ordinary run each.
+MIRROR_CASES: dict[str, int] = {"mirror_parts": 2, "mirror_same_folder": 1,
+                                "mirror_no_state": 1, "mirror_held": 1,
+                                "mirror_later_dump": 0, "mirror_extra_state": 2,
+                                "mirror_brackets": 1}
+OLD_PARTS = ["pseudolife_memory-20260814-120000.sql.gz.part",
+             "pseudolife_state-20260814-120000.tgz.part",
+             "pseudolife_manifest-20260814-120000.json.part"]
+# Not ours by name, or perhaps being written by another run today.
+FOREIGN_PARTS = ["backup.part", "pseudolife_memory-copy.sql.gz.part",
+                 "pseudolife_memory-pg18cut-20260814-120000.sql.gz.part",
+                 "pseudolife_state-20260814-120000.tgz.part.bak"]
 
 
 # ----------------------------------------------------------------------
@@ -394,10 +423,45 @@ def _stage_own_files(root: Path, name: str) -> tuple[Path, Path, Path]:
     return artifact, out_dir, mirror
 
 
+def _set(stamp: str) -> set[str]:
+    return _kinds(stamp) | {f"pseudolife_manifest-{stamp}.json"}
+
+
+def _stage_mirror(root: Path, name: str) -> tuple[Path, Path, Path]:
+    """Two whole earlier sets in both folders, 30 days and one hour old."""
+    wiped = name == "mirror_held"
+    artifact, out_dir, _ = _stage(root, name, _dump_with(WIPED if wiped else BASE))
+    mirror = (out_dir if name == "mirror_same_folder"
+              else out_dir.parent / ("mirror [1] x" if name == "mirror_brackets" else "mirror"))
+    dump = gzip.compress(_dump_with(BASE).encode("utf-8"))
+    for directory in (out_dir, mirror):
+        directory.mkdir(exist_ok=True)
+        for stamp, age in ((AGED_STAMP, 30 * 86400), (LATER_STAMP, 3600)):
+            for filename in _set(stamp):
+                file = directory / filename
+                file.write_bytes(_manifest_json(stamp, "ok", BASE).encode("utf-8")
+                                 if filename.endswith(".json") else dump)
+                os.utime(file, (time.time() - age,) * 2)
+    if name.endswith("_tagged"):
+        (mirror / TAGGED_DUMP).write_bytes(dump)
+    if name == "mirror_later_dump":  # copied last, so by its time the youngest
+        os.utime(mirror / f"pseudolife_memory-{AGED_STAMP}.sql.gz", (time.time() - 86400,) * 2)
+    if name == "mirror_extra_state":  # an earlier run got no further than this
+        (mirror / "pseudolife_state-29990101-000000.tgz").write_bytes(dump)
+    if name in MIRROR_FAULTS:  # what a killed run left; cleared before the copy
+        (mirror / OLD_PARTS[0]).write_bytes(b"x")
+    if name == "mirror_parts":
+        today = time.strftime("%Y%m%d")
+        for filename in [*OLD_PARTS, *FOREIGN_PARTS,
+                         f"pseudolife_memory-{today}-000000.sql.gz.part"]:
+            (mirror / filename).write_bytes(b"x")
+    return artifact, out_dir, mirror
+
+
 def _ps1_setup(artifact: Path, *, env_keep: int | None, fail_dump: bool,
                daemon_data: Path, daemon_down: bool = False,
                fail_list_dir: Path | None = None,
-               fail_copy_dir: Path | None = None) -> str:
+               mirror: Path | None = None, no_state: bool = False) -> str:
     env_line = (f"$env:PSEUDOLIFE_BACKUP_MIRROR_KEEP = '{env_keep}'"
                 if env_keep is not None else
                 "Remove-Item Env:\\PSEUDOLIFE_BACKUP_MIRROR_KEEP "
@@ -410,23 +474,39 @@ def _ps1_setup(artifact: Path, *, env_keep: int | None, fail_dump: bool,
     # container (materialized from the prepared artifact), while the backup
     # record goes INTO the daemon (landed in daemon_data for inspection).
     daemon_rc = 1 if daemon_down else 0
-    # Every scenario (re)sets the failing dirs, since the Get-ChildItem and
-    # Copy-Item proxies below are global and outlive the scenario in the
-    # shared batch.
+    # Every scenario (re)sets the unlistable dir and the mirror, since the
+    # proxies below are global and outlive the scenario in the shared batch.
     fail_list = str(fail_list_dir) if fail_list_dir else ""
-    fail_copy = str(fail_copy_dir) if fail_copy_dir else ""
     return f'''
 {env_line}
 $global:Artifact = "{artifact.as_posix()}"
 $global:DaemonData = "{daemon_data.as_posix()}"
 $global:FailListDir = '{fail_list}'
-$global:FailCopyDir = '{fail_copy}'
+$global:Mirror = '{mirror or ""}'
+$global:Fault = ''
+# The fault that applies to this file on its way to, or on, the mirror.
+function global:Get-Fault($operation, $file) {{
+    $what, $kind = $global:Fault -split ':'
+    if ($what -like "$operation-*" -and $file -like "*pseudolife_$kind*") {{ $what }}
+}}
+function global:Move-Item {{
+    [CmdletBinding()]
+    param([Parameter(Position = 0)][string]$Path, [string]$LiteralPath,
+          [Parameter(Position = 1)][string]$Destination, [switch]$Force)
+    $fault = if ($global:Mirror -and $Destination.StartsWith($global:Mirror)) {{ Get-Fault rename "$Path$LiteralPath" }}
+    if ($fault -eq "rename-once") {{ $global:Fault = '' }}
+    if ($fault -notin "rename-error", "rename-once") {{ Microsoft.PowerShell.Management\\Move-Item @PSBoundParameters }}
+    if ($fault) {{ throw "The specified network name is no longer available." }}
+}}
 function global:Copy-Item {{
     [CmdletBinding()]
     param([Parameter(Position = 0)][string]$Path, [string]$LiteralPath,
           [Parameter(Position = 1)][string]$Destination, [switch]$Force)
-    if ($global:FailCopyDir -and $Destination -eq $global:FailCopyDir) {{
-        Set-Content -LiteralPath (Join-Path $Destination (Split-Path $Path -Leaf)) -Value "x"
+    $fault = if ($global:Mirror -and $Destination.StartsWith($global:Mirror)) {{ Get-Fault copy "$Path$LiteralPath" }}
+    if ($fault) {{
+        $to = if (Test-Path -LiteralPath $Destination -PathType Container) {{ Join-Path $Destination (Split-Path "$Path$LiteralPath" -Leaf) }} else {{ $Destination }}
+        if ($fault -ne "copy-nothing") {{ [IO.File]::WriteAllText($to, "x") }}
+        if ($fault -ne "copy-short") {{ throw "There is not enough space on the disk." }}
         return
     }}
     Microsoft.PowerShell.Management\\Copy-Item @PSBoundParameters
@@ -445,7 +525,7 @@ function global:docker {{
     $global:LASTEXITCODE = 0
     $a = @($args | ForEach-Object {{ "$_" }})
     if ($a[0] -eq "exec" -and $a[2] -eq "sh") {{
-        if (($a -join " ") -match "pg_dump") {{ $global:LASTEXITCODE = {dump_rc} }}
+        $global:LASTEXITCODE = if (($a -join " ") -match "pg_dump") {{ {dump_rc} }} else {{ {int(no_state)} }}
         return
     }}
     if ($a[0] -eq "cp" -and $a[2] -like "pseudolife-mcp-daemon:*") {{
@@ -468,7 +548,7 @@ function global:docker {{
 def _sh_setup(artifact: Path, *, env_keep: int | None, fail_dump: bool,
               daemon_data: Path, daemon_down: bool = False,
               fail_list_dir: Path | None = None,
-              fail_copy_dir: Path | None = None) -> str:
+              mirror: Path | None = None, no_state: bool = False) -> str:
     env_line = (f"export PSEUDOLIFE_BACKUP_MIRROR_KEEP={env_keep}"
                 if env_keep is not None
                 else "unset PSEUDOLIFE_BACKUP_MIRROR_KEEP || true")
@@ -486,16 +566,30 @@ ls() {{
 }}
 export -f ls
 '''
-    if fail_copy_dir:
+    if mirror:
         unlistable += f'''
-export FAIL_COPY_DIR="{fail_copy_dir.as_posix()}/"
-cp() {{
-    if [ "$2" = "$FAIL_COPY_DIR" ]; then
-        printf x > "$2$(basename "$1")"; echo "cp: No space left on device" >&2; return 1
-    fi
-    command cp "$@"
+export MIRROR="{mirror.as_posix()}"
+# Prints the fault that applies to file $2 for operation $1 on the mirror.
+fault_for() {{
+    local kind="${{FAULT:-}}"; kind="${{kind#*:}}"
+    case "${{FAULT:-}}" in "$1"-*) case "$2" in *pseudolife_$kind*) echo "${{FAULT%%:*}}" ;; esac ;; esac
 }}
-export -f cp
+cp() {{
+    local fault="" to="$2"
+    case "$2" in "$MIRROR"/*) fault="$(fault_for copy "$1")" ;; esac
+    [ -n "$fault" ] || {{ command cp "$@"; return; }}
+    if [ -d "$to" ]; then to="$to/$(basename "$1")"; fi
+    [ "$fault" = copy-nothing ] || printf x > "$to"
+    [ "$fault" = copy-short ] || {{ echo "cp: No space left on device" >&2; return 1; }}
+}}
+mv() {{
+    local fault="" to="${{*: -1}}"
+    case "$to" in "$MIRROR"/*) fault="$(fault_for rename "$to")" ;; esac
+    if [ "$fault" = rename-once ]; then FAULT=; fi
+    case "$fault" in rename-error | rename-once) ;; *) command mv "$@" || return ;; esac
+    [ -z "$fault" ] || {{ echo "mv: Input/output error" >&2; return 1; }}
+}}
+export -f fault_for cp mv
 '''
     return f'''
 {env_line}{unlistable}
@@ -504,7 +598,7 @@ export DAEMON_DATA="{daemon_data.as_posix()}"
 docker() {{
     if [ "$1" = "exec" ] && [ "$3" = "sh" ]; then
         case "$*" in *pg_dump*) return {1 if fail_dump else 0} ;; esac
-        return 0
+        return {int(no_state)}
     elif [ "$1" = "cp" ]; then
         case "$3" in
             pseudolife-mcp-daemon:*)
@@ -539,12 +633,20 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
     for name, (keep_days, mirror_keep) in OWN_FILES_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_own_files(root, name)
         setup = _ps1_setup(artifact, env_keep=None, fail_dump=False,
-                           daemon_data=out_dir.parent / "daemon_data",
-                           fail_copy_dir=mirror if "failed_copy" in name else None)
+                           daemon_data=out_dir.parent / "daemon_data")
         args = f'-OutDir "{out_dir}" -MirrorDir "{mirror}" -KeepDays {keep_days}'
         if mirror_keep is not None:
             args += f" -MirrorKeep {mirror_keep}"
         scenarios.append(Scenario(name, setup, f'& "{BACKUP_PS1}" {args}'))
+    for name, (fault, keep) in {**MIRROR_FAULTS, **{n: ("", k) for n, k in MIRROR_CASES.items()}}.items():
+        artifact, out_dir, mirror = _stage_mirror(root, name)
+        setup = _ps1_setup(artifact, env_keep=None, fail_dump=False, mirror=mirror,
+                           daemon_data=out_dir.parent / "daemon_data", no_state=name == "mirror_no_state")
+        run = f'& "{BACKUP_PS1}" -OutDir "{out_dir}" -MirrorDir "{mirror}" -MirrorKeep {keep}'
+        if fault:
+            run = (f"& {{ $global:Fault = '{fault}'; {run}; (Microsoft.PowerShell.Management\\Get-ChildItem -LiteralPath '{mirror}').Name | "
+                   f"Set-Content '{out_dir.parent / 'first.txt'}'; $global:Fault = ''; Start-Sleep 1.1; {run} }}")
+        scenarios.append(Scenario(name, setup, run))
     for name, case in GATE_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_gate(root, name, case)
         setup = _ps1_setup(artifact, env_keep=None, fail_dump=False,
@@ -586,14 +688,23 @@ def _sh_scenarios(root: Path) -> list[Scenario]:
     for name, (keep_days, mirror_keep) in OWN_FILES_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_own_files(root, name)
         setup = _sh_setup(artifact, env_keep=None, fail_dump=False,
-                          daemon_data=out_dir.parent / "daemon_data",
-                          fail_copy_dir=mirror if "failed_copy" in name else None)
+                          daemon_data=out_dir.parent / "daemon_data")
         args = (f'--out-dir "{out_dir.as_posix()}" '
                 f'--mirror-dir "{mirror.as_posix()}" --keep-days {keep_days}')
         if mirror_keep is not None:
             args += f" --mirror-keep {mirror_keep}"
         scenarios.append(Scenario(
             name, setup, f'bash "{BACKUP_SH.as_posix()}" {args}'))
+    for name, (fault, keep) in {**MIRROR_FAULTS, **{n: ("", k) for n, k in MIRROR_CASES.items()}}.items():
+        artifact, out_dir, mirror = _stage_mirror(root, name)
+        setup = _sh_setup(artifact, env_keep=None, fail_dump=False, mirror=mirror,
+                          daemon_data=out_dir.parent / "daemon_data", no_state=name == "mirror_no_state")
+        run = (f'bash "{BACKUP_SH.as_posix()}" --out-dir "{out_dir.as_posix()}" '
+               f'--mirror-dir "{mirror.as_posix()}" --mirror-keep {keep}')
+        if fault:
+            run = (f"export FAULT='{fault}'; {run}; ls -1 '{mirror.as_posix()}' > '{(out_dir.parent / 'first.txt').as_posix()}'; "
+                   f"export FAULT=; sleep 1.1; {run}")
+        scenarios.append(Scenario(name, setup, run))
     for name, case in GATE_SCENARIOS.items():
         artifact, out_dir, mirror = _stage_gate(root, name, case)
         setup = _sh_setup(artifact, env_keep=None, fail_dump=False,
@@ -651,7 +762,8 @@ def backup(request):
 
     def get(name: str):
         res = batch[name]
-        return res, res.dir / "out", res.dir / "mirror"
+        staged = [*res.dir.glob("mirror*"), res.dir / "out"]  # none: the mirror is the folder
+        return res, res.dir / "out", staged[0]
 
     return get
 
@@ -773,7 +885,7 @@ def _earlier_and_own(directory: Path) -> tuple[set[str], set[str]]:
 
 
 @pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS
-                                  if not any(w in n for w in ("negative", "failed_copy", "same_folder"))])
+                                  if not any(w in n for w in ("negative", "same_folder"))])
 def test_a_run_never_removes_the_files_it_wrote(backup, name):
     """``-KeepDays 0``, and a mirror count filled by dumps whose names sort
     above every stamp, used to remove this run's files too, after printing
@@ -823,20 +935,131 @@ def test_a_tagged_mirror_dump_does_not_displace_the_new_copy(backup):
     assert earlier == {TAGGED_DUMP}, res.detail()
 
 
-def test_only_a_complete_copy_is_kept_beside_the_tagged_dumps(backup):
-    """A copy cut short goes by the count, as it did before: as the newest
-    file on the mirror it would look like the latest backup."""
-    res, _, mirror = backup("own_failed_copy_tagged")
-    assert res.returncode == 0 and "mirror" in res.stderr, res.detail()
-    assert {p.name for p in mirror.glob("pseudolife_memory-*")} == {TAGGED_DUMP}, res.detail()
-
-
 def test_a_mirror_that_is_the_backup_folder_never_costs_the_backup(backup):
     """The copy onto itself fails, and must not be taken for a broken piece."""
     res, out_dir, _ = backup("own_same_folder_tagged")
     assert res.returncode == 0, res.detail()
     _, own = _earlier_and_own(out_dir)
     assert len(own) == 2 and len(list(out_dir.glob("pseudolife_manifest-*.json"))) == 1, res.detail()
+
+
+# ----------------------------------------------------------------------
+# Execution: a failed copy to the mirror costs nothing there (#2513)
+# ----------------------------------------------------------------------
+
+EARLIER = _set(AGED_STAMP) | _set(LATER_STAMP)
+ENDS_WELL = ["fault_rename_reply_lost", "fault_rename_once"]
+
+
+def _first_run(res) -> set[str]:
+    """What the failing run left on the mirror, beside the earlier files."""
+    names = set(res.lines("first.txt"))
+    assert EARLIER <= names, f"lost: {EARLIER - names}" + res.detail()
+    return names - EARLIER - {TAGGED_DUMP}
+
+
+def _assert_whole_sets(mirror: Path, res) -> None:
+    """Every dump of a run stands there whole, with its state archive and
+    manifest, and nothing half-written stays."""
+    names = {p.name for p in mirror.iterdir()}
+    assert not [n for n in names if n.endswith(".part")], str(names) + res.detail()
+    for file in mirror.glob("pseudolife_memory-*.sql.gz"):
+        assert MARKER.encode() in gzip.decompress(file.read_bytes()), file.name + res.detail()
+        stamp = file.name.removeprefix("pseudolife_memory-").removesuffix(".sql.gz")
+        assert file.name == TAGGED_DUMP or _set(stamp) <= names, f"{file.name} in {names}" + res.detail()
+
+
+@pytest.mark.parametrize("name", [n for n in MIRROR_FAULTS if n not in ENDS_WELL])
+def test_a_run_that_fails_on_the_mirror_costs_nothing_there(backup, name):
+    res, out_dir, _ = backup(name)
+    left = _first_run(res)
+    if name == "fault_rename_dump":  # a set that lacks its dump is no backup
+        assert sorted(n.split("-")[0] for n in left) == ["pseudolife_manifest", "pseudolife_state"], res.detail()
+    else:
+        assert left == set(), res.detail()
+    said = res.stdout + res.stderr
+    assert "mirror failed" in said and f"pseudolife_memory-{LATER_STAMP}.sql.gz" in said, res.detail()
+    # The backup folder is not affected: both runs' own sets are there.
+    own = {p.name for p in out_dir.glob("pseudolife_memory-*.sql.gz")} - EARLIER
+    assert len(own) == 2, res.detail()
+
+
+@pytest.mark.parametrize("name", list(MIRROR_FAULTS))
+def test_the_next_run_after_a_failure_succeeds(backup, name):
+    res, out_dir, mirror = backup(name)
+    assert res.returncode == 0, res.detail()
+    _assert_whole_sets(mirror, res)
+    newest = max(p.name for p in out_dir.glob("pseudolife_memory-2*.sql.gz"))
+    assert (mirror / newest).exists(), res.detail()
+    keep = MIRROR_FAULTS[name][1]
+    dumps = list(mirror.glob("pseudolife_memory-*.sql.gz"))
+    # By age the hour-old set stays; tagged dumps fill the number, so one more.
+    assert len(dumps) == (keep or 2) + name.endswith("_tagged"), res.detail()
+
+
+@pytest.mark.parametrize("name", ENDS_WELL)
+def test_a_rename_that_ends_well_counts_as_done(backup, name):
+    res, _, _ = backup(name)
+    names = set(res.lines("first.txt"))
+    own = names - EARLIER
+    assert len(own) == 3 and not any(n.endswith(".part") for n in own), res.detail()
+    assert _set(AGED_STAMP).isdisjoint(names), "not rotated" + res.detail()
+    assert "mirror failed" not in res.stdout + res.stderr, res.detail()
+
+
+def test_only_old_leftovers_of_these_scripts_are_cleared(backup):
+    """By their exact names and the day in them: a file that is not ours, or
+    that another run may be writing today, stays."""
+    res, _, mirror = backup("mirror_parts")
+    parts = {p.name for p in mirror.iterdir() if ".part" in p.name}
+    today = [n for n in parts if time.strftime("%Y%m%d") in n]
+    assert parts == {*FOREIGN_PARTS, *today} and len(today) == 1, res.detail()
+
+
+def test_a_mirror_that_is_the_backup_folder_is_skipped(backup):
+    """It used to be rotated by the mirror's number (backup.sh)."""
+    res, out_dir, _ = backup("mirror_same_folder")
+    names = {p.name for p in out_dir.iterdir()}
+    assert res.returncode == 0 and _set(LATER_STAMP) <= names, res.detail()
+    assert len([n for n in names if n.startswith("pseudolife_memory-")]) == 2, res.detail()
+    assert not [n for n in names if n.endswith(".part")], res.detail()
+    assert "is the backup folder itself" in res.stdout + res.stderr, res.detail()
+
+
+def test_a_mirror_folder_with_brackets_in_its_name_works(backup):
+    """backup.ps1 used to copy there, but never removed an older backup."""
+    res, _, mirror = backup("mirror_brackets")
+    _assert_whole_sets(mirror, res)
+    names = {p.name for p in mirror.iterdir()}
+    assert len(names) == 3 and not names & EARLIER, res.detail()
+
+
+def test_without_a_state_archive_the_set_is_dump_and_manifest(backup):
+    res, _, mirror = backup("mirror_no_state")
+    names = {p.name for p in mirror.iterdir()}
+    own = names - EARLIER
+    assert sorted(n.split("-")[0] for n in own) == ["pseudolife_manifest", "pseudolife_memory"], res.detail()
+    # One per kind stays; the last state archive is an earlier run's.
+    assert names - own == {f"pseudolife_state-{LATER_STAMP}.tgz"}, res.detail()
+
+
+@pytest.mark.parametrize("name", ["mirror_later_dump", "mirror_extra_state"])
+def test_the_rotation_never_takes_a_state_archive_before_its_dump(backup, name):
+    """By age, the dump is the youngest of its set. By number, a state archive
+    left by a run that failed counts as one, so the newest set's would go."""
+    res, _, mirror = backup(name)
+    _assert_whole_sets(mirror, res)
+    kept = {p.name for p in mirror.iterdir()}
+    assert _set(AGED_STAMP if name == "mirror_later_dump" else LATER_STAMP) <= kept, res.detail()
+
+
+def test_a_held_dump_reaches_the_mirror_with_its_manifest(backup):
+    res, _, mirror = backup("mirror_held")
+    _assert_whole_sets(mirror, res)
+    own = {p.name for p in mirror.iterdir()} - EARLIER
+    manifest = next(mirror / n for n in own if n.endswith(".json"))
+    assert len(own) == 3 and '"held"' in manifest.read_text(encoding="utf-8"), res.detail()
+    assert EARLIER <= {p.name for p in mirror.iterdir()}, res.detail()
 
 
 # ----------------------------------------------------------------------

@@ -96,7 +96,7 @@ def test_restore_sh_streams_the_backup_in_as_the_container_user():
 def test_restore_ps1_stages_in_a_container_user_directory_and_checks_it_can_read():
     script = (ROOT / "ops/restore.ps1").read_text(encoding="utf-8")
     stage = script.index("docker exec $Container mkdir -m 700 $stage")
-    copy = script.index('docker cp $BackupFile "${Container}:$tmp"')
+    copy = script.index('docker cp "$BackupFile" "${Container}:$tmp"')
     readable = script.index("docker exec $Container test -r $tmp")
     destructive = script.index("DROP DATABASE")
     assert stage < copy < readable < destructive
