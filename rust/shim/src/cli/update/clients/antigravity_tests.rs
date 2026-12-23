@@ -400,10 +400,29 @@ fn a_repair_never_borrows_a_token_or_ignores_another_bank() {
 
 /// A client machine may know its bank's address only from the user's command.
 #[test]
-fn a_repeat_names_the_address_this_run_used() {
+fn a_repeat_names_the_address_this_run_was_given() {
     let command = "pseudolife-mcp update --clients-only";
-    assert_eq!(again(BANK), command);
-    assert_eq!(again(REMOTE), format!("{command} --daemon-url {REMOTE}"));
+    assert_eq!(again(Origin::Default, BANK), command);
+    // Codex can have saved another bank, so the default one is named as well.
+    for (origin, url) in [(Origin::Explicit, BANK), (Origin::Saved, REMOTE)] {
+        assert_eq!(again(origin, url), format!("{command} --daemon-url {url}"));
+    }
+    // A shell can expand the brackets of an IPv6 address.
+    let quoted = seams::quote("http://[::1]:9000");
+    assert_eq!(
+        again(Origin::Explicit, "http://[::1]:9000/"),
+        format!("{command} --daemon-url {quoted}")
+    );
+    assert!(open_bank("http://[::1]:9000").contains(&format!(" connect {quoted} --client")));
+    assert!(entry::connect_command("http://[::1]:9000", None).contains(&quoted));
+    assert!(entry::connect_command(ANY_BANK, None).contains(&format!(" connect {ANY_BANK} ")));
+    // Never a credential in what the user, or a log, reads.
+    for url in [
+        "https://me:secret@bank.example.com",
+        "https://bank.example.com/?key=secret",
+    ] {
+        assert_eq!(again(Origin::Explicit, url), command);
+    }
 }
 
 /// Following the command repairs the entry, it never moves it to another bank.
@@ -447,6 +466,20 @@ fn the_command_for_an_entry_of_our_own_names_its_own_bank() {
         let (_, detail) = alias.step(None, &[("Codex", spelled, file)], &two);
         assert!(detail.contains(&format!("connect {own} ")), "{detail}");
     }
+    // There the other one asks for no token, and the entry's file is gone.
+    let lost = Pair {
+        url: own.into(),
+        file: Some(alias.path.join("gone.token")),
+    };
+    entry::record(&alias.config(), &lost).unwrap();
+    alias.write(entry::settings(&lost));
+    let split = Banks::new(&[(own, Some("token-new")), (spelled, None)]);
+    let (state, detail) = alias.step(None, &[("Codex", spelled, None)], &split);
+    assert_eq!(state, "left", "{detail}");
+    assert!(
+        detail.contains(&format!("connect {own} --read-code ")),
+        "{detail}"
+    );
     // A registration that cannot be read.
     let unread = || Err("x".to_owned());
     let row = step(&home.config(), &home.layout, || None, unread, &banks).unwrap();

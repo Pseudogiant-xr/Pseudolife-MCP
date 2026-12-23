@@ -7,6 +7,7 @@
 //! configuration, or what every other client's registration agrees on. One
 //! that names another bank leaves the entry alone. Antigravity's own entry is
 //! never a source. The step runs last and touches no other client's file.
+use super::super::options::Origin;
 use super::super::{DAEMON_CONTAINER, Update, engine, seams, truthy};
 use super::result;
 use crate::cli::installer::antigravity::{
@@ -74,14 +75,17 @@ enum Missing {
     Nothing(String),
 }
 
-/// The command that repeats this step, with the address `url` that this run
-/// used: a client machine may have no other record of it.
-fn again(url: &str) -> String {
+/// The command that repeats this step, with the address this run was given: a
+/// client machine may have no other record of it, or one of another bank.
+/// One that is no plain address can hold a credential and is not shown.
+fn again(origin: Origin, url: &str) -> String {
     let command = "pseudolife-mcp update --clients-only";
-    if url == crate::daemon_url::DEFAULT_URL {
-        return command.to_owned();
+    match crate::daemon_url::validate(url) {
+        Ok(url) if origin != Origin::Default => {
+            format!("{command} --daemon-url {}", entry::argument(&url))
+        }
+        _ => command.to_owned(),
     }
-    format!("{command} --daemon-url {url}")
 }
 
 /// For a bank that asks for no token. Only the user decides on an entry that
@@ -90,7 +94,8 @@ fn again(url: &str) -> String {
 fn open_bank(url: &str) -> String {
     if crate::daemon_url::is_loopback(url) {
         format!(
-            "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. To use this bank anyway: pseudolife-mcp connect {url} --client antigravity"
+            "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. To use this bank anyway: pseudolife-mcp connect {} --client antigravity",
+            entry::argument(url)
         )
     } else {
         format!(
@@ -445,6 +450,10 @@ fn checked(known: &Known, named: Option<&str>, probe: &dyn Probe) -> Result<Cred
         ))
     };
     if !probe.needs_token(url).ok_or_else(unanswered)? {
+        // Under another spelling this can be another bank than the entry's.
+        if let Some(own) = named {
+            return Err(unknown(format!("the bank at {url} asks for no token"), own));
+        }
         // An entry without a token file takes a token from Antigravity's own
         // environment, which may belong to another bank. So none is written:
         // at the default address the guide's two settings already do.
@@ -595,18 +604,7 @@ fn step(
         Err(Missing::Unanswered(why)) => {
             return Some(result("failed", format!("{why} Retry: {again}")));
         }
-        Err(Missing::Nothing(why)) => {
-            return Some(match broken {
-                Some(broken) => result(
-                    "left",
-                    format!(
-                        "{broken}, and {}",
-                        open_bank(named.unwrap_or(crate::daemon_url::DEFAULT_URL))
-                    ),
-                ),
-                None => result("current", why),
-            });
-        }
+        Err(Missing::Nothing(why)) => return Some(result("current", why)),
     };
     let base = match entry::local_token_base(config) {
         Ok(base) => base,
@@ -727,7 +725,7 @@ impl Update {
             let found = voices(&config)?;
             Ok(settle(found, || self.container_here()))
         };
-        let again = again(self.o.daemon_url.trim_end_matches('/'));
+        let again = again(self.o.origin, &self.o.daemon_url);
         step(&config, &layout, local, voices, &Http, &again)
     }
 }
