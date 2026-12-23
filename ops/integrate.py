@@ -1467,23 +1467,21 @@ def _unfolded_reason(base_sha: str, m: Member, stack: StackParent | None = None)
     unfolded = sorted(_fragments(lines[0]))
     if not unfolded:
         return None
-    # What the cut's own head holds is folded there at once; the rest comes
-    # with the base, and from an open batch only once that has landed.
-    theirs = set(unfolded) - _fragments(m.sha)
-    waits = bool(stack and theirs - _fragments(stack.master))
-    steps = []
-    if theirs:
-        # `build` resolves these two generated files itself.
-        conflicts = sorted({line for line in lines[1:] if line} - {CI_BUDGET, CENSUS_JSON})
-        steps.append((f"once #{stack.number} has landed, " if waits else "") + f"merge {BASE} forward"
-                     + (f" and resolve its conflict in {', '.join(conflicts)}" if conflicts else ""))
-    steps += ["run `python ops/assemble_changelog.py` again", "rerun the cut's pinned tests",
-              "then re-apply the label"]
-    return (f"it is a release cut, but merging it onto "
-            f"{f'the open batch #{stack.number}' if stack else BASE} leaves "
+    # One order of steps that is right wherever the fragment comes from.
+    # Merging master forward brings all but what only the open batch has.
+    onto, wait = BASE, ""
+    if stack:
+        onto = f"the open batch #{stack.number}"
+        theirs = sorted(set(unfolded) - _fragments(stack.master) - _fragments(m.sha))
+        if theirs:
+            wait = f"once #{stack.number} has landed, which alone has {', '.join(theirs[:3])}, "
+    return (f"it is a release cut, but merging it onto {onto} leaves "
             f"{len(unfolded)} changelog fragment(s) unfolded "
             f"({', '.join(unfolded[:3])}{', ...' if len(unfolded) > 3 else ''}), "
-            f"so the release would ship changes its notes do not describe; {', '.join(steps)}")
+            f"so the release would ship changes its notes do not describe; {wait}merge "
+            f"{BASE} forward (resolving any conflict), run `python ops/assemble_changelog.py` again, "
+            "move what it folds into the cut's version section, rerun the cut's pinned tests, "
+            "then re-apply the label")
 
 
 def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None = None) -> list[Member]:

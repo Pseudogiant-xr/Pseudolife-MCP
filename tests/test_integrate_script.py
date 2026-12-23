@@ -8063,18 +8063,18 @@ def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, ca
         line = next(line for line in out.splitlines() if line.startswith("  dropped #11: "))
         assert (f"merging it onto the open batch #900 leaves 1 changelog fragment(s) "
                 f"unfolded ({fragment_c})") in line, line
-        # The cut's own fragment is folded at once; the batch's comes with it.
-        assert ("once #900 has landed, merge master forward, run" in line) == (extra == "batch"), line
-        assert ("merge master forward" in line) == (extra == "batch"), line
+        # Only what the batch alone has needs it to land first.
+        assert (f"once #900 has landed, which alone has {fragment_c}, merge master" in line) == (extra == "batch"), line
+        assert ("once #900" in line) == (extra == "batch") and "merge master forward" in line, line
         assert "merged #11 " not in out
     else:
         assert "#11 is a release cut; it is batched alone" in out and "merged #11 " in out, out
         assert "unfolded" not in out, out
 
 
-def test_a_fragment_master_edited_after_the_fold_names_the_conflict(world, capsys):
-    # The cut deleted it, master changed it: git keeps master's text and
-    # reports a conflict, which has to be resolved before it is folded.
+def test_a_fragment_master_edited_after_the_fold_is_unfolded(world, capsys):
+    # The cut deleted it, master changed it: git reports a conflict and
+    # keeps master's text, which the cut's notes do not have.
     world.advance_master({"pyproject.toml": _cut("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
     sha10 = _fold_cut(world, 10, "0.19.1", fold=(FRAGMENT_A,))
     world.advance_master({FRAGMENT_A: "### Added (a, corrected)\n"})
@@ -8087,7 +8087,8 @@ def test_a_fragment_master_edited_after_the_fold_names_the_conflict(world, capsy
     out = capsys.readouterr().out
     line = next(line for line in out.splitlines() if line.startswith("  dropped #10: "))
     assert f"unfolded ({FRAGMENT_A})" in line, line
-    assert f"merge master forward and resolve its conflict in {FRAGMENT_A}, run" in line, line
+    assert "merge master forward (resolving any conflict), run" in line, line
+    assert "into the cut's version section" in line, line
     assert "merged #11 " in out, out
 
 
