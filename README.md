@@ -1959,9 +1959,11 @@ path in the container. The path in the container says what it is:
 
 If you cannot tell which line is the bank, do not start step 3.
 
-Do not start step 3 during a data migration either: it stops the database the
-migration uses. If `docker ps -a` lists `pseudolife-mcp-daemon-migrate-flat`,
-finish that migration first.
+If you ever started a data migration with `pseudolife-mcp migrate-flat`, do not
+start step 3 before it has finished: a retry needs these containers. A finished
+run ends with "next: start the daemon again". After any other end, run the same
+command again first. An empty `docker ps -a` does not show that it finished,
+because its container is removed when it stops.
 
 Steps 5 and 6 delete `volume` lines only. A `bind` line is a folder on this
 machine and has no volume name, so these steps leave it in place. Docker

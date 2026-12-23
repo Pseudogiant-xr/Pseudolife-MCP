@@ -2705,9 +2705,11 @@ path in the container. The path in the container says what it is:
 
 If you cannot tell which line is the bank, do not start step 3.
 
-Do not start step 3 during a data migration either: it stops the database the
-migration uses. If `docker ps -a` lists `pseudolife-mcp-daemon-migrate-flat`,
-finish that migration first.
+If you ever started a data migration with `pseudolife-mcp migrate-flat`, do not
+start step 3 before it has finished: a retry needs these containers. A finished
+run ends with "next: start the daemon again". After any other end, run the same
+command again first. An empty `docker ps -a` does not show that it finished,
+because its container is removed when it stops.
 
 Steps 5 and 6 delete `volume` lines only. A `bind` line is a folder on this
 machine and has no volume name, so these steps leave it in place. Docker
@@ -14676,36 +14678,37 @@ are. They show the installer, `update` and `connect` that Pseudolife wrote the
 entry.
 
 If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
-a token for the principal `antigravity` to that map. Without one, the
-installer stops with "Configure a token for the antigravity principal." For
-an entry that already exists, `update` prints a pairing command that you can
-use instead.
+a token for the principal `antigravity` to that map and rerun the installer.
+Without one, the installer stops with "Configure a token for the antigravity
+principal." If Antigravity already has an entry, you can [pair
+it](remote-bank.md#adding-a-machine-invite-and-pair) instead:
+`pseudolife-mcp connect <url> --read-code --client antigravity`.
 
 ### When the bank or its token changes
 
-You do not edit the entry or a token file. When Pseudolife wrote the entry,
-these commands change it:
+You do not edit the entry or a token file. These commands change an entry that
+Pseudolife wrote. The last row is for an older entry that you typed:
 
 | What changed | What brings Antigravity along |
 | --- | --- |
-| The bank moved to another address | `pseudolife-mcp move` on the machine that runs it. On every other machine, `pseudolife-mcp connect <new url>` |
+| The bank moved to another address | `pseudolife-mcp move` on the machine that runs it. On every other machine, `pseudolife-mcp connect <new url>`, which moves the other clients there too |
 | The token of a bank on this machine | Once the bank runs with the new token: `pseudolife-mcp update --clients-only`, or an installer rerun with Antigravity in its client list. If you named the token file yourself, use the installer rerun |
-| The token of a bank on another machine | [Pair again](remote-bank.md#adding-a-machine-invite-and-pair): `pseudolife-mcp connect <url> --read-code` |
-| The token file is missing | `pseudolife-mcp update --clients-only`. It needs the bank on this machine, or other clients that all use one bank and one token. Otherwise pair again |
+| The token of a bank on another machine | [Pair again](remote-bank.md#adding-a-machine-invite-and-pair): `pseudolife-mcp connect <url> --read-code --client antigravity`. Without `--client`, it points every client here at that bank, with the new token |
+| The token file is missing | `pseudolife-mcp update --clients-only`. It needs the bank on this machine, or other clients that all use one bank and one token. Otherwise pair again, as in the row above |
 | Nothing, but the entry has only `PSEUDOLIFE_WRITER_ID` and `PSEUDOLIFE_MCP_NO_SPAWN`, as older versions of this guide showed it | The next `pseudolife-mcp update` adds the address and, where the bank needs one, the token file, under the same condition |
 
-When a command cannot change the entry, it leaves it as it was and prints the
-reason and, if you need to act, what to run. After a change, restart Antigravity: until its MCP
-servers start again, it uses the old settings.
+`connect` shows what it will change and asks before it writes. When a command
+cannot change the entry, it leaves it as it was and prints the reason and, if
+you need to act, what to run. After a change, restart Antigravity: until its
+MCP servers start again, it uses the old settings.
 
 ### An entry you customised
 
-Pseudolife changes only an entry that it wrote: its own launcher, no
-arguments, no other key, and only the settings above. With your own command,
-argument, setting or token in it, the entry stays as it is. The installer
-then says "Custom entry preserved", `update` reports it as `left`, and
-`connect` as `manual`. You have nothing to do while Antigravity reaches your
-bank.
+An entry is customised when it has your own command, argument, setting, token
+or other key in it. Pseudolife never changes such an entry. The installer then
+says "Custom entry preserved", `update` reports it as `left`, and `connect` as
+`manual` when it names another bank. You have nothing to do while Antigravity
+reaches your bank.
 
 If it does not, check these yourself:
 
@@ -14713,17 +14716,23 @@ If it does not, check these yourself:
    (`~/.local/share/pseudolife-mcp/bin/pseudolife-mcp`, written out in full,
    or `%LOCALAPPDATA%\pseudolife-mcp\bin\pseudolife-mcp.exe` on Windows).
 2. `PSEUDOLIFE_MCP_DAEMON_URL` and `PSEUDOLIFE_MCP_TOKEN_FILE` are both set,
-   for the same bank. For a new token, [pair this
-   machine](remote-bank.md#adding-a-machine-invite-and-pair) and name the file
-   that pairing wrote.
+   for the same bank. For a new token, run `pseudolife-mcp pair <url>
+   --read-code` ([pairing](remote-bank.md#adding-a-machine-invite-and-pair)),
+   which changes no client, and name the file that it wrote.
 
 To hand the entry back to Pseudolife, remove `pseudolife-memory` from
 `mcpServers`, leave the other servers, and rerun the installer with
 Antigravity in its client list.
 
-An entry you typed yourself with exactly these settings can be left alone
-too, because nothing shows that Pseudolife wrote it. The installer and
-`connect` then print the command that hands it over.
+An entry you typed yourself with exactly the installer's settings is not
+customised, but nothing shows that Pseudolife wrote it. `connect` and `move`
+take it along when it names the same address and token file as another client
+here. Otherwise it stays as it is, and the installer and `connect` print the
+command that hands it over.
+
+An entry you typed with only the two old settings is not customised either.
+`update` completes it (see the table above), and `connect` does the same for a
+bank on another machine.
 
 ### Setup reports an interrupted recovery
 
@@ -16740,15 +16749,16 @@ authenticated request, and an MCP handshake. A refusal exits 4 with nothing
 written. The writes are all or nothing: each file is backed up beside itself
 first, and if one write fails the files already written are restored.
 
-Google Antigravity's entry is written last and on its own. `connect` changes
-it only when Pseudolife wrote it ([which entries that
-is](providers.md#an-entry-you-customised)). If the target refuses that
-entry's token, the other clients still move, the entry stays complete on the
-old bank, and the report prints the command that finishes it (exit 5, or 4
-with nothing written when it was the only change). An entry for another
-address than the one your other clients leave stays there, and the report
-prints the command that moves it. `localhost`, `127.0.0.1` and `::1` count as
-different addresses here.
+Google Antigravity's entry is written last and on its own. `connect` changes an
+entry that Pseudolife wrote, and in two cases one you typed yourself ([which
+ones](providers.md#an-entry-you-customised)). If the target refuses a token
+file that only Antigravity's entry uses, the other clients still move, the
+entry stays complete on the old bank, and the report prints the command that
+finishes it (exit 5, or 4 with nothing written when it was the only change). If
+another client uses the refused token file too, nothing is written, as above.
+An entry for another address than the one your other clients leave stays there,
+and the report prints the command that moves it. `localhost`, `127.0.0.1` and
+`::1` count as different addresses here.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.
@@ -16890,7 +16900,9 @@ The move, in order:
 6. Writes `/data/moved.json` into the stopped source: the commit point.
 7. Points this machine's clients at the target with `connect`. If Google
    Antigravity's entry could not follow, the move is still done, and it lists
-   the reason and the command under "finish by hand".
+   the reason and the command under "finish by hand". Restart Antigravity
+   after the move: until then it uses the old address, and `move` does not
+   remind you.
 
 **Before the commit point**, a failure or an interrupt rolls the move back.
 The target is proved stopped and gated before the source's fence lifts and
