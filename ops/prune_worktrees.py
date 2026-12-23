@@ -522,9 +522,11 @@ def cargo_pins(places: list[str], exclude: list[str]) -> dict[str, str]:
 def list_processes() -> list[tuple[int, int, str]] | None:
     """(pid, ppid, command line) for every process, or None when this host
     cannot list command lines or /proc hides other users' processes."""
-    if os.path.isdir("/proc/self") and _proc_hides_others():
-        return None
-    return visible_processes()
+    return None if _others_hidden() else visible_processes()
+
+
+def _others_hidden() -> bool:
+    return os.path.isdir("/proc/self") and _proc_hides_others()
 
 
 def visible_processes() -> list[tuple[int, int, str]] | None:
@@ -586,23 +588,24 @@ def _proc_hides_others() -> bool:
     hidepid, a listing shows only this user's and looks like nobody else
     uses anything. Every value but ``0`` and ``off`` counts as hiding, a
     later kernel's too, and so does a mount list that does not say."""
-    shown = False
+    mounts: dict[str, tuple[str, bool]] = {}         # id -> (parent id, hides)
     try:
         with open(MOUNTINFO, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 fields = line.split()
                 if len(fields) > 5 and fields[4] == "/proc":
-                    shown = True
                     # The mount's own options and, last on the line, the file
                     # system's; never the source's free text between them.
-                    for option in f"{fields[5]},{fields[-1]}".split(","):
-                        key, _, value = option.partition("=")
-                        if key == "hidepid" and value not in ("0", "off"):
-                            return True
+                    values = [value for option in f"{fields[5]},{fields[-1]}".split(",")
+                              for key, _, value in [option.partition("=")] if key == "hidepid"]
+                    mounts[fields[0]] = (fields[1], any(v not in ("0", "off") for v in values))
     except OSError:
         # Only Linux has this file, and only Linux has hidepid.
         return sys.platform.startswith("linux")
-    return not shown
+    # One mounted over another has it as its parent; only the top one shows.
+    below = {parent for parent, _ in mounts.values()}
+    top = [hides for mount, (_, hides) in mounts.items() if mount not in below]
+    return not top or any(top)
 
 
 def _fold(text: str) -> str:
@@ -663,8 +666,10 @@ def evaluate_cache(path: str, *, grace_days: float | None, now: float,
     v.passed.append("no-reparse-points")
     if grace_days is None:
         procs = list_processes()
-        # A process that can be seen counts, also when others are hidden.
-        pid = process_naming(path, procs if procs is not None else visible_processes() or [])
+        # A process that can be seen counts, also when others are hidden. (A
+        # query that failed is not asked again: it can take minutes.)
+        seen = procs if procs is not None or not _others_hidden() else visible_processes()
+        pid = process_naming(path, seen or [])
         if pid is not None:
             v.failure = f"in use by process {pid}"
             return v

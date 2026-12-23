@@ -43,6 +43,7 @@ def _load():
 prune = _load()
 REAL_ARRIVAL = getattr(prune, "_arrival", None)   # before any fixture replaces it
 REAL_LIST_PROCESSES = prune.list_processes
+REAL_VISIBLE_PROCESSES = prune.visible_processes
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -660,7 +661,8 @@ def test_owner_mode_process_check_unavailable_is_skipped(env, monkeypatch):
     wt = env.add("mine", age=False)
     cache = env.cache("mine-target", age=False)
     monkeypatch.setattr(prune, "list_processes", lambda: None)
-    monkeypatch.setattr(prune, "visible_processes", lambda: None)
+    monkeypatch.setattr(prune, "_others_hidden", lambda: False)
+    monkeypatch.setattr(prune, "visible_processes", lambda: pytest.fail("asked a failed query again"))
     monkeypatch.chdir(wt)
     rc, out = run(env, "--mine", "--cache-dir", str(cache), "--apply", roots=False)
     assert rc == 0, out
@@ -674,6 +676,7 @@ def test_owner_mode_counts_the_processes_it_can_see_when_others_are_hidden(env, 
     wt = env.add("mine", age=False)
     cache = env.cache("busy", age=False)
     monkeypatch.setattr(prune, "list_processes", lambda: None)
+    monkeypatch.setattr(prune, "_others_hidden", lambda: True)
     monkeypatch.setattr(prune, "visible_processes", lambda: [
         (999999, 1, f"rustc --out-dir {cache}{os.sep}debug{os.sep}deps")])
     monkeypatch.chdir(wt)
@@ -860,7 +863,7 @@ def test_toml_fallback_keeps_hash_inside_quotes():
 def test_process_listing_sees_this_process():
     """Unmocked: the Windows listing once printed a literal backtick-t, so
     every row failed to parse and the owner-mode process check never ran."""
-    procs = prune.list_processes()
+    procs = prune.visible_processes()    # not list_processes: a hidepid host shows this one too
     assert procs is not None, "this platform's process listing failed"
     assert os.getpid() in {pid for pid, _, _ in procs}
 
@@ -2099,7 +2102,7 @@ def test_a_running_program_from_a_target_keeps_it(env, targets_root, monkeypatch
     # stays cargo's own and only the process keeps it.
     (target / "debug" / "app.d").write_text(f"{app}: {gone}\n")
     _backdate(target)
-    monkeypatch.setattr(prune, "list_processes", REAL_LIST_PROCESSES)
+    monkeypatch.setattr(prune, "list_processes", REAL_VISIBLE_PROCESSES)
     # argv[0] names nothing in the target: only the executable path can.
     child = subprocess.Popen(["renamed-argv0"], executable=str(app))
     try:
@@ -2777,6 +2780,19 @@ def test_a_proc_that_shows_every_process_lets_the_sweep_work(env, targets_root, 
     rc, out = run_targets(env, "--apply")
     assert rc == 0, out
     assert not target.exists(), out
+
+
+@LINUX_ONLY
+@pytest.mark.parametrize("lower, upper, hides", [
+    ("rw,hidepid=ptraceable", "rw", False), ("rw", "rw,hidepid=ptraceable", True)])
+def test_only_the_top_proc_mount_counts(env, monkeypatch, lower, upper, hides):
+    """One /proc mounted over another: the lower one shows nothing any more."""
+    info = env.tmp / "mountinfo"
+    lines = [f"23 22 0:21 / /proc rw - proc proc {lower}", f"99 23 0:44 / /proc rw - proc proc {upper}"]
+    for order in (lines, lines[::-1]):
+        info.write_text("\n".join(["22 1 0:1 / / rw - ext4 /dev/sda1 rw", *order]) + "\n", encoding="utf-8")
+        monkeypatch.setattr(prune, "MOUNTINFO", str(info))
+        assert prune._proc_hides_others() is hides, order
 
 
 @LINUX_ONLY

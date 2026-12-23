@@ -152,7 +152,8 @@ a root, whatever the configuration says.
   When the process list cannot be read, or `/proc` hides other users'
   processes (`hidepid`), nothing is removed. Every `hidepid` value but `0`
   and `off` counts as hiding, and so does a mount list that cannot be read
-  or names no `/proc`. A process whose command line
+  or names no `/proc`. (A sweep's cache rule does not ask for the
+  list.) A process whose command line
   and executable both live elsewhere, or one the sweep cannot see (an
   elevated Windows process), is not seen. On Windows the rename aside then
   fails while any file inside is open, which keeps it.
