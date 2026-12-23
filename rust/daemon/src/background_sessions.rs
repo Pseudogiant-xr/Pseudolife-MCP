@@ -27,6 +27,9 @@ pub struct Sessions {
     pub touches: HashMap<String, f64>,
     pub deferred: IndexMap<String, f64>,
     pub tombstones: IndexMap<String, (String, f64, String)>,
+    /// Which writer session the episodes' records were made in
+    /// (`episodes::writer_session_replaced`).
+    pub recorded_in: u64,
 }
 
 #[derive(Default, Debug)]
@@ -56,7 +59,7 @@ impl Sessions {
         for r in client.query("SELECT id,title,hint,started_at,ended_at,closed_by_new_start,session_key,parent_id FROM episodes ORDER BY started_at", &[]).await? {
             sessions.episodes.push(Episode { id: r.get(0), title: r.get(1), hint: r.get(2),
                 started_at: r.get(3), ended_at: r.get(4), closed_by_new_start: r.get(5),
-                session_key: r.get(6), parent_id: r.get(7) });
+                session_key: r.get(6), parent_id: r.get(7), saved: Default::default() });
         }
         for r in client
             .query(
@@ -93,7 +96,7 @@ impl Sessions {
 
     /// Best-effort write-through, like Python's episode helpers. Each
     /// statement commits separately; callers hold the session state lock.
-    pub async fn persist_reap(&self, client: &Client, result: &Reaped) {
+    pub async fn persist_reap(&mut self, client: &Client, result: &Reaped) {
         if let Err(error) = crate::txn::with_client(client, |client| async move {
             self.persist_reap_inner(client, result).await;
             Ok::<_, tokio_postgres::Error>(())
@@ -106,7 +109,7 @@ impl Sessions {
 
     // Already inside with_client: retain the oracle's best-effort, separate
     // autocommit writes without nesting the writer mutex.
-    async fn persist_reap_inner(&self, client: &Client, result: &Reaped) {
+    async fn persist_reap_inner(&mut self, client: &Client, result: &Reaped) {
         for (key, id, ended) in &result.ended_sessions {
             let ids = json!([id]);
             if let Err(e) = client.execute("UPDATE client_sessions SET ended_at=$1,end_reason='idle',episode_ids=CASE WHEN episode_ids @> $2 THEN episode_ids ELSE episode_ids || $2 END WHERE session_key=$3", &[&ended, &ids, key]).await {
@@ -114,12 +117,8 @@ impl Sessions {
                 }
         }
         if !result.session_keys.is_empty() {
-            for ep in &self.episodes {
-                if let Err(e) = client.execute("INSERT INTO episodes (id,title,hint,started_at,ended_at,closed_by_new_start,session_key,parent_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO UPDATE SET title=EXCLUDED.title,hint=EXCLUDED.hint,started_at=EXCLUDED.started_at,ended_at=EXCLUDED.ended_at,closed_by_new_start=EXCLUDED.closed_by_new_start,session_key=EXCLUDED.session_key,parent_id=EXCLUDED.parent_id",
-                    &[&ep.id,&ep.title,&ep.hint,&ep.started_at,&ep.ended_at,&ep.closed_by_new_start,&ep.session_key,&ep.parent_id]).await {
-                    eprintln!("episode write-through failed: {e}"); break;
-                }
-            }
+            self.save(client, crate::episodes::SaveIn::BorrowedClient)
+                .await;
         }
         for id in &result.deleted {
             if let Err(e) = client
@@ -379,7 +378,7 @@ mod tests {
     async fn background_sessions_obey_writer_recovery() {
         crate::txn::tests::background_recovers_before_write(|client| {
             Box::pin(async move {
-                let sessions = Sessions::default();
+                let mut sessions = Sessions::default();
                 let result = Reaped {
                     deleted: vec!["fixture".into()],
                     ..Default::default()
@@ -489,6 +488,7 @@ mod tests {
             closed_by_new_start: false,
             session_key: Some(key.into()),
             parent_id: parent.map(String::from),
+            saved: Default::default(),
         }
     }
 

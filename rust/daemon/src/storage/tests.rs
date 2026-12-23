@@ -132,14 +132,11 @@ fn dsn_forms_parse() {
 /// One test at a time on the shared disposable bank: they take its lease.
 static DB: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-fn test_dsn() -> Option<String> {
-    let dsn = std::env::var("PL_W1A_TEST_DSN")
+fn test_dsn() -> String {
+    std::env::var("PL_W1A_TEST_DSN")
         .ok()
-        .filter(|d| !d.is_empty());
-    if dsn.is_none() {
-        eprintln!("PL_W1A_TEST_DSN unset: skipping database test");
-    }
-    dsn
+        .filter(|d| !d.is_empty())
+        .expect("PL_W1A_TEST_DSN must name a disposable bank")
 }
 
 async fn side_client(dsn: &str) -> (Client, JoinHandle<()>) {
@@ -155,7 +152,7 @@ struct TemporaryRole {
 }
 
 impl TemporaryRole {
-    async fn create(dsn: &str, client: &Client, suffix: &str) -> Option<Self> {
+    async fn create(dsn: &str, client: &Client, suffix: &str) -> Self {
         let row = client
             .query_one(
                 "SELECT rolcreaterole OR rolsuper, rolsuper FROM pg_roles WHERE rolname = current_user",
@@ -163,10 +160,10 @@ impl TemporaryRole {
             )
             .await
             .unwrap();
-        if !row.get::<_, bool>(0) {
-            eprintln!("test login lacks CREATEROLE: skipping temporary-role database test");
-            return None;
-        }
+        assert!(
+            row.get::<_, bool>(0),
+            "the test login needs CREATEROLE for the temporary-role database tests"
+        );
         let pid: i32 = client
             .query_one("SELECT pg_backend_pid()", &[])
             .await
@@ -198,12 +195,11 @@ impl TemporaryRole {
                 .get::<_, bool>(0);
         if !can_set {
             guard.cleanup().expect("remove unusable temporary role");
-            eprintln!(
-                "test login cannot SET the temporary role: skipping temporary-role database test"
+            panic!(
+                "the test login cannot SET the role it created: it needs createrole_self_grant = 'set'"
             );
-            return None;
         }
-        Some(guard)
+        guard
     }
 
     fn name(&self) -> &str {
@@ -265,15 +261,12 @@ impl Drop for TemporaryRole {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_temporary_role_is_removed_after_panic() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let (client, task) = side_client(&dsn).await;
-    let Some(mut role) = TemporaryRole::create(&dsn, &client, "panic").await else {
-        drop(client);
-        let _ = task.await;
-        return;
-    };
+    let mut role = TemporaryRole::create(&dsn, &client, "panic").await;
     let name = role.name().to_string();
     let writer = Storage::open(&dsn).await.unwrap();
     role.grants = true;
@@ -312,8 +305,9 @@ async fn db_temporary_role_is_removed_after_panic() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_second_writer_is_refused_and_epoch_counts() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let first = Storage::open(&dsn).await.expect("first open");
     let e1 = first.lease_epoch();
@@ -341,14 +335,14 @@ async fn db_second_writer_is_refused_and_epoch_counts() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_shadow_never_takes_the_lease_even_after_reconnect() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let (client, task) = side_client(&dsn).await;
-    let role = TemporaryRole::create(&dsn, &client, "reader").await;
+    let mut role_guard = TemporaryRole::create(&dsn, &client, "reader").await;
     drop(client);
     let _ = task.await;
-    let Some(mut role_guard) = role else { return };
     let role = role_guard.name().to_string();
     let writer = Storage::open(&dsn).await.unwrap();
     let epoch = writer.lease_epoch();
@@ -482,8 +476,9 @@ async fn db_shadow_never_takes_the_lease_even_after_reconnect() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_non_number_epoch_restarts_at_one() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let s = Storage::open(&dsn).await.expect("open");
     s.client()
@@ -497,8 +492,9 @@ async fn db_non_number_epoch_restarts_at_one() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_dimension_mismatch_is_refused() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     Storage::open(&dsn).await.expect("open").close().await;
     let (c, t) = side_client(&dsn).await;
@@ -525,8 +521,9 @@ async fn db_dimension_mismatch_is_refused() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_bank_id_retry_gate_and_cache() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let (c, t) = side_client(&dsn).await;
     let s = Storage::open(&dsn).await.expect("open");
@@ -682,8 +679,9 @@ fn handover_message(from: i64, to: i64) -> String {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_live_writer_session_is_kept() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let s = Storage::open(&dsn).await.expect("open");
     s.forget_probe();
@@ -692,8 +690,9 @@ async fn db_live_writer_session_is_kept() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_dead_writer_session_reconnects_without_a_handover() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let s = Storage::open(&dsn).await.expect("open");
     let e1 = s.lease_epoch();
@@ -725,8 +724,9 @@ async fn db_dead_writer_session_reconnects_without_a_handover() {
 /// a second time (postgres.py:555-568): one failure costs nothing; two are
 /// tolerated (no session, nothing cached) and the next call reconnects.
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_reconnect_failing_after_the_lease_is_retried_once() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     // A panic below must not leave injected failures for the next test.
     struct ResetInjection;
@@ -783,8 +783,9 @@ async fn db_reconnect_failing_after_the_lease_is_retried_once() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_reconnect_after_another_writer_flags_the_handover() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let s = Storage::open(&dsn).await.expect("open");
     let e1 = s.lease_epoch();
@@ -815,8 +816,9 @@ async fn db_reconnect_after_another_writer_flags_the_handover() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_reconnect_refused_while_another_writer_holds_the_lease() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let s = Storage::open(&dsn).await.expect("open");
     let e1 = s.lease_epoch();
@@ -878,8 +880,9 @@ async fn set_stamp(c: &Client, stamp: &str) {
 /// writes nothing (no epoch bump, no stamp change), lets go of the lease,
 /// and serves again once the bank is restored to a stamp it can serve.
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_reconnect_refuses_a_bank_restamped_while_disconnected() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     Storage::open(&dsn)
         .await
@@ -968,8 +971,9 @@ async fn db_reconnect_refuses_a_bank_restamped_while_disconnected() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_unreachable_reconnect_is_tolerated_and_retried_after_its_window() {
-    let Some(dsn) = test_dsn() else { return };
+    let dsn = test_dsn();
     let _guard = DB.lock().await;
     let mut s = Storage::open(&dsn).await.expect("open");
     let e1 = s.lease_epoch();

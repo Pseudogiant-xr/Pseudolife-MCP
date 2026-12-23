@@ -344,6 +344,7 @@ async fn merge(ready: &Arc<Ready>, body: Map<String, Value>) -> Result<Value, Fa
                 closed_by_new_start: false,
                 session_key: None,
                 parent_id: None,
+                saved: Default::default(),
             });
             id
         }

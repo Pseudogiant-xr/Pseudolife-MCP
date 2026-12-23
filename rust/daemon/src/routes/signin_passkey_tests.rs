@@ -593,14 +593,13 @@ impl Soft {
     }
 }
 
-async fn test_bank() -> Option<(String, tokio_postgres::Client, tokio::task::JoinHandle<()>)> {
+/// The test bank (`PL_W1A_TEST_DSN`) with its v59 tables; a missing bank or
+/// table panics, so a run without one cannot pass.
+async fn test_bank() -> (String, tokio_postgres::Client, tokio::task::JoinHandle<()>) {
     let dsn = std::env::var("PL_W1A_TEST_DSN")
         .ok()
-        .filter(|d| !d.is_empty());
-    let Some(dsn) = dsn else {
-        eprintln!("PL_W1A_TEST_DSN unset: skipping database test");
-        return None;
-    };
+        .filter(|d| !d.is_empty())
+        .expect("PL_W1A_TEST_DSN must name a disposable bank");
     let (c, t) = crate::storage::connect(
         &crate::storage::parse_dsn(&dsn).unwrap(),
         Duration::from_secs(10),
@@ -615,11 +614,8 @@ async fn test_bank() -> Option<(String, tokio_postgres::Client, tokio::task::Joi
         .await
         .unwrap()
         .get(0);
-    if !present {
-        eprintln!("console_sessions absent (bank below v59): skipping");
-        return None;
-    }
-    Some((dsn, c, t))
+    assert!(present, "the bank has no console_sessions table (v59)");
+    (dsn, c, t)
 }
 
 /// Seed `soft` as the only active key, past quarantine, signing in as
@@ -697,11 +693,10 @@ fn signed(issued: &Value, soft: &mut Soft, origin: &str) -> Value {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_passkey_signs_the_browser_in_and_a_revoked_key_signs_it_out() {
     let _serial = DB_LOCK.lock().await;
-    let Some((dsn, c, _t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, _t) = test_bank().await;
     let mut soft = Soft::new("flow", 1);
     seed_key(&c, &soft, Some("default")).await;
     let browser_token = "rs59-passkey-browser-flow";
@@ -838,11 +833,10 @@ async fn db_a_passkey_signs_the_browser_in_and_a_revoked_key_signs_it_out() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_key_with_no_sign_in_principal_names_the_recovery() {
     let _serial = DB_LOCK.lock().await;
-    let Some((dsn, c, _t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, _t) = test_bank().await;
     let mut soft = Soft::new("unbound", 1);
     seed_key(&c, &soft, None).await;
     let app = app(&dsn, true, vec![], true);
@@ -886,11 +880,10 @@ async fn db_a_key_with_no_sign_in_principal_names_the_recovery() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_only_the_principal_a_bind_was_issued_for_can_complete_it() {
     let _serial = DB_LOCK.lock().await;
-    let Some((dsn, c, _t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, _t) = test_bank().await;
     let mut soft = Soft::new("bind", 1);
     seed_key(&c, &soft, Some("alice")).await;
     // A passkey session the key gave alice before the rebind.
@@ -1040,11 +1033,10 @@ async fn key_column(c: &tokio_postgres::Client, id: &str, column: &str) -> Optio
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_passkey_sign_in_the_browser_abandons_still_signs_in_and_refunds() {
     let _serial = DB_LOCK.lock().await;
-    let Some((dsn, c, _t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, _t) = test_bank().await;
     let mut soft = Soft::new("abandon-signin", 1);
     seed_key(&c, &soft, Some("default")).await;
     let browser_token = "rs59-passkey-browser-abandoned";
@@ -1079,11 +1071,10 @@ async fn db_a_passkey_sign_in_the_browser_abandons_still_signs_in_and_refunds() 
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_challenge_the_browser_abandons_is_still_refunded() {
     let _serial = DB_LOCK.lock().await;
-    let Some((dsn, c, _t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, _t) = test_bank().await;
     let soft = Soft::new("abandon-challenge", 1);
     seed_key(&c, &soft, Some("default")).await;
     let app = app(&dsn, true, vec![], true);
@@ -1114,11 +1105,10 @@ async fn db_a_challenge_the_browser_abandons_is_still_refunded() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_rebind_the_browser_abandons_still_signs_the_old_browsers_out() {
     let _serial = DB_LOCK.lock().await;
-    let Some((dsn, c, _t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, _t) = test_bank().await;
     let mut soft = Soft::new("abandon-bind", 1);
     seed_key(&c, &soft, Some("default")).await;
     let old_browser = "rs59-passkey-browser-before-rebind";
@@ -1155,11 +1145,10 @@ async fn db_a_rebind_the_browser_abandons_still_signs_the_old_browsers_out() {
 }
 
 #[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
 async fn db_a_revoke_the_browser_abandons_still_signs_the_keys_browsers_out() {
     let _serial = DB_LOCK.lock().await;
-    let Some((dsn, c, _t)) = test_bank().await else {
-        return;
-    };
+    let (dsn, c, _t) = test_bank().await;
     let mut soft = Soft::new("abandon-revoke", 1);
     seed_key(&c, &soft, Some("default")).await;
     let browser_token = "rs59-passkey-browser-before-revoke";
