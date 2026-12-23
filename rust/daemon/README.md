@@ -43,23 +43,26 @@ The W2-F coordination board's live, golden and mutant modes are documented in
 [`harness/board/README.md`](harness/board/README.md).
 
 ```bash
-python rust/daemon/harness/run.py live --rust-bin <path to pseudolife-daemon> --out results.json
+python rust/daemon/harness/run.py golden --rust-bin <path to pseudolife-daemon> --only security-open security-closed --out results.json
 ```
 
 It creates `pl_cf_w1a_*` databases on the bench PostgreSQL through the test
-login (`~/.pseudolife-mcp/test-pg.env`; any other name is refused), starts
-both daemons on disposable homes per scenario, compares every response by
-value and both banks' state afterwards, and exits non-zero on any
-difference. `run.py mutants` takes a `--features mutants` build and requires
-each deliberate break to turn the harness red against a clean control.
-`run.py live --record` writes the oracle's normalized answers and bank state
-to `harness/goldens/` (no raw bodies or machine paths; vectors, large bodies
-and catalogs as digests); `run.py golden` checks the Rust daemon against them
-without a Python daemon. Golden mode replays every scenario's responses
-except the five timing scenarios (`lease-held`, `reaper`, `null-embedding`,
-`unconstrained-dims`, `db-lost`), which ask both daemons the same question at
-the same moment and are live-only. It checks bank state only where the bank
-starts empty, since a seeded template carries run-specific values.
+login (`~/.pseudolife-mcp/test-pg.env`; any other name is refused), starts the
+daemon on a disposable home per scenario, compares every response by value with
+the recording in `harness/goldens/` and exits non-zero on any difference. The
+recordings hold no raw bodies or machine paths; vectors, large bodies and
+catalogs are digests. It compares bank state where the bank starts empty, and
+for a seeded one only where the scenario asks for it (`golden_db_state`),
+because a seeded template carries run-specific values. Without `--only` it runs
+every scenario; `trust-bind` then needs a debug build with the feature
+`mutants`, and recordings that no CI job replays may be out of date.
+Golden mode skips the scenarios whose own steps it cannot replay:
+`lease-held`, `reaper`, `null-embedding`, `unconstrained-dims`, `db-lost` and
+`stamped`, and the five `session-*` ones and `sweep-recovery`. Those last six
+and `sweep-pruning` check the daemon against a contract of their own:
+`run.py live --only <names>` runs them, and `run.py mutants --only <names>`
+runs them with deliberate breaks. For any other scenario, and without `--only`,
+both modes refuse, because they compared the daemon with the Python one.
 `run.py golden --record-candidate` re-records `run.py` goldens from the Rust
 candidate through that same replay path (a dry run unless `--write`; see
 [`rust/DEV.md`](../DEV.md)). The 42 w2e scenario recordings and `w2e.py

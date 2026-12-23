@@ -508,8 +508,6 @@ class Scenario:
     case_in_flight: str | None = None  # named by a scenario error
     config_yaml: str | None = None
     env: dict[str, str] = {}
-    seeds_principals = False
-    seed_entries = False
     settle = True          # wait until both report db + embedder
     snapshot_settle = True  # early HTTP witnesses still wait before measuring bank state
     # What Daemon.start waits for before any case (pseudolife_memory/
@@ -522,7 +520,6 @@ class Scenario:
     hold_lease = False     # take each bank's writer lease before the daemons start
     unreachable_database = False  # HTTP-only cases never initialize storage/models
     loopback_bind_fixture = False
-    live_only = False
     read_only_bank = False
     files: dict[str, str] = {}  # extra files in each data dir
     golden_replay = False
@@ -681,7 +678,6 @@ class Tokens(Scenario):
     """Auth configured: singular token plus a map; two stored principals
     (one paired, one revoked) written as disposable SQL fixtures."""
     name = "tokens"
-    seeds_principals = True
 
     def __init__(self):
         self.env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT,
@@ -809,79 +805,6 @@ class PairBudget(Scenario):
         body = json.dumps({"code": "UUUU", "token_sha256": "a"}).encode()
         return [case(f"pair attempt {i}", "POST", "/api/pair", [("Content-Type", "application/json")], body)
                 for i in range(22)]
-
-
-class Pairing(Scenario):
-    """``POST /api/pair`` redemption on an authenticated install (W2F-PAIRING-HTTP,
-    spec BK4): success and the token working at once, the same-token retry, a
-    spent, expired or revoked code, a name the environment maps (refused, its
-    code left unspent), a token hash already held (refused, the second code
-    left unspent, then paired). Invites are written as SQL fixtures on
-    the template, so both arms redeem the same codes. Live only: the codes and
-    hashes are the template's (D6/D11 evidence is the Linux dev box run)."""
-    name = "pairing"
-    seeds_principals = True
-    live_only = True
-    TOKENS = {name: f"pair-token-{name}-w1a" for name in ("laptop", "other", "held", "late")}
-
-    def __init__(self):
-        self.env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT,
-                    "PSEUDOLIFE_MCP_TOKENS": f"{T_ALICE}:alice"}
-        self.codes: dict[str, str] = {}
-
-    def prepare_template(self, dsn: str) -> None:
-        import psycopg
-        sys.path.insert(0, str(REPO))
-        prepare_bank(dsn)
-        with psycopg.connect(dsn, autocommit=True) as conn:
-            for name, tier in (("laptop", "core"), ("held", None), ("old", None),
-                               ("gone", None), ("alice", None)):
-                self.codes[name] = seed_principal(conn, name, tier=tier)
-            conn.execute("UPDATE principals SET code_expires_at = 1 WHERE principal = 'old'")
-            # Revoked with its code still in place (``revoke`` clears the code
-            # too, which would make this the unknown-code case): only the
-            # redemption's own ``revoked_at IS NULL`` refuses it.
-            conn.execute("UPDATE principals SET revoked_at = 1 WHERE principal = 'gone'")
-
-    def _redeem(self, label, name, token, code=None):
-        import hashlib
-        body = json.dumps({"code": code or self.codes.get(name, "UUUU-UUUU-UUUU"),
-                           "token_sha256": hashlib.sha256(self.TOKENS[token].encode()).hexdigest()})
-        return case(label, "POST", "/api/pair", [("Content-Type", "application/json")], body.encode())
-
-    def cases(self):
-        laptop = bearer(self.TOKENS["laptop"])
-        return [
-            self._redeem("unknown code", "laptop", "laptop", code="ABCD-EFGH-JKMN"),
-            self._redeem("redeem", "laptop", "laptop"),
-            case("the new token works at once", "GET", "/api/nope", [laptop]),
-            self._redeem("same token retry", "laptop", "laptop"),
-            self._redeem("spent code, another token", "laptop", "other"),
-            self._redeem("expired code", "old", "other"),
-            self._redeem("revoked code", "gone", "other"),
-            self._redeem("environment name", "alice", "other"),
-            self._redeem("token hash already held", "held", "laptop"),
-            self._redeem("unspent after the conflict", "held", "held"),
-            case("no refusal paired its token", "GET", "/api/nope", [bearer(self.TOKENS["other"])]),
-        ]
-
-    def normalize_db(self, state: dict, before: dict, side: str) -> dict:
-        """A redemption stamps ``paired_at`` on an existing invite row on the
-        database clock: only its null-to-a-time change is free."""
-        state = super().normalize_db(state, before, side)
-        table = state["rows"].get("public.principals")
-        prior = before["rows"].get("public.principals")
-        if table and prior:
-            at = table["columns"].index("paired_at")
-            was = {json.dumps(r[0]): r[at]
-                   for r in dbstate.prior_rows(before, "public.principals")}
-            for row in table["rows"]:
-                value = row[at]
-                if was.get(json.dumps(row[0])) is None and isinstance(value, (int, float)) \
-                        and not isinstance(value, bool) and value == value \
-                        and abs(value) != float("inf"):
-                    row[at] = "<paired_at>"
-        return state
 
 
 class CustomConfig(Scenario):
@@ -1659,26 +1582,9 @@ class SecurityTerminalByte(SecurityOpen):
         return security_cases.ending_cases(case)
 
 
-class SecurityRemoteOpen(SecurityOpen):
-    name = "security-remote-open"
-    loopback_bind_fixture = True
-    live_only = True
-    env = {"PSEUDOLIFE_MCP_HOST": "0.0.0.0", "PSEUDOLIFE_MCP_TRUST_BIND": "On"}
-
-
-class SecurityRemoteAuth(SecurityClosed):
-    name = "security-remote-auth"
-    loopback_bind_fixture = True
-    live_only = True
-
-    def __init__(self):
-        super().__init__()
-        self.env["PSEUDOLIFE_MCP_HOST"] = "0.0.0.0"
-
-
 SCENARIOS = {s.name: s for s in (SecurityOpen, SecurityClosed, SecurityEncodings,
-                                  SecurityEncodingPriority, SecurityTerminalByte, SecurityRemoteOpen, SecurityRemoteAuth,
-                                  Tokens, Tokenless, PairBudget, Pairing, CustomConfig, ExtractorConfigured,
+                                  SecurityEncodingPriority, SecurityTerminalByte,
+                                  Tokens, Tokenless, PairBudget, CustomConfig, ExtractorConfigured,
                                   DbDown, LeaseHeld, Reaper, DimMismatch, StampedBank, SeededBank, JsonFloatTies,
                                   TrustBind, NullEmbedding, UnconstrainedDims, DbLost, Encodings,
                                   MapOrder, MapOrderReversed, StaticBuild, StaticPaths, StaticMissing,
@@ -2367,9 +2273,8 @@ def main() -> int:
             scn = SCENARIOS[n]()
             scn.ci_fixture = args.fixture
             scn.settle_with_search = args.settle_with_search
-            if mode == "golden" and (scn.live_only or
-                                    (type(scn).timeline is not Scenario.timeline and not scn.golden_replay)):
-                # Remote-policy and timing fixtures without replay require both live arms.
+            if mode == "golden" and type(scn).timeline is not Scenario.timeline and not scn.golden_replay:
+                # Timing fixtures without replay require both live arms.
                 print(f"[{n}] live-only: skipped in golden mode", flush=True)
                 continue
             started = time.monotonic()
@@ -2463,16 +2368,6 @@ def main() -> int:
                    or (r.get("recorded") in ("changed", "new") and not r.get("written"))]
         return 1 if pending else 0
     return 1 if diff_cases or db else 0
-
-
-def rescrub_goldens() -> None:
-    """Apply golden_scrub to committed goldens in place (no re-record)."""
-    for path in sorted(GOLDENS.glob("*.json")):
-        data = golden_scrub(json.loads(path.read_text(encoding="utf-8")))
-        data.setdefault("normalizers", {})["golden"] = "golden_scrub in run.py"
-        text = json.dumps(data, indent=1, sort_keys=True) + "\n"
-        assert not [p for p in _machine_paths() if p in text], path
-        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

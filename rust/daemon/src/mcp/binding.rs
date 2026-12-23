@@ -2,10 +2,10 @@
 //! names, keep text literal, JSON-decode other string values the way the SDK
 //! does, then validate and coerce each parameter as pydantic's lax mode does.
 //!
-//! The per-tool parameter table (`binding.json`) is generated from each
-//! argument model's pydantic-core schema by `harness/mcp_binding_table.py`;
-//! `harness/mcp_binding_sweep.py` compares this binder with the Python one,
-//! in-process, over a generated corpus. Messages are pydantic's own sentences
+//! The per-tool parameter table (`binding.json`) was generated from each
+//! argument model's pydantic-core schema, and this binder was compared with
+//! the Python one over a generated corpus; both scripts left with the Python
+//! daemon. Messages are pydantic's own sentences
 //! (`exc.errors(include_input=False)`), never echoing a value.
 
 use super::{as_of, difflib, py_loads, validation};
@@ -665,34 +665,6 @@ fn float_json(x: f64) -> Value {
         crate::pyjson::float_repr(x)
     };
     Value::Number(text.parse::<Number>().expect("float digits"))
-}
-
-/// The binding sweep's driver: each stdin line `{"tool", "args"}` answers
-/// one stdout line, `{"bound": {...}}` or `{"refused": {...}}`.
-#[cfg(any(feature = "harness", feature = "mutants"))]
-pub fn probe() {
-    use std::io::{BufRead, Write};
-    let stdout = std::io::stdout();
-    let mut out = std::io::BufWriter::new(stdout.lock());
-    for line in std::io::stdin().lock().lines() {
-        let case: Value = serde_json::from_str(&line.expect("probe input")).expect("probe case");
-        if super::validation::number_out_of_range(&case) {
-            writeln!(out, "{{\"parse_error\":true}}").expect("probe output");
-            continue;
-        }
-        let name = case["tool"].as_str().expect("probe tool");
-        let args = case["args"].as_object().expect("probe args");
-        // Built by hand: `json!` would re-serialize a bound NaN and refuse it.
-        let (key, value) = match tool(name).expect("known tool").bind(name, args) {
-            Ok(bound) => ("bound", Value::Object(bound)),
-            Err(payload) => ("refused", payload),
-        };
-        let mut answer = Map::new();
-        answer.insert(key.to_string(), value);
-        let answer = Value::Object(answer);
-        writeln!(out, "{answer}").expect("probe output");
-    }
-    out.flush().expect("probe flush");
 }
 
 #[cfg(test)]

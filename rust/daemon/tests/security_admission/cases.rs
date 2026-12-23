@@ -13,10 +13,8 @@
 /// The singular token of the closed configuration.
 pub const TOKEN: &str = "tok-security-fixture-0001";
 
-/// The environment of each configuration the cases run under, as the
-/// harness's `security-remote-open` and `security-remote-auth` start the
-/// daemon (the harness's loopback goldens run the same cases without the
-/// host).
+/// The environment of each configuration the cases run under (the harness's
+/// loopback goldens run the same cases without the host).
 pub const OPEN_ENV: &[(&str, &str)] = &[
     ("PSEUDOLIFE_MCP_HOST", "0.0.0.0"),
     ("PSEUDOLIFE_MCP_TRUST_BIND", "On"),

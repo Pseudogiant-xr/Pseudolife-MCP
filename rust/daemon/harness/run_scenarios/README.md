@@ -10,17 +10,17 @@ same object whether `run.py` is the script or imported) and returns its
 `Scenario` subclasses, in the order the default run takes them:
 
 ```python
-"""Pairing redemption scenarios (W2F-PAIRING-HTTP)."""
+"""An example family with one scenario."""
 
 
 def register(harness):
-    class Pairing(harness.Scenario):
-        name = "pairing"
+    class Example(harness.Scenario):
+        name = "example"
 
         def cases(self):
-            return [harness.case("redeem", "POST", "/api/pair")]
+            return [harness.case("health", "GET", "/health")]
 
-    return [Pairing]
+    return [Example]
 ```
 
 A scenario name that is already registered is refused at import. The

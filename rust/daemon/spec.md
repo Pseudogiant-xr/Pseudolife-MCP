@@ -377,7 +377,7 @@ for the MCP surface.
 
 | # | Exact item | Source |
 |---|---|---|
-| M9 | The catalogue is 38 tools in registration order; each tool object (`annotations`, `description`, `inputSchema`, `name`, `outputSchema`) is byte-equal to Python's serialization. `src/mcp/tools.jsonl` holds them as recorded by `harness/mcp_catalogue.py`, one object per line. | `mcp_server.py:_tool`, `_bind_arguments`, `_annotations` |
+| M9 | The catalogue is 38 tools in registration order; each tool object (`annotations`, `description`, `inputSchema`, `name`, `outputSchema`) is served byte for byte as `src/mcp/tools.jsonl` holds it, one object per line. The file was recorded from the Python daemon and is edited by hand since that was deleted. | `mcp_server.py:_tool`, `_bind_arguments`, `_annotations` |
 | M10 | Tiers are cumulative: minimal 10, core 24, full 38 (`src/mcp/tiers.json`). `tools/list`, with any params, returns `{"tools":[...]}` for the caller's tier, with no `nextCursor`. | `mcp_server.py:208-213, 3133-3137` |
 | M11 | The default tier is `PSEUDOLIFE_MCP_TOOLSET`, stripped and lowercased; unset or unknown means `full`. `PSEUDOLIFE_MCP_TIER_MAP` is `writer:tier,...`: each part stripped, split at the first `:`, both sides stripped and lowercased; malformed parts are skipped and a later part wins. | `toolset_tiers.py:36-65` |
 | M12 | The tier key is the bearer's principal when it is not `default`; for `default`, the `X-PL-Writer` header (first value, latin-1, empty means unset), else `PSEUDOLIFE_WRITER_ID`, else none (the shared bucket). Resolution: the key's override (stripped, lowercased) → the tier map → the stored principal's tier (only when the key is the request's own named principal) → the default. | `mcp_server.py:3001-3037`; `toolset_tiers.py:115-130` |
@@ -1959,7 +1959,7 @@ Code: `src/mcp/binding.rs`, `py_loads.rs`, `as_of.rs`.
 
 | # | Exact item | Source |
 |---|---|---|
-| B1 | The per-tool parameter table, `src/mcp/binding.json`, is generated from each registered argument model's pydantic-core schema by `harness/mcp_binding_table.py`, reduced to a closed vocabulary (str, int, float, bool with lax/strict, literal, list, dict, any, nullable, smart union, the two after-validators, defaults). A schema outside it refuses generation. Literal and bound sentences are recorded from pydantic. `--check` keeps it current. | `_bind_arguments`; pydantic-core schemas |
+| B1 | The per-tool parameter table, `src/mcp/binding.json`, was generated from each registered argument model's pydantic-core schema, reduced to a closed vocabulary (str, int, float, bool with lax/strict, literal, list, dict, any, nullable, smart union, the two after-validators, defaults). Literal and bound sentences are recorded from pydantic. The generator left with the Python daemon, so a change to a tool's parameters edits the table by hand. | `_bind_arguments`; pydantic-core schemas |
 | B2 | Unknown names first: one sentence per unknown name in argument order, `unknown parameter 'K' for T` then `; did you mean 'G'?` (the `_PARAM_ALIASES` target when it is a parameter of the tool, else difflib at cutoff 0.6) or `.`; the last sentence closes with ` Accepted: <parameters, comma-separated>`. Payload `{"error":"unknown_parameter","message","param":<first unknown>,"accepted":[...]}`. Nothing else is validated. | `_bind`, `_unknown_message`, `_binding_payload` |
 | B3 | Pre-parse: a string value of a parameter whose annotation is not exactly `str` or `str \| None` is replaced by its `json.loads` value when that is null, an array or an object (scalars, including bools, stay the string). `json.loads` is Python's: `NaN`, `Infinity`, `-Infinity`, whitespace `[ \t\n\r]`, last duplicate key wins in first position, more than 4,300 int digits refused. | `pre_parse_json` (SDK and override) |
 | B4 | Each parameter in declaration order: present values are validated, absent ones take the recorded default, else `Field required`. Lax coercions: int from a bool, a whole float below 2**63 (else `Unable to parse input string as an integer, exceeded maximum size`), or an integer string (first read as a JSON number, so an integer part past 4,300 characters is `Unable to parse input string as an integer, exceeded maximum size`, then SDK-cleaned); float from a bool, an int within the float range (a longer JSON int literal is the wrong type) or an SDK-parsed string, infinity and NaN allowed; bool from 0/1, 0.0/1.0 and the twelve spellings in any case (an i64-valued number or other string fails to parse; any other number is the wrong type); str only from a string, its length in code points; list only from an array, too-long lists refused before their items. Strict fields take only their own JSON type. Bounds are checked in the order le, lt, ge, gt. A smart union takes the first choice that validates strictly, else the first in lax mode, else every choice's errors under its tag. | pydantic-core 2.50.0 lax mode |
@@ -1967,16 +1967,11 @@ Code: `src/mcp/binding.rs`, `py_loads.rs`, `as_of.rs`.
 | B6 | A refusal is `{"error":"invalid_argument","message","param"}`: the message joins `<loc joined by '.'>: <sentence>` with `; `, `param` is the first error's parameter. It is answered through the ordinary refusal envelope (M15). | `_binding_payload` |
 | B7 | The bound map holds every parameter in declaration order. A float binds as its shortest round-trip number, an infinity as an overflowing literal and a NaN as the number `NaN`; bodies read floats through `binding::float_arg`. | `model_dump_one_level` |
 
-`harness/mcp_binding_sweep.py` generates 36,880 argument sets (every
-parameter of every tool against numeric spellings, strings, JSON texts,
-length edges, ISO forms, unknown and missing names) and compares the two
-binders in process: Python's own `validate_arguments` on the registered tool
-against the Rust binder's probe mode, type-strictly. It needs no database or
-model and runs in seconds. `--mutants` requires 14 source mutants to be caught;
-the smart union's strict pass, which today's two unions cannot distinguish, is
-covered by a unit test. On the wire, the MCP harness's `tool_binding` case
-compares 70 binding refusals and an oversized-integer parse error live, and
-the Rust unit tests replay the 70 refusals from `harness/goldens/mcp.json`. A body that panics answers `internal_error`.
+In October 2026 a sweep of 36,880 generated argument sets, later about 42,000,
+compared the Python daemon's binder with this one in process and found no
+difference (#771). The script that compared them is in Git at `6b91ad935^`
+(`rust/daemon/harness/mcp_binding_sweep.py`). Today the Rust unit tests replay
+the 70 refusals recorded in `harness/goldens/mcp.json`. A body that panics answers `internal_error`.
 
 ### SDK parameter validation
 
