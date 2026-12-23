@@ -200,7 +200,8 @@ async fn the_first_passkey_needs_a_good_code_and_a_bank_without_one() {
 }
 
 /// `maintainer-key-refusals`, cancelling: a new passkey can be cancelled
-/// only during its 24-hour wait, only by an older one, and only once.
+/// only during its 24-hour wait, only by an older one, and only once. The
+/// cancelled key's Console sign-ins end with it, and with no refusal.
 #[tokio::test]
 #[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
 async fn only_a_newer_waiting_passkey_can_be_cancelled() {
@@ -212,6 +213,13 @@ async fn only_a_newer_waiting_passkey_can_be_cancelled() {
         .await;
     let approved = f.accepted("/enrol", &primary.sign(&approval)).await;
     f.accepted("/enrol", &spare.register(&approved)).await;
+    f.sql(
+        "INSERT INTO console_sessions (session_id,token_hash,principal,source,issuer,method,\
+         created_at,expires_at) VALUES ('spare','spare','default','environment',$1,'passkey',$2,$3)",
+        &[&spare.id(), &now(), &(now() + DAY)],
+    )
+    .await;
+    let ended = "SELECT count(*) FROM console_sessions WHERE issuer=$1 AND revoked_at IS NOT NULL";
     let cancel = |key: &Passkey| f.challenge("cancel", json!({"credential_id": key.id()}));
 
     let body = primary.sign(&cancel(&spare).await);
@@ -233,6 +241,7 @@ async fn only_a_newer_waiting_passkey_can_be_cancelled() {
     f.set_key(&spare, &wait).await;
     let cancelled = f.accepted("/cancel", &body).await;
     assert_eq!(cancelled["state"], "revoked", "{cancelled}");
+    assert_eq!(f.count(ended, &[&spare.id()]).await, 1);
 
     // The reversed signature was good: with the ages swapped it counts.
     f.set_key(
