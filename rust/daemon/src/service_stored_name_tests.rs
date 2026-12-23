@@ -2305,7 +2305,7 @@ async fn db_the_repair_keeps_a_fact_another_note_supports() {
         bank.add(MICRO, "alpha").await;
         bank.add(MICRO, "beta").await;
         bank.left_retired(MICRO, GREEK_NAME, old_rows).await;
-        let id = bank.note("the second note names alpha", k + 1).await;
+        let id = bank.note("the second note", k + 1).await;
         bank.shadow
             .exec(&format!(
                 "INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
@@ -2338,57 +2338,55 @@ async fn db_the_repair_keeps_a_fact_another_note_supports() {
     bank.close().await;
 }
 
-/// A link names a list, not a member. A member whose own notes were forgotten
-/// does not stay on another member's note: it has to be confirmed since its
-/// old row was, and a live note has to name it, as a word of its own.
+/// A link names a list, not a member. A member that was only written again
+/// with its list, because another one was added, does not stay on that one's
+/// note. One confirmed since its old row was does, while any note of the list
+/// is live: the versions before judged every list that way.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn db_a_note_on_a_list_keeps_only_the_member_it_names() {
+async fn db_a_list_keeps_only_members_confirmed_since() {
     let Some(dsn) = test_dsn() else { return };
     let Some(model) = fixture_model() else { return };
     let _guard = DB.lock().await;
     let _flag = crate::txn::tests::TESTS.lock().await;
     let bank = Bank::open(&dsn, &model).await;
     let home = crate::stores::cortex::norm_key(MICRO);
-    for (k, (member, confirmed_since, note, stands)) in [
-        // Adding "gamma" wrote every member again under today's name.
-        ("alpha", false, "gamma is new", false),
-        // The note that confirmed "alpha" is gone too.
-        ("alpha", true, "gamma is new", false),
-        ("alpha", false, "alpha and gamma", false),
-        ("alpha", true, "alpha and gamma", true),
-        // Case does not matter, a longer word does.
-        ("alpha", true, "Gamma beside ALPHA.", true),
-        ("alpha", true, "gamma for the alphabet", false),
-        ("alpha", true, "gamma-alpha2", false),
-        // Several words stand as they are written.
-        ("fast mode", true, "gamma in Fast Mode", true),
-        ("fast mode", true, "gamma in fast  mode", false),
-        ("fast mode", true, "a mode as fast as gamma", false),
-        ("fast mode", true, "gamma in fast modes", false),
-        // Named for another reason: the version before went on serving it.
-        ("alpha", true, "alpha is gone, gamma is not", true),
+    for (k, (confirmed_since, note_live, stands)) in [
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
     ]
     .into_iter()
     .enumerate()
     {
-        bank.add(MICRO, member).await;
-        bank.add(MICRO, "gamma").await;
-        let id = bank.note(note, k + 1).await;
+        // As those versions saved it: "alpha", then "gamma" from its own note,
+        // and "alpha" once more. Both rows of "alpha" keep one assertion time.
+        bank.add(MICRO, "alpha").await;
         let columns = bank.copied_columns("facts").await;
-        let before = if confirmed_since { 100 } else { 0 };
         bank.shadow
             .exec(&format!(
                 "INSERT INTO facts (entity_norm, value, {columns}) SELECT '{GREEK_NAME}', value, \
-                 {columns} FROM facts WHERE value = '{member}'; \
-                 UPDATE facts SET status = 'retired', superseded_at = last_confirmed + 100, \
-                 superseded_by_value = 'forgotten source entry 7', \
-                 last_confirmed = last_confirmed - {before} WHERE entity_norm = '{GREEK_NAME}'; \
+                 {columns} FROM facts"
+            ))
+            .await;
+        bank.add(MICRO, "gamma").await;
+        if confirmed_since {
+            bank.add(MICRO, "alpha").await;
+        }
+        let id = bank.note("gamma is new", k + 1).await;
+        bank.shadow
+            .exec(&format!(
+                "UPDATE facts SET status = 'retired', superseded_at = last_confirmed + 100, \
+                 superseded_by_value = 'forgotten source entry 7' \
+                 WHERE entity_norm = '{GREEK_NAME}'; \
                  INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
                  VALUES ('{home}', 'uses', {id}, 1)"
             ))
             .await;
+        if !note_live {
+            bank.shadow.exec("DELETE FROM entries").await;
+        }
         let want: &[&str] = match stands {
-            true => &[member, "gamma"],
+            true => &["alpha", "gamma"],
             false => &["gamma"],
         };
         for written in [false, true] {
@@ -2396,7 +2394,7 @@ async fn db_a_note_on_a_list_keeps_only_the_member_it_names() {
             assert_eq!(
                 bank.members(MICRO),
                 want,
-                "{member}, {confirmed_since}, {note}, {written}"
+                "{confirmed_since}, {note_live}, {written}"
             );
             bank.autosave().await;
         }
