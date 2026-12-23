@@ -105,9 +105,6 @@ CI_FINGERPRINTS = "rust/ci/ci_budget_fingerprints.json"
 CI_ACCEPT = "rust/ci/ci_budget_accept"
 # The subject of the batch's one generated commit (see _regenerate_metadata).
 GENERATED_SUBJECT = "Regenerate CI metadata for this batch"
-# The producer census is no longer rebuilt or checked, but the batch that
-# lands this has a base whose rust/ci/docs_scope.py still imports its script.
-CENSUS = "rust/producer_census.py"
 # The Python tests under rust/ that the local full suite never collects
 # (pytest's testpaths is tests/) and that need no built Rust binary: the
 # pytest steps of rust.yml's `rust` job plus the eval parity shard's
@@ -125,7 +122,7 @@ CENSUS = "rust/producer_census.py"
 # harness change cannot reach a batch without them running locally; every
 # path here is still one a CI pytest step names (a test pins that too).
 RUST_HARNESS = (
-    "rust/test_contract_inventory.py", "rust/test_producer_census.py",
+    "rust/test_contract_inventory.py",
     "rust/daemon/harness/test_profile_bank.py",
     "rust/daemon/harness/test_w2e_lifecycle.py", "rust/daemon/harness/test_w2e_own_decisions.py",
     "rust/daemon/harness/board/test_norm.py", "rust/daemon/harness/board/test_run.py",
@@ -400,8 +397,6 @@ class Plan:
             names = {f.name for f in fields(cls)}
             return {k: v for k, v in row.items() if k in names}
 
-        if "census_commit" in raw:   # a plan built before the census was retired
-            raw["generated_commit"] = raw["census_commit"]
         raw = known(Plan, raw)
         for key, cls in (("stacked_parent", StackParent), ("stacked_source", StackSource)):
             if raw.get(key) is not None:
@@ -6247,7 +6242,7 @@ def merge(args: argparse.Namespace) -> int:
 
 
 DOCS_SCOPE = "rust/ci/docs_scope.py"
-DOCS_SCOPE_FILES = (DOCS_SCOPE, CI_SCOPE_CODE, "ops/ci_batch_passed.py", CENSUS)
+DOCS_SCOPE_FILES = (DOCS_SCOPE, CI_SCOPE_CODE, "ops/ci_batch_passed.py")
 
 
 def _docs_pr_view(number: int) -> dict:

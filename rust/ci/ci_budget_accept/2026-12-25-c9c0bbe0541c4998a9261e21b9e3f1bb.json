@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "6a0118f3eb26cae0",
+  "fingerprint": "331386315ee0dd49",
+  "reason": "The inventory step loses one test file with its subject, rust/test_producer_census.py (35 s on a Windows desktop), and is renamed. No other step, setup or condition changes, so the measured minutes stay an upper bound."
+}
