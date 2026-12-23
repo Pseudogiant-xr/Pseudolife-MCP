@@ -215,14 +215,17 @@ def _sweep(proc: Path, *, during: str = ":", on_kill: str = ":", first: str = ":
     return log.read_text(encoding="utf-8")
 
 
-def _process(proc: Path, pid: int, environ: bytes, *, memory: int = 4096, at: int = 7000) -> None:
+def _process(proc: Path, pid: int, environ: bytes, *, memory: int = 4096, at: int = 7000,
+             code: int = 5000, args: int = 6000) -> None:
     """One entry of a made-up /proc; the command name holds a space and a
-    parenthesis, as a real one may. ``at`` is where the environment lies, 0
-    inside exec."""
+    parenthesis, as a real one may. ``at`` is where the environment lies;
+    exec fills it in after ``args`` and before ``code``."""
     (proc / str(pid)).mkdir(parents=True)
     (proc / str(pid) / "environ").write_bytes(environ)
     (proc / str(pid) / "cmdline").write_bytes(b"sleep\x00300\x00")
-    fields = ["S"] + ["1"] * 19 + [str(memory)] + ["1"] * 26 + [str(at), str(at and at + len(environ)), "0"]
+    fields = ["1"] * 50
+    fields[0], fields[20], fields[23], fields[45] = "S", str(memory), str(code), str(args)
+    fields[47], fields[48] = str(at), str(at and at + len(environ))
     (proc / str(pid) / "stat").write_text(f"{pid} (a b) c) {' '.join(fields)}\n", encoding="ascii")
 
 
@@ -252,8 +255,21 @@ def test_the_sweep_finds_a_child_that_is_inside_exec(tmp_path, before, read, aft
     for a stranger's and outlived the run."""
     proc = tmp_path / "proc"
     _process(proc, 41, b"HOME=/x\x00")                       # the near miss: someone else's
-    _process(proc, 42, MARKED if before else b"", at=before)
+    _process(proc, 42, MARKED if before else b"", at=before, code=before)
     assert _sweep(proc, during=_becomes(proc, 42, read, MARKED, at=after)) == "-TERM 42\n"
+
+
+@_LINUX_ONLY
+@pytest.mark.parametrize("state", [{"at": 7000, "code": 0}, {"at": 0, "code": 0, "memory": 0}],
+                         ids=["environment-placed-but-empty", "memory-reads-zero"])
+def test_the_sweep_waits_until_exec_has_finished(tmp_path, state):
+    """Two states exec passes through that look like an empty environment and
+    like a dead process. This one lasts until the sweep first waits."""
+    proc, later = tmp_path / "proc", tmp_path / "later"
+    _process(proc, 42, b"", **state)
+    _process(later, 42, MARKED)
+    done = " ; ".join(f"mv '{later}/42/{name}' '{proc}/42/{name}'" for name in ("environ", "stat"))
+    assert _sweep(proc, first=f"sleep() {{ {done}; }}") == "-TERM 42\n"
 
 
 @_LINUX_ONLY
@@ -271,9 +287,9 @@ def test_the_sweep_leaves_a_process_it_cannot_tell_and_a_dead_one(tmp_path):
     """Only the marker is a reason to stop a process: one that stays in exec
     or was started with an empty environment is left, and so is a zombie."""
     proc = tmp_path / "proc"
-    _process(proc, 40, b"", at=0)
+    _process(proc, 40, b"", at=0, code=0)
     _process(proc, 41, b"")
-    _process(proc, 42, b"", memory=0, at=0)
+    _process(proc, 42, b"", memory=0, at=0, code=0, args=0)
     _process(proc, 43, MARKED)
     assert _sweep(proc) == "-TERM 43\n"
 
@@ -285,8 +301,8 @@ def test_the_sweep_waits_for_nobody_on_an_ordinary_machine(tmp_path):
     proc = tmp_path / "proc"
     _process(proc, 40, b"HOME=/x\x00")
     _process(proc, 41, b"")
-    _process(proc, 42, b"", memory=0, at=0)
-    _process(proc, 43, b"", at=0)                            # its address is hidden, too
+    _process(proc, 42, b"", memory=0, at=0, code=0, args=0)
+    _process(proc, 43, b"", at=0, code=0, args=0)            # its addresses are hidden, too
     (proc / "43" / "environ").unlink()
     os.mknod(proc / "43" / "environ", stat.S_IFSOCK | 0o600)    # -r says yes, but it does not open
     naps = tmp_path / "naps"
