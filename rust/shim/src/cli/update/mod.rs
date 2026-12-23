@@ -799,18 +799,21 @@ impl Update {
             self.o.origin != options::Origin::Saved,
         )
     }
-    /// Whether Docker here has the daemon's container; `None` when an
-    /// installed Docker did not say.
-    pub(crate) fn daemon_container(&self) -> Option<bool> {
-        // `update_cli`: `if not which(self.docker) and self.docker == "docker"`
-        // is a client install; `which` finds only an absolute PATH entry's
-        // docker, never one in the current directory.
-        if self.docker == "docker"
-            && crate::cli::program_lookup::find_program_path("docker").is_none()
-        {
-            return Some(false);
+    /// `update_cli`: `if not which(self.docker) and self.docker == "docker"`
+    /// is a client install; `which` finds only an absolute PATH entry's
+    /// docker, never one in the current directory.
+    pub(crate) fn docker_installed(&self) -> bool {
+        if self.docker == "docker" {
+            return crate::cli::program_lookup::find_program_path("docker").is_some();
         }
-        let (code, out) = self.docker_call(&["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]);
+        // A program named for this run (a test's, a contributor's).
+        !Path::new(&self.docker).is_absolute() || Path::new(&self.docker).exists()
+    }
+    /// Whether the engine that `options` name has the daemon's container;
+    /// `None` when it did not say.
+    pub(crate) fn container_at(&self, options: &[&str]) -> Option<bool> {
+        let call = [options, &["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]].concat();
+        let (code, out) = self.docker_call(&call);
         if code == 0 {
             return Some(true);
         }
@@ -822,7 +825,10 @@ impl Update {
         absent.then_some(false)
     }
     pub fn daemon_present(&self) -> Result<bool> {
-        if let Some(present) = self.daemon_container() {
+        if !self.docker_installed() {
+            return Ok(false);
+        }
+        if let Some(present) = self.container_at(&[]) {
             return Ok(present);
         }
         if reqwest::Url::parse(&self.o.daemon_url)
