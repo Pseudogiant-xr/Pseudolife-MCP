@@ -20,7 +20,7 @@ param(
     [string]$Db = "pseudolife_memory",
     [string]$User = "pseudolife",
     [string]$OutDir = "",
-    [double]$KeepDays = 7,
+    $KeepDays = 7, # a fraction is a part of a day
     # Off-disk mirror (2026-07-02 review P2): backups on the same physical
     # disk as the bank die with it. Point this (or the env var) at a folder
     # on ANOTHER disk / synced share. Mirror failure warns, never throws —
@@ -33,8 +33,8 @@ param(
     # mirror is typically a cloud-synced folder (Google Drive etc.) where
     # mtimes are untrustworthy and space is metered. 0 = the primary's
     # age-based KeepDays rotation (the pre-knob behavior).
-    [ValidateRange(0, 10000)][int]$MirrorKeep = $(
-        if ($env:PSEUDOLIFE_BACKUP_MIRROR_KEEP) { [int]$env:PSEUDOLIFE_BACKUP_MIRROR_KEEP } else { 0 }),
+    $MirrorKeep = $(
+        if ($env:PSEUDOLIFE_BACKUP_MIRROR_KEEP) { $env:PSEUDOLIFE_BACKUP_MIRROR_KEEP } else { 0 }),
     # Row-count gate (2026-09-23 review): rotation used to promote any
     # complete dump, however empty, so a logical wipe followed by MirrorKeep
     # backups rotated every good copy off the mirror. When entries, facts or
@@ -53,9 +53,16 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# The sign first: as an [int] parameter, -0.4 would arrive here as 0.
-if ($KeepDays -lt 0) { throw "-KeepDays must be 0 or more, got $KeepDays" }
-$KeepDays = [int]$KeepDays
+# Read here, not by typed parameters, so that a fraction and an empty value
+# arrive as they were given.
+$days = if ("$KeepDays".Trim()) { $KeepDays -as [double] }
+if (-not ($null -ne $days -and $days -ge 0)) { throw "-KeepDays must be a number of days, 0 or more, got '$KeepDays'" }
+$KeepDays = $days
+$count = if ("$MirrorKeep".Trim()) { $MirrorKeep -as [double] }
+if (-not ($null -ne $count -and $count -ge 0 -and $count -le 10000 -and $count -eq [math]::Floor($count))) {
+    throw "-MirrorKeep (or PSEUDOLIFE_BACKUP_MIRROR_KEEP) must be a whole number from 0 to 10000, got '$MirrorKeep'"
+}
+$MirrorKeep = [int]$count
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $repo "data\backups" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null

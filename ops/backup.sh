@@ -60,8 +60,10 @@ done
 case "$MIRROR_KEEP" in
     ''|*[!0-9]*) echo "--mirror-keep must be a non-negative integer" >&2; exit 2 ;;
 esac
-[[ ! $KEEP_DAYS =~ ^[[:space:]]*- ]] \
-    || { echo "--keep-days must be 0 or more, got '$KEEP_DAYS'" >&2; exit 2; }
+# Asked of the find that will use it, before anything is written.
+if [[ $KEEP_DAYS =~ ^[[:space:]]*- ]] || ! find / -maxdepth 0 -mtime +"$KEEP_DAYS" > /dev/null 2>&1; then
+    echo "--keep-days must be a number of days (on macOS a whole number), 0 or more, got '$KEEP_DAYS'" >&2; exit 2
+fi
 case "$MAX_ROW_DROP_PERCENT" in
     ''|*[!0-9]*) echo "--max-row-drop-percent must be an integer 0-100" >&2; exit 2 ;;
 esac

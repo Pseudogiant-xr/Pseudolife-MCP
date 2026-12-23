@@ -12333,7 +12333,8 @@ documents since v57, are in Postgres).
   backups, never the files the run has just written. `-KeepDays 0` removes
   every earlier backup; `--keep-days 0` in `backup.sh` counts whole days, so
   it spares those less than a day old. To keep every backup, pass a large
-  number such as `36500`. A negative number is refused.
+  number such as `36500`. `-KeepDays` takes a fraction of a day, such as
+  `0.5`. A negative number or an empty value is refused.
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
   carries the dump, the state archive and the manifest.
   `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
