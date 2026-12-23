@@ -2124,7 +2124,9 @@ def test_the_clean_exit_step_runs_in_the_linux_cli_store_shard():
     assert index["shard_setup"] < index["cli_postgres"] < index["Daemon clean-exit checks"]
     source = (ROOT / "rust/daemon/harness/test_clean_exit_ci.py").read_text(encoding="utf-8")
     assert [name for name in step["env"]] == ["PL_CLEAN_EXIT_DAEMON"] and 'DAEMON_ENV = "PL_CLEAN_EXIT_DAEMON"' in source
-    assert "python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_clean_exit_ci.py " in step["run"]
+    # Its PostgreSQL also serves the harness's own database checks, which may not skip here.
+    assert ("python -m pytest -q -p no:cacheprovider --require-databases rust/daemon/harness/test_clean_exit_ci.py "
+            "rust/daemon/harness/test_scenario_fixtures.py ") in step["run"]
     # The step's daemon is the one with the deliberate breaks compiled in.
     build = next(s for s in workflow()["jobs"]["candidate-harness"]["steps"]
                  if "-p pseudolife-daemon --bins --features mutants" in s.get("run", ""))
