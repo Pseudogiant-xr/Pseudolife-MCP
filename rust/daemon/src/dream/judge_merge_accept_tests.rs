@@ -690,9 +690,9 @@ async fn forget_after_merge(app: &crate::http::App, tag: &str, order: [usize; 2]
 }
 
 /// A joined edge behaves like any dreamed edge with the sources it has, also
-/// when one of the notes is replaced or evicted. Only a note evicted before
-/// the merge differs: it left no row, so its edge has no recorded source and
-/// the joined one keeps none.
+/// when one of the notes is replaced or evicted. Only an edge whose every
+/// note was evicted before the merge differs: it has no recorded source left,
+/// so the joined one keeps none.
 async fn a_note_that_ends_without_a_forget(app: &crate::http::App) -> Vec<String> {
     const REPLACE: &str = "UPDATE entries SET superseded_at = 2 WHERE id = $1";
     const EVICT: &str = "DELETE FROM entries WHERE id = $1";
@@ -783,7 +783,7 @@ async fn a_note_that_ends_without_a_forget(app: &crate::http::App) -> Vec<String
 
 /// The rule: after a merge, forgetting a note does to the joined edge what
 /// it would have done to the two edges before it, so the edge goes only when
-/// both would have gone.
+/// both would have gone. `a_note_that_ends_without_a_forget` has the limit.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_forget_after_a_merge_does_what_it_would_have_done_before_it() {

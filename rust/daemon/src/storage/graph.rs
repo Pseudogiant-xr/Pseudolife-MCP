@@ -374,8 +374,8 @@ pub use super::merge_queue::{Guards, MergeCause};
 /// survivor's edge only when it would have retired both. The joined edge
 /// behaves like any `agent` edge with the sources it has: one that was
 /// superseded, before the merge or after it, or is evicted after it, no
-/// longer holds it. One evicted before the merge left no row, so its edge
-/// is one with no evidence, as below.
+/// longer holds it. An edge whose every source was evicted before the merge
+/// has no row left and is one with no evidence, as below.
 ///
 /// - Origin: the stronger, `user` over `action` over anything else over
 ///   `agent`, since a forget retires only an `agent` edge. (An upsert ranks
