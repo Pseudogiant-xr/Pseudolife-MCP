@@ -790,10 +790,13 @@ mod tests {
         assert_eq!(copies(), 0);
         // A write that fails may still have been seen: the copy stays.
         let mut plan = staged();
-        save(&plan.config, |data| {
-            data["mcpServers"][SERVER]["args"] = json!(["mine"])
-        });
-        plan.apply(Some("one")).unwrap_err();
+        let config = plan.config.clone();
+        plan.apply_with(Some("one"), || {
+            save(&config, |data| {
+                data["mcpServers"][SERVER]["args"] = json!(["mine"]);
+            });
+        })
+        .unwrap_err();
         drop(plan);
         assert_eq!(copies(), 1);
     }
