@@ -371,7 +371,7 @@ fn record_config_knobs() {
         return;
     }
     if write {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/goldens/config-knobs.json");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/config_io/config-knobs.json");
         std::fs::write(path, observed).unwrap();
         return;
     }

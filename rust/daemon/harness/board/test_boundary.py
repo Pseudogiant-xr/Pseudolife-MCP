@@ -142,7 +142,7 @@ def test_the_scan_leaves_other_harnesses_tests_alone():
     # startup_ci.py tests beside the board's in service.rs are not the board's.
     assert not [test for test in tests if test.startswith("dream::")]
     assert "service::tests::board_json_capabilities_roundtrip" in tests
-    assert len([test for test in tests if test.startswith("service::")]) == 2
+    assert len([test for test in tests if test.startswith("service::")]) == 3
 
 
 def test_every_board_database_test_has_a_selection():

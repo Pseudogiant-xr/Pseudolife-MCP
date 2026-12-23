@@ -198,18 +198,6 @@
       "native_tests": [
         "test_production_capability_switch_does_not_replace_startup"
       ]
-    },
-    "rust/daemon/harness/test_w2d_namespace.py": {
-      "kind": "unit",
-      "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
-    },
-    "rust/daemon/harness/test_w2d_recent.py": {
-      "kind": "unit",
-      "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
-    },
-    "rust/daemon/harness/test_w2d_seed_base.py": {
-      "kind": "unit",
-      "reason": "Uses the test PostgreSQL login but no built Rust candidate; the gate requires databases."
     }
   }
 }

@@ -85,6 +85,7 @@ pub const PUBLIC_ERROR_CODES: &[&str] = &[
     "invalid_parent",
     "child_send_refused",
     "recipient_reserved",
+    "recipient_superseded",
     "invalid_name",
     "invalid_ack",
     "invalid_host",

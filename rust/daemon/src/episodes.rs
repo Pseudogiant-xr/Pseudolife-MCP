@@ -1,8 +1,9 @@
 //! Episodes on the write path (spec W2) and the caller's session (W0.3).
 //!
 //! The episode log is resident like Python's `EpisodeManager`
-//! (`memory/episodes.py`) and written through on every change with the full
-//! upsert sweep (`service._persist_episodes`). `WriteState` holds every other
+//! (`memory/episodes.py`) and written through on every change: each row
+//! PostgreSQL is not known to hold ([`EpisodeLog::save`], in place of
+//! Python's rewrite of every row). `WriteState` holds every other
 //! piece of resident state the write path reads: the active-session pointer,
 //! tombstones, deferred-empty roots, handle touches and the store's
 //! coreference anchor. It lives behind `Ready.write`, which plays the part of
@@ -67,12 +68,141 @@ pub struct Episode {
     pub closed_by_new_start: bool,
     pub session_key: Option<String>,
     pub parent_id: Option<String>,
+    #[serde(skip)]
+    pub saved: Saved,
+}
+
+/// The row PostgreSQL confirmed it holds for an [`Episode`], or none: never
+/// written, or its last write failed or went unanswered. It lives in the
+/// episode it describes, so an episode removed from the log takes its
+/// record along and one created again under the same id is written.
+///
+/// Only [`EpisodeLog::save`] and [`from_startup`] record one. A clone starts
+/// without (it is a different claim about the bank), and episodes compare by
+/// their columns alone.
+#[derive(Debug, Default)]
+pub struct Saved(Option<Box<Episode>>);
+
+impl Clone for Saved {
+    fn clone(&self) -> Self {
+        Saved(None)
+    }
+}
+
+impl PartialEq for Saved {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Saved {
+    fn of(row: &Episode) -> Self {
+        Saved(Some(Box::new(row.clone())))
+    }
+
+    /// Whether the record is exactly `ep`'s columns: the timestamps by
+    /// their bits, since `0.0 == -0.0`.
+    fn holds(&self, ep: &Episode) -> bool {
+        let bits = |e: &Episode| (e.started_at.to_bits(), e.ended_at.map(f64::to_bits));
+        self.0
+            .as_deref()
+            .is_some_and(|row| row == ep && bits(row) == bits(ep))
+    }
+}
+
+/// How often this process replaced its writer session over the same resident
+/// state ([`writer_session_replaced`]).
+static REPLACED_SESSIONS: AtomicU64 = AtomicU64::new(0);
+
+/// The writer session was lost and replaced, and the resident log stays. No
+/// other daemon held the bank meanwhile, but the server may have come back
+/// without rows it had confirmed (a crash with asynchronous commit, a standby
+/// a moment behind), so no record made before counts any more: the next save
+/// writes every episode once. Called without the log's lock, since a write
+/// waiting on the lost session may hold it.
+pub(crate) fn writer_session_replaced() {
+    REPLACED_SESSIONS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// How [`EpisodeLog::save`] sends a row.
+#[derive(Clone, Copy)]
+pub(crate) enum SaveIn {
+    /// Each row in its own writer transaction.
+    Transactions,
+    /// On the client a [`txn::with_client`] body borrowed, where a
+    /// transaction of `txn::run` must not nest: each statement commits alone.
+    BorrowedClient,
+}
+
+async fn upsert(client: &Client, ep: &Episode) -> Result<(), tokio_postgres::Error> {
+    client
+        .execute(
+            "INSERT INTO episodes (id, title, hint, started_at, ended_at, \
+             closed_by_new_start, session_key, parent_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+             ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, \
+             hint = EXCLUDED.hint, started_at = EXCLUDED.started_at, \
+             ended_at = EXCLUDED.ended_at, \
+             closed_by_new_start = EXCLUDED.closed_by_new_start, \
+             session_key = EXCLUDED.session_key, parent_id = EXCLUDED.parent_id",
+            &[
+                &ep.id,
+                &ep.title,
+                &ep.hint,
+                &ep.started_at,
+                &ep.ended_at,
+                &ep.closed_by_new_start,
+                &ep.session_key,
+                &ep.parent_id,
+            ],
+        )
+        .await
+        .map(|_| ())
 }
 
 /// One episode owner shared by stores and background reaping.
 pub use crate::background_sessions::Sessions as EpisodeLog;
 
 impl EpisodeLog {
+    /// Write every episode PostgreSQL is not known to hold, in log order,
+    /// each committed on its own; a failure is logged and ends the walk
+    /// (spec W2.4). Comparing each episode with its record, rather than
+    /// marking the changed ones, also saves an edit whose author forgot to
+    /// save it, and any row whose last write did not succeed.
+    ///
+    /// The record is cleared before the row is sent and set once its commit
+    /// is confirmed. Kept until then, it would still name the old row when a
+    /// change whose answer was lost is undone (a session closed, then
+    /// resumed), and that row would be skipped while the bank held the
+    /// change.
+    pub(crate) async fn save(&mut self, client: &Client, how: SaveIn) {
+        #[cfg(test)]
+        save_tests::note_save(&self.episodes);
+        let sessions = REPLACED_SESSIONS.load(Ordering::SeqCst);
+        if self.recorded_in != sessions {
+            for ep in &mut self.episodes {
+                ep.saved = Saved::default();
+            }
+            self.recorded_in = sessions;
+        }
+        for ep in &mut self.episodes {
+            if ep.saved.holds(ep) {
+                continue;
+            }
+            ep.saved = Saved::default();
+            let row = &*ep;
+            let written = match how {
+                SaveIn::Transactions => txn::run(client, |c| upsert(c, row)).await,
+                SaveIn::BorrowedClient => upsert(client, row).await,
+            };
+            if let Err(e) = written {
+                eprintln!("episode write-through failed: {e}");
+                return;
+            }
+            ep.saved = Saved::of(ep);
+        }
+    }
+
     pub fn index(&self, id: &str) -> Option<usize> {
         self.episodes.iter().position(|e| e.id == id)
     }
@@ -181,6 +311,7 @@ impl EpisodeLog {
             closed_by_new_start: false,
             session_key: key,
             parent_id: None,
+            saved: Saved::default(),
         });
         self.current_id = Some(id);
         self.episodes.len() - 1
@@ -253,6 +384,7 @@ impl EpisodeLog {
             closed_by_new_start: false,
             session_key,
             parent_id,
+            saved: Saved::default(),
         });
         self.current_id = Some(id);
         self.episodes.len() - 1
@@ -348,17 +480,25 @@ fn py_float(v: Option<&Value>) -> f64 {
     v.and_then(Value::as_f64).unwrap_or(0.0)
 }
 
-/// Build write state from the complete startup candidate before publishing Ready.
+/// Build write state from the complete startup candidate before publishing
+/// Ready: at a cold start, a re-read after an unknown COMMIT outcome, and a
+/// read-only shadow's reload. Each episode is recorded as the row just read.
 pub fn from_startup(startup: &crate::startup::StartupState) -> anyhow::Result<WriteState> {
+    let sessions = REPLACED_SESSIONS.load(Ordering::SeqCst);
     let mut ws = WriteState {
         log: EpisodeLog {
             episodes: startup
                 .episodes
                 .iter()
                 .cloned()
-                .map(serde_json::from_value)
-                .collect::<Result<_, _>>()?,
+                .map(|row| {
+                    let mut ep: Episode = serde_json::from_value(row)?;
+                    ep.saved = Saved::of(&ep);
+                    Ok(ep)
+                })
+                .collect::<Result<_, serde_json::Error>>()?,
             current_id: startup.current_episode.clone(),
+            recorded_in: sessions,
             ..Default::default()
         },
         ..Default::default()
@@ -407,40 +547,10 @@ impl WriteState {
         Ok(caller.transport_session.clone().filter(|s| !s.is_empty()))
     }
 
-    /// `_persist_episodes` (spec W2.4): every episode, one transaction each;
-    /// a failure is logged and ends the sweep.
-    pub async fn persist_episodes(&self, client: &Client) {
-        for ep in &self.log.episodes {
-            let res = txn::run(client, |c| async move {
-                c.execute(
-                    "INSERT INTO episodes (id, title, hint, started_at, ended_at, \
-                     closed_by_new_start, session_key, parent_id) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-                     ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, \
-                     hint = EXCLUDED.hint, started_at = EXCLUDED.started_at, \
-                     ended_at = EXCLUDED.ended_at, \
-                     closed_by_new_start = EXCLUDED.closed_by_new_start, \
-                     session_key = EXCLUDED.session_key, parent_id = EXCLUDED.parent_id",
-                    &[
-                        &ep.id,
-                        &ep.title,
-                        &ep.hint,
-                        &ep.started_at,
-                        &ep.ended_at,
-                        &ep.closed_by_new_start,
-                        &ep.session_key,
-                        &ep.parent_id,
-                    ],
-                )
-                .await
-                .map(|_| ())
-            })
-            .await;
-            if let Err(e) = res {
-                eprintln!("episode write-through failed: {e}");
-                return;
-            }
-        }
+    /// `_persist_episodes` (spec W2.4), writing only what the bank is not
+    /// known to hold ([`EpisodeLog::save`]).
+    pub async fn persist_episodes(&mut self, client: &Client) {
+        self.log.save(client, SaveIn::Transactions).await;
     }
 
     /// `_reopen_client_session_locked`: best effort.
@@ -666,6 +776,7 @@ impl WriteState {
             closed_by_new_start: false,
             session_key: Some(key.clone()),
             parent_id: None,
+            saved: Saved::default(),
         });
         self.log.tombstones.shift_remove_index(ti);
         self.persist_tombstones(client).await;
@@ -675,6 +786,10 @@ impl WriteState {
         Some((tid, Some(key)))
     }
 }
+
+#[cfg(test)]
+#[path = "episodes_save_tests.rs"]
+pub(crate) mod save_tests;
 
 #[cfg(test)]
 mod tests {
@@ -696,6 +811,7 @@ mod tests {
             closed_by_new_start: false,
             session_key: key.map(String::from),
             parent_id: parent.map(String::from),
+            saved: Saved::default(),
         }
     }
 

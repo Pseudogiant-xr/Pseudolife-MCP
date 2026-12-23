@@ -51,10 +51,8 @@ read that side's records alone.
 
 A request no table entry answers gets HTTP 500 and is flagged unanswered,
 unless the launcher sets ``PL_HARNESS_STUB_DEFAULT_CONTENT``: it is then
-answered with that content and recorded as ``defaulted``. A run on a
-restored real bank (``mirror/forced.py``) sets it, since its prompts carry
-the bank's own notes and no declared table can answer them; both daemons
-then get the same model output, and their request bytes are still compared.
+answered with that content and recorded as ``defaulted``, for a bank whose
+own notes no declared table can answer.
 Each record keeps the request's ``Authorization`` header as a digest
 (``auth_digest``), so a run can check which key reached which endpoint
 without the key appearing in any record. Standard library only.
