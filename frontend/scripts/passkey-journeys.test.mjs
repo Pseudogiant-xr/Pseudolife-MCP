@@ -312,7 +312,7 @@ journey("lost key: the same command, and the link leads back although the old si
   await heading(page, "Make a new key").waitFor();
   await page.goto(link.url);
   await heading(page, "Create your key").waitFor();
-  daemon.catchUp();
+  daemon.catchUpAtChallenge = true;
   await button(page, "Use Windows Hello").click();
   // The sign-in ended under the page: the link's own sign-in code takes over.
   await dialog(page).getByRole("button", { name: "Sign in", exact: true }).click();
@@ -321,6 +321,26 @@ journey("lost key: the same command, and the link leads back although the old si
   await heading(page, "Last step: answer y in the terminal").waitFor();
   daemon.sayYes();
   await heading(page, "Your key works").waitFor();
+});
+
+journey("a link opened before the page saw the old key go is kept, and used at once", async ({ page, daemon, context }) => {
+  const old = daemon.addKey();
+  await signedIn({ daemon, context }, old.credential_id);
+  await page.authenticator();
+  await settings(page);
+  // A page at rest reads every half minute: it still shows the old key.
+  await heading(page, "Your key works").waitFor();
+  daemon.remove(old, { lag: true });
+  const link = daemon.link();
+  await page.goto(link.url);
+  await heading(page, "Create your key").waitFor({ timeout: 5000 });
+  // The old sign-in ends under the page, and the link's own takes over.
+  daemon.catchUp();
+  await dialog(page).getByRole("button", { name: "Sign in", exact: true }).click();
+  await heading(page, "Create your key").waitFor();
+  await hidden(page, link);
+  await button(page, "Use Windows Hello").click();
+  await heading(page, "Last step: answer y in the terminal").waitFor();
 });
 
 journey("a replacement that signs this browser out says where to go, and opens no dialog by itself", async ({ page, daemon, context }) => {

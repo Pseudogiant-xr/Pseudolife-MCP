@@ -55,6 +55,8 @@ export const maintainer = $state({
   status: null as MaintainerStatus | null,
   error: null as ApiError | null,
   loading: false,
+  /** When the read behind `status` was asked for, in ms: what is newer, it cannot know. */
+  askedAt: 0,
   sent: [] as SentMessage[],
   inbox: [] as InboxMessage[],
   threadsError: null as ApiError | null,
@@ -90,6 +92,7 @@ export function loadMaintainer({ replace = false, quiet = false } = {}): Promise
     statusRead = read;
     reloadStatus = false;
     maintainer.loading = true;
+    const askedAt = Date.now();
     try {
       const status = await maintainerApi.status(read.signal, quiet);
       if (read.signal.aborted) return;
@@ -98,6 +101,7 @@ export function loadMaintainer({ replace = false, quiet = false } = {}): Promise
         throw new ApiError(200, "invalid_response", null);
       }
       maintainer.status = status;
+      maintainer.askedAt = askedAt;
       maintainer.error = null;
       // A key made in another tab of this browser is its own too.
       const stored = readList(OWN_KEYS_KEY).filter((id) => !keyNotes.own.includes(id));

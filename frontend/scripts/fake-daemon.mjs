@@ -20,6 +20,7 @@ export class FakeDaemon {
     this.changes = [];
     this.sessions = new Map(); // token sha256 -> {key, label, id}
     this.lagging = new Map(); // revoked on the host, still accepted by the running daemon
+    this.catchUpAtChallenge = false;
     this.codes = new Map(); // key code -> {expires, used, failed}
     this.signinCodes = new Map();
     this.down = false;
@@ -116,6 +117,8 @@ export class FakeDaemon {
       return [200, this.#challenge({ purpose: "sign-in", token_sha256: body.token_sha256, label: body.label }, keys)];
     }
     const hash = hex((headers.authorization ?? "").replace(/^Bearer /, ""));
+    // The removal reaches the running daemon just as the page asks for a key.
+    if (this.catchUpAtChallenge && path === "/api/maintainer/challenge") this.catchUp();
     const session = this.sessions.get(hash) ?? this.lagging.get(hash);
     if (!session) return refuse(401, "unauthorized");
     if (path === "/api/console/sessions") {

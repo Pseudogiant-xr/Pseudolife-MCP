@@ -152,10 +152,17 @@
     if (step.kind === "signed-out" && keyLink.signin) untrack(useKeyLinkSignin);
   });
 
-  // A code is of no use once a key exists, or after its ten minutes.
+  // A link just opened: the keys on screen may be from before it, for example
+  // a key that the terminal has removed since. Read them again at once.
+  $effect(() => {
+    if (keyLink.code && keyLink.at > untrack(() => maintainer.askedAt)) void loadMaintainer({ replace: true, quiet: true });
+  });
+
+  // A code is of no use once a key exists, or after its ten minutes. Only a
+  // read asked for after the code came can say so.
   $effect(() => {
     if (!keyLink.code) return;
-    if (live.length) return untrack(() => dropKeyLink());
+    if (live.length && maintainer.askedAt >= keyLink.at) return untrack(() => dropKeyLink());
     const left = keyLink.at + KEY_LINK_MS - Date.now();
     const timer = setTimeout(() => dropKeyLink(true), Math.max(0, left));
     return () => clearTimeout(timer);
