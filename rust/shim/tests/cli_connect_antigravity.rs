@@ -1616,6 +1616,25 @@ fn an_entry_under_another_spelling_of_the_moved_address_names_its_own() {
     ];
     exits(&home.connect(&bank.url, &args), 0);
     assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+
+    // Without a token to take along only a new pairing helps.
+    home.install("http://localhost:9", &own);
+    for lost in [false, true] {
+        if lost {
+            std::fs::remove_file(&own).unwrap();
+        } else {
+            std::fs::write(&own, "").unwrap();
+        }
+        for args in [&MOVED[..], &["--yes", "--client", "antigravity"]] {
+            let left = home.connect(&bank.url, args);
+            exits(&left, 3);
+            let told = out(&left);
+            assert!(
+                told.contains("--read-code --client antigravity (") && !told.contains("--leaving"),
+                "{told}"
+            );
+        }
+    }
 }
 
 /// The entry is written, and Antigravity's user or another program puts a

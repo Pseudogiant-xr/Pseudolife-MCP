@@ -686,8 +686,12 @@ fn environment_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
 /// change row when it exists and names another daemon (`connect` re-points
 /// it), never one that creates it; when no User-scope value overrides it, a
 /// Machine-scope value naming another daemon is a manual row (`connect`
-/// never writes Machine scope).
+/// never writes Machine scope). Google Antigravity's entry names its address
+/// itself, so a run for it alone leaves what other programs inherit.
 pub(super) fn windows_environment_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
+    if ctx.clients == [super::antigravity::CLIENT] {
+        return Ok(Vec::new());
+    }
     let backend = super::user_env::backend();
     let normalised = |value: &str| -> Result<String, Refusal> {
         Ok(url::validated(value)?.unwrap_or_else(|()| value.to_owned()))

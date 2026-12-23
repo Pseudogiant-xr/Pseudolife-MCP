@@ -194,10 +194,11 @@ fn same_bank_command(ctx: &Ctx, old: &str) -> String {
     )
 }
 
-/// What moves an entry at `old` that this run leaves there.
-fn ways_on(ctx: &Ctx, old: &str, needs_token: bool) -> String {
+/// What moves an entry at `old` that this run leaves there. Its token is a
+/// way on only if it is `usable`.
+fn ways_on(ctx: &Ctx, old: &str, needs_token: bool, usable: bool) -> String {
     let command = finish_command(ctx, needs_token);
-    if needs_token {
+    if needs_token && usable {
         format!(
             "If the same bank now answers at the new address: {}. If this is another bank: {command}",
             same_bank_command(ctx, old)
@@ -298,11 +299,18 @@ fn decide(
                     None => false,
                 };
             let asked = ctx.antigravity_named || (ctx.leaving.is_none() && others.0.is_empty());
+            // By the command for this client alone: no other client vouches
+            // there for a file that a setup manages.
+            let usable = || {
+                pair.file.as_deref().is_some_and(|file| {
+                    !rewritten_in_place(config, file) && read_token(file).is_some()
+                })
+            };
             if !here && !left && !asked {
                 return Ok(Decision::Manual(format!(
                     "it names {}, which no other registration here names, so it stays there. {}",
                     pair.url,
-                    ways_on(ctx, &pair.url, needs_token)
+                    ways_on(ctx, &pair.url, needs_token, usable())
                 )));
             }
             match (&given, &pair.file) {
@@ -350,7 +358,7 @@ fn decide(
                             "its token is for {}, so it was not sent to {}. {}",
                             pair.url,
                             ctx.url,
-                            ways_on(ctx, &pair.url, needs_token)
+                            ways_on(ctx, &pair.url, needs_token, usable())
                         ))
                     }
                 }

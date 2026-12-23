@@ -127,6 +127,27 @@ fn env_rows(fake: FakeEnv) -> Vec<discover::Row> {
     })
 }
 
+/// Google Antigravity's entry names its address itself. A run for it alone
+/// leaves the setting that other programs inherit.
+#[test]
+fn a_run_for_antigravity_alone_leaves_the_user_wide_address() {
+    let found = |clients: Vec<&'static str>| {
+        let fake = FakeEnv {
+            user: RefCell::new(Some(value("REG_SZ", OLD))),
+            machine: Some(value("REG_SZ", OLD)),
+            ..FakeEnv::default()
+        };
+        user_env::with_backend(Rc::new(fake), || {
+            discover::windows_environment_rows(&ctx(clients, NEW))
+        })
+        .unwrap_or_else(|error| panic!("{}", error.0))
+    };
+    assert!(found(vec!["antigravity"]).is_empty());
+    for clients in [vec!["codex"], vec!["codex", "antigravity"]] {
+        assert_eq!(found(clients)[0].state, "change");
+    }
+}
+
 #[test]
 fn a_user_scope_url_naming_another_daemon_is_a_change_row() {
     let rows = env_rows(FakeEnv {
