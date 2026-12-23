@@ -111,7 +111,7 @@
       },
       "Parity checks / ubuntu-latest / cli-startup": {
         "minutes": 13.4,
-        "estimate": "The former 12.2 (a conservative sum of the two successful former jobs in run 41856662940, 4.38 + 7.82 minutes, before any shared-setup discount) plus part 2's 42 database tests (#2504): 60 s on a Linux dev box (23 December 2026), most of it retry windows the tests wait out, and the client test executable's download. Remeasure from two batches."
+        "estimate": "The former 12.2 (a conservative sum of the two successful former jobs in run 41856662940, 4.38 + 7.82 minutes, before any shared-setup discount) plus the 42 database tests (#2504), in a step of their own (#2557): 60 s on a Linux dev box (23 December 2026), most of it retry windows the tests wait out, and the client test executable's download. Remeasure from two batches."
       },
       "Parity checks / windows-latest / cli-startup": {
         "minutes": 22.6,

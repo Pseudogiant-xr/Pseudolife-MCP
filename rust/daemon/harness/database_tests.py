@@ -2,9 +2,15 @@
 
 Each test here is ``#[ignore]``: an ordinary Cargo run reports it as ignored,
 and one asked for without its bank, a table or a right panics naming what is
-missing. ``startup_ci.py`` part 2 runs them on Linux from the executables the
+missing. CI runs them on Linux in a step of their own ("Daemon and client
+database tests", ``test_database_tests_ci.py``) from the executables the
 Fixtures job built, and a group passes only when exactly the tests it names
-ran and passed.
+ran and passed. By hand, with the test login's environment set:
+
+  python rust/daemon/harness/schema_ci.py --build-only --test-bin-out daemon.txt
+  python rust/daemon/harness/schema_ci.py --build-only --client --test-bin-out client.txt
+  python rust/daemon/harness/database_tests.py --rust-test-bin "$(cat daemon.txt)" \
+      --client-test-bin "$(cat client.txt)" --out database-tests.json
 
 The tests of one group share a bank and run one after another: they take the
 same writer lease and change the same passkeys, so in parallel processes 19
@@ -12,7 +18,9 @@ of 38 failed (23 December 2026, #2504).
 """
 from __future__ import annotations
 
+import argparse
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import re
@@ -86,13 +94,19 @@ DAEMON_TESTS = (*BANK_TESTS, *ROLE_TESTS, *EMPTY_TESTS, *TRACE_TESTS, *WRITER_TE
 
 # Opens a bank once, which creates its tables.
 CREATE_BANK = "storage::tests::db_open_once_for_state_compare"
-# The client's library test executable, beside the daemon's.
-CLIENT_TEST_BIN = "pseudolife-stdio-lib-test"
 # The longest group took 47 s on a Linux dev box (23 December 2026), most of
-# it retry windows the tests wait out; a hang ends well inside the part-2
-# step's 26 minutes.
-GROUP_TIMEOUT_S = 300
+# it retry windows the tests wait out. A group that hangs ends early enough
+# for the others to run inside the step's 10 minutes; writer_session_cases.py
+# ends its own test after 300 s.
+GROUP_TIMEOUT_S = 150
 WRITER_TIMEOUT_S = 330
+
+
+def make_runnable(binary: Path) -> None:
+    """Restore the right to run ``binary``, which an artifact download drops.
+    One that may be run already is left alone: it can belong to another user."""
+    if not os.access(binary, os.X_OK):
+        binary.chmod(binary.stat().st_mode | 0o100)
 
 
 def run_tests(binary: Path, tests: tuple[str, ...], env: dict, variable: str, dsn: str) -> dict:
@@ -102,9 +116,12 @@ def run_tests(binary: Path, tests: tuple[str, ...], env: dict, variable: str, ds
     child[variable] = dsn
     command = [str(binary), "--include-ignored", "--exact", *tests, "--test-threads=1"]
     try:
+        make_runnable(binary)
         run = subprocess.run(command, cwd=REPO, env=child, capture_output=True, text=True,
                              encoding="utf-8", errors="replace", timeout=GROUP_TIMEOUT_S)
         code, out, err = run.returncode, run.stdout, run.stderr
+    except OSError as error:  # missing, or not ours to run: this group's failure only
+        code, out, err = None, "", f"{binary.name} cannot be run ({type(error).__name__}: {error.strerror})\n"
     except subprocess.TimeoutExpired as expired:
         code = None
         out, err = (stream.decode("utf-8", "replace") if isinstance(stream, bytes) else stream or ""
@@ -175,12 +192,10 @@ def writer_session(binary: Path, env: dict) -> dict:
     return {"exit_code": code, "accepted": code == 0}
 
 
-def run_all(binary: Path, client: Path, env: dict, pg) -> dict[str, dict]:
+def run_all(binary: Path, client: Path, env: dict, pg, output: Path) -> dict[str, dict]:
     """Every group, whatever the others did; a group that cannot be set up
-    fails under its own name."""
-    if os.name != "nt" and client.is_file():
-        client.chmod(client.stat().st_mode | 0o100)  # an artifact download drops it
-
+    fails under its own name. ``output`` is written after each group, so a
+    run that is cut off still says which ones finished."""
     def shared_bank():
         with bank(pg, "w1a") as dsn:
             created = run_tests(binary, (CREATE_BANK,), env, "PL_W1A_OPEN_DSN", dsn)
@@ -210,7 +225,26 @@ def run_all(binary: Path, client: Path, env: dict, pg) -> dict[str, dict]:
         except Exception as error:  # noqa: BLE001 - reported, and the run fails
             print(f"{group.__name__} could not run: {type(error).__name__}: {error}", file=sys.stderr)
             result[group.__name__] = {"error": type(error).__name__, "accepted": False}
+        output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(f"database tests: {group.__name__} done", flush=True)
     refused = [name for name, value in result.items() if not value["accepted"]]
     print(f"database tests: FAIL ({', '.join(refused)})" if refused else "database tests: all ran and passed",
           flush=True)
     return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0], allow_abbrev=False)
+    parser.add_argument("--rust-test-bin", type=Path, required=True, help="the daemon's test executable")
+    parser.add_argument("--client-test-bin", type=Path, required=True, help="the client's library test executable")
+    parser.add_argument("--out", type=Path, required=True, help="result JSON path")
+    args = parser.parse_args(argv)
+    import pgdisposable
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES="-1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+    result = run_all(args.rust_test_bin.resolve(), args.client_test_bin.resolve(), env, pgdisposable,
+                     args.out.resolve())
+    return int(not all(value["accepted"] for value in result.values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

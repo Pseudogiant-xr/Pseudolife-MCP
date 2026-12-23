@@ -789,15 +789,13 @@ def test_shards_cover_both_systems_and_build_once():
     require_command(commands(fixture_steps["Build the daemon storage test executable"]["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--test-bin-out",))
     # The client's executable, for its database tests (#2504), travels in the
-    # same artifact under the name startup_ci.py part 2 looks for.
+    # same artifact (test_database_tests_lane.py: the step that runs it).
     client = fixture_steps["Build the client library test executable"]
     assert client["if"] == "runner.os == 'Linux'"
     require_command(commands(client["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--client", "--test-bin-out"))
-    source = (ROOT / "rust/daemon/harness/database_tests.py").read_text(encoding="utf-8")
-    name = re.search(r'^CLIENT_TEST_BIN = "([\w-]+)"$', source, re.M)[1]
-    assert f"-Destination 'rust/target/storage-test/{name}'" in client["run"]
-    assert f"rust/target/storage-test/{name}" in fixture_steps[
+    assert "-Destination 'rust/target/storage-test/pseudolife-stdio-lib-test'" in client["run"]
+    assert "rust/target/storage-test/pseudolife-stdio-lib-test" in fixture_steps[
         "Retain daemon storage test executable"]["with"]["path"].split()
     # No job builds, keeps or fetches the debug bind fixture any more: no
     # step names its artifact, and outside the Rust job (whose PR precheck
