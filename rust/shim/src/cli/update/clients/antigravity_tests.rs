@@ -581,33 +581,71 @@ fn a_clients_default_file_counts_unless_a_bank_is_installed_here() {
             voice(&home.config(), who, &item, None).unwrap()
         };
         let banks = Banks::new(&[(REMOTE, Some("token-r"))]);
-        let row = |voices: Vec<Voice>, no_container: bool| {
-            let voices = || Ok(settle(voices.clone(), || no_container));
+        let row = |voices: Vec<Voice>, container: Option<bool>| {
+            let voices = || Ok(settle(voices.clone(), || container));
             let row = step(&home.config(), &home.layout, || None, voices, &banks).unwrap();
             let text = |key: &str| row[key].as_str().unwrap().to_owned();
             (text("state"), text("detail"))
         };
-        let (state, detail) = row(vec![client(name, REMOTE, &file)], false);
-        assert_eq!(state, "left", "{detail}");
-        assert!(
-            detail.contains("the bank on this machine in that file"),
-            "{detail}"
-        );
+        for (container, reason) in [(Some(true), "a bank of its own"), (None, "Start Docker")] {
+            let (state, detail) = row(vec![client(name, REMOTE, &file)], container);
+            assert_eq!(state, "left", "{detail}");
+            assert!(detail.contains(reason), "{detail}");
+        }
         // Another client's token is not taken over the doubtful one's head.
         let both = vec![client(name, REMOTE, &file), client("codex", REMOTE, &own)];
-        for no_container in [true, false] {
-            let (state, detail) = row(both.clone(), no_container);
+        for container in [Some(false), Some(true), None] {
+            let (state, detail) = row(both.clone(), container);
             assert_eq!(state, "left", "{detail}");
             assert!(detail.contains("different tokens"), "{detail}");
         }
         assert!(banks.sent.borrow().is_empty());
         assert_eq!(home.bytes(), before);
         // The ordinary client-only machine.
-        let (state, detail) = row(vec![client(name, REMOTE, &file)], true);
+        let (state, detail) = row(vec![client(name, REMOTE, &file)], Some(false));
         assert_eq!(state, "completed", "{detail}");
         // A tunnel puts a remote bank on loopback, so the address proves nothing.
         assert!(client(name, BANK, &file).token == Held::Shared("token-r".into()));
     }
+}
+
+/// Another machine's engine cannot say that this one has no container.
+#[test]
+fn only_this_machines_engine_proves_that_no_bank_is_here() {
+    let here = "unix:///run/docker.sock";
+    let answer = |endpoint: &'static str, inspect: (i32, &'static str)| {
+        let mut update = Update::new(crate::cli::update::Options::default());
+        update.docker = std::env::current_exe().unwrap().to_str().unwrap().into();
+        update.command_script = Some(Box::new(move |args| {
+            let args: Vec<_> = args.iter().map(String::as_str).collect();
+            match args[..] {
+                ["context", "inspect", ..] => (0, format!("{endpoint}\n")),
+                ["--host", host, "inspect", ..] if host == endpoint => {
+                    (inspect.0, inspect.1.to_owned())
+                }
+                _ => panic!("unexpected call: {args:?}"),
+            }
+        }));
+        update.container_here()
+    };
+    let absent = (1, "Error: No such object: pseudolife-mcp-daemon");
+    assert_eq!(answer(here, absent), Some(false));
+    assert_eq!(answer(here, (0, "id")), Some(true));
+    assert_eq!(
+        answer(here, (1, "Cannot connect to the Docker daemon")),
+        None
+    );
+    for elsewhere in ["ssh://bank.example.com", "tcp://10.0.0.7:2375", ""] {
+        assert_eq!(answer(elsewhere, absent), None, "{elsewhere}");
+    }
+    let mut none = Update::new(crate::cli::update::Options::default());
+    none.docker = std::env::temp_dir()
+        .join("no-docker-here")
+        .to_str()
+        .unwrap()
+        .into();
+    none.command_script = Some(Box::new(|_| panic!("a missing Docker was run")));
+    assert_eq!(none.container_here(), Some(false));
 }
 
 /// Docker is asked after the files were read, and only when it matters.

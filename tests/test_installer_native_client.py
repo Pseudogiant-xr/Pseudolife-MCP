@@ -1818,7 +1818,9 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
             return json.loads(result.stdout)["clients"]["antigravity"]
 
         try:
-            token = tmp_path / "bank.token"
+            # The file a client-only setup gives Gemini CLI. No Docker here.
+            token = home / ".pseudolife-mcp/gemini.token"
+            token.parent.mkdir()
             write_token_file(token, bank.secret)
             gemini = home / ".gemini/settings.json"
             gemini.write_text(json.dumps({"mcpServers": {name: {

@@ -147,8 +147,8 @@ pub(in crate::cli) fn generated(config: &Path, file: &Path) -> bool {
         .is_some_and(|id| spelled(&base.with_extension(format!("{id}.token"))) == spelled(file))
 }
 
-/// Whether our own installers write a new token into this file in place. An
-/// entry that names one would send a later bank's token to its own address.
+/// Whether this token file belongs to another client's setup and changes with
+/// it. Antigravity's entry never names one; it gets a copy.
 pub(in crate::cli) fn rewritten_in_place(config: &Path, file: &Path) -> bool {
     // Codex may be set up under another home later: any home's copy counts.
     let codex = |path: &Path| {
@@ -169,8 +169,8 @@ pub(in crate::cli) fn rewritten_in_place(config: &Path, file: &Path) -> bool {
         || local_client_file(config, file)
 }
 
-/// Whether the installer keeps the token of the bank on this machine for
-/// another client in this file. A client-only setup may fill it as well.
+/// Whether this is another client's default token file, which can belong to a
+/// bank on this machine or to the one that client is registered for.
 pub(in crate::cli) fn local_client_file(config: &Path, file: &Path) -> bool {
     store(config).is_ok_and(|store| {
         ["claude-code", "claude-desktop", "gemini"]
@@ -364,7 +364,7 @@ pub(in crate::cli) fn connect_command(url: &str, file: Option<&Path>) -> String 
             crate::cli::update::seams::quote(&file.to_string_lossy())
         ),
         None => format!(
-            "pseudolife-mcp connect {url} --read-code --client antigravity (pseudolife-mcp invite <name> on the bank's host prints the code)"
+            "pseudolife-mcp connect {url} --read-code --client antigravity (pseudolife-mcp invite <new name> on the bank's host prints the code)"
         ),
     }
 }

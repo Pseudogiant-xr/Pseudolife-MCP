@@ -62,8 +62,8 @@ struct Known {
     token: Result<String, Missing>,
 }
 
-const LOCAL_FILE: &str =
-    "the installer also keeps the token of the bank on this machine in that file";
+const LOCAL_FILE: &str = "this machine has a bank of its own, and that file may belong to it";
+const UNSEEN: &str = "this machine's own Docker did not say whether a bank is installed here, and that file may belong to it. Start Docker, or select its local context, and run the update again";
 /// A proxy can route other paths of the MCP address to another server.
 const MCP_ONLY: &str = "it is registered for the MCP address alone";
 
@@ -210,20 +210,22 @@ fn voice(
     Ok(Voice { who, url, token })
 }
 
-/// Whose token a client's default file holds. A client-only setup fills it for
-/// the bank its registration names, which a tunnel can put on loopback. An install of a bank on this machine
-/// fills it for that one, before it reaches the registration but after the
-/// bank's container exists. So `no_container` is asked after the files were
-/// read: then no such install can have written what we read.
-fn settle(mut voices: Vec<Voice>, no_container: impl Fn() -> bool) -> Vec<Voice> {
+/// A client's default file can belong to the bank its registration names or to
+/// a bank on this machine, so its token counts only when there is no bank here.
+/// `container` says so, and is asked after the files were read.
+fn settle(mut voices: Vec<Voice>, container: impl Fn() -> Option<bool>) -> Vec<Voice> {
     let shared = |voice: &Voice| matches!(voice.token, Held::Shared(_));
-    let remote = voices.iter().any(shared) && no_container();
+    if !voices.iter().any(shared) {
+        return voices;
+    }
+    let container = container();
     for voice in &mut voices {
         if let Held::Shared(token) = &voice.token {
-            voice.token = if remote {
-                Held::Token(token.clone())
-            } else {
-                Held::Compared(token.clone(), LOCAL_FILE)
+            let token = token.clone();
+            voice.token = match container {
+                Some(false) => Held::Token(token),
+                Some(true) => Held::Compared(token, LOCAL_FILE),
+                None => Held::Compared(token, UNSEEN),
             };
         }
     }
@@ -590,6 +592,28 @@ fn step(
 }
 
 impl Update {
+    /// The Docker endpoint in use, and whether it is this machine's.
+    fn docker_endpoint(&self) -> (String, Option<bool>) {
+        let (code, endpoint) =
+            self.docker_call(&["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"]);
+        let endpoint = endpoint.trim().to_owned();
+        let here = on_this_machine(&endpoint).filter(|_| code == 0);
+        (endpoint, here)
+    }
+
+    /// Whether this machine has the daemon's container. Only its own engine can
+    /// say that there is none; without Docker there cannot be one.
+    fn container_here(&self) -> Option<bool> {
+        if !self.docker_installed() {
+            return Some(false);
+        }
+        let (endpoint, here) = self.docker_endpoint();
+        if here != Some(true) {
+            return None;
+        }
+        self.container_at(&["--host", &endpoint])
+    }
+
     /// The Antigravity row of the client ladder, if this user has an entry.
     pub(in crate::cli::update) fn antigravity(&self) -> Option<Value> {
         let layout = runtime::default_layout().ok()?;
@@ -619,15 +643,12 @@ impl Update {
                 }
                 None => DAEMON_CONTAINER.to_owned(),
             };
-            let (code, endpoint) =
-                self.docker_call(&["context", "inspect", "-f", "{{.Endpoints.docker.Host}}"]);
-            let endpoint = endpoint.trim();
-            let here = on_this_machine(endpoint).filter(|_| code == 0);
+            let (endpoint, here) = self.docker_endpoint();
             // A remote engine publishes its ports on its own machine. The
             // local one is named in the call that reads the token, so that a
             // changed Docker context cannot answer from another machine.
             let (code, running) = match here {
-                Some(true) => self.docker_call(&["--host", endpoint, "inspect", &container]),
+                Some(true) => self.docker_call(&["--host", &endpoint, "inspect", &container]),
                 Some(false) => return None,
                 None => self.docker_call(&["inspect", &container]),
             };
@@ -653,7 +674,7 @@ impl Update {
         };
         let voices = || {
             let found = voices(&config)?;
-            Ok(settle(found, || self.daemon_container() == Some(false)))
+            Ok(settle(found, || self.container_here()))
         };
         step(&config, &layout, local, voices, &Http)
     }
