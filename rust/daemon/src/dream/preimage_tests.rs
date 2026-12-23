@@ -32,7 +32,9 @@ pub(super) async fn fixture_service() -> (Arc<Service>, Arc<Ready>) {
 }
 
 /// [`fixture_service`] with `tweak` applied to its configuration last.
-async fn fixture_service_with(tweak: impl FnOnce(&mut Config)) -> (Arc<Service>, Arc<Ready>) {
+pub(in crate::dream) async fn fixture_service_with(
+    tweak: impl FnOnce(&mut Config),
+) -> (Arc<Service>, Arc<Ready>) {
     let dsn = fixture_dsn();
     let model =
         PathBuf::from(std::env::var_os("PL_SHADOW_EMBED_FIXTURE").expect("offline embedder"));

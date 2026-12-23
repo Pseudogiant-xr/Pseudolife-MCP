@@ -142,6 +142,15 @@ fn set(v: &Option<String>) -> bool {
     v.as_deref().is_some_and(|s| !s.is_empty())
 }
 
+/// The variables holding the keys of the first, second and third judge's own
+/// endpoints. What a failing judge's error is scrubbed of
+/// (`judge_health::judge_keys_with`).
+pub(crate) const JUDGE_KEY_VARS: [&str; 3] = [
+    "PSEUDOLIFE_JUDGE_API_KEY",
+    "PSEUDOLIFE_JUDGE_SECOND_API_KEY",
+    "PSEUDOLIFE_JUDGE_THIRD_API_KEY",
+];
+
 fn env_key(name: &str) -> Option<String> {
     extractor::process_env(name).filter(|v| !v.is_empty())
 }
@@ -161,7 +170,7 @@ pub(crate) async fn judge_extractor(service: &Service, model: Option<&str>) -> O
         return Some(JudgeEx::new(Compat::new(
             cfg.judge_url.as_deref().unwrap_or(""),
             &name,
-            env_key("PSEUDOLIFE_JUDGE_API_KEY"),
+            env_key(JUDGE_KEY_VARS[0]),
             dream.extractor_max_tokens,
             dream.extractor_timeout_seconds,
             None,
@@ -195,7 +204,7 @@ pub(crate) async fn judge_second_extractor(service: &Service) -> Option<JudgeEx>
         return Some(JudgeEx::new(Compat::new(
             cfg.judge_second_url.as_deref().unwrap_or(""),
             &name,
-            env_key("PSEUDOLIFE_JUDGE_SECOND_API_KEY"),
+            env_key(JUDGE_KEY_VARS[1]),
             dream.extractor_max_tokens,
             dream.extractor_timeout_seconds,
             None,
@@ -220,7 +229,7 @@ async fn judge_third_extractor(service: &Service) -> Option<JudgeEx> {
         return Some(JudgeEx::new(Compat::new(
             cfg.judge_third_url.as_deref().unwrap_or(""),
             &name,
-            env_key("PSEUDOLIFE_JUDGE_THIRD_API_KEY"),
+            env_key(JUDGE_KEY_VARS[2]),
             dream.extractor_max_tokens,
             dream.extractor_timeout_seconds,
             None,

@@ -1766,11 +1766,18 @@ Step C drains. It carries:
 - `pending` counts for the merge, junk and link queues;
 - the age of the oldest pending merge proposal (`oldest_merge_age_days`)
   and of the oldest one no judge has recorded a verdict on
-  (`oldest_unjudged_merge_age_days`);
+  (`oldest_unjudged_merge_age_days`), and of the oldest pending link and
+  junk proposal (`oldest_link_age_days`, `oldest_junk_age_days`);
 - the configured mode of every judge (`judges_enabled`, `judge_mode`,
   `link_judge_mode`, `junk_judge_mode`, `curation_judge_mode`,
   `candidate_judge_mode`);
-- `attention: {needed, reasons}`;
+- `judge_failures`: for each judge (`merge`, `link`, `junk`, `curation`,
+  `candidate`) whose last sweep failed, how many sweeps in a row
+  (`consecutive`), the last error and when (`last_error`,
+  `last_error_at`). A sweep without an error clears it, and so does a
+  daemon restart;
+- `attention: {needed, reasons, queues}`, where `queues` names the ones
+  that wait too long or hold too much;
 - since schema v56, `judge_agreement`.
 
 **`judge_agreement`** is how often each recorded judge vote agreed with the
@@ -1831,26 +1838,31 @@ fails the status call (a failure is an `error` field). The store-curation
 listing is not counted: it is recomputed on demand and capped at
 `curation_top_k` per store, so it cannot pile up.
 
-**When attention is needed.** Attention covers the merge queue, the one
-that piled up; the junk and link counts are reported only. It is needed
-when either rule holds (0 disables either rule):
+**When attention is needed.** The merge, link and junk queues are each held
+to the same two rules (0 disables either rule), and the judges to a third.
+Attention is needed when any of them holds:
 
-- the pending merge queue reaches
-  `memory.deep_dream.review_queue_alert_pending` (default 500) in any mode;
-- at least `review_queue_alert_min_pending` (default 100) merges wait and
-  one of them has waited longer than `review_queue_alert_age_days` (default
-  14). The merge measured is the oldest pending merge while no judge applies
-  merge verdicts (`judge_mode` `off` or `shadow`, or
-  `judges_enabled: false`), or the oldest merge no judge has recorded a
-  verdict on in `auto-reject` / `auto`, which catches a judge that is
-  configured but not running.
+- a queue reaches `memory.deep_dream.review_queue_alert_pending` proposals
+  (default 500) in any mode;
+- at least `review_queue_alert_min_pending` (default 100) proposals wait in
+  a queue and one of them has waited longer than
+  `review_queue_alert_age_days` (default 14), whether or not a judge has
+  voted on it. The reason says which it is: a judge that applies verdicts
+  (`auto-reject` / `auto` for merges, `auto` for links and junk) but has not
+  voted, which means it is not running; one that voted and left the
+  proposal for a person; or a judge that is `off` or in `shadow`;
+- a judge has failed three sweeps in a row. The reason carries its last
+  error.
 
 While it is needed, the session briefing (`GET /api/briefing`,
 `pseudolife-mcp briefing`) and the SessionStart hook output carry one line
-naming the count, the oldest age, the merge judge's mode and the remedy
-(`/dream`, and the judge modes or the judge endpoint); the plugin's hook,
-which reports the session's start source, leaves it out on a resume or
-compaction.
+naming each waiting queue's count, oldest age and judge mode, each failing
+judge, and the remedy (`/dream`, and the judge modes or the judge
+endpoint); the plugin's hook, which reports the session's start source,
+leaves it out on a resume or compaction.
+
+Contested facts are not one of these queues: no judge settles them, and a
+search marks each one for `memory_fact_resolve`.
 
 The defaults come from the live bank: a triage settled the merge queue on
 2026-09-02, and by 2026-09-29 it held 1,016 pending proposals (the merge

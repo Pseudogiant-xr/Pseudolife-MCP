@@ -469,60 +469,127 @@ fn review_queue_line_inner(block: &Value) -> Option<String> {
     if !needed {
         return Some(String::new());
     }
-    // `int(block["pending"]["merge"])`
-    let merge = match b.get("pending")?.get("merge")? {
-        Value::Number(n) => n
-            .as_i64()
-            .or_else(|| n.as_f64().map(|f| f.trunc() as i64))?,
-        Value::Bool(v) => i64::from(*v),
-        _ => return None,
-    };
     let empty = Map::new();
     let judges = b
         .get("judges")
         .filter(|j| truthy(j))
         .and_then(Value::as_object)
         .unwrap_or(&empty);
-    let mode = match judges.get("judge_mode") {
-        None => "unknown".to_string(),
-        Some(Value::String(s)) => s.clone(),
-        Some(other) => other.to_string(),
+    // A block that names no queues is about merges, the one queue the line
+    // knew before.
+    let queues: Vec<&str> = match attention
+        .and_then(|a| a.get("queues"))
+        .and_then(Value::as_array)
+    {
+        Some(names) => names.iter().filter_map(Value::as_str).collect(),
+        None => vec!["merge"],
     };
+    let mut sentences: Vec<String> = Vec::new();
+    if !queues.is_empty() {
+        sentences.push(waiting_sentence(b, judges, &queues)?);
+    }
+    sentences.extend(failing_sentence(b));
+    if sentences.is_empty() {
+        return Some(String::new());
+    }
+    Some(format!("Pseudolife-MCP: {}", sentences.join(" ")))
+}
+
+/// `review queue has <counts and ages>; <their judges>. <remedy>`.
+fn waiting_sentence(
+    block: &Map<String, Value>,
+    judges: &Map<String, Value>,
+    queues: &[&str],
+) -> Option<String> {
     let enabled = judges.get("judges_enabled").is_none_or(truthy);
-    let mut head = format!(
-        "Pseudolife-MCP: review queue has {} merge proposal{} pending",
-        thousands(merge),
-        if merge != 1 { "s" } else { "" }
-    );
-    match b.get("oldest_merge_age_days") {
-        None | Some(Value::Null) => {}
-        Some(v) => {
-            let age = v.as_f64()?;
-            let days = age.round_ties_even() as i64;
-            if age < 1.0 {
-                head.push_str(", oldest under a day");
-            } else {
-                head.push_str(&format!(
-                    ", oldest {days} day{}",
-                    if days != 1 { "s" } else { "" }
-                ));
+    let mut waiting: Vec<String> = Vec::new();
+    let mut modes: Vec<String> = Vec::new();
+    let mut idle = false;
+    for name in queues {
+        // `int(block["pending"]["merge"])`
+        let n = match block.get("pending")?.get(*name)? {
+            Value::Number(n) => n
+                .as_i64()
+                .or_else(|| n.as_f64().map(|f| f.trunc() as i64))?,
+            Value::Bool(v) => i64::from(*v),
+            _ => return None,
+        };
+        let mut text = format!(
+            "{} {name} proposal{} pending",
+            thousands(n),
+            if n != 1 { "s" } else { "" }
+        );
+        match block.get(&format!("oldest_{name}_age_days")) {
+            None | Some(Value::Null) => {}
+            Some(v) => {
+                let age = v.as_f64()?;
+                let days = age.round_ties_even() as i64;
+                if age < 1.0 {
+                    text.push_str(", oldest under a day");
+                } else {
+                    text.push_str(&format!(
+                        ", oldest {days} day{}",
+                        if days != 1 { "s" } else { "" }
+                    ));
+                }
             }
         }
+        waiting.push(text);
+        let key = if *name == "merge" {
+            "judge_mode".to_string()
+        } else {
+            format!("{name}_judge_mode")
+        };
+        let mode = match judges.get(&key) {
+            None => "unknown".to_string(),
+            Some(Value::String(s)) => s.clone(),
+            Some(other) => other.to_string(),
+        };
+        let applies = mode == "auto" || (*name == "merge" && mode == "auto-reject");
+        idle |= !applies;
+        modes.push(if applies {
+            format!("{name} judge in {mode} is not clearing it")
+        } else {
+            format!("{name} judge in {mode}")
+        });
     }
-    if enabled && (mode == "auto-reject" || mode == "auto") {
-        return Some(format!(
-            "{head}; merge judge in {mode} is not clearing it. Run \
-             /dream to review them, or check the judge endpoint."
-        ));
-    }
-    let judge = if enabled {
-        format!("merge judge in {mode}")
+    let (judge, look) = if !enabled {
+        let whose = if queues == ["merge"] {
+            "merge judges"
+        } else {
+            "judges"
+        };
+        (format!("{whose} disabled"), "deep_dream judge modes")
+    } else if idle {
+        (modes.join(", "), "deep_dream judge modes")
     } else {
-        "merge judges disabled".to_string()
+        (modes.join(", "), "judge endpoint")
     };
     Some(format!(
-        "{head}; {judge}. Run /dream to review them, or check the deep_dream judge modes."
+        "review queue has {}; {judge}. Run /dream to review them, or check the {look}.",
+        waiting.join(" and ")
     ))
+}
+
+/// The judges that failed too many sweeps in a row (`judge_health`), else
+/// None.
+fn failing_sentence(block: &Map<String, Value>) -> Option<String> {
+    let failing: Vec<String> = block
+        .get("judge_failures")?
+        .as_object()?
+        .iter()
+        .filter_map(|(judge, f)| {
+            let n = f.get("consecutive")?.as_u64()?;
+            (n >= u64::from(crate::dream::judge_health::ALERT_AFTER))
+                .then(|| format!("{judge} judge has failed {n} sweeps in a row"))
+        })
+        .collect();
+    (!failing.is_empty()).then(|| {
+        format!(
+            "The {}; check its endpoint (memory_dream action=\"status\" shows the error).",
+            failing.join(" and the ")
+        )
+    })
 }
 
 /// `dream_stall_line(stall)`: one line while dreams are stalled (or the
@@ -1855,6 +1922,45 @@ mod tests {
         );
         let no_pending = json!({"attention": {"needed": true}});
         assert_eq!(review_queue_line(&no_pending), "");
+    }
+
+    /// The line names the queues that wait and the judges that fail, not
+    /// merges whatever the reason (#1517).
+    #[test]
+    fn review_queue_line_names_what_waits_and_what_fails() {
+        let judges = json!({"judges_enabled": true, "judge_mode": "auto-reject",
+                            "link_judge_mode": "shadow", "junk_judge_mode": "auto"});
+        let block = |queues: Value, failures: Value| {
+            json!({"attention": {"needed": true, "queues": queues}, "judges": judges,
+                   "pending": {"merge": 324, "link": 1441, "junk": 101},
+                   "oldest_merge_age_days": 71.2, "oldest_link_age_days": 40.0,
+                   "oldest_junk_age_days": 15.0, "judge_failures": failures})
+        };
+        assert_eq!(
+            review_queue_line(&block(json!(["link"]), json!({}))),
+            "Pseudolife-MCP: review queue has 1,441 link proposals pending, oldest 40 days; \
+             link judge in shadow. Run /dream to review them, or check the deep_dream judge modes."
+        );
+        assert_eq!(
+            review_queue_line(&block(json!(["merge", "junk"]), json!({}))),
+            "Pseudolife-MCP: review queue has 324 merge proposals pending, oldest 71 days and \
+             101 junk proposals pending, oldest 15 days; merge judge in auto-reject is not \
+             clearing it, junk judge in auto is not clearing it. Run /dream to review them, or \
+             check the judge endpoint."
+        );
+        let failures = json!({"merge": {"consecutive": 5, "last_error": "HTTP Error 500"},
+                              "link": {"consecutive": 2, "last_error": "HTTP Error 500"}});
+        assert_eq!(
+            review_queue_line(&block(json!([]), failures.clone())),
+            "Pseudolife-MCP: The merge judge has failed 5 sweeps in a row; check its endpoint \
+             (memory_dream action=\"status\" shows the error)."
+        );
+        assert!(
+            review_queue_line(&block(json!(["link"]), failures)).ends_with(
+                "judge modes. The merge judge has failed 5 sweeps in a row; check its endpoint \
+                 (memory_dream action=\"status\" shows the error)."
+            )
+        );
     }
 
     #[test]

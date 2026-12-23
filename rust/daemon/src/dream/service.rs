@@ -697,61 +697,43 @@ async fn review_queue_inner(
 ) -> Result<Value, String> {
     let cfg = &config.memory.deep_dream;
     let client = ready.storage.client();
-    let (merge, junk, oldest, unjudged, link) = crate::txn::with_client(client, |c| async move {
-        let r = c
-            .query_one(
-                "SELECT count(*) FILTER (WHERE kind = 'merge'), \
-                        count(*) FILTER (WHERE kind = 'junk'), \
-                        min(created_at) FILTER (WHERE kind = 'merge'), \
-                        min(created_at) FILTER (WHERE kind = 'merge' \
-                                                AND judge_verdict IS NULL) \
-                 FROM entity_proposals WHERE status = 'pending'",
-                &[],
-            )
-            .await?;
-        let link: i64 = c
-            .query_one(
-                "SELECT count(*) FROM edge_proposals WHERE status = 'pending'",
-                &[],
-            )
-            .await?
-            .get(0);
-        Ok::<_, tokio_postgres::Error>((
-            r.get::<_, i64>(0),
-            r.get::<_, i64>(1),
-            r.get::<_, Option<f64>>(2),
-            r.get::<_, Option<f64>>(3),
-            link,
-        ))
+    let rows = crate::txn::with_client(client, |c| async move {
+        c.query(
+            "SELECT kind, count(*), min(created_at), \
+                    min(created_at) FILTER (WHERE judge_verdict IS NULL) \
+             FROM entity_proposals WHERE status = 'pending' GROUP BY kind \
+             UNION ALL \
+             SELECT 'link', count(*), min(created_at), \
+                    min(created_at) FILTER (WHERE judge_verdict IS NULL) \
+             FROM edge_proposals WHERE status = 'pending'",
+            &[],
+        )
+        .await
     })
     .await
     .map_err(|e| format!("{}: {e}", "OperationalError"))?;
     let age = |ts: Option<f64>| ts.map(|t| py_round((now - t).max(0.0) / 86400.0, 2));
-    let (age_v, unjudged_age) = (age(oldest), age(unjudged));
+    let queues = ["merge", "link", "junk"].map(|name| {
+        let row = rows.iter().find(|r| r.get::<_, String>(0) == name);
+        ReviewQueue {
+            name,
+            pending: row.map_or(0, |r| r.get(1)),
+            oldest_days: age(row.and_then(|r| r.get(2))),
+            unjudged_days: age(row.and_then(|r| r.get(3))),
+        }
+    });
+    let mut over: Vec<&str> = Vec::new();
     let mut reasons: Vec<String> = Vec::new();
-    if cfg.review_queue_alert_pending != 0 && merge >= cfg.review_queue_alert_pending {
-        reasons.push(format!(
-            "{merge} merge proposals pending (alert at {})",
-            cfg.review_queue_alert_pending
-        ));
+    for q in &queues {
+        let why = q.reasons(cfg);
+        if !why.is_empty() {
+            over.push(q.name);
+        }
+        reasons.extend(why);
     }
-    let draining = cfg.judges_enabled && matches!(cfg.judge_mode.as_str(), "auto-reject" | "auto");
-    let (judges, judge) = review_queue_judges(cfg);
-    let waited = if draining { unjudged_age } else { age_v };
-    if cfg.review_queue_alert_age_days != 0.0
-        && let Some(waited) = waited
-        && waited >= cfg.review_queue_alert_age_days
-        && merge >= cfg.review_queue_alert_min_pending
-    {
-        let what = if draining {
-            "unjudged merge proposal"
-        } else {
-            "pending merge proposal"
-        };
-        reasons.push(format!(
-            "oldest {what} {waited:.0} days old ({merge} pending) while the merge judge is {judge}"
-        ));
-    }
+    let failing = ready.dream_run.judge_failures.failing();
+    reasons.extend(super::judge_health::reasons(&failing));
+    let [merge, link, junk] = &queues;
     let agreement = if include_agreement {
         Some(
             super::judge_agreement::judge_agreement(
@@ -769,34 +751,103 @@ async fn review_queue_inner(
     let mut out = Map::new();
     out.insert(
         "pending".into(),
-        json!({"merge": merge, "junk": junk, "link": link}),
+        json!({"merge": merge.pending, "junk": junk.pending, "link": link.pending}),
     );
-    out.insert("oldest_merge_age_days".into(), json!(age_v));
-    out.insert("oldest_unjudged_merge_age_days".into(), json!(unjudged_age));
-    out.insert("judges".into(), Value::Object(judges));
+    out.insert("oldest_merge_age_days".into(), json!(merge.oldest_days));
+    out.insert(
+        "oldest_unjudged_merge_age_days".into(),
+        json!(merge.unjudged_days),
+    );
+    out.insert("oldest_link_age_days".into(), json!(link.oldest_days));
+    out.insert("oldest_junk_age_days".into(), json!(junk.oldest_days));
+    out.insert("judges".into(), Value::Object(review_queue_judges(cfg)));
+    out.insert("judge_failures".into(), super::judge_health::view(&failing));
     if let Some(agreement) = agreement {
         out.insert("judge_agreement".into(), agreement);
     }
     out.insert(
         "attention".into(),
-        json!({"needed": !reasons.is_empty(), "reasons": reasons}),
+        json!({"needed": !reasons.is_empty(), "reasons": reasons, "queues": over}),
     );
     Ok(Value::Object(out))
 }
 
+/// One review queue as the status sees it.
+struct ReviewQueue {
+    name: &'static str,
+    pending: i64,
+    oldest_days: Option<f64>,
+    /// The age of the oldest proposal with no first verdict.
+    unjudged_days: Option<f64>,
+}
+
+impl ReviewQueue {
+    /// Whether this queue's judge applies verdicts by itself, and its
+    /// configured mode as a reason names it.
+    fn judge(&self, cfg: &crate::config::DeepDreamConfig) -> (bool, String) {
+        let (applies, key) = match self.name {
+            "merge" => (
+                matches!(cfg.judge_mode.as_str(), "auto-reject" | "auto"),
+                "judge_mode",
+            ),
+            "link" => (cfg.link_judge_mode == "auto", "link_judge_mode"),
+            _ => (cfg.junk_judge_mode == "auto", "junk_judge_mode"),
+        };
+        if cfg.judges_enabled {
+            (applies, crate::pyjson::py_str(&cfg.as_dict[key]))
+        } else {
+            (false, "disabled (judges_enabled false)".into())
+        }
+    }
+
+    /// Why this queue needs a person: too many proposals, or enough of them
+    /// with one waiting too long, whether or not a judge has voted on it. A
+    /// judge that applies verdicts leaves what it is unsure of for a person,
+    /// so a voted proposal waits as really as an unjudged one (#1517).
+    fn reasons(&self, cfg: &crate::config::DeepDreamConfig) -> Vec<String> {
+        let (name, n) = (self.name, self.pending);
+        let mut out = Vec::new();
+        if cfg.review_queue_alert_pending != 0 && n >= cfg.review_queue_alert_pending {
+            out.push(format!(
+                "{n} {name} proposals pending (alert at {})",
+                cfg.review_queue_alert_pending
+            ));
+        }
+        let limit = cfg.review_queue_alert_age_days;
+        if limit == 0.0 || n < cfg.review_queue_alert_min_pending {
+            return out;
+        }
+        let (applies, judge) = self.judge(cfg);
+        let late = |days: Option<f64>| days.filter(|d| *d >= limit);
+        if applies && let Some(days) = late(self.unjudged_days) {
+            out.push(format!(
+                "oldest unjudged {name} proposal {days:.0} days old ({n} pending) while the \
+                 {name} judge is {judge}"
+            ));
+        } else if let Some(days) = late(self.oldest_days) {
+            out.push(if applies {
+                format!(
+                    "oldest pending {name} proposal {days:.0} days old ({n} pending): the {name} \
+                     judge has voted on it and left it for a person"
+                )
+            } else {
+                format!(
+                    "oldest pending {name} proposal {days:.0} days old ({n} pending) while the \
+                     {name} judge is {judge}"
+                )
+            });
+        }
+        out
+    }
+}
+
 /// The operational modes are strings; status retains Python's configured
 /// values (including YAML False) rather than reporting the effective mode.
-fn review_queue_judges(cfg: &crate::config::DeepDreamConfig) -> (Map<String, Value>, String) {
-    let judges = JUDGE_FIELDS
+fn review_queue_judges(cfg: &crate::config::DeepDreamConfig) -> Map<String, Value> {
+    JUDGE_FIELDS
         .into_iter()
         .map(|key| (key.into(), cfg.as_dict[key].clone()))
-        .collect();
-    let judge = if cfg.judges_enabled {
-        crate::pyjson::py_str(&cfg.as_dict["judge_mode"])
-    } else {
-        "disabled (judges_enabled false)".into()
-    };
-    (judges, judge)
+        .collect()
 }
 
 /// `dream_status` (`service_dream.py:3035-3118`).
@@ -1098,9 +1149,19 @@ mod yaml_mode_tests {
                 .as_dict
                 .insert(key.into(), serde_json::Value::Bool(false));
         }
-        let (judges, text) = super::review_queue_judges(&config);
+        let judges = super::review_queue_judges(&config);
         assert_eq!(judges["judge_mode"], serde_json::Value::Bool(false));
         assert_eq!(judges["link_judge_mode"], serde_json::Value::Bool(false));
-        assert_eq!(text, "False");
+        let queue = super::ReviewQueue {
+            name: "merge",
+            pending: 0,
+            oldest_days: None,
+            unjudged_days: None,
+        };
+        assert_eq!(queue.judge(&config), (false, "False".into()));
     }
 }
+
+#[cfg(test)]
+#[path = "review_queue_tests.rs"]
+mod review_queue_tests;

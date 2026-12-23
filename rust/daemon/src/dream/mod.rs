@@ -11,6 +11,7 @@ pub mod flight;
 pub mod gates;
 pub mod judge;
 pub mod judge_agreement;
+pub mod judge_health;
 pub mod lessons;
 pub mod members_hint;
 pub mod prompts;

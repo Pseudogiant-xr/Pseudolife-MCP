@@ -94,6 +94,8 @@ pub struct RunState {
     pub notify_lock: tokio::sync::Mutex<()>,
     /// `_last_dream_extractor`: `{which, base_url, at}`.
     pub last_dream_extractor: Mutex<Option<Value>>,
+    /// Which review judges failed their last sweeps (#1517).
+    pub judge_failures: super::judge_health::JudgeFailures,
     /// `_lesson_signal_cursor`: where the next capped lesson batch starts.
     pub(super) lesson_cursor: Mutex<Option<(f64, i64)>>,
     /// `_lesson_selected_cursor`: the last signal the latest selection took.
@@ -3024,7 +3026,7 @@ mod stall_probe_tests;
 
 #[cfg(test)]
 #[path = "preimage_tests.rs"]
-mod preimage_tests;
+pub(super) mod preimage_tests;
 
 #[cfg(test)]
 #[path = "members_hint_tests.rs"]
