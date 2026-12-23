@@ -41,7 +41,11 @@ fn daemon(label: &str, yaml: &str) -> Daemon {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("config.yaml"), yaml).unwrap();
-    let dsn = "postgresql://unused@127.0.0.1:1/pl_cf_unused".to_string();
+    // Refused before a connection is tried (`sslmode` has no such value). On
+    // hosted Windows a refused connection takes about two seconds, and the
+    // judges' 57 attempts took one test 118 to 120 s, the limit a test has
+    // there (20 runs, 24 December 2026).
+    let dsn = "postgresql://unused@127.0.0.1:1/pl_cf_unused?sslmode=none".to_string();
     let svc = Arc::new(Service::new(
         loaded(&dir),
         DaemonEnv::from_env(&|_| None).unwrap(),
