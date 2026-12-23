@@ -6286,12 +6286,12 @@ Step C drains. It carries:
   (`consecutive`), the last error and when (`last_error`,
   `last_error_at`), and for a refused reply what to change (`next_step`).
   A second or third opinion that fails counts for its judge, and
-  `last_error` says which. An error that repeats a short key is only in the
-  daemon log. A sweep without an error clears it, and so does
-  a daemon restart;
-- `attention: {needed, reasons, queues, voted}`, where `queues` names the
-  ones that wait too long or hold too much, and `voted` those among them
-  whose judge applies verdicts and has voted on what is late;
+  `last_error` says which. An error that may repeat a key of fewer than 8
+  characters shows only its HTTP status; the daemon log has the rest. A
+  sweep without an error clears it, and so does a daemon restart;
+- `attention: {needed, reasons, queues, seen}`, where `queues` names the
+  ones that wait too long or hold too much, and `seen` those among them
+  whose judge applies verdicts and has been through what is late;
 - since schema v56, `judge_agreement`.
 
 **`judge_agreement`** is how often each recorded judge vote agreed with the
@@ -6362,12 +6362,12 @@ any of them holds (`review_queue_alert_pending: 0` turns the first off,
 - at least `review_queue_alert_min_pending` (default 100) proposals wait in
   a queue and one of them has waited longer than
   `review_queue_alert_age_days` (default 14), whether or not a judge has
-  voted on it. The reason says which it is: a judge that applies verdicts
-  (`auto-reject` / `auto` for merges, `auto` for links and junk) but has no
-  vote on it, because it does not run, fails, has not come to it yet, or
-  has to vote again after its model or policy changed; one that voted
-  without settling it, so that it waits for a further opinion or a person;
-  or a judge that is `off` or in `shadow`;
+  seen it. The reason says which it is: a judge that applies verdicts
+  (`auto-reject` / `auto` for merges, `auto` for links and junk) but has not
+  judged it, because it does not run, fails, has not come to it yet, or
+  has to judge it again after its model or policy changed; one that has
+  seen it without settling it, so that it waits for a further opinion or a
+  person; or a judge that is `off` or in `shadow`;
 - a judge has failed three sweeps in a row. The reason carries its last
   error.
 

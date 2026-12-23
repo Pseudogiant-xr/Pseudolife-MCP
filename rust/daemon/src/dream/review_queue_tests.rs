@@ -40,25 +40,25 @@ fn queue(name: &'static str, pending: i64, oldest: f64, unjudged: Option<f64>) -
 }
 
 #[test]
-fn a_voted_proposal_that_waits_is_a_reason_in_every_queue() {
+fn a_judged_proposal_that_waits_is_a_reason_in_every_queue() {
     for name in ["merge", "link", "junk"] {
         assert_eq!(
             queue(name, 324, 71.0, None).reasons(&applying()),
             [format!(
                 "oldest pending {name} proposal 71 days old (324 pending): the {name} judge has \
-                 voted on it, and it still waits"
+                 seen it, and it still waits"
             )]
         );
     }
 }
 
-/// `attention.voted`: the queues whose judge did its part. One that does not
-/// apply verdicts, or never voted on a late proposal, did not.
+/// `attention.seen`: the queues whose judge did its part. One that does not
+/// apply verdicts, or never came to a late proposal, did not.
 #[test]
-fn a_queue_counts_as_voted_only_when_its_judge_voted_on_what_is_late() {
+fn a_queue_counts_as_seen_only_when_its_judge_saw_what_is_late() {
     let shadow = config(|c| c.judges_enabled = true);
     for name in ["merge", "link", "junk"] {
-        for (oldest, unjudged, voted) in [
+        for (oldest, unjudged, seen) in [
             (71.0, None, true),
             (71.0, Some(2.0), true),
             (71.0, Some(20.0), false),
@@ -66,8 +66,8 @@ fn a_queue_counts_as_voted_only_when_its_judge_voted_on_what_is_late() {
             (2.0, None, true),
         ] {
             let q = queue(name, 900, oldest, unjudged);
-            assert_eq!(q.voted(&applying()), voted, "{name} {oldest} {unjudged:?}");
-            assert!(!q.voted(&shadow), "{name}");
+            assert_eq!(q.seen(&applying()), seen, "{name} {oldest} {unjudged:?}");
+            assert!(!q.seen(&shadow), "{name}");
         }
     }
 }
@@ -140,7 +140,7 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
     let quiet = block().await;
     assert_eq!(
         quiet["attention"],
-        json!({"needed": false, "reasons": [], "queues": [], "voted": []}),
+        json!({"needed": false, "reasons": [], "queues": [], "seen": []}),
         "{quiet}"
     );
     assert_eq!(quiet["judge_failures"], json!({}));
@@ -160,7 +160,7 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
     let merges = block().await;
     assert_eq!(merges["pending"]["merge"], json!(120), "{merges}");
     assert_eq!(merges["attention"]["queues"], json!(["merge"]), "{merges}");
-    assert_eq!(merges["attention"]["voted"], json!(["merge"]), "{merges}");
+    assert_eq!(merges["attention"]["seen"], json!(["merge"]), "{merges}");
     assert_eq!(merges["oldest_unjudged_merge_age_days"], Value::Null);
     assert_eq!(merges["oldest_merge_age_days"], json!(71.0));
 
@@ -175,7 +175,7 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
     .await;
     let links = block().await;
     assert_eq!(links["attention"]["queues"], json!(["link"]), "{links}");
-    assert_eq!(links["attention"]["voted"], json!([]), "{links}");
+    assert_eq!(links["attention"]["seen"], json!([]), "{links}");
     assert_eq!(links["oldest_link_age_days"], json!(40.0));
     assert_eq!(
         links["attention"]["reasons"],

@@ -502,10 +502,10 @@ fn waiting_sentence(
     queues: &[&str],
 ) -> Option<String> {
     let enabled = judges.get("judges_enabled").is_none_or(truthy);
-    let voted = |name: &str| {
+    let seen = |name: &str| {
         block
             .get("attention")
-            .and_then(|a| a.get("voted"))
+            .and_then(|a| a.get("seen"))
             .and_then(Value::as_array)
             .is_some_and(|names| names.iter().any(|n| n == name))
     };
@@ -553,8 +553,8 @@ fn waiting_sentence(
             Some(other) => other.to_string(),
         };
         let applies = mode == "auto" || (*name == "merge" && mode == "auto-reject");
-        modes.push(if voted(name) {
-            format!("{name} judge in {mode} has voted and they still wait")
+        modes.push(if seen(name) {
+            format!("{name} judge in {mode} has seen them and they still wait")
         } else if applies {
             stuck = true;
             format!("{name} judge in {mode} is not clearing it")
@@ -576,7 +576,7 @@ fn waiting_sentence(
     } else if stuck {
         (modes.join(", "), ", or check the judge endpoint")
     } else {
-        // The judges voted: their mode and endpoint are not what is wrong.
+        // The judges ran: their mode and endpoint are not what is wrong.
         (modes.join(", "), "")
     };
     Some(format!(
@@ -1951,7 +1951,7 @@ mod tests {
         let judges = json!({"judges_enabled": true, "judge_mode": "auto-reject",
                             "link_judge_mode": "shadow", "junk_judge_mode": "auto"});
         let block = |queues: Value, failures: Value| {
-            json!({"attention": {"needed": true, "queues": queues, "voted": ["junk"]},
+            json!({"attention": {"needed": true, "queues": queues, "seen": ["junk"]},
                    "judges": judges,
                    "pending": {"merge": 324, "link": 1441, "junk": 101},
                    "oldest_merge_age_days": 71.2, "oldest_link_age_days": 40.0,
@@ -1966,14 +1966,14 @@ mod tests {
             review_queue_line(&block(json!(["merge", "junk"]), json!({}))),
             "Pseudolife-MCP: review queue has 324 merge proposals pending, oldest 71 days and \
              101 junk proposals pending, oldest 15 days; merge judge in auto-reject is not \
-             clearing it, junk judge in auto has voted and they still wait. Run /dream to \
+             clearing it, junk judge in auto has seen them and they still wait. Run /dream to \
              review them, or check the judge endpoint."
         );
-        // Judges that voted have done their part: no endpoint to look at.
+        // Judges that ran have done their part: no endpoint to look at.
         assert_eq!(
             review_queue_line(&block(json!(["junk"]), json!({}))),
             "Pseudolife-MCP: review queue has 101 junk proposals pending, oldest 15 days; junk \
-             judge in auto has voted and they still wait. Run /dream to review them."
+             judge in auto has seen them and they still wait. Run /dream to review them."
         );
         let failures = json!({"merge": {"consecutive": 5, "last_error": "HTTP Error 500"},
                               "link": {"consecutive": 2, "last_error": "HTTP Error 500"}});

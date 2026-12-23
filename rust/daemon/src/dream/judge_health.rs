@@ -50,31 +50,42 @@ pub(crate) fn judge_keys_with(
     keys
 }
 
-/// Whether `text` holds, as a word of its own, one of the `keys` that
-/// `safe_detail_with` leaves in: one so short (`MIN_KEY_CHARS`) that taking
-/// it out would blank ordinary words, a placeholder such as `EMPTY` above
-/// all. It can be a real key too, so such a text is not quoted at all.
-fn holds_short_key(text: &str, keys: &[String]) -> bool {
-    let inside = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+/// Whether `text` may hold one of the `keys` that `safe_detail_with` leaves
+/// in: one so short (`MIN_KEY_CHARS`) that taking it out would blank
+/// ordinary words, a placeholder such as `EMPTY` above all. It can be a real
+/// key too, so it is looked for anywhere, inside a word, across a break and
+/// in either case: only letters and digits are compared.
+fn may_hold_short_key(text: &str, keys: &[String]) -> bool {
+    let bare = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let text = bare(text);
     keys.iter()
         .map(|k| k.trim())
         .filter(|k| !k.is_empty() && k.chars().count() < super::stall_text::MIN_KEY_CHARS)
-        .any(|k| {
-            text.match_indices(k).any(|(at, _)| {
-                !inside(text[..at].chars().next_back())
-                    && !inside(text[at + k.len()..].chars().next())
-            })
-        })
+        .any(|k| text.contains(&bare(k)))
 }
 
 /// An error as the record keeps it: the stall record's scrubbing of an
-/// endpoint's words (no key, no path, one line), or the daemon's own words
-/// where that cannot take a key out.
+/// endpoint's words (no key, no path, one line). Where that could leave a
+/// key in, none of those words, only the HTTP status the daemon read.
 fn quoted(text: &str, keys: &[String]) -> String {
-    if holds_short_key(text, keys) {
-        return "an error that repeats a configured key, so only the daemon log has it".into();
+    if !may_hold_short_key(text, keys) {
+        return super::stall_text::safe_detail_with(text, keys).unwrap_or_else(|| "failed".into());
     }
-    super::stall_text::safe_detail_with(text, keys).unwrap_or_else(|| "failed".into())
+    let status = text
+        .split_once("HTTP Error ")
+        .and_then(|(_, rest)| rest.get(..3))
+        .filter(|code| code.bytes().all(|b| b.is_ascii_digit()))
+        .map(|code| format!("HTTP Error {code}"))
+        .filter(|status| !may_hold_short_key(status, keys));
+    format!(
+        "{} (its text may repeat a configured key, so only the daemon log has it)",
+        status.as_deref().unwrap_or("an error")
+    )
 }
 
 #[derive(Default)]
@@ -310,9 +321,9 @@ mod tests {
         assert!(!text.contains("abc"), "{text}");
     }
 
-    /// A key too short to search for: an error that repeats it is not quoted.
-    /// The near misses keep their words: a placeholder key that is only part
-    /// of a word, and an error without the key.
+    /// A key too short to search for: an error that may repeat it, in any
+    /// shape, is not quoted, only its HTTP status is. The near miss, an
+    /// error without the key, keeps its words.
     #[test]
     fn a_short_key_never_reaches_the_record() {
         let f = JudgeFailures::default();
@@ -321,17 +332,35 @@ mod tests {
             f.record("merge", &a, &[key.to_string()], 1.0);
             f.failing()[0].1.last_error.clone()
         };
+        let hidden = "(its text may repeat a configured key, so only the daemon log has it)";
+        // The end of a long line, which the cut would leave half a key of.
+        let long = format!("HTTP Error 401: {} otter7", "word ".repeat(20));
         for error in [
             "HTTP Error 401: no client otter7 here",
             "HTTP Error 401: key=otter7",
-            "otter7",
+            "HTTP Error 401: idotter7end",
+            "HTTP Error 401: OTTER7",
+            "HTTP Error 401: ot\u{200b}ter7",
+            "HTTP Error 401: ot ter7",
+            &long,
         ] {
-            let text = said("otter7", error);
-            assert!(!text.contains("otter7"), "{text}");
-            assert!(text.contains("the daemon log has it"), "{text}");
+            assert_eq!(
+                said("otter7", error),
+                format!("HTTP Error 401 {hidden}"),
+                "{error}"
+            );
         }
-        assert_eq!(said("x", "HTTP Error 500: next"), "HTTP Error 500: next");
-        assert_eq!(said("otter7", "HTTP Error 500"), "HTTP Error 500");
+        for (key, error) in [
+            ("otter7", "judge_merges failed: otter7"),
+            // The status itself is the key.
+            ("401", "HTTP Error 401: no"),
+            ("***", "timed out"),
+        ] {
+            assert_eq!(said(key, error), format!("an error {hidden}"), "{key}");
+        }
+        let plain = "HTTP Error 500: Internal Server Error";
+        assert_eq!(said("otter7", plain), plain);
+        assert_eq!(said("EMPTY", plain), plain);
     }
 
     /// A key with no token shape, echoed in a reason phrase of the endpoint's

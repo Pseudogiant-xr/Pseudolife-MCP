@@ -730,14 +730,14 @@ async fn review_queue_inner(
             unjudged_days: age(row.and_then(|r| r.get(3))),
         }
     });
-    let (mut over, mut voted): (Vec<&str>, Vec<&str>) = Default::default();
+    let (mut over, mut seen): (Vec<&str>, Vec<&str>) = Default::default();
     let mut reasons: Vec<String> = Vec::new();
     for q in &queues {
         let why = q.reasons(cfg);
         if !why.is_empty() {
             over.push(q.name);
-            if q.voted(cfg) {
-                voted.push(q.name);
+            if q.seen(cfg) {
+                seen.push(q.name);
             }
         }
         reasons.extend(why);
@@ -779,7 +779,7 @@ async fn review_queue_inner(
     out.insert(
         "attention".into(),
         json!({"needed": !reasons.is_empty(), "reasons": reasons, "queues": over,
-               "voted": voted}),
+               "seen": seen}),
     );
     Ok(Value::Object(out))
 }
@@ -821,8 +821,10 @@ impl ReviewQueue {
     }
 
     /// Whether the judge did its part here: it applies verdicts by itself
-    /// and has voted on every proposal, or on the ones that are late.
-    fn voted(&self, cfg: &crate::config::DeepDreamConfig) -> bool {
+    /// and has been through every proposal, or through the ones that are
+    /// late. That is less than a vote: a row its reply left out is stamped
+    /// as judged too.
+    fn seen(&self, cfg: &crate::config::DeepDreamConfig) -> bool {
         self.judge(cfg).0
             && (self.unjudged_days.is_none()
                 || (self.late(self.unjudged_days, cfg).is_none()
@@ -830,11 +832,11 @@ impl ReviewQueue {
     }
 
     /// Why this queue needs a person: too many proposals, or enough of them
-    /// with one waiting too long, whether or not a judge has voted on it. A
-    /// vote does not settle every proposal: one the judge is unsure of waits
-    /// for a further opinion or a person, as really as an unjudged one
-    /// (#1517). The reason says no more than that, since a vote alone does
-    /// not show which of the two it waits for.
+    /// with one waiting too long, whether or not a judge has seen it. That
+    /// does not settle every proposal: one the judge is unsure of waits for a
+    /// further opinion or a person, as really as an unjudged one (#1517). The
+    /// reason says no more than that, since these rows do not show which of
+    /// the two it waits for.
     fn reasons(&self, cfg: &crate::config::DeepDreamConfig) -> Vec<String> {
         let (name, n) = (self.name, self.pending);
         let mut out = Vec::new();
@@ -854,7 +856,7 @@ impl ReviewQueue {
             out.push(if applies {
                 format!(
                     "oldest pending {name} proposal {days:.0} days old ({n} pending): the {name} \
-                     judge has voted on it, and it still waits"
+                     judge has seen it, and it still waits"
                 )
             } else {
                 format!(
