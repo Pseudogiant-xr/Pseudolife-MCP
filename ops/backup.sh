@@ -7,6 +7,7 @@
 #
 #   ops/backup.sh                  # dump into <repo>/data/backups
 #   ops/backup.sh --keep-days 30
+#   ops/backup.sh --keep-days 0   # remove every backup a day old or more
 #   ops/backup.sh --mirror-keep 2  # cap the mirror at the newest 2 per kind
 #   ops/backup.sh --accept-row-drop  # rotate despite a held row-count gate
 #   ops/backup.sh --no-rotate      # remove nothing older, here or on the mirror
@@ -23,7 +24,9 @@
 # the primary backup already succeeded and deploys must not abort because a
 # mirror drive is unplugged. --mirror-keep (or PSEUDOLIFE_BACKUP_MIRROR_KEEP)
 # caps the mirror at the newest N files by filename stamp — cloud-synced
-# folders have untrustworthy mtimes and metered space; 0 = age-based.
+# folders have untrustworthy mtimes and metered space; 0 = age-based. This
+# run's copy always stays: beside N dumps with a tag in their name, which sort
+# above it, the mirror holds one more than N.
 set -euo pipefail
 
 CONTAINER="pseudolife-mcp-postgres"
@@ -69,6 +72,10 @@ mkdir -p "$OUT_DIR"
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 out="$OUT_DIR/pseudolife_memory-$stamp.sql.gz"
+# This run's own files, which no rotation below may remove: a negative
+# --keep-days makes them old enough, and a tagged mirror dump sorts above
+# their stamp.
+own="*-$stamp.*"
 
 echo "Dumping $DB from container $CONTAINER -> $out"
 # Dump + compress INSIDE the container, then copy the artifact out (mirrors
@@ -281,7 +288,7 @@ fi
 # already having a bad day. A held row-count gate skips it all, and so does
 # --no-rotate: a restore's safety backup must not remove what it restores.
 if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
-    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) -mtime +"$KEEP_DAYS" -delete
+    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
 fi
 
 # Off-disk mirror (opt-in; --keep-days retention, or newest-N per kind with
@@ -306,12 +313,18 @@ if [ -n "$MIRROR_DIR" ]; then
                 if [ "$MIRROR_KEEP" -gt 0 ]; then
                     ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r \
                         | tail -n +$((MIRROR_KEEP + 1)) | while IFS= read -r f; do
+                            # shellcheck disable=SC2254  # $own is a pattern
+                            case "$f" in $own)
+                                # Not after a failed copy: those dumps may then be the only good ones.
+                                [ "$mirror_ok" -eq 0 ] || echo "Mirror keeps one more than $MIRROR_KEEP: this run's copy, beside $(ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r | head -n "$MIRROR_KEEP" | paste -sd ' ' -) (sorted above it by name; move or delete by hand if not needed)"
+                                continue ;;
+                            esac
                             rm -f "$MIRROR_DIR/$f"
                         done || true
                 fi
             done
             if [ "$MIRROR_KEEP" -eq 0 ]; then
-                find "$MIRROR_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) -mtime +"$KEEP_DAYS" -delete
+                find "$MIRROR_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
             fi
         fi
     else

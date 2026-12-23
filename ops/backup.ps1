@@ -6,6 +6,7 @@
 #
 #   ops\backup.ps1                 # dump into <repo>\data\backups
 #   ops\backup.ps1 -KeepDays 30
+#   ops\backup.ps1 -KeepDays 0    # remove every earlier backup, keep this one
 #   ops\backup.ps1 -MirrorKeep 2   # cap the mirror at the newest 2 per kind
 #   ops\backup.ps1 -AcceptRowDrop  # rotate despite a held row-count gate
 #
@@ -26,7 +27,9 @@ param(
     # the primary backup already succeeded and deploys must not abort
     # because a mirror drive is unplugged.
     [string]$MirrorDir = $env:PSEUDOLIFE_BACKUP_MIRROR,
-    # Keep exactly the newest N files on the MIRROR, by filename stamp — the
+    # Keep the newest N files per kind on the MIRROR, by filename stamp, and
+    # this run's copy even beside N dumps with a tag in their name, which
+    # sort above it (the mirror then holds one more than N) — the
     # mirror is typically a cloud-synced folder (Google Drive etc.) where
     # mtimes are untrustworthy and space is metered. 0 = the primary's
     # age-based KeepDays rotation (the pre-knob behavior).
@@ -56,6 +59,9 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $out = Join-Path $OutDir "pseudolife_memory-$stamp.sql.gz"
+# This run's own files, which no rotation below may remove: -KeepDays 0 makes
+# them old enough, and a tagged mirror dump sorts above their stamp.
+$own = "*-$stamp.*"
 
 # PostgreSQL writes this as the last line of every plain-format dump.
 $dumpMarker = "PostgreSQL database dump complete"
@@ -289,7 +295,7 @@ if ($rotation -ne "held" -and -not $NoRotate) {
     foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_memory-*.sql.gz.part",
                      "pseudolife_state-*.tgz", "pseudolife_manifest-*.json") {
         Get-ChildItem $OutDir -Filter $pat |
-            Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
+            Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
             Remove-Item -Force
     }
 }
@@ -304,6 +310,7 @@ if ($MirrorDir) {
         $artifacts = @($out)
         if (Test-Path $stateOut) { $artifacts += $stateOut }
         $artifacts += $manifestOut
+        $mirrored = $true
         foreach ($a in $artifacts) {
             Copy-Item $a $MirrorDir -Force
             $m = Join-Path $MirrorDir (Split-Path $a -Leaf)
@@ -311,18 +318,25 @@ if ($MirrorDir) {
                 Write-Host "Mirrored to $m"
             } else {
                 Write-Warning "mirror copy missing or size mismatch: $m"
+                $mirrored = $false
             }
         }
         if ($rotation -ne "held" -and -not $NoRotate) {
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
                 if ($MirrorKeep -gt 0) {
-                    Get-ChildItem $MirrorDir -Filter $pat |
-                        Sort-Object Name -Descending | Select-Object -Skip $MirrorKeep |
-                        Remove-Item -Force
+                    $names = @(Get-ChildItem $MirrorDir -Filter $pat | Sort-Object Name -Descending)
+                    $rest = @($names | Select-Object -Skip $MirrorKeep)
+                    # Not after a failed copy: those dumps may then be the only good ones.
+                    if ($mirrored -and $rest.Name -like $own) {
+                        Write-Host ("Mirror keeps one more than ${MirrorKeep}: this run's copy, beside " +
+                            (($names | Select-Object -First $MirrorKeep).Name -join ", ") +
+                            " (sorted above it by name; move or delete by hand if not needed)")
+                    }
+                    $rest | Where-Object { $_.Name -notlike $own } | Remove-Item -Force
                 } else {
                     Get-ChildItem $MirrorDir -Filter $pat |
-                        Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
+                        Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt (Get-Date).AddDays(-$KeepDays) } |
                         Remove-Item -Force
                 }
             }

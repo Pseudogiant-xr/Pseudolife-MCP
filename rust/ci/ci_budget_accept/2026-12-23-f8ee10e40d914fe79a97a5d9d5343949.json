@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "a30da3e21e210d73",
+  "fingerprint": "37de320192f2bd1e",
+  "reason": "Adds tests/test_ops_backup_integrity.py (89 tests) and tests/test_ops_restore_keeps_backups.py (80 tests over 46 script runs) to the lane's pytest call, with Docker stubbed: together about 16 seconds on Linux; estimated under two minutes here. No job, shard, setup step or limit changes."
+}

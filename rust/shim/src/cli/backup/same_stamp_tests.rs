@@ -284,9 +284,19 @@ fn a_backup_directory_written_by_0_27_0_still_rotates_beside_new_backups() {
     all.sort();
     assert_eq!(names(&out), all);
     let cutoff = super::now_seconds() - 7.0 * 86400.0;
-    let pruned = rotate_before(&out, cutoff, true).unwrap();
+    let pruned = rotate_before(&out, cutoff, true, TS).unwrap();
     assert_eq!(pruned, old.map(|name| super::args::join(&out, name)));
+    assert_eq!(names(&out), pair_names());
+    // Even a cutoff in the future (`--keep-days` below 0) spares this run's
+    // pair; the next run's stamp no longer does.
+    let cutoff = super::now_seconds() + 86400.0;
+    assert!(rotate_before(&out, cutoff, true, TS).unwrap().is_empty());
     assert_eq!(names(&out), pair_names());
     assert_eq!(fs::read_to_string(dump.unwrap()).unwrap(), "new");
     assert_eq!(archived_marker(&state), "new");
+    let pruned = rotate_before(&out, cutoff, true, "20261204-023001").unwrap();
+    assert_eq!(
+        pruned,
+        pair_names().map(|name| super::args::join(&out, &name))
+    );
 }

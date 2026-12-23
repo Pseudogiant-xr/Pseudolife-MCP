@@ -404,7 +404,7 @@ fn main(arguments: Vec<OsString>) -> u8 {
         }
         Err(error) => return failed(&error.to_string()),
     };
-    let pruned = match rotate(&bdir, args.keep_days, dump.is_some()) {
+    let pruned = match rotate(&bdir, args.keep_days, dump.is_some(), &ts) {
         Ok(pruned) => pruned,
         Err(error) => return failed(&error.to_string()),
     };
@@ -586,25 +586,33 @@ fn clock_seconds(nanos: i128) -> f64 {
     }
 }
 
-/// `_rotate`: this tool's own files older than `keep_days`, dumps only when
-/// this run produced one.
-fn rotate(bdir: &Path, keep_days: f64, include_dumps: bool) -> io::Result<Vec<PathBuf>> {
+/// This tool's own files older than `keep_days`, dumps only when this run
+/// produced one, and never the files this run wrote (stamped `ts`): a
+/// `keep_days` of 0 or less makes every file old enough, the new ones too.
+fn rotate(bdir: &Path, keep_days: f64, include_dumps: bool, ts: &str) -> io::Result<Vec<PathBuf>> {
     let cutoff = now_seconds() - keep_days * 86400.0;
-    rotate_before(bdir, cutoff, include_dumps)
+    rotate_before(bdir, cutoff, include_dumps, ts)
 }
 
-fn rotate_before(bdir: &Path, cutoff: f64, include_dumps: bool) -> io::Result<Vec<PathBuf>> {
+fn rotate_before(
+    bdir: &Path,
+    cutoff: f64,
+    include_dumps: bool,
+    ts: &str,
+) -> io::Result<Vec<PathBuf>> {
     let mut patterns = vec![(STATE_PREFIX, ".tar.gz")];
     if include_dumps {
         patterns.insert(0, (DUMP_PREFIX, ".sql.gz"));
     }
     let mut pruned = Vec::new();
     for (prefix, suffix) in patterns {
+        let own = format!("{prefix}{ts}{suffix}");
         let mut names = Vec::new();
         for entry in fs::read_dir(bdir)? {
             let name = entry?.file_name();
             if let Some(name) = name.to_str()
                 && glob_matches(name, prefix, suffix)
+                && name != own
             {
                 names.push(name.to_owned());
             }
@@ -676,7 +684,7 @@ mod glob_tests {
         // CPython's clock float equals this file's independently rounded mtime.
         let cutoff = clock_seconds(i128::from(clock));
         let equal_mtime = seconds(fs::metadata(&paths[1]).unwrap().modified().unwrap());
-        let removed = rotate_before(&root, cutoff, false).unwrap();
+        let removed = rotate_before(&root, cutoff, false, "this-run").unwrap();
         let retained = paths[1..].iter().all(|path| path.exists());
         fs::remove_dir_all(root).unwrap();
         assert_eq!(equal_mtime, cutoff);
