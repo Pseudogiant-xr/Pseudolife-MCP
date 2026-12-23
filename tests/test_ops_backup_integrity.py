@@ -169,6 +169,8 @@ OWN_FILES_SCENARIOS: dict[str, tuple[float | str, int | None]] = {
     "own_failed_copy_throws_tagged": (7, 1),
     "own_failed_copy_throws_full_size_tagged": (7, 1),
     "own_failed_copy_throws_gone_tagged": (7, 1),
+    # The same on a mirror without tagged dumps.
+    "own_failed_copy_short_ordinary": (7, 1),
     # The mirror is the backup folder itself.
     "own_same_folder_tagged": (7, 1),
 }
@@ -840,7 +842,15 @@ def test_a_tagged_mirror_dump_does_not_displace_the_new_copy(backup):
     assert earlier == {TAGGED_DUMP}, res.detail()
 
 
-@pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS if "failed_copy" in n])
+def test_a_broken_copy_to_an_ordinary_mirror_is_left_to_2513(backup):
+    """As before this change: the broken piece counts as the newest file."""
+    res, _, mirror = backup("own_failed_copy_short_ordinary")
+    earlier, own = _earlier_and_own(mirror)
+    assert res.returncode == 0 and not earlier and len(own) == 2, res.detail()
+
+
+@pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS
+                                  if "failed_copy" in n and n.endswith("_tagged")])
 def test_a_broken_copy_to_a_full_mirror_costs_no_complete_one(backup, name):
     """The run's own broken pieces go, so the newest file there is a complete
     one, and nothing older goes. The backup folder is not affected."""

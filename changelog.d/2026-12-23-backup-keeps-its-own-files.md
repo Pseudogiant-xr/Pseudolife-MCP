@@ -14,5 +14,4 @@
 - With `-MirrorKeep N` / `--mirror-keep N`, a mirror already holding N dumps
   whose names sort above a date (such as a migration's `pg18cut` dump) lost
   each new copy right after it was reported as mirrored. The new copy now
-  stays, the mirror then holds one more than N, and the script names those
-  dumps.
+  stays, and the mirror then holds one more than N.
