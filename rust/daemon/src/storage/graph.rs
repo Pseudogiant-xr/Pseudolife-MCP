@@ -342,6 +342,95 @@ pub(crate) async fn delete_entity_body(client: &Client, id: i64) -> anyhow::Resu
 
 pub use super::merge_queue::{Guards, MergeCause};
 
+/// Where both entities hold the same edge (`own` end theirs, same relation
+/// and `other` end), the survivor's row takes over the folded one's and the
+/// folded one is deleted (#2280). The rule: after the merge, a forget does
+/// what it would have done to the two edges before it, so it retires the
+/// survivor's edge only when it would have retired both.
+///
+/// - Origin: the stronger, `user` over `action` over anything else over
+///   `agent`, since a forget retires only an `agent` edge. (An upsert ranks
+///   an unknown origin below `agent`; here that would make an edge a forget
+///   never touches forgettable.) Confidence: the higher.
+/// - Evidence: the union. Except where both are `agent` edges and one has no
+///   evidence row: its source is unknown and no forget retires it, so the
+///   survivor's edge keeps no row either, and a `moved` record in
+///   `merge_decisions` names the entries it had (`Fold::unsourced_edge`).
+///
+/// A retired edge on either side joins nothing: its evidence backs a claim
+/// that was withdrawn, and the survivor's row stands as it was.
+async fn join_duplicate_edges(
+    tx: &Client,
+    from: i64,
+    into: i64,
+    own: &str,
+    other: &str,
+    fold: &super::merge_queue::Fold<'_>,
+) -> anyhow::Result<()> {
+    let twins =
+        format!("f.{own}=$1 AND t.{own}=$2 AND t.relation=f.relation AND t.{other}=f.{other}");
+    let live = "f.superseded_at IS NULL AND t.superseded_at IS NULL";
+    let rows = |edge: &str| format!("SELECT entry_id FROM edge_evidence WHERE edge_id={edge}.id");
+    let unknown = format!(
+        "f.origin='agent' AND t.origin='agent' AND (EXISTS({f}) <> EXISTS({t}))",
+        f = rows("f"),
+        t = rows("t")
+    );
+    let unsourced = tx
+        .query(
+            &format!(
+                "SELECT t.id,f.id,ARRAY({t} UNION {f} ORDER BY 1),EXISTS({t}) \
+                 FROM edges f JOIN edges t ON {twins} WHERE {live} AND {unknown} ORDER BY t.id",
+                f = rows("f"),
+                t = rows("t")
+            ),
+            &[&from, &into],
+        )
+        .await?;
+    for r in &unsourced {
+        let (kept, folded): (i64, i64) = (r.get(0), r.get(1));
+        let without = if r.get(3) { folded } else { kept };
+        fold.unsourced_edge(kept, folded, without, &r.get::<_, Vec<i64>>(2))
+            .await?;
+        tx.execute(
+            "DELETE FROM edge_evidence WHERE edge_id IN ($1,$2)",
+            &[&kept, &folded],
+        )
+        .await?;
+    }
+    tx.execute(
+        &format!(
+            "INSERT INTO edge_evidence(edge_id,entry_id) SELECT t.id,v.entry_id \
+             FROM edges f JOIN edges t ON {twins} JOIN edge_evidence v ON v.edge_id=f.id \
+             WHERE {live} ON CONFLICT DO NOTHING"
+        ),
+        &[&from, &into],
+    )
+    .await?;
+    let rank = |edge: &str| {
+        format!(
+            "CASE {edge}.origin WHEN 'user' THEN 3 WHEN 'action' THEN 2 WHEN 'agent' THEN 0 ELSE 1 END"
+        )
+    };
+    tx.execute(
+        &format!(
+            "UPDATE edges t SET confidence=GREATEST(t.confidence,f.confidence),\
+             origin=CASE WHEN {f}>{t} THEN f.origin ELSE t.origin END \
+             FROM edges f WHERE {twins} AND {live}",
+            f = rank("f"),
+            t = rank("t")
+        ),
+        &[&from, &into],
+    )
+    .await?;
+    tx.execute(
+        &format!("DELETE FROM edges f USING edges t WHERE {twins}"),
+        &[&from, &into],
+    )
+    .await?;
+    Ok(())
+}
+
 /// Fold `from` into `into`: its edges, facts, lessons, aliases, sources and
 /// review proposals move to `into` (proposals that cannot move are closed
 /// with a decision row naming `cause`), then `from` is deleted.
@@ -367,16 +456,18 @@ pub(crate) async fn merge_entity_body(
         return Ok(false);
     }
     // Before the delete below: both proposal tables CASCADE from entities.
-    super::merge_queue::rehome(tx, from, into, cause).await?;
-    for sql in [
-        "DELETE FROM edges f WHERE f.src_id=$1 AND EXISTS(SELECT 1 FROM edges t WHERE t.src_id=$2 AND t.relation=f.relation AND t.dst_id=f.dst_id)",
-        "DELETE FROM edges f WHERE f.dst_id=$1 AND EXISTS(SELECT 1 FROM edges t WHERE t.dst_id=$2 AND t.relation=f.relation AND t.src_id=f.src_id)",
-        "DELETE FROM edges WHERE (src_id=$1 AND dst_id=$2) OR (src_id=$2 AND dst_id=$1)",
-    ] {
-        tx.execute(sql, &[&from, &into]).await?;
+    let fold = super::merge_queue::rehome(tx, from, into, cause).await?;
+    // Edges between the two and the folded entity's own loop would become
+    // loops on the survivor. They go first, so each pair of duplicates below
+    // has one other end outside the fold and is in exactly one pair.
+    tx.execute(
+        "DELETE FROM edges WHERE (src_id=$1 AND dst_id IN ($1,$2)) OR (src_id=$2 AND dst_id=$1)",
+        &[&from, &into],
+    )
+    .await?;
+    for (own, other) in [("src_id", "dst_id"), ("dst_id", "src_id")] {
+        join_duplicate_edges(tx, from, into, own, other, &fold).await?;
     }
-    tx.execute("DELETE FROM edges WHERE src_id=$1 AND dst_id=$1", &[&from])
-        .await?;
     tx.execute(
         "UPDATE edges SET src_id=$1 WHERE src_id=$2",
         &[&into, &from],
