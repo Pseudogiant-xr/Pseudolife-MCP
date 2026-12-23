@@ -607,10 +607,11 @@ A shorter value, from the dream or from `memory_fact_set`, that repeats
 most of the current value's words counts as such an echo and keeps the
 current value. It does not count when it adds or drops a number (in digits
 or in words, such as "six months" to "nine months"), a date, a time unit, a
-frequency or a measurement unit, adds a quantifier, comparative, state,
+frequency or a measurement unit, says these in another order (2026-12-11 for
+2026-11-12, "2-1" for "1-2"), adds a quantifier, comparative, state,
 tense or modal word or a new name, or carries a negation: then it is a correction and supersedes or parks like any
-other new value. The rule compares words, not their order, so a correction
-that only reorders the same words ("from Sydney to Melbourne") is still an
+other new value. The order of any other words is not compared, so a
+correction that only reorders those ("from Sydney to Melbourne") is still an
 echo.
 
 A write may only *supersede* a slot whose current value is backed by an

@@ -171,6 +171,56 @@ fn measured_key(t: &str) -> Option<&str> {
     .then_some(t)
 }
 
+/// The measured keys of `s` as it states them, in groups. Number tokens with
+/// nothing but one character or unspaced punctuation between them are one
+/// number ("2026-12-11", "2-1", "1.2.2", "one hundred one") and one group;
+/// every other key is a group of its own.
+fn measured_groups(s: &str) -> Vec<Vec<&str>> {
+    let numeric =
+        |t: &str| t.bytes().any(|b| b.is_ascii_digit()) || ECHO_QUANTITY_WORDS.contains(&t);
+    let mut groups: Vec<Vec<&str>> = Vec::new();
+    let (mut rest, mut after_number) = (s, false);
+    while let Some(start) = rest.find(|c: char| c.is_ascii_alphanumeric()) {
+        let (gap, tail) = rest.split_at(start);
+        let end = tail
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(tail.len());
+        let (token, next) = tail.split_at(end);
+        let number = numeric(token);
+        if let Some(key) = measured_key(token) {
+            let joined = after_number
+                && number
+                && (gap.chars().count() == 1 || !gap.contains(char::is_whitespace));
+            match groups.last_mut().filter(|_| joined) {
+                Some(group) => group.push(key),
+                None => groups.push(vec![key]),
+            }
+        }
+        (rest, after_number) = (next, number);
+    }
+    groups
+}
+
+/// Whether `new` holds `cur`'s measured keys in `cur`'s order, so that a
+/// date or a score whose parts change places is a change (#2357). `cur` may
+/// say a group again that `new` says once ("room 5 on floor 5" for "room
+/// 5"); the first time it says one, and any part of a longer number, `new`
+/// must say it too.
+fn same_measures_in_order(new: &str, cur: &str) -> bool {
+    let new = measured_groups(new).concat();
+    let mut rest = new.as_slice();
+    let mut said = std::collections::BTreeSet::new();
+    for group in measured_groups(cur) {
+        if let Some(tail) = rest.strip_prefix(group.as_slice()) {
+            rest = tail;
+        } else if !said.contains(&group) {
+            return false;
+        }
+        said.insert(group);
+    }
+    rest.is_empty()
+}
+
 /// A negating contraction ("doesn't"): "n't", with either the ASCII or the
 /// typographic apostrophe, not followed by a letter or digit. Tokenising
 /// would leave a bare `t`, which an initial ("T. Rex") leaves too.
@@ -220,11 +270,11 @@ fn stem4(t: &str) -> Option<&str> {
 /// `_is_compression_echo` (`cortex.py:97`): `new` is a strictly shorter
 /// restatement whose tokens (at least three) are nearly all in `cur`, with
 /// no negator on either side, and that changes no value: the two hold the
-/// same quantities and measure words (a spelled cardinal matching its
-/// digits), and `new` adds no other value word and no name. Python checked
-/// only for a novel digit-bearing token, so a correction that spelled its
-/// number ("six months" to "nine months") was confirmed and the old value
-/// kept (#1924).
+/// same quantities and measure words in the same order (a spelled cardinal
+/// matching its digits), and `new` adds no other value word and no name.
+/// Python checked only for a novel digit-bearing token, so a correction that
+/// spelled its number ("six months" to "nine months") was confirmed and the
+/// old value kept (#1924).
 pub fn is_compression_echo(new: &str, cur: &str) -> bool {
     let (ns, cs) = (norm_value(new), norm_value(cur));
     if ns.is_empty() || ns.chars().count() >= cs.chars().count() {
@@ -244,17 +294,11 @@ pub fn is_compression_echo(new: &str, cur: &str) -> bool {
     {
         return false;
     }
-    let keys = |ts: &std::collections::BTreeSet<&str>| -> std::collections::BTreeSet<String> {
-        ts.iter()
-            .filter_map(|t| measured_key(t))
-            .map(str::to_string)
-            .collect()
-    };
     let cur_words: Vec<&str> = cs
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())
         .collect();
-    if keys(&nt) != keys(&ct)
+    if !same_measures_in_order(&ns, &cs)
         || nt.difference(&ct).any(|t| ECHO_VALUE_WORDS.contains(t))
         || adds_name(new.trim(), &ct, &cur_words)
     {
@@ -1643,11 +1687,10 @@ mod tests {
         }
     }
 
-    /// A shorter value that moves its numbers changes the fact: swapped
-    /// date parts or score digits are not an echo. RED on master (the keys
-    /// compare as sets); found in the #2285 review, fixed separately.
+    /// A shorter value that moves its numbers changes the fact: swapped date
+    /// parts or score digits are not an echo (#2357). The keys compared as
+    /// sets, so each pair here was confirmed and the old value kept.
     #[test]
-    #[ignore = "is_compression_echo compares measured keys as sets; fix tracked in #2357"]
     fn a_shorter_value_that_reorders_its_numbers_is_not_an_echo() {
         for (new, cur) in [
             (
@@ -1658,8 +1701,153 @@ mod tests {
                 "Lost to Chelsea 1-2 at home",
                 "Lost to Chelsea 2-1 at home last season",
             ),
+            (
+                "Runs 10 km in 5 minutes",
+                "Runs 5 km in 10 minutes along the river",
+            ),
+            (
+                "Works from Friday to Monday",
+                "Works from Monday to Friday at the clinic",
+            ),
+            (
+                "Stays ten nights in room two",
+                "Stays two nights in room ten by the lift",
+            ),
+            // The longer value says one of the moved numbers again.
+            (
+                "Lost to Chelsea 1-2 at home",
+                "Lost to Chelsea 2-1 at home with 2 injured",
+            ),
+            (
+                "Runs 10 km in 5 minutes",
+                "Runs 5 km in 10 minutes, then rests 5 minutes",
+            ),
+            // The same numbers, but another one of them twice.
+            (
+                "Pinned to release 1.2.2 here",
+                "Pinned to release 1.1.2 here for now",
+            ),
+            (
+                "The daemon runs build 3.0.0.1",
+                "The daemon runs on build 3.0.1.1 in the lab",
+            ),
+            // One number longer or shorter by a part it already has.
+            (
+                "Pinned to release 1.2 here",
+                "Pinned to release 1.2.2 here for now",
+            ),
+            (
+                "Budget is one hundred dollars",
+                "Budget is one hundred and one dollars in total",
+            ),
+            (
+                "Budget is 1 000 dollars",
+                "Budget is 1 000 000 dollars in total",
+            ),
+            // A number the current value has once, stated a second time.
+            (
+                "Alice sits at desk 5 on floor 5",
+                "Alice sits at desk 5 on the floor by the window",
+            ),
         ] {
             assert!(!is_compression_echo(new, cur), "{new:?} vs {cur:?}");
+        }
+    }
+
+    /// The near misses of the ordered comparison: the same numbers in the
+    /// same places stay an echo, also when one of them is repeated.
+    #[test]
+    fn a_shorter_value_with_its_numbers_in_place_stays_an_echo() {
+        for (new, cur) in [
+            (
+                "Meeting due 2026-11-12",
+                "Meeting is due on 2026-11-12 please",
+            ),
+            (
+                "Lost to Chelsea 2-1 at home",
+                "Lost to Chelsea 2-1 at home in the rain",
+            ),
+            (
+                "Runs 5 km in ten minutes",
+                "Runs 5 km in 10 minutes along the river",
+            ),
+            // Another way to write the same numbers.
+            (
+                "Meeting due 2026/11/12",
+                "Meeting is due on 2026-11-12 please",
+            ),
+            (
+                "Trip takes 5-10 minutes",
+                "Trip takes 5 to 10 minutes by tram",
+            ),
+            (
+                "Trip takes 5 to 10 minutes",
+                "Trip takes about 5-10 minutes by tram, we think",
+            ),
+            // A number both values repeat.
+            (
+                "Drew 2-2 with Chelsea at home",
+                "Drew 2-2 with Chelsea at home in the rain",
+            ),
+            (
+                "Alice sits at desk 5 on floor 5",
+                "Alice sits at desk 5 on floor 5 by the window",
+            ),
+            // A number only the longer value repeats.
+            (
+                "Alice sits at desk 5",
+                "Alice sits at desk 5, near the lift on floor 5",
+            ),
+            (
+                "Meeting due 2026-11-12",
+                "Meeting is due 2026-11-12, so book the room for 2026-11-12",
+            ),
+            (
+                "Runs 5 km on Monday and Friday",
+                "Runs 5 km on Monday and 5 km on Friday",
+            ),
+        ] {
+            assert!(is_compression_echo(new, cur), "{new:?} vs {cur:?}");
+        }
+    }
+
+    /// Order decides, not meaning: a shorter value that names the same day
+    /// and hour the other way round replaces the longer one, which stays in
+    /// the slot's history.
+    #[test]
+    fn a_shorter_value_that_only_moves_a_date_phrase_is_not_an_echo() {
+        for (new, cur) in [
+            (
+                "Standup at 9 on Monday",
+                "Standup is on Monday at 9 in the big room",
+            ),
+            (
+                "Due December 11, 2026",
+                "Due on 11 December 2026 at the office",
+            ),
+        ] {
+            assert!(!is_compression_echo(new, cur), "{new:?} vs {cur:?}");
+        }
+    }
+
+    #[test]
+    fn a_shorter_correction_that_swaps_a_date_supersedes() {
+        let old = "Meeting is due on 2026-11-12 please";
+        for (new, action, reason) in [
+            ("Meeting due 2026-12-11", "superseded", "newer_wins"),
+            ("Meeting due 2026-11-12", "confirmed", "compression_echo"),
+        ] {
+            let mut s = CortexStore::default();
+            s.write_fact(&write("team", "meeting", old, "user", 0.9, 1.0))
+                .unwrap();
+            let r = s
+                .write_fact(&write("team", "meeting", new, "user", 0.9, 2.0))
+                .unwrap();
+            assert_eq!(r.action, action, "{new}");
+            let kept = if action == "superseded" { new } else { old };
+            assert_eq!(s.lookup("team", "meeting").unwrap().value, kept);
+            let reasons: Vec<String> = log_reasons(&s).into_iter().map(|(_, r)| r).collect();
+            assert_eq!(reasons, [reason], "{new}");
         }
     }
 
