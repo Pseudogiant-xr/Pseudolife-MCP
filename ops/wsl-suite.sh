@@ -880,30 +880,40 @@ PSEUDOLIFE_SUITE_RUN_ID="$(cat /proc/sys/kernel/random/uuid 2>/dev/null \
     || printf '%s-%s-%s' "$$" "$RANDOM" "$(date +%s%N)")"
 export PSEUDOLIFE_SUITE_RUN_ID
 
+# Sets `fields` to /proc/$1/stat from its third field (the state) on, past
+# the command name, which may hold spaces; to nothing when $1 has gone.
+read_stat() {
+    local line=""
+    IFS= read -r -d '' line 2>/dev/null < "/proc/$1/stat"
+    fields=(${line##*) })
+}
+
 # Whether process $1 carries this run's marker: 0 yes, 1 no, 2 not to be told
-# yet. Inside exec a process has its new memory but no environment there for a
-# moment, so one that reads empty and still has memory is asked again (247 of
-# 400 detached children showed that moment, 24 December 2026); a zombie or a
-# kernel thread has none. Reads /proc without forking, so no helper of the
-# sweep's own carries the marker while it scans.
+# yet. While a process starts another program (exec), its old memory goes and
+# the new one has no environment at first, so a read finds nothing or stops
+# half-way (24 December 2026: 247 of 400 detached children read empty once,
+# 102 of 300 were cut short). A "no" is certain only if the environment has an
+# address (fields 50 and 51) and still the one it had before the read. A
+# zombie or a kernel thread has no memory (field 23). Reads /proc without
+# forking, so no helper of the sweep's own carries the marker while it scans.
 carries_marker() {
-    local entry stat="" empty=1 marker="PSEUDOLIFE_SUITE_RUN_ID=$PSEUDOLIFE_SUITE_RUN_ID"
+    local entry at marker="PSEUDOLIFE_SUITE_RUN_ID=$PSEUDOLIFE_SUITE_RUN_ID"
+    local -a fields=()
+    read_stat "$1"
+    at="${fields[47]:-0}"
+    # The loop fails only if the environment does not open: the process has
+    # gone, or is one this user may not look into.
     while IFS= read -r -d '' entry; do
-        [[ "$entry" == "$marker" ]] && return 0
-        empty=0
-    done 2>/dev/null < "/proc/$1/environ"
-    (( empty )) || return 1
-    IFS= read -r -d '' stat 2>/dev/null < "/proc/$1/stat"
-    # Past the command name, which may hold spaces: the state is field 3 and
-    # the memory size field 23.
-    local -a fields=(${stat##*) })
-    [[ "${fields[20]:-0}" != 0 ]] && return 2
-    return 1
+        if [[ "$entry" == "$marker" ]]; then return 0; fi
+    done 2>/dev/null < "/proc/$1/environ" || return 1
+    read_stat "$1"
+    [[ "${fields[20]:-0}" == 0 ]] && return 1
+    [[ "${fields[48]:-0}" != 0 && "${fields[47]}" == "$at" ]] && return 1
+    return 2
 }
 
 # Sets `left` to every other process carrying this run's marker. One that
-# cannot be told yet is asked again for about a second; a process started
-# with no environment at all stays untold and is left alone.
+# cannot be told yet is asked again for about a second.
 find_leftovers() {
     local dir pid try
     local -a ask=() untold=()
@@ -927,13 +937,28 @@ find_leftovers() {
     done
 }
 
+# Sends signal $1 to each of the other arguments that carries the marker at
+# that moment: one may have exited since the look, and its pid been reused.
+signal_marked() {
+    local pid try
+    for pid in "${@:2}"; do
+        for try in {1..20}; do
+            carries_marker "$pid"
+            case $? in
+                0) kill "-$1" "$pid" 2>/dev/null; break ;;
+                1) break ;;
+            esac
+            sleep 0.05
+        done
+    done
+}
+
 # Stops every other process carrying this run's marker; does nothing where
 # there is no /proc (macOS). It runs as the EXIT trap, so neither a failed
 # command nor a closed stderr (the run's reader gone) nor a second signal
 # may cut it short: the leftovers are signalled before anything is printed.
-# A pid is checked for the marker again before SIGKILL, in case it exited
-# and the pid was reused. It looks again after stopping some, because one of
-# them may have started another while the first look went on.
+# After stopping some it looks again, three looks in all, because one of them
+# may have started another while the first look went on.
 stop_leftovers() {
     set +e
     trap '' HUP INT TERM PIPE
@@ -943,7 +968,7 @@ stop_leftovers() {
     for round in 1 2 3; do
         find_leftovers
         (( ${#left[@]} )) || return 0
-        kill -TERM "${left[@]}" 2>/dev/null
+        signal_marked TERM "${left[@]}"
         echo "wsl-suite: the run left ${#left[@]} process(es) behind; stopping them:" >&2
         for pid in "${left[@]}"; do
             echo "  $pid $(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | cut -c1-200)" >&2
@@ -951,12 +976,13 @@ stop_leftovers() {
         for _ in 1 2 3 4 5 6 7 8 9 10; do
             alive=()
             for pid in "${left[@]}"; do
-                carries_marker "$pid" && alive+=("$pid")
+                carries_marker "$pid"
+                (( $? == 1 )) || alive+=("$pid")
             done
             (( ${#alive[@]} )) || continue 2
             sleep 1
         done
-        kill -KILL "${alive[@]}" 2>/dev/null
+        signal_marked KILL "${alive[@]}"
     done
 }
 
