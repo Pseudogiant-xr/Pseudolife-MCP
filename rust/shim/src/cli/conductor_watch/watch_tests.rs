@@ -9,6 +9,8 @@ use std::{
 const OWNER: &str = "0123456789abcdef0123456789abcdef";
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
 const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+/// The virtual clock's zero, as the board's wall time.
+const EPOCH: f64 = 1_800_000_000.0;
 
 fn failure(text: &str, transient: bool, code: Option<&str>) -> Failure {
     Failure {
@@ -31,6 +33,7 @@ struct FakeBoard {
     statuses: RefCell<Vec<(String, Option<u64>)>>,
     owner_listed: Cell<bool>,
     owner_park: RefCell<String>,
+    owner_park_expires: Cell<Option<f64>>,
     /// The `--until-lease` lease moves to another session on this check.
     holder_moves_at: Cell<usize>,
     lease_checks: Cell<usize>,
@@ -63,6 +66,7 @@ impl FakeBoard {
             statuses: RefCell::new(Vec::new()),
             owner_listed: Cell::new(true),
             owner_park: RefCell::new(String::new()),
+            owner_park_expires: Cell::new(None),
             holder_moves_at: Cell::new(usize::MAX),
             lease_checks: Cell::new(0),
             refuse_updates: Cell::new(false),
@@ -140,7 +144,11 @@ impl BoardApi for FakeBoard {
             return Ok((rows, true));
         }
         if self.owner_listed.get() {
-            rows.push(json!({"agent_id": OWNER, "park_reason": self.owner_park.borrow().clone()}));
+            rows.push(json!({
+                "agent_id": OWNER,
+                "park_reason": self.owner_park.borrow().clone(),
+                "park_expires": self.owner_park_expires.get(),
+            }));
         }
         Ok((rows, false))
     }
@@ -306,6 +314,9 @@ impl FakeHost {
 impl Host for FakeHost {
     fn now(&self) -> f64 {
         self.clock.get()
+    }
+    fn epoch(&self) -> f64 {
+        EPOCH + self.clock.get()
     }
     fn stamp(&self) -> String {
         format!("t+{}", self.clock.get())
@@ -667,18 +678,28 @@ fn the_board_forgetting_the_watcher_registers_it_again() {
 
 #[test]
 fn a_quiet_line_keeps_the_owner_warm_unless_it_parked_done() {
-    for (park, expected) in [("", 1), ("done", 0)] {
+    // The run ends at 200 s, with one quiet line due at 120 s. A `done` park
+    // counts until it lapses; one the board gives no end never does.
+    for (park, expires, expected) in [
+        ("", None, 1),
+        ("done", None, 0),
+        ("done", Some(EPOCH + 500.0), 0),
+        ("done", Some(EPOCH - 1.0), 1),
+        ("done", Some(EPOCH + 100.0), 1),
+        ("blocked", Some(EPOCH + 500.0), 1),
+    ] {
         let scratch = Scratch::new();
         let mut settings = scratch.settings();
         settings.quiet_after = 120.0;
         settings.max_age = 200.0;
         let board = FakeBoard::new();
         *board.owner_park.borrow_mut() = park.into();
+        board.owner_park_expires.set(expires);
         let mut gh = FakeGh::new(vec![json!([])]);
         let mut host = FakeHost::new();
         assert_eq!(run(&settings, &board, &mut gh, &mut host), EXIT_OK);
         let sent = board.sent.borrow();
-        assert_eq!(sent.len(), expected, "{park}: {sent:?}");
+        assert_eq!(sent.len(), expected, "{park} {expires:?}: {sent:?}");
         if expected == 1 {
             assert_eq!(sent[0].1, "quiet 2m: 0 open PRs, 0 with checks running");
         }
@@ -877,7 +898,7 @@ fn every_clean_exit_tells_the_owner_unless_the_owner_left() {
     assert_eq!(
         board.goodbyes.borrow().as_slice(),
         [
-            "conductor-watch stopped (max age). Restart it with `pseudolife-mcp conductor-watch --detach` when you want it watching again."
+            "conductor-watch stopped (max age). Restart it with `pseudolife-mcp conductor-watch --detach --owner 0123456789abcdef0123456789abcdef` when you want it watching again."
         ]
     );
     // An interrupt.
@@ -932,7 +953,7 @@ fn a_long_reason_to_give_up_reaches_the_owner_with_its_fix() {
     assert!(
         sent[0]
             .1
-            .contains("; check the token, then rerun gh auth login\". Restart it with"),
+            .ends_with("; check the token, then rerun gh auth login\". Restart it with `pseudolife-mcp conductor-watch --detach --owner 0123456789abcdef0123456789abcdef` once that is fixed."),
         "{}",
         sent[0].1
     );

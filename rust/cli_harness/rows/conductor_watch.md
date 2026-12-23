@@ -36,7 +36,10 @@ lock it works rather than matches.
    (`CLAUDE_CODE_SESSION_ID`, `PSEUDOLIFE_DIGEST_DIR`): a link, a missing
    file, a directory (Windows: `could not be read (Permission denied)`;
    POSIX: `is not a regular file`), a FIFO, a first line (CRs stripped) that
-   is not an id. A failure is kept, not raised, until step 6.
+   is not an id. A Codex marker (`CODEX_THREAD_ID` or `CODEX_SESSION_ID`,
+   alone or beside the Claude Code id) finds no owner, and the refusal says
+   where to read the address (#2473). A failure is kept, not raised, until
+   step 6.
 4. `state`: `--state`, else `default_state` (beside the digest as
    `.dwatch.json`, else `~/.pseudolife-mcp/watch/<owner>.json`).
 5. `--stop`: no state (exit 2); `_running(state)` none (stdout `no watcher
