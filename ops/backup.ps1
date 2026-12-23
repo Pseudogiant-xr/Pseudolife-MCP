@@ -293,22 +293,50 @@ if ($rotation -eq "held") {
 # abort because the daemon happens to be stopped (the skip is loud).
 $stateOut = Join-Path $OutDir "pseudolife_state-$stamp.tgz"
 $stateTmp = "/tmp/pl_state-$stamp.tgz"
-# Its name only once it is whole, as for the dump: the mirror, a restore and
-# the rotation go by the name.
+$copied = $false
 try {
-    docker exec $DaemonContainer sh -c "tar czf $stateTmp -C /data ."
-    if ($LASTEXITCODE -ne 0) { throw "tar failed inside container $DaemonContainer" }
-    docker cp "${DaemonContainer}:$stateTmp" "$stateOut.part"
-    if ($LASTEXITCODE -ne 0) { throw "docker cp from $DaemonContainer failed" }
+    try {
+        docker exec $DaemonContainer sh -c "tar czf $stateTmp -C /data ."
+        if ($LASTEXITCODE -ne 0) { throw "tar failed inside container $DaemonContainer" }
+        docker cp "${DaemonContainer}:$stateTmp" "$stateOut.part"
+        if ($LASTEXITCODE -ne 0) { throw "docker cp from $DaemonContainer failed" }
+    } finally {
+        try { docker exec $DaemonContainer rm -f $stateTmp *> $null } catch { }
+    }
     if (-not (Test-Path -LiteralPath "$stateOut.part") -or (Get-Item -LiteralPath "$stateOut.part").Length -eq 0) {
         throw "state artifact missing or empty: $stateOut.part"
     }
+    $copied = $true
+    # Its name only once it is whole, as for the dump: the mirror, a restore
+    # and the rotation go by the name.
     Move-Item -LiteralPath "$stateOut.part" -Destination $stateOut -Force
     Write-Host "State volume -> $stateOut"
 } catch {
-    Write-Warning "STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there; is the daemon running?): $_"
+    $reason = "$_"
+    # A piece would only fill the disk; one that cannot be removed ages out.
+    if (-not $copied) { Remove-Item -LiteralPath "$stateOut.part" -Force -ErrorAction SilentlyContinue }
+    Write-Warning "STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there; is the daemon running?): $reason"
 }
-try { docker exec $DaemonContainer rm -f $stateTmp *> $null } catch { }
+
+function Test-Gzip([string]$Path) { # whether it reads to its end; .NET does not mind a cut one, so the size at its end decides
+    try {
+        $in = [IO.File]::OpenRead($Path)
+        try {
+            $gz = [IO.Compression.GZipStream]::new($in, [IO.Compression.CompressionMode]::Decompress, $true)
+            $buffer = [byte[]]::new(1MB); [long]$size = 0
+            while (($read = $gz.Read($buffer, 0, $buffer.Length)) -gt 0) { $size += $read }
+            $end = [byte[]]::new(4)
+            $null = $in.Seek(-4, [IO.SeekOrigin]::End); $null = $in.Read($end, 0, 4)
+            return $size -gt 0 -and [BitConverter]::ToUInt32($end, 0) -eq $size % 4294967296
+        } finally { $in.Dispose() }
+    } catch { return $false }
+}
+function Get-LastState($folder) { # when this run made no state tar, the newest one there that reads to the end
+    if (Test-Path -LiteralPath $stateOut) { return }
+    foreach ($f in @(Get-ChildItem -LiteralPath $folder -Filter "pseudolife_state-*.tgz" | Sort-Object Name -Descending)) {
+        if (Test-Gzip $f.FullName) { return $f.Name }
+    }
+}
 
 # Rotation. Rejected .part artifacts age out on the same window: they are
 # kept as evidence (see the completeness check above), but a dump that keeps
@@ -317,12 +345,20 @@ try { docker exec $DaemonContainer rm -f $stateTmp *> $null } catch { }
 # `*.sql.gz` does NOT match `*.sql.gz.part` — which is also why a rejected
 # artifact cannot masquerade as a backup. A held row-count gate skips it all,
 # and so does -NoRotate.
+# The last whole state tar stays whatever its age, here and on the mirror.
 if ($rotation -ne "held" -and -not $NoRotate) {
-    foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_memory-*.sql.gz.part",
-                     "pseudolife_state-*.tgz", "pseudolife_state-*.tgz.part", "pseudolife_manifest-*.json") {
-        Get-ChildItem $OutDir -Filter $pat |
-            Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt $cutoff } |
-            Remove-Item -Force
+    try {
+        $keep = Get-LastState $OutDir
+        $stuck = $null
+        foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_memory-*.sql.gz.part",
+                         "pseudolife_state-*.tgz", "pseudolife_state-*.tgz.part", "pseudolife_manifest-*.json") {
+            Get-ChildItem $OutDir -Filter $pat |
+                Where-Object { $_.Name -notlike $own -and $_.Name -ne $keep -and $_.LastWriteTime -lt $cutoff } |
+                ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force } catch { $stuck = "$_" } }
+        }
+        if ($stuck) { throw $stuck }
+    } catch {
+        Write-Warning "could not remove older backups from ${OutDir}: $_"
     }
 }
 
@@ -348,14 +384,12 @@ if ($MirrorDir) {
         $sameFolder = Test-Path -LiteralPath "$out.part"
         if ($sameFolder) { throw "the mirror is the backup folder itself" }
         if (-not $NoRotate) {
-            # What a killed run left: exactly our names, from before yesterday by our own
-            # clock, because a run that began before midnight may still be copying.
-            # In the calendar of the stamps, which is the user's.
-            $yesterday = [int](Get-Date).AddDays(-1).ToString("yyyyMMdd")
-            $partName = '^pseudolife_(?:memory-(\d{8})-\d{6}\.sql\.gz|state-(\d{8})-\d{6}\.tgz|manifest-(\d{8})-\d{6}\.json)\.part$'
+            # What a killed run left: exactly our names, and nobody has written to it for a week by
+            # the file's own time, which every machine that copies there sees alike.
+            $partName = '^pseudolife_(memory-\d{8}-\d{6}\.sql\.gz|state-\d{8}-\d{6}\.tgz|manifest-\d{8}-\d{6}\.json)\.part$'
             try {
                 Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_*.part" |
-                    Where-Object { $_.Name -match $partName -and [int]"$($Matches[1])$($Matches[2])$($Matches[3])" -lt $yesterday } |
+                    Where-Object { $_.Name -match $partName -and $_.LastWriteTime -lt (Get-Date).AddDays(-7) } |
                     Remove-Item -Force -ErrorAction SilentlyContinue
             } catch { } # they only take space
         }
@@ -400,6 +434,8 @@ if ($MirrorDir) {
     }
     if ($onMirror -and $rotation -ne "held" -and -not $NoRotate) {
         try {
+            $keep = Get-LastState $MirrorDir
+            $stuck = $null
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
                 $older = Get-ChildItem -LiteralPath $MirrorDir -Filter $pat
@@ -409,14 +445,15 @@ if ($MirrorDir) {
                     $older | Where-Object { $_.LastWriteTime -lt $cutoff }
                 }
                 foreach ($f in @($older)) {
-                    if ($f.Name -like $own) { continue }
+                    if ($f.Name -like $own -or $f.Name -eq $keep) { continue }
                     # A state tar or manifest goes with its dump, never before it,
                     # nor while another run is still copying that dump.
                     $dump = $f.FullName -replace 'pseudolife_[a-z]+-([^\\/]*)\.(tgz|json)$', 'pseudolife_memory-$1.sql.gz'
                     if ($dump -ne $f.FullName -and ((Test-Path -LiteralPath "$dump.part") -or (Test-Path -LiteralPath $dump))) { continue }
-                    Remove-Item -LiteralPath $f.FullName -Force
+                    try { Remove-Item -LiteralPath $f.FullName -Force } catch { $stuck = "$_" }
                 }
             }
+            if ($stuck) { throw $stuck }
         } catch {
             Write-Warning "could not remove older backups from the mirror: $_"
         }

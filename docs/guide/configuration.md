@@ -5485,7 +5485,9 @@ documents since v57, are in Postgres).
   every earlier backup; `--keep-days 0` in `backup.sh` counts whole days, so
   it spares those less than a day old. To keep every backup, pass a large
   number such as `36500`. `-KeepDays` takes a fraction of a day, such as
-  `0.5`. A negative number or an empty value is refused.
+  `0.5`. A negative number or an empty value is refused. While a run cannot
+  make a state archive, for example because the daemon is stopped, the newest
+  whole one stays whatever its age, in the folder and on the mirror.
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
   carries the dump, the state archive and the manifest.
   `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
@@ -5500,7 +5502,7 @@ documents since v57, are in Postgres).
   the reason, removes no older backup and still exits 0, because the backup in
   `data\backups\` is safe. With no room for one more backup, every run warns
   until you free some space. The scripts clear their own `.part` files
-  themselves. A mirror that is the backup folder itself is skipped.
+  after a week. A mirror that is the backup folder itself is skipped.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add

@@ -1,0 +1,8 @@
+### Fixed (2026-12-24 — the last state archive no longer ages out)
+
+- While `ops/backup.sh` or `ops/backup.ps1` could make no state archive, for
+  example because the daemon was stopped, the older ones aged out until none
+  was left. The newest whole one now stays, whatever its age, in the backup
+  folder and on the mirror, until a run makes a new one.
+- An old file in the backup folder that cannot be removed no longer stops the
+  run before the mirror and the `/health` record. It gets a warning.
