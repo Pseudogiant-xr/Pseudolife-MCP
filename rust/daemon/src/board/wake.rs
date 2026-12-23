@@ -395,7 +395,11 @@ pub async fn wake_decision(
         how = h;
     } else if let Some(park) = park.as_ref() {
         let mut h: Option<&str> = None;
-        if park.park_clear_by == sender.agent_id {
+        if park.park_clear_by == sender.agent_id
+            || super::succession::succeeds(c, sender, &park.park_clear_by).await?
+        {
+            // #2478: a clearer named by an earlier address of a T3 thread
+            // is that thread's current session; a done park stays exact.
             h = Some("clearer");
         } else if park.park_clear_by == "anyone" {
             h = Some("anyone");
