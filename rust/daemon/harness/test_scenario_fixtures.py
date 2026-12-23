@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -29,47 +28,27 @@ import database_gate  # noqa: E402
 import dbstate  # noqa: E402
 import pgdisposable  # noqa: E402
 import run  # noqa: E402
+from rust.harness_support.schema import load_plan  # noqa: E402
 
 SEED_DSN = "dbname=pl_cf_w2d_fixture"
+SCHEMA = load_plan()[0]["schema_version"]
 
 
-# --- the seed loader: no database, the connection is a stand-in ---------------
-
-@pytest.fixture
-def loader(monkeypatch):
-    """``w2d_seed_rows`` on a stand-in connection to a bank that already holds
-    something when ``loader.occupied`` is set."""
-    import w2d_seed_rows
-    from rust.harness_support.schema import load_plan
-    state = SimpleNamespace(module=w2d_seed_rows, version=load_plan()[0]["schema_version"], occupied=False)
-    conn = MagicMock()
-    conn.__enter__.return_value = conn
-    conn.execute.side_effect = lambda *_: SimpleNamespace(fetchone=lambda: (state.occupied,))
-    state.connect, state.ensure_schema = MagicMock(return_value=conn), MagicMock()
-    monkeypatch.setattr(w2d_seed_rows, "check_target", lambda dsn: None)
-    monkeypatch.setattr(w2d_seed_rows.psycopg, "connect", state.connect)
-    monkeypatch.setattr(w2d_seed_rows, "assert_fixture_database", lambda conn: None)
-    monkeypatch.setattr(w2d_seed_rows, "ensure_schema", state.ensure_schema)
-    return state
-
+# --- the seed loader ----------------------------------------------------------
 
 def _capture(version) -> dict:
     return {"tables": {"meta": [{"key": "schema_version", "value": version}]}, "sequences": {}}
 
 
-def test_a_capture_of_another_schema_is_refused_before_connecting(loader):
-    for version in (loader.version - 1, loader.version + 1, str(loader.version)):
-        with pytest.raises(ValueError, match=f"disagrees with schema plan version {loader.version}; re-make"):
-            loader.module.replay(SEED_DSN, _capture(version))
-    loader.connect.assert_not_called()
-
-
-def test_a_bank_that_already_holds_something_is_refused_before_the_schema(loader):
-    loader.occupied = True
-    with pytest.raises(ValueError, match="requires a fresh disposable bank"):
-        loader.module.replay(SEED_DSN, _capture(loader.version))
-    loader.connect.assert_called_once_with(SEED_DSN)
-    loader.ensure_schema.assert_not_called()
+def test_a_capture_of_another_schema_is_refused_before_connecting(monkeypatch):
+    import w2d_seed_rows
+    connect = MagicMock()
+    monkeypatch.setattr(w2d_seed_rows.psycopg, "connect", connect)
+    monkeypatch.setattr(w2d_seed_rows, "check_target", lambda dsn: None)
+    for version in (SCHEMA - 1, SCHEMA + 1, str(SCHEMA)):
+        with pytest.raises(ValueError, match=f"disagrees with schema plan version {SCHEMA}; re-make"):
+            w2d_seed_rows.replay(SEED_DSN, _capture(version))
+    connect.assert_not_called()
 
 
 def test_the_seeded_entries_keep_their_captured_clock(monkeypatch):
@@ -104,18 +83,53 @@ def test_a_harness_daemon_keeps_the_callers_cpu_precision_and_no_other_setting(m
 
 # --- banks on the disposable PostgreSQL ---------------------------------------
 
+def _quietly(action, what):
+    """``action()``. pytest prints the arguments of a failing call, and a test
+    must not print the address of its bank, so a failure is named without them."""
+    failure = None
+    try:
+        return action()
+    except Exception as error:
+        failure = type(error).__name__
+    return pytest.fail(f"{what}: {failure}", pytrace=False)
+
+
 @pytest.fixture
-def bank():
-    """The DSN of a new, empty bank in the route harness's own slice."""
+def bank(monkeypatch):
+    """The DSN of a new, empty bank in the route harness's own slice, safe to
+    print: libpq reads the rest of the login from the environment."""
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
     if not pgdisposable.LOGIN_FILE.exists():
         database_gate.unavailable("no disposable-bank login here",
                                   "create it once on the daemon host with `pseudolife-mcp test-login "
                                   "create`, or point PSEUDOLIFE_TEST_PG_LOGIN_FILE at it")
     name = run.pg.name(run.pg.PREFIX + "fixtures")
     try:
-        yield run.pg.create(name)
+        parts = conninfo_to_dict(_quietly(lambda: run.pg.create(name), "no disposable bank"))
+        monkeypatch.setenv("PGPASSWORD", parts.pop("password"))
+        yield make_conninfo(**parts)
     finally:
-        run.pg.drop(name)
+        _quietly(lambda: run.pg.drop(name), f"{name} was not dropped")
+
+
+def _tables(dsn) -> list[str]:
+    import psycopg
+    with psycopg.connect(dsn) as conn:
+        return [row[0] for row in conn.execute("SELECT table_name FROM information_schema.tables "
+                                               "WHERE table_schema = 'public' ORDER BY 1").fetchall()]
+
+
+def test_a_partly_filled_bank_is_refused_and_a_fresh_one_is_seeded(bank):
+    import psycopg
+    import w2d_seed_rows
+    with psycopg.connect(bank, autocommit=True) as conn:
+        conn.execute("CREATE TABLE entries (id INT PRIMARY KEY)")  # and no ``meta``
+        with pytest.raises(ValueError, match="requires a fresh disposable bank"):
+            w2d_seed_rows.replay(bank, _capture(SCHEMA))
+        assert _tables(bank) == ["entries"]
+        conn.execute("DROP TABLE entries")
+    w2d_seed_rows.replay(bank, _capture(SCHEMA))
+    assert {"entries", "facts", "meta"} <= set(_tables(bank))
 
 
 def test_a_dump_reads_every_tables_columns_and_key_in_order(bank):
