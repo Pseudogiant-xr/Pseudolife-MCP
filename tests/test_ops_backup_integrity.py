@@ -154,13 +154,23 @@ MIRROR_SCENARIOS: dict[str, tuple[int | None, int | None]] = {
 # mirror starts with a dump and a state tar from 30 days ago and one from an
 # hour ago; a name ending in ``_tagged`` also stages a mirror dump whose name
 # sorts above every stamp.
-OWN_FILES_SCENARIOS: dict[str, tuple[int, int | None]] = {
+OWN_FILES_SCENARIOS: dict[str, tuple[float | str, int | None]] = {
     "own_keep_0": (0, None),
     "own_keep_negative": (-7, None),
+    "own_keep_negative_fraction": (-0.4, None),
+    "own_keep_signed": ("+7", None),
+    "own_keep_exponent": ("1e1", None),
     "own_keep_1": (1, None),
     "own_mirror_keep_1_tagged": (7, 1),
-    # Every copy to the mirror cut short (a full disk, a share that drops out).
-    "own_failed_copy_tagged": (7, 1),
+    # Every copy to the mirror breaks off: silently, with an error (which
+    # PowerShell throws), with an error at its full length, and because the
+    # drive is gone.
+    "own_failed_copy_short_tagged": (7, 1),
+    "own_failed_copy_throws_tagged": (7, 1),
+    "own_failed_copy_throws_full_size_tagged": (7, 1),
+    "own_failed_copy_throws_gone_tagged": (7, 1),
+    # The mirror is the backup folder itself.
+    "own_same_folder_tagged": (7, 1),
 }
 
 
@@ -383,6 +393,8 @@ def _stage_own_files(root: Path, name: str) -> tuple[Path, Path, Path]:
                 (directory / filename).write_bytes(dump)
                 then = time.time() - age
                 os.utime(directory / filename, (then, then))
+    if "same_folder" in name:
+        mirror = out_dir
     if name.endswith("_tagged"):
         (mirror / TAGGED_DUMP).write_bytes(dump)
     return artifact, out_dir, mirror
@@ -420,7 +432,12 @@ function global:Copy-Item {{
     param([Parameter(Position = 0)][string]$Path, [string]$LiteralPath,
           [Parameter(Position = 1)][string]$Destination, [switch]$Force)
     if ($global:FailCopyDir -and $Destination -eq $global:FailCopyDir) {{
-        Set-Content -LiteralPath (Join-Path $Destination (Split-Path $Path -Leaf)) -Value "x"
+        if ($Destination -like "*gone*") {{ Rename-Item $Destination "$Destination.away" }}
+        else {{
+            $size = if ($Destination -like "*full_size*") {{ (Get-Item $Path).Length }} else {{ 1 }}
+            [IO.File]::WriteAllBytes((Join-Path $Destination (Split-Path $Path -Leaf)), [byte[]]::new($size))
+        }}
+        if ($Destination -like "*throws*") {{ throw "There is not enough space on the disk." }}
         return
     }}
     Microsoft.PowerShell.Management\\Copy-Item @PSBoundParameters
@@ -485,7 +502,12 @@ export -f ls
 export FAIL_COPY_DIR="{fail_copy_dir.as_posix()}/"
 cp() {{
     if [ "$2" = "$FAIL_COPY_DIR" ]; then
-        printf x > "$2$(basename "$1")"; echo "cp: No space left on device" >&2; return 1
+        case "$2" in
+            *gone*) [ ! -d "$2" ] || mv "${{2%/}}" "${{2%/}}.away" ;;
+            *full_size*) head -c "$(wc -c < "$1")" /dev/zero > "$2$(basename "$1")" ;;
+            *) printf x > "$2$(basename "$1")" ;;
+        esac
+        echo "cp: No space left on device" >&2; return 1
     fi
     command cp "$@"
 }}
@@ -766,14 +788,15 @@ def _earlier_and_own(directory: Path) -> tuple[set[str], set[str]]:
     return names & staged, names - staged
 
 
-@pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS if n != "own_keep_negative"])
+@pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS
+                                  if not any(w in n for w in ("negative", "failed_copy", "same_folder"))])
 def test_a_run_never_removes_the_files_it_wrote(backup, name):
     """``-KeepDays 0``, and a mirror count filled by dumps whose names sort
     above every stamp, used to remove this run's files too, after printing
     them as written and with exit 0."""
     res, out_dir, mirror = backup(name)
     assert res.returncode == 0, res.detail()
-    assert "failed_copy" in name or "mirror failed" not in res.stdout + res.stderr, res.detail()
+    assert "mirror failed" not in res.stdout + res.stderr, res.detail()
     for directory in (out_dir, mirror):
         _, own = _earlier_and_own(directory)
         assert len(own) == 2, f"{directory.name}: {own}" + res.detail()
@@ -790,13 +813,23 @@ def test_rotation_still_removes_what_is_older_than_keep_days(backup):
         assert earlier == _kinds(LATER_STAMP), directory.name + res.detail()
 
 
-def test_a_negative_keep_days_is_refused_before_anything_changes(backup):
-    """-7, typed for 7, removed every earlier backup in both folders."""
-    res, out_dir, mirror = backup("own_keep_negative")
-    assert res.returncode != 0 and "-7" in res.stderr, res.detail()
+@pytest.mark.parametrize("name", ["own_keep_negative", "own_keep_negative_fraction"])
+def test_a_negative_keep_days_is_refused_before_anything_changes(backup, name):
+    """-7, typed for 7, removed every earlier backup in both folders. So does
+    -0.4, which PowerShell rounds to 0."""
+    res, out_dir, mirror = backup(name)
+    assert res.returncode != 0 and "must be 0 or more, got -" in res.stderr.replace("'", ""), res.detail()
     for directory in (out_dir, mirror):
         names = {p.name for p in directory.iterdir()}
         assert names == _kinds(AGED_STAMP) | _kinds(LATER_STAMP), directory.name + res.detail()
+
+
+@pytest.mark.parametrize("name", ["own_keep_signed", "own_keep_exponent"])
+def test_every_way_to_write_a_positive_number_still_works(backup, name):
+    res, out_dir, mirror = backup(name)
+    for directory in (out_dir, mirror):
+        earlier, _ = _earlier_and_own(directory)
+        assert earlier == _kinds(LATER_STAMP), directory.name + res.detail()
 
 
 def test_a_tagged_mirror_dump_does_not_displace_the_new_copy(backup):
@@ -805,23 +838,30 @@ def test_a_tagged_mirror_dump_does_not_displace_the_new_copy(backup):
     res, _, mirror = backup("own_mirror_keep_1_tagged")
     earlier, _ = _earlier_and_own(mirror)
     assert earlier == {TAGGED_DUMP}, res.detail()
-    said = [line for line in res.stdout.splitlines()
-            if line.startswith("Mirror keeps one more than 1")]
-    assert len(said) == 1 and TAGGED_DUMP in said[0], res.detail()
 
 
-def test_a_failed_mirror_copy_never_points_at_the_dumps_beside_it(backup):
-    """The line invites deleting those dumps by hand. After a failed copy they
-    may be the only complete ones on the mirror."""
-    res, _, _ = backup("own_failed_copy_tagged")
-    said = res.stdout + res.stderr
-    assert res.returncode == 0 and "mirror" in said, res.detail()
-    assert "one more than" not in said, res.detail()
+@pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS if "failed_copy" in n])
+def test_a_broken_copy_to_a_full_mirror_costs_no_complete_one(backup, name):
+    """The run's own broken pieces go, so the newest file there is a complete
+    one, and nothing older goes. The backup folder is not affected."""
+    res, out_dir, mirror = backup(name)
+    if "gone" in name:
+        mirror = mirror.with_name(mirror.name + ".away")
+    assert res.returncode == 0 and "mirror" in res.stderr, res.detail()
+    names = {p.name for p in mirror.iterdir()}
+    assert names == _kinds(AGED_STAMP) | _kinds(LATER_STAMP) | {TAGGED_DUMP}, res.detail()
+    for copy in mirror.iterdir():
+        assert gzip.decompress(copy.read_bytes()), copy.name + res.detail()
+    earlier, own = _earlier_and_own(out_dir)
+    assert earlier == _kinds(LATER_STAMP) and len(own) == 2, res.detail()
 
 
-def test_an_ordinary_mirror_count_says_nothing_about_an_extra_copy(backup):
-    res, _, _ = backup("mirror_keep_2")
-    assert "one more than" not in res.stdout + res.stderr, res.detail()
+def test_a_mirror_that_is_the_backup_folder_never_costs_the_backup(backup):
+    """The copy onto itself fails, and must not be taken for a broken piece."""
+    res, out_dir, _ = backup("own_same_folder_tagged")
+    assert res.returncode == 0, res.detail()
+    _, own = _earlier_and_own(out_dir)
+    assert len(own) == 2 and len(list(out_dir.glob("pseudolife_manifest-*.json"))) == 1, res.detail()
 
 
 # ----------------------------------------------------------------------
