@@ -906,16 +906,19 @@ by hand.
 - **Bank on another machine:** the file you gave as `--token-file`, or the
   one pairing wrote (`~/.pseudolife-mcp/antigravity.token` when Antigravity
   is the only client of that run).
-- **An entry that `update` or `connect` completed:** it can name the file your
-  other clients use. The bank then sees them as one principal.
+- **A token your other clients use too:** Antigravity can get its own copy,
+  `~/.pseudolife-mcp/antigravity-local.<id>.token`. The bank then sees them as
+  one principal.
 
 Leave the `antigravity-entry.*.owner` files in `~/.pseudolife-mcp` where they
 are. They show the installer, `update` and `connect` that Pseudolife wrote the
 entry.
 
 If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
-a token for the principal `antigravity` to that map. Without one, setup stops
-with "Configure a token for the antigravity principal."
+a token for the principal `antigravity` to that map. Without one, the
+installer stops with "Configure a token for the antigravity principal." For
+an entry that already exists, `update` prints a pairing command that you can
+use instead.
 
 ### When the bank or its token changes
 

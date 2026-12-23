@@ -676,8 +676,10 @@ it only when Pseudolife wrote it ([which entries that
 is](providers.md#an-entry-you-customised)). If the target refuses that
 entry's token, the other clients still move, the entry stays complete on the
 old bank, and the report prints the command that finishes it (exit 5, or 4
-with nothing written when it was the only change). An entry for a third bank
-stays there unless you add `--client antigravity`.
+with nothing written when it was the only change). An entry for another
+address than the one your other clients leave stays there, and the report
+prints the command that moves it. `localhost`, `127.0.0.1` and `::1` count as
+different addresses here.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.

@@ -14667,16 +14667,19 @@ by hand.
 - **Bank on another machine:** the file you gave as `--token-file`, or the
   one pairing wrote (`~/.pseudolife-mcp/antigravity.token` when Antigravity
   is the only client of that run).
-- **An entry that `update` or `connect` completed:** it can name the file your
-  other clients use. The bank then sees them as one principal.
+- **A token your other clients use too:** Antigravity can get its own copy,
+  `~/.pseudolife-mcp/antigravity-local.<id>.token`. The bank then sees them as
+  one principal.
 
 Leave the `antigravity-entry.*.owner` files in `~/.pseudolife-mcp` where they
 are. They show the installer, `update` and `connect` that Pseudolife wrote the
 entry.
 
 If the daemon has `PSEUDOLIFE_MCP_TOKENS` and no `PSEUDOLIFE_MCP_TOKEN`, add
-a token for the principal `antigravity` to that map. Without one, setup stops
-with "Configure a token for the antigravity principal."
+a token for the principal `antigravity` to that map. Without one, the
+installer stops with "Configure a token for the antigravity principal." For
+an entry that already exists, `update` prints a pairing command that you can
+use instead.
 
 ### When the bank or its token changes
 
@@ -16742,8 +16745,10 @@ it only when Pseudolife wrote it ([which entries that
 is](providers.md#an-entry-you-customised)). If the target refuses that
 entry's token, the other clients still move, the entry stays complete on the
 old bank, and the report prints the command that finishes it (exit 5, or 4
-with nothing written when it was the only change). An entry for a third bank
-stays there unless you add `--client antigravity`.
+with nothing written when it was the only change). An entry for another
+address than the one your other clients leave stays there, and the report
+prints the command that moves it. `localhost`, `127.0.0.1` and `::1` count as
+different addresses here.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.
