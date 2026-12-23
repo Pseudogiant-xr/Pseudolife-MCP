@@ -526,9 +526,11 @@ async fn verify(ctx: &Ctx, rows: &[Row], auth: bool) -> Result<(Vec<J>, Vec<Stri
             ));
         }
     }
-    let own = rows
-        .iter()
-        .any(|row| row.antigravity.as_ref().is_some_and(|plan| plan.has_token()));
+    let own = rows.iter().any(|row| {
+        row.antigravity
+            .as_ref()
+            .is_some_and(|plan| plan.has_token())
+    });
     // Its token is checked apart (`check_antigravity`). Other registrations
     // that send none are still checked with none.
     let others = rows.iter().any(|row| {
@@ -1405,7 +1407,10 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
     // Google Antigravity's token, whose refusal leaves only its entry.
     if let Some(at) = at
         && antigravity_left.is_none()
-        && let Some(plan) = rows[at].antigravity.as_ref().filter(|plan| plan.has_token())
+        && let Some(plan) = rows[at]
+            .antigravity
+            .as_ref()
+            .filter(|plan| plan.has_token())
     {
         match check_antigravity(&ctx, plan).await {
             Ok((token, result, warning)) => {

@@ -228,8 +228,7 @@ fn decide(
     let given = ctx.token_file.as_ref().map(PathBuf::from);
     // What a message can name: a file that is there, and will hold the same
     // token when somebody follows the message.
-    let nameable =
-        |file: &&Path| read_token(file).is_some() && !rewritten_in_place(config, file);
+    let nameable = |file: &&Path| read_token(file).is_some() && !rewritten_in_place(config, file);
     let named = given.as_deref().filter(nameable);
     let change = |file: Option<PathBuf>, whose: Whose| {
         Decision::Change(

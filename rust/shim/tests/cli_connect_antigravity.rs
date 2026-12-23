@@ -579,7 +579,10 @@ fn a_token_the_new_bank_refuses_leaves_the_old_pair_and_the_others_move() {
     // entry's own token connect refuses with nothing written.
     let alone = home.connect(&new.url, &["--client", "antigravity", "--yes"]);
     exits(&alone, 4);
-    assert!(err(&alone).contains("No registration was written"), "{alone:?}");
+    assert!(
+        err(&alone).contains("No registration was written"),
+        "{alone:?}"
+    );
     let args = ["--client", "antigravity", "--yes", "--json"];
     let alone = home.connect(&new.url, &args);
     exits(&alone, 4);
@@ -1023,11 +1026,9 @@ fn a_row_names_no_file_that_cannot_be_used_later() {
     let bank = Daemon::start(true, &["fresh"]);
     let home = Home::with_antigravity();
     let own = home.token("own.token", "gravity");
-    home.write_entry(
-        &json!({"command": home.launcher(), "args": [], "env": {
+    home.write_entry(&json!({"command": home.launcher(), "args": [], "env": {
         "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1",
-        URL: "http://127.0.0.1:9", FILE: own}}),
-    );
+        URL: "http://127.0.0.1:9", FILE: own}}));
     let new = home.0.join(".pseudolife-mcp").join("new.token");
     let new = new.to_str().unwrap();
     let rewritten = home.token("claude-code.token", "fresh");
