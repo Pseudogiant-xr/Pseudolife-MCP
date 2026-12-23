@@ -57,6 +57,8 @@ enum Held {
 /// there is none: that matters only to a bank that asks for one.
 struct Known {
     url: String,
+    /// The bank of this machine's own container.
+    own: bool,
     token: Result<String, Missing>,
 }
 
@@ -336,23 +338,28 @@ fn known(local: Option<Local>, voices: Result<Vec<Voice>, String>) -> Result<Kno
         ));
     }
     let url = url.to_owned();
+    let own = local.is_some();
     Ok(match local.map(|local| local.token) {
         Some(Ok(Some(token))) => Known {
+            own,
             url,
             token: Ok(token),
         },
         // Never another client's token when this bank gives each its own.
         Some(Err(why)) => Known {
+            own,
             token: Err(unknown(why, &url)),
             url,
         },
         Some(Ok(None)) | None => match shared_token(&voices, &url) {
             // A token goes only to the address its own registration names.
             Ok((url, token)) => Known {
+                own,
                 url,
                 token: Ok(token),
             },
             Err(why) => Known {
+                own,
                 token: Err(unknown(why, &url)),
                 url,
             },
@@ -413,14 +420,28 @@ fn checked(known: &Known, probe: &dyn Probe) -> Result<Credential, Missing> {
         // An entry without a token file takes a token from Antigravity's own
         // environment, which may belong to another bank. So none is written:
         // at the default address the guide's two settings already do.
-        return Err(if same_bank(url, crate::daemon_url::DEFAULT_URL) {
+        // `localhost` can reach a bank that the default address does not.
+        let default = crate::daemon_url::DEFAULT_URL;
+        let reached = same_bank(url, default)
+            && (url == default || probe.needs_token(default) == Some(false));
+        return Err(if reached {
             Missing::Nothing(format!(
                 "the bank at {url} asks for no token, so Antigravity needs no other settings"
             ))
         } else {
-            Missing::Unknown(format!(
-                "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. Give this bank a token (PSEUDOLIFE_MCP_TOKEN in its env file), restart it and run the update again"
-            ))
+            let why = format!(
+                "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. "
+            );
+            Missing::Unknown(if known.own {
+                format!(
+                    "{why}Give this bank a token (PSEUDOLIFE_MCP_TOKEN in its env file), restart it and run the update again"
+                )
+            } else {
+                format!(
+                    "{why}Set PSEUDOLIFE_MCP_TOKEN for that bank on its host and restart it, then: {}",
+                    entry::connect_command(url, None)
+                )
+            })
         });
     }
     let token = known.token.as_ref().map_err(Clone::clone)?;
