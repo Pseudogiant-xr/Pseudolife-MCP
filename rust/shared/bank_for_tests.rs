@@ -128,7 +128,10 @@ fn a_database_that_is_not_a_tests_is_refused() {
         refused(dsn, "(none");
     }
     // An address given as the database's name is not repeated either.
-    refused("host=h dbname=postgresql://u:secret@h/x", "(not a plain name)");
+    refused(
+        "host=h dbname=postgresql://u:secret@h/x",
+        "(not a plain name)",
+    );
 }
 
 #[test]
