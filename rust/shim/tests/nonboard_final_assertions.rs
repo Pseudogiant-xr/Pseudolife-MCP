@@ -1,7 +1,7 @@
 mod auth_fixture;
 mod common;
 mod native_binary_fixture;
-use auth_fixture::DisposableHome;
+use auth_fixture::{DisposableHome, PATIENT_PROBE};
 use pseudolife_stdio::{
     credentials::CredentialProvider,
     lifecycle::{self, ClientUpdates, Runtime},
@@ -349,6 +349,7 @@ fn built_binary_launches_updater_only_after_first_flushed_frame() {
                 home.path("runtimes").to_str().unwrap(),
             ),
             ("PSEUDOLIFE_DOCKER", docker.to_str().unwrap()),
+            PATIENT_PROBE,
         ],
     );
     let attempt = shim
@@ -370,9 +371,10 @@ fn built_binary_launches_updater_only_after_first_flushed_frame() {
         assert!(!attempt.exists(), "updater attempted before health request");
         std::thread::sleep(Duration::from_millis(5));
     }
-    // The local startup probe times out at 250 ms; hold it for a bounded
-    // interval below that deadline, checking the persistent markers throughout.
-    assert_updater_absent(&sentinel, &attempt, Duration::from_millis(100));
+    // Hold the answer for longer than the 250 ms the client would wait by
+    // default, as a slow runner does, checking the persistent markers
+    // throughout. `PATIENT_PROBE` keeps the check alive.
+    assert_updater_absent(&sentinel, &attempt, Duration::from_millis(400));
     health_gate.release();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !fixture
@@ -454,6 +456,7 @@ fn cancelled_session_without_a_first_frame_never_attempts_an_update() {
                 home.path("runtimes").to_str().unwrap(),
             ),
             ("PSEUDOLIFE_DOCKER", docker.to_str().unwrap()),
+            PATIENT_PROBE,
         ],
     );
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -474,6 +477,10 @@ fn cancelled_session_without_a_first_frame_never_attempts_an_update() {
         .state_dir()
         .join(".pseudolife-mcp/update-clients.99.0.0.attempt");
     assert!(shim.finish().is_empty());
+    assert!(
+        shim.stderr().contains("99.0.0"),
+        "the client never learned of the newer version, so it had no update to attempt"
+    );
     assert!(!attempt.exists());
     assert!(
         !shim
