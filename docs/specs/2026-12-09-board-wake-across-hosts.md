@@ -1283,7 +1283,11 @@ nothing for a non-listening Claude row, sends a non-listening Codex row to
   apply the roles without the timing clauses (a heartbeat, an open turn):
   - the ring's `origin_agent_id`, while the recipient is not attached. An
     attached recipient is in a turn or between turns, and its own shim
-    covers both;
+    covers both. Since #2576 the recipient's own session must also have
+    attached with the credential the row holds now: after a database
+    restore, a row that `coordination-recovery` revoked or rebound keeps its
+    rings, and nobody else starts a turn for it until that session attaches.
+    The fence checks this again and answers `recipient_restored`;
   - the attached recipient itself, on a heartbeat, while no turn is open
     (above). It may also claim while a turn is open once `now` reaches
     the latest of: the ring's due time plus 60 s, its own attachment's
@@ -1521,6 +1525,7 @@ the send's response or in a `host_report` response (§4.4).
 | Held behind another send (§4.5) | `pending` | `held` | None. The text says a notice to this recipient is already in flight or has just been sent, and this ring follows if that notice does not start a turn that reads it |
 | The recipient is attached (§4.3) and `can_carry` holds for its own shim (§4.5) | `pending` | `recipient_executor` | None. The recipient's own session reads it before its turn ends, or rings it between turns |
 | No executor passes `can_carry` now (§4.5) | `no_path` | `host_unattended` | The fallback below |
+| The bank was restored and the recipient's own session has not attached since (#2576) | `no_path` | `host_unattended` | None. The text says why, and names no route. The mail waits for that session; tell the maintainer if it is urgent |
 | `failed` (three faults at the recipient's own shim) | `no_path` | `host_send_failed` | The fallback below |
 | `rejected` (thread gone or archived, or an id the CLI refuses) | `no_path` | `host_route_stale` | None that reaches the thread. The mail stays queued for the recipient's next session; tell the maintainer if it is urgent |
 | Capped | `capped` | `host_cap` | None |

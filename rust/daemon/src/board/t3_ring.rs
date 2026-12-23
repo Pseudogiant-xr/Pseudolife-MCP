@@ -83,6 +83,9 @@ const NOTE_SATISFIED: &str = "The wake is no longer needed (the mail was read, t
 pub const HOST_UNATTENDED_2A: &str = "Mail is queued. No connected Pseudolife session can ring \
      this recipient's T3 Code thread now. The ring waits until one can: the recipient's own \
      session attaching, or a send from a session on its machine.";
+const HOST_RESTORED: &str = "Mail is queued. The bank was restored from a backup and the \
+     recipient's own session has not attached since, so the board does not ring its T3 Code \
+     thread. The mail waits for that session.";
 const HOST_SEND_FAILED: &str = "Mail is queued. The recipient's own session failed to send its \
      T3 Code notice three times, so the board no longer rings it through T3 Code until it \
      attaches again.";
@@ -325,7 +328,8 @@ pub fn held_by<'a>(
 
 /// `can_carry(executor, ring)` (§4.5): one predicate for claims, settle and
 /// receipts. With `timing` off it answers who can carry the ring at all,
-/// without the heartbeat and open-turn clauses.
+/// without the heartbeat and open-turn clauses. The originator carries only
+/// for a recipient that has [`t3::returned`]; an attached one always has.
 pub fn can_carry(
     exec: &Executor,
     ring: &Ring,
@@ -350,7 +354,7 @@ pub fn can_carry(
             .max(ring.retry_at.unwrap_or(f64::MIN));
         return now >= due;
     }
-    ring.origin.as_deref() == Some(exec.agent_id.as_str()) && !attached
+    ring.origin.as_deref() == Some(exec.agent_id.as_str()) && !attached && t3::returned(recipient)
 }
 
 /// A lapse the read applies (§4.5 "Lapses apply when read").
@@ -508,7 +512,9 @@ pub fn receipt(
         "capped" => with("capped", "host_cap", NOTE_CAP),
         "satisfied" => with("not_needed", "host_satisfied", NOTE_SATISFIED),
         _ => {
-            if held {
+            if !t3::returned(recipient) {
+                no_path("host_unattended", HOST_RESTORED, false)
+            } else if held {
                 pending("held", NOTE_HELD)
             } else if ring.state == "not_started"
                 && ring.server_backoff.is_some()
@@ -1337,7 +1343,11 @@ pub async fn report(
         });
     } else if report.state == "spawning" {
         let origin_fence = caller.agent_id != recipient.agent_id;
-        if ring.claim_generation != Some(recipient.host_generation) {
+        if !t3::returned(&recipient) {
+            ring.state = "pending".into();
+            ring.clear_claim();
+            outcome = Some("recipient_restored");
+        } else if ring.claim_generation != Some(recipient.host_generation) {
             ring.state = "pending".into();
             ring.clear_claim();
             outcome = Some("route_changed");

@@ -13630,7 +13630,9 @@ credentials and requires deliberate rebinds.
 6. After the intended addresses are rebound, enable coordination in the daemon
    configuration and restart the daemon. Point each adapter at its new explicit
    state file. Wake remains off until separately requested at adapter launch;
-   restoring a backup never grants live delivery by itself.
+   restoring a backup never grants live delivery by itself. That includes T3
+   Code notices the backup still held: no other session starts a turn for an
+   address until that address's own adapter has attached again.
 
 An address you do not rebind keeps its restored mail: a session that comes back
 in the same T3 Code thread does not take that mail over. After a rebind the
