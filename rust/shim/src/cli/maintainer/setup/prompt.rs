@@ -201,14 +201,14 @@ mod input {
 #[allow(unsafe_code)]
 mod input {
     use super::{Answer, Device, LOOK, show};
-    use std::{io, os::windows::io::AsRawHandle};
+    use std::{fs::OpenOptions, io, os::windows::io::AsRawHandle};
     use windows_sys::Win32::{
         Foundation::HANDLE,
         Storage::FileSystem::ReadFile,
         System::{
             Console::{
-                GetConsoleMode, GetNumberOfConsoleInputEvents, INPUT_RECORD, KEY_EVENT,
-                PeekConsoleInputW, ReadConsoleInputW,
+                FlushConsoleInputBuffer, GetConsoleMode, GetNumberOfConsoleInputEvents,
+                INPUT_RECORD, KEY_EVENT, PeekConsoleInputW,
             },
             Pipes::PeekNamedPipe,
         },
@@ -282,17 +282,20 @@ mod input {
         }
     }
 
-    type Events = unsafe extern "system" fn(
-        HANDLE,
-        *mut INPUT_RECORD,
-        u32,
-        *mut u32,
-    ) -> windows_sys::core::BOOL;
+    /// Throw away what the console holds, in one call that never waits. It
+    /// wants the right to write, which standard input can lack, so it gets a
+    /// handle of its own to the same input.
+    fn clear() -> io::Result<()> {
+        let input = OpenOptions::new().read(true).write(true).open("CONIN$")?;
+        // SAFETY: `input` owns the handle for the length of the call.
+        if unsafe { FlushConsoleInputBuffer(input.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
 
-    /// What the console holds: looked at, or taken out for good. Taking out
-    /// needs the right to read only, where `FlushConsoleInputBuffer` also
-    /// wants the right to write and fails without it.
-    fn events(take: Events) -> io::Result<Vec<INPUT_RECORD>> {
+    /// What the console holds, left where it is. Neither call waits.
+    fn held() -> io::Result<Vec<INPUT_RECORD>> {
         let mut count = 0;
         // SAFETY: one writable word.
         if unsafe { GetNumberOfConsoleInputEvents(stdin(), &mut count) } == 0 {
@@ -305,7 +308,7 @@ mod input {
         let mut read = 0;
         // SAFETY: room for `count` records; only the ones written are used.
         unsafe {
-            if take(stdin(), records.as_mut_ptr(), count, &mut read) == 0 {
+            if PeekConsoleInputW(stdin(), records.as_mut_ptr(), count, &mut read) == 0 {
                 return Err(io::Error::last_os_error());
             }
             records.set_len(read.min(count) as usize);
@@ -331,8 +334,7 @@ mod input {
 
         fn discard(&mut self) -> io::Result<()> {
             if is_console() {
-                while !events(ReadConsoleInputW)?.is_empty() {}
-                return Ok(());
+                return clear();
             }
             while piped()? > 0 {
                 byte()?;
@@ -348,7 +350,7 @@ mod input {
                     Err(_) => Some(Answer::Closed),
                 };
             }
-            match events(PeekConsoleInputW) {
+            match held() {
                 Ok(held) if !held.iter().any(is_enter) => None,
                 // Nobody echoed what came before the Enter: only the Enter counts.
                 Ok(_) if self.discard().is_ok() => Some(Answer::Line(String::new())),
