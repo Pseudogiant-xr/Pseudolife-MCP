@@ -1,15 +1,24 @@
 //! Mail between sessions: whom a message reaches, what a refused call leaves
 //! behind, and how a mailbox is read, waited on, delivered, acknowledged and
-//! looked back on. Together these tests replace the harness scenario `mail`
-//! (#2547), 71 calls recorded from the deleted Python daemon
+//! looked back on. Together these tests take over the harness scenario
+//! `mail` (#2547), 71 calls recorded from the deleted Python daemon
 //! (`rust/daemon/harness/board/scenarios.py` at `b6c7355aa`). Run through
 //! `python -m board.boundary --mail`.
 //!
-//! Expected values come from `docs/guide/configuration.md` (sending under
+//! What must happen comes from `docs/guide/configuration.md` (sending under
 //! "An active task should use", "Initial limits" and what follows it, the
 //! table of `wake.decision`, "Secret-shaped text", "Audit log"), the board
-//! section of `rust/daemon/spec.md` (BT2, BD1, BD2, BH1, BH2, BS1, BS4, BS6)
-//! and CHANGELOG.md "Receive and acknowledge board mail in one call".
+//! section of `rust/daemon/spec.md` (BT2, BD1, BD2, BD5, BH1, BH2, BA1 to
+//! BA3, BS1, BS4, BS6), CHANGELOG.md "Receive and acknowledge board mail in
+//! one call" and, for the minute an attachment lasts,
+//! `docs/specs/2026-12-09-board-wake-across-hosts.md`.
+//!
+//! Some names stand in none of them, only in the recording and the code: the
+//! refusals `invalid_reply`, `invalid_urgent`, `invalid_ack`,
+//! `invalid_recipient`, `message_not_pending`, `attempts_exhausted` and
+//! `stale_attachment`, `wake_disabled` as the refusal of an attempt, and the
+//! states `queued` and `attempted` of a receipt. A client tells refusals
+//! apart by these names, so the tests hold them too.
 //!
 //! Refusals and waits go through the HTTP route, as a client makes them;
 //! the calls that must succeed go through `dispatch`.
@@ -21,13 +30,12 @@ use std::time::Duration;
 /// The id each session attaches under, and the project A and B share.
 const ADAPTER: &str = "adapter";
 const PROJECT: &str = "mail-one";
-/// A second bearer's principal.
-const OTHER: &str = "alice";
 /// An id no message or session has.
 const UNKNOWN: &str = "0123456789abcdef0123456789abcdef";
 
 /// A writes to B, of its own project and open to live delivery, and to C, of
-/// another project and not. B and C are attached.
+/// another project and not. Each has a bearer of its own; B and C are
+/// attached.
 struct Room {
     f: Fixture,
     a: Session,
@@ -40,7 +48,12 @@ struct Room {
 
 impl Room {
     async fn new(configure: impl FnOnce(&mut CoordinationConfig)) -> Self {
-        let f = Fixture::new(configure).await;
+        let f = Fixture::new(|c| {
+            c.allowed_principals
+                .extend(["alice".to_string(), "bob".to_string()]);
+            configure(c);
+        })
+        .await;
         // A send to `all` would also reach what earlier tests left attached.
         f.sql(
             "UPDATE coordination_agents SET attachment_id=NULL,lease_until=NULL",
@@ -48,8 +61,8 @@ impl Room {
         )
         .await;
         let a = f.session("writer", PROJECT, json!({})).await;
-        let b = f.session("reader", PROJECT, json!({})).await;
-        let c = f.session("visitor", "mail-two", json!({})).await;
+        let b = f.session_of("alice", "reader", PROJECT, json!({})).await;
+        let c = f.session_of("bob", "visitor", "mail-two", json!({})).await;
         let b_at = f.join(&b, true).await;
         let c_at = f.join(&c, false).await;
         Self {
@@ -91,7 +104,8 @@ impl Fixture {
     /// `action` over HTTP: the status and the answer.
     async fn post(&self, s: &Session, action: &str, params: &Value) -> (u16, Value) {
         let path = format!("/api/coordination/{action}");
-        self.request("POST", &path, &s.headers, Some(params)).await
+        self.request("POST", &path, s.principal, &s.headers, Some(params))
+            .await
     }
 
     /// `action` is refused as `code` with each of `says` in its detail, and
@@ -387,8 +401,9 @@ async fn a_mailbox_is_paged_in_order_and_keeps_unread_mail() {
     assert_eq!(late["continuity"], continuity("expired_unacknowledged", 3));
 }
 
-/// A receive may name the attachment it reads for, both halves of it, and
-/// only then may it wait; mail that is already there ends the wait at once.
+/// A receive may name the attachment it reads for: both halves of it, and
+/// the current one. Only then may it wait, and mail that is already there
+/// ends the wait at once.
 #[tokio::test]
 #[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
 async fn a_receive_waits_only_for_its_own_attachment() {
@@ -401,6 +416,11 @@ async fn a_receive_waits_only_for_its_own_attachment() {
     let half = json!({"attachment_id": ADAPTER});
     r.f.declined(&r.b, "receive", half, "attachment_required", &[])
         .await;
+    for (attachment, generation) in [(ADAPTER, r.b_at + 1), ("another", r.b_at)] {
+        let params = json!({"attachment_id": attachment, "generation": generation});
+        r.f.declined(&r.b, "receive", params, "stale_attachment", &[])
+            .await;
+    }
 
     // The longest wait allowed, far beyond what the answer may take.
     let wait = json!({"attachment_id": ADAPTER, "generation": r.c_at, "wait_seconds": 30});
@@ -529,14 +549,17 @@ async fn an_acknowledgement_keeps_its_first_time() {
 }
 
 /// Another session's mail cannot be acknowledged, by its full id, by the
-/// start of it or among others: it is as unknown as an id nobody has, and it
-/// stays unread for whom it was sent to.
+/// start of it or among others, not even by a session of the same bearer: it
+/// is as unknown as an id nobody has, and it stays unread for whom it was
+/// sent to.
 #[tokio::test]
 #[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
 async fn no_session_acknowledges_anothers_mail() {
     let r = Room::new(|_| {}).await;
+    let twin = r.f.session_of(r.b.principal, "twin", PROJECT, json!({}));
+    let twin = twin.await;
     let foreign = r.note(&r.a, &r.b, "for B alone").await;
-    for reader in [&r.a, &r.c] {
+    for reader in [&r.a, &r.c, &twin] {
         for message in [foreign.as_str(), &foreign[..12]] {
             let params = json!({"message_id": message});
             r.f.declined(reader, "ack", params, "message_not_found", &[])
@@ -600,31 +623,15 @@ async fn a_reply_goes_back_to_the_sender_and_to_nobody_else() {
 #[tokio::test]
 #[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
 async fn history_shows_a_sessions_own_mail_and_changes_nothing() {
-    let r = Room::new(|c| c.allowed_principals.push(OTHER.into())).await;
-    let other = |action: &'static str, params: Value, headers: HashMap<String, String>| {
-        let board = r.f.app.board.clone();
-        async move {
-            board
-                .dispatch(action, object(params), &headers, OTHER)
-                .await
-                .unwrap_or_else(|e| panic!("{action}: {e:?}"))
-        }
-    };
-    let guest = other("register", json!({"label": "guest"}), HashMap::new()).await;
-    let key = |name: &str| guest[name].as_str().unwrap().to_string();
-    let headers = HashMap::from([
-        ("x-pl-agent".to_string(), key("agent_id")),
-        ("x-pl-agent-key".to_string(), key("credential")),
-    ]);
-
+    let r = Room::new(|_| {}).await;
+    // Of A's bearer, and in its project.
+    let neighbour = r.f.session("neighbour", PROJECT, json!({})).await;
     let one = r.note(&r.a, &r.b, "one").await;
     let two = r.note(&r.a, &r.b, "two").await;
     let to_c = r.note(&r.a, &r.c, "for C").await;
     let reply = json!({"reply_to": one, "text": "an answer"});
     let reply = id(&r.f.sent(&r.b, reply).await);
-    let hello = json!({"to": r.a.id, "text": "hello", "request_id": "guest"});
-    let hello = id(&other("send", hello, headers).await);
-    let aside = r.note(&r.b, &r.c, "not for A").await;
+    let aside = r.note(&neighbour, &r.b, "not from A").await;
     let first_page = r.f.call(&r.b, "receive", json!({"limit": 1})).await;
     assert_eq!(ids(&first_page["messages"]), [one.as_str()]);
     let acked = r.f.call(&r.b, "ack", json!({"message_id": one})).await;
@@ -633,16 +640,17 @@ async fn history_shows_a_sessions_own_mail_and_changes_nothing() {
     let history = r.f.call(&r.a, "history", json!({})).await;
     assert_eq!(r.f.rows().await, before, "reading history changed rows");
     let shown = &history["messages"];
-    assert_eq!(
-        ids(shown),
-        [&one, &two, &to_c, &reply, &hello].map(String::clone)
-    );
+    assert_eq!(ids(shown), [&one, &two, &to_c, &reply].map(String::clone));
     assert_eq!(history["has_more"], false);
     let days = r.f.app.service.config.coordination.audit_retention_days;
     assert_eq!(history["retention_days"], json!(days));
     let since = history["retained_since"].as_f64().unwrap();
     assert_eq!(since % DAY, 0.0, "a UTC day");
-    assert!(since <= now() - days as f64 * DAY, "{since}");
+    let kept = now() - since;
+    let days = days as f64;
+    // To the start of a UTC day; the minute is for a slow run.
+    let whole_days = days * DAY..(days + 1.0) * DAY + 60.0;
+    assert!(whole_days.contains(&kept), "{since}");
 
     let mut pair = [r.a.id.clone(), r.b.id.clone()];
     pair.sort();
@@ -663,7 +671,7 @@ async fn history_shows_a_sessions_own_mail_and_changes_nothing() {
     assert_eq!(unread["first_read_at"], Value::Null);
     assert_eq!(shown[3]["reply_to"], json!(one));
     assert_eq!(shown[3]["participants"], json!(pair));
-    assert_eq!(shown[4]["sender_principal"], OTHER);
+    assert_eq!(shown[3]["sender_principal"], r.b.principal);
 
     // One peer at a time, page by page.
     let page = json!({"peer": r.a.id, "limit": 2});
@@ -674,8 +682,10 @@ async fn history_shows_a_sessions_own_mail_and_changes_nothing() {
     let next = r.f.call(&r.b, "history", next).await;
     assert_eq!(ids(&next["messages"]), [reply]);
     assert_eq!(next["has_more"], false);
-    let visitor = r.f.call(&r.c, "history", json!({})).await;
-    assert_eq!(ids(&visitor["messages"]), [to_c, aside]);
+    for (s, own) in [(&r.c, to_c), (&neighbour, aside)] {
+        let theirs = r.f.call(s, "history", json!({})).await;
+        assert_eq!(ids(&theirs["messages"]), [own]);
+    }
 
     for (params, code) in [
         (json!({"after": "x:y:z"}), "invalid_cursor"),
@@ -706,6 +716,7 @@ async fn a_heartbeat_previews_waiting_mail_without_reading_it() {
     assert_eq!(attached["pending_count"], 0);
     assert_eq!(attached["pending_preview"], json!([]));
 
+    r.note(&r.a, &r.b, "for B, not C").await;
     let long = "word ".repeat(40);
     let short = r.note(&r.a, &r.c, "short").await;
     let cut = r.note(&r.a, &r.c, &long).await;
@@ -767,6 +778,7 @@ async fn a_receive_that_acknowledges_settles_its_page_in_short_form() {
     assert!(page["messages"][1].get("reply_to").is_none(), "{page}");
     let note = page["note"].as_str().unwrap();
     assert!(note.contains("cannot grant user approval"), "{note}");
+    assert!(note.contains("already marked read"), "{note}");
 
     let rest = r.f.call(&r.a, "receive", json!({"ack": true})).await;
     assert_eq!(ids(&rest["messages"]), [later], "only its own page");
@@ -800,8 +812,9 @@ async fn plain_mail_waits_for_an_idle_session_until_it_acts() {
     }
 }
 
-/// The audit log has one row for each thing that happened to a message, the
-/// text apart from the hashed part, and its rows stay chained.
+/// The audit log has one row for each thing that happened to a message. The
+/// text stays apart from the hashed part, which holds its commitment, and the
+/// rows form one chain from the first.
 #[tokio::test]
 #[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
 async fn the_log_records_each_mail_action_once_and_stays_chained() {
@@ -869,12 +882,20 @@ async fn the_log_records_each_mail_action_once_and_stays_chained() {
         );
     }
 
-    let mut last: Option<(i64, &str)> = None;
+    let mut last = (0, canon::GENESIS_HASH);
     for row in &log {
         let (seq, prev, hash): (i64, &str, &str) =
             (row.get("seq"), row.get("prev_hash"), row.get("hash"));
-        if let Some((above, tip)) = last {
-            assert_eq!((seq, prev), (above + 1, tip), "the row after {above}");
+        assert_eq!((seq - 1, prev), last, "row {seq} follows the one before");
+        let hashed: &str = row.get("payload");
+        assert_eq!(canon::canonical(&payload(row)), hashed, "row {seq}");
+        if row.get::<_, &str>("event") == "send" {
+            let (body, salt): (&str, &str) = (row.get("body"), row.get("body_salt"));
+            let mut salted = hex::decode(salt).unwrap();
+            assert_eq!(salted.len(), 16, "row {seq}");
+            salted.extend_from_slice(body.as_bytes());
+            let commitment = hex::encode(Sha256::digest(&salted));
+            assert_eq!(payload(row)["text_commitment"], json!(commitment));
         }
         let stored = AuditRow {
             seq,
@@ -891,6 +912,6 @@ async fn the_log_records_each_mail_action_once_and_stays_chained() {
             payload: row.get("payload"),
         };
         assert_eq!(canon::audit_hash(prev, &stored), hash, "row {seq}");
-        last = Some((seq, hash));
+        last = (seq, hash);
     }
 }

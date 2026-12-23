@@ -171,10 +171,10 @@ scenarios of `lease_recovery.py`, `conductor_wake.py`, `maintainer.py` and
 passes to after a missed turn, which ring a session is handed first and whose
 allowance it spends, and the maintainer's actions through the HTTP routes,
 signed by a software passkey. Each test names its scenario.
-`--mail` covers the 71 calls of the recorded `mail` scenario against the
-documented contract (#2547): whom a message reaches, what a refused call
-says and that it changes no row, paging, waiting, delivery attempts,
-acknowledgement, history and the audit log's rows and chain.
+`--mail` takes over what the recorded `mail` scenario checks (#2547): whom a
+message reaches, what a refused call says and that it changes no row, paging,
+waiting, delivery attempts, acknowledgement, history and the audit log's rows
+and chain. Left out are its set-up and its call 42, which records a fault.
 
 The server is the Linux dev boxes' test PostgreSQL on 127.0.0.1:5434, or,
 with `--ci-fixture`, the loopback server a GitHub Actions job started for
