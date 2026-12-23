@@ -2763,6 +2763,70 @@ def test_a_file_changed_behind_its_size_and_time_stays(env, monkeypatch, how, li
     assert "in it arrived or was written during the delete" in out
 
 
+@pytest.mark.parametrize("how", ["replaced", pytest.param("in-place", marks=pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows keeps no change time that tells of it"))])
+def test_a_linked_file_changed_during_the_delete_stays(env, monkeypatch, how):
+    """Its other name went already, which moved its change time and its link
+    count. A change by somebody else still has to show."""
+    cache = env.cache("linked", age=False)
+    names = [cache / "debug" / "one", cache / "debug" / "two"]
+    names[0].write_bytes(b"as it was")
+    os.link(*names)
+    _backdate(cache)
+    asides, real_unlink = [], prune._unlink
+
+    def unlink(path, *a):
+        real_unlink(path, *a)
+        if asides and os.path.basename(path) in ("one", "two"):
+            other = asides.pop() / "debug" / {"one": "two", "two": "one"}[os.path.basename(path)]
+            before, new = os.stat(other), env.tmp / "new"
+            if how == "replaced":
+                new.write_bytes(b"new bytes")
+                os.replace(new, other)
+            else:
+                other.write_bytes(b"new bytes")
+            os.utime(other, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    _after_the_last_look(monkeypatch, asides.append)
+    monkeypatch.setattr(prune, "_unlink", unlink)
+    rc, out = run(env, "--apply")
+    assert rc == 1 and not asides, out
+    assert [name.read_bytes() for name in names if name.exists()] == [b"new bytes"], out
+
+
+def test_a_drive_whose_clock_is_behind_gets_its_folders_back(env, monkeypatch):
+    """Whether the waiting period began is asked of the drive, not of this
+    machine's clock."""
+    cache, real = env.cache("kept"), time.time
+    _after_the_rename_aside(monkeypatch, lambda aside: _copy_in(aside / "debug" / "kept.bin", _old()))
+    monkeypatch.setattr(prune.time, "time", lambda: real() + 3600)
+    rc, out = run(env, "--apply")
+    assert rc == 0 and (cache / "debug" / "kept.bin").exists(), out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no such names on Windows")
+@pytest.mark.parametrize("name", [b"no-text-\xff", b"two\ncache     removed"], ids=["not-text", "line-break"])
+def test_a_name_in_a_row_cannot_break_the_output(env, monkeypatch, name):
+    cache = env.cache("odd-names")
+    idle = env.cache("plain")
+
+    def copy(aside):
+        if aside.name.startswith(".odd-names."):
+            try:
+                with open(os.path.join(os.fsencode(aside), b"debug", name), "wb") as fh:
+                    fh.write(b"late")
+            except OSError:
+                pytest.skip("this file system takes no such name")
+
+    _after_the_rename_aside(monkeypatch, copy)
+    rc, out = run(env, "--apply")
+    assert rc == 0 and cache.exists() and not idle.exists(), out
+    [row] = [line for line in out.splitlines() if "in it arrived" in line and line.startswith("cache")]
+    assert str(cache) in row
+    out.encode("utf-8")                                     # as a terminal or a log needs it
+    assert len([line for line in out.splitlines() if line.startswith("cache ")]) == 2
+
+
 def test_a_file_written_behind_the_listing_stays(env, monkeypatch):
     """A Windows listing tells what a file was when its dir was read, so the
     file itself is asked right before it goes."""
@@ -2830,6 +2894,19 @@ def test_a_kept_dir_whose_time_cannot_be_set_is_not_taken_for_idle(env, targets_
     assert env.ledger_lines() == []
 
 
+def test_owner_mode_says_run_again_where_the_checkout_stays(env, tmp_path, monkeypatch):
+    """A harness keeps its checkout, so --mine works there a second time."""
+    harness = tmp_path / "home" / ".t3" / "worktrees" / "proj"
+    harness.mkdir(parents=True)
+    wt = env.add("thread-1", root=harness, age=False)
+    cache = env.cache("slice")
+    _after_the_rename_aside(monkeypatch, lambda aside: _copy_in(aside / "debug" / "kept.bin", _old()))
+    monkeypatch.chdir(wt)
+    rc, out = run(env, "--mine", "--cache-dir", str(cache), "--apply", roots=False)
+    assert rc == 1 and (cache / "debug" / "kept.bin").exists(), out
+    assert "look at it, then run this again" in out and "by hand" not in out
+
+
 def test_a_cache_goes_where_no_process_can_be_listed(env, monkeypatch):
     """The last look at a cache asks for no process."""
     def denied(path):
@@ -2866,6 +2943,20 @@ def test_owner_mode_does_not_call_a_cache_removed_that_is_still_there(env, monke
     rc, out = run(env, "--mine", "--cache-dir", str(cache), "--apply", roots=False)
     assert rc == 1 and (cache / "debug" / "kept.bin").exists(), out
     assert "removed cache" not in out and "deleted in part: debug/kept.bin" in out
+
+
+def test_a_skipped_profile_is_only_judged_again(env, targets_root, monkeypatch):
+    """What arrived in it may make it a profile no sweep deletes."""
+    gone = env.tmp / "gone" / "lib.rs"
+    target = _target(env, "half-kept", gone, age=None)
+    _profile(target, "release", gone)
+    (target / "notes.txt").write_text("mine\n", encoding="utf-8")
+    _backdate(target)
+    _after_the_rename_aside(monkeypatch, lambda aside: _copy_in(aside / "kept.bin", _old())
+                            if aside.name.startswith(".release.") else None)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 1 and (target / "release" / "kept.bin").exists() and not (target / "debug").exists(), out
+    assert "a later sweep judges the rest again" in out and "finishes" not in out
 
 
 def test_a_profile_deleted_in_part_promises_no_later_sweep(env, targets_root, monkeypatch):

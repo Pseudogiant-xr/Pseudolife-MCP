@@ -57,6 +57,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -222,15 +223,6 @@ def _fresh(entry: os.DirEntry) -> os.stat_result:
 def _state(st: os.stat_result) -> tuple:
     """What `first_change` and the delete compare of a file."""
     return (stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns, st.st_ino, st.st_ctime_ns, st.st_nlink)
-
-
-def _same_file(known: tuple, st: os.stat_result) -> bool:
-    """Whether a file is still as the checks saw it. Deleting another link
-    of it (cargo links its outputs) moves its change time on POSIX, so with
-    fewer links than then that time tells nothing."""
-    now = _state(st)
-    return known[:4] == now[:4] and (known[4:] == now[4:]
-                                     or (sys.platform != "win32" and now[5] < known[5]))
 
 
 def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False,
@@ -795,7 +787,32 @@ def _held(path: str):
         kernel32.CloseHandle(handle)
 
 
-def _delete_seen(at: str, seen: dict[str, tuple], rel: str = "", fd: int | None = None) -> str | None:
+def _unlink(entry: str, fd: int | None, st: os.stat_result, links: dict[int, tuple]) -> None:
+    """Delete one name of a file. ``links`` gets what that makes of the
+    file's other names (cargo links its outputs), read from the file itself,
+    so that a change by anybody else still shows at the next one."""
+    if st.st_nlink < 2:
+        _remove(os.unlink, entry, fd)
+    elif sys.platform == "win32":               # the count goes down, no time moves
+        _remove(os.unlink, entry, fd)
+        links[st.st_ino] = _state(st)[:5] + (st.st_nlink - 1,)
+    else:
+        try:
+            held = os.open(entry, getattr(os, "O_PATH", os.O_RDONLY | os.O_NONBLOCK) | os.O_NOFOLLOW,
+                           dir_fd=fd)
+        except OSError:
+            held = None                         # its other names then stay
+        try:
+            _remove(os.unlink, entry, fd)
+            if held is not None:
+                links[st.st_ino] = _state(os.fstat(held))
+        finally:
+            if held is not None:
+                os.close(held)
+
+
+def _delete_seen(at: str, seen: dict[str, tuple], links: dict[int, tuple], rel: str = "",
+                 fd: int | None = None) -> str | None:
     """Delete what ``seen`` lists under the dir ``at`` (open as ``fd``, if
     given, else held by the caller), as it lists it, and nothing else.
     Returns the first entry that stayed because the checks did not see it
@@ -813,18 +830,18 @@ def _delete_seen(at: str, seen: dict[str, tuple], rel: str = "", fd: int | None 
             if known == ("dir",) and stat.S_ISDIR(st.st_mode) and not is_link(st):
                 if fd is None:
                     with _held(where):
-                        left = _delete_seen(where, seen, inner)
+                        left = _delete_seen(where, seen, links, inner)
                 else:
                     sub = os.open(where, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
                     try:
-                        left = _delete_seen("", seen, inner, sub)
+                        left = _delete_seen("", seen, links, inner, sub)
                     finally:
                         os.close(sub)
                 if left is None and not _remove(os.rmdir, where, fd):
                     left = inner                 # something arrived behind the listing
                 stayed = stayed or left
-            elif len(known) > 1 and _same_file(known, st):
-                _remove(os.unlink, where, fd)
+            elif len(known) > 1 and _state(st) == links.get(known[3], known):
+                _unlink(where, fd, st, links)
             else:
                 stayed = stayed or inner
         except FileNotFoundError:
@@ -839,12 +856,12 @@ def _delete_tree(root: str, seen: dict[str, tuple]) -> str | None:
     if _BY_FD:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            stayed = _delete_seen("", seen, "", fd)
+            stayed = _delete_seen("", seen, {}, "", fd)
         finally:
             os.close(fd)
     else:
         with _held(_long(root)):
-            stayed = _delete_seen(_long(root), seen)
+            stayed = _delete_seen(_long(root), seen, {})
     if stayed is None and not _remove(os.rmdir, _long(root), None):
         stayed = "an entry"
     return stayed
@@ -871,20 +888,22 @@ def _newest_dir_fresh(root: str) -> float:
 def _touch(path: str) -> bool:
     """Start a kept dir's waiting period again: the next run may find no
     other sign of what arrived. False if it cannot be done."""
-    began = time.time() - 60
     try:
-        os.utime(path)
-    except OSError:
-        # Making a file in a dir sets the dir's time, too, and needs no right
-        # to its attributes.
+        before = os.lstat(path).st_mtime
         try:
-            fd, name = tempfile.mkstemp(prefix=".retention-", dir=_long(path))
-            os.close(fd)
-            os.unlink(name)
+            os.utime(path)
         except OSError:
-            return False
-    try:
-        return os.lstat(path).st_mtime >= began
+            pass
+        if os.lstat(path).st_mtime > before:
+            return True
+        # Making a file in a dir sets the dir's time, too, and needs no right
+        # to its attributes. The file's own time tells what the clock of this
+        # file system says; it need not be this machine's.
+        fd, name = tempfile.mkstemp(prefix=".retention-", dir=_long(path))
+        now = os.fstat(fd).st_mtime
+        os.close(fd)
+        os.unlink(name)
+        return os.lstat(path).st_mtime >= now - 2          # FAT counts in twos
     except OSError:
         return False
 
@@ -977,7 +996,7 @@ def delete_cache(path: str, *, seen: dict[str, tuple],
                 stuck = (f"kept aside at {trash}, nothing deleted: {why}, and {stuck}; "
                          f"to put it back, rename {trash} to {path}")
                 if why == "interrupted":
-                    print(stuck)
+                    print(_shown(stuck))
     if why:
         return stuck or f"in use or access denied, skipped: {why}; renamed back"
     try:
@@ -1656,7 +1675,7 @@ def delete_target(path: str, *, checked_at: float, seen: dict[str, tuple],
         # A profile that was skipped whole is judged again. One that went in
         # part is not cargo's any more, and one left aside keeps the target.
         by_hand = aside or any(": deleted in part" in e for e in errors)
-        again = "" if by_hand else ", so a later sweep finishes it"
+        again = "" if by_hand else "; a later sweep judges the rest again"
         return f"deleted in part (cargo's markers kept{again}): " + "; ".join(errors)
     return None
 
@@ -2206,6 +2225,14 @@ or in {DEFAULT_CONFIG} (flags win):
 Runbook: docs/dev/worktree-retention.md"""
 
 
+def _shown(text: str) -> str:
+    """``text`` for the terminal: rows name files inside caches, and a line
+    break in a name would make a second row, a byte that is no text would
+    end the output."""
+    return "".join(c.encode("unicode_escape").decode() if unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp")
+                   else c for c in text)
+
+
 def print_table(rows: list[tuple[Verdict, str]]) -> None:
     if not rows:
         print("no candidates")
@@ -2213,7 +2240,7 @@ def print_table(rows: list[tuple[Verdict, str]]) -> None:
     print(f"{'KIND':<9} {'VERDICT':<13} {'SIZE':>10}  {'REASON':<48} PATH")
     for v, verdict in rows:
         reason = v.failure or v.note or "all checks passed"
-        print(f"{v.kind:<9} {verdict:<13} {human(v.bytes):>10}  {reason:<48} {v.path}")
+        print(f"{v.kind:<9} {verdict:<13} {human(v.bytes):>10}  {_shown(reason):<48} {_shown(v.path)}")
 
 
 # --- modes -----------------------------------------------------------------
@@ -2658,7 +2685,7 @@ def _totals(rows, left, applied: bool, swept_worktrees) -> None:
             key = re.sub(r"[:(].*", "", v.failure or "").strip()
             reasons[key] = reasons.get(key, 0) + 1
     if reasons:
-        print("not removed because: " + ", ".join(f"{k}: {n}" for k, n in
+        print("not removed because: " + ", ".join(f"{_shown(k)}: {n}" for k, n in
                                            sorted(reasons.items(), key=lambda kv: -kv[1])))
     print("left alone: " + ", ".join(f"{k}: {n}" for k, n in left.items()))
     if applied and swept_worktrees:
@@ -2738,7 +2765,7 @@ def run_owner(args, cfg: dict) -> int:
     if failures:
         print_table([(v, "keep" if not v.ok else "ok") for v in (tree, cache) if v])
         reason = "; ".join(f"{v.kind}: {v.failure}" for v in failures)
-        print(f"refused: {reason}. Nothing was changed.")
+        print(_shown(f"refused: {reason}. Nothing was changed."))
         return 1
     plan = []
     if harness:
@@ -2769,7 +2796,7 @@ def run_owner(args, cfg: dict) -> int:
     failures = [v for v in (tree, cache) if v is not None and not v.ok]
     if failures:
         reason = "; ".join(f"{v.kind}: changed since check: {v.failure}" for v in failures)
-        print(f"refused: {reason}. Nothing was changed.")
+        print(_shown(f"refused: {reason}. Nothing was changed."))
         return 1
 
     said, rc = [], 0
@@ -2804,8 +2831,9 @@ def run_owner(args, cfg: dict) -> int:
     elif cache is not None:
         err = delete_cache(cache.path, seen=seen)
         if err and err.startswith(("in use", "kept")):
-            # The worktree is gone by now, so --mine cannot be run again.
-            said.append(f"cache {cache.path} {err}; look at it, then remove it by hand")
+            # Without the worktree, --mine cannot be run again.
+            said.append(f"cache {cache.path} {err}; look at it, then "
+                        + ("run this again" if harness else "remove it by hand"))
             rc = 1
         else:
             if not ledger_write(args.ledger, cache, "owner", {"complete": True} if err is None
@@ -2818,7 +2846,7 @@ def run_owner(args, cfg: dict) -> int:
                         + (f"; {cache.note}" if cache.note else ""))
     else:
         said.append("no cache dir given (--cache-dir or CARGO_TARGET_DIR)")
-    print("; ".join(said))
+    print(_shown("; ".join(said)))
     return rc
 
 

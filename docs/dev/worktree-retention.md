@@ -195,8 +195,11 @@ a root, whatever the configuration says.
   - A dir put back starts its waiting period again: the tool gives it the
     present time, because the next run may find no other sign of what
     arrived. If that cannot be done, the dir stays aside, where no run
-    deletes it, and the row says so. Owner mode has no waiting period, and by then the worktree is
-    gone, so the message asks for a look and a removal by hand.
+    deletes it, and the row says so.
+  - Owner mode has no waiting period. Its message asks for a look and then
+    for the same command again where the checkout stays (a harness's), or
+    for a removal by hand where it is gone. A cache dir inside the worktree
+    goes with `git worktree remove`, without this look.
   - If putting it back fails, nothing is deleted and no ledger line is
     written. The row says `kept aside at <aside path>, nothing deleted` and
     how to put it back (rename the aside path to the dir's own name), and
@@ -207,12 +210,13 @@ a root, whatever the configuration says.
   - A candidate is renamed to `.<name>.retention-<pid>-<epoch-seconds>` in
     its own parent, then deleted.
   - The delete takes only what the last checks saw, as they saw it: the same
-    file, with the same size and times. What arrives later, even while the delete runs, stays with the dirs above it
-    under the dir's own name. The row then says `deleted in part`, names the
-    first such entry and where it is, and the run exits 1. Two limits: a
-    process that already has a file open loses what it writes after that file
-    was deleted (Linux and macOS), and nothing can be seen in the instant
-    between comparing a file and deleting it.
+    file, with the same size and times. What arrives later, even while the
+    delete runs, stays with the dirs above it under the dir's own name. The
+    row then says `deleted in part`, names the first such entry and where it
+    is, and the run exits 1. Two limits: a process that already has a file
+    open loses what it writes after that file was deleted (Linux and macOS),
+    and nothing can be seen in the instant in which a file is compared and
+    deleted.
   - A dir that is swapped for a link or junction meanwhile is not followed.
     Linux and macOS delete through open dirs; Windows holds each dir open so
     that it cannot be renamed or replaced while the delete is in it.
@@ -267,7 +271,9 @@ deleted when all of these hold:
   that is already there keeps the old creation time, and some copies set the
   creation time and the folder's time back as well (`robocopy /DCOPY:T`), so
   neither counts as an arrival. "Last write" in a row and `newest_mtime` in
-  the ledger include arrivals.
+  the ledger include arrivals. Deleting one name of a hard-linked file moves
+  the change time of its other names (Linux and macOS), so of several cache
+  dirs that share files one goes per waiting period.
 - **No owner found:** a target whose dep-info names no owner is deleted
   only after `--unowned-target-days` (default 14) idle.
 - **No build holds it:**
