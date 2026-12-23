@@ -167,16 +167,29 @@ a root, whatever the configuration says.
   - It sets `GIT_NO_LAZY_FETCH=1` and `GIT_NO_REPLACE_OBJECTS=1`, and passes
     `-c core.fsmonitor=false -c log.showSignature=false`.
 - **Look again just before the delete.**
+  - When something else in a target makes the tool delete it one profile at
+    a time, the whole target is compared once more first.
   - The process list is taken again right before each target is renamed
     aside, not once per run.
   - After the rename, the aside copy is scanned again. Any of these puts
     the copy back under its own name, and the dir is kept:
-    - a file or dir written since its last checks began (each dir's own
-      time read fresh, so a copy that keeps its old file times, `cp -p`,
-      still shows);
+    - a file or dir that arrived, changed or went away since the last
+      checks walked the tree. The two listings are compared, not a time with
+      the clock, so a copy that sets the dir's own time back (`cp -a`,
+      `rsync -a`) shows, and so does a write in the clock tick in which the
+      checks began. The row names the first difference. On Windows, a file
+      overwritten in place by one of the same size and the same time cannot
+      be told from the old one;
+    - a file or dir with a time after its last checks began (each dir's own
+      time read fresh);
     - a new link or mount point;
     - a process using it (the list is taken before the scan, so the scan is
       the last step before the delete).
+  - This look finds what is there when it passes. A file that lands in a
+    folder it has already passed, or while the dir is being deleted, is
+    deleted with the dir (issue #2573).
+  - The next run judges a kept target again. A copy that keeps old file and
+    folder times does not restart its waiting period.
   - If putting it back fails, nothing is deleted and no ledger line is
     written. The row says `kept aside at <aside path>, nothing deleted` and
     how to put it back (rename the aside path to the dir's own name), and
