@@ -102,14 +102,25 @@ pub fn lite_bank_refusal(data_dir: &Path) -> String {
 /// leftover, not the bank in use, so the next step is the daemon's host and
 /// not the move of a stale bank (#2141); otherwise [`lite_bank_refusal`].
 pub fn found_lite_refusal(data_dir: &Path, command: &str) -> String {
-    leftover_of_remote_client().map_or_else(
-        || lite_bank_refusal(data_dir),
-        |url| leftover_refusal(data_dir, command, &url),
+    lite_refusal(data_dir, command, leftover_of_remote_client().as_deref())
+}
+
+/// [`found_lite_refusal`] for a caller that has already read the address
+/// (`remote`, from [`leftover_of_remote_client`]) and acted on it.
+pub(crate) fn lite_refusal(data_dir: &Path, command: &str, remote: Option<&str>) -> String {
+    let Some(url) = remote else {
+        return lite_bank_refusal(data_dir);
+    };
+    // The daemon's own computer can be configured with its network address,
+    // so the folder is called old only on the condition that makes it so.
+    format!(
+        "the apps on this computer use the bank at {url}. If that is another computer, run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp {command} ...`); the lite-tier bank in {} is then an old one they do not use. If it is this computer, that folder holds the bank: follow \"Move a lite bank to Docker\" ({MOVE_GUIDE}). Nothing was changed.",
+        data_dir.display()
     )
 }
 
 /// The address of the daemon this client uses, when a lite folder found
-/// without being named (`PSEUDOLIFE_MCP_DATA_DIR`) is not that daemon's bank.
+/// without being named (`PSEUDOLIFE_MCP_DATA_DIR`) need not be its bank.
 pub(crate) fn leftover_of_remote_client() -> Option<String> {
     if std::env::var_os("PSEUDOLIFE_MCP_DATA_DIR").is_some_and(|dir| !dir.is_empty()) {
         return None;
@@ -117,23 +128,20 @@ pub(crate) fn leftover_of_remote_client() -> Option<String> {
     super::host_connection::remote_daemon()
 }
 
-fn leftover_refusal(data_dir: &Path, command: &str, url: &str) -> String {
-    format!(
-        "this computer's apps use the bank at {url}, so run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp {command} ...`). The old lite-tier bank in {} is not the one in use; nothing was changed.",
-        data_dir.display()
-    )
+/// What every operator command that found the bank's container says on stderr
+/// before it runs there, when the client's own address can name another bank:
+/// which one it works on (#2141). `None` when the address proves nothing.
+pub(crate) fn containers_bank(command: &str) -> Option<String> {
+    super::host_connection::remote_daemon().map(|url| containers_bank_not(command, &url))
 }
 
-/// What an operator command that found the daemon container on this computer
-/// says before it runs there, when the client's own address names a daemon
-/// that can be another: which bank it works on (#2141). The address can also
-/// lead back to this computer, so the line does not claim two banks.
-pub(crate) fn this_computers_bank(command: &str) -> Option<String> {
-    super::host_connection::remote_daemon().map(|url| {
-        format!(
-            "pseudolife-mcp {command}: this works on the bank on this computer. The apps here use the one at {url}; if that is another computer, run the command there instead."
-        )
-    })
+/// [`containers_bank`] for a caller that has already read the address. The
+/// line claims neither two banks nor a place: the address can lead back to
+/// this computer, and Docker can be set to another one's engine.
+pub(crate) fn containers_bank_not(command: &str, url: &str) -> String {
+    format!(
+        "pseudolife-mcp {command}: this works on the bank in the containers that `docker ps` shows here. The apps on this computer use the one at {url}; if that is another bank, run the command on that daemon's host instead."
+    )
 }
 
 /// `pseudolife-mcp serve`, without its line ending.

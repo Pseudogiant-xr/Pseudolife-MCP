@@ -53,9 +53,9 @@ fn lite_directory() -> Result<std::path::PathBuf, pg::Error> {
     Ok(base.join("pseudolife-mcp"))
 }
 /// The command in this computer's daemon container, `None` without one.
-async fn container(arguments: &[String]) -> Option<i32> {
+/// `note` says which bank that is ([`crate::cli::retired::containers_bank`]).
+async fn container(arguments: &[String], note: Option<String>) -> Option<i32> {
     let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
-    let note = crate::cli::retired::this_computers_bank("lease");
     resolution::run_in_daemon("lease", &arguments, None, None, note.as_deref()).await
 }
 fn resolution() -> Result<resolution::Target, pg::Error> {
@@ -91,22 +91,27 @@ pub(super) async fn command(args: &Args, arguments: &[String]) -> i32 {
         Ok(resolution::Target::Direct(dsn)) => dsn,
         Ok(resolution::Target::ExistingEmbedded(pgdata)) => {
             // A client of a daemon elsewhere goes on as if the folder, which
-            // it never named, were not there (#2141).
-            if crate::cli::retired::leftover_of_remote_client().is_some()
-                && let Some(code) = container(arguments).await
-            {
-                return code;
+            // it never named, were not there (#2141). The address is read
+            // once: what lets the command past the folder is what it names.
+            let remote = crate::cli::retired::leftover_of_remote_client();
+            if let Some(url) = &remote {
+                let note = crate::cli::retired::containers_bank_not("lease", url);
+                if let Some(code) = container(arguments, Some(note)).await {
+                    return code;
+                }
             }
             let bank = pgdata.parent().unwrap_or(&pgdata);
             say(&format!(
                 "lease: {} refused: {}",
                 args.action,
-                crate::cli::retired::found_lite_refusal(bank, "lease")
+                crate::cli::retired::lite_refusal(bank, "lease", remote.as_deref())
             ));
             return 1;
         }
         Ok(resolution::Target::Container) => {
-            return container(arguments).await.unwrap_or_else(no_bank);
+            return container(arguments, crate::cli::retired::containers_bank("lease"))
+                .await
+                .unwrap_or_else(no_bank);
         }
         Err(error) => {
             say(&format!("cannot open the bank ({})", diagnostic(&error)));

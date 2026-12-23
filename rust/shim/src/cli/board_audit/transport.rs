@@ -40,7 +40,7 @@ fn forward(arguments: Vec<OsString>, stdout: Option<Stdio>) -> u8 {
     let Some(runtime) = runtime() else {
         return super::failed();
     };
-    let note = crate::cli::retired::this_computers_bank("board-audit");
+    let note = crate::cli::retired::containers_bank("board-audit");
     runtime
         .block_on(resolution::run_in_daemon(
             "board-audit",
@@ -118,6 +118,7 @@ pub(super) fn stats(stats: &Stats) -> u8 {
         if durations.is_some() { add(&mut args,"--durations",Some("/dev/stdin")); }
         let invocation = resolution::container_exec_for_engine(&docker,false,"board-audit",&args,rust);
         crate::stderrln!("pseudolife-mcp board-audit: no bank in this shell; running it inside the pseudolife-mcp-daemon container");
+        if let Some(note) = crate::cli::retired::containers_bank("board-audit") { crate::stderrln!("{note}"); }
         let child = tokio::process::Command::new(&invocation[0]).args(&invocation[1..])
             .stdin(durations.map(Stdio::from).unwrap_or_else(Stdio::inherit))
             .stdout(Stdio::piped()).stderr(Stdio::inherit()).kill_on_drop(true).spawn();

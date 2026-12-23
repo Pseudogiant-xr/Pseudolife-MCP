@@ -4,10 +4,11 @@
   retired lite bank made `pseudolife-mcp lease conductor`, `lease break`,
   `maintainer`, `invite`, `board-audit` and `telemetry report` tell the user
   to move that old bank. They now name the address in use and say to run the
-  command on that daemon's host. The two `lease` commands also use a daemon
-  container on this computer when one runs, as they do without the folder. A
-  computer whose own bank is the lite one gets the refusal it had, and so does
-  a folder named by `PSEUDOLIFE_MCP_DATA_DIR`.
-- When `lease`, `maintainer` or `board-audit` runs in a container on this
-  computer although its apps use another address, one line now says which bank
-  the command works on.
+  command on that daemon's host, and to move the bank only if the address is
+  this computer's own. The two `lease` commands also use a daemon container
+  that runs here, as they do without the folder. A computer whose apps use a
+  loopback address gets the refusal it had, and so does a folder named by
+  `PSEUDOLIFE_MCP_DATA_DIR`.
+- When one of these commands runs in a container although the apps on this
+  computer use another address, one line on stderr now says which bank it
+  works on.

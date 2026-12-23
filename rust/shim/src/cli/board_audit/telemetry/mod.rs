@@ -315,6 +315,9 @@ async fn from_container(since: f64, until: f64, deadlines: &Deadlines) -> Result
     crate::stderrln!(
         "pseudolife-mcp telemetry: no bank in this shell; running it inside the pseudolife-mcp-daemon container"
     );
+    if let Some(note) = crate::cli::retired::containers_bank("telemetry report") {
+        crate::stderrln!("{note}");
+    }
     let child = tokio::process::Command::new(&invocation[0])
         .args(&invocation[1..])
         .stdin(Stdio::null())

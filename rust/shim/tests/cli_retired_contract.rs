@@ -328,8 +328,9 @@ fn a_client_of_a_daemon_elsewhere_is_sent_there_not_to_its_leftover_lite_folder(
         assert_eq!(
             stderr(&output),
             String::from_utf8(line(&format!(
-                "{prefix}this computer's apps use the bank at {remote}, so run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp {command} ...`). The old lite-tier bank in {} is not the one in use; nothing was changed.",
-                lite.display()
+                "{prefix}the apps on this computer use the bank at {remote}. If that is another computer, run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp {command} ...`); the lite-tier bank in {} is then an old one they do not use. If it is this computer, that folder holds the bank: follow \"Move a lite bank to Docker\" ({}). Nothing was changed.",
+                lite.display(),
+                retired::MOVE_GUIDE
             )))
             .unwrap(),
             "{arguments:?}"

@@ -157,7 +157,7 @@ pub fn run(arguments: Vec<OsString>) -> Option<i32> {
         }
         // A running daemon container wins: a completed Docker migration can
         // leave a stopped lite cluster behind (ops/preflight_lite.py).
-        let note = crate::cli::retired::this_computers_bank("maintainer");
+        let note = crate::cli::retired::containers_bank("maintainer");
         if let Some(code) = crate::pg::resolution::run_in_daemon("maintainer", &arguments, None, None, note.as_deref()).await {
             return Some(code);
         }

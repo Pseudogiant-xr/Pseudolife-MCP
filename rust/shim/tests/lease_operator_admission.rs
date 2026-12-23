@@ -14,16 +14,18 @@ fn deprecation(action: &str) -> String {
     }
 }
 
+/// A Docker whose containers run, except the one `LEASE_DOCKER_STOPPED`
+/// names, and whose image knows `invite`; any other command exits 3.
 fn docker_fixture(home: &Home) -> PathBuf {
     #[cfg(windows)]
     let (name, script) = (
         "owned-docker.cmd",
-        "@echo off\r\necho called>>\"%LEASE_DOCKER_CALLS%\"\r\nif \"%~1\"==\"inspect\" (echo true& exit /b 0)\r\n:args\r\nif \"%~1\"==\"\" exit /b 3\r\n>>\"%LEASE_DOCKER_ARGUMENTS%\" echo %~1\r\nshift\r\ngoto args\r\n",
+        "@echo off\r\necho called>>\"%LEASE_DOCKER_CALLS%\"\r\nif \"%~1\"==\"inspect\" (if \"%~4\"==\"%LEASE_DOCKER_STOPPED%\" (echo false& exit /b 0) else (echo true& exit /b 0))\r\n:args\r\nif \"%~1\"==\"\" exit /b 3\r\nif \"%~1\"==\"--version-check\" (echo pseudolife-mcp invite 2& exit /b 0)\r\n>>\"%LEASE_DOCKER_ARGUMENTS%\" echo %~1\r\nshift\r\ngoto args\r\n",
     );
     #[cfg(unix)]
     let (name, script) = (
         "owned-docker",
-        "#!/bin/sh\nprintf 'called\\n' >> \"$LEASE_DOCKER_CALLS\"\nif [ \"$1\" = inspect ]; then printf 'true\\n'; exit 0; fi\nprintf '%s\\n' \"$@\" > \"$LEASE_DOCKER_ARGUMENTS\"\nexit 3\n",
+        "#!/bin/sh\nprintf 'called\\n' >> \"$LEASE_DOCKER_CALLS\"\nif [ \"$1\" = inspect ]; then if [ \"$4\" = \"$LEASE_DOCKER_STOPPED\" ]; then printf 'false\\n'; else printf 'true\\n'; fi; exit 0; fi\nfor a in \"$@\"; do if [ \"$a\" = --version-check ]; then printf 'pseudolife-mcp invite 2\\n'; exit 0; fi; done\nprintf '%s\\n' \"$@\" > \"$LEASE_DOCKER_ARGUMENTS\"\nexit 3\n",
     );
     let path = home.0.join(name);
     #[cfg(windows)]
@@ -167,13 +169,84 @@ fn lite_default(home: &Home) -> PathBuf {
     }
 }
 
+/// The line that says which bank a command in a container works on.
+fn which_bank(command: &str, url: &str) -> String {
+    format!(
+        "pseudolife-mcp {command}: this works on the bank in the containers that `docker ps` shows here. The apps on this computer use the one at {url}; if that is another bank, run the command on that daemon's host instead.\n"
+    )
+}
+
+#[test]
+fn every_operator_command_in_a_container_says_which_bank_it_works_on() {
+    // #2141: the client's own address names another bank than the container's.
+    const REMOTE: &str = "http://10.0.0.5:8765";
+    let home = Home::new();
+    let fake = docker_fixture(&home);
+    let none = home.0.join("no-docker");
+    let window = ["--since", "1800000000", "--until", "1800086400"];
+    for (command, invocation, stopped) in [
+        ("lease", vec!["lease", "break", "resource"], ""),
+        ("maintainer", vec!["maintainer", "list"], ""),
+        ("board-audit", vec!["board-audit", "verify"], ""),
+        ("board-audit", vec!["board-audit", "stats"], ""),
+        (
+            "telemetry report",
+            [&["telemetry", "report"][..], &window].concat(),
+            "",
+        ),
+        (
+            "invite",
+            vec!["invite", "laptop", "--url", "http://10.0.0.9:8765"],
+            "",
+        ),
+        ("invite", vec!["invite", "--list"], ""),
+        ("invite", vec!["invite", "--revoke", "laptop", "--yes"], ""),
+        // Without the daemon these two go through the PostgreSQL container.
+        ("invite", vec!["invite", "--list"], "pseudolife-mcp-daemon"),
+        (
+            "invite",
+            vec!["invite", "--revoke", "laptop", "--yes"],
+            "pseudolife-mcp-daemon",
+        ),
+    ] {
+        let run = |url: &str, docker: &std::path::Path| {
+            let output = home
+                .command()
+                .current_dir(&home.0)
+                .env_remove("PSEUDOLIFE_DAEMON_EXEC")
+                .env("PSEUDOLIFE_MCP_DAEMON_URL", url)
+                .env("PSEUDOLIFE_DOCKER", docker)
+                .env("LEASE_DOCKER_CALLS", home.0.join("calls"))
+                .env("LEASE_DOCKER_ARGUMENTS", home.0.join("arguments"))
+                .env("LEASE_DOCKER_STOPPED", stopped)
+                .args(&invocation)
+                .output()
+                .unwrap();
+            assert_ne!(output.status.code(), Some(0), "{invocation:?} {url}");
+            String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n")
+        };
+        let stderr = run(REMOTE, &fake);
+        assert_eq!(
+            stderr.matches(&which_bank(command, REMOTE)).count(),
+            1,
+            "{invocation:?} {stopped}: {stderr}"
+        );
+        // The near misses: this computer's own address, and no container.
+        for (url, docker) in [("http://127.0.0.1:1", &fake), (REMOTE, &none)] {
+            let stderr = run(url, docker);
+            assert!(
+                !stderr.contains("this works on the bank"),
+                "{invocation:?} {stopped} {url}: {stderr}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_client_of_a_daemon_elsewhere_passes_over_its_leftover_lite_folder() {
     const REMOTE: &str = "http://10.0.0.5:8765";
     const HERE: &str = "http://127.0.0.1:1";
-    let note = format!(
-        "pseudolife-mcp lease: this works on the bank on this computer. The apps here use the one at {REMOTE}; if that is another computer, run the command there instead.\n"
-    );
+    let note = which_bank("lease", REMOTE);
     let routed = "pseudolife-mcp lease: no bank in this shell; running it inside the pseudolife-mcp-daemon container\n";
     for (action, invocation) in [
         ("break", vec!["lease", "break", "resource"]),
@@ -230,8 +303,9 @@ fn a_client_of_a_daemon_elsewhere_passes_over_its_leftover_lite_folder() {
         assert_eq!(
             stderr,
             native_text(&format!(
-                "lease: {action} refused: this computer's apps use the bank at {REMOTE}, so run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp lease ...`). The old lite-tier bank in {} is not the one in use; nothing was changed.\n",
-                lite.display()
+                "lease: {action} refused: the apps on this computer use the bank at {REMOTE}. If that is another computer, run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp lease ...`); the lite-tier bank in {} is then an old one they do not use. If it is this computer, that folder holds the bank: follow \"Move a lite bank to Docker\" ({}). Nothing was changed.\n",
+                lite.display(),
+                pseudolife_stdio::cli::retired::MOVE_GUIDE
             )),
             "{action}"
         );

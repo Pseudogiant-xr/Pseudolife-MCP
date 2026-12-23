@@ -273,16 +273,6 @@ fn managed_state_must_decode_and_name_a_valid_daemon_origin() {
     assert!(discover(&fixture.env(), "doctor", &[]).is_err());
 }
 
-#[cfg(unix)]
-#[test]
-fn a_public_managed_connection_is_refused() {
-    use std::os::unix::fs::PermissionsExt;
-    let fixture = Fixture::new();
-    let path = fixture.connection("");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(discover(&fixture.env(), "doctor", &[]).is_err());
-}
-
 #[test]
 fn a_remote_daemon_is_the_clients_own_address_with_a_host_that_is_not_loopback() {
     let from = |env: &HashMap<String, OsString>| remote_from(|key| env.get(key).cloned());
@@ -296,6 +286,11 @@ fn a_remote_daemon_is_the_clients_own_address_with_a_host_that_is_not_loopback()
         "http://127.0.0.1:8765",
         "http://localhost:18765",
         "http://[::1]:8765",
+        "http://127.1:8765",
+        "http://2130706433:8765",
+        "http://localhost.:8765",
+        "http://0.0.0.0:8765",
+        "http://[::]:8765",
         "",
         "http://user:secret@10.0.0.5:8765",
         "10.0.0.5:8765",
@@ -318,4 +313,14 @@ fn a_remote_daemon_is_the_clients_own_address_with_a_host_that_is_not_loopback()
     let env = fixture.env();
     std::fs::write(&connection, b"{").unwrap();
     assert_eq!(from(&env), None, "an unreadable connection proves nothing");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_public_managed_connection_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let path = fixture.connection("");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(discover(&fixture.env(), "doctor", &[]).is_err());
 }

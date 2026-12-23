@@ -123,7 +123,21 @@ fn remote_from(lookup: impl Fn(&str) -> Option<OsString>) -> Option<String> {
     };
     crate::daemon_url::validate(&url)
         .ok()
-        .filter(|url| !crate::daemon_url::is_loopback(url))
+        .filter(|url| !crate::daemon_url::is_loopback(url) && !leads_back_here(url))
+}
+
+/// Whether the HTTP client would turn the host of `url` into an address of
+/// this computer that [`crate::daemon_url::is_loopback`] does not read as
+/// one: another spelling of loopback (`127.1`, `0x7f000001`, `localhost.`)
+/// or the unspecified address, which connects to the computer itself.
+fn leads_back_here(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|url| {
+        url.host_str().is_some_and(|host| {
+            let host = host.trim_end_matches('.');
+            matches!(host, "0.0.0.0" | "[::]")
+                || crate::daemon_url::is_loopback(&format!("http://{host}"))
+        })
+    })
 }
 
 /// In a Codex shell, the address and token file its setup saved.

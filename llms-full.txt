@@ -11441,7 +11441,12 @@ code. Not moved:
 - A lite-tier bank (`backup`, `restore`, `export`, `import`, `invite`,
   `maintainer`, `lease`, `board-audit`): the lite tier is retired, and the
   one next step is to move the bank to the Docker tier with
-  [Move a lite bank to Docker](#move-a-lite-bank-to-docker).
+  [Move a lite bank to Docker](#move-a-lite-bank-to-docker). On a computer
+  whose apps use a daemon at another address, a lite folder you did not name
+  is usually an old one, so `invite`, `maintainer`, `lease`, `board-audit` and
+  `telemetry report` name that address and send you to the daemon's host
+  instead. If a daemon container runs on such a computer too, they run in it
+  and say on stderr which bank that is.
 - `pseudolife-mcp serve`: it does not run the memory daemon, which is the
   Docker tier's `pseudolife-daemon`; start that with `docker start
   pseudolife-mcp-postgres pseudolife-mcp-daemon`, or install the Docker tier
