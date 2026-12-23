@@ -596,11 +596,11 @@ fn dreams(health: Option<&Map<String, Value>>) -> Value {
 /// which, as [`version_recovery`] does, since a plain one follows the newest
 /// and stops once the daemon runs that. Where the marketplace follows that
 /// release already, the update has nothing to move: a copy that is not the
-/// release takes a reinstall, and one that is (`intact`,
-/// [`crate::setup::codex::marketplace::settled`]) means that the daemon's own
-/// hooks are another build's. Only the user's own `config.toml` is read here;
-/// when another Codex layer sets the marketplace too, the update leaves it
-/// and says so. `None` for any other verdict, whose own detail stands.
+/// release takes a reinstall, and one that is (`intact`) needs nothing: the
+/// daemon reports that release and serves another build's hooks, which no
+/// step here changes. Only the user's own `config.toml` is read; when another
+/// Codex layer sets the marketplace too, the update leaves it and says so.
+/// `None` for any other verdict, whose own detail stands.
 fn pinned_copy_advice(
     checked: &Value,
     pinned: &str,
@@ -629,7 +629,7 @@ fn pinned_copy_advice(
     };
     Some(if intact {
         format!(
-            "Codex's plugin copy is release {pinned}, which its marketplace follows, but the daemon serves other hooks; update the daemon and the clients to one release (pseudolife-mcp update), then review Codex /hooks"
+            "Codex's plugin copy is release {pinned}, which its marketplace follows, and needs no repair; the daemon reports that release but serves other hooks, as one built from a checkout does, and the difference ends when the daemon runs a release build"
         )
     } else if target.as_deref() == Some(pinned) {
         format!(
@@ -642,12 +642,22 @@ fn pinned_copy_advice(
     })
 }
 
+/// [`pinned_copy_advice`] for the Codex home `home`: `None` as well when its
+/// marketplace follows no release. The copy is intact when its files verify
+/// as the daemon's release ([`crate::setup::codex::marketplace::settled`]).
+fn pinned_advice(home: &std::path::Path, checked: &Value, daemon_version: &str) -> Option<String> {
+    use crate::setup::codex::marketplace;
+    let pinned = marketplace::pinned_release(home)?;
+    let intact = marketplace::settled(home, daemon_version)
+        .is_some_and(|pin| pin["state"] == marketplace::CURRENT);
+    pinned_copy_advice(checked, &pinned, daemon_version, intact)
+}
+
 /// `daemon_version` and `codex_hooks` from a `status: ok` health answer.
 async fn health_details(
     health: &Map<String, Value>,
     hooks: clients::CodexHooks,
 ) -> (String, String) {
-    use crate::setup::codex::marketplace;
     let daemon_version = match health.get("version") {
         Some(Value::String(text)) if !text.is_empty() => text.clone(),
         // A version that is not text is not one doctor can compare.
@@ -670,11 +680,7 @@ async fn health_details(
                     None => {
                         let state = checked["state"].as_str().unwrap_or("unknown");
                         let home = crate::runtime::registrations::codex_home();
-                        let advice = marketplace::pinned_release(&home).and_then(|pinned| {
-                            let intact = marketplace::settled(&home, &daemon_version)
-                                .is_some_and(|pin| pin["state"] == marketplace::CURRENT);
-                            pinned_copy_advice(&checked, &pinned, &daemon_version, intact)
-                        });
+                        let advice = pinned_advice(&home, &checked, &daemon_version);
                         match advice
                             .as_deref()
                             .or(checked["detail"].as_str())
@@ -1487,7 +1493,8 @@ mod tests {
             // The copy is that release and still differs: a daemon built from
             // a checkout, which no step on the copy can match.
             let text = advice(state, "v0.32.0", "0.32.0", true).unwrap();
-            assert!(text.contains("but the daemon serves other hooks"), "{text}");
+            assert!(text.contains("and needs no repair"), "{text}");
+            assert!(!text.contains("pseudolife-mcp update"), "{text}");
             assert!(!text.contains(REINSTALL), "{text}");
             // Hooks the user installed by hand follow no marketplace.
             let manual = json!({"state": state, "source": "manual", "detail": "d"});
@@ -1505,6 +1512,46 @@ mod tests {
         ] {
             assert_eq!(advice(state, "v0.31.0", "0.32.0", false), None, "{state}");
         }
+    }
+
+    #[test]
+    fn a_codex_copy_that_is_the_daemons_release_is_not_sent_to_a_repair() {
+        // The files Codex and the update leave on a pinned host, and a daemon
+        // that reports the same release and serves other hooks.
+        let home = std::env::temp_dir().join(format!("pl-doctor-pin-{}", uuid::Uuid::new_v4()));
+        let clone = home.join(".tmp/marketplaces/pseudolife-mcp");
+        let copy = home.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local");
+        let write = |path: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let source = "https://github.com/Pseudogiant-xr/Pseudolife-MCP.git";
+        write(
+            home.join("config.toml"),
+            &format!(
+                "[marketplaces.pseudolife-mcp]\nsource_type = \"git\"\nsource = \"{source}\"\nref = \"v0.32.0\"\n"
+            ),
+        );
+        write(
+            clone.join(".codex-marketplace-install.json"),
+            &json!({"source": source, "ref_name": "v0.32.0"}).to_string(),
+        );
+        for root in [clone.join("plugin"), copy.clone()] {
+            write(root.join("release.json"), r#"{"version": "0.32.0"}"#);
+            write(root.join("hooks/hooks.json"), r#"{"hooks": {}}"#);
+        }
+        let checked = json!({"state": "stale", "source": "plugin", "detail": "d"});
+        let advice = |daemon: &str| pinned_advice(&home, &checked, daemon).unwrap();
+        let text = advice("0.32.0");
+        assert!(text.contains("is release v0.32.0"), "{text}");
+        assert!(text.contains("and needs no repair"), "{text}");
+        // The near misses: a daemon of another release, a changed copy.
+        let text = advice("0.33.0");
+        assert!(text.contains("--tag 0.33.0, which moves"), "{text}");
+        write(copy.join("hooks/hooks.json"), "{}");
+        let text = advice("0.32.0");
+        assert!(text.contains("codex plugin add"), "{text}");
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
