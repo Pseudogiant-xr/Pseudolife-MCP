@@ -8,6 +8,8 @@ import sys
 
 import pytest
 
+from tests.hook_helpers import bash_exe
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -52,10 +54,7 @@ def test_a_packaged_compose_copy_is_not_this_checkout(tmp_path):
 
 @pytest.mark.parametrize("shell", ["bash", "pwsh"])
 def test_stack_manager_epilogue_uses_the_deployments_environment(tmp_path, shell):
-    executable = shutil.which(shell)
-    if shell == "bash" and os.name == "nt":
-        git = shutil.which("git")
-        executable = str(Path(git).parents[1] / "bin" / "bash.exe") if git else None
+    executable = bash_exe() if shell == "bash" else shutil.which(shell)
     if not executable:
         pytest.skip(f"{shell} unavailable")
     suffix = "sh" if shell == "bash" else "ps1"
