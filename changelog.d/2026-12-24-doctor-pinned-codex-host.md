@@ -6,7 +6,5 @@
   only fetches the same release again. Doctor now names the clients' update
   with the daemon's release. For a copy that is missing, or that differs
   although the marketplace is at the daemon's release already, it also names
-  the reinstall with Codex closed. A copy that is that release while the daemon
-  serves other hooks, as one built from a checkout does, is said to need no
-  repair. A marketplace on the default branch, a branch you chose or a fork
-  keeps the advice it had.
+  the reinstall with Codex closed. A marketplace on the default branch, a
+  branch you chose or a fork keeps the advice it had.
