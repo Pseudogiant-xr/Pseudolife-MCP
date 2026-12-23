@@ -8025,6 +8025,68 @@ def test_stacked_build_expect_names_the_parent_batch_holding_a_member(world, sta
     assert _build("--stacked", "--expect", "11") == 0, capsys.readouterr()
 
 
+@pytest.mark.parametrize("late", [False, True], ids=["folded-both", "batch-holds-one-more"])
+def test_a_cut_that_merged_the_open_batchs_members_itself(world, monkeypatch, capsys, late):
+    # #2544: the batch and the cut each merged #10 and #12, so git has two
+    # merge bases and names one, which lacks the other's fragment. What the
+    # merge leaves decides, and it leaves nothing the cut folded.
+    fragment_c = "changelog.d/2026-11-14-c.md"
+    world.advance_master({"pyproject.toml": _cut("0.19.0"), "changelog.d/README.md": "readme\n"})
+    world.gh.add(10, world.pr(10, {"a.txt": "a\n", FRAGMENT_A: "### Added (a)\n"}))
+    world.gh.add(12, world.pr(12, {"b.txt": "b\n", FRAGMENT_B: "### Added (b)\n"}))
+    if late:
+        world.gh.add(13, world.pr(13, {"c.txt": "c\n", fragment_c: "### Added (c)\n"}))
+    assert _publish(world) == 0, capsys.readouterr()
+    batch = world.gh.pr(900)["headRefOid"]
+
+    seed = world.gh.seed
+    _git(seed, "switch", "-q", "-C", "pr-11", "origin/master")
+    for member in ("pr-10", "pr-12"):
+        _git(seed, "merge", "-q", "--no-ff", "--no-edit", member)
+    _git(seed, "rm", "-q", FRAGMENT_A, FRAGMENT_B)
+    (seed / "pyproject.toml").write_text(_cut("0.19.1"), encoding="utf-8", newline="\n")
+    _git(seed, "commit", "-q", "-a", "-m", "cut 0.19.1", "-m", "Changelog: none - a test fixture")
+    _git(seed, "push", "-q", "-f", "origin", "HEAD:refs/pull/11/head")
+    world.gh.add(11, _git(seed, "rev-parse", "HEAD"))
+    work = world.work.parent / "stack workspace"
+    _git(world.work, "worktree", "add", "-q", "--detach", str(work), "origin/master")
+    monkeypatch.chdir(work)
+    capsys.readouterr()
+
+    assert _build("--stacked") == 0, capsys.readouterr()
+
+    out = capsys.readouterr().out
+    if late:
+        line = next(line for line in out.splitlines() if line.startswith("  dropped #11: "))
+        assert (f"merging it onto the open batch's head {batch[:12]} leaves 1 changelog fragment(s) "
+                f"unfolded ({fragment_c})") in line, line
+        assert "once that batch has landed, merge master forward" in line, line
+        assert "merged #11 " not in out
+    else:
+        assert "#11 is a release cut; it is batched alone" in out and "merged #11 " in out, out
+        assert "unfolded" not in out, out
+
+
+def test_a_cut_whose_merge_cannot_be_read_stops_the_build(world, monkeypatch, capsys):
+    # Never "nothing unfolded" because git gave no answer.
+    world.advance_master({"pyproject.toml": _cut("0.19.0"), FRAGMENT_A: "### Added (a)\n"})
+    world.gh.add(10, _fold_cut(world, 10, "0.19.1", fold=(FRAGMENT_A,)))
+    real = integrate.git
+
+    def git(*args, **kw):
+        if args[0] == "merge-tree" and sys._getframe(1).f_code.co_name == "_unfolded_reason":
+            return subprocess.CompletedProcess(args, 128, "", "fatal: no such object")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(integrate, "git", git)
+
+    assert _build() == 2
+
+    err = capsys.readouterr().err
+    assert "cannot tell which changelog fragments release cut #10 leaves unfolded" in err
+    assert "fatal: no such object" in err
+
+
 @pytest.fixture
 def stacked(world, stack_parent, monkeypatch, capsys):
     parent, work = stack_parent

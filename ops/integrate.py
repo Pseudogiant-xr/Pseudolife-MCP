@@ -1434,9 +1434,9 @@ def _changes_release_version(base: str, head: str) -> bool:
 
 
 def _fragments(rev: str) -> set[str]:
-    """The changelog fragments at `rev`: changelog.d/*.md but its README, as
-    ops/assemble_changelog.py folds them."""
-    listed = git("ls-tree", "-z", "--name-only", rev, f"{CHANGELOG_FRAGMENTS}/", check=False)
+    """The changelog fragments at `rev` (a commit or a tree): changelog.d/*.md
+    but its README, as ops/assemble_changelog.py folds them."""
+    listed = git("ls-tree", "-z", "--name-only", rev, f"{CHANGELOG_FRAGMENTS}/")
     return {path for path in listed.stdout.split("\0")
             if path.endswith(".md") and path != f"{CHANGELOG_FRAGMENTS}/README.md"}
 
@@ -1447,19 +1447,33 @@ def _is_release_cut(base_sha: str, m: Member) -> bool:
     return common.returncode == 0 and _changes_release_version(common.stdout.strip(), m.sha)
 
 
-def _unfolded_reason(base_sha: str, fork: str, m: Member) -> str | None:
-    """Why a release cut forked at ``fork`` may not merge onto ``base_sha``:
-    the merge would leave changelog fragments unfolded."""
-    at_base, at_fork, at_cut = _fragments(base_sha), _fragments(fork), _fragments(m.sha)
-    # What the merge keeps: master's fragments the cut did not fold, and any
-    # the cut adds.
-    unfolded = sorted((at_base - (at_fork - at_cut)) | (at_cut - at_fork))
+def _unfolded_reason(base_sha: str, m: Member) -> str | None:
+    """Why a release cut may not merge onto ``base_sha``: the merge would
+    leave changelog fragments unfolded.
+
+    Read from the tree the merge writes, never worked out from one fork
+    point: a cut and an open batch that each merged the same pull requests
+    have several merge bases, and a fragment missing from the one git names
+    looked as if it had landed after the fold (#2544)."""
+    merged = git("merge-tree", "--write-tree", "--name-only", "--no-messages", base_sha, m.sha, check=False)
+    # Exit 1 is a conflict, which the merge itself reports; its tree still
+    # holds a fragment the cut folded and the base changed.
+    if merged.returncode not in (0, 1) or not merged.stdout.strip():
+        raise Refusal(f"cannot tell which changelog fragments release cut #{m.number} leaves unfolded: "
+                      f"`git merge-tree` of {base_sha[:12]} and {m.sha[:12]} exited {merged.returncode} "
+                      f"({merged.stderr.strip() or 'no tree'})")
+    unfolded = sorted(_fragments(merged.stdout.splitlines()[0]))
     if not unfolded:
         return None
-    return (f"it is a release cut, but merging it onto {BASE} leaves "
+    # A stacked build merges onto the open batch, whose fragments master does
+    # not have yet, so merging master forward helps only after it landed.
+    stacked = base_sha != _out("rev-parse", f"{REMOTE}/{BASE}")
+    onto = f"the open batch's head {base_sha[:12]}" if stacked else BASE
+    return (f"it is a release cut, but merging it onto {onto} leaves "
             f"{len(unfolded)} changelog fragment(s) unfolded "
             f"({', '.join(unfolded[:3])}{', ...' if len(unfolded) > 3 else ''}), "
-            "so the release would ship changes its notes do not describe; merge "
+            "so the release would ship changes its notes do not describe; "
+            f"{'once that batch has landed, ' if stacked else ''}merge "
             f"{BASE} forward, run `python ops/assemble_changelog.py` again, "
             "rerun the cut's pinned tests, then re-apply the label")
 
@@ -1495,7 +1509,7 @@ def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None =
         # cannot run on a member this cut defers does not stop it.
         if _hygiene_verdict(plan, m):
             continue
-        reason = _unfolded_reason(plan.base_sha, base, m)
+        reason = _unfolded_reason(plan.base_sha, m)
         if reason:
             plan.dropped.append(Dropped(m, reason))
             print(f"  dropped #{m.number}: {reason}")
@@ -2547,7 +2561,7 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str
         reasons.append(_carried_reason(freeze, carried))
         judged = True
     if _is_release_cut(base_sha, m):
-        unfolded = _unfolded_reason(base_sha, _out("merge-base", base_sha, m.sha), m)
+        unfolded = _unfolded_reason(base_sha, m)
         if unfolded:
             reasons.append(unfolded)
     try:
