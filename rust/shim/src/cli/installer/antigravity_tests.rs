@@ -228,6 +228,10 @@ fn a_chosen_file_that_is_rewritten_later_is_copied() {
     let settled = home.bytes();
     assert_eq!(run(), Ok(Done::Unchanged));
     assert_eq!(home.bytes(), settled);
+    // A file that cannot be read now is never named instead of copied.
+    std::fs::write(&gemini, "").unwrap();
+    assert!(matches!(run(), Err(Refusal::Left(_))));
+    assert_eq!(home.bytes(), settled);
     std::fs::write(&gemini, "token-two").unwrap();
     assert_eq!(home.named_token().as_deref(), Some("token-one"));
     assert_eq!(run(), Ok(Done::Repaired));

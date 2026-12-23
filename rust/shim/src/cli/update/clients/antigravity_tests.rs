@@ -534,7 +534,8 @@ fn a_registration_binds_its_token_only_to_an_address_of_its_own() {
             let token = match voice.token {
                 Held::None => None,
                 Held::Token(token) => Some(token),
-                Held::Bearer(token) => Some(format!("compared {token}")),
+                Held::Compared(token, _) => Some(format!("compared {token}")),
+                Held::Shared(token) => Some(format!("shared {token}")),
                 Held::Unusable(_) => Some("unusable".into()),
             };
             (voice.url, token)
@@ -554,7 +555,7 @@ fn a_registration_binds_its_token_only_to_an_address_of_its_own() {
     assert_eq!(read(literal, None), Ok((REMOTE.into(), token("token-l"))));
     let gone = json!({"command": "x", "env": {"PSEUDOLIFE_MCP_DAEMON_URL": REMOTE, "PSEUDOLIFE_MCP_TOKEN_FILE": home.path.join("gone")}});
     assert_eq!(read(gone, None), Ok((REMOTE.into(), token("unusable"))));
-    let http = json!({"type": "http", "url": "https://bank.example.com/mcp", "headers": {"authorization": "Bearer token-h"}});
+    let http = json!({"type": "http", "url": "https://bank.example.com/mcp", "headers": {"authorization": "bearer  token-h"}});
     assert_eq!(
         read(http, None),
         Ok((REMOTE.into(), token("compared token-h")))
@@ -564,17 +565,60 @@ fn a_registration_binds_its_token_only_to_an_address_of_its_own() {
     assert!(read(json!({"type": "http"}), None).is_err());
 }
 
+/// A client-only setup and an install of a bank on this machine fill the same
+/// default files. Only a container here makes their token doubtful.
 #[test]
-fn a_local_banks_file_is_no_token_for_a_remote_address() {
+fn a_clients_default_file_counts_unless_a_bank_is_installed_here() {
+    for name in ["claude-code", "claude-desktop", "gemini"] {
+        let home = Home::new();
+        home.guide();
+        let before = home.bytes();
+        let file = home.token(&format!(".pseudolife-mcp/{name}.token"), "token-r");
+        let own = home.token("codex.token", "token-codex");
+        let client = |who: &str, url: &str, file: &Path| {
+            let item = json!({"command": "x", "env": {
+                "PSEUDOLIFE_MCP_DAEMON_URL": url, "PSEUDOLIFE_MCP_TOKEN_FILE": file}});
+            voice(&home.config(), who, &item, None).unwrap()
+        };
+        let banks = Banks::new(&[(REMOTE, Some("token-r"))]);
+        let row = |voices: Vec<Voice>, no_container: bool| {
+            let voices = || Ok(settle(voices.clone(), || no_container));
+            let row = step(&home.config(), &home.layout, || None, voices, &banks).unwrap();
+            let text = |key: &str| row[key].as_str().unwrap().to_owned();
+            (text("state"), text("detail"))
+        };
+        let (state, detail) = row(vec![client(name, REMOTE, &file)], false);
+        assert_eq!(state, "left", "{detail}");
+        assert!(
+            detail.contains("the bank on this machine in that file"),
+            "{detail}"
+        );
+        // Another client's token is not taken over the doubtful one's head.
+        let both = vec![client(name, REMOTE, &file), client("codex", REMOTE, &own)];
+        for no_container in [true, false] {
+            let (state, detail) = row(both.clone(), no_container);
+            assert_eq!(state, "left", "{detail}");
+            assert!(detail.contains("different tokens"), "{detail}");
+        }
+        assert!(banks.sent.borrow().is_empty());
+        assert_eq!(home.bytes(), before);
+        // The ordinary client-only machine.
+        let (state, detail) = row(vec![client(name, REMOTE, &file)], true);
+        assert_eq!(state, "completed", "{detail}");
+        // A tunnel puts a remote bank on loopback, so the address proves nothing.
+        assert!(client(name, BANK, &file).token == Held::Shared("token-r".into()));
+    }
+}
+
+/// Docker is asked after the files were read, and only when it matters.
+#[test]
+fn the_container_is_asked_only_about_a_default_file() {
     let home = Home::new();
-    let file = home.token(".pseudolife-mcp/gemini.token", "token-local");
-    let read = |url: &str| {
-        let item = json!({"command": "x", "env": {
-            "PSEUDOLIFE_MCP_DAEMON_URL": url, "PSEUDOLIFE_MCP_TOKEN_FILE": file}});
-        voice(&home.config(), "gemini", &item, None).unwrap().token
-    };
-    assert!(read(BANK) == Held::Token("token-local".into()));
-    assert!(read(REMOTE) == Held::None);
+    let item = json!({"command": "x", "env": {
+        "PSEUDOLIFE_MCP_DAEMON_URL": REMOTE, "PSEUDOLIFE_MCP_TOKEN": "token-a"}});
+    let plain = voice(&home.config(), "codex", &item, None).unwrap();
+    let kept = settle(vec![plain], || panic!("Docker was asked"));
+    assert!(kept[0].token == Held::Token("token-a".into()));
 }
 
 #[test]
@@ -606,6 +650,64 @@ fn an_http_bearer_is_compared_and_never_sent() {
     assert!(banks.sent.borrow().is_empty());
     assert_eq!(home.bytes(), before);
     assert_eq!(row(vec![http("token-a"), shim()]), "completed");
+}
+
+/// The user can put a new token in the chosen file while the bank is asked.
+#[test]
+fn a_token_that_changed_since_the_decision_is_left() {
+    let home = Home::new();
+    let chosen = home.token("chosen.token", "token-old");
+    let pair = Pair {
+        url: BANK.into(),
+        file: Some(chosen.clone()),
+    };
+    entry::record(&home.config(), &pair).unwrap();
+    home.write(entry::settings(&pair));
+    let before = home.bytes();
+    let local = || {
+        std::fs::write(&chosen, "token-mine").unwrap();
+        Some(Local {
+            url: BANK.into(),
+            token: Ok(Some("token-one".into())),
+        })
+    };
+    let banks = Banks::new(&[(BANK, Some("token-one"))]);
+    let row = step(&home.config(), &home.layout, local, || Ok(vec![]), &banks).unwrap();
+    assert_eq!(row["state"], "failed", "{row}");
+    assert_eq!(home.bytes(), before);
+}
+
+#[test]
+fn an_open_bank_needs_nobodys_token() {
+    let home = Home::new();
+    home.guide();
+    let gone = home.path.join("gone.token");
+    let voices = [("Gemini CLI", BANK, Some(gone.as_path()))];
+    let banks = Banks::new(&[(BANK, None)]);
+    let (state, detail) = home.step(Some((BANK, None)), &voices, &banks);
+    assert_eq!(state, "completed", "{detail}");
+    assert!(home.env().get("PSEUDOLIFE_MCP_TOKEN_FILE").is_none());
+    assert!(banks.sent.borrow().is_empty());
+    assert_eq!(home.step(Some((BANK, None)), &voices, &banks).0, "current");
+}
+
+#[test]
+fn a_bank_that_does_not_answer_is_not_called_current() {
+    let home = Home::new();
+    home.guide();
+    let up = Banks::new(&[(BANK, Some("token-one"))]);
+    let local = Some((BANK, Some("token-one")));
+    home.step(local, &[], &up);
+    let before = home.bytes();
+    let down = Banks { down: true, ..up };
+    let (state, detail) = home.step(local, &[], &down);
+    assert_eq!(state, "left", "{detail}");
+    assert!(detail.contains("was not checked"), "{detail}");
+    assert!(
+        detail.contains("pseudolife-mcp update --clients-only"),
+        "{detail}"
+    );
+    assert_eq!(home.bytes(), before);
 }
 
 /// Another setup can finish the entry between the decision and the write.
