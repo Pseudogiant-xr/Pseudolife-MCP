@@ -589,6 +589,31 @@ fn dreams(health: Option<&Map<String, Value>>) -> Value {
     }
 }
 
+/// The step for a Codex plugin copy that is missing or differs from the
+/// daemon's hooks, when its marketplace follows the release tag `pinned`:
+/// the clients' update, which moves that pin and its copy to a release.
+/// Codex's plugin manager would only fetch the pinned release again (#2314).
+/// `None` for any other verdict, whose own detail stands. The update names
+/// the daemon's release, as [`version_recovery`] does, since a plain one
+/// follows the newest and stops once the daemon runs that.
+fn pinned_copy_advice(checked: &Value, pinned: &str, daemon_version: &str) -> Option<String> {
+    let tag = crate::setup::codex::marketplace::release_ref(daemon_version)
+        .map_or(String::new(), |_| format!(" --tag {daemon_version}"));
+    let update = format!("run pseudolife-mcp update --clients-only{tag}");
+    Some(match checked["state"].as_str()? {
+        "plugin-managed" => format!(
+            "Codex runs the plugin's hooks but its copy is missing, and its marketplace follows release {pinned}; {update}, which installs the copy again; if it is still missing, reinstall it with Codex closed (codex plugin add pseudolife-memory@pseudolife-mcp), then inspect /hooks"
+        ),
+        "behind" => format!(
+            "Codex's plugin scripts are behind the daemon's, and its marketplace follows release {pinned}; {update}, which moves the marketplace and its copy to that release"
+        ),
+        "stale" => format!(
+            "Codex's hook definition differs from the daemon's or could not be verified, and its marketplace follows release {pinned}; {update}, which moves the marketplace and its copy to that release, then review /hooks before approving"
+        ),
+        _ => return None,
+    })
+}
+
 /// `daemon_version` and `codex_hooks` from a `status: ok` health answer.
 async fn health_details(
     health: &Map<String, Value>,
@@ -615,8 +640,15 @@ async fn health_details(
                     }
                     None => {
                         let state = checked["state"].as_str().unwrap_or("unknown");
-                        match checked["detail"]
-                            .as_str()
+                        let pinned = crate::setup::codex::marketplace::pinned_release(
+                            &crate::runtime::registrations::codex_home(),
+                        );
+                        let advice = pinned.and_then(|pinned| {
+                            pinned_copy_advice(&checked, &pinned, &daemon_version)
+                        });
+                        match advice
+                            .as_deref()
+                            .or(checked["detail"].as_str())
                             .filter(|detail| !detail.is_empty())
                         {
                             Some(detail) => format!("{state}: {detail}"),
@@ -1391,6 +1423,38 @@ mod tests {
             "The shim is pseudolife-mcp 0.25.0 but the daemon is 0.25.1. Run pseudolife-mcp update --clients-only --tag 0.25.1 (the daemon's release as a new shim runtime beside the running one; no session has to close), or update the daemon with pseudolife-mcp update; then start a new session and retry."
         );
         assert!(!text.contains("update_clients.py"), "{text}");
+    }
+
+    #[test]
+    fn a_pinned_copys_advice_names_the_daemons_release_and_leaves_other_verdicts() {
+        let advice = |state: &str, daemon: &str| {
+            pinned_copy_advice(&json!({"state": state, "detail": "d"}), "v0.31.0", daemon)
+        };
+        for state in ["plugin-managed", "behind", "stale"] {
+            let text = advice(state, "0.32.0").unwrap();
+            assert!(text.contains("follows release v0.31.0"), "{text}");
+            assert!(
+                text.contains("; run pseudolife-mcp update --clients-only --tag 0.32.0, which"),
+                "{text}"
+            );
+            // A version no release carries (none read, a build suffix) is no tag.
+            for daemon in ["unknown", "0.32.0+local"] {
+                let text = advice(state, daemon).unwrap();
+                assert!(
+                    text.contains("; run pseudolife-mcp update --clients-only, which"),
+                    "{text}"
+                );
+            }
+        }
+        for state in [
+            "current",
+            "needs-approval",
+            "unknown",
+            "failed",
+            "not-configured",
+        ] {
+            assert_eq!(advice(state, "0.32.0"), None, "{state}");
+        }
     }
 
     #[test]

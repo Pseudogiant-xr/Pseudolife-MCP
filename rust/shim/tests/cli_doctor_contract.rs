@@ -816,6 +816,69 @@ fn a_codex_hook_copy_in_any_state_is_reported_and_the_handshake_runs() {
 }
 
 #[test]
+fn a_codex_marketplace_pinned_to_a_release_gets_the_updates_step() {
+    // #2314: on a pinned host Codex's plugin manager only fetches the same
+    // release again; the clients' update moves the pin and its copy.
+    let version = env!("CARGO_PKG_VERSION");
+    let health = json!({"status": "ok", "version": version, "hooks_digest": "0123456789abcdef"});
+    let ours = "source_type = \"git\"\nsource = \"https://github.com/Pseudogiant-xr/Pseudolife-MCP.git\"\n";
+    let fork = "source_type = \"git\"\nsource = \"https://github.com/example/Pseudolife-MCP.git\"\nref = \"v0.1.0\"\n";
+    let pinned = format!("{ours}ref = \"v0.1.0\"\n");
+    let branch = format!("{ours}ref = \"my-branch\"\n");
+    for (name, marketplace, copy, is_pinned) in [
+        ("pinned, copy missing", pinned.as_str(), false, true),
+        ("pinned, copy edited", pinned.as_str(), true, true),
+        // The near misses keep today's advice.
+        ("default branch, copy missing", ours, false, false),
+        ("default branch, copy edited", ours, true, false),
+        ("a branch", branch.as_str(), true, false),
+        ("a fork at a tag", fork, true, false),
+    ] {
+        let home = Home::new();
+        let codex = home.0.join("codex");
+        std::fs::create_dir_all(&codex).unwrap();
+        std::fs::write(
+            codex.join("config.toml"),
+            format!(
+                "[plugins.\"pseudolife-memory@pseudolife-mcp\"]\nenabled = true\n\n[marketplaces.pseudolife-mcp]\n{marketplace}"
+            ),
+        )
+        .unwrap();
+        if copy {
+            let hooks = codex.join("plugins/cache/pseudolife-mcp/pseudolife-memory/local/hooks");
+            std::fs::create_dir_all(&hooks).unwrap();
+            std::fs::write(hooks.join("hooks.json"), b"{\"hooks\": {}}").unwrap();
+        }
+        let fixture = Fixture::start_with(Setup {
+            health: vec![Reply::Http(200, health.to_string())],
+            lists: vec![Reply::Result(json!({"tools": [
+                annotated("memory_search"), annotated("memory_agents"), annotated("memory_message")]}))],
+            ..Setup::default()
+        });
+        let output = diagnose(&home, &fixture.url).output().unwrap();
+        let map = report(&output);
+        assert_ordinary(&map, &output);
+        let line = map["codex_hooks"].as_str().unwrap();
+        let state = if copy { "stale: " } else { "plugin-managed: " };
+        assert!(line.starts_with(state), "{name}: {line}");
+        assert!(line.contains("/hooks"), "{name}: {line}");
+        assert_eq!(
+            line.contains("plugin manager"),
+            !is_pinned,
+            "{name}: {line}"
+        );
+        assert_eq!(
+            line.contains(&format!(
+                "follows release v0.1.0; run pseudolife-mcp update --clients-only --tag {version}, which"
+            )),
+            is_pinned,
+            "{name}: {line}"
+        );
+        assert!(!line.contains("marketplace upgrade"), "{name}: {line}");
+    }
+}
+
+#[test]
 fn a_dream_stall_is_reported_and_the_handshake_runs() {
     let stalled = json!({"status": "ok", "version": env!("CARGO_PKG_VERSION"),
                          "stall": {"kind": "signed_out"}});
