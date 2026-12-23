@@ -3,6 +3,7 @@ import os
 import runpy
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 # database_gate.REQUIRE_DATABASES_ENV; test_pgdisposable_slices pins that they match.
 REQUIRE_DATABASES_ENV = "PL_HARNESS_REQUIRE_DATABASES"
@@ -18,11 +19,22 @@ runpy.run_path(str(Path(__file__).resolve().parents[1] / "tests" / "windowless_c
 # because pytest shows the arguments of every frame, psycopg's own included.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
-    from tests.report_redaction import (  # noqa: E402, F401 — conftest hooks
-        pytest_make_collect_report, pytest_runtest_makereport,
+    from tests.pg_defaults import RedactedUrl  # noqa: E402
+    from tests.report_redaction import (  # noqa: E402, F401 — two are conftest hooks
+        known_passwords, pytest_make_collect_report, pytest_runtest_makereport,
     )
 finally:
     sys.path.pop(0)
+_PASSWORDS = {form for word in known_passwords() for form in (word, quote(word, safe=""))}
+
+
+def pytest_make_parametrize_id(config, val, argname):
+    """A test parametrized with the address is named after the argument: pytest
+    makes the ID from the string itself, and prints it outside the report. A
+    text that only looks like an address keeps its ID."""
+    if isinstance(val, RedactedUrl) or isinstance(val, str) and any(p in val for p in _PASSWORDS):
+        return argname
+    return None
 
 
 def pytest_addoption(parser):

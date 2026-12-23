@@ -35,16 +35,20 @@ def test_the_conftest_keeps_passwords_out_of_a_failure_report(tmp_path):
     database. The frame below is not the harness's own, as psycopg's connect
     is not. The run without the conftest must print it, or this proves
     nothing."""
-    secret = "Synthetic-1726-pw"
+    secret, known = "Synthetic-1726-pw", "Known-1726-pw"
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (tmp_path / "test_leak.py").write_text(
-        "import os\n\n\n"
+        "import os\n\nimport pytest\nfrom tests.pg_defaults import RedactedUrl\n\n\n"
         "def connect(conninfo, **kwargs):\n    raise OSError('refused')\n\n\n"
-        "def test_leak():\n    connect(os.environ['LEAK'])\n", encoding="utf-8")
+        "def test_leak():\n    connect(os.environ['LEAK'])\n\n\n"
+        "@pytest.mark.parametrize('address', [RedactedUrl(os.environ['LEAK']), 'plain',\n"
+        "    'x' + os.environ['PSEUDOLIFE_TEST_PG_PASSWORD'], 'postgresql://user:sample@host/db'])\n"
+        "def test_named_after_it(address):\n    raise OSError('refused')\n", encoding="utf-8")
 
     def output(*plugin):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
         env.update(LEAK=f"postgresql://pseudolife_test:{secret}@127.0.0.1:1/x", HOME=str(tmp_path),
+                   PSEUDOLIFE_TEST_PG_PASSWORD=known,
                    PYTHONPATH=os.pathsep.join((str(ROOT / "rust"), str(ROOT))))
         run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *plugin,
                               "-c", str(tmp_path / "pytest.ini"), str(tmp_path / "test_leak.py")],
@@ -52,5 +56,9 @@ def test_the_conftest_keeps_passwords_out_of_a_failure_report(tmp_path):
         assert run.returncode == 1 and "refused" in run.stdout, run.stdout + run.stderr
         return run.stdout + run.stderr
 
-    assert secret in output()
-    assert secret not in output("-p", "conftest")
+    bare, scrubbed = output(), output("-p", "conftest")
+    assert f"test_named_after_it[postgresql://pseudolife_test:{secret}" in bare and f"[x{known}]" in bare
+    assert secret not in scrubbed and known not in scrubbed
+    # The near misses keep their IDs, and a selection by name still finds them.
+    for name in ("address0", "address1", "plain", "postgresql://user:sample@host/db"):
+        assert f"test_named_after_it[{name}]" in scrubbed, scrubbed

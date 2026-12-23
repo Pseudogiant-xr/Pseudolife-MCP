@@ -459,14 +459,17 @@ def secret_login(monkeypatch):
 
 
 @pytest.mark.parametrize("row", ["maintainer", "invite", "audit"])
-def test_a_case_never_shows_the_address_it_carries(secret_login, tmp_path, row):
+def test_a_case_never_shows_the_address_it_carries(secret_login, monkeypatch, tmp_path, row):
     """#1726: pytest shows a failing case, and the environment its arm runs
     with, by their repr; the child still gets the real address."""
     import importlib
 
     from rust.cli_harness import core
 
-    cases = importlib.import_module(f"rust.cli_harness.rows.{row}").cases()
+    module = importlib.import_module(f"rust.cli_harness.rows.{row}")
+    if row == "invite":
+        monkeypatch.setattr(module, "free_port", lambda: 1)  # its cases name ports; none is opened here
+    cases = module.cases()
     carrying = [case for case in cases if SECRET in (case.env.get("PSEUDOLIFE_MCP_DATABASE_URL") or "")]
     assert len(carrying) > 5
     for case in carrying:

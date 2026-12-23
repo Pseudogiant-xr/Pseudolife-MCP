@@ -52,20 +52,18 @@ def _host_port() -> str:
 
 def redacted(dsn: str) -> str:
     """``dsn`` as the string it is, whose ``repr`` hides the password: pytest
-    shows a failing case and every frame's arguments."""
+    shows a failing case and every frame's arguments. Adding to the result
+    gives a plain string, so wrap that again."""
     from tests.pg_defaults import RedactedUrl  # noqa: PLC0415 (the tests' own)
     return RedactedUrl(dsn)
 
 
-def url(name: str, query: str = "") -> str:
-    """The bank's URL, with ``query`` as its options. Never append to the
-    result: that gives a plain string, which shows the password again."""
+def url(name: str) -> str:
     NAMES.require_process()
     if not _NAME.match(name):
         raise ValueError(f"disposable database names start with pl_cf_: {name!r}")
     user, password = _login()
-    return redacted(f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/{name}"
-                    + (f"?{query}" if query else ""))
+    return redacted(f"postgresql://{quote(user)}:{quote(password, safe='')}@{_host_port()}/{name}")
 
 
 def _connect(name: str, autocommit: bool = True):
