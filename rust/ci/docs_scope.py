@@ -83,12 +83,13 @@ CENSUS_READERS = (
     "rust/test_producer_census.py::test_snapshot_is_independent_of_source_commit_history",
 )
 PLAN_READER = "rust/ci/test_parity_scope.py::test_the_plan_pages_counted_as_docs_are_read_by_no_code"
+CONTRACT_READER = "rust/test_contract_inventory.py"
 PARITY_READERS = (
     "rust/ci/test_parity_ledger.py::test_the_committed_register_is_the_pointer_and_a_valid_directory",
     "rust/ci/test_parity_ledger.py::test_the_committed_directory_renders_and_parses_back_to_itself",
     "rust/ci/test_parity_ledger.py::test_the_rendered_register_is_what_readers_get",
     LEDGER_CITATIONS,
-    "rust/test_contract_inventory.py",
+    CONTRACT_READER,
 )
 READER_FILE = re.compile(r"tests/(?:[a-zA-Z0-9_-]+/)*test_[a-zA-Z0-9_]+\.py")
 TEST_TARGET = re.compile(
@@ -390,6 +391,16 @@ def run_beside(tests: list[str]) -> list[str]:
     return [test for test in tests if test.split("::", 1)[0] not in whole]
 
 
+def fetch_contract_pins() -> None:
+    """Fetch the commits CONTRACT_READER reads old tests and sources from,
+    into a shallow checkout that lacks them."""
+    from rust.contract_inventory import ORACLE, PHASE1_ORACLE
+    for pin in (ORACLE, PHASE1_ORACLE):
+        if subprocess.run(["git", "cat-file", "-e", f"{pin}^{{commit}}"], cwd=ROOT, capture_output=True).returncode:
+            subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--depth=1", "origin", pin],
+                           cwd=ROOT, check=True, timeout=120)
+
+
 def report_census(env: Mapping[str, str]) -> None:
     # --ci-check reports drift for a push that changes only docs. Its
     # currency gate still applies to batch PRs and census/inventory changes.
@@ -456,6 +467,8 @@ def main() -> None:
             # The guards job's one-commit checkout lacks the census's pinned
             # frozen sources; fetch that one commit for its readers.
             fetch_frozen_sources(ROOT)
+        if CONTRACT_READER in tests:
+            fetch_contract_pins()
         raise SystemExit(subprocess.call([sys.executable, "-m", "pytest", "-q", *tests], cwd=ROOT))
     decision, tests = docs_selection(os.environ)
     if args.workflow == "ci":
