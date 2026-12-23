@@ -393,6 +393,7 @@ def test_divergence_ledger_selection_checks_the_committed_index(repo, path):
     assert "rust/ci/test_divergences_ledger.py::test_the_committed_ledger_is_the_pointer_and_a_valid_directory" in targets
     round_trip = "rust/ci/test_divergences_ledger.py::test_the_committed_directory_renders_and_parses_back_to_itself"
     assert (round_trip in targets) is path.startswith("rust/daemon/divergences/")
+    assert (docs_scope.LEDGER_CITATIONS in targets) is path.startswith("rust/daemon/divergences/")
 
 
 RERANK_READER = ("rust/daemon/harness/test_w2d_rerank_check.py"
@@ -438,6 +439,7 @@ def test_parity_docs_keep_the_committed_register_readers(repo, path):
     targets = docs_scope.doc_tests([path])
     assert "rust/test_contract_inventory.py" in targets
     assert "rust/ci/test_parity_ledger.py::test_the_committed_register_is_the_pointer_and_a_valid_directory" in targets
+    assert docs_scope.LEDGER_CITATIONS in targets
 
 
 def test_docs_image_does_not_select_census_source_readers(repo):
