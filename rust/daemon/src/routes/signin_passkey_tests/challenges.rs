@@ -1,9 +1,8 @@
 //! What a passkey challenge is good for, on the test bank: the browser gets
 //! the hash of the payload the daemon will check, and one browser signs in on
-//! it, once, in time and at the Console's address. The tests check what
-//! `console-passkey-signin` of `run.py`, which CI does not run, checks beyond
-//! the tests beside this file (part of #2547): the challenge itself, the
-//! swapped token and a machine that is gone.
+//! it, once, in time and at the Console's address. The challenge itself and the
+//! swapped token were checked only by `console-passkey-signin` of `run.py`,
+//! which CI does not run (part of #2547).
 //!
 //! A refused sign-in gets one answer whatever was wrong with it. Only who
 //! signs with a good key for a machine that is gone is told so (409).

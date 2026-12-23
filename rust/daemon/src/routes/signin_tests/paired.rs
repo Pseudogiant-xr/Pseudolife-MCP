@@ -618,7 +618,7 @@ async fn db_a_machine_paired_anew_or_revoked_takes_its_browsers_with_it() {
     assert!(!admitted(&app, machines[0]).await && !admitted(&app, browsers[0]).await);
 
     // Revoked on the daemon's host, by the daemon's own copy of what
-    // `pseudolife-mcp revoke` writes: out with the daemon's next look.
+    // `pseudolife-mcp invite --revoke` writes: out with the daemon's next look.
     let (mut host, _ht) = db_connect(&dsn).await;
     assert!(crate::principals::revoke(&mut host, name).await.unwrap());
     refresh(&dsn, &app).await;
