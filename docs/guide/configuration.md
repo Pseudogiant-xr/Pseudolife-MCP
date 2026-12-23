@@ -3219,7 +3219,10 @@ Pseudolife settings, and a T3 release can change them.
     receive.` with `t3_thread_send` if its T3 Code can reach it, and
     otherwise to tell the maintainer if it is urgent. Any other sender gets
     no ids and an empty `fallback_paths`, and is told to tell the maintainer
-    if it is urgent. A session that is still attached keeps the receipts
+    if it is urgent. After a database restore every sender gets that for a
+    session whose route the board still holds, until that session has attached
+    again
+    ([recovery guide](coordination-recovery.md)). A session that is still attached keeps the receipts
     above, or, once it agreed to rings through T3, the receipts that
     section describes. A retried send (the same `request_id`) answers with
     its first receipt, without the ids once the recipient no longer holds
@@ -3357,7 +3360,8 @@ Pseudolife settings, and a T3 release can change them.
     session has ended, and a lease no such session handed over (one the
     prune pass settled after an expiry, say) wait for the session's next
     turn (`host_unattended`) or until its own shim attaches again; a later
-    ring's notice counts all of its unread mail.
+    ring's notice counts all of its unread mail. After a database restore a
+    session's rings wait for its own shim to attach once, whoever sent them.
   - **The notice** is fixed and carries only a count, sent on the command's
     standard input, never on its command line: `Pseudolife board: 1
     addressed message is waiting for this session. Read it with
