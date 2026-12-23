@@ -1758,7 +1758,12 @@ jobs:
         run: python rust/daemon/test_container.py
       - name: Build the CPU image without publishing
         if: steps.image-inputs.outputs.needed == 'true'
-        run: docker build --progress=plain -f ops/Dockerfile.daemon-rust -t w3j-daemon-rust:prep --build-arg GIT_SHA="$GITHUB_SHA" --build-arg GIT_DIRTY=false --build-arg BUILD_SOURCE=ci .
+        # From files only their owner can read, as a checkout made under umask
+        # 077 has them (#2548): the daemon's account must still read them.
+        run: |
+          chmod -R go= frontend/dist plugin/hooks rust/daemon/src/storage/schema_meta.rs
+          docker build --progress=plain -f ops/Dockerfile.daemon-rust -t w3j-daemon-rust:prep --build-arg GIT_SHA="$GITHUB_SHA" --build-arg GIT_DIRTY=false --build-arg BUILD_SOURCE=ci .
+          docker run --rm --network none --user 10001:10001 --entrypoint sh w3j-daemon-rust:prep -c 'test -s /app/static/index.html && unreadable=$(find /app ! -readable) && test -z "$unreadable"'
       - name: Check the installed native CLI without network access
         if: steps.image-inputs.outputs.needed == 'true'
         # migrate-flat --docker runs as below: under docker-init, the daemon account, the
