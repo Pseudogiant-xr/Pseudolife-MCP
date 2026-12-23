@@ -657,14 +657,13 @@ choices, not measurements:
   values, all newer than the 30-day purge.
 - A row's vector is the unit mean of real vectors. The daemon's embedder
   encodes 637 short texts (topics, sentence patterns and name words), and
-  each row averages the ones it is made of. In a trial on a busy guest
-  the embedder had not finished 512 of the 30,080 rows after three
-  minutes, so encoding them all would take about three hours or more. A mean
-  sits closer to other rows than a true embedding does, so more rows pass
-  the relevance floors. That adds little work. Entries are cut to the top
-  few before their floor, and document chunks have none. The fact block
-  sorts every fact over its floor. The `cortex` timer below includes that
-  sort, so the results show the most it can cost.
+  each row averages the ones it is made of. The full text of a row is
+  never encoded, which keeps the preparation short. A mean sits closer to
+  other rows than a true embedding does, so more rows pass the relevance
+  floors. That adds little work. Entries are cut to the top few before
+  their floor, and document chunks have none. The fact block sorts every
+  fact over its floor. The `cortex` timer below includes that sort, so the
+  results show the most it can cost.
 
 The default bank capacity is 5,250 entries, so at 7,000 entries each
 store also evicts one. That is what a default install does at this size.
@@ -779,6 +778,11 @@ takes the guest's own full-suite lock until its cleanup ends. It refuses
 to start while a suite is running or queued there, or if the guest lets
 more than one suite run at once. A suite that starts later waits.
 
+**Known limit.** The driver reads the number of suites the guest allows
+only once, at the start. If that setting is lowered while a second suite
+still runs, or raised during a measurement, a suite can run beside it. Do
+not change the setting around a measurement.
+
 The first line names the results directory. Add `--probe-bin DIR` for the
 stage timers. `--quick` checks the wiring on a small bank in a few minutes
 and needs no quiet window. Most entities its questions name are not in the
@@ -808,3 +812,9 @@ in parallel share one row per timer. `operation` and `timer` are one-based posit
 position in the summary's list. The trace counts are in the summary itself. The summary is committed. The samples stay out of the tree and
 are attached to the next product release, as [evals/README.md](../../../evals/README.md)
 describes.
+
+**Known limit.** A second summary of the same run in the same folder
+writes the same JSONL file again. If that write breaks off, the file is
+damaged, and the first summary's SHA-256 no longer matches it. Give each
+summary a folder of its own. To repair the file, summarise RESULTS again
+with a new FILE.

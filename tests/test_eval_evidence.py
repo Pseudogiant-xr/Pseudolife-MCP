@@ -3342,7 +3342,7 @@ _PROFILE_CLAIMS += [
     ("no-overlap-most", "within 2% of its runs without timers", _timer_excess(
         11, (1, 4), lambda values: max(map(abs, values)), "store", "fact_set", *_CACHED_OPS, *_NEW_OPS), 2, 0),
     ("no-overlap-fact-get", "and were 25% above", _timer_excess(11, (1, 4), max, "fact_get"), 25, 0),
-    ("fact-get-size", "Fact gets take about 2 ms", _run(11, "fact_get", "p50"), 2, 0),
+    ("fact-get-size", "Fact gets take about 2 ms", _pooled("off", "fact_get", "p50"), 2, 0),
     ("valid-runs", "All 17 runs were\nvalid", lambda d: sum(not c["problems"] for c in d["cells"]), 17, 0),
     ("no-overlap-hook", "and 6% above them for session starts", _timer_excess(11, (1, 4), max, "hook"), 6, 0),
 ]
