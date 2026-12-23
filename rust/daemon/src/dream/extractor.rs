@@ -1894,7 +1894,7 @@ impl Compat {
     fn told_by(&self, list: Served) -> Served {
         match self.may_be_older_shim() {
             true => list,
-            false => list.as_listed(),
+            false => list.into_listed(),
         }
     }
 

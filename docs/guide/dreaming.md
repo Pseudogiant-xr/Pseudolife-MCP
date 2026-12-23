@@ -492,15 +492,21 @@ model that is set and does not look for an older shim there. This matters only
 for a shim from an earlier release that keeps running.
 
 - A Codex CLI shim needs no key. Take one left from an earlier endpoint out
-  before the update: `PSEUDOLIFE_DREAM_API_KEY` in `ops/.env`, or
-  `memory.dream.extractor_api_key` in the daemon's config file. When the
-  update has already run, recreate the daemon afterwards (the command is
-  under *Via env* above), because it keeps the key it was started with.
-- Where a gateway in front of the shim asks for the key, keep it and choose
-  `gpt-6.1-terra` on the Console's **Dreamer** card, which an older shim runs
-  as named; the same goes for a judge set to a retired model. In the
-  `openai-fallback` mode dreams stay on the fallback until that shim runs
-  this release.
+  wherever it is set for the shim: for the primary `PSEUDOLIFE_DREAM_API_KEY`
+  in the env file of your stack or `memory.dream.extractor_api_key` in the
+  daemon's config file, for the fallback `PSEUDOLIFE_DREAM_FALLBACK_API_KEY`
+  or `memory.dream.fallback_api_key`, for a judge with a URL of its own
+  `PSEUDOLIFE_JUDGE_API_KEY`, `PSEUDOLIFE_JUDGE_SECOND_API_KEY` or
+  `PSEUDOLIFE_JUDGE_THIRD_API_KEY`. Do it before the update. After it,
+  recreate the daemon (the command is under *Via env* above), because it
+  keeps the key it was started with.
+- Where a gateway in front of the shim asks for the key, keep it and set the
+  successor by name, which an older shim runs as named: `gpt-6.1-terra` in
+  place of `gpt-5.6-terra`, `gpt-6.2-sol` in place of `gpt-5.6-sol`. The
+  primary's model is on the Console's **Dreamer** card, a judge's under
+  `memory.deep_dream`. In the `openai-fallback` mode dreams stay on the
+  fallback while the shim's `/health` fails, or while the gateway refuses
+  `/health` without the key: the daemon's health check carries none.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so

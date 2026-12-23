@@ -132,7 +132,7 @@ impl Served {
 
     /// The same list of an endpoint that is not to be taken for an older
     /// shim: what it says itself, and nothing the daemon would do.
-    pub(super) fn as_listed(self) -> Self {
+    pub(super) fn into_listed(self) -> Self {
         Served {
             first: self.listed.clone(),
             older_codex_shim: None,
