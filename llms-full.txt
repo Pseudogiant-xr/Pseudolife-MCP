@@ -10083,8 +10083,12 @@ Pseudolife settings, and a T3 release can change them.
       by the current session, unless it is a `done` park, whose reopen
       right stays with the exact address; no lease, conductor grant or
       urgent allowance moves.
-    A row still inside its attachment keeps its mail and its sends until
-    its attachment lapses. A session that starts while the earlier one
+    A row still inside its attachment keeps its mail until its attachment
+    lapses, and a send to its own address still reaches it; a send to `all`
+    or a project goes to the thread's newer session only. An address that
+    `coordination-recovery recover` revoked after a database restore is no
+    thread's earlier address until it is rebound: its mail stays on it
+    ([recovery guide](coordination-recovery.md)). A session that starts while the earlier one
     still looks attached gets `duplicate_route` and takes the thread, and
     the mail, at its next attach after the earlier attachment lapses. The
     earlier session takes the thread back the same way: when it attaches on
@@ -13625,6 +13629,17 @@ credentials and requires deliberate rebinds.
    configuration and restart the daemon. Point each adapter at its new explicit
    state file. Wake remains off until separately requested at adapter launch;
    restoring a backup never grants live delivery by itself.
+
+An address you do not rebind keeps its restored mail: a session that comes back
+in the same T3 Code thread does not take that mail over. After a rebind the
+ordinary rules hold for the address again, so a new session that takes its
+thread also takes over its unread mail from other sessions (see "A thread's
+earlier address" under
+[Sessions run in T3 Code](configuration.md#sessions-run-in-t3-code)). If you
+rebind an address only after a new session took its thread, the two are not
+linked, and its mail waits for the adapter that uses its state file. An address
+that the backup already held as a thread's earlier address is linked again by
+the rebind, whenever you do it.
 
 ## A move is not a restore
 
