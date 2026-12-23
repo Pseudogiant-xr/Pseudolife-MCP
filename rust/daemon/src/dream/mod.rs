@@ -20,6 +20,7 @@ pub mod relations;
 pub mod review_judgments;
 pub mod rollback;
 pub mod run;
+mod served;
 pub mod service;
 pub mod stage_calls;
 pub mod stages;

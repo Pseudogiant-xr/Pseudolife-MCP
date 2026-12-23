@@ -185,18 +185,21 @@ The **dream extractor** consolidates memories into facts. The modes:
   given the sidecar
   ([memory](docs/guide/install-and-move.md#daemon-engine)).
 - **claude-only**: the lightest install. A Claude model runs through a CLI
-  shim: `claude-opus-5-5` by default since 2026-09-29, when it cleared the
-  extraction-ladder gate against `claude-opus-5`. It needs a logged-in
-  Max-plan `claude` CLI. The sidecar image is **never built or pulled**
+  shim: `claude-opus-5-6` at high effort by default since 2026-12-23, not
+  yet measured on the extraction ladder. The default before it,
+  `claude-opus-5-5`, cleared that gate against `claude-opus-5`. It needs a
+  logged-in Max-plan `claude` CLI. The sidecar image is **never built or pulled**
   (~11.8 GB lighter), and dreams pause while the shim is down.
 - **claude-fallback**: the Claude shim primary, the bundled sidecar as
   automatic fallback (Max-plan CLI plus the ~11.8 GB image).
 - **openai-only / openai-fallback**: the same two shapes with an OpenAI
-  model via the Codex CLI shim on a signed-in ChatGPT plan: GPT-5.6, GPT-6
-  or GPT-6.1 (`gpt-5.6-terra` by default). Historical single-run ceiling
-  probes (2026-09-01) scored GPT-5.6 Terra and Luna level with the Claude
-  ceiling rungs on the extraction bench, but no paired ladder run, the gate
-  a Claude default passes, has measured any of them; see the
+  model via the Codex CLI shim on a signed-in ChatGPT plan: GPT-5.6, GPT-6,
+  GPT-6.1, GPT-6.2 or GPT-6.3 (`gpt-6.1-terra` by default). It replaced
+  `gpt-5.6-terra` on 2026-12-23, when OpenAI retires that model from Codex; a
+  host still set to it is served by its successor. Historical single-run ceiling probes
+  (2026-09-01) scored GPT-5.6 Terra and Luna level with the Claude ceiling
+  rungs on the extraction bench, but no paired ladder run, the gate
+  `claude-opus-5-5` passed, has measured any of them; see the
   [dreaming guide](docs/guide/dreaming.md).
 - **endpoint / endpoint-fallback**: any OpenAI-compatible server you name
   (`--extractor-url`, `--model`: LM Studio, Ollama, vLLM, a hosted API),
@@ -350,7 +353,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, or `generic` when none are found. | Explicit client flags |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -1914,7 +1917,10 @@ check `docker logs pseudolife-mcp-daemon`).
 1. Remove the MCP registration (`claude mcp remove pseudolife-memory` /
    `codex mcp remove pseudolife-memory`).
 2. Run `pip uninstall pseudolife-mcp`.
-3. If you also want the bank gone, delete the per-user data directory:
+3. If you have installed Pseudolife again since then (the Docker tier, or only
+   the client), stop here and leave the data directory in place: it can also
+   hold the native client and backups.
+   Otherwise, if you also want the bank gone, delete the per-user data directory:
    `%LOCALAPPDATA%\pseudolife-mcp` on Windows,
    `~/.local/share/pseudolife-mcp` on Linux,
    `~/Library/Application Support/pseudolife-mcp` on macOS, or wherever
@@ -1927,17 +1933,46 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Stop and remove the containers (volumes survive this).
+# 2. Print the names of your volumes and write them down. Read the notes below
+#    before step 3, which removes the containers that know these names.
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
+# 3. Stop and remove the containers (volumes survive this).
 docker compose -f ops/docker-compose.yml down
-# 3. Remove the MCP registration.
+# 4. Remove the MCP registration. For Google Antigravity, remove only
+#    pseudolife-memory from mcpServers in ~/.gemini/config/mcp_config.json.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
-# 4. Only when you're sure: delete the data volumes (THIS is the memory).
-docker volume rm pseudolife-mcp-bank pseudolife-mcp-state
-# 5. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
-docker volume rm pseudolife-mcp_pseudolife_rust_models
+# 5. Only when you're sure: delete the data volumes (THIS is the memory).
+docker volume rm <bank volume from step 2> <state volume from step 2>
+# 6. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
+docker volume rm <models volume from step 2>
 ```
+
+Step 2 prints one line for each volume or folder: its type, its name and its
+path in the container. The path says what it is:
+
+- `/var/lib/postgresql` or `/var/lib/postgresql/data`: the bank;
+- `/data`: the daemon's state;
+- `/models`: the model cache.
+
+Delete only volumes that step 2 named. Skip steps 5 and 6, and leave every
+volume in place, if:
+
+- step 2 shows an error, or no line for the bank or for the state;
+- step 2 shows a line for both bank paths;
+- two lines show the same volume;
+- you are not sure about a line.
+
+A line that starts with `bind` is a folder of your own. These steps leave it in
+place.
+
+If the containers are already gone, step 2 cannot name the volumes. Leave them
+in place: they cost only disk space.
+
+Backups also hold the memory: `~/.pseudolife-mcp/backups`, and `data/backups` in
+a checkout. They stay until you delete them too. These steps also leave the old
+bank volume that `ops/migrate-pg18.ps1` kept.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with
