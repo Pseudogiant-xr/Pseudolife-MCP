@@ -12,7 +12,7 @@ fn entry(id: i64, band: &str) -> Entry {
         embedding: vec![0.5; 4],
         band: band.into(),
         stored_band: band.into(),
-        text: format!("entry {id}"),
+        text: format!("entry {id}").into(),
         ts: 100.0 + id as f64,
         source: "user".into(),
         ..Default::default()
@@ -69,7 +69,7 @@ fn only_telemetry_columns_count_as_unchanged_content() {
     fresh.last_logical_turn = Some(4);
     assert!(same_content(&resident, &hydrated(fresh)));
     let edits: [fn(&mut Entry); 14] = [
-        |e| e.text.push('!'),
+        |e| e.text = "other".into(),
         |e| e.embedding[0] = 0.25,
         |e| e.stored_band = "other".into(),
         |e| e.surprise_value = 0.5,
@@ -585,7 +585,7 @@ async fn db_added_entry_is_appended_and_searchable() {
         };
         let ranked = crate::search::rank(&bank, &query, &params, None, &[], None);
         let top = ranked.hits[0].entry().expect("an entry hit");
-        assert_eq!(bank.entries[top].text, "gamma");
+        assert_eq!(*bank.entries[top].text, "gamma");
     }
     fx.assert_matches_rebuild(&resident).await;
     // Nothing changed since: the next refresh does nothing.

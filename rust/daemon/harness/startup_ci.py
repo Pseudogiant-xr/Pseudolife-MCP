@@ -159,6 +159,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::a_fold_closes_what_filing_would_refuse_on_the_new_pair",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
+    # Issue #2559: a search after any change answers like a fresh bank.
+    "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
 )
 
 
