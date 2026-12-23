@@ -1959,6 +1959,12 @@ path in the container. The path in the container says what it is:
 
 If you cannot tell which line is the bank, do not start step 3.
 
+If a data migration (`pseudolife-mcp migrate-flat`) of this bank is running, or
+you cannot confirm that the last one finished, do not start step 3 either. Keep
+the containers and volumes, and finish the migration first
+([how](docs/guide/configuration.md#built-in-defaults-tuned-for-claudes-use-case),
+"Moving an existing bank to flat").
+
 Steps 5 and 6 delete `volume` lines only. A `bind` line is a folder on this
 machine and has no volume name, so these steps leave it in place. Docker
 Desktop may print its path in another form than your system uses. If you want

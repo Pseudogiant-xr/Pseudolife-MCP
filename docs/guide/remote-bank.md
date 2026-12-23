@@ -560,12 +560,13 @@ token rotation therefore has to be written to both places.
 ### Keeping the client up to date
 
 A client machine's shim is not moved when the daemon is updated on its own
-host. `pseudolife-mcp update` (or `update --clients-only`) on the client
-machine installs the daemon's release as a new shim runtime and refreshes
-the plugin cache and the Codex step. The client-only installer offers to
-have that happen daily (one question, default no; `--client-update-schedule
-yes` or `-ClientUpdateSchedule yes` answers it at 04:30, `HH:MM` at that
-time, `no` skips it). Without the installer, or to change the time, once:
+host. On the client machine, `pseudolife-mcp update --clients-only
+--daemon-url <url>`, with the bank's address, installs the daemon's release
+as a new shim runtime and refreshes the plugin cache and the Codex step. The
+client-only installer offers to have that happen daily (one question,
+default no; `--client-update-schedule yes` or `-ClientUpdateSchedule yes`
+answers it at 04:30, `HH:MM` at that time, `no` skips it). Without the
+installer, or to change the time, once:
 
 ```bash
 pseudolife-mcp update --schedule 04:30 --daemon-url <url>
@@ -668,9 +669,13 @@ are.
 Before writing anything it proves the target accepts every credential it would
 point there: the shim's owner-only check of each token file, an authenticated
 request, and an MCP handshake. A refusal exits 4 with nothing written. The
-writes are all or nothing, except for Google Antigravity's entry, which comes
-last: each file is backed up beside itself first, and if one write fails the
-files already written are restored.
+writes are all or nothing: each file is backed up beside itself first, and if
+one write fails the files already written are restored.
+
+Google Antigravity's entry is separate from both rules. It is written last, and
+when only its own token or its own write fails, the other clients stay moved.
+Read the report before you restart anything. An entry [you
+customised](providers.md#an-entry-you-customised) is never changed.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.

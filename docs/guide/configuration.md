@@ -525,9 +525,9 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE`, and never replaces a
    URL already there.
 
-When Claude Code, Gemini CLI or Claude Desktop is connected to another bank,
-the run leaves that app as it is. It says so, and prints the
-`pseudolife-mcp connect` command that moves the app to this bank.
+When Claude Code, Codex, Gemini CLI or Claude Desktop is connected to another
+bank, the run leaves that app as it is, says so, and prints what to run if you
+want to move it to this bank.
 
 An existing install gets the same by re-running the installer. After it
 upgrades the shim behind an existing Claude Code registration, it adds the
