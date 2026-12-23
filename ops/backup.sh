@@ -7,8 +7,10 @@
 #
 #   ops/backup.sh                  # dump into <repo>/data/backups
 #   ops/backup.sh --keep-days 30
+#   ops/backup.sh --keep-days 0   # remove every backup a day old or more
 #   ops/backup.sh --mirror-keep 2  # cap the mirror at the newest 2 per kind
 #   ops/backup.sh --accept-row-drop  # rotate despite a held row-count gate
+#   ops/backup.sh --no-rotate      # remove nothing older, here or on the mirror
 #
 # Runs pg_dump INSIDE the container (no local postgres client needed).
 # Each dump gets a pseudolife_manifest-<stamp>.json of its per-table row
@@ -22,7 +24,9 @@
 # the primary backup already succeeded and deploys must not abort because a
 # mirror drive is unplugged. --mirror-keep (or PSEUDOLIFE_BACKUP_MIRROR_KEEP)
 # caps the mirror at the newest N files by filename stamp — cloud-synced
-# folders have untrustworthy mtimes and metered space; 0 = age-based.
+# folders have untrustworthy mtimes and metered space; 0 = age-based. This
+# run's complete copy always stays: beside N dumps with a tag in their name,
+# which sort above it, the mirror holds one more than N.
 set -euo pipefail
 
 CONTAINER="pseudolife-mcp-postgres"
@@ -35,6 +39,7 @@ MIRROR_DIR="${PSEUDOLIFE_BACKUP_MIRROR:-}"
 MIRROR_KEEP="${PSEUDOLIFE_BACKUP_MIRROR_KEEP:-0}"
 MAX_ROW_DROP_PERCENT=25
 ACCEPT_ROW_DROP=0
+NO_ROTATE=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -48,12 +53,15 @@ while [ $# -gt 0 ]; do
         --mirror-keep) MIRROR_KEEP="$2"; shift 2 ;;
         --max-row-drop-percent) MAX_ROW_DROP_PERCENT="$2"; shift 2 ;;
         --accept-row-drop) ACCEPT_ROW_DROP=1; shift ;;
+        --no-rotate)   NO_ROTATE=1; shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
 case "$MIRROR_KEEP" in
     ''|*[!0-9]*) echo "--mirror-keep must be a non-negative integer" >&2; exit 2 ;;
 esac
+[[ ! $KEEP_DAYS =~ ^[[:space:]]*- ]] \
+    || { echo "--keep-days must be 0 or more, got '$KEEP_DAYS'" >&2; exit 2; }
 case "$MAX_ROW_DROP_PERCENT" in
     ''|*[!0-9]*) echo "--max-row-drop-percent must be an integer 0-100" >&2; exit 2 ;;
 esac
@@ -66,6 +74,9 @@ mkdir -p "$OUT_DIR"
 
 stamp="$(date +%Y%m%d-%H%M%S)"
 out="$OUT_DIR/pseudolife_memory-$stamp.sql.gz"
+# This run's own files, which no rotation below may remove: a tagged mirror
+# dump sorts above their stamp.
+own="*-$stamp.*"
 
 echo "Dumping $DB from container $CONTAINER -> $out"
 # Dump + compress INSIDE the container, then copy the artifact out (mirrors
@@ -275,9 +286,10 @@ fi
 # Rotation. Rejected .part artifacts age out on the same window: they are
 # kept as evidence (see the completeness check above), but a dump that keeps
 # failing must not pile up full-size files forever on a machine that is
-# already having a bad day. A held row-count gate skips it all.
-if [ "$rotation" != held ]; then
-    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) -mtime +"$KEEP_DAYS" -delete
+# already having a bad day. A held row-count gate skips it all, and so does
+# --no-rotate: a restore's safety backup must not remove what it restores.
+if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
+    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
 fi
 
 # Off-disk mirror (opt-in; --keep-days retention, or newest-N per kind with
@@ -285,9 +297,11 @@ fi
 # manifest (last, so a manifest never lands without its dump). A held gate
 # still copies — it only skips the pruning.
 if [ -n "$MIRROR_DIR" ]; then
+    whole() { # $1 = artifact path; whether its mirror copy has its size
+        [ "$(wc -c < "$MIRROR_DIR/$(basename "$1")")" -eq "$(wc -c < "$1")" ]
+    }
     mirror_one() { # $1 = artifact path; returns non-zero on copy/verify failure
-        cp "$1" "$MIRROR_DIR/" 2>/dev/null \
-            && [ "$(wc -c < "$MIRROR_DIR/$(basename "$1")")" -eq "$(wc -c < "$1")" ] \
+        cp "$1" "$MIRROR_DIR/" 2>/dev/null && whole "$1" \
             && echo "Mirrored to $MIRROR_DIR/$(basename "$1")"
     }
     mirror_ok=1
@@ -297,17 +311,21 @@ if [ -n "$MIRROR_DIR" ]; then
             mirror_one "$state_out" || mirror_ok=0
         fi
         mirror_one "$manifest_out" || mirror_ok=0
-        if [ "$rotation" != held ]; then
+        if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
             for pat in 'pseudolife_memory-.*\.sql\.gz' 'pseudolife_state-.*\.tgz' 'pseudolife_manifest-.*\.json'; do
                 if [ "$MIRROR_KEEP" -gt 0 ]; then
                     ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r \
                         | tail -n +$((MIRROR_KEEP + 1)) | while IFS= read -r f; do
+                            # This run's complete copy stays. Not told by cp: with
+                            # the backup folder as the mirror, cp fails.
+                            # shellcheck disable=SC2254  # $own is a pattern
+                            case "$f" in $own) if whole "$OUT_DIR/$f"; then continue; fi ;; esac
                             rm -f "$MIRROR_DIR/$f"
                         done || true
                 fi
             done
             if [ "$MIRROR_KEEP" -eq 0 ]; then
-                find "$MIRROR_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) -mtime +"$KEEP_DAYS" -delete
+                find "$MIRROR_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
             fi
         fi
     else
@@ -327,6 +345,8 @@ fi
 
 if [ "$rotation" = held ]; then
     echo "WARNING: Backup complete, but rotation is HELD by the row-count gate (see above). Nothing was deleted." >&2
+elif [ "$NO_ROTATE" -eq 1 ]; then
+    echo "Backup complete in $OUT_DIR. Nothing older was removed (--no-rotate)."
 else
     echo "Backup complete. Retained last $KEEP_DAYS days in $OUT_DIR"
 fi

@@ -122,6 +122,12 @@ BANK_IDENTITY_CHECKS = (
     "routes::console::bank_tests::the_dream_route_limit_bounds_the_pull_as_python_int_reads_it",
     "routes::console::bank_tests::a_dream_request_while_one_runs_is_skipped_not_queued",
     "routes::console::bank_tests::console_reads_take_their_parameters_through_the_route",
+    # Issue #2549: the Lessons page and the overview never hold the write lock
+    # over a query per lesson or per session.
+    "routes::console::bank_tests::a_lessons_page_reads_the_graph_as_often_whatever_the_number_of_lessons",
+    "routes::console::bank_tests::an_overview_reads_the_outcomes_as_often_whatever_the_number_of_sessions",
+    "routes::console::bank_tests::a_lessons_page_leaves_the_write_lock_free_while_it_reads_the_graph",
+    "routes::console::bank_tests::a_lessons_page_marks_the_lessons_whose_facts_changed",
     "dream::run::preimage_tests::forget_sources::a_console_confirm_keeps_a_dreamed_value_through_a_forget",
     "dream::run::preimage_tests::forget_sources::a_console_accept_keeps_a_dreamed_contender_through_a_forget",
     "dream::run::preimage_tests::forget_sources::a_hand_set_add_keeps_a_dreamed_member_or_value_through_a_forget",
