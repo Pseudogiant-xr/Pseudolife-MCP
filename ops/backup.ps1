@@ -292,23 +292,23 @@ if ($rotation -eq "held") {
 # throw: the DB dump above is the critical artifact and deploys must not
 # abort because the daemon happens to be stopped (the skip is loud).
 $stateOut = Join-Path $OutDir "pseudolife_state-$stamp.tgz"
+$stateTmp = "/tmp/pl_state-$stamp.tgz"
+# Its name only once it is whole, as for the dump: the mirror, a restore and
+# the rotation go by the name.
 try {
-    $stateTmp = "/tmp/pl_state-$stamp.tgz"
     docker exec $DaemonContainer sh -c "tar czf $stateTmp -C /data ."
     if ($LASTEXITCODE -ne 0) { throw "tar failed inside container $DaemonContainer" }
-    docker cp "${DaemonContainer}:$stateTmp" $stateOut
-    if ($LASTEXITCODE -ne 0) {
-        Remove-Item -LiteralPath $stateOut -Force -ErrorAction SilentlyContinue # a piece of an archive is none
-        throw "docker cp from $DaemonContainer failed"
+    docker cp "${DaemonContainer}:$stateTmp" "$stateOut.part"
+    if ($LASTEXITCODE -ne 0) { throw "docker cp from $DaemonContainer failed" }
+    if (-not (Test-Path -LiteralPath "$stateOut.part") -or (Get-Item -LiteralPath "$stateOut.part").Length -eq 0) {
+        throw "state artifact missing or empty: $stateOut.part"
     }
-    docker exec $DaemonContainer rm -f $stateTmp
-    if (-not (Test-Path $stateOut) -or (Get-Item $stateOut).Length -eq 0) {
-        throw "state artifact missing or empty: $stateOut"
-    }
+    Move-Item -LiteralPath "$stateOut.part" -Destination $stateOut -Force
     Write-Host "State volume -> $stateOut"
 } catch {
     Write-Warning "STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there; is the daemon running?): $_"
 }
+try { docker exec $DaemonContainer rm -f $stateTmp *> $null } catch { }
 
 # Rotation. Rejected .part artifacts age out on the same window: they are
 # kept as evidence (see the completeness check above), but a dump that keeps
@@ -319,7 +319,7 @@ try {
 # and so does -NoRotate.
 if ($rotation -ne "held" -and -not $NoRotate) {
     foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_memory-*.sql.gz.part",
-                     "pseudolife_state-*.tgz", "pseudolife_manifest-*.json") {
+                     "pseudolife_state-*.tgz", "pseudolife_state-*.tgz.part", "pseudolife_manifest-*.json") {
         Get-ChildItem $OutDir -Filter $pat |
             Where-Object { $_.Name -notlike $own -and $_.LastWriteTime -lt $cutoff } |
             Remove-Item -Force
@@ -333,7 +333,7 @@ if ($rotation -ne "held" -and -not $NoRotate) {
 # nothing there. A held gate still copies; it only skips the rotation.
 if ($MirrorDir) {
     $mirrorSet = @($manifestOut, $out)
-    if ((Test-Path $stateOut) -and (Get-Item $stateOut).Length -gt 0) { $mirrorSet = @($stateOut) + $mirrorSet }
+    if ((Test-Path -LiteralPath $stateOut) -and (Get-Item -LiteralPath $stateOut).Length -gt 0) { $mirrorSet = @($stateOut) + $mirrorSet }
     function Test-Whole($artifact, $copy) { # whether the copy is there with the artifact's size
         (Test-Path -LiteralPath $copy) -and (Get-Item -LiteralPath $copy).Length -eq (Get-Item -LiteralPath $artifact).Length
     }
@@ -350,7 +350,8 @@ if ($MirrorDir) {
         if (-not $NoRotate) {
             # What a killed run left: exactly our names, from before yesterday by our own
             # clock, because a run that began before midnight may still be copying.
-            $yesterday = [int](Get-Date).AddDays(-1).ToString("yyyyMMdd", [Globalization.CultureInfo]::InvariantCulture)
+            # In the calendar of the stamps, which is the user's.
+            $yesterday = [int](Get-Date).AddDays(-1).ToString("yyyyMMdd")
             $partName = '^pseudolife_(?:memory-(\d{8})-\d{6}\.sql\.gz|state-(\d{8})-\d{6}\.tgz|manifest-(\d{8})-\d{6}\.json)\.part$'
             try {
                 Get-ChildItem -LiteralPath $MirrorDir -Filter "pseudolife_*.part" |

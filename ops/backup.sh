@@ -286,14 +286,17 @@ fi
 # abort because the daemon happens to be stopped (the skip is loud).
 state_out="$OUT_DIR/pseudolife_state-$stamp.tgz"
 state_tmp="/tmp/pl_state-$stamp.tgz"
+# Its name only once it is whole, as for the dump: the mirror, a restore and
+# the rotation go by the name.
 if docker exec "$DAEMON_CONTAINER" sh -c "tar czf $state_tmp -C /data ." \
-    && { docker cp "$DAEMON_CONTAINER:$state_tmp" "$state_out" || { rm -f "$state_out"; false; }; } \
-    && docker exec "$DAEMON_CONTAINER" rm -f "$state_tmp" \
-    && [ -s "$state_out" ]; then
+    && docker cp "$DAEMON_CONTAINER:$state_tmp" "$state_out.part" \
+    && [ -s "$state_out.part" ] \
+    && mv -f "$state_out.part" "$state_out"; then
     echo "State volume -> $state_out"
 else
     echo "WARNING: STATE VOLUME NOT BACKED UP (cortex/graph snapshots and pre-v57 documents live there; is the daemon running?)" >&2
 fi
+docker exec "$DAEMON_CONTAINER" rm -f "$state_tmp" > /dev/null 2>&1 || true
 
 # Rotation. Rejected .part artifacts age out on the same window: they are
 # kept as evidence (see the completeness check above), but a dump that keeps
@@ -301,7 +304,7 @@ fi
 # already having a bad day. A held row-count gate skips it all, and so does
 # --no-rotate: a restore's safety backup must not remove what it restores.
 if [ "$rotation" != held ] && [ "$NO_ROTATE" -eq 0 ]; then
-    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
+    find "$OUT_DIR" -maxdepth 1 \( -name 'pseudolife_memory-*.sql.gz' -o -name 'pseudolife_memory-*.sql.gz.part' -o -name 'pseudolife_state-*.tgz' -o -name 'pseudolife_state-*.tgz.part' -o -name 'pseudolife_manifest-*.json' \) ! -name "$own" -mtime +"$KEEP_DAYS" -delete
 fi
 
 # Off-disk mirror (opt-in; --keep-days retention, or newest-N per kind with

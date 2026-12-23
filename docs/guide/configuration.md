@@ -5407,9 +5407,8 @@ documents since v57, are in Postgres).
   fails there (a full drive, a share that drops out) prints a warning with
   the reason, removes no older backup and still exits 0, because the backup in
   `data\backups\` is safe. With no room for one more backup, every run warns
-  until you free some space. A broken copy left by an earlier version keeps
-  its normal name and shows by its size; you can delete it. A mirror that is
-  the backup folder itself is skipped.
+  until you free some space. The scripts clear their own `.part` files
+  themselves. A mirror that is the backup folder itself is skipped.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add

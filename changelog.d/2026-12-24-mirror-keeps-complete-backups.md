@@ -9,11 +9,11 @@
   backup there and says so; as before, it still exits 0.
 - The mirror folder must allow renaming files. A share that only accepts new
   files now gets a warning on every run and no copy.
-- A state archive that breaks off on its way out of the container is removed.
-  Before, both scripts took the piece for an archive.
+- A state archive that breaks off on its way out of the container keeps the
+  ending `.part` and ages out. Before, both scripts took it for an archive.
 - A broken copy that an earlier version left on a mirror keeps its name until
-  the rotation reaches it, or until you delete it. When a run fails, the
-  warning names the newest dump on the mirror with its size.
+  the rotation reaches it. When a run fails, the warning names the newest dump
+  on the mirror with its size.
 - A mirror that is the backup folder itself is skipped with a warning.
   Before, `ops/backup.sh` applied `--mirror-keep` to that folder.
 - `ops/backup.ps1` never removed older backups from a mirror folder with `[`

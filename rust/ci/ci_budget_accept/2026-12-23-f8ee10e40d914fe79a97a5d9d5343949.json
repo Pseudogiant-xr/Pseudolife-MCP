@@ -4,5 +4,5 @@
   "job": "test-lite-macos",
   "before": "a30da3e21e210d73",
   "fingerprint": "37de320192f2bd1e",
-  "reason": "Adds tests/test_ops_backup_integrity.py (171 tests) and tests/test_ops_restore_keeps_backups.py (86 tests over 50 script runs) to the lane's pytest call, with Docker stubbed: together about a minute on a busy Linux box; estimated under four minutes here. No job, shard, setup step or limit changes."
+  "reason": "Adds tests/test_ops_backup_integrity.py (182 tests) and tests/test_ops_restore_keeps_backups.py (86 tests over 50 script runs) to the lane's pytest call, with Docker stubbed: together about a minute on a busy Linux box; estimated under four minutes here. No job, shard, setup step or limit changes."
 }
