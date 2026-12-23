@@ -733,16 +733,17 @@ fn an_open_bank_gets_no_entry_that_could_inherit_a_token() {
     ] {
         let (state, detail) = home.step(local, &voices, &banks);
         assert_eq!(state, "left", "{detail}");
-        assert!(detail.contains("PSEUDOLIFE_MCP_TOKEN"), "{detail}");
+        assert!(
+            detail.contains("Changing daemon bearer settings"),
+            "{detail}"
+        );
         assert!(detail.contains(hint), "{detail}");
     }
-    // `localhost` can be a bank that the guide's entry does not reach.
+    // `localhost` can be another bank than the one the guide's entry reaches.
     let named = "http://localhost:8765";
     let voices = [("Gemini CLI", named, None)];
-    let only_named = Banks::new(&[(named, None)]);
-    assert_eq!(home.step(None, &voices, &only_named).0, "left");
     let both = Banks::new(&[(named, None), (BANK, None)]);
-    assert_eq!(home.step(None, &voices, &both).0, "current");
+    assert_eq!(home.step(None, &voices, &both).0, "left");
     assert_eq!(home.bytes(), before);
     assert!(banks.sent.borrow().is_empty());
 }

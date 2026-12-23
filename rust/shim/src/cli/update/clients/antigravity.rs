@@ -420,29 +420,20 @@ fn checked(known: &Known, probe: &dyn Probe) -> Result<Credential, Missing> {
         // An entry without a token file takes a token from Antigravity's own
         // environment, which may belong to another bank. So none is written:
         // at the default address the guide's two settings already do.
-        // `localhost` can reach a bank that the default address does not.
-        let default = crate::daemon_url::DEFAULT_URL;
-        let reached = same_bank(url, default)
-            && (url == default || probe.needs_token(default) == Some(false));
-        return Err(if reached {
-            Missing::Nothing(format!(
+        // Exactly that address: `localhost` can be another bank.
+        if url == crate::daemon_url::DEFAULT_URL {
+            return Err(Missing::Nothing(format!(
                 "the bank at {url} asks for no token, so Antigravity needs no other settings"
-            ))
+            )));
+        }
+        let then = if known.own {
+            "run the update again".to_owned()
         } else {
-            let why = format!(
-                "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. "
-            );
-            Missing::Unknown(if known.own {
-                format!(
-                    "{why}Give this bank a token (PSEUDOLIFE_MCP_TOKEN in its env file), restart it and run the update again"
-                )
-            } else {
-                format!(
-                    "{why}Set PSEUDOLIFE_MCP_TOKEN for that bank on its host and restart it, then: {}",
-                    entry::connect_command(url, None)
-                )
-            })
-        });
+            entry::connect_command(url, None)
+        };
+        return Err(Missing::Unknown(format!(
+            "the bank at {url} asks for no token. Antigravity could send it one of another bank from its environment, so its entry was not changed. Give the bank a token first (docs/guide/configuration.md, \"Changing daemon bearer settings\"), then: {then}"
+        )));
     }
     let token = known.token.as_ref().map_err(Clone::clone)?;
     match probe.accepts(url, token) {
