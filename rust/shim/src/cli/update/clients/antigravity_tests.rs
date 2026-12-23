@@ -6,6 +6,19 @@ const BANK: &str = "http://127.0.0.1:8765";
 const REMOTE: &str = "https://bank.example.com";
 const OTHER: &str = "https://other.example.com";
 
+const AGAIN: &str = "pseudolife-mcp update --clients-only --daemon-url https://used.example.com";
+
+/// `step` in a run that was given an address.
+fn step(
+    config: &Path,
+    layout: &runtime::Layout,
+    local: impl Fn() -> Option<Local>,
+    voices: impl Fn() -> Result<Vec<Voice>, String>,
+    probe: &dyn Probe,
+) -> Option<Value> {
+    super::step(config, layout, local, voices, probe, AGAIN)
+}
+
 /// Banks that answer, with the token each accepts (`None`: no token needed),
 /// and every credential sent to them. One in `down` fails after its health check.
 #[derive(Default)]
@@ -385,6 +398,66 @@ fn a_repair_never_borrows_a_token_or_ignores_another_bank() {
     }
 }
 
+/// A client machine may know its bank's address only from the user's command.
+#[test]
+fn a_repeat_names_the_address_this_run_used() {
+    let command = "pseudolife-mcp update --clients-only";
+    assert_eq!(again(BANK), command);
+    assert_eq!(again(REMOTE), format!("{command} --daemon-url {REMOTE}"));
+}
+
+/// Following the command repairs the entry, it never moves it to another bank.
+#[test]
+fn the_command_for_an_entry_of_our_own_names_its_own_bank() {
+    let home = Home::new();
+    let pair = Pair {
+        url: REMOTE.into(),
+        file: Some(home.token("own.token", "token-old")),
+    };
+    entry::record(&home.config(), &pair).unwrap();
+    home.write(entry::settings(&pair));
+    let before = home.bytes();
+    let (r, o) = (home.token("r", "token-r"), home.token("o", "token-o"));
+    let (same, other) = (
+        ("Gemini CLI", REMOTE, Some(r.as_path())),
+        ("Codex", OTHER, Some(o.as_path())),
+    );
+    let banks = Banks::new(&[(REMOTE, Some("token-new")), (OTHER, Some("token-o"))]);
+    let all = |voices: &[_]| home.step(None, voices, &banks);
+    // The others use another bank, two banks, this bank with a token it does
+    // not accept either, or nothing is known.
+    for (state, detail) in [all(&[other]), all(&[same, other]), all(&[same]), all(&[])] {
+        assert_eq!(state, "left", "{detail}");
+        let command = format!("pseudolife-mcp connect {REMOTE} ");
+        assert!(detail.contains(&command), "{detail}");
+        assert_eq!(detail.matches("pseudolife-mcp connect ").count(), 1);
+    }
+    // The same port under another name can be another bank.
+    let (own, spelled) = ("http://localhost:9000", "http://127.0.0.1:9000");
+    let alias = Home::new();
+    let pair = Pair {
+        url: own.into(),
+        file: Some(alias.token("own.token", "token-old")),
+    };
+    entry::record(&alias.config(), &pair).unwrap();
+    alias.write(entry::settings(&pair));
+    let stale = alias.token("r", "token-r");
+    let two = Banks::new(&[(own, Some("token-new")), (spelled, Some("token-new"))]);
+    for file in [Some(stale.as_path()), None] {
+        let (_, detail) = alias.step(None, &[("Codex", spelled, file)], &two);
+        assert!(detail.contains(&format!("connect {own} ")), "{detail}");
+    }
+    // A registration that cannot be read.
+    let unread = || Err("x".to_owned());
+    let row = step(&home.config(), &home.layout, || None, unread, &banks).unwrap();
+    let detail = row["detail"].as_str().unwrap();
+    assert!(detail.contains(&format!("connect {REMOTE} ")), "{detail}");
+    assert_eq!(home.bytes(), before);
+    // The entry's own token went only to its own bank.
+    let sent = banks.sent.borrow();
+    assert!(sent.iter().all(|(url, _)| url == REMOTE), "{sent:?}");
+}
+
 #[test]
 fn an_unknown_or_contradicted_bank_changes_nothing_and_names_one_command() {
     let file = |home: &Home, name: &str, token: &str| home.token(name, token);
@@ -439,10 +512,7 @@ fn a_bank_that_refuses_or_does_not_answer_changes_nothing() {
     assert_eq!(state, "left", "{detail}");
     let (state, detail) = home.step(None, &voices, &Banks::default());
     assert_eq!(state, "failed", "{detail}");
-    assert!(
-        detail.contains("pseudolife-mcp update --clients-only"),
-        "{detail}"
-    );
+    assert!(detail.ends_with(&format!("Retry: {AGAIN}")), "{detail}");
     let failing = Banks {
         down: true,
         ..Banks::new(&[(REMOTE, Some("token-old"))])
@@ -726,18 +796,34 @@ fn an_open_bank_gets_no_entry_that_could_inherit_a_token() {
     let voices = [("Gemini CLI", BANK, Some(gone.as_path()))];
     let (state, detail) = home.step(Some((BANK, None)), &voices, &banks);
     assert_eq!(state, "current", "{detail}");
-    // An open bank here gets a token, one elsewhere a token and a pairing.
-    for (local, voices, hint) in [
-        (Some((port, None)), vec![], "run the update again"),
-        (None, vec![("Gemini CLI", REMOTE, None)], "--read-code"),
+    // At another address on this machine the user decides, with a command that
+    // needs no token. `connect` refuses an open bank on another machine.
+    let command = |url: &str| match url {
+        REMOTE => format!("Once the bank has a token: pseudolife-mcp connect {url} --read-code "),
+        _ => format!("To use this bank anyway: pseudolife-mcp connect {url} --client antigravity"),
+    };
+    for (local, voices, url) in [
+        (Some((port, None)), vec![], port),
+        (None, vec![("Gemini CLI", REMOTE, None)], REMOTE),
     ] {
         let (state, detail) = home.step(local, &voices, &banks);
         assert_eq!(state, "left", "{detail}");
-        assert!(
-            detail.contains("Changing daemon bearer settings"),
-            "{detail}"
-        );
-        assert!(detail.contains(hint), "{detail}");
+        assert!(detail.contains(&command(url)), "{detail}");
+    }
+    // An entry of our own whose token file is gone gets the same command for
+    // its own bank, whatever the other clients name.
+    let elsewhere = [("Gemini CLI", OTHER, None)];
+    for (url, voices) in [(BANK, &[][..]), (REMOTE, &[][..]), (REMOTE, &elsewhere[..])] {
+        let ours = Home::new();
+        let pair = Pair {
+            url: url.into(),
+            file: Some(gone.clone()),
+        };
+        entry::record(&ours.config(), &pair).unwrap();
+        ours.write(entry::settings(&pair));
+        let (state, detail) = ours.step(None, voices, &banks);
+        assert_eq!(state, "left", "{detail}");
+        assert!(detail.contains(&command(url)), "{detail}");
     }
     // `localhost` can be another bank than the one the guide's entry reaches.
     let named = "http://localhost:8765";
@@ -760,10 +846,7 @@ fn a_bank_that_does_not_answer_is_not_called_current() {
     let (state, detail) = home.step(local, &[], &down);
     assert_eq!(state, "left", "{detail}");
     assert!(detail.contains("was not checked"), "{detail}");
-    assert!(
-        detail.contains("pseudolife-mcp update --clients-only"),
-        "{detail}"
-    );
+    assert!(detail.ends_with(&format!("Retry: {AGAIN}")), "{detail}");
     assert_eq!(home.bytes(), before);
 }
 
