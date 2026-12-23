@@ -31,61 +31,72 @@ const ERRORS: [(&str, &str); 3] = [
 pub(crate) struct Failure {
     /// Failed sweeps since the last one that did not fail.
     pub consecutive: u32,
+    /// The daemon's own words ([`Cause`]), never the endpoint's.
     pub last_error: String,
     pub last_error_at: f64,
     /// What to change, where the daemon refused the reply and knows it.
     pub next_step: Option<String>,
 }
 
-/// Every key a judge's call may send: the judges' own, and the extractor's,
-/// which a judge without an endpoint of its own uses. An endpoint can echo
-/// the key it was sent, in a shape no pattern knows, so the record takes
-/// each one out of the error by its value.
-pub(crate) fn judge_keys_with(
-    dream: &crate::config::DreamConfig,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Vec<String> {
-    let mut keys = super::extractor::extractor_keys_with(dream, env);
-    keys.extend(super::judge::JUDGE_KEY_VARS.into_iter().filter_map(env));
-    keys
+/// What a judge's call failed with, as far as the status says it. A closed
+/// set on purpose: an error's text can quote the endpoint, and so repeat the
+/// key it was sent, whole, cut or encoded. So no part of that text is ever
+/// passed on. What the daemon does not recognise here is [`Self::Other`],
+/// and the daemon log, where every judge prints its error, has the text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cause {
+    Http(u16),
+    TimedOut,
+    Refused,
+    Unreachable,
+    Cut,
+    NotOnlyJson,
+    Other,
 }
 
-/// Whether `text` may hold one of the `keys` that `safe_detail_with` leaves
-/// in: one so short (`MIN_KEY_CHARS`) that taking it out would blank
-/// ordinary words, a placeholder such as `EMPTY` above all. It can be a real
-/// key too, so it is looked for anywhere, inside a word, across a break and
-/// in either case: only letters and digits are compared.
-fn may_hold_short_key(text: &str, keys: &[String]) -> bool {
-    let bare = |s: &str| -> String {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect()
-    };
-    let text = bare(text);
-    keys.iter()
-        .map(|k| k.trim())
-        .filter(|k| !k.is_empty() && k.chars().count() < super::stall_text::MIN_KEY_CHARS)
-        .any(|k| text.contains(&bare(k)))
-}
-
-/// An error as the record keeps it: the stall record's scrubbing of an
-/// endpoint's words (no key, no path, one line). Where that could leave a
-/// key in, none of those words, only the HTTP status the daemon read.
-fn quoted(text: &str, keys: &[String]) -> String {
-    if !may_hold_short_key(text, keys) {
-        return super::stall_text::safe_detail_with(text, keys).unwrap_or_else(|| "failed".into());
+impl Cause {
+    /// Read from `<stage> failed: <text>`, where the daemon wrote the stage
+    /// and the start of the text (`extractor`'s `Raised`).
+    fn of(error: &str) -> Self {
+        let text = error.split_once(" failed: ").map_or(error, |(_, t)| t);
+        if let Some(rest) = text.strip_prefix("HTTP Error ") {
+            let code = rest.split(':').next().unwrap_or_default();
+            return match code.parse::<u16>() {
+                Ok(code @ 100..=599) => Self::Http(code),
+                _ => Self::Other,
+            };
+        }
+        if let Some(io) = text.strip_prefix("<urlopen error ") {
+            // ECONNREFUSED on Linux, macOS and Windows.
+            let refused = ["(os error 111)>", "(os error 61)>", "(os error 10061)>"];
+            return if io == "timed out>" {
+                Self::TimedOut
+            } else if refused.iter().any(|end| io.ends_with(end)) {
+                Self::Refused
+            } else {
+                Self::Unreachable
+            };
+        }
+        match text {
+            "timed out" => Self::TimedOut,
+            "Remote end closed connection without response" | "IncompleteRead" => Self::Cut,
+            _ if super::extractor::refused_next_step(text).is_some() => Self::NotOnlyJson,
+            _ => Self::Other,
+        }
     }
-    let status = text
-        .split_once("HTTP Error ")
-        .and_then(|(_, rest)| rest.get(..3))
-        .filter(|code| code.bytes().all(|b| b.is_ascii_digit()))
-        .map(|code| format!("HTTP Error {code}"))
-        .filter(|status| !may_hold_short_key(status, keys));
-    format!(
-        "{} (its text may repeat a configured key, so only the daemon log has it)",
-        status.as_deref().unwrap_or("an error")
-    )
+
+    fn words(self) -> String {
+        match self {
+            Self::Http(code) => return format!("HTTP Error {code}"),
+            Self::TimedOut => "timed out",
+            Self::Refused => "connection refused",
+            Self::Unreachable => "could not connect",
+            Self::Cut => "the connection closed before the answer was complete",
+            Self::NotOnlyJson => "the reply was not only JSON",
+            Self::Other => "an error (see the daemon log)",
+        }
+        .into()
+    }
 }
 
 #[derive(Default)]
@@ -99,14 +110,8 @@ impl JudgeFailures {
     /// turned off is not failing. (A sweep whose whole budget went to one
     /// opinion ends the run of another it did not ask; that one is asked
     /// again once the backlog is through.) A sweep cut short by shutdown
-    /// says nothing. `keys` ([`judge_keys_with`]) never reach the record.
-    pub(crate) fn record(
-        &self,
-        judge: &'static str,
-        answer: &Map<String, Value>,
-        keys: &[String],
-        now: f64,
-    ) {
+    /// says nothing.
+    pub(crate) fn record(&self, judge: &'static str, answer: &Map<String, Value>, now: f64) {
         if answer.get("skipped").and_then(Value::as_str) == Some("stopping") {
             return;
         }
@@ -121,9 +126,11 @@ impl JudgeFailures {
                 Some(Value::String(s)) => s.clone(),
                 Some(other) => other.to_string(),
             };
-            // The daemon's own advice, which the cut in `quoted` would lose.
-            next_step = next_step.or_else(|| super::extractor::refused_next_step(&text));
-            errors.push(format!("{which}{}", quoted(&text, keys)));
+            let cause = Cause::of(&text);
+            if cause == Cause::NotOnlyJson {
+                next_step = next_step.or_else(|| super::extractor::refused_next_step(&text));
+            }
+            errors.push(format!("{which}{}", cause.words()));
         }
         let mut failures = self.0.lock().expect("judge failures lock");
         if errors.is_empty() {
@@ -198,14 +205,15 @@ mod tests {
     }
 
     fn failed() -> Map<String, Value> {
-        answer(json!({"judged": 0, "error": "judge_merges failed: HTTP Error 500"}))
+        let error = "judge_merges failed: HTTP Error 500: Internal Server Error";
+        answer(json!({"judged": 0, "error": error}))
     }
 
     #[test]
     fn a_judge_is_named_after_three_failed_sweeps_in_a_row() {
         let f = JudgeFailures::default();
         for n in 1..=4u32 {
-            f.record("link", &failed(), &[], f64::from(n));
+            f.record("link", &failed(), f64::from(n));
             let now = f.failing();
             assert_eq!(now.len(), 1);
             assert_eq!((now[0].0, now[0].1.consecutive), ("link", n));
@@ -214,13 +222,12 @@ mod tests {
         let now = f.failing();
         assert_eq!(
             reasons(&now),
-            ["the link judge has failed 4 sweeps in a row, last with: \
-              judge_merges failed: HTTP Error 500"]
+            ["the link judge has failed 4 sweeps in a row, last with: HTTP Error 500"]
         );
         assert_eq!(
             view(&now),
-            json!({"link": {"consecutive": 4, "last_error":
-                "judge_merges failed: HTTP Error 500", "last_error_at": 4.0}})
+            json!({"link": {"consecutive": 4, "last_error": "HTTP Error 500",
+                            "last_error_at": 4.0}})
         );
     }
 
@@ -235,13 +242,13 @@ mod tests {
             json!({"judged": 2, "second_opinion_error": null}),
         ] {
             let f = JudgeFailures::default();
-            f.record("merge", &failed(), &[], 1.0);
-            f.record("merge", &failed(), &[], 2.0);
-            f.record("junk", &failed(), &[], 2.0);
+            f.record("merge", &failed(), 1.0);
+            f.record("merge", &failed(), 2.0);
+            f.record("junk", &failed(), 2.0);
             let stopping = answer(json!({"judged": 0, "skipped": "stopping"}));
-            f.record("merge", &stopping, &[], 3.0);
+            f.record("merge", &stopping, 3.0);
             assert_eq!(f.failing()[0].1.consecutive, 2, "{fine}");
-            f.record("merge", &answer(fine.clone()), &[], 4.0);
+            f.record("merge", &answer(fine.clone()), 4.0);
             let left: Vec<_> = f.failing().into_iter().map(|(j, _)| j).collect();
             assert_eq!(left, ["junk"], "{fine}");
         }
@@ -253,7 +260,7 @@ mod tests {
     fn a_later_opinion_that_fails_counts_and_is_named() {
         let f = JudgeFailures::default();
         let a = answer(json!({"judged": 5, "second_opinion_error": "HTTP Error 502"}));
-        f.record("merge", &a, &[], 1.0);
+        f.record("merge", &a, 1.0);
         assert_eq!(
             f.failing()[0].1.last_error,
             "second opinion: HTTP Error 502"
@@ -263,7 +270,7 @@ mod tests {
             "second_opinion_error": "HTTP Error 502",
             "third_opinion_error": "HTTP Error 503"
         }));
-        f.record("merge", &both, &[], 2.0);
+        f.record("merge", &both, 2.0);
         let now = f.failing()[0].1.clone();
         assert_eq!(
             (now.consecutive, now.last_error.as_str()),
@@ -275,8 +282,7 @@ mod tests {
     }
 
     /// A reply that is not wholly JSON comes from an endpoint that works:
-    /// what helps is another model, which the error's end says and the cut
-    /// would lose. An endpoint's own words never pass as that advice.
+    /// what helps is another model, and the record keeps that advice.
     #[test]
     fn a_refused_reply_keeps_its_next_step() {
         use super::super::extractor::{JudgeEffect, judge_reply};
@@ -290,7 +296,7 @@ mod tests {
         for (field, which) in [("error", ""), ("second_opinion_error", "second opinion: ")] {
             let f = JudgeFailures::default();
             for n in 1..=3 {
-                f.record("merge", &answer(json!({field: refused})), &[], f64::from(n));
+                f.record("merge", &answer(json!({field: refused})), f64::from(n));
             }
             let now = f.failing();
             let step = view(&now)["merge"]["next_step"]
@@ -302,96 +308,89 @@ mod tests {
                     && step.contains("memory.deep_dream.judge_mode to off"),
                 "{step}"
             );
-            assert!(now[0].1.last_error.starts_with(which), "{now:?}");
+            assert_eq!(
+                now[0].1.last_error,
+                format!("{which}the reply was not only JSON")
+            );
             assert!(reasons(&now)[0].ends_with(&step), "{:?}", reasons(&now));
         }
+        // An endpoint that sends the same sentence is not a refused reply.
         let f = JudgeFailures::default();
-        let said = "HTTP Error 500: Use a judge model that answers with JSON only (mine)";
-        f.record("merge", &answer(json!({"error": said})), &[], 1.0);
-        assert!(view(&f.failing())["merge"].get("next_step").is_none());
+        let said = format!("judge_merges failed: HTTP Error 500: {refused}");
+        f.record("merge", &answer(json!({"error": said})), 1.0);
+        let now = view(&f.failing());
+        assert_eq!(now["merge"]["last_error"], "HTTP Error 500");
+        assert!(now["merge"].get("next_step").is_none(), "{now}");
     }
 
+    /// The daemon's own error texts, each by its cause.
     #[test]
-    fn an_endpoints_words_are_scrubbed() {
-        let f = JudgeFailures::default();
-        let a = answer(json!({"judged": 0, "error":
-            "judge_links failed: http://10.0.0.7:8083/v1/chat?key=abc Authorization: Bearer abcdefghijkl"}));
-        f.record("link", &a, &[], 1.0);
-        let text = f.failing()[0].1.last_error.clone();
-        assert!(!text.contains("abc"), "{text}");
-    }
-
-    /// A key too short to search for: an error that may repeat it, in any
-    /// shape, is not quoted, only its HTTP status is. The near miss, an
-    /// error without the key, keeps its words.
-    #[test]
-    fn a_short_key_never_reaches_the_record() {
-        let f = JudgeFailures::default();
-        let said = |key: &str, error: &str| {
-            let a = answer(json!({"judged": 0, "error": error}));
-            f.record("merge", &a, &[key.to_string()], 1.0);
-            f.failing()[0].1.last_error.clone()
-        };
-        let hidden = "(its text may repeat a configured key, so only the daemon log has it)";
-        // The end of a long line, which the cut would leave half a key of.
-        let long = format!("HTTP Error 401: {} otter7", "word ".repeat(20));
-        for error in [
-            "HTTP Error 401: no client otter7 here",
-            "HTTP Error 401: key=otter7",
-            "HTTP Error 401: idotter7end",
-            "HTTP Error 401: OTTER7",
-            "HTTP Error 401: ot\u{200b}ter7",
-            "HTTP Error 401: ot ter7",
-            &long,
+    fn every_error_the_daemon_writes_has_its_words() {
+        for (text, words) in [
+            ("HTTP Error 500: Internal Server Error", "HTTP Error 500"),
+            ("HTTP Error 502", "HTTP Error 502"),
+            ("timed out", "timed out"),
+            ("<urlopen error timed out>", "timed out"),
+            (
+                "<urlopen error Connection refused (os error 111)>",
+                "connection refused",
+            ),
+            (
+                "<urlopen error failed to lookup address information>",
+                "could not connect",
+            ),
+            (
+                "Remote end closed connection without response",
+                "the connection closed before the answer was complete",
+            ),
+            ("KeyError", "an error (see the daemon log)"),
         ] {
             assert_eq!(
-                said("otter7", error),
-                format!("HTTP Error 401 {hidden}"),
-                "{error}"
+                Cause::of(&format!("judge_links failed: {text}")).words(),
+                words
             );
+            assert_eq!(Cause::of(text).words(), words);
         }
-        for (key, error) in [
-            ("otter7", "judge_merges failed: otter7"),
-            // The status itself is the key.
-            ("401", "HTTP Error 401: no"),
-            ("***", "timed out"),
-        ] {
-            assert_eq!(said(key, error), format!("an error {hidden}"), "{key}");
-        }
-        let plain = "HTTP Error 500: Internal Server Error";
-        assert_eq!(said("otter7", plain), plain);
-        assert_eq!(said("EMPTY", plain), plain);
     }
 
-    /// A key with no token shape, echoed in a reason phrase of the endpoint's
-    /// own: only its value gives it away. Every key a judge may send is known,
-    /// its own three and the extractor's.
+    /// No word of an endpoint's reaches the status, so no key it repeats
+    /// does, in whatever shape: every text below comes out as one of the
+    /// daemon's own sentences.
     #[test]
-    fn no_key_a_judge_sends_reaches_the_record() {
-        let vars = [
-            "PSEUDOLIFE_JUDGE_API_KEY",
-            "PSEUDOLIFE_JUDGE_SECOND_API_KEY",
-            "PSEUDOLIFE_JUDGE_THIRD_API_KEY",
-            "PSEUDOLIFE_DREAM_API_KEY",
-            "PSEUDOLIFE_DREAM_FALLBACK_API_KEY",
+    fn nothing_an_endpoint_says_reaches_the_record() {
+        let said = [
+            "HTTP Error 401: no client otter7 here",
+            "HTTP Error 401: idOTTER7end",
+            "HTTP Error 307: moved; redirect to http://ott%65r7.example/ refused",
+            "HTTP Error 401otter7",
+            "HTTP Error otter7: 401",
+            "<urlopen error otter7>",
+            "timed out otter7",
+            "'otter7'",
+            "nonnumeric port: 'otter7'",
+            "judge_merges failed: otter7",
+            "otter7",
         ];
-        let value = |name: &str| format!("plain words of {}", name.to_lowercase());
-        let env = |name: &str| vars.contains(&name).then(|| value(name));
-        let keys = judge_keys_with(&crate::config::DreamConfig::default(), &env);
-        for name in vars {
-            for field in ["error", "second_opinion_error", "third_opinion_error"] {
-                let said = format!("HTTP Error 401: no client {} here", value(name));
-                let a = answer(json!({"judged": 0, field: said}));
-                let f = JudgeFailures::default();
-                f.record("merge", &a, &keys, 1.0);
-                let text = f.failing()[0].1.last_error.clone();
-                assert!(!text.contains("plain words"), "{name} in {field}: {text}");
-                assert!(text.contains("HTTP Error 401"), "{name} in {field}: {text}");
-                // The control: without the keys the words come through, so
-                // it is their value that takes them out.
-                f.record("merge", &a, &[], 2.0);
-                let text = f.failing()[0].1.last_error.clone();
-                assert!(text.contains("plain words"), "{name} in {field}: {text}");
+        let own = [
+            "HTTP Error 401",
+            "HTTP Error 307",
+            "could not connect",
+            "an error (see the daemon log)",
+        ];
+        for (field, which) in ERRORS {
+            for error in said {
+                for label in ["", "judge_junk failed: "] {
+                    let f = JudgeFailures::default();
+                    let a = answer(json!({"judged": 0, field: format!("{label}{error}")}));
+                    for n in 1..=3 {
+                        f.record("merge", &a, f64::from(n));
+                    }
+                    let now = f.failing();
+                    let words = now[0].1.last_error.strip_prefix(which).unwrap();
+                    assert!(own.contains(&words), "{field} {error:?}: {words:?}");
+                    let all = format!("{} {:?}", view(&now), reasons(&now)).to_lowercase();
+                    assert!(!all.contains("ott"), "{field} {error:?}: {all}");
+                }
             }
         }
     }

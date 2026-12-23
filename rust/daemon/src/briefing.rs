@@ -554,7 +554,7 @@ fn waiting_sentence(
         };
         let applies = mode == "auto" || (*name == "merge" && mode == "auto-reject");
         modes.push(if seen(name) {
-            format!("{name} judge in {mode} has seen them and they still wait")
+            format!("{name} judge in {mode} has seen the oldest, which still waits")
         } else if applies {
             stuck = true;
             format!("{name} judge in {mode} is not clearing it")
@@ -586,7 +586,7 @@ fn waiting_sentence(
 }
 
 /// The judges that failed too many sweeps in a row (`judge_health`), else
-/// None. The status has the error and which of a judge's calls it was; the
+/// None. The status says what failed and in which of a judge's calls; the
 /// line names no remedy, since the endpoint, its key, the model or the dream
 /// extractor a judge falls back to can each be the cause.
 fn failing_sentence(block: &Map<String, Value>) -> Option<String> {
@@ -602,7 +602,7 @@ fn failing_sentence(block: &Map<String, Value>) -> Option<String> {
         .collect();
     (!failing.is_empty()).then(|| {
         format!(
-            "The {}; memory_dream action=\"status\" shows why.",
+            "The {}; memory_dream action=\"status\" says more.",
             failing.join(" and the ")
         )
     })
@@ -1966,26 +1966,26 @@ mod tests {
             review_queue_line(&block(json!(["merge", "junk"]), json!({}))),
             "Pseudolife-MCP: review queue has 324 merge proposals pending, oldest 71 days and \
              101 junk proposals pending, oldest 15 days; merge judge in auto-reject is not \
-             clearing it, junk judge in auto has seen them and they still wait. Run /dream to \
-             review them, or check the judge endpoint."
+             clearing it, junk judge in auto has seen the oldest, which still waits. Run /dream \
+             to review them, or check the judge endpoint."
         );
         // Judges that ran have done their part: no endpoint to look at.
         assert_eq!(
             review_queue_line(&block(json!(["junk"]), json!({}))),
             "Pseudolife-MCP: review queue has 101 junk proposals pending, oldest 15 days; junk \
-             judge in auto has seen them and they still wait. Run /dream to review them."
+             judge in auto has seen the oldest, which still waits. Run /dream to review them."
         );
         let failures = json!({"merge": {"consecutive": 5, "last_error": "HTTP Error 500"},
                               "link": {"consecutive": 2, "last_error": "HTTP Error 500"}});
         assert_eq!(
             review_queue_line(&block(json!([]), failures.clone())),
             "Pseudolife-MCP: The merge judge has failed 5 sweeps in a row; memory_dream \
-             action=\"status\" shows why."
+             action=\"status\" says more."
         );
         assert!(
             review_queue_line(&block(json!(["link"]), failures)).ends_with(
                 "judge modes. The merge judge has failed 5 sweeps in a row; memory_dream \
-                 action=\"status\" shows why."
+                 action=\"status\" says more."
             )
         );
     }

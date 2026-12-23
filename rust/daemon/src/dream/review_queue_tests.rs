@@ -117,17 +117,56 @@ async fn fill(c: &Client, sql: &str) {
         .unwrap_or_else(|e| panic!("fixture: {sql}: {e}"));
 }
 
+/// Answer every request on `port` with a refusal that repeats a key: as it
+/// is, in an encoded address, and in the body.
+fn repeat_a_key(port: u16) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { return };
+            // The whole request first: a close with bytes unread would reset
+            // the connection.
+            let (mut buf, mut chunk) = (Vec::new(), [0u8; 65536]);
+            loop {
+                let n = s.read(&mut chunk).unwrap_or(0);
+                buf.extend_from_slice(&chunk[..n]);
+                let text = String::from_utf8_lossy(&buf).to_ascii_lowercase();
+                let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .map_or(0, |v| v.trim().parse().unwrap_or(0));
+                    body.len() >= length
+                });
+                if whole || n == 0 {
+                    break;
+                }
+            }
+            let _ = s.write_all(
+                b"HTTP/1.1 401 no otter7 at http://ott%65r7.example/\r\n\
+                  Content-Length: 6\r\nConnection: close\r\n\r\notter7",
+            );
+        }
+    });
+}
+
 /// Through PostgreSQL and the sweep: judged merges that wait, then links
-/// alone, then a judge whose endpoint is dead for three sweeps.
+/// alone, then a judge whose endpoint is dead for three sweeps and refuses
+/// it in the fourth.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn the_status_names_waiting_queues_and_failing_judges() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
     let tweak = |config: &mut Config| {
         config.memory.deep_dream = DeepDreamConfig {
             auto_tick: false,
             analyzer_file_duplicates: false,
-            // Nothing listens there: every judge call is refused at once.
-            judge_url: Some("http://127.0.0.1:9/v1".into()),
+            // Nothing listens there before the fourth sweep: every judge
+            // call is refused at once.
+            judge_url: Some(format!("http://127.0.0.1:{port}/v1")),
             judge_model: Some("fixture-judge".into()),
             ..applying()
         };
@@ -201,9 +240,23 @@ async fn the_status_names_waiting_queues_and_failing_judges() {
         );
     }
     let failing = block().await;
+    assert_eq!(
+        failing["judge_failures"]["link"]["last_error"], "connection refused",
+        "{failing}"
+    );
     // The merge queue is empty, so its judge had nothing to fail at.
     assert!(
         failing["judge_failures"].get("merge").is_none(),
         "{failing}"
     );
+
+    // An endpoint that answers: its status is said, none of its words are.
+    repeat_a_key(port);
+    crate::dream::ticks::sweep(&svc, &ready, &rx).await.unwrap();
+    let refused = block().await;
+    let link = &refused["judge_failures"]["link"];
+    assert_eq!(link["consecutive"], json!(4), "{refused}");
+    assert_eq!(link["last_error"], "HTTP Error 401", "{refused}");
+    let all = refused.to_string().to_lowercase();
+    assert!(!all.contains("otter") && !all.contains("%65"), "{refused}");
 }

@@ -6285,10 +6285,12 @@ Step C drains. It carries:
   `candidate`) whose last sweep failed, how many sweeps in a row
   (`consecutive`), the last error and when (`last_error`,
   `last_error_at`), and for a refused reply what to change (`next_step`).
-  A second or third opinion that fails counts for its judge, and
-  `last_error` says which. An error that may repeat a key of fewer than 8
-  characters shows only its HTTP status; the daemon log has the rest. A
-  sweep without an error clears it, and so does a daemon restart;
+  `last_error` is always one of the daemon's own phrases: an HTTP status, a
+  time-out, a connection that was refused, failed or closed early, or a
+  reply that was not only JSON. What the endpoint answered, and any other
+  error, is only in the daemon log. A second or third opinion that fails
+  counts for its judge, and `last_error` says which. A sweep without an
+  error clears it, and so does a daemon restart;
 - `attention: {needed, reasons, queues, seen}`, where `queues` names the
   ones that wait too long or hold too much, and `seen` those among them
   whose judge applies verdicts and has been through what is late;
@@ -6374,8 +6376,8 @@ any of them holds (`review_queue_alert_pending: 0` turns the first off,
 While it is needed, the session briefing (`GET /api/briefing`,
 `pseudolife-mcp briefing`) and the SessionStart hook output carry one line
 naming each waiting queue's count, oldest age and judge mode, each failing
-judge, and the remedy (`/dream`, and for a judge that does not vote its mode
-or its endpoint); the plugin's hook, which reports the session's start source,
+judge, and the remedy (`/dream`, and for a judge that is off, in `shadow` or
+behind, its mode or its endpoint); the plugin's hook, which reports the session's start source,
 leaves it out on a resume or compaction.
 
 Contested facts are not one of these queues: no judge settles them, and a

@@ -123,11 +123,9 @@ pub async fn sweep(
     // The merge judge checks its gates first and initializes inside its
     // own `try` (`service_dream.py:4576-4596`).
     let judged = super::judge::deep_dream_judge(svc, stop).await;
-    let keys =
-        super::judge_health::judge_keys_with(&svc.config.dream, &super::extractor::process_env);
     let kept = |judge: &'static str, answer: &Map<String, Value>| {
         let failures = &ready.dream_run.judge_failures;
-        failures.record(judge, answer, &keys, crate::episodes::now());
+        failures.record(judge, answer, crate::episodes::now());
     };
     kept("merge", &judged);
     if super::judge::worth_logging(&judged) {
