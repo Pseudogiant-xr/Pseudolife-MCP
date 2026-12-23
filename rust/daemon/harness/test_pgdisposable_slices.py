@@ -13,7 +13,6 @@ HERE = Path(__file__).resolve().parent
 # Harness modules a pytest process can import together, with the slice each
 # admits when the launcher sets none.
 SLICES = {"run": "w1a", "board.run": "w2f", "graph_store": "w3h", "w2e": "w2e",
-          "w2d_search": "w2d", "w2d_cortex_check": "w2d",
           "principals": "prn", "dream_cursors": "w3d", "schema_cases": "pgs",
           "clock_retry_cases": "pgs", "startup_cases": "pgs", "writer_session_cases": "pgs"}
 PROBE = '''
@@ -154,7 +153,7 @@ def test_the_option_test_leaves_no_strict_mode_behind():
     run = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
          f"{here / 'test_pgdisposable_slices.py'}::test_the_option_turns_database_skips_into_failures",
-         str(here / "mirror" / "test_base_delta.py")],
+         str(here / "test_w2e_expects.py")],
         cwd=here.parents[2], env=env, capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
     # Every database case in the module skips; counted, not pinned, so a
@@ -168,12 +167,10 @@ def test_the_option_test_leaves_no_strict_mode_behind():
 # silently, so moving the batch's harness run to another machine could pass
 # without them. Every one goes through database_gate now.
 _LOGIN_FIXTURE_CASES = (
-    "board/test_base_delta.py::test_an_untouched_copy_dumps_no_board_rows",
     "board/test_maintainer_rollback.py::test_the_rollback_snapshot_sees_any_change_and_ignores_row_order",
-    "test_w2e_judge_settle.py::test_a_foreign_unjudged_proposal_does_not_hold_the_settle",
     "test_w2e_own_decisions.py::test_foreign_decisions_change_no_scenario_check",
-    "test_w2e_real_bank_expects.py::test_signal_retention_counts_only_the_fixture_signal",
-    "test_w2d_seed_base.py::test_the_stats_seed_lands_on_a_bank_that_has_a_graph",
+    "test_w2e_expects.py::test_search_after_restart_counts_only_the_scenarios_entries",
+    "test_background_harness.py::test_only_a_live_edge_makes_a_bank_refresh",
 )
 
 

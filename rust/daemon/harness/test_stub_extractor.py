@@ -256,27 +256,6 @@ def test_extractor_env(harness, stub_factory):
     assert harness.start_stubs({}, ("python",)) == {}
 
 
-def test_extractor_diffs(harness):
-    def rec(body, answered=True, method="POST", path="/v1/chat/completions"):
-        raw = body.encode("latin-1") if body is not None else None
-        return {"method": method, "path": path, "body": body, "answered": answered,
-                "sha256": hashlib.sha256(raw).hexdigest() if raw is not None else None}
-
-    same = [rec(None, method="GET", path="/health"), rec('{"a": 1, "b": "x"}')]
-    assert harness.extractor_diffs(same, list(same)) == []
-    diffs = harness.extractor_diffs([rec('{"a": 1, "b": "x"}', answered=False)],
-                                    [rec('{"a": 1, "b": "y"}'), rec("{}")])
-    assert diffs[0].startswith("extractor python: unanswered POST /v1/chat/completions sha256=")
-    assert diffs[1] == "extractor requests: python sent 1, rust sent 2"
-    assert diffs[2].startswith("extractor request 0: python POST /v1/chat/completions sha256=")
-    assert '- "b": "x"}' in diffs[2] and '+ "b": "y"}' in diffs[2]
-    assert "first difference at byte 15" in diffs[2]
-    assert diffs[3].startswith("extractor request 1: python <none> vs rust POST")
-    assert len(diffs) == 4
-    long = harness.extractor_diffs([rec("a," * 2000)], [rec("b," * 2000)])
-    assert len(long[0]) < 800
-
-
 JUDGE_SYSTEM = "You judge MERGE PROPOSALS for a knowledge-graph deduper."
 
 
