@@ -479,7 +479,8 @@ mod tests {
             .map(|entry| entry.unwrap().path())
             .filter_map(|path| {
                 let name = path.file_name()?.to_str()?.to_string();
-                let source = std::fs::read_to_string(&path).ok()?;
+                // A Windows checkout ends its lines with CRLF.
+                let source = std::fs::read_to_string(&path).ok()?.replace("\r\n", "\n");
                 // The code, not its tests.
                 let code = source.split("#[cfg(test)]\nmod ").next()?;
                 let calls = code.matches(".runtime_config()").count();
