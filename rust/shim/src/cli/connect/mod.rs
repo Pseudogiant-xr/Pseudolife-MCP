@@ -528,9 +528,9 @@ async fn verify(ctx: &Ctx, rows: &[Row], auth: bool) -> Result<(Vec<J>, Vec<Stri
     }
     let own = rows
         .iter()
-        .any(|row| row.antigravity.as_ref().is_some_and(|plan| plan.own));
-    // Its token is checked apart (`check_own`). Other registrations that send
-    // none are still checked with none.
+        .any(|row| row.antigravity.as_ref().is_some_and(|plan| plan.has_token()));
+    // Its token is checked apart (`check_antigravity`). Other registrations
+    // that send none are still checked with none.
     let others = rows.iter().any(|row| {
         row.client != antigravity::CLIENT
             && matches!(row.state, "current" | "change")
@@ -562,10 +562,10 @@ async fn verify(ctx: &Ctx, rows: &[Row], auth: bool) -> Result<(Vec<J>, Vec<Stri
     Ok((results, warnings))
 }
 
-/// The token file that only Google Antigravity's entry names, against the
-/// target: the token it accepted, with its result and warning. Apart from
-/// `verify`, because a refusal here must not stop the other clients.
-async fn check_own(
+/// Google Antigravity's token against the target: the token it accepted, with
+/// its result and warning. Apart from `verify`, because a refusal here must
+/// not stop the other clients.
+async fn check_antigravity(
     ctx: &Ctx,
     plan: &antigravity::Plan,
 ) -> Result<(String, J, Option<String>), String> {
@@ -1262,8 +1262,6 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         }
     }
     let mut created: Vec<PathBuf> = Vec::new();
-    // The same file, by identity.
-    let mut typed = None;
     if args.read_token
         && let Some(token_file) = &token_file
     {
@@ -1289,13 +1287,7 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             &data,
             "stdin (--read-token)",
         ) {
-            Ok(()) => {
-                let path = PathBuf::from(token_file);
-                typed = crate::board::state::open(&path)
-                    .ok()
-                    .map(|made| (path.clone(), made.identity));
-                created.push(path);
-            }
+            Ok(()) => created.push(PathBuf::from(token_file)),
             Err(files::TokenFail::Helper(message)) => {
                 return Ok(report.fail(EXIT_USAGE, format!("{message}; nothing was changed")));
             }
@@ -1395,13 +1387,7 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
     {
         antigravity_left = Some(plan.left(&ctx, &cause));
     }
-    // What its token file holds before the check: what is written for it must
-    // still be what the target accepted.
-    let mut antigravity_token = at
-        .and_then(|at| rows[at].antigravity.as_ref())
-        .filter(|plan| !plan.own)
-        .and_then(|plan| plan.token().ok())
-        .map(|(_, token)| token);
+    let mut antigravity_token = None;
 
     // ---- verify every credential against the target ----
     let (mut results, mut warnings) = match verify(&ctx, &rows, auth_required).await {
@@ -1416,28 +1402,21 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             ));
         }
     };
-    // Google Antigravity's own token, whose refusal leaves only its entry.
+    // Google Antigravity's token, whose refusal leaves only its entry.
     if let Some(at) = at
         && antigravity_left.is_none()
-        && let Some(plan) = rows[at].antigravity.as_ref().filter(|plan| plan.own)
+        && let Some(plan) = rows[at].antigravity.as_ref().filter(|plan| plan.has_token())
     {
-        match check_own(&ctx, plan).await {
+        match check_antigravity(&ctx, plan).await {
             Ok((token, result, warning)) => {
                 antigravity_token = Some(token);
-                results.push(result);
-                warnings.extend(warning);
-            }
-            Err(cause) => {
-                antigravity_left = Some(plan.left(&ctx, &cause));
-                if changes == 1
-                    && let Some((path, identity)) = &typed
-                    && crate::board::state::open(path).is_ok_and(|now| now.identity == *identity)
-                {
-                    // The token typed for this entry alone is of no use. A
-                    // file somebody has put there since is not this run's.
-                    let _ = std::fs::remove_file(path);
+                // Another client may have been checked with the same file.
+                if !results.contains(&result) {
+                    results.push(result);
+                    warnings.extend(warning);
                 }
             }
+            Err(cause) => antigravity_left = Some(plan.left(&ctx, &cause)),
         }
     }
     if antigravity_left.is_none()
@@ -1452,7 +1431,21 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         rows[at].leave(line);
         report.rows = rows.iter().map(Row::public).collect();
         report.only_antigravity_left = true;
-        return Ok(report.fail(EXIT_REFUSED, format!("{line}. Nothing was written.{kept}")));
+        // A token typed for this entry stays: only its user can tell whether
+        // the file is still the one this run made.
+        let typed: String = created
+            .iter()
+            .map(|path| {
+                format!(
+                    " The token you typed is in {}: remove that file before you use its name again",
+                    path.display()
+                )
+            })
+            .collect();
+        return Ok(report.fail(
+            EXIT_REFUSED,
+            format!("{line}. No registration was written.{typed}{kept}"),
+        ));
     }
     report.verification = results.clone();
     for line in warnings {
@@ -1641,13 +1634,10 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
     // saves the file itself, and what is there now is its user's to look at.
     if antigravity_left.is_none()
         && let Some(at) = at
-        && let Ok(again) = &again
-        && let Some(line) = rows[at].antigravity.as_ref().and_then(|plan| {
-            plan.disturbed(
-                &ctx,
-                again.iter().find(|row| row.client == antigravity::CLIENT),
-            )
-        })
+        && let Some(line) = rows[at]
+            .antigravity
+            .as_ref()
+            .and_then(|plan| plan.disturbed(&ctx))
     {
         rows[at].leave(&line);
         report.rows = rows.iter().map(Row::public).collect();

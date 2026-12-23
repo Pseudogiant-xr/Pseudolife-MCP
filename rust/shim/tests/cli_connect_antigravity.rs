@@ -579,7 +579,7 @@ fn a_token_the_new_bank_refuses_leaves_the_old_pair_and_the_others_move() {
     // entry's own token connect refuses with nothing written.
     let alone = home.connect(&new.url, &["--client", "antigravity", "--yes"]);
     exits(&alone, 4);
-    assert!(err(&alone).contains("Nothing was written"), "{alone:?}");
+    assert!(err(&alone).contains("No registration was written"), "{alone:?}");
     let args = ["--client", "antigravity", "--yes", "--json"];
     let alone = home.connect(&new.url, &args);
     exits(&alone, 4);
@@ -1016,6 +1016,66 @@ fn the_named_command_finishes_a_run_that_stopped_before_antigravity() {
     }
 }
 
+/// A row that leaves an entry names only a file that exists and stays as it
+/// is: not one that this run would have made, nor one the installers rewrite.
+#[test]
+fn a_row_names_no_file_that_cannot_be_used_later() {
+    let bank = Daemon::start(true, &["fresh"]);
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    home.write_entry(
+        &json!({"command": home.launcher(), "args": [], "env": {
+        "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+        URL: "http://127.0.0.1:9", FILE: own}}),
+    );
+    let new = home.0.join(".pseudolife-mcp").join("new.token");
+    let new = new.to_str().unwrap();
+    let rewritten = home.token("claude-code.token", "fresh");
+    let usable = home.token("fresh.token", "fresh");
+    for (args, names) in [
+        (vec!["--read-token", "--token-file", new], None),
+        (vec!["--read-code", "--token-file", new], None),
+        (vec!["--read-code"], None),
+        (vec!["--token-file", &rewritten], None),
+        (vec!["--token-file", &usable], Some(&usable)),
+    ] {
+        let mut argv = vec!["connect", &bank.url, "--yes"];
+        argv.extend(&args);
+        let left = home.run(&argv, "ABCD-EFGH-JKMN\n");
+        exits(&left, 3);
+        let told = out(&left);
+        let (_, advice) = told.split_once("If it should use this bank: ").unwrap();
+        match names {
+            Some(file) => assert!(advice.contains(file.as_str()), "{args:?}: {advice}"),
+            None => assert!(
+                advice.contains("--read-code --client antigravity")
+                    && !advice.contains("--token-file"),
+                "{args:?}: {advice}"
+            ),
+        }
+    }
+    assert!(bank.tokens().is_empty());
+}
+
+/// The same command with the given token file gone: that is not "nothing to
+/// write", whichever way the entry came to name the file.
+#[test]
+fn a_given_token_file_that_is_gone_is_no_current_entry() {
+    let bank = Daemon::start(true, &["fresh"]);
+    let home = Home::with_antigravity();
+    let fresh = home.token("fresh.token", "fresh");
+    home.install(&bank.url, &fresh);
+    let args = ["--token-file", fresh.as_str(), "--yes"];
+    exits(&home.connect(&bank.url, &args), 0);
+    std::fs::remove_file(&fresh).unwrap();
+    let before = std::fs::read(home.config()).unwrap();
+    exits(&home.connect(&bank.url, &args), 4);
+    let mut entry = home.entry();
+    entry["command"] = json!(home.launcher());
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    assert_eq!(home.entry(), entry);
+}
+
 /// The run stops after the check of a file the installers rewrite, and an
 /// installer rewrites it. The command names what the bank accepted.
 #[test]
@@ -1237,21 +1297,23 @@ fn an_entry_replaced_right_after_the_write_is_reported() {
     for (replacement, says) in [
         (
             json!({"command": "/opt/mine", "args": [], "env": {}}),
-            "a customised entry, left as it is",
+            "something wrote another one",
         ),
         (
             Value::Null,
             "it is gone. To have it again, rerun the installer",
         ),
-        (json!("disabled"), "for a setting such as disabled"),
-        (json!("token"), "is missing. Give it another"),
+        (json!("disabled"), "settings such as disabled"),
+        (json!("token"), "is gone or holds another token"),
+        (json!("old"), "it is the earlier entry again"),
     ] {
         let bank = Daemon::start(true, &["gravity"]);
         let home = Home::with_antigravity();
         let own = home.token("own.token", "gravity");
         home.install("http://127.0.0.1:9", &own);
         let (config, put, url) = (home.config(), replacement.clone(), bank.url.clone());
-        let token = own.clone();
+        let (token, old) = (own.clone(), home.entry());
+        let earlier = old.clone();
         *bank.after_write.lock().unwrap() = Some(Box::new(move || {
             let mut data: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
             // The handshake asks for the health too, before the write.
@@ -1263,7 +1325,9 @@ fn an_entry_replaced_right_after_the_write_is_reported() {
                 let _ = std::fs::remove_file(&token);
                 return;
             }
-            if put == "disabled" {
+            if put == "old" {
+                data["mcpServers"][SERVER] = old.clone();
+            } else if put == "disabled" {
                 // The same address and token file, and not the same entry.
                 data["mcpServers"][SERVER]["disabled"] = json!(true);
             } else if put.is_null() {
@@ -1288,6 +1352,8 @@ fn an_entry_replaced_right_after_the_write_is_reported() {
         assert!(row["detail"].as_str().unwrap().contains(says), "{row}");
         if replacement == "token" {
             assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+        } else if replacement == "old" {
+            assert_eq!(home.entry(), earlier);
         } else if replacement == "disabled" {
             assert_eq!(home.entry()["disabled"], json!(true));
         } else {
@@ -1301,12 +1367,21 @@ fn an_entry_replaced_right_after_the_write_is_reported() {
 /// the entry has again.
 #[test]
 fn a_late_save_is_finished_with_the_accepted_token() {
-    for name in ["fresh.token", "claude-code.token"] {
+    for (name, others) in [
+        ("fresh.token", false),
+        ("claude-code.token", false),
+        // With another client, which has moved by then.
+        ("fresh.token", true),
+        ("claude-code.token", true),
+    ] {
         let bank = Daemon::start(true, &["fresh"]);
         let home = Home::with_antigravity();
         let own = home.token("own.token", "gravity");
         let fresh = home.token(name, "fresh");
         home.install("http://127.0.0.1:9", &own);
+        if others {
+            home.claude("http://127.0.0.1:9", &own);
+        }
         let (config, url) = (home.config(), bank.url.clone());
         let old = std::fs::read(&config).unwrap();
         let saved = old.clone();
@@ -1324,7 +1399,7 @@ fn a_late_save_is_finished_with_the_accepted_token() {
             std::fs::write(&fresh, "another-bank").unwrap();
         }
         let told = err(&output);
-        let (_, command) = told.trim_end().split_once("pseudolife-mcp ").unwrap();
+        let (_, command) = told.trim_end().rsplit_once("pseudolife-mcp ").unwrap();
         let mut named: Vec<&str> = command
             .split_whitespace()
             .map(|word| word.trim_matches('\''))
@@ -1363,7 +1438,8 @@ fn clients_without_a_token_are_still_checked_beside_antigravity() {
     assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
 }
 
-/// A token typed for Antigravity alone and refused leaves no file behind.
+/// A token typed for Antigravity alone and refused: the file stays and is
+/// named, because nothing proves that it is still the one this run made.
 #[test]
 fn a_refused_new_token_can_be_given_again() {
     let bank = Daemon::start(true, &["fresh"]);
@@ -1383,8 +1459,13 @@ fn a_refused_new_token_can_be_given_again() {
             shown,
             "--yes",
         ];
-        exits(&home.run(&args, "wrong\n"), 4);
-        assert!(!file.exists(), "{name}");
+        let refused = home.run(&args, "wrong\n");
+        exits(&refused, 4);
+        assert!(
+            err(&refused).contains(&format!("The token you typed is in {shown}")),
+            "{refused:?}"
+        );
+        std::fs::remove_file(&file).unwrap();
         exits(&home.run(&args, "fresh\n"), 0);
         std::fs::remove_file(&file).unwrap();
         home.install("http://127.0.0.1:9", &own);

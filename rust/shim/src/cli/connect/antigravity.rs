@@ -39,9 +39,6 @@ pub(super) struct Plan {
     pair: Pair,
     /// The token file as this run was given it or found it.
     source: Option<PathBuf>,
-    /// No other registration sends this token file: the target is asked about
-    /// it apart from the others.
-    pub own: bool,
     /// The token file is another client's, or one the installers rewrite in
     /// place. The entry gets a private copy, because one that named the file
     /// would send a later bank's token to this one.
@@ -196,10 +193,10 @@ fn gone(file: &Path) -> bool {
 
 /// Whether an entry that names `file` already has what `given` holds: the
 /// same file, or the copy an earlier run took of one the installers rewrite.
+/// A file without a usable token holds nothing.
 fn holds(config: &Path, given: &Path, file: &Path) -> bool {
-    given == file
-        || (rewritten_in_place(config, given)
-            && read_token(given).is_some_and(|token| read_token(file) == Some(token)))
+    (given == file || rewritten_in_place(config, given))
+        && read_token(given).is_some_and(|token| read_token(file) == Some(token))
 }
 
 /// Where the token file of a change comes from.
@@ -207,10 +204,8 @@ fn holds(config: &Path, given: &Path, file: &Path) -> bool {
 enum Whose {
     /// The user gave it to this run, or no token is needed.
     Given,
-    /// The entry's own, which no other registration sends to the target.
+    /// The entry's own.
     Own,
-    /// The entry's own, which another registration sends there too.
-    Shared,
     /// Another client's, which nobody chose for this entry. That client may
     /// be set up for another bank later, so the entry gets a copy.
     Borrowed,
@@ -231,10 +226,11 @@ fn decide(
     needs_token: bool,
 ) -> Result<Decision, Refusal> {
     let given = ctx.token_file.as_ref().map(PathBuf::from);
-    // What a message can name: a pairing has no file before its code is spent.
-    let named = given
-        .as_deref()
-        .filter(|_| ctx.token_file.as_deref() != Some(super::PAIRED_TOKEN_FILE));
+    // What a message can name: a file that is there, and will hold the same
+    // token when somebody follows the message.
+    let nameable =
+        |file: &&Path| read_token(file).is_some() && !rewritten_in_place(config, file);
+    let named = given.as_deref().filter(nameable);
     let change = |file: Option<PathBuf>, whose: Whose| {
         Decision::Change(
             Pair {
@@ -310,12 +306,7 @@ fn decide(
                             connect_command(&ctx.url, None)
                         ))
                     } else {
-                        let whose = if others.send(file) {
-                            Whose::Shared
-                        } else {
-                            Whose::Own
-                        };
-                        change(Some(file.clone()), whose)
+                        change(Some(file.clone()), Whose::Own)
                     }
                 }
                 (None, None) if here && !needs_token => Decision::Current,
@@ -324,7 +315,13 @@ fn decide(
         }
         Entry::Unproven(pair) => {
             let here = pair.url == ctx.url;
-            if here && (given.is_none() || given == pair.file) {
+            if here
+                && match (&given, &pair.file) {
+                    (None, _) => true,
+                    (Some(given), Some(file)) => holds(config, given, file),
+                    (Some(_), None) => false,
+                }
+            {
                 Decision::Current
             } else if ctx.antigravity_named && given.is_some() {
                 change(given.clone(), Whose::Given)
@@ -336,8 +333,12 @@ fn decide(
                     None => change(pair.file.clone(), Whose::Borrowed),
                 }
             } else {
-                // Only the string is compared: its file is not opened.
-                let known = pair.file.as_deref().filter(|file| others.send(file));
+                // Its file is opened only when another client sends it.
+                let known = pair
+                    .file
+                    .as_deref()
+                    .filter(|file| others.send(file))
+                    .filter(nameable);
                 Decision::Manual(format!(
                     "it was not written by the installer, so its token file was not used. If it should use this bank: {}",
                     connect_command(&ctx.url, named.or(known))
@@ -461,11 +462,10 @@ pub(super) fn row(ctx: &Ctx, rows: &[Row], needs_token: bool) -> Result<Option<R
             "uses the other clients' token, so the bank sees it as the same principal".to_owned(),
         );
     }
-    // A file only this entry uses is read once, and one that is copied is not
-    // opened again for it: the bank is asked about it apart (`check_own`).
     let shared = pair.file.as_deref().is_some_and(|file| others.send(file));
-    let own = copy || (pair.file.is_some() && !shared);
-    found.credential = (!own).then(|| file.map(Cred::File));
+    // Its token is always asked about apart, as it was read once
+    // (`check_antigravity`), also when another client uses the same file.
+    found.credential = file.is_none().then_some(None);
     found.antigravity = Some(Plan {
         config,
         layout: crate::runtime::Layout {
@@ -481,7 +481,6 @@ pub(super) fn row(ctx: &Ctx, rows: &[Row], needs_token: bool) -> Result<Option<R
         },
         source: pair.file.clone(),
         pair,
-        own,
         copied: copy,
         copy: None,
         shared,
@@ -491,7 +490,12 @@ pub(super) fn row(ctx: &Ctx, rows: &[Row], needs_token: bool) -> Result<Option<R
 }
 
 impl Plan {
-    /// The entry's own token file and the token in it.
+    /// Whether there is a token file to ask the target about.
+    pub(super) fn has_token(&self) -> bool {
+        self.pair.file.is_some()
+    }
+
+    /// Its token file and the token in it.
     pub(super) fn token(&self) -> Result<(String, String), String> {
         let file = self
             .pair
@@ -572,22 +576,38 @@ impl Plan {
         }
     }
 
-    /// Why the entry this run wrote is not what it left, or `None`. `now` is
-    /// its row, read again at the end of the run.
-    pub(super) fn disturbed(&self, ctx: &Ctx, now: Option<&Row>) -> Option<String> {
-        let why = match now.map(|row| (row.state, row)) {
-            Some(("current", _)) if self.stands() => return None,
-            Some(("current", _)) => format!(
-                "it names this bank with other settings than connect wrote. connect leaves such an entry alone: check it in {}, for a setting such as disabled",
-                self.config.display()
-            ),
-            Some(("change", _)) => format!(
-                "it names another connection again. To put this one back: {}",
-                self.command(ctx)
-            ),
-            Some((_, row)) if !row.detail.is_empty() && row.state != "absent" => row.detail.clone(),
-            _ => "it is gone. To have it again, rerun the installer with --client antigravity"
-                .to_owned(),
+    /// Why the entry this run wrote is not what it left, or `None`, read
+    /// again at the end of the run.
+    pub(super) fn disturbed(&self, ctx: &Ctx) -> Option<String> {
+        let file = self.config.display();
+        let why = match settled_antigravity(&self.config).and_then(|()| read(&self.config)) {
+            Err(cause) => format!("{file} cannot be used now ({cause})"),
+            Ok((_, data)) => {
+                let entry = entry_of(&data);
+                if entry == self.written() {
+                    let accepted = self.accepted.iter().flatten().next();
+                    match &self.pair.file {
+                        Some(named) if read_token(named).as_ref() != accepted => format!(
+                            "its token file {} is gone or holds another token. Give it a new one: {}",
+                            named.display(),
+                            self.command(ctx)
+                        ),
+                        _ => return None,
+                    }
+                } else if entry == self.entry {
+                    format!(
+                        "it is the earlier entry again. To put this bank's back: {}",
+                        self.command(ctx)
+                    )
+                } else if entry.is_null() {
+                    "it is gone. To have it again, rerun the installer with --client antigravity"
+                        .to_owned()
+                } else {
+                    format!(
+                        "something wrote another one. connect leaves an entry with settings of its own alone: check its command, address, token file and settings such as disabled in {file}"
+                    )
+                }
+            }
         };
         Some(format!(
             "Google Antigravity's entry was written and is not as this run left it: {why}"
@@ -715,7 +735,6 @@ mod tests {
                     file,
                 },
                 source: None,
-                own: false,
                 copied: false,
                 copy: None,
                 shared: false,
