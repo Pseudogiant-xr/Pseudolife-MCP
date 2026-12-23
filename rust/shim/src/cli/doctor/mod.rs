@@ -624,7 +624,7 @@ fn pinned_copy_advice(checked: &Value, pinned: &str, daemon_version: &str) -> Op
     };
     Some(if target.as_deref() == Some(pinned) {
         format!(
-            "{found}, and its marketplace already follows the daemon's release {pinned}; {update}, which fetches that release again; if the copy still differs, {REINSTALL}, then review /hooks. If it differs even then, the copy is that release and nothing in Codex is left to repair"
+            "{found}, and its marketplace already follows the daemon's release {pinned}; {update}, which checks the copy against that release and fetches it again if it is another; if the copy still differs from the daemon's, {REINSTALL}, then review /hooks. If it differs even then, the copy is that release and nothing in Codex is left to repair"
         )
     } else {
         format!(
