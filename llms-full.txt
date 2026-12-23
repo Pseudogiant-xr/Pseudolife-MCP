@@ -3258,8 +3258,9 @@ membership as **one entry**, not one hit per member: `{"kind": "set",
 "value": "m1; m2 (2 members)", "members": [...], "score": <top member's
 score>, "contested": false, ...}`. While a value is parked at the slot,
 `contested` is `true` and the entry names it (`contender_value`,
-`contender_origin`), with the calls that add or discard it in
-`correct_with`. The composed value lists whichever members
+`contender_origin`). `memory_search` also gives the calls that add or
+discard it in `correct_with`; REST `/api/search` has no such hint for any
+fact. The composed value lists whichever members
 individually ranked highest first, then any current member that didn't rank
 on its own — so the full membership is always visible even when the query
 only matched one member by name. A set entry carries `last_confirmed`,
