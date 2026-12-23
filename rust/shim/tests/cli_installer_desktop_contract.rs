@@ -30,6 +30,16 @@ impl Home {
         }
     }
     fn run(&self, args: &[&str]) -> Output {
+        self.run_published(args, "")
+    }
+    /// With the ports Docker publishes the bank at, as the installers hand
+    /// them on.
+    fn run_published(&self, args: &[&str], ports: &str) -> Output {
+        let binary = env!("CARGO_BIN_EXE_pseudolife-stdio");
+        let step = ["claude-desktop", "--command", binary];
+        self.step(&[&step[..], args].concat(), ports)
+    }
+    fn step(&self, args: &[&str], ports: &str) -> Output {
         let binary = env!("CARGO_BIN_EXE_pseudolife-stdio");
         let mut command = Command::new(binary);
         command.env_clear();
@@ -46,7 +56,8 @@ impl Home {
             .env("PATH", self.0.join("empty-path"))
             .env("PSEUDOLIFE_DESKTOP_TOKEN_SOURCE", TOKEN)
             .env("PSEUDOLIFE_MCP_DAEMON_URL", "http://127.0.0.1:9")
-            .args(["installer", "claude-desktop", "--command", binary])
+            .env("PSEUDOLIFE_INSTALLER_PORTS", ports)
+            .arg("installer")
             .args(args)
             .current_dir(&self.0)
             .output()
@@ -287,4 +298,197 @@ mod acl {
             Ok(sddl)
         }
     }
+}
+
+/// Desktop's entries under its old and its new name become one when both name
+/// the bank this install sets up, by its own address or a published one.
+#[test]
+fn two_names_with_two_addresses_of_one_bank_become_one_entry() {
+    let ports = r#"{"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8765"}]}"#;
+    let proxy = "https://memory.example.com";
+    for (old, code) in [(proxy, 0), ("https://bank.example.com", 2)] {
+        let home = Home::new();
+        let entry = |url: &str| {
+            json!({"command": "/old/pseudolife-mcp", "env": {
+                "PSEUDOLIFE_WRITER_ID": "claude-desktop", "PSEUDOLIFE_MCP_DAEMON_URL": url}})
+        };
+        let config = json!({"mcpServers": {
+            "pseudolife-memory": entry(old),
+            "pseudolife-desktop": entry("http://127.0.0.1:8765"),
+        }});
+        fs::create_dir_all(home.config().parent().unwrap()).unwrap();
+        fs::write(home.config(), config.to_string()).unwrap();
+        let output = home.run_published(&["--this-bank", proxy], ports);
+        let text = all_text(&output);
+        assert_eq!(output.status.code(), Some(code), "{old}: {text}");
+        let after: Value = serde_json::from_slice(&fs::read(home.config()).unwrap()).unwrap();
+        if code == 0 {
+            assert!(
+                after["mcpServers"]["pseudolife-memory"].is_null(),
+                "{after}"
+            );
+            let env = &after["mcpServers"]["pseudolife-desktop"]["env"];
+            assert_eq!(env["PSEUDOLIFE_MCP_DAEMON_URL"], "http://127.0.0.1:8765");
+        } else {
+            assert_eq!(after, config);
+        }
+    }
+}
+
+const FILE: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
+const INLINE: &str = "PSEUDOLIFE_MCP_TOKEN";
+const LOCAL: &str = "http://127.0.0.1:8765";
+const PROXY: &str = "https://memory.example.com";
+
+/// Every file under `folder` with its content.
+fn tree(folder: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    for item in fs::read_dir(folder).unwrap() {
+        let path = item.unwrap().path();
+        if path.is_dir() {
+            found.append(&mut tree(&path));
+        } else {
+            found.insert(path.clone(), fs::read(path).unwrap());
+        }
+    }
+    found
+}
+
+/// The logins and the addresses of Claude Desktop's entries under its old and
+/// its new name.
+type Pair = (&'static str, &'static str, bool, [&'static str; 2], bool);
+
+fn two_names(case: Pair) {
+    let (old, new, same, urls, gated) = case;
+    let ports = r#"{"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8765"}]}"#;
+    let home = Home::new();
+    let folder = home.0.join("pseudolife");
+    pseudolife_stdio::board::state::private_dir(&folder).unwrap();
+    // The old entry has the usual token file, which this install would fill.
+    let usual = folder.join("claude-desktop.token");
+    let own = folder.join("own.token");
+    let token = |name: &str| format!("{name}-{}", "x".repeat(40));
+    let names = ["old", if same { "old" } else { "new" }];
+    let files = [&usual, if same { &usual } else { &own }];
+    let entry = |which: usize, kind: &str| {
+        let mut env = json!({"PSEUDOLIFE_WRITER_ID": "claude-desktop",
+            "PSEUDOLIFE_MCP_DAEMON_URL": urls[which]});
+        if ["file", "both"].contains(&kind) {
+            if !files[which].exists() {
+                let text = token(names[which]);
+                pseudolife_stdio::board::state::atomic_create(files[which], text.as_bytes())
+                    .unwrap();
+            }
+            env[FILE] = json!(files[which]);
+        }
+        match kind {
+            "inline" => env[INLINE] = json!(token(names[which])),
+            // The client takes the file before the token.
+            "both" => env[INLINE] = json!(token("superseded")),
+            _ => {}
+        }
+        let mut entry = json!({"command": "/old/pseudolife-mcp", "env": env});
+        if kind == "headers" {
+            entry["headers"] = json!({"Authorization": token("unused")});
+        }
+        entry
+    };
+    let config = json!({"mcpServers": {
+        "pseudolife-memory": entry(0, old), "pseudolife-desktop": entry(1, new),
+    }});
+    fs::create_dir_all(home.config().parent().unwrap()).unwrap();
+    fs::write(home.config(), config.to_string()).unwrap();
+    let bank = if urls.contains(&PROXY) { PROXY } else { LOCAL };
+    let before = tree(&home.0);
+    let gate = home.step(
+        &[
+            "credentials",
+            "client-bank",
+            "--client",
+            "claude-desktop",
+            "--daemon-url",
+            bank,
+        ],
+        ports,
+    );
+    let gate = all_text(&gate);
+    let usual_text = usual.to_string_lossy().into_owned();
+    let mut args = vec!["--skip-shim-check", "--this-bank", bank];
+    if gated {
+        args.extend(["--default-token-file", &usual_text]);
+    }
+    let output = home.run_published(&args, ports);
+    let text = all_text(&output);
+    assert!(
+        !format!("{gate}{text}").contains("xxxxxxxx"),
+        "{case:?}: {gate}{text}"
+    );
+    let one_bank = urls.iter().all(|url| [LOCAL, PROXY].contains(url));
+    let none = |kind: &str| ["none", "headers"].contains(&kind);
+    if !one_bank || !(none(old) || none(new) || same) {
+        // Nothing is written, and the line names the way on.
+        assert_eq!(output.status.code(), Some(2), "{case:?}: {text}");
+        assert!(gate.contains("\"elsewhere\""), "{case:?}: {gate}");
+        assert!(tree(&home.0) == before, "{case:?}: a file changed");
+        let hint = format!("connect {bank} --read-code --client claude-desktop");
+        assert!(gate.contains(&hint), "{case:?}: {gate}");
+        assert_eq!(text.contains(&hint), one_bank, "{case:?}: {text}");
+        return;
+    }
+    assert!(gate.contains("\"here\""), "{case:?}: {gate}");
+    let kept = match (none(old), none(new)) {
+        (true, true) => None,
+        (false, true) => Some(token(names[0])),
+        _ => Some(token(names[1])),
+    };
+    let code = if gated && kept.is_none() { 3 } else { 0 };
+    assert_eq!(output.status.code(), Some(code), "{case:?}: {text}");
+    let after: Value = serde_json::from_slice(&fs::read(home.config()).unwrap()).unwrap();
+    let servers = &after["mcpServers"];
+    assert!(servers["pseudolife-memory"].is_null(), "{case:?}: {after}");
+    let env = &servers["pseudolife-desktop"]["env"];
+    let used = match (env[FILE].as_str(), env[INLINE].as_str()) {
+        (Some(file), None) => Some(fs::read_to_string(file).unwrap()),
+        (None, inline) => inline.map(str::to_owned),
+        (Some(_), Some(_)) => panic!("{case:?}: two logins: {after}"),
+    };
+    assert_eq!(used, kept, "{case:?}: {after}");
+    let in_file = [old, new]
+        .iter()
+        .any(|kind| ["file", "both"].contains(kind));
+    assert!(env[FILE].is_string() || !in_file, "{case:?}: {after}");
+    let now = tree(&home.0);
+    for (path, bytes) in before.iter().filter(|(path, _)| **path != home.config()) {
+        assert_eq!(now.get(path), Some(bytes), "{case:?}: {}", path.display());
+    }
+}
+
+/// Every pair of an entry under the old name and one under the new name: no
+/// login, headers only, a token in the entry, a token file, or both. One login
+/// goes into one entry; two different ones, or two banks, change no file.
+#[test]
+fn two_names_become_one_entry_only_with_one_login() {
+    let kinds = ["none", "headers", "inline", "file", "both"];
+    let elsewhere = "https://bank.example.com";
+    let mut cases: Vec<Pair> = Vec::new();
+    for old in kinds {
+        for new in kinds {
+            for same in [true, false] {
+                let pairs = [
+                    [LOCAL, LOCAL],
+                    [PROXY, LOCAL],
+                    [LOCAL, PROXY],
+                    [elsewhere, LOCAL],
+                ];
+                cases.extend(pairs.map(|urls| (old, new, same, urls, true)));
+                // Without a token file this install would fill.
+                cases.push((old, new, same, [LOCAL, LOCAL], false));
+            }
+        }
+    }
+    std::thread::scope(|scope| {
+        for part in cases.chunks(cases.len().div_ceil(8)) {
+            scope.spawn(|| part.iter().copied().for_each(two_names));
+        }
+    });
 }

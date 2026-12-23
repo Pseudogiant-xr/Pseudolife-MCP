@@ -262,7 +262,7 @@ fn every_other_key_server_and_user_env_is_kept_and_args_dropped() {
         "mcpServers": {
             "other": {"command": "/x"},
             SERVER: {"command": "/old", "args": ["shim"], "env": {
-                "HTTPS_PROXY": "http://proxy.example.com", "PSEUDOLIFE_MCP_DAEMON_URL": "http://old"}}
+                "HTTPS_PROXY": "http://proxy.example.com", "PSEUDOLIFE_MCP_DAEMON_URL": "http://localhost:8765"}}
         }
     }));
     let outcome = Run::new().go(&dir, &[]);
@@ -273,11 +273,54 @@ fn every_other_key_server_and_user_env_is_kept_and_args_dropped() {
     let ours = entry(&config);
     assert!(ours.get("args").is_none());
     assert_eq!(ours["env"]["HTTPS_PROXY"], "http://proxy.example.com");
+    // Another spelling of this bank's address stays.
+    assert_eq!(
+        ours["env"]["PSEUDOLIFE_MCP_DAEMON_URL"],
+        "http://localhost:8765"
+    );
+    assert!(text(&outcome).contains("stale 'args'"));
+}
+
+#[test]
+fn an_entry_of_another_bank_stays_until_its_new_address_is_given() {
+    let dir = Dir::new();
+    let bank = "http://bank.example.com:8765";
+    dir.seed(json!({"mcpServers": {SERVER: {"command": "/old", "env": {
+        "PSEUDOLIFE_MCP_DAEMON_URL": bank}}}}));
+    let before = fs::read(dir.config()).unwrap();
+    let outcome = Run::new().go(&dir, &[]);
+    assert_eq!(outcome.code, EXIT_REFUSED, "{}", text(&outcome));
+    assert!(text(&outcome).contains("--read-code --client claude-desktop"));
+    assert_eq!(fs::read(dir.config()).unwrap(), before);
+    // The address this install uses for its bank counts as this bank's,
+    // and it is the address the entry keeps.
+    let url = |dir: &Dir| entry(&dir.read())["env"]["PSEUDOLIFE_MCP_DAEMON_URL"].clone();
+    let same = Run::new().go(&dir, &["--this-bank", bank]);
+    assert_eq!(same.code, EXIT_OK, "{}", text(&same));
+    assert_eq!(url(&dir), bank);
+    let fresh = Dir::new();
+    let first = Run::new().go(&fresh, &["--this-bank", bank]);
+    assert_eq!(first.code, EXIT_OK, "{}", text(&first));
+    assert_eq!(url(&fresh), bank);
+    let usual = Dir::new();
+    let first = Run::new().go(&usual, &["--this-bank", "http://localhost:8765"]);
+    assert_eq!(first.code, EXIT_OK, "{}", text(&first));
+    assert_eq!(url(&usual), "http://127.0.0.1:8765");
+    // One without an address goes to the usual one, not to that bank.
+    let bare = Dir::new();
+    bare.seed(json!({"mcpServers": {SERVER: {"command": "/old", "env": {}}}}));
+    let left = Run::new().go(&bare, &["--this-bank", bank]);
+    assert_eq!(left.code, EXIT_REFUSED, "{}", text(&left));
+    let left = Run::new().go(&bare, &["--this-bank", "http://[::1]:9000"]);
+    assert!(text(&left).contains(" connect \"http://[::1]:9000\" --read-code"));
+    fs::write(dir.config(), &before).unwrap();
+    let moved = Run::new().go(&dir, &["--daemon-url", "http://127.0.0.1:8765"]);
+    assert_eq!(moved.code, EXIT_OK, "{}", text(&moved));
+    let ours = entry(&dir.read()).clone();
     assert_eq!(
         ours["env"]["PSEUDOLIFE_MCP_DAEMON_URL"],
         "http://127.0.0.1:8765"
     );
-    assert!(text(&outcome).contains("stale 'args'"));
 }
 
 #[test]
@@ -467,6 +510,39 @@ fn when_both_names_exist_the_desktop_entry_wins_and_the_old_fills_gaps() {
     assert_eq!(ours["env"]["ONLY_OLD"], "1");
     assert_eq!(ours["keep"], "me");
     assert!(text(&outcome).contains("kept the pseudolife-desktop value of HTTPS_PROXY"));
+    let blank = json!({"PSEUDOLIFE_MCP_DAEMON_URL": "", "PSEUDOLIFE_MCP_TOKEN_FILE": " "});
+    dir.seed(json!({"mcpServers": {
+        LEGACY_SERVER: legacy(blank),
+        SERVER: {"command": "/new", "env": {
+            "PSEUDOLIFE_MCP_DAEMON_URL": "http://bank.example.com:8765"}},
+    }}));
+    let args = ["--daemon-url", "http://bank.example.com:8765"];
+    assert_eq!(Run::new().go(&dir, &args).code, EXIT_OK);
+    assert!(
+        entry(&dir.read())["env"]
+            .get("PSEUDOLIFE_MCP_TOKEN_FILE")
+            .is_none()
+    );
+    // Entries of two banks are not merged into one.
+    let other = json!({"PSEUDOLIFE_MCP_DAEMON_URL": "http://bank.example.com:8765"});
+    let file = json!({"PSEUDOLIFE_MCP_TOKEN_FILE": "/etc/bank.token"});
+    for (old, new) in [
+        (other.clone(), json!({})),
+        (file, other.clone()),
+        (json!({"PSEUDOLIFE_MCP_TOKEN": TOKEN}), other),
+    ] {
+        dir.seed(json!({"mcpServers": {
+            LEGACY_SERVER: legacy(old), SERVER: {"command": "/new", "env": new},
+        }}));
+        let before = fs::read(dir.config()).unwrap();
+        let args = ["--daemon-url", "http://bank.example.com:8765"];
+        for args in [&args[..], &[]] {
+            let outcome = Run::new().go(&dir, args);
+            assert_eq!(outcome.code, EXIT_REFUSED, "{}", text(&outcome));
+            assert!(text(&outcome).contains("name different banks"));
+            assert_eq!(fs::read(dir.config()).unwrap(), before);
+        }
+    }
 }
 
 #[test]

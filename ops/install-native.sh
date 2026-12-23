@@ -1703,6 +1703,29 @@ choose_bank_token
 [ -n "${NATIVE_STAGED:-}" ] || native_stage
 # <<< native client late stage <<<
 
+# A trailing CR is dropped here too: a reader placed before stage 3c, or a
+# file rewritten by hand, still yields clean values.
+get_env() { [ -f "$env_file" ] && sed -n "s/^$1=//p" "$env_file" | tail -1 | tr -d '\r' || true; }
+# >>> bank address >>>
+# Where this machine's bank is published, for the steps that compare an
+# app's address with it. A client-only install has no such bank.
+unset PSEUDOLIFE_INSTALLER_PORTS
+local_bank_url() {  # the address this machine's apps get for its bank
+    local url="${DAEMON_URL:-$(get_env PSEUDOLIFE_MCP_DAEMON_URL)}"
+    printf '%s\n' "${url:-http://127.0.0.1:8765}"
+}
+check_bank_address() {  # $1 = the address this run uses; exits when a bank installed here does not answer there
+    local report reason
+    PSEUDOLIFE_INSTALLER_PORTS="$(docker inspect -f '{{json .NetworkSettings.Ports}}' pseudolife-mcp-daemon 2>/dev/null)" ||
+        PSEUDOLIFE_INSTALLER_PORTS=""
+    export PSEUDOLIFE_INSTALLER_PORTS
+    report=$(native_helper credentials client-bank --daemon-url "$1") || true
+    case "$report" in *'"status": "here"'*) return 0 ;; esac
+    reason=$(printf '%s' "$report" | native_helper json-field recovery) || reason=""
+    echo "${reason:-Whether a bank installed here answers at $1 could not be checked. Rerun the installer.}" >&2
+    exit 1
+}
+# <<< bank address <<<
 # >>> client-only preflight >>>
 # Nothing Docker-shaped to check: a client-only install depends on the
 # token file and on the remote daemon answering. The token is never read
@@ -1730,6 +1753,16 @@ is_pairing_code() {  # the value on stdin; status 0 when it is a pairing code
     code_value=""
     return 0
 }
+check_new_token_file() {  # exits when an entry here names TOKEN_FILE for another bank
+    # A token file belongs to one bank, so the new one needs its own path.
+    local report reason
+    report=$(native_helper credentials client-bank --token-file "$TOKEN_FILE" --daemon-url "$DAEMON_URL") || true
+    case "$report" in *'"status": "here"'*) return 0 ;; esac
+    reason=$(printf '%s' "$report" | native_helper json-field message) || reason=""
+    [ -n "$reason" ] || reason=$(printf '%s' "$report" | native_helper json-field recovery) || reason=""
+    echo "client-only install: ${reason:-whether another entry uses $TOKEN_FILE could not be checked. Rerun the installer}" >&2
+    exit 1
+}
 check_client_token_file() {  # the shim's own check of TOKEN_FILE; exits when it cannot use it
     # On every OS: an owner-only regular file (mode bits on POSIX, the ACL
     # on Windows), no link, one well-formed token.
@@ -1754,14 +1787,16 @@ client_only_preflight() {
     if [ -n "${PAIRING_CODE:-}" ]; then
         # pair never replaces a file: refused here, before any code is spent.
         if [ -e "$TOKEN_FILE" ] || [ -L "$TOKEN_FILE" ]; then
-            echo "client-only install: pairing creates the token file, and it already exists: $TOKEN_FILE. Pass --token-file with a new path, or remove it first" >&2
+            echo "client-only install: pairing creates the token file, and it already exists: $TOKEN_FILE. Pass --token-file with a new path" >&2
             exit 1
         fi
+        check_new_token_file
     elif [ -n "${READ_TOKEN:-}" ]; then
         if [ -e "$TOKEN_FILE" ] || [ -L "$TOKEN_FILE" ]; then
-            echo "client-only install: --read-token creates the token file, and it already exists: $TOKEN_FILE. Drop --read-token to use it, or remove it first" >&2
+            echo "client-only install: --read-token creates the token file, and it already exists: $TOKEN_FILE. Drop --read-token to use it, or pass --token-file with a new path" >&2
             exit 1
         fi
+        check_new_token_file
         if [ -n "${INSTALLER_UNATTENDED:-}${INSTALLER_RERUN:-}" ] && [ -t 0 ]; then
             echo "Unattended --read-token needs redirected stdin; pipe the credential, or use --token-file with an existing file. Nothing changed." >&2
             exit 2
@@ -1777,6 +1812,7 @@ client_only_preflight() {
             token_value=""
             step "That is a pairing code: the token file $TOKEN_FILE is created by pairing, once the shim is installed."
         else
+            check_new_token_file
             NATIVE_HOST_CHANGING=1
             token_report=$(printf '%s\n' "$token_value" |
                 native_helper credentials write-token-file --path "$TOKEN_FILE") || true
@@ -1841,6 +1877,11 @@ step "Preflight..."
 if [ -n "$CLIENT_ONLY" ]; then
     client_only_preflight
 else
+    # The usual address is checked once the bank is up; another one now.
+    case "$(local_bank_url)" in
+        http://127.0.0.1:8765|http://localhost:8765) ;;
+        *) check_bank_address "$(local_bank_url)" ;;
+    esac
     # Missing client tools are handled at registration, after the host
     # prerequisites. Keep the standalone preflight's CLI checks intact.
     preflight_clients=""
@@ -2195,9 +2236,6 @@ resolve_installer_volumes() {
     native_helper volume-names --repo "$repo" --env-file "$env_file"
 }
 # >>> volumes >>>
-# A trailing CR is dropped here too: a reader placed before stage 3c, or a
-# file rewritten by hand, still yields clean names.
-get_env() { [ -f "$env_file" ] && sed -n "s/^$1=//p" "$env_file" | tail -1 | tr -d '\r' || true; }
 if [ -z "$CLIENT_ONLY" ]; then
     resolved_volumes="$(resolve_installer_volumes)" || exit 1
     bank_vol="$(printf '%s\n' "$resolved_volumes" | sed -n '1p')"
@@ -2517,6 +2555,64 @@ fi
 # From here on every mode changes client configuration (plugin, hooks,
 # instructions, registrations).
 NATIVE_HOST_CHANGING=1
+# >>> client banks >>>
+# A client belongs to one bank: its registration holds the address and names
+# the file with that bank's token. Before the first write to any client, a
+# local install asks the native client's client-bank step (the one place that
+# decides) for each one. A client connected to another bank leaves this run:
+# registration, token file and hook settings stay as they are, and its line
+# says how to move it. One whose configuration cannot be read is skipped
+# with the reason. A client-only install names its bank itself, and its
+# connect step moves what is already registered.
+LEFT_CLIENTS=""
+UNREAD_CLIENTS=""
+client_bank_reason() {  # $1 = client; why its bank could not be told, or nothing
+    case "$1" in
+        claude) printf '%s' "${CLAUDE_BANK_UNREAD:-}" ;;
+        claude-desktop) printf '%s' "${DESKTOP_BANK_UNREAD:-}" ;;
+        codex) printf '%s' "${CODEX_BANK_UNREAD:-}" ;;
+        gemini) printf '%s' "${GEMINI_BANK_UNREAD:-}" ;;
+    esac
+}
+leave_clients_of_other_banks() {
+    local provider name report status line kept="" bank_url
+    [ -z "${CLIENT_ONLY:-}" ] || return 0
+    bank_url="$(local_bank_url)"
+    check_bank_address "$bank_url"
+    for provider in $CLIENTS; do
+        case "$provider" in
+            claude) name=claude-code ;;
+            claude-desktop|codex|gemini) name="$provider" ;;
+            # Antigravity's own step decides for its entry; generic has none.
+            *) kept="${kept:+$kept }$provider"; continue ;;
+        esac
+        report=$(native_helper credentials client-bank --client "$name" --daemon-url "$bank_url") || true
+        status=$(printf '%s' "$report" | native_helper json-field status) || status=""
+        line=$(printf '%s' "$report" | native_helper json-field cleared) || line=""
+        [ -z "$line" ] || step "$line"
+        case "$status" in
+            here) kept="${kept:+$kept }$provider" ;;
+            elsewhere)
+                line=$(printf '%s' "$report" | native_helper json-field message) || line=""
+                LEFT_CLIENTS="${LEFT_CLIENTS:+$LEFT_CLIENTS }$provider"
+                step "$line" ;;
+            *)
+                line=$(printf '%s' "$report" | native_helper json-field recovery) || line=""
+                line="${line:-$name was left as it is: which bank it uses could not be checked. Rerun the installer.}"
+                case "$provider" in
+                    claude) CLAUDE_BANK_UNREAD="$line" ;;
+                    claude-desktop) DESKTOP_BANK_UNREAD="$line" ;;
+                    codex) CODEX_BANK_UNREAD="$line" ;;
+                    gemini) GEMINI_BANK_UNREAD="$line" ;;
+                esac
+                UNREAD_CLIENTS="${UNREAD_CLIENTS:+$UNREAD_CLIENTS }$provider"
+                echo "WARNING: $line" >&2 ;;
+        esac
+    done
+    CLIENTS="$kept"
+}
+leave_clients_of_other_banks
+# <<< client banks <<<
 # >>> claude plugin >>>
 # The plugin is the third install beside the daemon and the shim, and the
 # only one that needed two commands typed inside Claude Code. Installing it
@@ -3007,6 +3103,7 @@ pair_with_code() {
         echo "client-only install: pairing needs the pseudolife-mcp shim, and it is unavailable (see above). Fix its installation and re-run with the pairing code, or pass --token-file <path> with the daemon's token" >&2
         exit 1
     fi
+    check_new_token_file
     pair_rc=0
     pair_report=$(printf '%s\n' "$PAIRING_CODE" |
         "$SHIM_PATH" pair "$DAEMON_URL" --read-code --token-file "$TOKEN_FILE" --json) || pair_rc=$?
@@ -3083,6 +3180,9 @@ for selected_client in $CLIENTS; do
             installer_url="${DAEMON_URL:-$(get_env PSEUDOLIFE_MCP_DAEMON_URL)}"
             installer_url="${installer_url:-http://127.0.0.1:8765}"
             if [ -n "${CLIENT_ONLY:-}" ]; then
+                leftover=$(native_helper credentials client-leftover --client codex --daemon-url "$installer_url" --token-file "$TOKEN_FILE") || true
+                leftover=$(printf '%s' "$leftover" | native_helper json-field cleared) || leftover=""
+                [ -z "$leftover" ] || step "$leftover"
                 # The remote daemon's token, from the operator's file on stdin.
                 credential_output=$(native_helper codex-credentials --installer-token-stdin \
                     --installer-daemon-url "$installer_url" < "$TOKEN_FILE") || credential_exit=$?
@@ -3477,7 +3577,7 @@ client_token_file() {  # $1 = principal; echoes the token file it wrote or kept,
     client_output=$(PSEUDOLIFE_INSTALLER_TOKEN="$(desktop_token_source)" \
         PSEUDOLIFE_INSTALLER_TOKENS="$(desktop_tokens_source)" \
         native_helper credentials token-file \
-        --principal "$1" --path "$client_target") || true
+        --principal "$1" --path "$client_target" --daemon-url "$CLIENT_DAEMON_URL") || true
     case "$client_output" in
         *'"ready"'*) printf '%s\n' "$client_target" ;;
         *'"tokenless"'*) ;;
@@ -3516,6 +3616,9 @@ if { [ "${HOOK_CLAUDE:-}" = plugin ] || [ -n "${CLIENT_ONLY:-}" ]; } && [ -n "$C
                 step "Claude Code plugin hooks: PSEUDOLIFE_MCP_TOKEN_FILE set in ~/.claude/settings.json (env)."
             fi ;;
         *'"kept"'*|*'"unchanged"'*) ;;
+        *'"elsewhere"'*)
+            CLIENT_HOOK_SETTINGS_WARNING="Claude Code's hooks were not connected to the bank at $CLIENT_DAEMON_URL: $claude_hook_settings names another bank."
+            echo "WARNING: $CLIENT_HOOK_SETTINGS_WARNING" >&2 ;;
         *) CLIENT_HOOK_SETTINGS_WARNING="Hook credentials were not written. Set the daemon URL and token file in the env block of $claude_hook_settings as shown above."
            echo "WARNING: could not give the Claude Code hooks the token file ($settings_output). Set PSEUDOLIFE_MCP_TOKEN_FILE=$CLAUDE_TOKEN_FILE and PSEUDOLIFE_MCP_DAEMON_URL=$CLIENT_DAEMON_URL in the env block of $claude_hook_settings." >&2 ;;
     esac
@@ -3578,6 +3681,7 @@ for selected_client in $CLIENTS; do
         token_source=""
         tokens_source=""
         desktop_args=(--command "$SHIM_PATH" --writer-id claude-desktop)
+        [ -n "${CLIENT_ONLY:-}" ] || desktop_args+=(--this-bank "$CLIENT_DAEMON_URL")
         if [ -n "${CLIENT_ONLY:-}" ]; then
             # The operator's file as it is: a remote daemon's token is never copied.
             desktop_args+=(--daemon-url "$CLIENT_DAEMON_URL" --token-file "$TOKEN_FILE")
@@ -4560,6 +4664,26 @@ for selected_client in $CLIENTS; do
             describe_instr "$INSTR_GENERIC" | sed 's/^/    /' ;;
     esac
 done
+# >>> left clients >>>
+client_label() {
+    case "$1" in
+        claude) echo "Claude Code" ;;
+        claude-desktop) echo "Claude Desktop" ;;
+        codex) echo "OpenAI Codex" ;;
+        gemini) echo "Gemini CLI" ;;
+    esac
+}
+for left_client in ${LEFT_CLIENTS:-}; do
+    echo ""
+    echo "  $(client_label "$left_client")"
+    echo "    [-] Left as it is        see its line above"
+done
+for left_client in ${UNREAD_CLIENTS:-}; do
+    echo ""
+    echo "  $(client_label "$left_client")"
+    echo "    [!] Left as it is        its configuration could not be read - see the warning above"
+done
+# <<< left clients <<<
 echo ""
 # One line for the agent board, as the daemon answers it for the first client
 # token file (else the daemon's singular token): on, or off and why.
@@ -4856,8 +4980,9 @@ client_completion_reasons() {
 finish_client_setup() {
     local provider reason label warnings connection_failure failures="" newline=$'\n'
     warnings="$(client_setup_warnings)"
-    for provider in $CLIENTS; do
+    for provider in $CLIENTS ${UNREAD_CLIENTS:-}; do
         connection_failure="$(client_setup_failure "$provider")"
+        case " ${UNREAD_CLIENTS:-} " in *" $provider "*) connection_failure="$(client_bank_reason "$provider")" ;; esac
         connection_failure="${connection_failure//$'\n'/ }"
         connection_failure="${connection_failure//$'\r'/ }"
         case "$provider" in

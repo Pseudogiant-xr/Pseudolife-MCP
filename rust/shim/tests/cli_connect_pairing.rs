@@ -70,6 +70,9 @@ impl Home {
         Self(path)
     }
     fn run(&self, args: &[&str], stdin: &[u8]) -> Output {
+        self.cli(&[&["connect"], args].concat(), stdin)
+    }
+    fn cli(&self, args: &[&str], stdin: &[u8]) -> Output {
         let mut command = cleared_command(Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")));
         let home = &self.0;
         command
@@ -81,7 +84,6 @@ impl Home {
             .env("CODEX_HOME", home.join(".codex"))
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("XDG_DATA_HOME", home.join(".local").join("share"))
-            .arg("connect")
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -139,6 +141,10 @@ struct Daemon {
     seen: Arc<Mutex<Vec<(String, String)>>>,
 }
 fn daemon(health: &'static str) -> Daemon {
+    daemon_with(health, false)
+}
+/// With `mcp` it also answers the MCP handshake `connect` checks a token with.
+fn daemon_with(health: &'static str, mcp: bool) -> Daemon {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -199,6 +205,30 @@ fn daemon(health: &'static str) -> Daemon {
                         (200, r#"{"episodes": []}"#.to_owned())
                     } else {
                         (401, r#"{"error": "unauthorized"}"#.to_owned())
+                    }
+                }
+                ("POST", "/mcp") if mcp => {
+                    let call: serde_json::Value = serde_json::from_str(&body).unwrap();
+                    let result = match call["method"].as_str().unwrap_or("") {
+                        "initialize" => Some(serde_json::json!({
+                            "protocolVersion": call["params"]["protocolVersion"],
+                            "capabilities": {"tools": {}},
+                            "serverInfo": {"name": "fixture", "version": "0"},
+                            "instructions": "fixture"
+                        })),
+                        "tools/list" => Some(serde_json::json!({"tools": [
+                            {"name": "memory_search", "inputSchema": {"type": "object"}}
+                        ]})),
+                        _ => None,
+                    };
+                    match result {
+                        Some(result) => {
+                            let id = &call["id"];
+                            let reply =
+                                serde_json::json!({"jsonrpc": "2.0", "id": id, "result": result});
+                            (200, reply.to_string())
+                        }
+                        None => (202, String::new()),
                     }
                 }
                 _ => (404, r#"{"error": "not_found"}"#.to_owned()),
@@ -394,4 +424,258 @@ fn pairing_usage_refusals_change_nothing_and_send_nothing() {
     }
     assert_eq!(home.tree(), before);
     assert!(fixture.paths().is_empty(), "{:?}", fixture.paths());
+}
+
+/// The line the installer prints for an app of another bank names a command
+/// that moves it: followed to its end, the app is this bank's.
+#[test]
+fn the_installers_hint_moves_each_app_to_this_bank() {
+    let other = "http://bank.example.com:8765";
+    let desktop = if cfg!(windows) {
+        "AppData/Roaming/Claude/claude_desktop_config.json"
+    } else if cfg!(target_os = "macos") {
+        "Library/Application Support/Claude/claude_desktop_config.json"
+    } else {
+        ".config/Claude/claude_desktop_config.json"
+    };
+    for (client, file, key, both) in [
+        ("claude-code", ".claude.json", "pseudolife-memory", false),
+        (
+            "gemini",
+            ".gemini/settings.json",
+            "pseudolife-memory",
+            false,
+        ),
+        ("claude-desktop", desktop, "pseudolife-desktop", false),
+        // The name Claude Desktop's entry had before, alone and beside an
+        // entry of this bank under the new one.
+        ("claude-desktop", desktop, "pseudolife-memory", false),
+        ("claude-desktop", desktop, "pseudolife-memory", true),
+    ] {
+        let home = Home::new();
+        let fixture = daemon_with(
+            r#"{"status": "ok", "auth": true, "version": "0.0.0-fixture"}"#,
+            true,
+        );
+        let config = home.0.join(file);
+        let held = home
+            .0
+            .join(".pseudolife-mcp")
+            .join(format!("{client}.token"));
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(held.parent().unwrap()).unwrap();
+        std::fs::write(&held, "synthetic-held").unwrap();
+        let entry = serde_json::json!({"command": home.0.join("shim-bin"), "env": {
+            "PSEUDOLIFE_WRITER_ID": client,
+            "PSEUDOLIFE_MCP_DAEMON_URL": other,
+            "PSEUDOLIFE_MCP_TOKEN_FILE": held,
+        }});
+        let mut body = serde_json::json!({"mcpServers": {key: entry}});
+        if both {
+            body["mcpServers"]["pseudolife-desktop"] = serde_json::json!({
+                "command": home.0.join("shim-bin"),
+                "env": {"PSEUDOLIFE_WRITER_ID": client, "PSEUDOLIFE_MCP_DAEMON_URL": fixture.url},
+            });
+        }
+        std::fs::write(&config, body.to_string()).unwrap();
+        let decide = || {
+            let args = [
+                "installer",
+                "credentials",
+                "client-bank",
+                "--client",
+                client,
+            ];
+            let output = home.cli(&[&args[..], &["--daemon-url", &fixture.url]].concat(), b"");
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        };
+        let report = decide();
+        assert_eq!(report["status"], "elsewhere", "{client} {key}: {report}");
+        let hint = report["message"].as_str().unwrap();
+        let command = hint.split_once("pseudolife-mcp ").unwrap().1;
+        let command = command.split_once(" (pseudolife-mcp invite ").unwrap().0;
+        let mut words: Vec<&str> = command.split(' ').collect();
+        words.push("--yes");
+        let output = home.cli(&words, b"ABCD-EFGH-JKMN\n");
+        assert_eq!(output.status.code(), Some(0), "{client} {key}: {output:?}");
+        assert_eq!(decide()["status"], "here", "{client} {key}");
+        let moved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        let env = &moved["mcpServers"][key]["env"];
+        assert_eq!(env["PSEUDOLIFE_MCP_DAEMON_URL"], fixture.url.as_str());
+        assert_ne!(env["PSEUDOLIFE_MCP_TOKEN_FILE"], held.to_str().unwrap());
+        assert_eq!(std::fs::read(&held).unwrap(), b"synthetic-held");
+        if client == "claude-desktop" {
+            // The installer's next run finishes, and gives the entry its name.
+            let command = home.0.join("shim-bin");
+            let args = [
+                "installer",
+                "claude-desktop",
+                "--skip-shim-check",
+                "--command",
+            ];
+            let args = [
+                &args[..],
+                &[command.to_str().unwrap(), "--this-bank", &fixture.url],
+            ];
+            let output = home.cli(&args.concat(), b"");
+            assert_eq!(output.status.code(), Some(0), "{key}: {output:?}");
+            let after: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+            assert!(
+                after["mcpServers"]["pseudolife-memory"].is_null(),
+                "{after}"
+            );
+            let after = &after["mcpServers"]["pseudolife-desktop"]["env"];
+            assert_eq!(after["PSEUDOLIFE_MCP_DAEMON_URL"], fixture.url.as_str());
+            assert_eq!(
+                after["PSEUDOLIFE_MCP_TOKEN_FILE"],
+                env["PSEUDOLIFE_MCP_TOKEN_FILE"]
+            );
+        }
+    }
+}
+
+/// Claude Desktop's entries under its two names with two logins stay until the
+/// printed command has given both one; the next run makes them one entry.
+#[test]
+fn two_desktop_logins_become_one_with_the_printed_command() {
+    let config = if cfg!(windows) {
+        "AppData/Roaming/Claude/claude_desktop_config.json"
+    } else if cfg!(target_os = "macos") {
+        "Library/Application Support/Claude/claude_desktop_config.json"
+    } else {
+        ".config/Claude/claude_desktop_config.json"
+    };
+    const FILE: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
+    const INLINE: &str = "PSEUDOLIFE_MCP_TOKEN";
+    for (old, new) in [
+        (FILE, INLINE),
+        (INLINE, FILE),
+        (FILE, FILE),
+        (INLINE, INLINE),
+    ] {
+        let home = Home::new();
+        let fixture = daemon_with(
+            r#"{"status": "ok", "auth": true, "version": "0.0.0-fixture"}"#,
+            true,
+        );
+        let path = home.0.join(config);
+        let folder = home.0.join(".pseudolife-mcp");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let usual = folder.join("claude-desktop.token");
+        let command = home.0.join("shim-bin");
+        let entry = |key: &str, file: &std::path::Path, token: &str| {
+            let mut env = serde_json::json!({"PSEUDOLIFE_WRITER_ID": "claude-desktop",
+                "PSEUDOLIFE_MCP_DAEMON_URL": fixture.url});
+            if key == FILE {
+                pseudolife_stdio::board::state::atomic_create(file, token.as_bytes()).unwrap();
+                env[FILE] = serde_json::json!(file);
+            } else {
+                env[INLINE] = serde_json::json!(token);
+            }
+            serde_json::json!({"command": command, "env": env})
+        };
+        let body = serde_json::json!({"mcpServers": {
+            "pseudolife-memory": entry(old, &usual, "synthetic-old"),
+            "pseudolife-desktop": entry(new, &folder.join("own.token"), "synthetic-new"),
+        }});
+        std::fs::write(&path, body.to_string()).unwrap();
+        let install = || {
+            let args = [
+                "installer",
+                "claude-desktop",
+                "--skip-shim-check",
+                "--command",
+            ];
+            let rest = [command.to_str().unwrap(), "--this-bank", &fixture.url];
+            let usual = ["--default-token-file", usual.to_str().unwrap()];
+            let output = home.cli(&[&args[..], &rest, &usual].concat(), b"");
+            let text = String::from_utf8_lossy(&output.stderr).into_owned();
+            (output.status.code(), text)
+        };
+        let (code, text) = install();
+        assert_eq!(code, Some(2), "{old} {new}: {text}");
+        assert_eq!(std::fs::read(&path).unwrap(), body.to_string().as_bytes());
+        let command = text.split_once("pseudolife-mcp connect ").expect(&text).1;
+        let command = command.split_once(" (pseudolife-mcp invite ").unwrap().0;
+        let mut words = vec!["connect"];
+        words.extend(command.split(' '));
+        words.push("--yes");
+        let output = home.cli(&words, b"ABCD-EFGH-JKMN\n");
+        assert_eq!(output.status.code(), Some(0), "{old} {new}: {output:?}");
+        let (code, text) = install();
+        assert_eq!(code, Some(0), "{old} {new}: {text}");
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let servers = after["mcpServers"].as_object().unwrap();
+        assert_eq!(servers.len(), 1, "{after}");
+        let env = &servers["pseudolife-desktop"]["env"];
+        let token = std::fs::read_to_string(env[FILE].as_str().unwrap()).unwrap();
+        assert!(!token.contains("synthetic-old") && !token.contains("synthetic-new"));
+        assert!(env[INLINE].is_null(), "{after}");
+    }
+}
+
+/// A client-only setup clears a connection Codex's hooks were left with for
+/// another bank once the new bank accepts the token, and asks it only then.
+#[test]
+fn a_leftover_codex_connection_goes_when_the_new_bank_accepts_the_token() {
+    let made = Home::new();
+    let path = pseudolife_stdio::setup::codex::resolved_path(&made.0).unwrap();
+    std::mem::forget(made);
+    let home = Home(path);
+    let fixture = daemon(r#"{"status": "ok", "auth": true, "version": "0.0.0-fixture"}"#);
+    let folder = home.0.join(".codex").join("pseudolife");
+    std::fs::create_dir_all(&folder).unwrap();
+    let saved = folder.join("connection.json");
+    // `http://bank.example.com:8765` and no token file, as setup saves them.
+    let body = r#"{"version": 1, "daemon_url": "aHR0cDovL2JhbmsuZXhhbXBsZS5jb206ODc2NQ==", "token_file": ""}"#;
+    pseudolife_stdio::board::state::atomic_create(&saved, body.as_bytes()).unwrap();
+    let (good, bad) = (home.0.join("good.token"), home.0.join("bad.token"));
+    pseudolife_stdio::board::state::atomic_create(&bad, b"synthetic-refused").unwrap();
+    let pair = [
+        "pair",
+        &fixture.url,
+        "--read-code",
+        "--token-file",
+        good.to_str().unwrap(),
+    ];
+    let paired = home.cli(&pair, b"ABCD-EFGH-JKMN\n");
+    assert_eq!(paired.status.code(), Some(0), "{paired:?}");
+    let clear = |token: &Path| {
+        let args = [
+            "installer",
+            "credentials",
+            "client-leftover",
+            "--client",
+            "codex",
+        ];
+        let rest = [
+            "--daemon-url",
+            &fixture.url,
+            "--token-file",
+            token.to_str().unwrap(),
+        ];
+        let output = home.cli(&[&args[..], &rest].concat(), b"");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    assert!(clear(&bad)["cleared"].is_null());
+    assert_eq!(std::fs::read(&saved).unwrap(), body.as_bytes());
+    let line = clear(&good)["cleared"].as_str().unwrap().to_owned();
+    assert!(
+        line.contains("bank.example.com") && line.contains("backup"),
+        "{line}"
+    );
+    assert!(!saved.exists());
+    let kept = std::fs::read_dir(&folder).unwrap().flatten();
+    assert!(
+        kept.into_iter()
+            .any(|file| std::fs::read(file.path()).unwrap() == body.as_bytes())
+    );
+    // Nothing left to clear: the bank is not asked again.
+    let asked = fixture.paths().len();
+    assert!(clear(&good)["cleared"].is_null());
+    assert_eq!(fixture.paths().len(), asked);
 }

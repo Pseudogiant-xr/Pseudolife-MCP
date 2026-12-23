@@ -181,7 +181,7 @@ pub(in crate::cli) fn local_client_file(config: &Path, file: &Path) -> bool {
 
 /// Whether two paths open one file: through links, or in the spelling of a
 /// volume that ignores case.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

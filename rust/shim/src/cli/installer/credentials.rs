@@ -3,7 +3,11 @@
 //! subcommands, arguments and JSON reports:
 //!
 //!   mint --env-file F                 give ops/.env a random PSEUDOLIFE_MCP_TOKEN when it has none
-//!   token-file --principal P --path F write one client's owner-only token file
+//!   client-bank --client C --daemon-url U  whether C may be set up for the bank at U (`client_bank`)
+//!   client-bank --token-file F --daemon-url U  whether F may be created with that bank's token
+//!   client-bank --daemon-url U         whether a bank installed here answers at U
+//!   client-leftover --client C --daemon-url U --token-file T  once U accepts T, clear hook settings of another bank left without a registration
+//!   token-file --principal P --path F --daemon-url U  write one client's owner-only token file for the bank at U
 //!   registration-env --config C --set K=V...  add missing keys to a Claude Code registration
 //!   claude-settings-env --settings S --token-file T --daemon-url U [--replace]
 //!   check-token-file --path F          the shim's own check of a token file
@@ -17,6 +21,7 @@
 //! never printed. Reports are JSON on stdout (`board` prints its line);
 //! exit 1 means failed.
 use super::antigravity::{self, Caller, Credential, Done};
+use super::client_bank::{self, Bank, Decision};
 use crate::cli::connect::files::{self, Fail, Read as JsonRead, TokenFail};
 use crate::cli::connect::pyjson::{self, Dict, J};
 use crate::runtime::registrations;
@@ -35,7 +40,7 @@ const DAEMON_URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
 const SOURCE_ENV: &str = "PSEUDOLIFE_INSTALLER_TOKEN";
 const MAP_SOURCE_ENV: &str = "PSEUDOLIFE_INSTALLER_TOKENS";
 const MINTED_COMMENT: &str = "# Bearer token minted by the installer: the agent board needs one. See 'Turning the board on' in docs/guide/configuration.md.";
-pub(super) const USAGE: &str = "usage: pseudolife-mcp installer credentials mint --env-file F | token-file --principal P --path F | registration-env --config C [--set K=V]... | claude-settings-env --settings S --token-file T --daemon-url U [--replace] | check-token-file --path F | write-token-file --path F | antigravity --config C --command P --daemon-url U (--path P | --token-file T) | gemini-guard --config C | verify-token-file --daemon-url U --token-file T | board --daemon-url U [--token-file T]";
+pub(super) const USAGE: &str = "usage: pseudolife-mcp installer credentials mint --env-file F | client-bank [--client C | --token-file F] --daemon-url U | client-leftover --client C --daemon-url U --token-file T | token-file --principal P --path F --daemon-url U | registration-env --config C [--set K=V]... | claude-settings-env --settings S --token-file T --daemon-url U [--replace] | check-token-file --path F | write-token-file --path F | antigravity --config C --command P --daemon-url U (--path P | --token-file T) | gemini-guard --config C | verify-token-file --daemon-url U --token-file T | board --daemon-url U [--token-file T]";
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -127,7 +132,9 @@ pub(super) fn run(args: &[String]) -> u8 {
     };
     let allowed: &[&str] = match command.as_str() {
         "mint" => &["env-file"],
-        "token-file" => &["principal", "path"],
+        "client-bank" => &["client", "token-file", "daemon-url"],
+        "client-leftover" => &["client", "daemon-url", "token-file"],
+        "token-file" => &["principal", "path", "daemon-url"],
         "registration-env" => &["config", "set"],
         "claude-settings-env" => &["settings", "token-file", "daemon-url", "replace"],
         "check-token-file" | "write-token-file" => &["path"],
@@ -147,8 +154,35 @@ pub(super) fn run(args: &[String]) -> u8 {
     let report = (|| -> Result<Value, String> {
         Ok(match command.as_str() {
             "mint" => mint(Path::new(options.need("env-file")?)),
+            "client-bank" => {
+                let url = options.need("daemon-url")?;
+                if let Some(file) = options.get("token-file") {
+                    return Ok(client_bank::decide_file(Path::new(file), url).report());
+                }
+                let Some(client) = options.get("client") else {
+                    return Ok(client_bank::address(url).report());
+                };
+                if !client_bank::CLIENTS.contains(&client) {
+                    return Err(format!(
+                        "--client takes one of {} (got {client:?})",
+                        client_bank::CLIENTS.join(", ")
+                    ));
+                }
+                client_bank::begin(client, url)
+            }
+            "client-leftover" => {
+                let (client, url) = (options.need("client")?, options.need("daemon-url")?);
+                let file = Path::new(options.need("token-file")?);
+                client_bank::leftover(client, url, || verify(url, file)["status"] == "ready")
+            }
             "token-file" => {
-                token_file(options.need("principal")?, Path::new(options.need("path")?))
+                let (principal, path) = (options.need("principal")?, options.need("path")?);
+                let (path, url) = (Path::new(path), options.need("daemon-url")?);
+                let decide = || client_bank::decide(principal, url, Some(path));
+                match decide() {
+                    Decision::Here => token_file(principal, path, decide),
+                    left => left.report(),
+                }
             }
             "registration-env" => {
                 registration_env(Path::new(options.need("config")?), &options.sets)?
@@ -163,23 +197,10 @@ pub(super) fn run(args: &[String]) -> u8 {
             "write-token-file" => write_token_file(Path::new(options.need("path")?)),
             "antigravity" => antigravity(&options).unwrap_or_else(failed),
             "gemini-guard" => gemini_guard(Path::new(options.need("config")?)),
-            "verify-token-file" => {
-                let url = options.need("daemon-url")?;
-                let path = Path::new(options.need("token-file")?);
-                let token = read_token(path);
-                match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(runtime) => runtime.block_on(verify_token(
-                        url,
-                        path,
-                        token,
-                        codex::verify_installer_credential,
-                    )),
-                    Err(_) => failed("The credential check could not start. Rerun the installer."),
-                }
-            }
+            "verify-token-file" => verify(
+                options.need("daemon-url")?,
+                Path::new(options.need("token-file")?),
+            ),
             _ => {
                 let line = board(options.need("daemon-url")?, options.get("token-file"));
                 let _ = writeln!(io::stdout().lock(), "{line}");
@@ -349,7 +370,7 @@ fn read_token(path: &Path) -> Result<Option<String>, &'static str> {
         .map_err(|error| error.0)
 }
 
-fn token_file(principal: &str, path: &Path) -> Value {
+fn token_file(principal: &str, path: &Path, still: impl Fn() -> Decision) -> Value {
     let source = match principal_token(principal) {
         Ok(source) => source,
         Err(message) => return failed(message),
@@ -370,21 +391,44 @@ fn token_file(principal: &str, path: &Path) -> Value {
     if exists && read_token(path).ok().flatten().as_deref() == Some(source.as_str()) {
         return json!({"status": "ready", "path": path});
     }
+    fill(&source, path, still)
+}
+
+/// `still` is asked once more after the write: an app that was connected to
+/// another bank meanwhile gets its file back.
+fn fill(source: &str, path: &Path, still: impl Fn() -> Decision) -> Value {
     // As credentials._write_token_file: the token is validated before
     // anything is written, and the private edit refuses a link or a
     // redirected ancestor instead of writing through it.
-    let written = crate::credentials::CredentialProvider::new(Some(source.clone()), None)
+    let refused = |cause: String| {
+        failed(format!(
+            "could not write the token file {}: {cause}",
+            path.display()
+        ))
+    };
+    let edit = crate::credentials::CredentialProvider::new(Some(source.to_owned()), None)
         .map_err(|error| error.to_string())
         .and_then(|_| {
             crate::setup::files::PrivateEdit::prepare(path, source.as_bytes().to_vec())
-                .and_then(|mut edit| edit.commit())
                 .map_err(|error| error.to_string())
         });
-    if let Err(cause) = written {
-        return failed(format!(
-            "could not write the token file {}: {cause}",
-            path.display()
-        ));
+    let mut edit = match edit {
+        Ok(edit) => edit,
+        Err(cause) => return refused(cause),
+    };
+    let written = edit.commit();
+    // A write can be published and still report a late failure.
+    if edit.committed() {
+        let now = still();
+        if now != Decision::Here {
+            return match edit.rollback() {
+                Ok(()) => now.report(),
+                Err(error) => failed(error.to_string()),
+            };
+        }
+    }
+    if let Err(error) = written {
+        return refused(error.to_string());
     }
     match read_token(path) {
         Ok(Some(token)) if token == source => json!({"status": "ready", "path": path}),
@@ -446,6 +490,17 @@ fn registration_env(config: &Path, sets: &[String]) -> Result<Value, String> {
     };
     let has_credential = pyjson::get(&env_block, TOKEN_KEY).is_some_and(J::truthy)
         || pyjson::get(&env_block, TOKEN_FILE_KEY).is_some_and(J::truthy);
+    // An address and a credential belong together: an entry of another bank
+    // stays as it is.
+    let named = pyjson::get(&env_block, DAEMON_URL_KEY).and_then(J::as_str);
+    let named = named.filter(|url| !url.trim().is_empty());
+    let bank = wanted.iter().find(|(key, _)| key == DAEMON_URL_KEY);
+    if let Some((_, bank)) = bank
+        && (named.is_some() || has_credential)
+        && !Bank::new(bank).is(named.unwrap_or(crate::daemon_url::DEFAULT_URL))
+    {
+        return Ok(json!({"status": "elsewhere", "backup": null}));
+    }
     let additions: Vec<(String, String)> = wanted
         .into_iter()
         .filter(|(key, _)| {
@@ -524,6 +579,16 @@ fn claude_settings_env(
         || pyjson::get(&env_block, TOKEN_FILE_KEY).is_some_and(J::truthy)
     {
         return json!({"status": "kept", "backup": null});
+    }
+    // Hook settings of another bank stay as they are.
+    if pyjson::get(&env_block, DAEMON_URL_KEY)
+        .filter(|url| url.truthy())
+        .is_some_and(|url| {
+            !url.as_str()
+                .is_some_and(|url| Bank::new(daemon_url).is(url))
+        })
+    {
+        return json!({"status": "elsewhere", "backup": null});
     }
     let saved = match backup(settings) {
         Ok(saved) => saved,
@@ -648,6 +713,22 @@ fn gemini_guard(path: &Path) -> Value {
     match inspect() {
         Some((status, credential)) => json!({"status": status, "credential": credential}),
         None => json!({"status": "not-verified"}),
+    }
+}
+
+fn verify(url: &str, path: &Path) -> Value {
+    let token = read_token(path);
+    match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(verify_token(
+            url,
+            path,
+            token,
+            codex::verify_installer_credential,
+        )),
+        Err(_) => failed("The credential check could not start. Rerun the installer."),
     }
 }
 
@@ -851,6 +932,28 @@ mod tests {
             assert!(recovery.contains(reason));
             assert!(!recovery.contains("synthetic-bearer"));
         }
+    }
+
+    #[test]
+    fn an_app_connected_elsewhere_during_the_write_gets_its_file_back() {
+        let root = std::env::temp_dir().join(format!("installer-fill-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let root = codex::resolved_path(&root).unwrap();
+        let (held, fresh) = (root.join("held.token"), root.join("fresh.token"));
+        crate::board::state::atomic_create(&held, b"synthetic-held").unwrap();
+        let elsewhere = || Decision::Elsewhere("connected elsewhere".into());
+        for path in [&held, &fresh] {
+            let report = fill("synthetic-new", path, elsewhere);
+            assert_eq!(report["status"], "elsewhere", "{report}");
+        }
+        assert_eq!(std::fs::read(&held).unwrap(), b"synthetic-held");
+        assert!(!fresh.exists());
+        for path in [&held, &fresh] {
+            let report = fill("synthetic-new", path, || Decision::Here);
+            assert_eq!(report["status"], "ready", "{report}");
+            assert_eq!(std::fs::read(path).unwrap(), b"synthetic-new");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -593,6 +593,28 @@ fn desktop_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
                 .and_then(|legacy| pyjson::get(legacy, "env"))
                 .and_then(J::as_dict)
                 .is_some_and(|env| get_str(env, "PSEUDOLIFE_WRITER_ID") == Some("claude-desktop"));
+            // Alone, or with connection settings of its own, it is a
+            // registration Desktop loads, and moves like any other.
+            let addressed = legacy
+                .as_dict()
+                .and_then(|legacy| pyjson::get(legacy, "env"))
+                .and_then(J::as_dict)
+                .is_some_and(|env| {
+                    [URL_KEY, FILE_KEY, TOKEN_KEY]
+                        .iter()
+                        .any(|key| truthy(env, key))
+                });
+            if own
+                && (addressed || !pyjson::has(servers, DESKTOP_SERVER))
+                && let (true, J::Dict(dict)) = (is_shim(legacy), legacy)
+            {
+                let mut found = json_registration(ctx, "claude-desktop", &path, SERVER, dict)?;
+                found.notes.push(format!(
+                    "keeps the entry's old name {SERVER}; the installer renames it to {DESKTOP_SERVER} in the configuration it writes for Claude Desktop"
+                ));
+                rows.push(found);
+                continue;
+            }
             rows.push(manual(
                 "claude-desktop",
                 "registration",

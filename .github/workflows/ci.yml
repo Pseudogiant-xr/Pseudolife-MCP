@@ -1104,6 +1104,7 @@ jobs:
           tests/test_installer_bank_question_native.py
           tests/test_installer_board_token_native.py
           tests/test_installer_board_token_ps_native.py
+          tests/test_installer_client_banks.py
           tests/test_installer_client_only_native.py
           --deselect tests/test_installer_client_only_native.py::test_shell_fragment_transport_is_utf8_with_a_cp1252_parent
           tests/test_installer_client_only_ps_native.py

@@ -188,7 +188,9 @@
             "--principal",
             "claude-code",
             "--path",
-            "{HOME}/.pseudolife-mcp/claude-code.token"
+            "{HOME}/.pseudolife-mcp/claude-code.token",
+            "--daemon-url",
+            "http://127.0.0.1:8765"
           ],
           "stdin": null,
           "exit": 0,
@@ -214,7 +216,9 @@
             "--principal",
             "claude-code",
             "--path",
-            "{HOME}/.pseudolife-mcp/claude-code.token"
+            "{HOME}/.pseudolife-mcp/claude-code.token",
+            "--daemon-url",
+            "http://127.0.0.1:8765"
           ],
           "stdin": null,
           "exit": 0,
@@ -228,7 +232,9 @@
             "--principal",
             "codex",
             "--path",
-            "{HOME}/.pseudolife-mcp/codex.token"
+            "{HOME}/.pseudolife-mcp/codex.token",
+            "--daemon-url",
+            "http://127.0.0.1:8765"
           ],
           "stdin": null,
           "exit": 0,
@@ -316,7 +322,7 @@
             "--set",
             "PSEUDOLIFE_MCP_TOKEN_FILE={HOME}/.pseudolife-mcp/claude-code.token",
             "--set",
-            "PSEUDOLIFE_MCP_DAEMON_URL=http://10.0.0.5:8765",
+            "PSEUDOLIFE_MCP_DAEMON_URL=http://localhost:8765",
             "--set",
             "PSEUDOLIFE_AGENT_STATE_DIR={HOME}/.pseudolife-mcp/claude-code-agents"
           ],
@@ -342,6 +348,65 @@
       ],
       "files_after": {
         ".claude.json": "{\n  \"numStartups\": 3,\n  \"mcpServers\": {\n    \"pseudolife-memory\": {\n      \"type\": \"stdio\",\n      \"command\": \"/opt/pseudolife/bin/pseudolife-mcp\",\n      \"args\": [],\n      \"env\": {\n        \"PSEUDOLIFE_MCP_DAEMON_URL\": \"http://127.0.0.1:8765\",\n        \"PSEUDOLIFE_MCP_TOKEN_FILE\": \"{HOME}/.pseudolife-mcp/claude-code.token\",\n        \"PSEUDOLIFE_AGENT_STATE_DIR\": \"{HOME}/.pseudolife-mcp/claude-code-agents\"\n      }\n    }\n  }\n}\n"
+      }
+    },
+    {
+      "name": "credentials-registration-env-leaves-another-address",
+      "paths": true,
+      "files": {
+        ".claude.json": "{\n  \"mcpServers\": {\n    \"pseudolife-memory\": {\n      \"type\": \"stdio\",\n      \"command\": \"/opt/pseudolife/bin/pseudolife-mcp\",\n      \"args\": [],\n      \"env\": {\n        \"PSEUDOLIFE_MCP_DAEMON_URL\": \"http://10.0.0.5:8765\"\n      }\n    }\n  }\n}\n"
+      },
+      "steps": [
+        {
+          "argv": [
+            "credentials",
+            "registration-env",
+            "--config",
+            "{HOME}/.claude.json",
+            "--set",
+            "PSEUDOLIFE_MCP_TOKEN_FILE={HOME}/.pseudolife-mcp/claude-code.token",
+            "--set",
+            "PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765"
+          ],
+          "stdin": null,
+          "exit": 0,
+          "stdout": "{\"status\": \"elsewhere\", \"backup\": null}\n",
+          "stderr": ""
+        }
+      ],
+      "files_after": {
+        ".claude.json": "{\n  \"mcpServers\": {\n    \"pseudolife-memory\": {\n      \"type\": \"stdio\",\n      \"command\": \"/opt/pseudolife/bin/pseudolife-mcp\",\n      \"args\": [],\n      \"env\": {\n        \"PSEUDOLIFE_MCP_DAEMON_URL\": \"http://10.0.0.5:8765\"\n      }\n    }\n  }\n}\n"
+      }
+    },
+    {
+      "name": "credentials-registration-env-follows-the-published-addresses",
+      "env": {
+        "PSEUDOLIFE_INSTALLER_PORTS": "{\"8765/tcp\": [{\"HostIp\": \"127.0.0.1\", \"HostPort\": \"8765\"}, {\"HostIp\": \"10.0.0.5\", \"HostPort\": \"8765\"}]}"
+      },
+      "paths": true,
+      "files": {
+        ".claude.json": "{\n  \"mcpServers\": {\n    \"pseudolife-memory\": {\n      \"type\": \"stdio\",\n      \"command\": \"/opt/pseudolife/bin/pseudolife-mcp\",\n      \"args\": [],\n      \"env\": {\n        \"PSEUDOLIFE_MCP_DAEMON_URL\": \"http://10.0.0.5:8765\"\n      }\n    }\n  }\n}\n"
+      },
+      "steps": [
+        {
+          "argv": [
+            "credentials",
+            "registration-env",
+            "--config",
+            "{HOME}/.claude.json",
+            "--set",
+            "PSEUDOLIFE_MCP_TOKEN_FILE={HOME}/.pseudolife-mcp/claude-code.token",
+            "--set",
+            "PSEUDOLIFE_MCP_DAEMON_URL=http://127.0.0.1:8765"
+          ],
+          "stdin": null,
+          "exit": 0,
+          "stdout": "{\"status\": \"updated\", \"backup\": \"{HOME}/.claude.json.bak-pseudolife-<stamp>\"}\n",
+          "stderr": ""
+        }
+      ],
+      "files_after": {
+        ".claude.json": "{\n  \"mcpServers\": {\n    \"pseudolife-memory\": {\n      \"type\": \"stdio\",\n      \"command\": \"/opt/pseudolife/bin/pseudolife-mcp\",\n      \"args\": [],\n      \"env\": {\n        \"PSEUDOLIFE_MCP_DAEMON_URL\": \"http://10.0.0.5:8765\",\n        \"PSEUDOLIFE_MCP_TOKEN_FILE\": \"{HOME}/.pseudolife-mcp/claude-code.token\"\n      }\n    }\n  }\n}\n"
       }
     },
     {
@@ -400,7 +465,7 @@
           ],
           "stdin": null,
           "exit": 0,
-          "stdout": "{\"status\": \"updated\", \"backup\": \"{HOME}/.claude/settings.json.bak-pseudolife-<stamp>\"}\n",
+          "stdout": "{\"status\": \"elsewhere\", \"backup\": null}\n",
           "stderr": ""
         },
         {
@@ -417,7 +482,7 @@
           ],
           "stdin": null,
           "exit": 0,
-          "stdout": "{\"status\": \"updated\", \"backup\": \"{HOME}/.claude/settings.json.bak-pseudolife-<stamp>\", \"changed\": [\"PSEUDOLIFE_MCP_DAEMON_URL\"]}\n",
+          "stdout": "{\"status\": \"updated\", \"backup\": \"{HOME}/.claude/settings.json.bak-pseudolife-<stamp>\", \"changed\": [\"PSEUDOLIFE_MCP_DAEMON_URL\", \"PSEUDOLIFE_MCP_TOKEN_FILE\"]}\n",
           "stderr": ""
         },
         {
@@ -1022,7 +1087,9 @@
             "--principal",
             "claude-code",
             "--path",
-            "{HOME}/.pseudolife-mcp/claude-code.token"
+            "{HOME}/.pseudolife-mcp/claude-code.token",
+            "--daemon-url",
+            "http://127.0.0.1:8765"
           ],
           "stdin": null,
           "exit": 1,
