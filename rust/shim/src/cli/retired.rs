@@ -98,9 +98,9 @@ pub fn lite_bank_refusal(data_dir: &Path) -> String {
 
 /// The refusal an operator command (`command`, as typed after
 /// `pseudolife-mcp`) gives the lite bank [`find_lite_bank`] or its own search
-/// found. On a client of a daemon elsewhere a lite folder nobody named is a
-/// leftover, not the bank in use, so the next step is the daemon's host and
-/// not the move of a stale bank (#2141); otherwise [`lite_bank_refusal`].
+/// found. On a client of a daemon elsewhere a lite folder nobody named can be
+/// a leftover, so the first step is the daemon's host and not the move of a
+/// bank that may be stale (#2141); otherwise [`lite_bank_refusal`].
 pub fn found_lite_refusal(data_dir: &Path, command: &str) -> String {
     lite_refusal(data_dir, command, leftover_of_remote_client().as_deref())
 }
