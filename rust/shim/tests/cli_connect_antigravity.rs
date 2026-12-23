@@ -1588,6 +1588,37 @@ fn an_entrys_token_is_offered_only_to_the_bank_that_moved() {
     }
 }
 
+/// A registration without an address takes one from its environment, which can
+/// name any bank. It says nothing about the bank at the default address, so
+/// Antigravity's token for that bank is not sent.
+#[test]
+fn a_registration_without_an_address_leaves_no_bank() {
+    let bank = Daemon::start(true, &["claude", "gravity"]);
+    let home = Home::with_antigravity();
+    let default = "http://127.0.0.1:8765";
+    let own = home.token("own.token", "gravity");
+    let claude = home.token("claude.token", "claude");
+    home.install(default, &own);
+    let config = home.claude(default, &claude);
+    let mut data: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    let env = data["mcpServers"][SERVER]["env"].as_object_mut().unwrap();
+    env.remove(URL).unwrap();
+    std::fs::write(&config, data.to_string()).unwrap();
+    let before = std::fs::read(home.config()).unwrap();
+    let moved = home.connect(&bank.url, &["--yes"]);
+    exits(&moved, 0);
+    let told = out(&moved);
+    let command = format!("--client antigravity --leaving {default} (");
+    assert!(told.contains(&command), "{told}");
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains(&bank.url)
+    );
+    assert_eq!(bank.tokens(), ["claude"]);
+}
+
 /// `move` names the bank by one spelling of its address and the entry by
 /// another. They can be two banks, so the entry stays, and the command that
 /// takes it along without a new token is named.

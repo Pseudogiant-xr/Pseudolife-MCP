@@ -12,7 +12,7 @@
 //! changed: if Antigravity saves an older copy of its configuration
 //! afterwards, the pair that returns is still a true one.
 use super::discover::{self, Ctx, Row};
-use super::{Cred, DEFAULT_URL, FILE_KEY, Refusal, SERVER, URL_KEY, check_token_file, paths, url};
+use super::{Cred, FILE_KEY, Refusal, SERVER, URL_KEY, check_token_file, paths, url};
 use crate::cli::installer::antigravity::{
     Entry, Pair, argument, classify, connect_command, local_token_base, read_token, record,
     rewritten_in_place, settings,
@@ -86,12 +86,10 @@ impl<'a> Others<'a> {
             .map(|(_, old, _)| old.clone())
     }
 
-    /// The address a registration names before this run.
-    fn address(ctx: &Ctx, row: &Row) -> String {
-        Self::changed(row, URL_KEY).map_or_else(
-            || ctx.url.clone(),
-            |old| old.unwrap_or_else(|| DEFAULT_URL.to_owned()),
-        )
+    /// The address a registration names before this run. One that names none
+    /// takes it from its environment, so nobody can tell which bank it leaves.
+    fn address(ctx: &Ctx, row: &Row) -> Option<String> {
+        Self::changed(row, URL_KEY).unwrap_or_else(|| Some(ctx.url.clone()))
     }
 
     /// The token file a registration sends to the target, spelled as our
@@ -107,7 +105,9 @@ impl<'a> Others<'a> {
     /// Whether this run moves a registration away from `address`.
     fn leave(&self, ctx: &Ctx, address: &str) -> Result<bool, Refusal> {
         for row in &self.0 {
-            if same_address(&Self::address(ctx, row), address)? {
+            if let Some(named) = Self::address(ctx, row)
+                && same_address(&named, address)?
+            {
                 return Ok(true);
             }
         }
@@ -123,7 +123,8 @@ impl<'a> Others<'a> {
             );
             if file.is_some()
                 && file == pair.file
-                && same_address(&Self::address(ctx, row), &pair.url)?
+                && let Some(named) = Self::address(ctx, row)
+                && same_address(&named, &pair.url)?
             {
                 return Ok(true);
             }
