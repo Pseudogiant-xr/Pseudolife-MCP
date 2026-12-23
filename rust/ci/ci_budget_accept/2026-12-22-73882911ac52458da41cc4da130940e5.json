@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "scope",
+  "before": "b433f14bc8ee4ec1",
+  "fingerprint": "1838726fac699c97",
+  "reason": "Only the job's output expressions and comments change: a new rust_docs output, and python reads false for it. No step, runner or setup is added. The documentation step's command does a little more: the same local diff is read a second time for a batch whose change is not documentation alone, and on the master push of a batch of only Rust and documentation it makes the same four or so API reads the batch step already makes. Seconds at most."
+}

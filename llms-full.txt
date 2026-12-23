@@ -570,7 +570,8 @@ ops/install.sh --client-only --client codex \
 Choose `--client claude`, `--client gemini`, or a comma-separated list as
 needed. On a remote client, use its reachable daemon URL and redeem an
 invite, or supply its own private token file. To repoint clients that are
-already registered (connect does not create missing registrations):
+already registered (connect does not create missing registrations, and does not
+change Google Antigravity's entry):
 
 ```bash
 pseudolife-mcp connect http://127.0.0.1:8765 \
@@ -931,18 +932,21 @@ The **dream extractor** consolidates memories into facts. The modes:
   given the sidecar
   ([memory](docs/guide/install-and-move.md#daemon-engine)).
 - **claude-only**: the lightest install. A Claude model runs through a CLI
-  shim: `claude-opus-5-5` by default since 2026-09-29, when it cleared the
-  extraction-ladder gate against `claude-opus-5`. It needs a logged-in
-  Max-plan `claude` CLI. The sidecar image is **never built or pulled**
+  shim: `claude-opus-5-6` at high effort by default since 2026-12-23, not
+  yet measured on the extraction ladder. The default before it,
+  `claude-opus-5-5`, cleared that gate against `claude-opus-5`. It needs a
+  logged-in Max-plan `claude` CLI. The sidecar image is **never built or pulled**
   (~11.8 GB lighter), and dreams pause while the shim is down.
 - **claude-fallback**: the Claude shim primary, the bundled sidecar as
   automatic fallback (Max-plan CLI plus the ~11.8 GB image).
 - **openai-only / openai-fallback**: the same two shapes with an OpenAI
-  model via the Codex CLI shim on a signed-in ChatGPT plan: GPT-5.6, GPT-6
-  or GPT-6.1 (`gpt-5.6-terra` by default). Historical single-run ceiling
-  probes (2026-09-01) scored GPT-5.6 Terra and Luna level with the Claude
-  ceiling rungs on the extraction bench, but no paired ladder run, the gate
-  a Claude default passes, has measured any of them; see the
+  model via the Codex CLI shim on a signed-in ChatGPT plan: GPT-5.6, GPT-6,
+  GPT-6.1, GPT-6.2 or GPT-6.3 (`gpt-6.1-terra` by default). It replaced
+  `gpt-5.6-terra` on 2026-12-23, when OpenAI retires that model from Codex; a
+  host still set to it is served by its successor. Historical single-run ceiling probes
+  (2026-09-01) scored GPT-5.6 Terra and Luna level with the Claude ceiling
+  rungs on the extraction bench, but no paired ladder run, the gate
+  `claude-opus-5-5` passed, has measured any of them; see the
   [dreaming guide](docs/guide/dreaming.md).
 - **endpoint / endpoint-fallback**: any OpenAI-compatible server you name
   (`--extractor-url`, `--model`: LM Studio, Ollama, vLLM, a hosted API),
@@ -1096,7 +1100,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, or `generic` when none are found. | Explicit client flags |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -2660,7 +2664,10 @@ check `docker logs pseudolife-mcp-daemon`).
 1. Remove the MCP registration (`claude mcp remove pseudolife-memory` /
    `codex mcp remove pseudolife-memory`).
 2. Run `pip uninstall pseudolife-mcp`.
-3. If you also want the bank gone, delete the per-user data directory:
+3. If you have installed Pseudolife again since then (the Docker tier, or only
+   the client), stop here and leave the data directory in place: it can also
+   hold the native client and backups.
+   Otherwise, if you also want the bank gone, delete the per-user data directory:
    `%LOCALAPPDATA%\pseudolife-mcp` on Windows,
    `~/.local/share/pseudolife-mcp` on Linux,
    `~/Library/Application Support/pseudolife-mcp` on macOS, or wherever
@@ -2673,17 +2680,46 @@ check `docker logs pseudolife-mcp-daemon`).
 
 ```bash
 # 1. Optional: take a final backup first: pseudolife-mcp backup
-# 2. Stop and remove the containers (volumes survive this).
+# 2. Print the names of your volumes and write them down. Read the notes below
+#    before step 3, which removes the containers that know these names.
+docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Destination}}{{println}}{{end}}' pseudolife-mcp-postgres pseudolife-mcp-daemon
+# 3. Stop and remove the containers (volumes survive this).
 docker compose -f ops/docker-compose.yml down
-# 3. Remove the MCP registration.
+# 4. Remove the MCP registration. For Google Antigravity, remove only
+#    pseudolife-memory from mcpServers in ~/.gemini/config/mcp_config.json.
 claude mcp remove pseudolife-memory
 codex mcp remove pseudolife-memory
 gemini mcp remove pseudolife-memory -s user
-# 4. Only when you're sure: delete the data volumes (THIS is the memory).
-docker volume rm pseudolife-mcp-bank pseudolife-mcp-state
-# 5. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
-docker volume rm pseudolife-mcp_pseudolife_rust_models
+# 5. Only when you're sure: delete the data volumes (THIS is the memory).
+docker volume rm <bank volume from step 2> <state volume from step 2>
+# 6. Optional: delete the daemon's model cache (about 2.4 GB, re-downloadable).
+docker volume rm <models volume from step 2>
 ```
+
+Step 2 prints one line for each volume or folder: its type, its name and its
+path in the container. The path says what it is:
+
+- `/var/lib/postgresql` or `/var/lib/postgresql/data`: the bank;
+- `/data`: the daemon's state;
+- `/models`: the model cache.
+
+Delete only volumes that step 2 named. Skip steps 5 and 6, and leave every
+volume in place, if:
+
+- step 2 shows an error, or no line for the bank or for the state;
+- step 2 shows a line for both bank paths;
+- two lines show the same volume;
+- you are not sure about a line.
+
+A line that starts with `bind` is a folder of your own. These steps leave it in
+place.
+
+If the containers are already gone, step 2 cannot name the volumes. Leave them
+in place: they cost only disk space.
+
+Backups also hold the memory: `~/.pseudolife-mcp/backups`, and `data/backups` in
+a checkout. They stay until you delete them too. These steps also leave the old
+bank volume that `ops/migrate-pg18.ps1` kept.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with
@@ -4474,7 +4510,7 @@ extractor to be configured).
 
 The dream pass, its extractor tiers (none / agent-driven / headless
 auto-sweep), the bundled CPU sidecar, upgrading to a bigger model, the
-Claude-primary fallback setup (default dreamer model `claude-opus-5-5`), an
+Claude-primary fallback setup (default dreamer model `claude-opus-5-6`), an
 OpenAI model via the Codex CLI, cadence, deep dream, and the deliberate consolidation workflow. Part of the
 [user guide](../../README.md#documentation).
 
@@ -4850,6 +4886,7 @@ The one-shot installers take the extractor as a mode
 (`ops/install.sh --extractor <mode>`, `ops\install.ps1 -Extractor <mode>`);
 re-running with another mode switches it.
 
+<!-- >>> extractor catalogue: mode table >>> -->
 | Mode | Primary extractor | Bundled sidecar |
 |---|---|---|
 | `sidecar` | the bundled CPU sidecar | built and run |
@@ -4859,6 +4896,7 @@ re-running with another mode switches it.
 | `openai-fallback` | a GPT model through the Codex CLI shim (ChatGPT plan) | automatic fallback |
 | `endpoint` | any OpenAI-compatible server you name | never built |
 | `endpoint-fallback` | any OpenAI-compatible server you name | automatic fallback |
+<!-- <<< extractor catalogue: mode table <<< -->
 
 The endpoint modes take the server's base URL and one of its model names:
 `--extractor endpoint --extractor-url http://127.0.0.1:1234/v1 --model
@@ -4887,34 +4925,96 @@ spellings of `claude-only`, `claude-fallback`, `openai-only` and
 The CLI shim modes offer these dreamer models (`--model`, or the installer's
 menu):
 
+<!-- >>> extractor catalogue: models >>> -->
 - Claude:
-  - `claude-opus-5-5`: the default. It clears the extraction-ladder gate with
-    no regression against Opus 5
+  - `claude-opus-5-6`: the default since 2026-12-23, run at high reasoning effort.
+    Not yet measured on the extraction ladder.
+  - `claude-opus-5-5`: the previous default, from 2026-09-29 until 2026-12-23.
+    It clears the extraction-ladder gate with no regression against Opus 5
     (`evals/results/ladder-opus55-paired-verdict-threshold.json`,
     2026-09-28).
-  - `claude-opus-5`: the previous default, until 2026-09-29. The 2026-08-02 judged
+  - `claude-opus-5`: an earlier default, until 2026-09-29. The 2026-08-02 judged
     comparison that chose Opus over Sonnet (best measured extraction quality) ran on it
     (`evals/results/dreamer-choice-verdict.json`).
-  - `claude-sonnet-5-5`: balanced.
-  - `claude-sonnet-5`: the earlier Sonnet.
+  - `claude-sonnet-5-5`: the previous Sonnet.
+  - `claude-sonnet-5`: an earlier Sonnet.
   - `claude-haiku-5-5`: fastest, lightest on plan usage.
   - `claude-haiku-4-5`: the earlier Haiku.
-  - `claude-fable-5-1`: the most capable tier.
-  - `claude-fable-5`: the earlier Fable.
+  - `claude-fable-5-1`: the previous Fable.
+  - `claude-fable-5`: an earlier Fable.
+  - `claude-sonnet-5-6`: balanced, extraction unmeasured.
+  - `claude-fable-5-2`: the most capable tier, extraction unmeasured.
 - OpenAI:
-  - `gpt-5.6-terra`: the default, balanced.
-  - `gpt-5.6-sol`: flagship.
-  - `gpt-5.6-luna`: fastest, lightest on plan usage.
-  - `gpt-6-sol`: GPT-6 flagship.
+  - `gpt-6.1-terra`: the default since 2026-12-23, GPT-6.1 fast and efficient.
+  - `gpt-5.6-luna`: GPT-5.6 fastest, lightest on plan usage.
+  - `gpt-6-sol`: GPT-6 for everyday work.
   - `gpt-6-luna`: GPT-6 fastest, lightest.
-  - `gpt-6.1-sol`: GPT-6.1 flagship.
+  - `gpt-6.1-sol`: GPT-6.1 for everyday work.
+  - `gpt-6.2-sol`: GPT-6.2 for everyday work.
+  - `gpt-6.3-astra`: GPT-6.3 most capable tier.
+<!-- <<< extractor catalogue: models <<< -->
 
-No paired ladder run, the gate a Claude default passed, has measured the
+Both defaults moved on 2026-12-23 without a paired ladder run, the gate
+`claude-opus-5-5` passed before it became the default: `claude-opus-5-6`
+by the maintainer's choice, `gpt-6.1-terra` because OpenAI retires
+`gpt-5.6-terra` from Codex that day and names it as the replacement. Their
+ladder runs are pending. No paired ladder run has measured any of the
 OpenAI models' extraction: GPT-5.6 Terra and Luna have only historical
 single-run ceiling probes (see
 [OpenAI primary](#openai-primary--the-codex-cli-shim)), and the other ids
 no extraction run at all. The GPT-6 ids were accepted by the Codex CLI on
-2026-09-29, and `gpt-6.1-sol` on 2026-11-08 (Codex CLI 0.165.0).
+2026-09-29, `gpt-6.1-sol` on 2026-11-08 (Codex CLI 0.165.0), and
+`gpt-6.2-sol`, `gpt-6.1-terra` and `gpt-6.3-astra` on 2026-12-23 (Codex CLI
+0.179.0). No ladder run has measured `claude-opus-5-6`, `claude-sonnet-5-6`
+or `claude-fable-5-2` either; the Claude CLI accepted them on 2026-12-23
+(Claude Code 2.1.355).
+
+**Retired models.** OpenAI retires `gpt-5.6-terra` and `gpt-5.6-sol` from
+Codex on 23 December 2026 at 20:00 UTC. `gpt-6.1-terra` and `gpt-6.2-sol`
+serve in their place wherever one is still set (`--model`, `ops/.env`, the
+systemd unit or scheduled task that reads it, the Console's override, a
+judge's model). `pseudolife-mcp update` on the machine that runs the daemon
+is all Pseudolife needs: no setting to edit and no shim to restart, except
+where an API key is set (below). OpenAI asks for Codex CLI 0.159.0 or later
+for `gpt-6.1-terra`; if it refuses the installed CLI a model, the dream-stall
+line says so and names the update.
+
+- The Codex CLI shim of this release serves the successor itself.
+- A shim from an earlier release may keep running, whatever started it: its
+  autostart, one under your own `--name`, the Python runner, or you by hand.
+  The daemon recognises it by its `/models` list and asks it for the
+  successor by name, also when the Console still holds another provider's
+  model name, which such a shim answers with its own. In the
+  `openai-fallback` mode such a shim's `/health` still tests the retired
+  model, so the daemon asks the successor for one short reply before it
+  would turn to the fallback.
+
+When a retired model is the primary extractor's, the dream status
+(`primary_model_note`, shown on the Console's **Dreamer** card) names both
+models and the date; this release's shim also says it in `/health` (`note`)
+and in its log at start. A model of the same name on a server of your own is
+that server's and is left alone.
+
+*With an API key set.* The daemon asks an endpoint with a key for exactly the
+model that is set and does not look for an older shim there. This matters only
+for a shim from an earlier release that keeps running.
+
+- A Codex CLI shim needs no key. Take one left from an earlier endpoint out
+  wherever it is set for the shim: for the primary `PSEUDOLIFE_DREAM_API_KEY`
+  in the env file of your stack or `memory.dream.extractor_api_key` in the
+  daemon's config file, for the fallback `PSEUDOLIFE_DREAM_FALLBACK_API_KEY`
+  or `memory.dream.fallback_api_key`, for a judge with a URL of its own
+  `PSEUDOLIFE_JUDGE_API_KEY`, `PSEUDOLIFE_JUDGE_SECOND_API_KEY` or
+  `PSEUDOLIFE_JUDGE_THIRD_API_KEY`. Do it before the update. After it,
+  recreate the daemon (the command is under *Via env* above), because it
+  keeps the key it was started with.
+- Where a gateway in front of the shim asks for the key, keep it and set the
+  successor by name, which an older shim runs as named: `gpt-6.1-terra` in
+  place of `gpt-5.6-terra`, `gpt-6.2-sol` in place of `gpt-5.6-sol`. The
+  primary's model is on the Console's **Dreamer** card, a judge's under
+  `memory.deep_dream`. In the `openai-fallback` mode dreams stay on the
+  fallback while the shim's `/health` fails, or while the gateway refuses
+  `/health` without the key: the daemon's health check carries none.
 
 These lists are the menu, not a gate: a CLI shim mode takes a model id it
 does not list, says so in one line, and passes it to the shim unchanged, so
@@ -4980,9 +5080,11 @@ ignores it and caches as before.
        terminal inside Claude Desktop or another Store-packaged app, or that
        app's next update fails to launch until a reboot — see
        [anthropics/claude-code#61635](https://github.com/anthropics/claude-code/issues/61635).
-     - `-Model` picks the served default: `claude-opus-5-5` since
-       2026-09-29, when it cleared the paired extraction-ladder gate against
-       `claude-opus-5`, the default the 2026-08-02 dreamer comparison chose.
+     - `-Model` picks the served default: `claude-opus-5-6`, run at high
+       effort, since 2026-12-23 (not yet measured on the extraction ladder).
+       `claude-opus-5-5` was the default from 2026-09-29, when it cleared the
+       paired extraction-ladder gate against `claude-opus-5`, the default the
+       2026-08-02 dreamer comparison chose.
        The one-shot installer prompts for this choice on Claude-shim
        installs.
      - Re-running the installer replaces a shim already serving the port:
@@ -4998,9 +5100,10 @@ ignores it and caches as before.
 
    The shim also honors a concrete `claude-*` model named per request, so
    the Console's **Dreamer** card switches the dreamer live — one click
-   between `claude-opus-5-5` / `claude-opus-5` / `claude-sonnet-5-5` /
-   `claude-sonnet-5` / `claude-haiku-5-5` / `claude-haiku-4-5` /
-   `claude-fable-5-1` / `claude-fable-5` (or any `claude-*` name typed in),
+   between `claude-opus-5-6` / `claude-opus-5-5` / `claude-opus-5` /
+   `claude-sonnet-5-5` / `claude-sonnet-5` / `claude-haiku-5-5` /
+   `claude-haiku-4-5` / `claude-fable-5-1` / `claude-fable-5` /
+   `claude-sonnet-5-6` / `claude-fable-5-2` (or any `claude-*` name typed in),
    no shim restart and no settings-source flip; alias names like the compose
    default `extractor` keep the launch model.
 
@@ -5111,7 +5214,7 @@ The same pattern works on an OpenAI subscription: the Codex CLI shim
 `evals/codex_shim.py` is its Python runner in a checkout) is the
 ChatGPT-plan twin of the Claude shim. It wraps headless `codex exec`
 (the signed-in Codex CLI's included usage — no API key) as an
-OpenAI-compatible endpoint on `127.0.0.1:8086`, serving `gpt-5.6-terra` by
+OpenAI-compatible endpoint on `127.0.0.1:8086`, serving `gpt-6.1-terra` by
 default. The one-shot installer wires the whole mode:
 
 ```bash
@@ -5120,8 +5223,8 @@ ops/install.sh --extractor openai-fallback     # or openai-only; Windows: ops\in
 
 The installer does three things:
 
-1. It prompts for the GPT dreamer (GPT-5.6 Terra / Sol / Luna, GPT-6 Sol /
-   Luna, GPT-6.1 Sol).
+1. It prompts for the GPT dreamer (GPT-6.1 Terra / Sol, GPT-5.6 Luna,
+   GPT-6 Sol / Luna, GPT-6.2 Sol, GPT-6.3 Astra).
 2. It registers the shim to start automatically:
    - Windows: `ops/install-codex-shim-autostart.ps1` — Task Scheduler, a
      normal pwsh window, a task for your user only, and the same note as the
@@ -5148,7 +5251,7 @@ failed primary attempt before the dream falls back. To run it by hand
 instead:
 
 ```bash
-pseudolife-mcp extractor-shim codex --repo .    # --model gpt-5.6-sol / gpt-5.6-luna / gpt-6-sol / gpt-6-luna / gpt-6.1-sol to change the default
+pseudolife-mcp extractor-shim codex --repo .    # --model gpt-5.6-luna / gpt-6-sol / gpt-6-luna / gpt-6.1-sol / gpt-6.2-sol / gpt-6.3-astra to change the default
 ```
 
 Then point the env triple at it exactly as in step 2 above, with
@@ -5157,9 +5260,10 @@ Linux, the same docker-bridge bind note as the Claude shim — pass `--host`
 accordingly).
 
 Either way the shim honours a concrete `gpt-*` or `codex-*` name per
-request, so the Console's **Dreamer** card switches between `gpt-5.6-sol` /
-`gpt-5.6-terra` / `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` /
-`gpt-6.1-sol` live, exactly like the Claude presets. On Windows the shim
+request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
+`gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
+`gpt-6.2-sol` / `gpt-6.3-astra` live,
+exactly like the Claude presets. On Windows the shim
 finds the official installer's `codex.exe` on its own (the
 `%LOCALAPPDATA%\OpenAI\Codex\bin\<hash>\` layout is off PATH and rotates
 on auto-update — the shim re-resolves the newest at every start).
@@ -5170,8 +5274,8 @@ Python ladder, since deleted; first measured 2026-09-01) score GPT-5.6 Terra
 and Luna at parity with the Claude ceiling rungs on the extraction bench —
 see the ceiling-probe table in `evals/README.md` for the numbers and the
 single-run caveats. Those are single-run probes, not the paired gate that
-chose the Claude default, and no other OpenAI model's extraction has been
-measured. (The shim is also live-verified — smoke-tested
+chose `claude-opus-5-5`, and no other OpenAI model's extraction has been
+measured, the default `gpt-6.1-terra` included. (The shim is also live-verified — smoke-tested
 2026-08-31 against codex-cli 0.151.0-alpha on a free ChatGPT tier: health
 warm-up, a production-prompt extraction, and a per-request model switch all
 pass.)
@@ -5182,12 +5286,14 @@ directly via the env triple in the previous sections.
 
 ## Reasoning effort — the dreamer's thinking budget
 
-By default neither CLI shim sets a reasoning effort: the Claude shim runs
+The Claude CLI shim runs its default model, `claude-opus-5-6`, at `high`
+effort when nothing else was chosen (since 2026-12-23). For every other
+model neither CLI shim sets a reasoning effort: the Claude shim runs
 at the `claude` CLI's per-model default, and the Codex shim runs each call
 with `--ignore-user-config` (so a `model_reasoning_effort` in the host's
 `~/.codex/config.toml` does not apply) at the `codex` CLI's per-model
-default. What the dreamer actually spends is therefore decided outside
-this repo. To pin it, set
+default, so what the dreamer spends there is decided outside this repo. To
+pin the effort for whichever model serves, set
 `memory.dream.extractor_reasoning_effort` (Console → Extractor panel, or
 the **Effort** row on the Dreamer card). A set value rides every primary
 extractor request as `reasoning_effort`:
@@ -5200,11 +5306,15 @@ extractor request as `reasoning_effort`:
   ignore the unknown field, though a hosted API may reject an unsupported
   value with a clear 400 — the failure is loud, never silent.
 
-Empty (the default) means the field is never sent — exactly the pre-knob
-behavior. The fallback sidecar never receives it, same rule as the
+Empty (the default) means the field is never sent, and the shim decides as
+above. The fallback sidecar never receives it, same rule as the
 model-only override. Both shims also take a `--reasoning-effort` launch
-flag for a pinned default without touching daemon config; a request's
-value wins over the launch flag either way.
+flag for a pinned default without touching daemon config. A native
+autostart also reads it from `ops/.env`
+(`PSEUDOLIFE_CLAUDE_SHIM_REASONING_EFFORT` or
+`PSEUDOLIFE_CODEX_SHIM_REASONING_EFFORT`); the Python runner does not. A
+request's value wins over the launch flag, and the launch flag over the
+default model's `high`.
 
 ## Cadence — quiescence-gated, daemon-only
 
@@ -5349,17 +5459,17 @@ stall record and reports it:
   - for a stall that stops dreams, only when no pass is due (a due pass
     runs next and is the better witness), the stall names the primary's
     URL, and the check disproves its cause: one the primary's own probe
-    recorded (`signed_out`, `probe_refused`, `cli_error`, or the probe's
-    own HTTP or transport failure, also when the fallback then failed
-    too), or the extract call not reaching the endpoint
+    recorded (`signed_out`, `probe_refused`, `cli_error`,
+    `codex_refused_shim_model`, or the probe's own HTTP or transport failure,
+    also when the fallback then failed too), or the extract call not reaching the endpoint
     (`connection_refused` and `unresolved` always; `timeout` and
     `unreachable` only when the failure struck while connecting, which the
     dream result's `extractor_error` marks by leaving out `connected:
     true`). A timeout the request's own timer reports (the whole request
     ran out, not the connection attempt) counts as after connecting, so it
     never closes on a check. A timeout or reset after connecting, what the
-    endpoint answered (`model_not_served`, `http_error`, `bad_reply`,
-    `bad_output`, `auth_refused`) and `overdue` wait for the next dream,
+    endpoint answered a dream's call (`model_not_served`, `codex_refused_model`,
+    `http_error`, `bad_reply`, `bad_output`, `auth_refused`) and `overdue` wait for the next dream,
     and so does a stall about the fallback alone (`extractor_mode`
     `fallback`, `endpoint_role: "fallback"`), whatever its URL.
   - A stall the overdue rule opened waits for a dream too, the fallback's
@@ -5412,7 +5522,10 @@ stall record and reports it:
   the fix is to let `/health` and `/models` answer without one or to set
   the extractor mode to `primary`), `connection_refused`, `timeout`, `unresolved` (the host name does not
   resolve from the daemon), `unreachable` (any other transport failure),
-  `cli_error` (a shim's `/health` says its CLI fails), `model_not_served` (a
+  `cli_error` (a shim's `/health` says its CLI fails), `codex_refused_model`
+  (OpenAI refused the shim's Codex CLI the model a call named: the CLI is too
+  old for it, or the plan has no such model), `codex_refused_shim_model` (the
+  same for the shim's own model, which its `/health` tests), `model_not_served` (a
   400 or 404 whose answer names the requested model as not served; `model`
   names it; the lines name it only when it is not a file path (one that
   starts with a slash, a tilde, `./`, `../`, a drive letter or a `file:`
@@ -7875,14 +7988,14 @@ and one reminder line on every prompt, served by the daemon to the plugin's
 hooks (they pass the session's board address with the requests they already
 make). Both say to hand raw output to a subagent and to wake for decisions
 only; the check-in text itself is the same for every session. Only a grant
-by the operator or the maintainer counts, as for conductor mail; the daemon
-rechecks it at most once a minute per session, so a grant or a revoke shows
-within a minute, and on the next session start for the brief.
+by the operator or the maintainer counts, as for conductor mail. For the reminder
+the daemon rechecks it at most once a minute per session, so a grant or a
+revoke shows within a minute; for the brief it checks at each session start.
 
 **The decision watcher: `pseudolife-mcp conductor-watch`.** The brief tells
 the conductor to start this once with `pseudolife-mcp conductor-watch
---detach` (`delegate-watch`, its older name, still works and prints one
-line naming `conductor-watch`). It waits without a model and sends its owner
+--detach --owner <its board address>` (`delegate-watch`, its older name,
+still works and prints one line naming `conductor-watch`). It waits without a model and sends its owner
 one board message per batch of events. The owner is by default the session
 whose `.agent` file sits beside its digest; `--owner` names another. The
 events are:
@@ -14523,24 +14636,53 @@ created); the token itself never goes on the command line.
 > working unchanged.
 
 If you migrated to **Google Antigravity**, open it once to create
-`~/.gemini/config`. Run the installer with `--client antigravity`
-(`-Client antigravity` in PowerShell). For a remote bank, use the
-[client-only install](remote-bank.md) with that bank's daemon URL and
-private token file. Gemini CLI is optional. With no saved or explicit client
-selection, unattended shim installs detect the Antigravity config directory.
-An explicit list must include `antigravity` to select it. The `all` alias
-still selects Claude Code, Codex and Gemini CLI.
+`~/.gemini/config`. Gemini CLI is optional. For a bank on this computer, run
+the installer of release 0.32.0 or newer. Antigravity needs the `shim`
+transport. Name every app you use, because the list replaces the saved one. For
+example, with Claude Code, Codex and Antigravity:
+
+```bash
+ops/install.sh --transport shim --client claude,codex,antigravity
+# Windows: ops\install.ps1 -Transport shim -Client "claude,codex,antigravity"
+```
+
+For a bank on another computer, use step 2 below. Without a client list, an
+unattended first install adds Antigravity when `~/.gemini/config` exists. A
+rerun adds it too, unless you chose the saved list yourself, by flag or at the
+prompt. The `all` alias still selects Claude Code, Codex and Gemini CLI.
 
 The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
 `PSEUDOLIFE_MCP_DAEMON_URL` and, for a protected bank,
-`PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry.
-Rerunning repairs the older two-variable example when its command resolves
-to the installed launcher. If you customised the entry, check the daemon
-URL and token file together before restarting. Never point a token file at
-a different bank. A client update recognises the installed launcher and
-keeps the connection settings. The standalone `connect` command does not
-change this file.
+`PSEUDOLIFE_MCP_TOKEN_FILE`. Only the file path belongs in the entry. Never
+point a token file at a different bank. `update`, `connect` and `move` do not
+change the entry.
+
+If Antigravity already works with your bank, you have nothing to do, even when
+an installer run reports a custom entry (with exit code 5 if you named
+Antigravity). If it does not work yet, or stops after the bank's token or
+address changed:
+
+1. Remove `pseudolife-memory` from `mcpServers` in
+   `~/.gemini/config/mcp_config.json`. Leave the other servers. If you added
+   settings of your own to the entry, keep a copy of it.
+2. **Bank on this computer:** run the installer as above. If you keep a token
+   map of your own (`PSEUDOLIFE_MCP_TOKENS`), it needs one token for
+   `antigravity`. If you deployed the bank with your own Compose stack, use
+   [its client command](install-and-move.md#deploy-and-connect-clients) with
+   `--client antigravity` and a token file that the bank still accepts.
+
+   **Bank on another computer:** run `pseudolife-mcp invite <new-name>` there,
+   with a name that you have not used before. It prints a pairing code. Then
+   run this here, with your own values for `<url>` (the bank's address),
+   `<code>` and `<new-name>`:
+
+   ```bash
+   ops/install.sh --client-only --daemon-url <url> --client antigravity --pairing-code <code> --token-file ~/.pseudolife-mcp/<new-name>.token
+   # Windows: ops\install.ps1 -ClientOnly -DaemonUrl <url> -Client antigravity -PairingCode <code> -TokenFile "$HOME\.pseudolife-mcp\<new-name>.token"
+   ```
+
+3. Refresh the MCP servers in Antigravity, as described next.
 
 A running Antigravity picks the file up from the refresh button in
 Settings → Customizations → Installed MCP Servers, and asks per-tool
@@ -16138,8 +16280,11 @@ set up with a copied token included):
 
 ```bash
 pseudolife-mcp pair http://100.64.0.2:8765 7K3Q-M9XA-2PDF
-pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point every client
+pseudolife-mcp connect http://100.64.0.2:8765 --code 7K3Q-M9XA-2PDF   # pair, then re-point the registered clients
 ```
+
+`connect` needs a registered client that it can re-point. For Google
+Antigravity, use [its own steps](providers.md#gemini-cli) instead.
 
 `pair` mints the bearer token on the new machine, writes it to an
 owner-only `~/.pseudolife-mcp/<principal>.token` (never replacing an
@@ -16302,11 +16447,14 @@ Pair it: run `pseudolife-mcp invite <name>` on the daemon host, then give
 the code to the installer below (`--pairing-code` / `-PairingCode`, or
 pasted where it asks for the token), or, where the shim is installed, run
 `pseudolife-mcp pair <url> --read-code`, or `pseudolife-mcp connect <url>
---read-code` to also re-point the clients already registered ([Adding a
+--read-code` to also re-point the clients already registered, except [Google
+Antigravity](providers.md#gemini-cli) ([Adding a
 machine](#adding-a-machine-invite-and-pair)). Pairing writes the token
 file for you. A token pasted or copied from the daemon's environment still
 works as the fallback, and the installer's closing lines then say how to
-pair if another machine uses the same token.
+pair if another machine uses the same token. Those lines do not cover Google
+Antigravity: to give it a token of its own, follow steps 1 to 3 in [its
+section](providers.md#gemini-cli).
 
 ### The token file
 
@@ -16393,7 +16541,8 @@ The registrars then create only what is still missing. Entries connect does
 not rewrite (a project-scoped Claude Code entry, for example) are named, for
 you to change by hand. A shim too old to have `connect` (one a running
 session kept in place) only gets a warning: that run leaves existing
-registrations as they are, as before.
+registrations as they are, as before. A Google Antigravity entry that names
+another address stays as it is too: [set it up again](providers.md#gemini-cli).
 
 The installer takes one token file per run, so run it once per client, each
 with that client's own pairing code (one `pseudolife-mcp invite <name>` per
@@ -16532,15 +16681,16 @@ pseudolife-mcp connect http://100.64.0.2:8765 --dry-run   # the plan; writes not
 pseudolife-mcp connect http://100.64.0.2:8765             # asks once, then applies
 ```
 
-It finds every registration of the shim (Claude Code, Codex, Claude
-Desktop, Gemini CLI) and the copies the plugin hooks read (the `env` block
+It finds every registration of the shim in Claude Code, Codex, Claude
+Desktop and Gemini CLI, and the copies the plugin hooks read (the `env` block
 of `~/.claude/settings.json`, and Codex's `~/.codex/pseudolife/connection.json`),
 and reports each as `current`, `change`, `manual` (found but not written; the
 line says what to do) or `absent` (with the command that registers it;
 `connect` never creates a registration). Only the daemon URL, the token-file
 path and, for a daemon on another machine, `PSEUDOLIFE_MCP_NO_SPAWN=1`
 change; the command, writer id and anything else in an entry stay as they
-are.
+are. It neither changes nor mentions Google Antigravity's entry: [set that up
+again](providers.md#gemini-cli) after the move.
 
 Before writing anything it proves the target accepts every credential it
 would point there: the shim's owner-only check of each token file, an
@@ -16620,7 +16770,8 @@ first, and if one write fails the files already written are restored.
   the report names.
 - **With the installer:** a client-only installer run (answer 2, or
   `--daemon-url`) runs `connect` for the clients it installs, so re-running
-  the installer against the new URL re-points them too.
+  the installer against the new URL re-points them too, except Google
+  Antigravity.
 
 `--yes` applies without asking (a run that is not interactive needs it),
 and `--json` prints one machine-readable report. Exit codes: 0 done or
@@ -16685,7 +16836,8 @@ The move, in order:
 5. Starts the target once and waits until `--target-url` serves the moved
    bank.
 6. Writes `/data/moved.json` into the stopped source: the commit point.
-7. Points this machine's clients at the target.
+7. Points this machine's clients at the target, except Google Antigravity:
+   [set that up again](providers.md#gemini-cli) after the move.
 
 **Before the commit point**, a failure or an interrupt rolls the move back.
 The target is proved stopped and gated before the source's fence lifts and
@@ -17085,8 +17237,8 @@ The order:
    the target is restored and the resume marker is removed last; if one of
    those fails (a dropped ssh connection, say), the move exits 5 and lists
    each follow-up with its exact command.
-10. **Re-point this machine's clients** with `pseudolife-mcp connect
-    <target-url> --yes`.
+10. **Re-point this machine's clients**, except Google Antigravity, with
+    `pseudolife-mcp connect <target-url> --yes`.
 11. **Report**: the manual rollback, the `connect <target-url>` line for
     every other machine's principal, board leases still held (each with its
     `lease break` line), undelivered mail per old board address, the source
@@ -17170,7 +17322,8 @@ revoked token from an unknown one, so the line says only "refused". Fix it by
 pairing again: on the daemon host run `pseudolife-mcp invite <name>`, then on
 this machine `pseudolife-mcp connect <daemon-url> --read-code`, which pairs
 and repoints this machine's clients (`pair` alone leaves them on the refused
-token). New sessions pick it up.
+token). New sessions pick it up. Google Antigravity needs [its own
+steps](providers.md#gemini-cli).
 
 **The shim exits at startup naming the credential file.** The line gives
 the path it read and the reason (missing, not owner-only, owned by another

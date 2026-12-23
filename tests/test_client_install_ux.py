@@ -125,8 +125,8 @@ def test_shim_autostart_scripts_accept_model_and_run_live_shim() -> None:
     # Opus 5.5 is the non-interactive default since 2026-09-29: it clears
     # the paired extraction-ladder gate with no regression against Opus 5,
     # the 2026-08-02 measured winner.
-    assert 'Model = "claude-opus-5-5"' in ps
-    assert 'MODEL="claude-opus-5-5"' in sh
+    assert 'Model = "claude-opus-5-6"' in ps
+    assert 'MODEL="claude-opus-5-6"' in sh
     assert "--model" in sh
     # The Linux unit must launch the shim that exists: evals/claude_shim.py
     # (sonnet_shim.py was renamed; a unit pointing at it fails at start).
@@ -138,15 +138,15 @@ def test_shim_autostart_scripts_accept_model_and_run_live_shim() -> None:
 def test_installers_offer_codex_extractor_modes() -> None:
     """A ChatGPT-plan adopter gets the same one-shot path a Max-plan user has
     (2026-08-31): openai-only / openai-fallback extractor modes (named
-    codex-only / codex-fallback until 2026-09-28) with a GPT-5.6
+    codex-only / codex-fallback until 2026-09-28) with a GPT
     dreamer-model prompt. Terra is the non-interactive default (the shim's
     own default; nothing is quality-measured yet, and the menus must say so
     rather than borrow the Claude modes' 'recommended')."""
     ps = _read("ops/install-native.ps1")
     sh = _read("ops/install-native.sh")
     for text in (ps, sh):
-        for needle in ("openai-only", "openai-fallback", "gpt-5.6-sol",
-                       "gpt-5.6-terra", "gpt-5.6-luna", "unmeasured"):
+        for needle in ("openai-only", "openai-fallback", "gpt-6.2-sol",
+                       "gpt-6.1-terra", "gpt-5.6-luna", "unmeasured"):
             assert needle in text, f"missing: {needle}"
     # A model from the wrong family must be rejected up front, not passed
     # through to a shim that would silently serve its launch default.
@@ -156,15 +156,15 @@ def test_installers_offer_codex_extractor_modes() -> None:
 
 def test_codex_shim_autostart_scripts_mirror_the_claude_pair() -> None:
     """The Codex autostart twins launch codex_shim.py on :8086 with the
-    gpt-5.6-terra default and NO prompt-file override (the v2 extraction
+    gpt-6.1-terra default and NO prompt-file override (the v2 extraction
     prompt is Sonnet-tuned; the codex shim runs the production prompt until
     a --rung terra ladder run measures a variant), and they raise the
     health-probe TTL — each /health refresh is a real CLI call, which is
     metered spend on a free ChatGPT tier."""
     ps = _read("ops/install-codex-shim-autostart.ps1")
     sh = _read("ops/install-codex-shim-autostart.sh")
-    assert 'Model = "gpt-5.6-terra"' in ps
-    assert 'MODEL="gpt-5.6-terra"' in sh
+    assert 'Model = "gpt-6.1-terra"' in ps
+    assert 'MODEL="gpt-6.1-terra"' in sh
     assert "8086" in ps and "8086" in sh
     for text in (ps, sh):
         assert "codex_shim.py" in text

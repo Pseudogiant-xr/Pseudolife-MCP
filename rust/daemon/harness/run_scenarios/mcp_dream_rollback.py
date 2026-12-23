@@ -1,7 +1,10 @@
 """Portable rollback refusals, journal audit and unchanged cursor.
 
-The six w2e dream-rollback scenarios cover reversal through real writes and
-extractor runs. This fixture needs no model and replays the journal boundary.
+Reversal of each write of a recorded dream pass is tested in Rust by
+``dream::run::preimage_tests::rollback_recorded`` (#2446), which covers the
+seven w2e dream-rollback scenarios; those scenarios can no longer run, and
+their recordings were retired in December 2026 (#1378). This fixture needs no
+model and replays the journal boundary.
 """
 
 import json

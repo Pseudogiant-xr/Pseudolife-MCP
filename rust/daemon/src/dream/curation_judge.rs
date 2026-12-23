@@ -169,9 +169,7 @@ async fn observed_model(ex: &JudgeEx) -> Option<String> {
     if !ex.compat.base_url.is_empty()
         && matches!(ex.compat.model.as_str(), "extractor" | "bench" | "judge")
     {
-        return super::extractor::fetch_served_model(&ex.compat.base_url)
-            .await
-            .filter(|s| !s.is_empty());
+        return ex.compat.served_model().await.filter(|s| !s.is_empty());
     }
     None
 }

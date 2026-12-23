@@ -9987,6 +9987,155 @@ def test_a_stacked_rust_only_batch_runs_its_client_tests_by_masters_classifier(
     assert f"keep the result for `build --from-stacked {branch}`" in out
 
 
+# -- A batch of only Rust and documentation keeps its full local suite --
+# Hosted CI skips the Python suite lanes for one (maintainer, 22 December
+# 2026); locally `suite` and `open` ask for exactly what they did before.
+
+GUIDE = "docs/guide/dreaming.md"
+DOCS_CLASSIFIER = {**{path: (ROOT / path).read_text(encoding="utf-8") for path in integrate.DOCS_SCOPE_FILES},
+                   # The census module `build` also runs: here it regenerates nothing.
+                   integrate.CENSUS: "EXTENSIONS = {'.md'}\nCURRENCY_INPUTS = set()\n"
+                                     "def fetch_frozen_sources(root=None):\n    return True\n"}
+
+
+def _rust_docs_batch(world) -> None:
+    world.advance_master({".github/workflows/ci.yml": CI_YML, **DOCS_CLASSIFIER, **CLIENT_TESTS, GUIDE: "# Dreaming\n"})
+    world.gh.add(20, world.pr(20, {"rust/daemon/src/a.rs": "pub fn a() {}\n"}))
+    world.gh.add(21, world.pr(21, {GUIDE: "# Dreaming, again\n"}))
+
+
+def test_a_rust_and_docs_batch_keeps_the_full_local_suite(world, monkeypatch, tmp_path, capsys):
+    _needs_scope_bash()
+    _rust_docs_batch(world)
+    assert _build() == 0, capsys.readouterr()
+    assert f"1. {integrate.SUITE_COMMAND}   (the full suite" in capsys.readouterr().out
+    # The premise: hosted CI does skip its lanes for this batch.
+    branch = _git(world.work, "branch", "--show-current")
+    assert integrate._rust_docs(integrate.Plan.load(branch)) is True
+    _, results = _fake_remote_suite(world, monkeypatch, tmp_path)
+    assert integrate.main(["suite"]) == 0
+    assert _ran(results) == [[]]
+    capsys.readouterr()
+
+    # Its real-client tests alone, which a Rust-only batch may give, do not open it.
+    assert _open(world, args=CLIENT_SELECTION) == 2
+    err = capsys.readouterr().err
+    assert "is a selected run" in err and "not the full suite;" in err
+    assert integrate.main(["open", *_gate_args(world)]) == 2
+    assert "give the local full suite's result" in capsys.readouterr().err
+    assert world.remote_branches() == [] and world.gh.mutations() == []
+
+    assert _open(world) == 0, capsys.readouterr()
+    (_, body), = world.gh.bodies("create")
+    line = body.split("- Local full suite:")[1].splitlines()[0]
+    assert line.startswith(" passed at") and "not required" not in line
+
+
+def _classifier_answering(answer: str) -> str:
+    """Master's classifier with a later rust_docs_paths that returns `answer`."""
+    source = DOCS_CLASSIFIER[integrate.DOCS_SCOPE]
+    edited = source.replace("def git(*args: str) -> str:", f"def rust_docs_paths(paths, regular):\n    return {answer}"
+                            "\n\n\ndef git(*args: str) -> str:", 1)
+    assert edited != source
+    return edited
+
+
+@pytest.mark.parametrize("case, verdict", [
+    ("masters", True), ("older-master", False), ("no-classifier", False),
+    ("broken-classifier", None), ("missing-import", None), ("odd-answer", None), ("batch-edits-it", False)])
+def test_the_rust_and_docs_verdict_is_master_s_classifier(world, capsys, case, verdict):
+    _needs_scope_bash()
+    source = DOCS_CLASSIFIER[integrate.DOCS_SCOPE]
+    files = dict(DOCS_CLASSIFIER)
+    if case in ("no-classifier", "missing-import"):
+        del files[integrate.DOCS_SCOPE if case == "no-classifier" else integrate.CI_SCOPE_CODE]
+    files.update({"older-master": {integrate.DOCS_SCOPE: source.replace("rust_docs_paths", "another_name")},
+                  "broken-classifier": {integrate.DOCS_SCOPE: "raise SystemExit(3)\n"},
+                  "odd-answer": {integrate.DOCS_SCOPE: _classifier_answering("1")},
+                  }.get(case, {}))
+    world.advance_master({**files, GUIDE: "# Dreaming\n"})
+    changed = {"rust/daemon/src/a.rs": "pub fn a() {}\n", GUIDE: "# Dreaming, again\n"}
+    if case == "batch-edits-it":
+        # Its own copy would say yes; master's refuses a batch that edits it.
+        changed[integrate.DOCS_SCOPE] = _classifier_answering("paths")
+    head = world.pr(20, changed)
+    _git(world.work, "fetch", "-q", "origin")
+    _git(world.work, "fetch", "-q", "origin", head)
+    base = _git(world.work, "rev-parse", "origin/master")
+    plan = integrate.Plan(branch=f"integrate/{DATE}-batch-1", base_sha=base, head=head)
+    assert integrate._rust_docs(plan) is verdict
+
+
+def _mixed_after_drop(world, capsys, guards: dict | None, *, changed: str = "mixed", drop: str = "document") -> str:
+    """A batch that lost a member (by default a document), built again after
+    the drop. Its `test` was skipped by scope on both heads, and `guards`
+    passed on the closed one, which held the file that kept another's reader
+    green."""
+    world.advance_master({".github/workflows/ci.yml": CI_YML, **DOCS_CLASSIFIER, GUIDE: "# Dreaming\n"})
+    mixed = {"mixed": {10: {"rust/daemon/src/a.rs": "pub fn a() {}\n"}, 12: {GUIDE: "# Dreaming, again\n"}},
+             "rust-only": {10: {"rust/daemon/src/a.rs": "pub fn a() {}\n"}, 12: {"rust/shim/b.rs": "// b\n"}},
+             "docs-only": {10: {"docs/a.md": "# a\n"}, 12: {GUIDE: "# Dreaming, again\n"}}}[changed]
+    lanes = [_run("scope"), _run("test", "SKIPPED"), _run("Parity / ubuntu-latest"), _run("Parity / windows-latest")]
+    return _after_drop_opened(
+        world, capsys, [*lanes, _run("Rust / windows-latest"), *([guards] if guards else [])],
+        files={**mixed, 11: {"docs/generated.md": "for the dropped member\n"} if drop == "document" else
+               {"rust/shim/c.rs": "// c\n"}},
+        rollup=[*lanes, _run("guards"), _run("Rust / windows-latest", "FAILURE")])
+
+
+@pytest.mark.parametrize("guards, says", [
+    # The drop alone broke a document's reader: the new head's guards is red.
+    (_run("guards", "FAILURE"), "guards (FAILURE)"),
+    (_run("guards", None, status="IN_PROGRESS"), "cannot carry (guards"),
+    (_run("guards", "SKIPPED"), "so nothing ran the tests that stand in for the skipped suite"),
+    (_run("guards", "NEUTRAL"), "it must succeed on the new head"),
+    (None, "guards (not reported yet)"),
+])
+def test_after_drop_never_carries_the_document_tests_of_a_rust_and_docs_head(world, capsys, guards, says):
+    _needs_scope_bash()
+    _mixed_after_drop(world, capsys, guards)
+
+    assert integrate.main(["merge"]) == 2
+
+    assert says in capsys.readouterr().err and _merge_calls(world) == []
+
+
+def test_after_drop_merges_a_rust_and_docs_head_whose_guards_passed_on_it(world, capsys):
+    _needs_scope_bash()
+    head = _mixed_after_drop(world, capsys, _run("guards"))
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+    (args,) = _merge_calls(world)
+    assert args[args.index("--match-head-commit") + 1] == head
+    (comment,) = _comments_on(world, 901)
+    assert "- test: skipped on this head" in comment and "- guards: success on this head" in comment
+
+
+@pytest.mark.parametrize("changed, drop", [("docs-only", "rust"), ("rust-only", "document")])
+def test_after_drop_never_carries_guards_from_a_closed_rust_and_docs_head(world, capsys, changed, drop):
+    """The drop took the last Rust or the last document, so the new head is
+    documentation or Rust alone. The closed head's `guards` stood in for the
+    suite, where a skipped one was never carried before."""
+    _needs_scope_bash()
+    _mixed_after_drop(world, capsys, _run("guards", None, status="IN_PROGRESS"), changed=changed, drop=drop)
+
+    assert integrate.main(["merge"]) == 2
+
+    assert "cannot carry (guards" in capsys.readouterr().err and _merge_calls(world) == []
+
+
+@pytest.mark.parametrize("changed, drop", [("rust-only", "rust"), ("docs-only", "document")])
+def test_after_drop_still_carries_guards_between_heads_of_one_kind(world, capsys, changed, drop):
+    _needs_scope_bash()
+    _mixed_after_drop(world, capsys, _run("guards", None, status="IN_PROGRESS"), changed=changed, drop=drop)
+
+    assert integrate.main(["merge"]) == 0, capsys.readouterr()
+
+    (comment,) = _comments_on(world, 901)
+    assert "- guards: carried, success on #900's head" in comment
+
+
 # ── `merge` and code scanning: alerts in test code (maintainer, 7 December 2026) ──
 # When code scanning's `CodeQL` result alone stands between a batch and its
 # merge, `merge` dismisses the open alerts on the batch's merge ref as "used

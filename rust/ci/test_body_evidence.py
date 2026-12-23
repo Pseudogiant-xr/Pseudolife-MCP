@@ -195,30 +195,6 @@ def test_w2e_receives_the_provisioned_reranker_after_environment_scrubbing(tmp_p
     assert env["PSEUDOLIFE_DAEMON_RERANK_DIR"] == root
 
 
-def test_full_w2e_selection_includes_conductor_reminders_and_goldens(tmp_path, monkeypatch):
-    import importlib
-    import sys
-
-    monkeypatch.syspath_prepend(str(evidence.HARNESS))
-    harness = importlib.import_module("w2e")
-    expected = {"hook-conductor-reminder", "hook-conductor-disabled", "hook-conductor-denied"}
-    selected = []
-
-    def scenario(name, *args, **kwargs):
-        selected.append(name)
-        return {"scenario": name, "steps": [{"diffs": []}], "stats": {}}
-
-    monkeypatch.setattr(harness, "run_scenario", scenario)
-    monkeypatch.setattr(harness, "run_root", lambda: tmp_path)
-    # Exercise the default replay selection without an --only filter.
-    monkeypatch.setattr(sys, "argv", ["w2e", "golden", "--rust-bin", str(tmp_path / "daemon")])
-    assert harness.main() == 0
-    assert expected <= set(selected)
-    for name in expected:
-        golden = json.loads((evidence.HARNESS / "goldens/w2e" / f"{name}.json").read_text())
-        assert golden["scenario"] == name
-
-
 def test_partial_report_names_the_scenarios_that_did_not_run():
     report = {"complete": False, "planned_scenarios": ["first", "second"],
               "scenarios": [{"scenario": "first", "steps": [{"diffs": []}]}]}
@@ -278,6 +254,7 @@ def test_harness_checkpoint_survives_a_later_scenario_error(tmp_path, monkeypatc
     monkeypatch.setattr(module.daemons, "scratch_root", lambda: tmp_path)
     if family == "w2e":
         monkeypatch.setattr(module, "run_root", lambda: tmp_path)
+        monkeypatch.setattr(module, "native_check", lambda name: True)
     if family == "w2d_search":
         monkeypatch.setattr(module, "pg", SimpleNamespace(name=lambda name: name, existing=lambda: []))
     if family == "board.run":
@@ -295,7 +272,8 @@ def test_harness_checkpoint_survives_a_later_scenario_error(tmp_path, monkeypatc
 
     monkeypatch.setattr(module, "run_scenario", scenario)
     output = tmp_path / "partial.json"
-    monkeypatch.setattr(sys, "argv", [family, "golden", "--rust-bin", str(tmp_path / "daemon"),
+    mode = "live" if family == "w2e" else "golden"
+    monkeypatch.setattr(sys, "argv", [family, mode, "--rust-bin", str(tmp_path / "daemon"),
                                       "--out", str(output), "--only", "first", "second"])
     with pytest.raises(RuntimeError, match="second scenario failed"):
         module.main()
