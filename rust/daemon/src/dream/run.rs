@@ -154,6 +154,9 @@ pub struct StallTracker {
     last_error: Option<String>,
     last_success_at: Option<f64>,
     due_since: Option<f64>,
+    /// The interval `due_since` is counted under, once a save changed the
+    /// schedule; `None` before the first one.
+    due_interval: Option<f64>,
     /// Set by the sweep's tick; `dream_status` applies the overdue rule
     /// only once a sweep is running.
     sweep_interval: Option<f64>,
@@ -598,10 +601,13 @@ impl StallTracker {
     }
 
     /// Dreaming was switched on or off, or its interval changed: the
-    /// overdue rule counts the wait from here. An open stall stays, since a
-    /// failure recorded it, or a wait under the old schedule.
-    pub fn wait_anew(&mut self) {
+    /// overdue rule counts the wait from here, for readers of `interval`
+    /// only. A status or a tick that began before the save still has the old
+    /// one and must not hold it against the new wait. An open stall stays,
+    /// since a failure recorded it, or a wait under the old schedule.
+    pub fn wait_anew(&mut self, interval: f64) {
         self.due_since = None;
+        self.due_interval = Some(interval);
     }
 
     /// The sweep's interval, which arms the overdue rule in `dream_status`.
@@ -620,6 +626,19 @@ impl StallTracker {
         self.check_overdue_at(backlog, min_batch, would_fire, interval, now());
     }
 
+    /// [`Self::check_overdue`] as if it were `ago` seconds earlier.
+    #[cfg(test)]
+    pub(crate) fn check_overdue_since(
+        &mut self,
+        backlog: i64,
+        min_batch: i64,
+        would_fire: bool,
+        interval: f64,
+        ago: f64,
+    ) {
+        self.check_overdue_at(backlog, min_batch, would_fire, interval, now() - ago);
+    }
+
     fn check_overdue_at(
         &mut self,
         backlog: i64,
@@ -628,6 +647,9 @@ impl StallTracker {
         interval: f64,
         now: f64,
     ) {
+        if self.due_interval.is_some_and(|counted| counted != interval) {
+            return;
+        }
         if !(would_fire && backlog >= min_batch) {
             self.due_since = None;
             return;
@@ -3031,7 +3053,7 @@ mod tests {
             t.set_sweep_interval(3600.0);
             t.check_overdue_at(10, 1, true, 3600.0, 0.0);
             if anew {
-                t.wait_anew();
+                t.wait_anew(30.0);
             }
             t.check_overdue_at(10, 1, true, 30.0, 120.0);
             assert_eq!(t.snapshot().0.is_object(), !anew);
@@ -3039,6 +3061,21 @@ mod tests {
             t.check_overdue_at(10, 1, true, 30.0, 220.0);
             assert!(t.snapshot().0.is_object());
         }
+    }
+
+    /// A status that began before the interval was raised from 30 s to 3600 s
+    /// ends after a new one started the new wait: it neither opens a stall by
+    /// the old interval nor clears the new wait.
+    #[test]
+    fn a_status_from_before_a_new_interval_does_not_touch_the_new_wait() {
+        let mut t = StallTracker::default();
+        t.wait_anew(3600.0);
+        t.check_overdue_at(10, 1, true, 3600.0, 0.0);
+        t.check_overdue_at(10, 1, true, 30.0, 200.0);
+        assert!(t.snapshot().0.is_null(), "judged by the old interval");
+        t.check_overdue_at(0, 1, false, 30.0, 300.0);
+        t.check_overdue_at(10, 1, true, 3600.0, 3.0 * 3600.0 + 1.0);
+        assert!(t.snapshot().0.is_object(), "the new wait began at 0");
     }
 
     /// The status asks with its own interval, not with the one the last tick

@@ -54,7 +54,11 @@ commands).
   surprise gate, and the retention times of the retrieval log and of the
   outcome signals. The next dream, judge run, status read or sweep uses the
   new value. One that is already running finishes with the settings it started
-  with, a judge switched from `auto` to `off` included.
+  with, a judge switched from `auto` to `off` included. Two things to know:
+  while the Extractor group's settings source is `env`, a `PSEUDOLIFE_DREAM_*`
+  variable that is set wins over the endpoint settings saved there; and
+  switching dreaming off stops the periodic check, while a session that closes
+  and a dream you start yourself still run.
 - **Restart required:** every other setting (Retrieval, Reranker, Cortex,
   Recall, MCP payloads and the rest). It is saved at once and used from the
   next daemon start; until then the Console shows the saved value beside the

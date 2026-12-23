@@ -175,7 +175,7 @@
       <button
         type="button"
         aria-pressed={model === null}
-        title="Clear the override: the endpoint's own default model serves"
+        title="Clear the override: requests name the model of the endpoint settings"
         aria-disabled={busy !== null}
         onclick={() => pick("model", null)}>Default</button
       >
@@ -205,9 +205,16 @@
         autocomplete="off"
         placeholder="Another model id"
         aria-label="Another dreamer model id"
+        aria-describedby={describedBy(modelWaits && "dreamer-model-waits")}
         bind:value={custom}
       />
-      <button type="submit" class="btn btn-secondary btn-sm" disabled={busy !== null || !custom.trim()}>Use this model</button>
+      <button
+        type="submit"
+        class="btn btn-secondary btn-sm"
+        disabled={!custom.trim()}
+        aria-disabled={busy !== null}
+        aria-describedby={describedBy(modelWaits && "dreamer-model-waits")}>Use this model</button
+      >
     </form>
   </div>
 

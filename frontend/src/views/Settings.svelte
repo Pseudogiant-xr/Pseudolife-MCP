@@ -19,11 +19,14 @@
     backupName,
     buildPatch,
     diffRows,
+    environmentNote,
     groupAnchor,
     needsRestart,
     pendingEdits,
     rowState,
     saveMessage,
+    savesUnderEnvironment,
+    SOURCE_PATH,
     withDraft,
     type DiffRow,
     type Draft,
@@ -91,6 +94,7 @@
   const pending = $derived(config ? pendingEdits(config.groups, drafts) : { edits: [], invalid: [] });
   const unsaved = $derived(pending.edits.length + pending.invalid.length > 0);
   const restart = $derived(needsRestart(pending.edits));
+  const byEnvironment = $derived(config ? environmentNote(config.groups, buildPatch(pending.edits)) : "");
   const editedIn = $derived.by(() => {
     const byGroup = new Map<string, number>();
     for (const g of config?.groups ?? []) {
@@ -145,12 +149,14 @@
   let reviewOpen = $state(false);
   // The patch is frozen when the review opens: what the modal lists is
   // exactly what Save sends.
-  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; restart: boolean } | null>(null);
+  let review = $state<{ rows: DiffRow[]; patch: Record<string, unknown>; restart: boolean; environment: string } | null>(null);
   let saving = $state(false);
 
   function openReview() {
     if (!pending.edits.length || pending.invalid.length) return;
-    review = { rows: diffRows(pending.edits), patch: buildPatch(pending.edits), restart };
+    const patch = buildPatch(pending.edits);
+    const environment = config && savesUnderEnvironment(config.groups, patch) ? environmentNote(config.groups, patch) : "";
+    review = { rows: diffRows(pending.edits), patch, restart, environment };
     reviewOpen = true;
   }
 
@@ -166,7 +172,7 @@
       }
       reviewOpen = false;
       drafts = {};
-      const said = saveMessage(r, config?.groups ?? [], store.health.data);
+      const said = saveMessage(r, config?.groups ?? [], store.health.data, review.patch);
       toast(said.text, said.tone, said.tone === "warn" ? 15000 : 6000);
       const bak = backupName(r.backup);
       if (bak) toast(`Backup written: ${bak}`, "info", 5000);
@@ -250,6 +256,9 @@
           <h2 id="{groupAnchor(g.name)}-title" class="panel-title" tabindex="-1">{g.name}</h2>
           <span class="meta">{plural(g.knobs.length, "knob")}</span>
         </div>
+        {#if byEnvironment && g.knobs.some((k) => k.path === SOURCE_PATH)}
+          <p class="warn-line by-environment"><InlineCode text={byEnvironment} /></p>
+        {/if}
         {#each g.knobs as k (k.path)}
           <KnobRow knob={k} {drafts} row={rowState(k, drafts)} onchange={(d) => setDraft(k, d)} />
         {/each}
@@ -309,6 +318,9 @@
         </tbody>
       </table>
     </div>
+    {#if review.environment}
+      <p class="warn-line restart-step"><InlineCode text={review.environment} /></p>
+    {/if}
     {#if review.restart}
       <p class="warn-line restart-step"><InlineCode text={"After the save, the settings marked restart wait. " + restartStep(store.health.data)} /></p>
     {/if}
@@ -330,6 +342,9 @@
   .warn-line {
     font-size: 12.5px;
     color: var(--warn);
+  }
+  .by-environment {
+    padding: 0 22px 12px;
   }
   .restart-step {
     margin-top: 12px;

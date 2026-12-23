@@ -236,6 +236,43 @@ export function groupAnchor(name: string): string {
   return `settings-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`;
 }
 
+export const SOURCE_PATH = "memory.dream.extractor_source";
+
+// While the settings source is `env`, a PSEUDOLIFE_DREAM_* variable that is
+// set wins over these (`resolve_endpoints` in the daemon); one that is not
+// set leaves them. The compose files set most of them. The model override and
+// the effort count under both sources.
+const ENVIRONMENT_OWNED = new Set(
+  [
+    "extractor_base_url",
+    "extractor_model",
+    "extractor_timeout_seconds",
+    "extractor_max_tokens",
+    "extractor_mode",
+    "fallback_base_url",
+    "fallback_model",
+  ].map((name) => `memory.dream.${name}`),
+);
+
+/** Whether the environment owns the endpoint settings once `patch` is saved. */
+function environmentOwns(groups: KnobGroup[], patch: Record<string, unknown>): boolean {
+  const knob = groups.flatMap((g) => g.knobs).find((k) => k.path === SOURCE_PATH);
+  if (!knob) return false;
+  return (Object.hasOwn(patch, SOURCE_PATH) ? patch[SOURCE_PATH] : baseValue(knob)) === "env";
+}
+
+/** Said beside the endpoint settings and in the review, before a save; "" when they count as they are. */
+export function environmentNote(groups: KnobGroup[], patch: Record<string, unknown>): string {
+  return environmentOwns(groups, patch)
+    ? 'The settings source is "env": a `PSEUDOLIFE_DREAM_*` variable that is set wins over the endpoint, model, timeout, token and mode settings here. Set the settings source to "config" to use these.'
+    : "";
+}
+
+/** Whether a save touches a setting the environment may override after it. */
+export function savesUnderEnvironment(groups: KnobGroup[], patch: Record<string, unknown>): boolean {
+  return environmentOwns(groups, patch) && Object.keys(patch).some((p) => ENVIRONMENT_OWNED.has(p));
+}
+
 /** The outcome of a save as the page says it. */
 export interface SaveNote {
   text: string;
@@ -244,21 +281,37 @@ export interface SaveNote {
 
 /**
  * The toast after a save, from the daemon's answer and not from the page's
- * own idea of the settings: what is in use from now on, and what waits for a
- * restart, by name and with the step that ends the wait.
+ * own idea of the settings: what is in use from now on, what a variable of
+ * the daemon's environment may still override, and what waits for a restart,
+ * by name and with the step that ends the wait. `patch` is what was saved.
  */
-export function saveMessage(r: ConfigWriteResult, groups: KnobGroup[], health: Health | null | undefined): SaveNote {
-  const live = r.applied?.length ?? 0;
+export function saveMessage(
+  r: ConfigWriteResult,
+  groups: KnobGroup[],
+  health: Health | null | undefined,
+  patch: Record<string, unknown>,
+): SaveNote {
+  const knobs = groups.flatMap((g) => g.knobs);
+  const named = (paths: string[]) => nameSome(paths.map((path) => knobs.find((k) => k.path === path)?.label || path));
+  const underEnvironment = environmentOwns(groups, patch);
+  const applied = r.applied ?? [];
+  const overridable = applied.filter((path) => underEnvironment && ENVIRONMENT_OWNED.has(path));
+  const live = applied.length - overridable.length;
   const waits = r.restart_required ?? [];
   const parts: string[] = [];
   if (live) parts.push(`${live} in use from now on`);
+  if (overridable.length) parts.push(`${overridable.length} that the daemon's environment may override (${named(overridable)})`);
   if (waits.length) {
-    const knobs = groups.flatMap((g) => g.knobs);
-    const names = waits.map((path) => knobs.find((k) => k.path === path)?.label || path);
-    parts.push(`${waits.length} ${waits.length === 1 ? "waits" : "wait"} for a daemon restart (${nameSome(names)})`);
+    parts.push(`${waits.length} ${waits.length === 1 ? "waits" : "wait"} for a daemon restart (${named(waits)})`);
   }
-  const said = parts.length ? `Settings saved: ${parts.join(", ")}.` : "Settings saved.";
-  return waits.length ? { text: `${said} ${restartStep(health)}`, tone: "warn" } : { text: said, tone: "ok" };
+  const said = [parts.length ? `Settings saved: ${parts.join(", ")}.` : "Settings saved."];
+  if (overridable.length) {
+    said.push(
+      'A `PSEUDOLIFE_DREAM_*` variable that is set still wins over it, because the settings source is "env". Set the settings source to "config" to use what you saved.',
+    );
+  }
+  if (waits.length) said.push(restartStep(health));
+  return { text: said.join(" "), tone: said.length > 1 ? "warn" : "ok" };
 }
 
 /** The backup's file name, without the host's directory. */

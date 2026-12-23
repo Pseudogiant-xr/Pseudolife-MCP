@@ -96,15 +96,16 @@ export function pickPatch(kind: Kind, value: string | null, s: DreamerStatus | n
 }
 
 function named(kind: Kind, v: Pick): string {
-  if (kind === "model") return v ?? "the endpoint's default model";
+  if (kind === "model") return v ?? "no override (the model of the endpoint settings)";
   return v ? `${v} effort` : "the endpoint's default effort";
 }
 
 /**
  * The toast after a pick, from the daemon's answer: a dream is promised only
- * when the daemon says it took the setting over, and then only what is true
- * of it. The endpoint decides which model answers, so the card says what it
- * is asked for; in `fallback` mode the primary endpoint is not asked at all.
+ * when the daemon says it took the setting over, and then only what the pick
+ * decides: what a request to the primary endpoint names. Which endpoint a
+ * dream uses (the primary may be down) and which model answers is not up to
+ * it; in `fallback` mode the primary is not asked at all.
  */
 export function pickMessage(
   kind: Kind,
@@ -118,7 +119,7 @@ export function pickMessage(
   const what = kind === "model" ? "Dreamer model" : "Dreamer effort";
   if (r.restart_required?.includes(path)) {
     return {
-      text: `${what} saved: ${named(kind, v)}. It waits for a daemon restart, and dreams keep the current one until then. ${restartStep(health)}`,
+      text: `${what} saved: ${named(kind, v)}. It waits for a daemon restart, and the daemon keeps the current one until then. ${restartStep(health)}`,
       tone: "warn",
     };
   }
@@ -129,10 +130,14 @@ export function pickMessage(
       tone: "ok",
     };
   }
+  const names =
+    kind === "model"
+      ? `name ${v ?? "the model of the endpoint settings"}`
+      : v
+        ? `ask for ${v} effort`
+        : "name no effort, so the endpoint's own default counts";
   return {
-    text: v
-      ? `${what} saved: from the next dream on, the primary endpoint is asked for ${named(kind, v)}.`
-      : `${what} cleared: from the next dream on, ${named(kind, v)} serves.`,
+    text: `${what} ${v ? "saved" : "cleared"}: from the next dream on, requests to the primary endpoint ${names}.`,
     tone: "ok",
   };
 }
@@ -141,7 +146,7 @@ export function pickMessage(
 export function waitingPick(kind: Kind, s: DreamerStatus | null, knob: Knob | undefined, health: Health | null | undefined): string {
   if (!knob || !pendingRestart(knob)) return "";
   const saved = named(kind, chosen(kind, s, knob));
-  return `Saved: ${saved}. It waits for a daemon restart, and dreams still use ${named(kind, running(kind, s))}. ${restartStep(health)}`;
+  return `Saved: ${saved}. It waits for a daemon restart; until then the daemon runs with ${named(kind, running(kind, s))}. ${restartStep(health)}`;
 }
 
 /** What a pick will do, said before the click. "" when the settings could not be read. */
@@ -149,7 +154,7 @@ export function pickTiming(knobs: (Knob | undefined)[]): string {
   const known = knobs.filter((k) => k !== undefined);
   if (!known.length) return "";
   return known.some((k) => k.restart === true)
-    ? "A pick is saved at once and waits for a daemon restart; dreams keep the current one until then."
+    ? "A pick is saved at once and waits for a daemon restart; the daemon keeps the current one until then."
     : "A pick is saved at once and counts from the next dream, without a restart. A dream already running finishes with the settings it started with.";
 }
 

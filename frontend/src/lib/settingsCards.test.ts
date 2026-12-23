@@ -60,7 +60,7 @@ describe("the Dreamer card", () => {
     expect(pressed(html)).toContain("Opus 5.6");
     expect(pressed(html)).not.toContain("Opus 5");
     const line = textOf(html, "dreamer-model-waits");
-    expect(line).toMatch(/waits for a daemon restart, and dreams still use claude-opus-5\./);
+    expect(line).toMatch(/waits for a daemon restart; until then the daemon runs with claude-opus-5\./);
     expect(line).toMatch(/docker restart pseudolife-mcp-daemon/);
     expect(tag(html, 'aria-labelledby="dreamer-model-label"')).toContain('aria-describedby="dreamer-timing dreamer-model-waits"');
     expect(html).not.toMatch(/next dream/);
@@ -72,6 +72,16 @@ describe("the Dreamer card", () => {
     expect(textOf(html, "dreamer-timing")).toMatch(/counts from the next dream, without a restart/);
     expect(html).not.toContain("dreamer-model-waits");
     expect(tag(html, 'aria-labelledby="dreamer-model-label"')).toContain('aria-describedby="dreamer-timing"');
+  });
+
+  it("gives the field for another model the same descriptions, and keeps its button focusable", () => {
+    store.health.data = null;
+    const html = card(override({ restart: true, saved: "my-model" }));
+    const described = 'aria-describedby="dreamer-timing dreamer-model-waits"';
+    expect(tag(html, 'aria-label="Another dreamer model id"')).toContain(described);
+    const button = tag(html, 'type="submit"');
+    expect(button).toContain(described);
+    expect(button).toContain('aria-disabled="false"');
   });
 
   it("keeps its pickers focusable while a save runs, and promises nothing without the settings", () => {

@@ -422,8 +422,21 @@ async fn dreaming_switched_off_while_a_tick_judges_starts_no_dream() {
     // Off, the next tick does nothing; on again, it dreams.
     tick(&f).await;
     assert_eq!(endpoint.kinds(), [""; 0]);
+    // Off since the tick began its maintenance: its first step, the
+    // analyzer's filing pass, does not start either.
+    const FILED: &str = "SELECT count(*) FROM meta WHERE key = 'analyzer_duplicate_cursor'";
+    save(
+        &f,
+        &json!({"memory.deep_dream.analyzer_file_duplicates": true}),
+    );
+    let (_stop, stop) = tokio::sync::watch::channel(false);
+    crate::dream::ticks::sweep(&f.svc, &f.ready, &stop)
+        .await
+        .unwrap();
+    assert_eq!(count(&f.ready, FILED).await, 0);
     save(&f, &json!({"memory.dream.enabled": true}));
     tick(&f).await;
+    assert_eq!(count(&f.ready, FILED).await, 1);
     let kinds = endpoint.kinds();
     assert!(
         kinds.contains(&"junk") && kinds.contains(&"claims"),
@@ -431,9 +444,9 @@ async fn dreaming_switched_off_while_a_tick_judges_starts_no_dream() {
     );
 }
 
-/// Between "a dream is due" and the dream lies a health check of up to two
-/// seconds. A save in that gap counts too: the dream uses the new model, or
-/// does not start.
+/// Asking whether a dream is due waits up to seconds for a health check. A
+/// save in that time counts for the answer and for the dream: it uses the new
+/// model, or does not start because it is switched off or no longer due.
 #[tokio::test]
 #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
 async fn a_save_while_a_tick_asks_whether_a_dream_is_due_counts_for_that_dream() {
@@ -448,9 +461,13 @@ async fn a_save_while_a_tick_asks_whether_a_dream_is_due_counts_for_that_dream()
     );
     for (patch, asked) in [
         (json!({"memory.dream.enabled": false}), None),
+        (json!({"memory.dream.min_batch": 100}), None),
         (json!({MODEL: "claude-opus-5-6"}), Some("claude-opus-5-6")),
     ] {
-        save(&f, &json!({"memory.dream.enabled": true}));
+        save(
+            &f,
+            &json!({"memory.dream.enabled": true, "memory.dream.min_batch": 1}),
+        );
         endpoint.hold("health");
         let ((), ()) = tokio::join!(tick(&f), async {
             endpoint.held().await;

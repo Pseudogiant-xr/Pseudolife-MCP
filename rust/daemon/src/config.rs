@@ -2127,7 +2127,7 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     load_str(&text)
 }
 
-fn load_str(text: &str) -> Result<Config, ConfigError> {
+pub(crate) fn load_str(text: &str) -> Result<Config, ConfigError> {
     let doc = crate::config_io::yaml_load::load_startup(text)
         .map_err(|e| refuse(format!("config.yaml: {e}")))?;
     // `yaml.safe_load(f) or {}`.

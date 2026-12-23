@@ -607,6 +607,20 @@ async fn switching_dreaming_on_over_an_unusable_interval_is_refused() {
     assert!(Arc::ptr_eq(&before, &d.svc.runtime_config()));
     let file = std::fs::read_to_string(d.dir.join("config.yaml")).unwrap();
     assert_eq!(file, yaml);
+    // Broken by hand since the start, which read a good one: the next start
+    // would refuse the file this save leaves. Either switch asks for it.
+    let good = yaml.replace("soon", "60");
+    for switch in ["memory.dream.enabled", "memory.retrieval_log.enabled"] {
+        let by_hand = daemon("interval-by-hand", &good);
+        std::fs::write(by_hand.dir.join("config.yaml"), yaml).unwrap();
+        let (status, answer) = send(&by_hand, "POST", &json!({switch: true})).await;
+        assert_eq!(status, 400, "{switch}: {answer}");
+        let file = std::fs::read_to_string(by_hand.dir.join("config.yaml")).unwrap();
+        assert_eq!(file, yaml, "{switch}");
+        // A save about something else is not held up by it.
+        let (status, answer) = send(&by_hand, "POST", &json!({"memory.top_k": 9})).await;
+        assert_eq!(status, 200, "{switch}: {answer}");
+    }
     // Both in one save, or the number first, are fine.
     let both = json!({"memory.dream.enabled": true, "memory.dream.sweep_interval_seconds": 60});
     let (status, answer) = send(&d, "POST", &both).await;
@@ -627,15 +641,16 @@ fn a_new_schedule_starts_the_overdue_wait_again() {
         (json!({"memory.dream.extractor_model_override": "m"}), false),
     ] {
         let d = daemon("overdue", "");
-        let overdue = |interval: f64| {
+        // Seconds waited so far, by the rule itself: a wait that began long
+        // ago is too long for any interval.
+        let overdue = |ago: f64| {
+            let interval = d.svc.runtime_config().dream.sweep_interval_seconds;
             let mut stall = d.svc.dream_run().stall.lock().unwrap();
-            stall.check_overdue(10, 1, true, interval);
+            stall.check_overdue_since(10, 1, true, interval, ago);
             stall.snapshot().0.is_object()
         };
-        assert!(!overdue(600.0), "the wait begins");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(!overdue(100_000.0), "the wait begins");
         super::write_config(&d.svc, &|_| None, &patch).unwrap();
-        // With no interval at all, any time already waited is too long.
         assert_eq!(overdue(0.0), !anew, "{patch}");
     }
 }

@@ -97,12 +97,14 @@ describe("dreamer card facts", () => {
     const applied = (path: string) => ({ applied: [path], restart_required: [] });
     const model = pickMessage("model", "claude-opus-5", applied(OVERRIDE_PATH), status(), null);
     expect(model).toEqual({
-      text: "Dreamer model saved: from the next dream on, the primary endpoint is asked for claude-opus-5.",
+      text: "Dreamer model saved: from the next dream on, requests to the primary endpoint name claude-opus-5.",
       tone: "ok",
     });
-    expect(pickMessage("model", null, applied(OVERRIDE_PATH), status(), null).text).toMatch(/next dream on, the endpoint's default model/);
-    expect(pickMessage("effort", "low", applied(EFFORT_PATH), status(), null).text).toMatch(/next dream on, .*low effort/);
-    expect(pickMessage("effort", null, applied(EFFORT_PATH), status(), null).text).toMatch(/next dream on, the endpoint's default effort/);
+    expect(pickMessage("model", null, applied(OVERRIDE_PATH), status(), null).text).toMatch(
+      /next dream on, requests to the primary endpoint name the model of the endpoint settings/,
+    );
+    expect(pickMessage("effort", "low", applied(EFFORT_PATH), status(), null).text).toMatch(/next dream on, requests to the primary endpoint ask for low effort/);
+    expect(pickMessage("effort", null, applied(EFFORT_PATH), status(), null).text).toMatch(/next dream on, requests to the primary endpoint name no effort/);
   });
 
   it("names the restart and its command, and promises no dream, when the answer has the path in restart_required", () => {
@@ -129,6 +131,13 @@ describe("dreamer card facts", () => {
     });
   });
 
+  it("never says which endpoint or model will serve: the primary may be down, or answer with another model", () => {
+    for (const value of ["claude-opus-5", null]) {
+      const { text } = pickMessage("model", value, { applied: [OVERRIDE_PATH] }, status({ primary_healthy: false }), null);
+      expect(text).not.toMatch(/extracts with|serves|is asked/);
+    }
+  });
+
   it("says that the fallback runs the dreams while the mode is fallback", () => {
     const m = pickMessage("model", "claude-opus-5", { applied: [OVERRIDE_PATH] }, status({ extractor_mode: "fallback" }), null);
     expect(m.text).toMatch(/dreams run on the fallback/);
@@ -153,7 +162,7 @@ describe("a pick that waits for a daemon restart", () => {
     expect(chosen("model", running, knob())).toBe("claude-opus-5");
     expect(chosen("model", running, undefined)).toBe("claude-opus-5");
     expect(waitingPick("model", running, waiting, container)).toBe(
-      "Saved: claude-opus-5-6. It waits for a daemon restart, and dreams still use claude-opus-5. " +
+      "Saved: claude-opus-5-6. It waits for a daemon restart; until then the daemon runs with claude-opus-5. " +
         "On the daemon's host, run `docker restart pseudolife-mcp-daemon`.",
     );
     expect(waitingPick("model", running, knob(), container)).toBe("");
@@ -162,7 +171,7 @@ describe("a pick that waits for a daemon restart", () => {
 
   it("can be a cleared override", () => {
     const line = waitingPick("model", running, knob({ saved: null }), container);
-    expect(line).toMatch(/^Saved: the endpoint's default model\. /);
+    expect(line).toMatch(/^Saved: no override \(the model of the endpoint settings\)\. /);
     expect(chosen("model", running, knob({ saved: null }))).toBeNull();
   });
 

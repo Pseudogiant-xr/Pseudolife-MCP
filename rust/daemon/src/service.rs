@@ -305,7 +305,7 @@ impl Service {
                 .stall
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .wait_anew();
+                .wait_anew(next.dream.sweep_interval_seconds);
         }
         self.runtime_config.send_replace(Arc::new(next));
     }

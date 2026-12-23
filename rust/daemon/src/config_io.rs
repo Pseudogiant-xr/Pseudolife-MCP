@@ -468,6 +468,11 @@ fn py_lower(s: &str) -> String {
 pub(crate) type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 pub(crate) fn process_env(name: &str) -> Option<String> {
+    // The routes save to this file. A test daemon has a data directory of its
+    // own and must never write to the one of whoever runs the tests.
+    if cfg!(test) && name == "PSEUDOLIFE_MCP_CONFIG" {
+        return None;
+    }
     std::env::var(name).ok()
 }
 
@@ -782,11 +787,13 @@ fn write_config_inner(
         let applied = apply_live(&mut next, &coerced);
         (service, next, applied)
     });
-    if let Some((_, next, _)) = &next
-        && let Some(reason) = crate::config_check::sweep_refusal(next)
+    let text = yaml_dump::safe_dump(&Node::Map(existing));
+    if next.is_some()
+        && coerced
+            .iter()
+            .any(|(path, _)| SWEEP_SWITCHES.contains(path))
+        && let Some(reason) = unusable_interval(next.as_ref().map(|(_, next, _)| next), &text)
     {
-        // Only a save that switches dreaming on gets here: the start refuses
-        // such an interval while dreaming is on, and the next one would.
         return Err(WriteError::Invalid(format!(
             "{reason}; save a number for it first"
         )));
@@ -814,7 +821,6 @@ fn write_config_inner(
         backup = json!(abspath(&path));
     }
 
-    let text = yaml_dump::safe_dump(&Node::Map(existing));
     // Text mode: Windows writes each newline as CRLF.
     #[cfg(windows)]
     let text = text.replace('\n', "\r\n");
@@ -848,6 +854,21 @@ fn write_config_inner(
         "config_path": shown,
         "backup": backup,
     }))
+}
+
+/// The knobs that switch the sweep on.
+const SWEEP_SWITCHES: [&str; 2] = ["memory.dream.enabled", "memory.retrieval_log.enabled"];
+
+/// Why a save that switches the sweep on cannot stand: the interval the
+/// daemon would run with (`next`), or the one it would start with (`text`,
+/// the file as this save writes it), is no number. A start checks the
+/// interval only while a switch is on, so one can lie there unnoticed until
+/// then, from before the start or from a hand edit since. A file with another
+/// fault is not this check's business.
+fn unusable_interval(next: Option<&Config>, text: &str) -> Option<&'static str> {
+    let refusal = crate::config_check::sweep_refusal;
+    next.and_then(refusal)
+        .or_else(|| refusal(&crate::config::load_str(text).ok()?))
 }
 
 /// Set the live knobs of a save in `config`, each as `config::load` reads it

@@ -8,8 +8,13 @@
   running finishes with the settings it started with.
 - **Switching dreaming on or off and its check interval need no restart
   either.** Switched on, dreaming starts with the next check, at most one
-  interval away. Switched off, a dream that is running finishes and none
-  follows.
+  interval away. Switched off, the periodic check starts no further dream or
+  judge, and one that is running finishes. As before, a session that closes
+  and a dream you start yourself do not ask this setting.
+- **The Extractor group says when the environment wins.** While its settings
+  source is `env`, a `PSEUDOLIFE_DREAM_*` variable that is set, as the Docker
+  installs set most of them, overrides the endpoint settings saved there. The
+  Console now says so beside them, in the review and after the save.
 - **Every other setting is marked "restart required"**, because the daemon
   only reads it at its start (31 settings said "live" before; Retrieval,
   Reranker, Cortex and Recall among them). The Console says so before the

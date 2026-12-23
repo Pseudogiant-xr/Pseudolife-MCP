@@ -117,9 +117,14 @@ pub async fn sweep(
     ready: &Arc<Ready>,
     stop: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), String> {
+    // Asked again here: pruning, or the bank's start, came before this.
+    let config = svc.runtime_config();
+    if !config.dream.enabled {
+        return Ok(());
+    }
     // The analyzer's bounded filing pass, before the judges so what it
     // files is eligible for this tick's review. Python lets it raise.
-    let analyzer = super::deep::analyzer_duplicate_tick(&svc.runtime_config().deep_dream, ready)
+    let analyzer = super::deep::analyzer_duplicate_tick(&config.deep_dream, ready)
         .await
         .map_err(|e| error_text(&e))?;
     if analyzer.get("filed").and_then(Value::as_i64).unwrap_or(0) != 0
@@ -173,21 +178,29 @@ pub async fn sweep(
     if super::queue_judges::worth_logging(&candidates) {
         log_value("deep-dream judge_candidates", &Value::Object(candidates));
     }
-    if *stop.borrow() {
-        return Ok(());
-    }
-    // The due mark, the status and the stall tick are one read.
-    let config = svc.runtime_config();
-    if !config.dream.enabled {
-        return Ok(());
-    }
-    // Taken before the status reads whether a pass is due, so a store in
-    // between still counts as one for the stall probe.
-    let due_mark = DueMark::take(ready, &config.dream);
-    let status = super::service::status(ready, &config)
-        .await
-        .map_err(|e| error_text(&e))?;
-    stall_tick(svc, &config.dream, ready, &status, due_mark).await;
+    // Whether a dream is due, and the dream: one snapshot for both, so the
+    // settings that let it start are the ones it runs with.
+    let (config, status) = loop {
+        if *stop.borrow() {
+            return Ok(());
+        }
+        let config = svc.runtime_config();
+        if !config.dream.enabled {
+            return Ok(());
+        }
+        // Taken before the status reads whether a pass is due, so a store in
+        // between still counts as one for the stall probe.
+        let due_mark = DueMark::take(ready, &config.dream);
+        let status = super::service::status(ready, &config)
+            .await
+            .map_err(|e| error_text(&e))?;
+        stall_tick(svc, &config.dream, ready, &status, due_mark).await;
+        // Both wait seconds for health checks. After a save in between, the
+        // question is asked again under the new settings.
+        if Arc::ptr_eq(&config, &svc.runtime_config()) {
+            break (config, status);
+        }
+    };
     if status.get("would_fire").and_then(Value::as_bool) != Some(true)
         || crate::mutants::active("mcp-sweep-no-auto-dream")
     {
@@ -199,12 +212,6 @@ pub async fn sweep(
         );
         return Ok(());
     };
-    // The dream's own snapshot: a model saved while the status waited for its
-    // probes is the one this dream uses.
-    let config = svc.runtime_config();
-    if !config.dream.enabled {
-        return Ok(());
-    }
     // The tick holds the dream itself and drops it when shutdown begins: a
     // model call can take its whole timeout (240 s by default), and
     // `Background::shutdown` waits for this tick. (Not an admitted write
@@ -462,9 +469,9 @@ mod tests {
             // The MCP dream; status, pull and commit.
             ("service.rs", 2),
         ];
-        // The tick: the switch between its steps, the analyzer pass, the deep
-        // tick, the status with the stall tick, the dream; and the dream a
-        // closed session starts.
+        // The tick: the analyzer pass, the deep tick, the switch between two
+        // steps, whether a dream is due and the dream (twice: taken, and
+        // compared after the wait); and the dream a closed session starts.
         const TICKS: usize = 6;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/dream");
         let mut found: Vec<(String, usize)> = std::fs::read_dir(dir)

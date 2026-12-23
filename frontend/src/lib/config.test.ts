@@ -8,6 +8,7 @@ import {
   coerce,
   controlDraft,
   diffRows,
+  environmentNote,
   fmtKnobValue,
   groupAnchor,
   needsRestart,
@@ -292,23 +293,66 @@ describe("save outcome", () => {
   const container: Health = { status: "ok", build: { git_sha: "abc1234", source: "release" } };
 
   it("names what counts now, what waits for a restart, and how to restart", () => {
-    expect(saveMessage({ applied: ["a", "b"], restart_required: [restartK.path] }, groups, container)).toEqual({
+    expect(saveMessage({ applied: ["a", "b"], restart_required: [restartK.path] }, groups, container, {})).toEqual({
       text:
         "Settings saved: 2 in use from now on, 1 waits for a daemon restart (Rerank top n). " +
         "On the daemon's host, run `docker restart pseudolife-mcp-daemon`.",
       tone: "warn",
     });
-    expect(saveMessage({ applied: [], restart_required: ["c", "d"] }, groups, null).text).toMatch(
+    expect(saveMessage({ applied: [], restart_required: ["c", "d"] }, groups, null, {}).text).toMatch(
       /^Settings saved: 2 wait for a daemon restart \(c, d\)\. /,
     );
   });
 
+  describe("while the environment owns the endpoint settings", () => {
+    const at = (path: string, value: unknown): Knob => ({ path, type: "string", restart: false, value });
+    const extractor = (source: string): KnobGroup[] => [
+      {
+        name: "Extractor",
+        knobs: [
+          at("memory.dream.extractor_source", source),
+          at("memory.dream.extractor_model", null),
+          at("memory.dream.extractor_timeout_seconds", 240),
+          at("memory.dream.extractor_model_override", null),
+        ],
+      },
+    ];
+    const save = (source: string, patch: Record<string, unknown>) =>
+      saveMessage({ applied: Object.keys(patch), restart_required: [] }, extractor(source), container, patch).text;
+
+    it("says that a set variable wins, and how to use the saved value", () => {
+      const said = save("env", { "memory.dream.extractor_timeout_seconds": 30 });
+      expect(said).toMatch(/^Settings saved: 1 that the daemon's environment may override .*`PSEUDOLIFE_DREAM_\*` variable that is set still wins/);
+      expect(said).toMatch(/settings source to "config"/i);
+      expect(said).not.toMatch(/in use from now on/);
+    });
+
+    it("goes by the source the same save leaves", () => {
+      const both = { "memory.dream.extractor_model": "m", "memory.dream.extractor_source": "config" };
+      expect(save("env", both)).toBe("Settings saved: 2 in use from now on.");
+      const back = { "memory.dream.extractor_model": "m", "memory.dream.extractor_source": "env" };
+      expect(save("config", back)).toMatch(/still wins/);
+    });
+
+    it("leaves out the settings that count under both sources", () => {
+      expect(save("env", { "memory.dream.extractor_model_override": "m" })).toBe("Settings saved: 1 in use from now on.");
+      expect(save("config", { "memory.dream.extractor_model": "m" })).toBe("Settings saved: 1 in use from now on.");
+    });
+
+    it("says it before the save too", () => {
+      expect(environmentNote(extractor("env"), {})).toMatch(/variable that is set wins/);
+      expect(environmentNote(extractor("config"), {})).toBe("");
+      expect(environmentNote(extractor("env"), { "memory.dream.extractor_source": "config" })).toBe("");
+      expect(environmentNote([], {})).toBe("");
+    });
+  });
+
   it("mentions no restart when none is needed", () => {
-    expect(saveMessage({ applied: ["a"], restart_required: [] }, groups, container)).toEqual({
+    expect(saveMessage({ applied: ["a"], restart_required: [] }, groups, container, {})).toEqual({
       text: "Settings saved: 1 in use from now on.",
       tone: "ok",
     });
-    expect(saveMessage({}, groups, container)).toEqual({ text: "Settings saved.", tone: "ok" });
+    expect(saveMessage({}, groups, container, {})).toEqual({ text: "Settings saved.", tone: "ok" });
   });
 
   it("shows only the backup's file name", () => {

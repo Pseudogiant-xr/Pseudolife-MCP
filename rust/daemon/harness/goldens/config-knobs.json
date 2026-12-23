@@ -300,7 +300,7 @@
     "type": "bool",
     "default": true,
     "restart": false,
-    "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away; switched off, a dream or judge already running finishes and none follows."
+    "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream."
    }
   },
   {
@@ -2051,7 +2051,7 @@
         "type": "bool",
         "default": true,
         "restart": false,
-        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away; switched off, a dream or judge already running finishes and none follows.",
+        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream.",
         "value": false
        },
        {
@@ -3167,7 +3167,7 @@
         "type": "bool",
         "default": true,
         "restart": false,
-        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away; switched off, a dream or judge already running finishes and none follows.",
+        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream.",
         "value": false
        },
        {
@@ -4281,7 +4281,7 @@
         "type": "bool",
         "default": true,
         "restart": false,
-        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away; switched off, a dream or judge already running finishes and none follows.",
+        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream.",
         "value": false
        },
        {
@@ -5395,7 +5395,7 @@
         "type": "bool",
         "default": true,
         "restart": false,
-        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away; switched off, a dream or judge already running finishes and none follows.",
+        "help": "Background MIRAS→cortex consolidation. Switched on, it starts with the next sweep, at most one interval away. Switched off, the sweep starts no further dream or judge; one already running finishes. A session that closes, and a run you start yourself, still dream.",
         "value": false
        },
        {
