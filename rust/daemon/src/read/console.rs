@@ -769,13 +769,14 @@ async fn lessons_and_facts(ready: &Ready) -> Result<(Arc<LessonStore>, Arc<Corte
 /// current lessons sorted by `(task.lower(), aspect.lower())`, the first
 /// `limit`, each annotated for re-verification.
 ///
-/// The annotation reads the facts of the snapshot and, for a name no fact
-/// has, the graph as it is when its statement runs. A write in between can
-/// touch the facts or the graph. Either one alone leaves an answer that was
-/// true at some moment; both within that gap can show or miss one row's
-/// `re_verify` hint until the page is loaded again. Nothing is stored from
-/// this read, and `memory_lesson_search` and the briefing, which agents act
-/// on, still annotate under the lock.
+/// The annotation compares the lessons and the facts of one snapshot
+/// through the graph's names as they are when its statement runs. If the
+/// graph did not change in between, the answer was true at the snapshot's
+/// moment; if only the graph did, at the statement's. If both sides
+/// changed, a row can show or miss its `re_verify` hint until the page is
+/// loaded again. Nothing is stored from this read, and
+/// `memory_lesson_search` and the briefing, which agents act on, still
+/// annotate under the lock.
 async fn lessons_page(ready: &Ready, limit: i64) -> Result<Value, String> {
     let (lessons, cortex) = lessons_and_facts(ready).await?;
     let mut current: Vec<&LessonRecord> = lessons.current_records().collect();
