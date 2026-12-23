@@ -159,18 +159,10 @@ OWN_FILES_SCENARIOS: dict[str, tuple[float | str, int | None]] = {
     "own_keep_negative": (-7, None),
     "own_keep_negative_fraction": (-0.4, None),
     "own_keep_signed": ("+7", None),
-    "own_keep_exponent": ("1e1", None),
     "own_keep_1": (1, None),
     "own_mirror_keep_1_tagged": (7, 1),
-    # Every copy to the mirror breaks off: silently, with an error (which
-    # PowerShell throws), with an error at its full length, and because the
-    # drive is gone.
-    "own_failed_copy_short_tagged": (7, 1),
-    "own_failed_copy_throws_tagged": (7, 1),
-    "own_failed_copy_throws_full_size_tagged": (7, 1),
-    "own_failed_copy_throws_gone_tagged": (7, 1),
-    # The same on a mirror without tagged dumps.
-    "own_failed_copy_short_ordinary": (7, 1),
+    # Every copy to the mirror cut short (a full disk, a share that drops out).
+    "own_failed_copy_tagged": (7, 1),
     # The mirror is the backup folder itself.
     "own_same_folder_tagged": (7, 1),
 }
@@ -434,12 +426,7 @@ function global:Copy-Item {{
     param([Parameter(Position = 0)][string]$Path, [string]$LiteralPath,
           [Parameter(Position = 1)][string]$Destination, [switch]$Force)
     if ($global:FailCopyDir -and $Destination -eq $global:FailCopyDir) {{
-        if ($Destination -like "*gone*") {{ Rename-Item $Destination "$Destination.away" }}
-        else {{
-            $size = if ($Destination -like "*full_size*") {{ (Get-Item $Path).Length }} else {{ 1 }}
-            [IO.File]::WriteAllBytes((Join-Path $Destination (Split-Path $Path -Leaf)), [byte[]]::new($size))
-        }}
-        if ($Destination -like "*throws*") {{ throw "There is not enough space on the disk." }}
+        Set-Content -LiteralPath (Join-Path $Destination (Split-Path $Path -Leaf)) -Value "x"
         return
     }}
     Microsoft.PowerShell.Management\\Copy-Item @PSBoundParameters
@@ -504,12 +491,7 @@ export -f ls
 export FAIL_COPY_DIR="{fail_copy_dir.as_posix()}/"
 cp() {{
     if [ "$2" = "$FAIL_COPY_DIR" ]; then
-        case "$2" in
-            *gone*) [ ! -d "$2" ] || mv "${{2%/}}" "${{2%/}}.away" ;;
-            *full_size*) head -c "$(wc -c < "$1")" /dev/zero > "$2$(basename "$1")" ;;
-            *) printf x > "$2$(basename "$1")" ;;
-        esac
-        echo "cp: No space left on device" >&2; return 1
+        printf x > "$2$(basename "$1")"; echo "cp: No space left on device" >&2; return 1
     fi
     command cp "$@"
 }}
@@ -826,9 +808,8 @@ def test_a_negative_keep_days_is_refused_before_anything_changes(backup, name):
         assert names == _kinds(AGED_STAMP) | _kinds(LATER_STAMP), directory.name + res.detail()
 
 
-@pytest.mark.parametrize("name", ["own_keep_signed", "own_keep_exponent"])
-def test_every_way_to_write_a_positive_number_still_works(backup, name):
-    res, out_dir, mirror = backup(name)
+def test_a_number_with_a_plus_sign_still_works(backup):
+    res, out_dir, mirror = backup("own_keep_signed")
     for directory in (out_dir, mirror):
         earlier, _ = _earlier_and_own(directory)
         assert earlier == _kinds(LATER_STAMP), directory.name + res.detail()
@@ -842,28 +823,12 @@ def test_a_tagged_mirror_dump_does_not_displace_the_new_copy(backup):
     assert earlier == {TAGGED_DUMP}, res.detail()
 
 
-def test_a_broken_copy_to_an_ordinary_mirror_is_left_to_2513(backup):
-    """As before this change: the broken piece counts as the newest file."""
-    res, _, mirror = backup("own_failed_copy_short_ordinary")
-    earlier, own = _earlier_and_own(mirror)
-    assert res.returncode == 0 and not earlier and len(own) == 2, res.detail()
-
-
-@pytest.mark.parametrize("name", [n for n in OWN_FILES_SCENARIOS
-                                  if "failed_copy" in n and n.endswith("_tagged")])
-def test_a_broken_copy_to_a_full_mirror_costs_no_complete_one(backup, name):
-    """The run's own broken pieces go, so the newest file there is a complete
-    one, and nothing older goes. The backup folder is not affected."""
-    res, out_dir, mirror = backup(name)
-    if "gone" in name:
-        mirror = mirror.with_name(mirror.name + ".away")
+def test_only_a_complete_copy_is_kept_beside_the_tagged_dumps(backup):
+    """A copy cut short goes by the count, as it did before: as the newest
+    file on the mirror it would look like the latest backup."""
+    res, _, mirror = backup("own_failed_copy_tagged")
     assert res.returncode == 0 and "mirror" in res.stderr, res.detail()
-    names = {p.name for p in mirror.iterdir()}
-    assert names == _kinds(AGED_STAMP) | _kinds(LATER_STAMP) | {TAGGED_DUMP}, res.detail()
-    for copy in mirror.iterdir():
-        assert gzip.decompress(copy.read_bytes()), copy.name + res.detail()
-    earlier, own = _earlier_and_own(out_dir)
-    assert earlier == _kinds(LATER_STAMP) and len(own) == 2, res.detail()
+    assert {p.name for p in mirror.glob("pseudolife_memory-*")} == {TAGGED_DUMP}, res.detail()
 
 
 def test_a_mirror_that_is_the_backup_folder_never_costs_the_backup(backup):

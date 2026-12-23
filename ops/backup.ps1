@@ -304,15 +304,7 @@ if ($rotation -ne "held") {
 # manifest (last, so a manifest never lands without its dump). A held gate
 # still copies — it only skips the pruning.
 if ($MirrorDir) {
-    # Whether N tagged names, which sort above a date, push one of this run's
-    # copies out of the count.
-    function Test-PushedOut {
-        $MirrorKeep -gt 0 -and [bool]("pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz", "pseudolife_manifest-*.json" |
-            ForEach-Object { Get-ChildItem $MirrorDir -Filter $_ | Sort-Object Name -Descending | Select-Object -Skip $MirrorKeep } |
-            Where-Object { $_.Name -like $own })
-    }
-    $mirrored = $true
-    $kept = @() # the names of this run's complete copies
+    $kept = @() # this run's complete copies, which the rotation below leaves alone
     try {
         New-Item -ItemType Directory -Force -Path $MirrorDir | Out-Null
         $artifacts = @($out)
@@ -326,10 +318,9 @@ if ($MirrorDir) {
                 $kept += Split-Path $a -Leaf
             } else {
                 Write-Warning "mirror copy missing or size mismatch: $m"
-                $mirrored = $false
             }
         }
-        if ($rotation -ne "held" -and ($mirrored -or -not (Test-PushedOut))) {
+        if ($rotation -ne "held") {
             foreach ($pat in "pseudolife_memory-*.sql.gz", "pseudolife_state-*.tgz",
                              "pseudolife_manifest-*.json") {
                 if ($MirrorKeep -gt 0) {
@@ -346,22 +337,6 @@ if ($MirrorDir) {
         }
     } catch {
         Write-Warning "backup mirror failed (primary backup is safe): $_"
-        $mirrored = $false
-    }
-    if (-not $mirrored) {
-        # Only this run's broken pieces go, so that none is the newest file
-        # there; nothing older, which may be the last complete copy. By
-        # content; a file that cannot be read stays.
-        try {
-            if ((Test-Path $MirrorDir) -and (Test-PushedOut)) {
-                foreach ($a in $artifacts) {
-                    $m = Join-Path $MirrorDir (Split-Path $a -Leaf)
-                    if ((Test-Path $m) -and (Get-FileHash $m).Hash -ne (Get-FileHash $a).Hash) { Remove-Item $m -Force }
-                }
-            }
-        } catch {
-            Write-Warning "could not look for a broken copy on the mirror: $_"
-        }
     }
 }
 

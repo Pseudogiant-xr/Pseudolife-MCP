@@ -293,21 +293,12 @@ fi
 # manifest (last, so a manifest never lands without its dump). A held gate
 # still copies — it only skips the pruning.
 if [ -n "$MIRROR_DIR" ]; then
-    mirror_one() { # $1 = artifact path; returns non-zero on copy/verify failure
-        cp "$1" "$MIRROR_DIR/" 2>/dev/null \
-            && [ "$(wc -c < "$MIRROR_DIR/$(basename "$1")")" -eq "$(wc -c < "$1")" ] \
-            && echo "Mirrored to $MIRROR_DIR/$(basename "$1")"
+    whole() { # $1 = artifact path; whether its mirror copy has its size
+        [ "$(wc -c < "$MIRROR_DIR/$(basename "$1")")" -eq "$(wc -c < "$1")" ]
     }
-    # Whether N tagged names, which sort above a date, push one of this run's
-    # copies out of the count.
-    pushed_out() {
-        [ "$MIRROR_KEEP" -gt 0 ] || return 1
-        for a in "$out" "$state_out" "$manifest_out"; do
-            n="$(basename "$a")"
-            ! ls -1 "$MIRROR_DIR" | grep "^${n%%-*}-.*\.${n#*.}$" | sort -r | tail -n +$((MIRROR_KEEP + 1)) \
-                | grep -xF "$n" > /dev/null || return 0
-        done
-        return 1
+    mirror_one() { # $1 = artifact path; returns non-zero on copy/verify failure
+        cp "$1" "$MIRROR_DIR/" 2>/dev/null && whole "$1" \
+            && echo "Mirrored to $MIRROR_DIR/$(basename "$1")"
     }
     mirror_ok=1
     if mkdir -p "$MIRROR_DIR" 2>/dev/null; then
@@ -316,21 +307,15 @@ if [ -n "$MIRROR_DIR" ]; then
             mirror_one "$state_out" || mirror_ok=0
         fi
         mirror_one "$manifest_out" || mirror_ok=0
-        if [ "$mirror_ok" -eq 0 ] && pushed_out; then
-            # Only this run's broken pieces go, so that none is the newest file
-            # there; nothing older, which may be the last complete copy. By
-            # content: 1 means different, 2 a file that cannot be read.
-            for a in "$out" "$state_out" "$manifest_out"; do
-                rc=0; cmp -s "$a" "$MIRROR_DIR/$(basename "$a")" || rc=$?
-                [ "$rc" -ne 1 ] || rm -f "$MIRROR_DIR/$(basename "$a")" || true
-            done
-        elif [ "$rotation" != held ]; then
+        if [ "$rotation" != held ]; then
             for pat in 'pseudolife_memory-.*\.sql\.gz' 'pseudolife_state-.*\.tgz' 'pseudolife_manifest-.*\.json'; do
                 if [ "$MIRROR_KEEP" -gt 0 ]; then
                     ls -1 "$MIRROR_DIR" | grep -E "^$pat$" | sort -r \
                         | tail -n +$((MIRROR_KEEP + 1)) | while IFS= read -r f; do
+                            # This run's complete copy stays. Not told by cp: with
+                            # the backup folder as the mirror, cp fails.
                             # shellcheck disable=SC2254  # $own is a pattern
-                            case "$f" in $own) continue ;; esac
+                            case "$f" in $own) if whole "$OUT_DIR/$f"; then continue; fi ;; esac
                             rm -f "$MIRROR_DIR/$f"
                         done || true
                 fi
