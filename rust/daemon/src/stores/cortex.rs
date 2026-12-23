@@ -632,11 +632,15 @@ const NOTE_FORGOTTEN: &str = "forgotten source entry ";
 /// the bank and not superseded.
 ///
 /// In doubt the fact stays forgotten, since a link holds only a name and a
-/// note. It counts under the fact's own name of today only, and not when a
-/// row of another entity stands under that name, whose note it may be. Nor
-/// does it bring back a record someone removed or rejected, or replaced by
-/// another value (at each start those versions set the older of two current
-/// rows aside as replaced by the same value, which nobody did).
+/// note. It counts under the fact's own slot name of today only, and not when
+/// a row of another slot stands under that name, whose note it may be. The
+/// Python daemon cannot have written such a row: a fact it stored under
+/// another name has a character in today's name that its fold never leaves
+/// in one. Another build's fold may.
+///
+/// Nor does a link bring back a record someone removed or rejected, or
+/// replaced by another value (at each start those versions set the older of
+/// two current rows aside as replaced by the same value, which nobody did).
 async fn still_linked(client: &Client, records: &[CortexRecord]) -> Result<HashMap<usize, f64>> {
     fn key(r: &CortexRecord) -> (&str, &str, &str, &str, u64) {
         let at = r.asserted_at.to_bits();
@@ -660,9 +664,8 @@ async fn still_linked(client: &Client, records: &[CortexRecord]) -> Result<HashM
         let (true, Some(at)) = (r.status == "current", retired.get(&key(r))) else {
             continue;
         };
-        let own = r.entity_norm == r.key.0 && r.attribute_norm == r.key.1;
-        let shared = |o: &CortexRecord| o.entity_norm == r.key.0 && o.key.0 != r.key.0;
-        if !own || records.iter().any(shared) {
+        let here = |o: &CortexRecord| o.entity_norm == r.key.0 && o.attribute_norm == r.key.1;
+        if !here(r) || records.iter().any(|o| here(o) && o.key != r.key) {
             continue;
         }
         let live = client
