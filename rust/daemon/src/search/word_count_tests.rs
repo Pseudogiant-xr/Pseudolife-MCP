@@ -4,7 +4,7 @@
 use super::*;
 use crate::bank::Entry;
 use crate::note_text::tests::SPLITS;
-use crate::store::gate_tests::{Fixture, call, open};
+use crate::store::gate_tests::{Fixture, Who, call, open, try_call_as};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 
@@ -360,7 +360,7 @@ async fn every_search_between_changes_answers_like_a_fresh_bank() {
                 assert_eq!(out["stored"], true, "{out}");
             }
             "correction" => {
-                let args = json!({"entry_ids": [r.pick(&live)], "new_text": text});
+                let args = json!({"entry_id": r.pick(&live), "new_text": text});
                 let out = call(&f.app, "memory_supersede", args).await;
                 assert_eq!(out["superseded_count"], 1, "{out}");
             }
@@ -379,11 +379,14 @@ async fn every_search_between_changes_answers_like_a_fresh_bank() {
                     "evidence_packet_sha256": sha("evidence"), "reviewer_ids": ["reviewer"],
                     "reason": "word counts",
                 });
-                let out = call(&f.app, "memory_reinstate", args).await;
+                // Refused to a caller without a name of its own.
+                let out = try_call_as("reviewer", &f.app, "memory_reinstate", args, Who::default())
+                    .await
+                    .unwrap();
                 assert_eq!(out["action"], "reinstated", "{out}");
             }
             "forget" => {
-                let args = json!({"text": was[r.below(was.len())].1});
+                let args = json!({"scope": "memory", "text": was[r.below(was.len())].1});
                 let out = call(&f.app, "memory_forget", args).await;
                 assert_eq!(out["deleted_count"], 1, "{out}");
             }
