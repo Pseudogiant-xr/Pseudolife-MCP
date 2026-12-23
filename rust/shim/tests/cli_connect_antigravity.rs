@@ -1,0 +1,1106 @@
+//! `connect` with Google Antigravity's entry, end to end: the real binary, a
+//! throwaway home, the installer's own step for the entry, and stand-in
+//! daemons that record which token reached which address.
+mod common;
+
+use common::cli::cleared_command;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+use std::sync::{Arc, Mutex};
+
+const URL: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
+const FILE: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
+const SERVER: &str = "pseudolife-memory";
+
+/// `connect --yes` re-points a Windows User-scope daemon URL it finds and
+/// re-creates an unattended-update scheduled task it finds, and these tests
+/// run the real binary against the real registry and Task Scheduler: never
+/// on a host that has either.
+fn refuse_a_host_with_a_user_scope_url() {
+    #[cfg(windows)]
+    {
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let found = |program: &str, args: &[&str]| {
+            std::process::Command::new(system.join(program))
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        for key in [
+            r"HKCU\Environment",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        ] {
+            assert!(
+                !found("reg.exe", &["query", key, "/v", URL]),
+                "this host sets {URL} in {key}; these runs need a host without it"
+            );
+        }
+        for task in ["Pseudolife Unattended Update", "Pseudolife Client Update"] {
+            assert!(
+                !found("schtasks.exe", &["/Query", "/TN", task]),
+                "this host has the scheduled task '{task}'; these runs need a host without one"
+            );
+        }
+    }
+}
+
+type Seen = Arc<Mutex<Vec<(String, String)>>>;
+type Hook = Box<dyn FnMut() + Send>;
+
+/// A daemon that accepts `tokens` and answers connect's whole verification.
+struct Daemon {
+    url: String,
+    /// Each request's path, with the token it carried.
+    seen: Seen,
+    /// Runs at the board check, connect's last request before it writes.
+    before_write: Arc<Mutex<Option<Hook>>>,
+}
+
+fn answer(id: &Value, method: &str) -> Value {
+    let result = match method {
+        "initialize" => json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {"listChanged": false}},
+            "serverInfo": {"name": "pseudolife-memory", "version": "0.0.0-fixture"},
+            "instructions": "Fixture daemon instructions.",
+        }),
+        "tools/list" => json!({"tools": [
+            {"name": "memory_search", "description": "Search.", "inputSchema": {"type": "object"}},
+        ]}),
+        _ => json!({}),
+    };
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+impl Daemon {
+    fn start(auth: bool, tokens: &[&str]) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Seen::default();
+        let before_write = Arc::new(Mutex::new(None::<Hook>));
+        let accepted: Arc<Vec<String>> = Arc::new(tokens.iter().map(|t| (*t).to_owned()).collect());
+        let (record, hook) = (seen.clone(), before_write.clone());
+        let paired = Arc::new(Mutex::new(None));
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                let (record, hook, accepted) = (record.clone(), hook.clone(), accepted.clone());
+                let paired = paired.clone();
+                std::thread::spawn(move || {
+                    let _ = Self::serve(stream, auth, &accepted, &paired, &record, &hook);
+                });
+            }
+        });
+        Self {
+            url,
+            seen,
+            before_write,
+        }
+    }
+
+    fn serve(
+        mut stream: std::net::TcpStream,
+        auth: bool,
+        accepted: &[String],
+        paired: &Mutex<Option<String>>,
+        record: &Seen,
+        hook: &Mutex<Option<Hook>>,
+    ) -> std::io::Result<()> {
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let mut parts = line.split_whitespace().map(str::to_owned);
+        let method = parts.next().unwrap_or_default();
+        let path = parts.next().unwrap_or_default();
+        let (mut length, mut token) = (0, String::new());
+        loop {
+            let mut header = String::new();
+            if reader.read_line(&mut header)? == 0 || header.trim_end().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = header.trim_end().split_once(':') {
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.trim().parse().unwrap_or(0),
+                    "authorization" => {
+                        token = value.trim().trim_start_matches("Bearer ").to_owned();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        record.lock().unwrap().push((path.clone(), token.clone()));
+        let hash: String = Sha256::digest(token.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let allowed =
+            !auth || accepted.contains(&token) || paired.lock().unwrap().as_ref() == Some(&hash);
+        let mut extra = "";
+        let (status, body) = if path == "/health" {
+            let health = json!({"status": "ok", "auth": auth, "version": "0.0.0-fixture"});
+            (200, health.to_string())
+        } else if path.starts_with("/api/hook/coordination-start") {
+            if let Some(hook) = hook.lock().unwrap().as_mut() {
+                hook();
+            }
+            extra = "x-pl-board: on\r\n";
+            (200, "check-in".to_owned())
+        } else if path == "/api/pair" {
+            let text = String::from_utf8_lossy(&body);
+            *paired.lock().unwrap() = text.split('"').nth(7).map(str::to_owned);
+            let answer = json!({"principal": "laptop", "tier": "writer", "bank": "b1"});
+            (200, answer.to_string())
+        } else if !allowed {
+            (401, json!({"error": "unauthorized"}).to_string())
+        } else if path.starts_with("/api/episode") {
+            (200, json!({"episodes": []}).to_string())
+        } else if path.starts_with("/mcp") && method == "POST" {
+            let message: Value = serde_json::from_slice(&body).unwrap_or_default();
+            extra = "mcp-session-id: fixture\r\n";
+            match (message.get("id"), message["method"].as_str()) {
+                (Some(id), Some(method)) => (200, answer(id, method).to_string()),
+                _ => (202, String::new()),
+            }
+        } else {
+            (405, String::new())
+        };
+        write!(
+            stream,
+            "HTTP/1.1 {status} X\r\n{extra}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// The same daemon, by an address connect takes for another machine's.
+    fn away(&self) -> String {
+        let host = if cfg!(windows) { "localhost." } else { "127.1" };
+        self.url.replace("127.0.0.1", host)
+    }
+
+    /// Every token this address was ever sent.
+    fn tokens(&self) -> Vec<String> {
+        let mut found: Vec<String> = self
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, token)| token.clone())
+            .filter(|token| !token.is_empty())
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    }
+
+    fn requests(&self) -> usize {
+        self.seen.lock().unwrap().len()
+    }
+}
+
+struct Home(PathBuf);
+impl Home {
+    fn new() -> Self {
+        refuse_a_host_with_a_user_scope_url();
+        let path = std::env::temp_dir().join(format!("connect-ag-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(path.join("cwd")).unwrap();
+        // Windows and macOS spell their temporary folder through links.
+        let path = std::fs::canonicalize(&path).unwrap();
+        let shown = path.to_str().unwrap();
+        Self(PathBuf::from(shown.strip_prefix(r"\\?\").unwrap_or(shown)))
+    }
+
+    /// A home with Antigravity in it.
+    fn with_antigravity() -> Self {
+        let home = Self::new();
+        std::fs::create_dir_all(home.config().parent().unwrap()).unwrap();
+        home
+    }
+
+    fn run(&self, args: &[&str], stdin: &str) -> Output {
+        let mut command = cleared_command(Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")));
+        let home = &self.0;
+        let mut child = command
+            .current_dir(home.join("cwd"))
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("APPDATA", home.join("AppData").join("Roaming"))
+            .env("LOCALAPPDATA", home.join("AppData").join("Local"))
+            .env("CODEX_HOME", home.join(".codex"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_DATA_HOME", home.join(".local").join("share"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+
+    fn connect(&self, url: &str, args: &[&str]) -> Output {
+        let mut argv = vec!["connect", url];
+        argv.extend(args);
+        self.run(&argv, "")
+    }
+
+    fn launcher(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.0
+                .join("AppData")
+                .join("Local")
+                .join("pseudolife-mcp")
+                .join("bin")
+                .join("pseudolife-mcp.exe")
+        } else {
+            self.0
+                .join(".local/share/pseudolife-mcp/bin/pseudolife-mcp")
+        }
+    }
+
+    fn config(&self) -> PathBuf {
+        self.0
+            .join(".gemini")
+            .join("config")
+            .join("mcp_config.json")
+    }
+
+    /// A private token file, written by the installer's own step.
+    fn token(&self, name: &str, token: &str) -> String {
+        let path = self.0.join(".pseudolife-mcp").join(name);
+        let shown = path.to_str().unwrap().to_owned();
+        let args = [
+            "installer",
+            "credentials",
+            "write-token-file",
+            "--path",
+            &shown,
+        ];
+        let output = self.run(&args, token);
+        assert!(output.status.success(), "{output:?}");
+        shown
+    }
+
+    /// The installer's own Antigravity step.
+    fn install(&self, url: &str, file: &str) {
+        let (config, launcher) = (self.config(), self.launcher());
+        let output = self.run(
+            &[
+                "installer",
+                "credentials",
+                "antigravity",
+                "--config",
+                config.to_str().unwrap(),
+                "--command",
+                launcher.to_str().unwrap(),
+                "--daemon-url",
+                url,
+                "--token-file",
+                file,
+            ],
+            "",
+        );
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    /// Another client's registration in `file`, below the home folder.
+    fn register(&self, file: &str, url: &str, token: &str) -> PathBuf {
+        let path = self.0.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let entry = json!({"command": self.launcher(), "env": {URL: url, FILE: token, "PSEUDOLIFE_MCP_NO_SPAWN": "1"}});
+        std::fs::write(&path, json!({"mcpServers": {SERVER: entry}}).to_string()).unwrap();
+        path
+    }
+
+    fn claude(&self, url: &str, token: &str) -> PathBuf {
+        self.register(".claude.json", url, token)
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.config()).unwrap()).unwrap()
+    }
+
+    fn entry(&self) -> Value {
+        self.json()["mcpServers"][SERVER].clone()
+    }
+
+    fn write_entry(&self, entry: &Value) -> Vec<u8> {
+        let other = json!({"command": "other", "disabled": true, "n": 7});
+        let text =
+            json!({"mcpServers": {"other": other, SERVER: entry}, "x": [1, 2.50]}).to_string();
+        std::fs::write(self.config(), &text).unwrap();
+        text.into_bytes()
+    }
+
+    /// Every file but the locks and backups a run may leave.
+    fn tree(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        fn walk(dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, out);
+                } else if !path.to_string_lossy().ends_with(".lock") {
+                    out.insert(path.clone(), std::fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(&self.0, &mut out);
+        out
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn out(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+}
+fn err(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).replace("\r\n", "\n")
+}
+#[track_caller]
+fn exits(output: &Output, code: i32) {
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "\nstdout: {}\nstderr: {}",
+        out(output),
+        err(output)
+    );
+}
+
+fn pair(entry: &Value) -> (&str, &str) {
+    (
+        entry["env"][URL].as_str().unwrap_or("(unset)"),
+        entry["env"][FILE].as_str().unwrap_or("(unset)"),
+    )
+}
+
+#[test]
+fn the_installers_entry_follows_the_other_clients_with_its_own_token() {
+    let home = Home::with_antigravity();
+    let (old, new) = (
+        Daemon::start(true, &["claude", "gravity"]),
+        Daemon::start(true, &["claude", "gravity"]),
+    );
+    let claude = home.token("claude.token", "claude");
+    let own = home.token("own.token", "gravity");
+    std::fs::write(
+        home.config(),
+        r#"{"mcpServers": {"other": {"command": "other", "env": {"K": "v"}, "n": 1.50}}, "x": [1]}"#,
+    )
+    .unwrap();
+    home.install(&old.url, &own);
+    let config = home.claude(&old.url, &claude);
+    let others = home.json()["mcpServers"]["other"].clone();
+    let before = home.tree();
+
+    let plan = home.connect(&new.url, &["--dry-run"]);
+    exits(&plan, 0);
+    assert!(
+        out(&plan).contains(&format!(
+            "  change   antigravity registration: {} [{SERVER}]\n             {URL}: {} -> {}\n",
+            home.config().display(),
+            old.url,
+            new.url
+        )),
+        "{}",
+        out(&plan)
+    );
+    assert_eq!(home.tree(), before);
+    assert!(new.tokens().is_empty());
+
+    // Unattended without --yes: nothing is asked and nothing is written.
+    let unconfirmed = home.connect(&new.url, &[]);
+    exits(&unconfirmed, 2);
+    assert_eq!(home.tree(), before);
+
+    let applied = home.connect(&new.url, &["--yes"]);
+    exits(&applied, 0);
+    assert!(
+        out(&applied).contains("restart Google Antigravity"),
+        "{}",
+        out(&applied)
+    );
+    assert_eq!(pair(&home.entry()), (new.url.as_str(), own.as_str()));
+    assert_eq!(home.json()["mcpServers"]["other"], others);
+    assert_eq!(home.json()["x"], json!([1]));
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains(&format!("\"{}\"", new.url))
+    );
+    assert_eq!(new.tokens(), ["claude", "gravity"]);
+    // No token went back to the address the machine left.
+    assert_eq!(old.requests(), 0);
+
+    let after = home.tree();
+    let again = home.connect(&new.url, &["--yes"]);
+    exits(&again, 0);
+    assert!(
+        out(&again).ends_with(&format!(
+            "every place already names {}; nothing to write\n",
+            new.url
+        )),
+        "{}",
+        out(&again)
+    );
+    assert_eq!(home.tree(), after);
+
+    // The entry connect wrote is still the installer's own: a rerun of the
+    // installer's step changes nothing, and the way back works.
+    home.install(&new.url, &own);
+    assert_eq!(pair(&home.entry()), (new.url.as_str(), own.as_str()));
+    exits(&home.connect(&old.url, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (old.url.as_str(), own.as_str()));
+}
+
+#[test]
+fn a_token_the_new_bank_refuses_leaves_the_old_pair_and_the_others_move() {
+    let home = Home::with_antigravity();
+    let (old, new) = (
+        Daemon::start(true, &["claude", "gravity"]),
+        Daemon::start(true, &["claude"]),
+    );
+    let claude = home.token("claude.token", "claude");
+    let own = home.token("own.token", "gravity");
+    home.install(&old.url, &own);
+    let config = home.claude(&old.url, &claude);
+    let before = std::fs::read(home.config()).unwrap();
+
+    let applied = home.connect(&new.url, &["--yes"]);
+    exits(&applied, 5);
+    let told = err(&applied);
+    assert!(
+        told.contains(&format!(
+            "connect: Google Antigravity was not re-pointed and still names {} (the daemon at {} refused token file {own}",
+            old.url, new.url
+        )) && told.contains(&format!(
+            "pseudolife-mcp connect {} --read-code --client antigravity (",
+            new.url
+        )),
+        "{told}"
+    );
+    assert_eq!(told.matches("Google Antigravity").count(), 1, "{told}");
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains(&format!("\"{}\"", new.url))
+    );
+    // The report a move reads carries the same line, once, in the row.
+    home.claude(&old.url, &claude);
+    let report = home.connect(&new.url, &["--yes", "--json"]);
+    exits(&report, 5);
+    let report: Value = serde_json::from_slice(&report.stdout).unwrap();
+    let row = report["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["client"] == "antigravity")
+        .unwrap();
+    assert_eq!(row["state"], "manual");
+    assert_eq!(row["detail"], report["error"]);
+
+    // The command it names finishes the job, and asked alone about the
+    // entry's own token connect refuses with nothing written.
+    let alone = home.connect(&new.url, &["--client", "antigravity", "--yes"]);
+    exits(&alone, 4);
+    assert!(err(&alone).contains("Nothing was written"), "{alone:?}");
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    let args = ["--client", "antigravity", "--token-file", &claude, "--yes"];
+    exits(&home.connect(&new.url, &args), 0);
+    assert_eq!(pair(&home.entry()), (new.url.as_str(), claude.as_str()));
+}
+
+#[test]
+fn an_entry_that_is_not_the_installers_is_left_as_it_is_and_its_token_stays_home() {
+    let (old, other, new) = (
+        Daemon::start(true, &["claude"]),
+        Daemon::start(true, &["gravity"]),
+        Daemon::start(true, &["claude"]),
+    );
+    let customise: [(&str, fn(&mut Value)); 6] = [
+        ("an argument", |e| e["args"] = json!(["--verbose"])),
+        ("another command", |e| e["command"] = json!("/opt/mine")),
+        ("a client setting", |e| e["disabled"] = json!(false)),
+        ("an environment setting", |e| e["env"]["MINE"] = json!("1")),
+        ("a literal token", |e| {
+            e["env"]["PSEUDOLIFE_MCP_TOKEN"] = json!("literal")
+        }),
+        // Exactly the installer's form, but no installer wrote this pair.
+        ("a hand-edited address", |e| {
+            e["env"][URL] = json!("http://127.0.0.1:9")
+        }),
+    ];
+    for (what, change) in customise {
+        let home = Home::with_antigravity();
+        let claude = home.token("claude.token", "claude");
+        let own = home.token("own.token", "gravity");
+        home.install(&old.url, &own);
+        let mut entry = home.entry();
+        change(&mut entry);
+        let before = home.write_entry(&entry);
+        let config = home.claude(&old.url, &claude);
+        let applied = home.connect(&new.url, &["--yes"]);
+        exits(&applied, 0);
+        let told = out(&applied);
+        assert_eq!(
+            told.matches("manual   antigravity registration").count(),
+            1,
+            "{what}: {told}"
+        );
+        assert_eq!(std::fs::read(home.config()).unwrap(), before, "{what}");
+        assert!(
+            std::fs::read_to_string(&config)
+                .unwrap()
+                .contains(&format!("\"{}\"", new.url))
+        );
+        if what != "a hand-edited address" {
+            // Naming the client and giving a token changes nothing about a
+            // customised entry.
+            let args = ["--client", "antigravity", "--token-file", &claude, "--yes"];
+            exits(&home.connect(&new.url, &args), 3);
+            assert_eq!(std::fs::read(home.config()).unwrap(), before, "{what}");
+        }
+    }
+    // An installer's entry for a third bank, which nobody asked to leave.
+    let home = Home::with_antigravity();
+    let claude = home.token("claude.token", "claude");
+    let own = home.token("own.token", "gravity");
+    home.install(&other.url, &own);
+    home.claude(&old.url, &claude);
+    let before = std::fs::read(home.config()).unwrap();
+    for _ in 0..2 {
+        let applied = home.connect(&new.url, &["--yes"]);
+        exits(&applied, 0);
+        assert!(
+            out(&applied).contains(&format!(
+                "it names {}, which no other registration here names",
+                other.url
+            )),
+            "{applied:?}"
+        );
+        assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    }
+    assert_eq!(new.tokens(), ["claude"]);
+    assert_eq!(old.requests() + other.requests(), 0);
+}
+
+#[test]
+fn a_customised_entry_that_already_names_the_bank_needs_nothing() {
+    let home = Home::with_antigravity();
+    let bank = Daemon::start(true, &["claude"]);
+    let before = home.write_entry(
+        &json!({"command": "/opt/mine", "args": ["x"], "env": {URL: bank.url, FILE: "/t"}}),
+    );
+    let applied = home.connect(&bank.url, &["--yes"]);
+    exits(&applied, 0);
+    assert!(
+        out(&applied).contains("  current  antigravity registration"),
+        "{applied:?}"
+    );
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+}
+
+#[test]
+fn a_given_token_and_the_address_change_together() {
+    let home = Home::with_antigravity();
+    let (old, new) = (
+        Daemon::start(true, &["claude", "gravity"]),
+        Daemon::start(true, &["fresh"]),
+    );
+    let claude = home.token("claude.token", "claude");
+    let own = home.token("own.token", "gravity");
+    let fresh = home.token("fresh.token", "fresh");
+    home.install(&old.url, &own);
+    home.claude(&old.url, &claude);
+    exits(
+        &home.connect(&new.url, &["--token-file", &fresh, "--yes"]),
+        0,
+    );
+    assert_eq!(pair(&home.entry()), (new.url.as_str(), fresh.as_str()));
+    assert_eq!(new.tokens(), ["fresh"]);
+
+    // The same address with a new token, as pairing again gives it.
+    let again = Home::with_antigravity();
+    let old_file = again.token("own.token", "gravity");
+    let new_file = again.token("fresh.token", "fresh");
+    again.install(&new.url, &old_file);
+    exits(
+        &again.connect(&new.url, &["--token-file", &new_file, "--yes"]),
+        0,
+    );
+    assert_eq!(pair(&again.entry()), (new.url.as_str(), new_file.as_str()));
+    // The old file keeps its token: a late save may name it again.
+    assert_eq!(std::fs::read_to_string(&old_file).unwrap(), "gravity");
+    assert_eq!(new.tokens(), ["fresh"]);
+}
+
+#[test]
+fn another_clients_refusal_leaves_antigravity_untouched() {
+    let home = Home::with_antigravity();
+    let (old, new) = (
+        Daemon::start(true, &["claude", "gravity"]),
+        Daemon::start(true, &["gravity"]),
+    );
+    let claude = home.token("claude.token", "claude");
+    let own = home.token("own.token", "gravity");
+    home.install(&old.url, &own);
+    home.claude(&old.url, &claude);
+    let before = home.tree();
+    exits(&home.connect(&new.url, &["--yes"]), 4);
+    assert_eq!(home.tree(), before);
+}
+
+/// A later client's write fails after an earlier one was written: the
+/// rollback leaves Antigravity's file as if it had never been considered.
+#[cfg(unix)]
+#[test]
+fn a_rollback_of_the_others_never_meets_an_antigravity_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::with_antigravity();
+    let new = Daemon::start(true, &["claude", "gravity"]);
+    let claude = home.token("claude.token", "claude");
+    let own = home.token("own.token", "gravity");
+    home.install("http://127.0.0.1:9", &own);
+    let config = home.claude("http://127.0.0.1:9", &claude);
+    let gemini = home.register(".gemini/settings.json", "http://127.0.0.1:9", &claude);
+    let before = [&config, &gemini, &home.config()].map(|path| std::fs::read(path).unwrap());
+    let folder = home.0.join(".gemini");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(folder.join("probe"), "").is_ok() {
+        return; // root ignores the mode
+    }
+    let failed = home.connect(&new.url, &["--yes"]);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    exits(&failed, 1);
+    assert!(out(&failed).contains("restored"), "{failed:?}");
+    assert_eq!(
+        [&config, &gemini, &home.config()].map(|path| std::fs::read(path).unwrap()),
+        before
+    );
+    exits(&home.connect(&new.url, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (new.url.as_str(), own.as_str()));
+}
+
+#[test]
+fn hand_written_entries_use_this_machines_own_connection_or_stay() {
+    let guide = |home: &Home| {
+        json!({"command": home.launcher(), "args": [], "env": {
+            "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1"}})
+    };
+    let (old, new) = (
+        Daemon::start(true, &["shared", "gravity"]),
+        Daemon::start(true, &["shared", "gravity"]),
+    );
+    // Completed by hand with Gemini CLI's address and token file.
+    let home = Home::with_antigravity();
+    let shared = home.token("shared.token", "shared");
+    home.register(".gemini/settings.json", &old.url, &shared);
+    let mut entry = guide(&home);
+    entry["env"][URL] = json!(old.url);
+    entry["env"][FILE] = json!(shared);
+    home.write_entry(&entry);
+    exits(&home.connect(&new.url, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (new.url.as_str(), shared.as_str()));
+    assert_eq!(home.json()["mcpServers"]["other"]["disabled"], json!(true));
+
+    // The old guide's two settings: the other registrations send one token
+    // to the bank on another machine.
+    let away = new.away();
+    let home = Home::with_antigravity();
+    let first = home.token("claude.token", "shared");
+    let second = home.token("gemini.token", "shared");
+    home.claude(&old.url, &first);
+    home.register(".gemini/settings.json", &old.url, &second);
+    home.write_entry(&guide(&home));
+    exits(&home.connect(&away, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (away.as_str(), first.as_str()));
+
+    // They send two different ones: which is this client's is not guessed.
+    let home = Home::with_antigravity();
+    let first = home.token("claude.token", "shared");
+    let second = home.token("gemini.token", "gravity");
+    home.claude(&old.url, &first);
+    home.register(".gemini/settings.json", &old.url, &second);
+    let before = home.write_entry(&guide(&home));
+    let applied = home.connect(&away, &["--yes"]);
+    exits(&applied, 0);
+    assert!(
+        out(&applied).contains("it names no token file"),
+        "{applied:?}"
+    );
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+
+    // Another file at the same address belongs to nobody we know. Named with
+    // a token, the client's entry is taken over.
+    let own = home.token("own.token", "gravity");
+    let mut entry = guide(&home);
+    entry["env"][URL] = json!(old.url);
+    entry["env"][FILE] = json!(own);
+    let before = home.write_entry(&entry);
+    home.claude(&old.url, &first);
+    let applied = home.connect(&new.url, &["--yes"]);
+    exits(&applied, 0);
+    assert!(
+        out(&applied).contains("it was not written by the installer"),
+        "{applied:?}"
+    );
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    let args = ["--client", "antigravity", "--token-file", &own, "--yes"];
+    exits(&home.connect(&new.url, &args), 0);
+    assert_eq!(pair(&home.entry()), (new.url.as_str(), own.as_str()));
+    assert_eq!(old.requests(), 0);
+}
+
+#[test]
+fn a_bank_without_a_token_and_a_missing_token_file() {
+    let home = Home::with_antigravity();
+    let (open, bank) = (Daemon::start(false, &[]), Daemon::start(true, &["gravity"]));
+    home.write_entry(&json!({"command": home.launcher(), "args": [], "env": {
+        "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1"}}));
+    exits(&home.connect(&open.url, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (open.url.as_str(), "(unset)"));
+    exits(&home.connect(&open.url, &["--yes"]), 0);
+
+    // The next bank needs a token, and this machine knows none for it.
+    let before = std::fs::read(home.config()).unwrap();
+    exits(&home.connect(&bank.url, &["--yes"]), 3);
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    home.install(&bank.url, &own);
+    std::fs::remove_file(&own).unwrap();
+    let before = std::fs::read(home.config()).unwrap();
+    let missing = home.connect(&bank.url, &["--yes"]);
+    exits(&missing, 3);
+    assert!(
+        out(&missing).contains(&format!("its token file {own} is missing")),
+        "{missing:?}"
+    );
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+}
+
+/// Antigravity saves its file after the plan was made and checked.
+#[test]
+fn a_save_during_the_run_is_kept_and_a_changed_entry_is_left() {
+    let bank = Daemon::start(true, &["gravity"]);
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    home.install("http://127.0.0.1:9", &own);
+    let save = |edit: fn(&mut Value)| {
+        let config = home.config();
+        let hook: Hook = Box::new(move || {
+            let mut data: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+            edit(&mut data);
+            std::fs::write(&config, data.to_string()).unwrap();
+        });
+        *bank.before_write.lock().unwrap() = Some(hook);
+    };
+    save(|data| data["mcpServers"]["late"] = json!({"command": "late", "disabled": true}));
+    exits(&home.connect(&bank.url, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+    assert_eq!(
+        home.json()["mcpServers"]["late"],
+        json!({"command": "late", "disabled": true})
+    );
+
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    home.install("http://127.0.0.1:9", &own);
+    let config = home.config();
+    *bank.before_write.lock().unwrap() = Some(Box::new(move || {
+        let mut data: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        data["mcpServers"][SERVER]["args"] = json!(["mine"]);
+        std::fs::write(&config, data.to_string()).unwrap();
+    }));
+    let changed = home.connect(&bank.url, &["--yes"]);
+    exits(&changed, 1);
+    assert!(
+        err(&changed).contains("its entry changed after the plan was shown"),
+        "{changed:?}"
+    );
+    assert_eq!(home.entry()["args"], json!(["mine"]));
+    assert_eq!(pair(&home.entry()), ("http://127.0.0.1:9", own.as_str()));
+}
+
+/// The others are written and Antigravity's step is not reached, as when the
+/// run is stopped there: the same command finishes it, whatever it knew.
+#[test]
+fn a_rerun_finishes_what_a_stopped_run_left() {
+    let bank = Daemon::start(true, &["claude", "gravity", "fresh"]);
+    let next = Daemon::start(true, &["claude", "gravity", "fresh"]);
+    let stopped = |home: &Home, url: &str, args: &[&str]| {
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(home.config().with_file_name(".pseudolife-setup.lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        let before = std::fs::read(home.config()).unwrap();
+        let output = home.connect(url, args);
+        exits(&output, 5);
+        assert!(err(&output).contains("setup is in progress"), "{output:?}");
+        assert_eq!(std::fs::read(home.config()).unwrap(), before);
+        lock.unlock().unwrap();
+    };
+    let start = |url: &str| {
+        let home = Home::with_antigravity();
+        let claude = home.token("claude.token", "claude");
+        let own = home.token("own.token", "gravity");
+        home.install(url, &own);
+        home.claude(url, &claude);
+        (home, own)
+    };
+    let away = "http://127.0.0.1:9";
+    // Its own token, at a new address.
+    let (home, own) = start(away);
+    let old = std::fs::read(home.config()).unwrap();
+    stopped(&home, &bank.url, &["--yes"]);
+    exits(&home.connect(&bank.url, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+    // Antigravity saves its older copy later: the pair is a true one, and
+    // the next run puts the new one back.
+    std::fs::write(home.config(), &old).unwrap();
+    exits(&home.connect(&bank.url, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (bank.url.as_str(), own.as_str()));
+
+    // The others move on before it was finished.
+    let (home, own) = start(away);
+    stopped(&home, &bank.url, &["--yes"]);
+    exits(&home.connect(&next.url, &["--yes"]), 0);
+    assert_eq!(pair(&home.entry()), (next.url.as_str(), own.as_str()));
+
+    // A new token, at a new address and at the same one: a pairing code is
+    // spent by then, so the plain command must do.
+    for from in [away, bank.url.as_str()] {
+        let (home, _) = start(from);
+        let fresh = home.token("fresh.token", "fresh");
+        stopped(&home, &bank.url, &["--token-file", &fresh, "--yes"]);
+        exits(&home.connect(&bank.url, &["--yes"]), 0);
+        assert_eq!(pair(&home.entry()), (bank.url.as_str(), fresh.as_str()));
+        exits(&home.connect(&bank.url, &["--yes"]), 0);
+        assert_eq!(pair(&home.entry()), (bank.url.as_str(), fresh.as_str()));
+    }
+}
+
+/// The commands the messages name, on an entry with the old guide's two
+/// settings, on one completed by hand and on the installer's own.
+#[test]
+fn a_pairing_code_or_a_token_file_finishes_any_entry_of_ours() {
+    let bank = Daemon::start(true, &["fresh"]);
+    let guide = |home: &Home| {
+        json!({"command": home.launcher(), "args": [], "env": {
+            "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1"}})
+    };
+    for (kind, from) in [
+        ("guide", ""),
+        ("by hand", "http://127.0.0.1:9"),
+        ("installed", "http://127.0.0.1:9"),
+        ("installed", bank.url.as_str()),
+    ] {
+        for code in [true, false] {
+            let home = Home::with_antigravity();
+            let own = home.token("own.token", "gravity");
+            let fresh = home.token("fresh.token", "fresh");
+            let mut entry = guide(&home);
+            if kind == "installed" {
+                home.install(from, &own);
+            } else {
+                if kind == "by hand" {
+                    entry["env"][URL] = json!(from);
+                    entry["env"][FILE] = json!(own);
+                }
+                home.write_entry(&entry);
+            }
+            let mut args = vec!["connect", &bank.url, "--client", "antigravity", "--yes"];
+            if code {
+                args.push("--read-code");
+            } else {
+                args.extend(["--token-file", &fresh]);
+            }
+            let output = home.run(&args, "ABCD-EFGH-JKMN\n");
+            exits(&output, 0);
+            let entry = home.entry();
+            let (url, file) = pair(&entry);
+            assert_eq!(url, bank.url, "{kind}");
+            if code {
+                assert!(file.ends_with("laptop.token"), "{kind}: {file}");
+            } else {
+                assert_eq!(file, fresh, "{kind}");
+            }
+        }
+    }
+    assert!(!bank.tokens().contains(&"gravity".to_owned()));
+}
+
+/// The installers write a later bank's token into `claude-code.token` in
+/// place. An entry that named that file would send it to this bank.
+#[test]
+fn a_file_the_installers_rewrite_is_copied_and_never_named() {
+    let bank = Daemon::start(true, &["claude"]);
+    let home = Home::with_antigravity();
+    let shared = home.token("claude-code.token", "claude");
+    let own = home.token("own.token", "gravity");
+    home.install("http://127.0.0.1:9", &own);
+    let given = ["--token-file", shared.as_str(), "--yes"];
+    let applied = home.connect(&bank.url, &given);
+    exits(&applied, 0);
+    assert!(
+        out(&applied).contains(&format!("-> a private copy of {shared}")),
+        "{applied:?}"
+    );
+    let entry = home.entry();
+    let (url, copy) = pair(&entry);
+    assert_eq!(url, bank.url);
+    assert!(
+        copy != shared && copy.contains("antigravity-local."),
+        "{copy}"
+    );
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), "claude");
+    // The same command again: the copy is recognised.
+    let after = home.tree();
+    exits(&home.connect(&bank.url, &given), 0);
+    assert_eq!(home.tree(), after);
+    std::fs::write(&shared, "another bank's").unwrap();
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), "claude");
+
+    // The entry names such a file, which nobody sends to the target now.
+    let home = Home::with_antigravity();
+    let shared = home.token("claude-code.token", "another");
+    home.install("http://127.0.0.1:9", &shared);
+    let before = std::fs::read(home.config()).unwrap();
+    let left = home.connect(&bank.url, &["--yes"]);
+    exits(&left, 3);
+    assert!(
+        out(&left).contains("is one the installers rewrite"),
+        "{left:?}"
+    );
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    assert_eq!(bank.tokens(), ["claude"]);
+}
+
+/// `move` names the address its bank had: a lone entry for some other bank
+/// is not the one that moved.
+#[test]
+fn a_move_takes_only_the_moved_banks_entry() {
+    let (new, other) = (
+        Daemon::start(true, &["gravity"]),
+        Daemon::start(true, &["gravity"]),
+    );
+    let home = Home::with_antigravity();
+    let own = home.token("own.token", "gravity");
+    home.install(&other.url, &own);
+    let before = std::fs::read(home.config()).unwrap();
+    let left = home.connect(
+        &new.url,
+        &["--yes", "--json", "--leaving", "http://127.0.0.1:9"],
+    );
+    exits(&left, 3);
+    assert!(out(&left).contains("so it stays there"), "{left:?}");
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    assert!(new.tokens().is_empty());
+    let old = other.url.replace("127.0.0.1", "localhost");
+    exits(&home.connect(&new.url, &["--yes", "--leaving", &old]), 0);
+    assert_eq!(pair(&home.entry()), (new.url.as_str(), own.as_str()));
+    exits(&home.connect(&new.url, &["--leaving", "nowhere"]), 2);
+}
+
+/// An interrupted write leaves its marker: connect reports it, touches
+/// nothing of Antigravity's, and still moves the other clients.
+#[test]
+fn an_interrupted_write_is_reported_and_the_others_still_move() {
+    let home = Home::with_antigravity();
+    let new = Daemon::start(true, &["claude"]);
+    let claude = home.token("claude.token", "claude");
+    let own = home.token("own.token", "gravity");
+    home.install("http://127.0.0.1:9", &own);
+    let config = home.claude("http://127.0.0.1:9", &claude);
+    let held = home
+        .config()
+        .with_file_name(format!(".client-native-backup-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&held).unwrap();
+    std::fs::write(held.join("antigravity.intent"), "1").unwrap();
+    let before = std::fs::read(home.config()).unwrap();
+    let applied = home.connect(&new.url, &["--yes"]);
+    exits(&applied, 0);
+    assert!(
+        out(&applied).contains("Interrupted Antigravity recovery"),
+        "{applied:?}"
+    );
+    assert_eq!(std::fs::read(home.config()).unwrap(), before);
+    assert!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .contains(&format!("\"{}\"", new.url))
+    );
+    assert_eq!(new.tokens(), ["claude"]);
+
+    // The marker of a setup that is still running is no interruption.
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(home.config().with_file_name(".pseudolife-setup.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let busy = home.connect(&new.url, &["--yes"]);
+    exits(&busy, 0);
+    assert!(
+        out(&busy).contains("Another Antigravity setup is in progress")
+            && !out(&busy).contains("Interrupted"),
+        "{busy:?}"
+    );
+}
+
+#[test]
+fn a_machine_without_antigravity_is_not_told_about_it() {
+    let home = Home::new();
+    let bank = Daemon::start(true, &["claude"]);
+    let nothing = home.connect(&bank.url, &["--yes"]);
+    exits(&nothing, 3);
+    assert!(
+        !format!("{}{}", out(&nothing), err(&nothing))
+            .to_lowercase()
+            .contains("antigravity"),
+        "{nothing:?}"
+    );
+    let claude = home.token("claude.token", "claude");
+    home.claude("http://127.0.0.1:9", &claude);
+    let applied = home.connect(&bank.url, &["--yes"]);
+    exits(&applied, 0);
+    assert!(
+        !format!("{}{}", out(&applied), err(&applied))
+            .to_lowercase()
+            .contains("antigravity"),
+        "{applied:?}"
+    );
+    assert!(!home.config().parent().unwrap().exists());
+    // Asked for by name, it is reported as every other client is.
+    let named = home.connect(&bank.url, &["--client", "antigravity", "--yes"]);
+    exits(&named, 3);
+    assert!(
+        out(&named).contains("  absent   antigravity registration")
+            && out(&named).contains("--client antigravity"),
+        "{named:?}"
+    );
+}

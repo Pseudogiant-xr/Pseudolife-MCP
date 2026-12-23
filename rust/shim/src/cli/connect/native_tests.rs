@@ -74,6 +74,8 @@ fn ctx(clients: Vec<&'static str>, url: &str) -> Ctx {
         remote: true,
         token_file: None,
         clients,
+        antigravity_named: false,
+        leaving: None,
         layout: None,
     }
 }

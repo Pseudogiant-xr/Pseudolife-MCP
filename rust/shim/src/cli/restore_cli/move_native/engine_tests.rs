@@ -176,6 +176,8 @@ struct Model {
     source_crashes: bool,
     /// `--target-url` answers with the moved bank whatever the target does.
     health_lies: bool,
+    /// What the re-pointing leaves of Google Antigravity's entry.
+    antigravity_left: Option<String>,
     /// The target daemon exits right after it is started.
     target_crashes: bool,
     /// A Docker restart on both hosts after every call.
@@ -223,6 +225,7 @@ impl Model {
             target_writes_in_place: false,
             source_crashes: false,
             health_lies: false,
+            antigravity_left: None,
             target_crashes: false,
             docker_restarts: false,
             busy: Vec::new(),
@@ -797,12 +800,13 @@ impl Hosts for Model {
         }
         Some(json!({"status": "ok", "ready": true, "auth": true, "bank": BANK}))
     }
-    fn repoint(&mut self, url: &str) -> Result<(), String> {
+    fn repoint(&mut self, url: &str) -> Result<Option<String>, String> {
         let url = url.to_owned();
         self.local("repoint", move |m| {
             m.hosts.clients = url;
             Ok(())
-        })
+        })?;
+        Ok(self.antigravity_left.clone())
     }
     fn save(&mut self, record: &Record) -> Result<(), String> {
         let fault = self.enter("save");
@@ -946,6 +950,25 @@ fn carried_identities_recover_after_a_kill_or_lost_reply_at_the_new_steps() {
     assert!(recovery.hosts.source_running && !recovery.hosts.target_running);
     assert!(recovery.hosts.gated && !recovery.hosts.carries_identities);
     assert!(recovery.violations.is_empty());
+}
+
+#[test]
+fn an_antigravity_entry_the_move_left_is_the_only_follow_up() {
+    let mut clean = Model::new();
+    let outcome = engine::execute(&mut clean, &plan(), ID);
+    assert_eq!(outcome.code, engine::EXIT_OK, "{outcome:?}");
+    assert!(!outcome.message.contains("Antigravity"), "{outcome:?}");
+
+    let mut model = Model::new();
+    model.antigravity_left = Some("a customised entry, left as it is".to_owned());
+    let outcome = engine::execute(&mut model, &plan(), ID);
+    assert_eq!(outcome.code, engine::EXIT_FOLLOW_UPS, "{outcome:?}");
+    assert!(
+        outcome
+            .message
+            .ends_with("finish by hand:\n  a customised entry, left as it is")
+    );
+    assert_eq!(model.record.unwrap().follow_ups.len(), 1);
 }
 
 #[test]

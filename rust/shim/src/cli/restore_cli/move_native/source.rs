@@ -652,28 +652,18 @@ impl<D: Docker, R: Remote> Hosts for Live<D, R> {
         super::get_json(url).ok()
     }
 
-    fn repoint(&mut self, url: &str) -> Result<(), String> {
+    fn repoint(&mut self, url: &str) -> Result<Option<String>, String> {
         let program = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut command = std::process::Command::new(program);
         command
-            .args(["connect", url, "--yes"])
+            .args(["connect", url, "--yes", "--json"])
+            .args(leaving(&self.source.health_url))
             .stdin(std::process::Stdio::null());
         no_window(&mut command);
         let output = command
             .output()
             .map_err(|error| format!("connect could not be started: {error}"))?;
-        match output.status.code() {
-            // 3: no client registration on this host to re-point.
-            Some(0 | 3) => Ok(()),
-            code => Err(format!(
-                "connect {}: {}",
-                code.map_or_else(
-                    || "was stopped by a signal".to_owned(),
-                    |c| format!("exited {c}")
-                ),
-                String::from_utf8_lossy(&output.stderr).trim()
-            )),
-        }
+        repointed(output.status.code(), &output.stdout, &output.stderr)
     }
 
     fn save(&mut self, record: &Record) -> Result<(), String> {
@@ -697,6 +687,47 @@ impl<D: Docker, R: Remote> Hosts for Live<D, R> {
     }
 }
 
+/// The moved bank's old address, so that connect does not take an entry for
+/// some other bank along. Unknown (`""`) in a source without a published port.
+fn leaving(health_url: &str) -> Vec<String> {
+    if health_url.is_empty() {
+        return Vec::new();
+    }
+    vec!["--leaving".to_owned(), health_url.to_owned()]
+}
+
+/// What `connect <url> --yes --json` did: done, done but for Google
+/// Antigravity's entry (what is left of it), or why it failed.
+fn repointed(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Result<Option<String>, String> {
+    let report: Value = serde_json::from_slice(stdout).unwrap_or_default();
+    let error = report["error"].as_str();
+    let left = report["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["client"] == "antigravity" && row["state"] == "manual")
+        .and_then(|row| row["detail"].as_str());
+    match (code, left) {
+        // 3: no client registration on this host to re-point.
+        (Some(0 | 3), left) => {
+            Ok(left.map(|left| format!("Google Antigravity's entry on this machine: {left}")))
+        }
+        // The others are done, and this entry is all that is not.
+        (Some(_), Some(left)) if error == Some(left) => Ok(Some(left.to_owned())),
+        (code, _) => Err(format!(
+            "connect {}: {}",
+            code.map_or_else(
+                || "was stopped by a signal".to_owned(),
+                |c| format!("exited {c}")
+            ),
+            error.map_or_else(
+                || String::from_utf8_lossy(stderr).trim().to_owned(),
+                str::to_owned
+            )
+        )),
+    }
+}
+
 /// This host's folder for move `id`'s files.
 pub(super) fn local_dir(store: &Files, id: &str) -> PathBuf {
     store.moves.join(id)
@@ -705,6 +736,56 @@ pub(super) fn local_dir(store: &Files, id: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_says_what_is_left_of_antigravitys_entry() {
+        let report = |state: &str, detail: &str, error: Option<&str>| {
+            serde_json::to_vec(&serde_json::json!({
+                "rows": [
+                    {"client": "codex", "state": "manual", "detail": "not this one"},
+                    {"client": "antigravity", "state": state, "detail": detail},
+                ],
+                "error": error,
+            }))
+            .unwrap()
+        };
+        let done = report("change", "", None);
+        assert_eq!(repointed(Some(0), &done, b""), Ok(None));
+        assert_eq!(repointed(Some(3), b"", b""), Ok(None));
+        let custom = report("manual", "customised", None);
+        for code in [0, 3] {
+            assert_eq!(
+                repointed(Some(code), &custom, b""),
+                Ok(Some(
+                    "Google Antigravity's entry on this machine: customised".to_owned()
+                ))
+            );
+        }
+        // Only Antigravity's step failed: the others are done.
+        let late = report("manual", "still names A", Some("still names A"));
+        assert_eq!(
+            repointed(Some(5), &late, b""),
+            Ok(Some("still names A".to_owned()))
+        );
+        // Something else failed too, or first.
+        let both = report("manual", "still names A", Some("still names A. Also: x"));
+        assert_eq!(
+            repointed(Some(5), &both, b""),
+            Err("connect exited 5: still names A. Also: x".to_owned())
+        );
+        assert_eq!(
+            repointed(Some(4), &report("change", "", Some("refused")), b""),
+            Err("connect exited 4: refused".to_owned())
+        );
+        assert_eq!(
+            repointed(Some(101), b"", b"panicked\n"),
+            Err("connect exited 101: panicked".to_owned())
+        );
+        assert_eq!(
+            repointed(None, b"", b""),
+            Err("connect was stopped by a signal: ".to_owned())
+        );
+    }
 
     #[derive(Default)]
     struct RecordingDocker {

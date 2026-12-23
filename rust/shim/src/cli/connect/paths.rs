@@ -203,6 +203,14 @@ pub(in crate::cli) fn gemini_settings() -> Result<PathBuf, Refusal> {
     Ok(home()?.join(".gemini").join("settings.json"))
 }
 
+/// Google Antigravity's MCP configuration, where the installer writes it.
+pub(in crate::cli) fn antigravity_config() -> Result<PathBuf, Refusal> {
+    Ok(home()?
+        .join(".gemini")
+        .join("config")
+        .join("mcp_config.json"))
+}
+
 /// `runtimes.desktop_config_files(env)`.
 pub(in crate::cli) fn desktop_configs() -> Result<Vec<PathBuf>, Refusal> {
     let user = home()?;
