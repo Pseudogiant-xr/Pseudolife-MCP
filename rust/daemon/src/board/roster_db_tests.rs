@@ -67,7 +67,10 @@ async fn a_list_by_project_shows_every_spelling_of_its_name() {
     want.sort();
     for spelling in ["PseudoLife-MCP", "Pseudolife-MCP", "pseudolife-mcp"] {
         let got = listed(&f, &h, json!({"project": spelling})).await;
-        assert_eq!(got, want, "listed as {spelling}: names as they were written");
+        assert_eq!(
+            got, want,
+            "listed as {spelling}: names as they were written"
+        );
     }
     let got = listed(&f, &h, json!({"project": "Café"})).await;
     assert_eq!(got, [(accented, "Café".to_string())]);
