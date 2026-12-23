@@ -887,8 +887,9 @@ Without a client list, an unattended first install adds Antigravity when
 `~/.gemini/config` exists. A rerun adds it too, unless you chose the saved
 list yourself, by flag or at the prompt; then name it. The `all` alias
 selects Claude Code, Codex and Gemini CLI only. `pseudolife-mcp update`
-never adds an entry. It completes or repairs one ([when the bank or its token
-changes](#when-the-bank-or-its-token-changes)).
+never adds an entry. It repairs one that Pseudolife wrote, for example after
+the bank's token changed, and completes an old one with only the first two
+settings below.
 
 The entry sets `PSEUDOLIFE_WRITER_ID=antigravity`,
 `PSEUDOLIFE_MCP_NO_SPAWN=1`, `PSEUDOLIFE_MCP_DAEMON_URL` and, for a bank that
@@ -919,18 +920,12 @@ a token for the principal `antigravity` to that map and rerun the installer.
 Without one, the installer stops with "Configure a token for the antigravity
 principal."
 
-### When the bank or its token changes
+### After the bank moves to another address
 
-You do not edit the entry or a token file.
-
-- **The bank moved to another address:** `pseudolife-mcp move` takes the entry
-  along on the machine that runs it. On every other machine, run
-  `pseudolife-mcp connect <new url>`, which moves the other clients there too.
-  If the entry stays behind, the output says why and what to run.
-- **Anything else** (a changed or refused token, a missing token file, an old
-  entry with only `PSEUDOLIFE_WRITER_ID` and `PSEUDOLIFE_MCP_NO_SPAWN`):
-  `pseudolife-mcp update --clients-only` repairs the entry, or leaves it as it
-  is and prints the reason and, if you need to act, what to run.
+`pseudolife-mcp move` takes the entry along on the machine that runs it. On
+every other machine, run `pseudolife-mcp connect <new url>`, which moves the
+other clients there too. If the entry stays behind, the output says why and
+what to run.
 
 `connect` shows its plan and asks before it writes. Read the plan first: on
 Windows it can also change the address in your user environment, which other

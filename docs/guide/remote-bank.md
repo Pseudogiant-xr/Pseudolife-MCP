@@ -665,15 +665,12 @@ path and, for a daemon on another machine, `PSEUDOLIFE_MCP_NO_SPAWN=1`
 change; the command, writer id and anything else in an entry stay as they
 are.
 
-Before writing anything it proves the target accepts every credential it
-would point there: the shim's owner-only check of each token file, an
-authenticated request, and an MCP handshake. A refusal exits 4 with nothing
-written. The writes are all or nothing: each file is backed up beside itself
-first, and if one write fails the files already written are restored.
-
-Google Antigravity's entry is the exception: it is written last and on its own,
-so it can stay behind after the other clients have moved, and the report then
-says so and what to run.
+Before writing anything it proves the target accepts every credential it would
+point there: the shim's owner-only check of each token file, an authenticated
+request, and an MCP handshake. A refusal exits 4 with nothing written. The
+writes are all or nothing, except for Google Antigravity's entry, which comes
+last: each file is backed up beside itself first, and if one write fails the
+files already written are restored.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.

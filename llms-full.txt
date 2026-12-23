@@ -2705,10 +2705,6 @@ path in the container. The path in the container says what it is:
 
 If you cannot tell which line is the bank, do not start step 3.
 
-Do not start step 3 while a data migration (`pseudolife-mcp migrate-flat`) of
-this bank is running or unfinished, whoever started it: the output of that
-command says whether it finished and, if not, what to run.
-
 Steps 5 and 6 delete `volume` lines only. A `bind` line is a folder on this
 machine and has no volume name, so these steps leave it in place. Docker
 Desktop may print its path in another form than your system uses. If you want
@@ -7413,6 +7409,10 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    block alone when it, or the installer's own environment, already sets
    `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE`, and never replaces a
    URL already there.
+
+When Claude Code, Gemini CLI or Claude Desktop is connected to another bank,
+the run leaves that app as it is. It says so, and prints the
+`pseudolife-mcp connect` command that moves the app to this bank.
 
 An existing install gets the same by re-running the installer. After it
 upgrades the shim behind an existing Claude Code registration, it adds the
@@ -14648,8 +14648,9 @@ Without a client list, an unattended first install adds Antigravity when
 `~/.gemini/config` exists. A rerun adds it too, unless you chose the saved
 list yourself, by flag or at the prompt; then name it. The `all` alias
 selects Claude Code, Codex and Gemini CLI only. `pseudolife-mcp update`
-never adds an entry. It completes or repairs one ([when the bank or its token
-changes](#when-the-bank-or-its-token-changes)).
+never adds an entry. It repairs one that Pseudolife wrote, for example after
+the bank's token changed, and completes an old one with only the first two
+settings below.
 
 The entry sets `PSEUDOLIFE_WRITER_ID=antigravity`,
 `PSEUDOLIFE_MCP_NO_SPAWN=1`, `PSEUDOLIFE_MCP_DAEMON_URL` and, for a bank that
@@ -14680,18 +14681,12 @@ a token for the principal `antigravity` to that map and rerun the installer.
 Without one, the installer stops with "Configure a token for the antigravity
 principal."
 
-### When the bank or its token changes
+### After the bank moves to another address
 
-You do not edit the entry or a token file.
-
-- **The bank moved to another address:** `pseudolife-mcp move` takes the entry
-  along on the machine that runs it. On every other machine, run
-  `pseudolife-mcp connect <new url>`, which moves the other clients there too.
-  If the entry stays behind, the output says why and what to run.
-- **Anything else** (a changed or refused token, a missing token file, an old
-  entry with only `PSEUDOLIFE_WRITER_ID` and `PSEUDOLIFE_MCP_NO_SPAWN`):
-  `pseudolife-mcp update --clients-only` repairs the entry, or leaves it as it
-  is and prints the reason and, if you need to act, what to run.
+`pseudolife-mcp move` takes the entry along on the machine that runs it. On
+every other machine, run `pseudolife-mcp connect <new url>`, which moves the
+other clients there too. If the entry stays behind, the output says why and
+what to run.
 
 `connect` shows its plan and asks before it writes. Read the plan first: on
 Windows it can also change the address in your user environment, which other
@@ -16733,15 +16728,12 @@ path and, for a daemon on another machine, `PSEUDOLIFE_MCP_NO_SPAWN=1`
 change; the command, writer id and anything else in an entry stay as they
 are.
 
-Before writing anything it proves the target accepts every credential it
-would point there: the shim's owner-only check of each token file, an
-authenticated request, and an MCP handshake. A refusal exits 4 with nothing
-written. The writes are all or nothing: each file is backed up beside itself
-first, and if one write fails the files already written are restored.
-
-Google Antigravity's entry is the exception: it is written last and on its own,
-so it can stay behind after the other clients have moved, and the report then
-says so and what to run.
+Before writing anything it proves the target accepts every credential it would
+point there: the shim's owner-only check of each token file, an authenticated
+request, and an MCP handshake. A refusal exits 4 with nothing written. The
+writes are all or nothing, except for Google Antigravity's entry, which comes
+last: each file is backed up beside itself first, and if one write fails the
+files already written are restored.
 
 - **Token files.** Without `--token-file`, each registration keeps the token
   file it names, which is right when the bank was restored with its tokens.
