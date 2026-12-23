@@ -14,7 +14,8 @@ import sys
 import pytest
 import yaml
 
-from workflow_pins import parse_requirements, pinned_action, uses_action
+from workflow_pins import (DOWNLOADERS, LOOPBACK, _dialects, parse_requirements, pinned_action, scan,
+                           uses_action, workflow_parts)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -853,6 +854,75 @@ def test_original_checks_remain_gated_on_the_expected_shards():
                 expected = RUST_CHECK_CONDITIONS.get(name)
             assert actual.get("if") == expected, name
     check_executable_coverage(jobs)
+
+
+def pinned_downloads():
+    """(workflow, job, step, the command's words) of every download a run:
+    script makes from another host."""
+    found = []
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for script in workflow_parts(path.read_text(encoding="utf-8"))[1]:
+            for dialect in _dialects(script) or ():
+                if dialect == "python":
+                    continue
+                for command in scan(script.text, dialect):
+                    words = [word.text for word in command.words]
+                    if words and words[0].lower() in DOWNLOADERS and any(
+                            "://" in word and not LOOPBACK.match(word) for word in words):
+                        found.append((path.name, script.job, script.step, words))
+    return found
+
+
+def test_every_pinned_download_tries_again():
+    # One 504 from the server of the pinned test runner failed a whole Rust
+    # job before it compiled anything (issue #2563).
+    downloads = pinned_downloads()
+    assert {(name, job) for name, job, _, _ in downloads} == {
+        ("rust.yml", "rust"), ("rust.yml", "stress-build"), ("rust.yml", "stress")}
+    assert len(downloads) == 6  # Windows and Linux in each
+    for name, job, step, words in downloads:
+        options = dict(zip(words, words[1:]))
+        where = f"{name} {job} {step!r}"
+        assert words[0] == "curl" and "--fail" in words, where
+        # Without --retry-all-errors curl gives up at once on a refused
+        # connection; PowerShell's -MaximumRetryCount only covers HTTP errors.
+        assert int(options["--retry"]) >= 3 and "--retry-all-errors" in words, where
+        assert {"--connect-timeout", "--max-time", "--retry-max-time"} <= set(words), where
+
+
+def test_a_pinned_download_survives_a_short_outage(tmp_path):
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    answers = []
+
+    class Outage(BaseHTTPRequestHandler):
+        def do_GET(self):
+            answers.append(self.path)
+            if len(answers) == 1:
+                self.send_error(504)
+            elif len(answers) == 2:
+                self.close_connection = True  # no answer at all
+            else:
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"archive")
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Outage)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        words = pinned_downloads()[0][3]
+        words[words.index("--retry-delay") + 1] = "1"  # the test need not wait out the real pauses
+        words[words.index("--output") + 1] = str(tmp_path / "archive")
+        words[-1] = f"http://127.0.0.1:{server.server_port}/archive"
+        result = subprocess.run([*words, "--noproxy", "*"], capture_output=True, text=True, timeout=120)
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "archive").read_bytes() == b"archive" and len(answers) == 3
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_a_red_rust_job_reports_every_lint_and_test_failure():

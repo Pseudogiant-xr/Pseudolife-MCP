@@ -425,20 +425,25 @@ jobs:
           # by their timeout on 2026-10-15; whether rust-cache's save also
           # runs after a timeout cancellation is not yet observed here.
           cache-on-failure: true
+      # The download tries again after a server error, a refused connection or
+      # a hang (issue #2563: one 504 failed the whole job); the SHA-256 check
+      # still decides what is installed. The stress jobs run this same script.
       - name: Install pinned nextest in the runner temporary directory
         id: install_nextest
         shell: pwsh
-        run: |
+        run: &install_nextest |
           $nextestRoot = Join-Path $env:RUNNER_TEMP 'nextest-0.9.146'
           New-Item -ItemType Directory -Force -Path $nextestRoot | Out-Null
           if ($IsWindows) {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.zip'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $nextestArchive
+            curl --fail --silent --show-error --location --retry 5 --retry-delay 10 --retry-all-errors --retry-max-time 300 --connect-timeout 30 --max-time 120 --output $nextestArchive 'https://get.nexte.st/0.9.146/windows'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20') { throw 'the nextest archive does not match its pinned SHA-256' }
             Expand-Archive -LiteralPath $nextestArchive -DestinationPath $nextestRoot
           } else {
             $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.tar.gz'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/linux' -OutFile $nextestArchive
+            curl --fail --silent --show-error --location --retry 5 --retry-delay 10 --retry-all-errors --retry-max-time 300 --connect-timeout 30 --max-time 120 --output $nextestArchive 'https://get.nexte.st/0.9.146/linux'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428') { throw 'the nextest archive does not match its pinned SHA-256' }
             tar -xzf $nextestArchive -C $nextestRoot
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -1973,22 +1978,7 @@ jobs:
           cache-on-failure: true
       - name: Install pinned nextest in the runner temporary directory
         shell: pwsh
-        run: |
-          $nextestRoot = Join-Path $env:RUNNER_TEMP 'nextest-0.9.146'
-          New-Item -ItemType Directory -Force -Path $nextestRoot | Out-Null
-          if ($IsWindows) {
-            $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.zip'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $nextestArchive
-            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20') { throw 'the nextest archive does not match its pinned SHA-256' }
-            Expand-Archive -LiteralPath $nextestArchive -DestinationPath $nextestRoot
-          } else {
-            $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.tar.gz'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/linux' -OutFile $nextestArchive
-            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428') { throw 'the nextest archive does not match its pinned SHA-256' }
-            tar -xzf $nextestArchive -C $nextestRoot
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $nextestRoot | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        run: *install_nextest
       - name: Build the selected test binaries into a nextest archive
         shell: pwsh
         run: |
@@ -2245,22 +2235,7 @@ jobs:
       - name: Install pinned nextest in the runner temporary directory
         if: env.STRESS_KIND == 'cargo'
         shell: pwsh
-        run: |
-          $nextestRoot = Join-Path $env:RUNNER_TEMP 'nextest-0.9.146'
-          New-Item -ItemType Directory -Force -Path $nextestRoot | Out-Null
-          if ($IsWindows) {
-            $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.zip'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/windows' -OutFile $nextestArchive
-            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '0fa689815c8157e4633225b6b173184b3d546eb6ffb754c3d0e6ea5973284a20') { throw 'the nextest archive does not match its pinned SHA-256' }
-            Expand-Archive -LiteralPath $nextestArchive -DestinationPath $nextestRoot
-          } else {
-            $nextestArchive = Join-Path $env:RUNNER_TEMP 'nextest.tar.gz'
-            Invoke-WebRequest 'https://get.nexte.st/0.9.146/linux' -OutFile $nextestArchive
-            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nextestArchive).Hash -ne '682c21b777c333e96fd532e114d3a5a894e0729ab88d94c0a9f20f8419695428') { throw 'the nextest archive does not match its pinned SHA-256' }
-            tar -xzf $nextestArchive -C $nextestRoot
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-          $nextestRoot | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        run: *install_nextest
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: env.STRESS_KIND == 'cargo'
         with:
