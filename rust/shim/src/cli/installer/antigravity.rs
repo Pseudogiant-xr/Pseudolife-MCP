@@ -530,15 +530,16 @@ impl Setup<'_> {
             before_write();
             retry_sharing(|| {
                 registrations::check_antigravity_recovery(config)?;
-                // Between tries, too: the user can put a new token in place.
-                if self.seen.is_some_and(|seen| !seen.still(&whose)) {
-                    return Err(CHANGED.to_owned());
-                }
-                registrations::write_antigravity(
-                    config,
-                    before.as_deref().unwrap_or_default(),
-                    &after,
-                )
+                let old = before.as_deref().unwrap_or_default();
+                let Some(seen) = self.seen else {
+                    return registrations::write_antigravity(config, old, &after);
+                };
+                // The user can put a new token in place at any time.
+                registrations::write_antigravity_if(config, old, &after, || {
+                    seen.still(&whose)
+                        .then_some(())
+                        .ok_or_else(|| CHANGED.to_owned())
+                })
             })
         });
         if let Err(error) = written {
@@ -554,13 +555,11 @@ impl Setup<'_> {
             // The writer names its recovery files once it has started. Before
             // that it refused the file itself (another owner, a hard link, a
             // redirected folder), and its text says what the user has to fix.
-            return Err(
-                if error == CHANGED || error.contains("; recovery files: ") {
-                    failed(error)
-                } else {
-                    left(error)
-                },
-            );
+            return Err(if error.contains("; recovery files: ") {
+                failed(error)
+            } else {
+                left(error)
+            });
         }
         Ok(if fresh {
             Done::Registered

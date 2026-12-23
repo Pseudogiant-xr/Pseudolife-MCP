@@ -1805,12 +1805,12 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
             server.secret, server.credentials = secrets.token_hex(24), set()
             threading.Thread(target=server.serve_forever, daemon=True).start()
         url, elsewhere = (f"http://127.0.0.1:{server.server_port}" for server in (bank, other))
-        docker = str(home / "missing-docker")
+        docker = {}  # No Docker: the environment has no PATH.
 
         def update(expected=0, scope=("--clients-only",)):
             result = subprocess.run([str(REAL), "update", *scope, "--tag", version,
                                      "--daemon-url", url, "--json"],
-                                    env={**env, "PSEUDOLIFE_NATIVE_ARCHIVE_URL": url, "PSEUDOLIFE_DOCKER": docker},
+                                    env={**env, "PSEUDOLIFE_NATIVE_ARCHIVE_URL": url, **docker},
                                     cwd=home, capture_output=True, text=True, timeout=300)
             assert result.returncode == expected, result.stdout + result.stderr
             leaked = any(server.secret in result.stdout + result.stderr for server in (bank, other))
@@ -1842,20 +1842,6 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
                 config.write_bytes(custom)
                 assert update()["state"] == "left"
                 assert config.read_bytes() == custom
-            # A client machine: the address and file Gemini CLI uses.
-            write(guide)
-            assert update()["state"] == "completed"
-            # Its own copy: the other client's file can change hands later.
-            copy = Path(entry_env()["PSEUDOLIFE_MCP_TOKEN_FILE"])
-            assert copy != token
-            held = copy.read_text(encoding="utf-8") == bank.secret
-            assert held
-            assert entry_env() == {**guide, "PSEUDOLIFE_MCP_DAEMON_URL": url, "PSEUDOLIFE_MCP_TOKEN_FILE": str(copy)}
-            settled = config.read_bytes()
-            assert update()["state"] == "current"
-            assert config.read_bytes() == settled
-            # The bank's own host: the token its container runs with.
-            gemini.unlink()
             running = tmp_path / "container.json"
 
             def serve(secret):
@@ -1868,8 +1854,13 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
             script = tmp_path / "fake_docker.py"
             script.write_text(
                 "import json, os, sys\n"
-                f"container = json.loads(open({str(running)!r}, encoding='utf-8').read())\n"
+                f"running = {str(running)!r}\n"
+                "container = json.loads(open(running, encoding='utf-8').read()) if os.path.exists(running) else None\n"
                 "here = 'npipe:////./pipe/docker_engine' if sys.platform == 'win32' else 'unix:///run/docker.sock'\n"
+                # As the real command does for a container it does not know.
+                "if container is None and 'pseudolife-mcp-daemon' in sys.argv:\n"
+                "    print()\n"
+                "    sys.exit('error: no such object: pseudolife-mcp-daemon')\n"
                 "if sys.argv[1:] == ['--host', here, 'inspect', 'pseudolife-mcp-daemon']:\n"
                 "    print(json.dumps(container))\n"
                 "elif sys.argv[1:3] == ['context', 'inspect']:\n"
@@ -1885,7 +1876,24 @@ def test_antigravity_update_and_rerun_finish_the_entry(tmp_path, monkeypatch):
                 program = tmp_path / "docker"
                 program.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
                 program.chmod(0o755)
-            docker = str(program)
+            # A client machine: the address and file Gemini CLI uses.
+            write(guide)
+            assert update()["state"] == "completed"
+            # Its own copy: the other client's file can change hands later.
+            copy = Path(entry_env()["PSEUDOLIFE_MCP_TOKEN_FILE"])
+            assert copy != token
+            held = copy.read_text(encoding="utf-8") == bank.secret
+            assert held
+            assert entry_env() == {**guide, "PSEUDOLIFE_MCP_DAEMON_URL": url, "PSEUDOLIFE_MCP_TOKEN_FILE": str(copy)}
+            settled = config.read_bytes()
+            assert update()["state"] == "current"
+            assert config.read_bytes() == settled
+            # Docker for other work, without the bank's container.
+            docker = {"PSEUDOLIFE_DOCKER": str(program)}
+            write(guide)
+            assert update()["state"] == "completed"
+            # The bank's own host: the token its container runs with.
+            gemini.unlink()
             serve(secrets.token_hex(24))
             # An engine on another machine publishes its ports there.
             (tmp_path / "remote").touch()

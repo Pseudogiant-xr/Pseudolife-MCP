@@ -13,11 +13,22 @@ pub(super) fn write_config_with(
     after: &[u8],
     before_replace: impl FnOnce(),
 ) -> Result<PathBuf> {
-    write_checked(path, before, after, before_replace, false)
+    write_checked(path, before, after, || Ok(()), before_replace, false)
 }
 
 pub(crate) fn write_antigravity(path: &Path, before: &[u8], after: &[u8]) -> Result<PathBuf> {
-    write_checked(path, before, after, || {}, true)
+    write_antigravity_if(path, before, after, || Ok(()))
+}
+
+/// `write_antigravity`, asking `still_wanted` at the last point where nothing
+/// has to be undone: the new file is staged and the old one still in place.
+pub(crate) fn write_antigravity_if(
+    path: &Path,
+    before: &[u8],
+    after: &[u8],
+    still_wanted: impl FnOnce() -> Result<()>,
+) -> Result<PathBuf> {
+    write_checked(path, before, after, still_wanted, || {}, true)
 }
 
 const INTENT: &str = "antigravity.intent";
@@ -93,6 +104,7 @@ fn write_checked(
     path: &Path,
     before: &[u8],
     after: &[u8],
+    still_wanted: impl FnOnce() -> Result<()>,
     before_replace: impl FnOnce(),
     restore_conflicts: bool,
 ) -> Result<PathBuf> {
@@ -234,6 +246,7 @@ fn write_checked(
                 "client configuration changed during the edit; newer content was preserved".into(),
             );
         }
+        still_wanted()?;
         let replacing = restore_conflicts && meta.is_some();
         if replacing {
             start_replacement(&recovery)?;
