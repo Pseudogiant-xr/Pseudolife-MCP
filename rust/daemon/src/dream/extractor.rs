@@ -1619,6 +1619,14 @@ pub struct Compat {
     replied: Replied,
 }
 
+/// A model id as providers write them: `org/name:tag` at most, and short.
+fn model_id_shape(model: &str) -> bool {
+    (1..=128).contains(&model.len())
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.:/@".contains(c))
+}
+
 /// The model the last reply named. No part of what the extractor is, so two
 /// that differ only here are equal.
 #[derive(Clone, Default)]
@@ -1772,11 +1780,13 @@ impl Compat {
     /// The model a run records: the one that answered, when the set name is
     /// one a shim answers with another (an alias, a retired id, or any name
     /// an older Codex shim was asked for a successor under); else the set one.
+    /// The reply is the endpoint's text and the record is read by agents, so
+    /// only what has the shape of a model id is taken from it.
     pub(super) fn recorded_model(&self) -> String {
         let replied = self.replied.0.lock().expect("replied model").clone();
         replied
             .filter(|m| served::may_be_retired(&self.model) || served::is_successor(m))
-            .filter(|m| !m.is_empty() && super::stall_text::nameable_model(m))
+            .filter(|m| model_id_shape(m) && super::stall_text::nameable_model(m))
             .unwrap_or_else(|| self.model.clone())
     }
 

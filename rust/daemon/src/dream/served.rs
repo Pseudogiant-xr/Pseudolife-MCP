@@ -247,8 +247,11 @@ pub(super) enum Answered {
     No(super::extractor::ProbeCause),
 }
 
-fn answers() -> &'static Mutex<HashMap<(String, String), (Answered, Instant)>> {
-    static CACHE: OnceLock<Mutex<HashMap<(String, String), (Answered, Instant)>>> = OnceLock::new();
+/// The last word per endpoint and model name, and when it was said.
+type Answers = Mutex<HashMap<(String, String), (Answered, Instant)>>;
+
+fn answers() -> &'static Answers {
+    static CACHE: OnceLock<Answers> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
