@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "a30da3e21e210d73",
+  "fingerprint": "626626ea6051051d",
+  "reason": "Run 50651429582 took 1114 seconds including 43.10 for updater locks. Scaling the expanded two-worker selection by the prior hosted to Linux ratio gives 17.98 * 43.10 / 4.13 = 188 seconds, about 21 minutes total within 22.197."
+}

@@ -179,8 +179,7 @@ pub(super) fn selected_checkout(u: &mut Update) -> Result<Option<PathBuf>> {
         return Ok(None);
     }
     if u.o.tag.is_some() || u.o.reinstall || u.o.allow_downgrade || u.o.env_file.is_some() {
-        // A release update does not take over a checkout's daemon, and the
-        // Python daemon it once switched back to is retired.
+        // Only the explicit return transaction can take over this daemon.
         let repo = labels[CHECKOUT_LABEL]
             .as_str()
             .map_or_else(|| "<repo>".to_owned(), seams::quote);
@@ -192,11 +191,11 @@ pub(super) fn selected_checkout(u: &mut Update) -> Result<Option<PathBuf>> {
                 |checkout| seams::quote(&Path::new(checkout).join("ops/.env").to_string_lossy()),
             );
             return Err(UpdateError::usage(format!(
-                "this host selected a checkout engine: its Rust daemon updates only from that checkout, so its bearer handover is the checkout one. Put the new bearer settings in that checkout's ops/.env and run pseudolife-mcp update --checkout {repo} --daemon-only --allow-auth-change --env-file {env_file}, without --tag, --reinstall or --allow-downgrade; nothing was changed"
+                "this host selected a checkout engine: change its bearer from that checkout before switching. Put the new bearer settings in that checkout's ops/.env and run pseudolife-mcp update --checkout {repo} --daemon-only --allow-auth-change --env-file {env_file}, without --tag, --reinstall or --allow-downgrade. To switch separately, run pseudolife-mcp update --return-to-release --tag <version>; nothing was changed"
             )));
         }
         return Err(UpdateError::usage(format!(
-            "this host selected a checkout engine: its Rust daemon updates only from that checkout, and --tag, --reinstall, --allow-downgrade and --env-file are release-mode options. Run pseudolife-mcp update --checkout {repo} without them; nothing was changed"
+            "this host selected a checkout engine: to keep it, run pseudolife-mcp update --checkout {repo} without release options. To switch to a published image, run pseudolife-mcp update --return-to-release --tag <version>; nothing was changed"
         )));
     }
     Ok(labels[CHECKOUT_LABEL].as_str().map(PathBuf::from))
@@ -839,23 +838,30 @@ fn sql_args(u: &Update, pg: &str, user: &str, db: &str, query: &str) -> Vec<Stri
     args.extend(["-U", user, "-d", &database, "-Atc", query]);
     args.into_iter().map(str::to_owned).collect()
 }
+/// The project's containers of `service`, or `None` when Compose failed.
+pub(super) fn containers(
+    u: &Update,
+    base: &[String],
+    env: Option<&Environment>,
+    service: &str,
+) -> Option<Vec<String>> {
+    let mut args = vec!["compose".into()];
+    args.extend_from_slice(base);
+    args.extend(["ps".into(), "-a".into(), "-q".into(), service.into()]);
+    let (code, out) = u.command(&args, env, 60, false);
+    (code == 0).then(|| out.split_whitespace().map(str::to_owned).collect())
+}
 pub(super) fn container(
     u: &Update,
     base: &[String],
     env: Option<&Environment>,
     service: &str,
 ) -> Result<String> {
-    let mut args = vec!["compose".into()];
-    args.extend_from_slice(base);
-    args.extend(["ps".into(), "-a".into(), "-q".into(), service.into()]);
-    let (code, out) = u.command(&args, env, 60, false);
-    let ids: Vec<_> = out.split_whitespace().collect();
-    if code == 0 && ids.len() == 1 {
-        Ok(ids[0].into())
-    } else {
-        Err(UpdateError::usage(format!(
+    match containers(u, base, env, service).as_deref() {
+        Some([id]) => Ok(id.clone()),
+        _ => Err(UpdateError::usage(format!(
             "the project needs one existing {service} container; restore that service in this Compose project before updating; nothing was changed"
-        )))
+        ))),
     }
 }
 pub(crate) fn inspect(u: &Update, container: &str) -> Result<Value> {
@@ -955,6 +961,10 @@ pub(super) fn rollback_commands(
     } else {
         format!("{restore} && {commit}")
     };
+    restore_environment(env_files, restore)
+}
+
+pub(super) fn restore_environment(env_files: &[PathBuf], restore: String) -> Vec<String> {
     if seams::env_file_sets_credentials(env_files) {
         vec![if cfg!(windows){"Remove-Item Env:PSEUDOLIFE_MCP_TOKEN,Env:PSEUDOLIFE_MCP_TOKENS -ErrorAction SilentlyContinue"}else{"unset PSEUDOLIFE_MCP_TOKEN PSEUDOLIFE_MCP_TOKENS"}.into(),restore]
     } else {
@@ -1478,7 +1488,7 @@ pub(super) fn uses_models_volume(running: &Value) -> bool {
 /// daemon image, raised before anything is backed up, tagged or built.
 pub(super) fn retired_python_build(repo: &Path) -> UpdateError {
     UpdateError::usage(format!(
-        "this checkout cannot build the Python daemon: its image was retired with ops/Dockerfile.daemon. Run the Rust daemon instead: pseudolife-mcp update --engine rust --checkout {}; nothing was changed",
+        "this checkout cannot build the Python daemon: its image was retired with ops/Dockerfile.daemon. Run the Rust daemon instead: pseudolife-mcp update --engine rust --checkout {}. For an accepted Rust checkout, switch with pseudolife-mcp update --return-to-release --tag <version>; nothing was changed",
         seams::quote(&repo.to_string_lossy())
     ))
 }
@@ -1827,7 +1837,7 @@ mod retired_route_tests {
     }
 
     #[test]
-    fn a_checkout_selected_host_names_only_its_checkout() {
+    fn checkout_selection_requires_an_explicit_return() {
         let checkout = Checkout::selecting("rust");
         let repo = checkout.0.to_string_lossy().into_owned();
         let labels = json!({ENGINE_LABEL:"rust", ACTIVATION_LABEL:"fixture-activation",
@@ -1844,6 +1854,7 @@ mod retired_route_tests {
             ..Options::default()
         });
         let message = selected_checkout(&mut update).unwrap_err().message;
+        assert!(message.contains("pseudolife-mcp update --return-to-release --tag"));
         // `rust/cli_harness/test_update_transactions_part2.py` matches this.
         assert!(
             message.starts_with("this host selected a checkout engine"),
@@ -1858,6 +1869,13 @@ mod retired_route_tests {
             "{message}"
         );
         assert!(message.ends_with("nothing was changed"), "{message}");
+        let direct = kept.deploy_release(None, None, None).unwrap_err();
+        assert_eq!(direct.exit_code, 2);
+        assert!(
+            direct
+                .message
+                .contains("pseudolife-mcp update --return-to-release --tag")
+        );
         // A release-style bearer handover is named in its checkout form,
         // which keeps the env file (the checkout's own).
         let mut handover = probed(Options {

@@ -45,6 +45,10 @@ def _await_file(path, process):
 DOCKER = r'''
 import gzip,io,json,os,pathlib,sys,tarfile,time
 p=pathlib.Path(os.environ["UPDATE_FIXTURE_STATE"])
+if os.getenv("FIXTURE_PAUSE_SCHEDULE") and not p.with_name("resume").exists():
+ p.with_name("scheduled").touch()
+ deadline=time.monotonic()+60
+ while not p.with_name("resume").exists() and time.monotonic()<deadline:time.sleep(.02)
 s=json.loads(p.read_text());a=sys.argv[1:]
 def models_overlay(s,files):
  # The Rust overlay that carries the models volume at /models: the checkout
@@ -169,6 +173,7 @@ elif a[:1]==["run"]:
   schema=s.get("target_schema",58) if "--schema-version" in a else s.get("archive_schema",59) if any("@sha256:" in v for v in a) else 58
   out=str(schema) if "--schema-version" in a else f"SCHEMA_META_VERSION = {schema}\n"
 elif a[:1]==["tag"]:
+ if s.get("change_on_tag"):s["running"]["Id"]="concurrent-recreation"
  # The containerd image store: an ID no name refers to any more no longer resolves.
  if a[-2] in s.setdefault("orphaned",[]):code=1;out="Error response from daemon: No such image: "+a[-2]
  else:s["images"][a[-1]]=s["images"].get(a[-2],a[-2])
@@ -186,6 +191,10 @@ elif a[:1]==["compose"]:
    daemon["environment"]["PSEUDOLIFE_DAEMON_MODELS_DIR"]="/models"
    daemon["volumes"].append({"type":"volume","source":"pseudolife_rust_models","target":"/models"})
    config["volumes"]["pseudolife_rust_models"]={"name":"fixture-project_pseudolife_rust_models"}
+  if s.get("return_marker"):
+   for v in a:
+    if v.endswith(".yml") and "engine-frozen-" in v:
+     config["services"]=json.loads(pathlib.Path(v).read_text().splitlines()[0].split("!override ",1)[1])
   out=json.dumps(config)
  elif "ps" in a:
   out="fixture-pg" if a[-1]=="pseudolife-pg" else s["running"]["Id"]
@@ -202,17 +211,40 @@ elif a[:1]==["compose"]:
    previous=s["images"].get(name);s["images"][name]="sha256:built-"+str(len(s["calls"]))
    if previous and previous not in s["images"].values():s.setdefault("orphaned",[]).append(previous)
  elif "up" in a:
-  code=int(s["failure"]=="up" or bool(s.get("archived_python") and s.get("fail_rust_recreate")))
+  if s.get("hold_recreate"):
+   p.with_name("compose-pid").write_text(str(os.getpid()))
+   p.with_name("compose-pid").replace(p.with_name("compose-running"))
+   deadline=time.monotonic()+30
+   while not p.with_name("release-compose").exists() and time.monotonic()<deadline:time.sleep(.02)
+   mark="compose-settled"
+  if s.get("rollback_duplicate"):
+   s["failure"]="ambiguous_project_daemon"
+  code=int(s.get("rollback_duplicate") or s["failure"]=="up" or bool(s.get("archived_python") and s.get("fail_rust_recreate")))
   if s.get("interrupted_recreate"):
    code=1
    s["canonical_missing"]=s["interrupted_recreate"]=="removed"
   if code==0:
+   s.pop("canonical_missing", None)
+   if s.get("next_release"):
+    s["target_version"]=s.pop("next_release")
+    s["replacement_id"]="updated-release"
    s["deployed"]=True
    built=""
    overlays=[a[i+1] for i,v in enumerate(a[:-1]) if v=="-f"]
    for path in overlays:
     try:
-     service=json.loads(pathlib.Path(path).read_text())["services"]["pseudolife-daemon"]
+     text=pathlib.Path(path).read_text()
+     if s.get("return_marker") and text.startswith("services: !override "):
+      service=json.loads(text.splitlines()[0].split("!override ",1)[1])["pseudolife-daemon"]
+      s["frozen_port"]=service.get("ports")
+      if s.get("edit_at_up"):s["config"]["services"]["pseudolife-daemon"]["ports"]=[]
+     else:service=json.loads(text)["services"]["pseudolife-daemon"]
+     if s.get("return_marker") and "labels" in service:
+      s["running"]["Config"]["Labels"]={k:v for k,v in s["running"]["Config"]["Labels"].items() if not k.startswith("org.pseudolife.")}
+      s["running"]["Config"]["Image"]=service["image"]
+      if service["labels"].get("org.pseudolife.checkout"):
+       s["deployed"]=False
+       s["wait_for_rust"]=False
      if "labels" in service:s["running"]["Config"]["Labels"]={**(s["running"]["Config"]["Labels"] or {}),**service["labels"]}
      if service.get("labels",{}).get("org.pseudolife.release")=="0.23.1":
       s["archived_python"]=True
@@ -221,7 +253,7 @@ elif a[:1]==["compose"]:
      built=s["images"].get(service.get("image"),"")
      if service.get("labels",{}).get("org.pseudolife.engine")=="python" and not s.get("import_stuck"):s["imported"]=True
     except (OSError,ValueError,KeyError):pass
-   s["running"]["Image"]=built if built.startswith("sha256:built-") else "sha256:replacement"
+   s["running"]["Image"]=built if built.startswith("sha256:built-") or s.get("return_marker") and built else "sha256:replacement"
    # A Rust overlay's model directory and volume, as the recreated container
    # has them: the checkout overlay always, the release one under models_overlay.
    env=[e for e in s["running"]["Config"]["Env"] if not e.startswith("PSEUDOLIFE_DAEMON_MODELS_DIR=")]
@@ -310,13 +342,13 @@ def _program(path, script):
         path.write_bytes(launcher + f'#!"{sys.executable}"\n'.encode() + payload.getvalue())
     else:
         import shlex
-        path.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(source))} \"$@\"\n")
+        path.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(source))} \"$@\"\n", encoding="utf-8")
         path.chmod(0o755)
     return path
 
 
 @contextmanager
-def host(tmp_path, failure="", mode="release", python_build=True):
+def host(tmp_path, failure="", mode="release", python_build=True, *, on_health=None):
     """``python_build`` models a checkout from before the Python daemon image
     retired (30 November 2026): it still has ops/Dockerfile.daemon and its
     Compose configuration builds the daemon. Only such a checkout can deploy
@@ -353,10 +385,10 @@ def host(tmp_path, failure="", mode="release", python_build=True):
     backup = programs / "backup.py"
     backup.write_text(BACKUP)
     if os.name == "nt":
-        (ops / "backup.ps1").write_text(f"& '{sys.executable.replace(chr(39),chr(39)*2)}' '{str(backup).replace(chr(39),chr(39)*2)}' @args\nexit $LASTEXITCODE\n")
+        (ops / "backup.ps1").write_text(f"& '{sys.executable.replace(chr(39),chr(39)*2)}' '{str(backup).replace(chr(39),chr(39)*2)}' @args\nexit $LASTEXITCODE\n", encoding="utf-8")
     else:
         import shlex
-        (ops / "backup.sh").write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(backup))} \"$@\"\n")
+        (ops / "backup.sh").write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(backup))} \"$@\"\n", encoding="utf-8")
     state_path = home / "fixture-state.json"
     # The release publishes its Rust image: the Python daemon is retired, so
     # a release update moves this Python host to Rust (a case that models an
@@ -403,7 +435,9 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                 self.send_response(404)
                 self.end_headers()
                 return
-            if self.path.endswith("SHA256SUMS"):
+            if self.path.endswith("RELEASE-READY.json") and "return_marker" in current:
+                body = json.dumps(current["return_marker"]).encode()
+            elif self.path.endswith("SHA256SUMS"):
                 body = b"" if current.get("missing_checksum") else f"{hashlib.sha256(asset).hexdigest()}  pseudolife-compose-{self.path.split(chr(47))[-2][1:]}.tar.gz\n".encode()
             elif self.path.endswith(".tar.gz"):
                 body = asset
@@ -414,21 +448,27 @@ def host(tmp_path, failure="", mode="release", python_build=True):
                     return
                 body = json.dumps({"tag_name": self.path.rsplit("/", 1)[-1], "draft": False}).encode()
             elif self.path == "/health":
+                if on_health is not None:
+                    on_health()
                 if current.get("archived_python") and current.get("bridge_health_offline"):
                     self.send_response(503)
                     self.end_headers()
                     return
                 deployed = current["deployed"]
+                health_failure = current["failure"] if current.get("return_marker") else failure
                 bridge_wait = current.get("archived_python") and current.get("wait_for_bridge")
                 waiting = bridge_wait or deployed and not current.get("archived_python") and current.get("wait_for_rust")
                 if bridge_wait:
                     (home / "bridge-health-requested").touch()
                 if deployed and not current.get("archived_python") and current.get("wait_for_rust"):
                     (home / "rust-health-requested").touch()
-                body = json.dumps({"status": "starting" if waiting else "error" if deployed and failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down") or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") in ("pg-new", *(("pg-restored",) if current.get("daemon_down_after_put_back") else ())) else "ok",
+                body = json.dumps({"status": "starting" if waiting else "error" if deployed and health_failure == "health" or not deployed and failure == "stopped" or not deployed and current.get("daemon_down") or not deployed and current.get("daemon_down_on_new_pg") and (current.get("postgres") or {}).get("Id") in ("pg-new", *(("pg-restored",) if current.get("daemon_down_after_put_back") else ())) else "ok",
                                    "version": "wrong" if deployed and failure == "version" else "0.23.1" if current.get("archived_python") else current.get("target_version", "0.21.1") if deployed else current.get("running_version", "0.21.0"),
                                    "schema": (59 if failure == "schema" or current.get("archived_python") else current.get("target_schema", 58)) if deployed else current.get("running_schema", 58),
                                    "auth": True, "persist_errors": 0,
+                                   **({"build": {"source": "release" if deployed else "checkout",
+                                                "git_sha": current["return_marker"]["commit"]}}
+                                      if current.get("return_marker") else {}),
                                    "updates": {"unattended_daemon": not current.get("unattended_daemon_off")}}).encode()
             else:
                 valid = self.headers.get("Authorization") == "Bearer fixture-bearer"
@@ -531,9 +571,9 @@ def host(tmp_path, failure="", mode="release", python_build=True):
 # updater following a host the Python updater left, the upgrade every existing
 # user makes, runs from the captured host state
 # (test_native_updater_follows_*).
-def run_arm(repo, env, native, args):
+def run_arm(repo, env, native, args, *, encoding=None):
     return subprocess.run([native, "update", *args], env=env, cwd=repo,
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding=encoding, timeout=60)
 
 
 def stages(state):

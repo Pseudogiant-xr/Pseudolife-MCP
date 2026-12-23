@@ -218,7 +218,14 @@ fn mtime_ns(path: &Path) -> Option<i128> {
     })
 }
 
+fn refuse_pending_return() -> Result<()> {
+    match crate::cli::update::release::refuse_install() {
+        Some(message) => Err(refusal(message)),
+        None => Ok(()),
+    }
+}
 fn detect(repo: Option<&Path>) -> Result<&'static str> {
+    refuse_pending_return()?;
     let Some(found) = labels()? else {
         // `docker compose down` removes the container, not the selection. A
         // checkout-mode selection made after it supersedes it.
@@ -510,6 +517,7 @@ fn activation() -> String {
 }
 
 fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
+    refuse_pending_return()?;
     let written = |r: io::Result<PathBuf>| r.map(|p| vec![p]).map_err(|_| refusal(BAD_OVERLAY));
     // Checkout mode manages a checkout's Rust daemon, and its update
     // (`update::engine::deploy`) applies the ownership order rule itself;
@@ -532,7 +540,7 @@ fn prepare(repo: &Path, engine: &str, default: bool) -> Result<Vec<PathBuf>> {
         };
         let repo = crate::cli::update::seams::quote(&repo);
         return Err(refusal(format!(
-            "This host runs a Rust daemon selected by checkout-mode update, which the installer does not rebuild or take over. Update it with pseudolife-mcp update --checkout {repo}, or name the checkout that deployed it if that is another one. Nothing was started."
+            "This host runs a Rust daemon selected by checkout-mode update, which the installer does not rebuild or take over. Update it with pseudolife-mcp update --checkout {repo}, or name the checkout that deployed it if that is another one. To switch, run pseudolife-mcp update --return-to-release --tag <version>. Nothing was started."
         )));
     }
     let found = labels()?;
@@ -801,6 +809,7 @@ fn shown(value: &Value) -> String {
 }
 
 fn accept(url: &str) -> Result<&'static str> {
+    refuse_pending_return()?;
     let found = labels()?.unwrap_or_default();
     if !overlay_path().is_file()
         || *label(&found, ENGINE_LABEL) != "rust"
@@ -1365,7 +1374,7 @@ mod retired_route_tests {
     use crate::cli::update::names_retired_python_step;
 
     #[test]
-    fn a_checkout_selected_daemon_is_sent_to_its_checkout_only() {
+    fn checkout_refusal_names_both_the_checkout_and_the_explicit_switch() {
         let repo = Path::new("fixture-repo");
         let message = prepare(repo, "rust-checkout", false).unwrap_err().message;
         assert!(!names_retired_python_step(&message), "{message}");
@@ -1376,6 +1385,7 @@ mod retired_route_tests {
             )),
             "{message}"
         );
+        assert!(message.contains("pseudolife-mcp update --return-to-release --tag"));
         assert!(message.ends_with("Nothing was started."), "{message}");
     }
 

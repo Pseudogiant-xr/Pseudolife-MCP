@@ -111,7 +111,11 @@ def _endpoint(scenario):
             version = "0.15.1" if scenario == "current" or scenario == "moved-before-lock" and health_reads > 1 else "0.15.0"
             reply = {"status": "ok", "version": version, "schema": 49,
                      "updates": {"unattended_daemon": scenario != "knob-off"}}
-            if scenario == "missing-version":
+            if scenario == "revoked" and health_reads == 2:
+                reply["updates"]["unattended_daemon"] = False
+            if scenario == "offline-again" and health_reads == 2:
+                return self.reply({}, 503)
+            if scenario == "missing-version" or (scenario == "invalid-again" and health_reads == 2):
                 del reply["version"]
             self.reply(reply)
 

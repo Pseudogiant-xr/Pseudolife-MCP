@@ -514,21 +514,39 @@ pub(crate) fn version_key(v: &str) -> Option<Vec<u64>> {
 pub(crate) struct UpdateLock {
     held: Option<(os_lock::Lock, PathBuf)>,
 }
+/// Why the lock was not taken.
+pub(crate) enum LockRefusal {
+    /// Its holder's pid, or `unknown`.
+    Held(String),
+    Denied,
+}
+impl From<LockRefusal> for UpdateError {
+    fn from(refusal: LockRefusal) -> Self {
+        Self::usage(match refusal {
+            LockRefusal::Held(holder) => format!(
+                "another pseudolife-mcp update is running (pid {holder}); nothing was changed. Run this again when it has finished"
+            ),
+            LockRefusal::Denied => {
+                "cannot take the update lock; check the data directory's access and retry".into()
+            }
+        })
+    }
+}
 impl UpdateLock {
     pub fn acquire() -> Result<Self> {
-        Self::acquire_in(&data_dir(), None)
+        Self::acquire_borrowing(None)
     }
     pub fn acquire_borrowing(from: Option<&str>) -> Result<Self> {
-        Self::acquire_in(&data_dir(), from)
+        Self::take(&data_dir(), from).map_err(release::lock_refused)
     }
+    #[cfg(test)]
     pub(crate) fn acquire_in(directory: &Path, borrow_from: Option<&str>) -> Result<Self> {
+        Self::take(directory, borrow_from).map_err(UpdateError::from)
+    }
+    fn take(directory: &Path, borrow_from: Option<&str>) -> std::result::Result<Self, LockRefusal> {
         let mut lock = os_lock::Lock::new(directory.join("update.lock"));
         let pid = directory.join("update.lock.pid");
-        if !lock.acquire().map_err(|_| {
-            UpdateError::usage(
-                "cannot take the update lock; check the data directory's access and retry",
-            )
-        })? {
+        if !lock.acquire().map_err(|_| LockRefusal::Denied)? {
             let holder = fs::read_to_string(&pid).unwrap_or_default();
             let holder =
                 if !holder.trim().is_empty() && holder.trim().bytes().all(|b| b.is_ascii_digit()) {
@@ -541,9 +559,7 @@ impl UpdateLock {
                 // its pid file stays as it is.
                 return Ok(Self { held: None });
             }
-            return Err(UpdateError::usage(format!(
-                "another pseudolife-mcp update is running (pid {holder}); nothing was changed. Run this again when it has finished"
-            )));
+            return Err(LockRefusal::Held(holder.to_owned()));
         }
         let _ = fs::write(&pid, format!("{}\n", std::process::id()));
         Ok(Self {
@@ -556,12 +572,20 @@ impl UpdateLock {
     }
     /// Lets children started from now on keep the lock's open file (Unix), so
     /// the lock outlives this process while a full hand-off child runs. Best
-    /// effort: this process still holds the lock if it fails.
-    pub(crate) fn inherit_by_children(&self) {
+    /// effort for handoff. A return transaction requires inheritance.
+    pub(crate) fn inherit_by_children(&self) -> Result<()> {
         #[cfg(unix)]
-        if let Some(file) = self.held.as_ref().and_then(|(lock, _)| lock.file()) {
-            let _ = rustix::io::fcntl_setfd(file, rustix::io::FdFlags::empty());
+        {
+            let file = self
+                .held
+                .as_ref()
+                .and_then(|(lock, _)| lock.file())
+                .ok_or_else(|| UpdateError::usage("cannot inherit an unowned update lock"))?;
+            rustix::io::fcntl_setfd(file, rustix::io::FdFlags::empty()).map_err(|_| {
+                UpdateError::usage("cannot keep the update lock through daemon recreation")
+            })?;
         }
+        Ok(())
     }
 }
 impl Drop for UpdateLock {
@@ -703,6 +727,9 @@ impl Update {
     pub fn step(&mut self, text: impl Into<String>) {
         let text = text.into();
         unattended::log_step(&text);
+        self.report_step(text);
+    }
+    fn report_step(&mut self, text: String) {
         if !self.o.as_json {
             let _ = output(&format!("==> {text}\n"), false);
             let _ = std::io::stdout().flush();
@@ -800,25 +827,33 @@ impl Update {
         )
     }
     pub fn daemon_present(&self) -> Result<bool> {
+        Ok(self.daemon_presence()?.unwrap_or(false))
+    }
+
+    // Only an explicit Docker "no such container" response proves absence.
+    // Keep native-client fallback separate from that diagnostic.
+    fn daemon_presence(&self) -> Result<Option<bool>> {
         // `update_cli`: `if not which(self.docker) and self.docker == "docker"`
         // is a client install; `which` finds only an absolute PATH entry's
         // docker, never one in the current directory.
         if self.docker == "docker"
             && crate::cli::program_lookup::find_program_path("docker").is_none()
         {
-            return Ok(false);
+            return Ok(None);
         }
         let (code, out) = self.docker_call(&["inspect", "-f", "{{.Id}}", DAEMON_CONTAINER]);
         if code == 0 {
-            return Ok(true);
+            return Ok(Some(true));
         }
         // Missing Docker and a confirmed absent container both mean a native
         // client install. An unavailable Docker engine never means absence.
-        if out.contains("missing executable")
-            || out.to_ascii_lowercase().contains("no such object")
+        if out.contains("missing executable") {
+            return Ok(None);
+        }
+        if out.to_ascii_lowercase().contains("no such object")
             || out.to_ascii_lowercase().contains("no such container")
         {
-            return Ok(false);
+            return Ok(Some(false));
         }
         if reqwest::Url::parse(&self.o.daemon_url)
             .ok()
@@ -826,7 +861,7 @@ impl Update {
             .is_some_and(|h| !matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1"))
             && self.daemon_health().is_some()
         {
-            return Ok(false);
+            return Ok(None);
         }
         Err(UpdateError::usage(
             "docker is installed but did not answer: start Docker and retry. Nothing was changed",
@@ -969,6 +1004,7 @@ impl Update {
         self.update()
     }
     pub fn update(&mut self) -> Result<()> {
+        self.check_return_recovery()?;
         if self.o.checkout.is_none()
             && !self.o.clients_only
             && let Some(recovery) = self.active_import()?
@@ -994,20 +1030,54 @@ impl Update {
             self.deploy_release(None, None, None)
         }
     }
+    // Entry and full handoff run before run_unattended opens its step log.
+    fn check_early_return_recovery(&mut self) -> Result<()> {
+        self.recover_return(if self.o.unattended {
+            unattended::log_failure
+        } else {
+            |_| None
+        })
+    }
+
     pub fn execute(&mut self) -> Result<()> {
         self.o.validate()?;
-        if self.o.engine.is_some() {
-            self.o.daemon_only = true;
-        }
+        // Removing a schedule never needs the daemon or the return lock.
         if self.o.unschedule {
             return unattended::unschedule(self);
+        }
+        if let Some(id) = self.o.rollback_return.clone() {
+            let lock = UpdateLock::acquire()?;
+            return self.rollback_return(&id, &lock);
+        }
+        if self.o.return_to_release || release::return_pending() {
+            let lock = if self.o.unattended {
+                let Some(lock) = unattended::scheduled_lock(self, unattended::LockStage::Entry)?
+                else {
+                    self.report.mode = "unattended".into();
+                    self.report.exit_code = 4;
+                    return Ok(());
+                };
+                lock
+            } else {
+                UpdateLock::acquire()?
+            };
+            self.check_early_return_recovery()?;
+            if self.o.return_to_release {
+                self.o.daemon_only = true;
+                self.report.tier = "docker".into();
+                self.report.mode = "release".into();
+                return self.return_to_release(&lock);
+            }
+        }
+        if self.o.engine.is_some() {
+            self.o.daemon_only = true;
         }
         if let Some(time) = self.o.schedule.clone() {
             return unattended::schedule(self, &time);
         }
         // A newer release's own updater runs the whole update, daemon step
         // included; it reports what it did, so nothing follows here.
-        if self.full_handoff() {
+        if self.full_handoff()? {
             return Ok(());
         }
         if self.o.unattended {
@@ -1685,7 +1755,7 @@ pub(crate) fn run(arguments: Vec<OsString>) -> u8 {
         return 2;
     }
     if arguments.iter().any(|s| s == "--help" || s == "-h") {
-        return if output("usage: pseudolife-mcp update [--checkout REPO] [--tag VERSION] [--engine python|rust]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n       [--codex-hook-trust yes|no]\n",false).is_ok(){0}else{120};
+        return if output("usage: pseudolife-mcp update [--checkout REPO | --return-to-release | --rollback-return ID] [--tag VERSION] [--engine python|rust]\n       [--all | --daemon-only | --clients-only] [--check] [--reinstall] [--allow-downgrade]\n       [--no-backup] [--rollback-tag SUFFIX] [--force-rollback-tag] [--allow-dirty]\n       [--keep-rollbacks N] [--keep-cache-hours N] [--no-cache-prune] [--no-test-login]\n       [--env-file PATH] [--allow-auth-change] [--daemon-url URL] [--health-retries N] [--health-delay-ms N]\n       [--unattended | --schedule HH:MM | --unschedule] [--allow-no-bearer] [--result-file PATH] [--json]\n       [--codex-hook-trust yes|no]\n",false).is_ok(){0}else{120};
     }
     let argv = arguments
         .iter()

@@ -38,17 +38,36 @@ pub(crate) fn log_step(text: &str) {
 /// Appends `text` to the unattended log from outside `run_unattended` (the
 /// full hand-off runs before it opens the log); best effort.
 pub(crate) fn log_line(text: &str) {
+    let _ = append_line(text);
+}
+
+/// Before the step log opens, keep the original cause and exit status even
+/// if the same access problem prevents recording the failure.
+pub(super) fn log_early_failure(mut error: UpdateError) -> UpdateError {
+    if let Some(note) = log_failure(&error.message) {
+        error.message.push('\n');
+        error.message.push_str(&note);
+    }
+    error
+}
+
+/// Records why a run stopped, or answers that it could not.
+pub(super) fn log_failure(text: &str) -> Option<String> {
+    append_line(&format!("stopped: {text}")).err().map(|_| {
+        format!(
+            "Could not record the failure in {LOG_NAME}. Check file access and free disk space."
+        )
+    })
+}
+
+fn append_line(text: &str) -> std::io::Result<()> {
     let path = seams::data_dir().join(LOG_NAME);
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent)?;
     }
-    if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(&path) {
-        let _ = writeln!(
-            file,
-            "[{}] {text}",
-            chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
-        );
-    }
+    let mut file = OpenOptions::new().append(true).create(true).open(path)?;
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    file.write_all(format!("[{now}] {text}\n").as_bytes())
 }
 struct LogGuard;
 impl Drop for LogGuard {
@@ -376,6 +395,15 @@ fn health_version(health: &Value) -> Result<String> {
 
 /// The caller owns the final result file; this layer owns only its append log.
 pub(crate) fn run_unattended(update: &mut Update) -> Result<u8> {
+    // A full handoff can fall back after a busy lock or a failed stage.
+    // This probe is only for a possible contention notice. Re-read the tier
+    // under the lock before acting, even if the probe failed.
+    let docker =
+        !super::release::return_pending() && update.detect_tier().is_ok_and(|t| t == "docker");
+    let Some(_lock) = scheduled_lock(update, LockStage::Local { docker })? else {
+        return Ok(4);
+    };
+    update.check_early_return_recovery()?;
     let log = seams::data_dir().join(LOG_NAME);
     fs::create_dir_all(log.parent().unwrap())?;
     let mut handle = OpenOptions::new().append(true).create(true).open(&log)?;
@@ -421,11 +449,11 @@ fn run_inner(
         update.report.target = latest.clone();
         return Ok(attended_hold(update, latest.as_deref(), &reason));
     }
-    let health = update.daemon_health().ok_or_else(|| {
-        update.import_health_error(UpdateError::usage(
+    let Some(health) = update.daemon_health() else {
+        return Err(update.import_health_error(UpdateError::usage(
             "the daemon did not answer /health; nothing was changed",
-        ))
-    })?;
+        )));
+    };
     update.report.current = health["version"].as_str().map(str::to_owned);
     let Some(latest) = update.target_version()? else {
         update.step(super::NO_PUBLISHED_RELEASE);
@@ -439,13 +467,7 @@ fn run_inner(
         ));
     }
     if !version_is_newer(&latest, &current) {
-        if let Err(error) = update.refuse_import_noop(false) {
-            if !busy(&error) {
-                return Err(error);
-            }
-            update.step(format!("held off: {error}"));
-            return Ok(4);
-        }
+        update.refuse_import_noop()?;
         // A Python host already at the newest release still has to move: the
         // Python daemon is retired, so the run holds for an attended update
         // instead of reporting nothing to do (an unreadable host is left out).
@@ -495,19 +517,6 @@ fn run_inner(
             return Ok(4);
         }
     };
-    // A full hand-off child borrows the lock of the updater that started it.
-    let _lock = match super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()) {
-        Ok(lock) => lock,
-        Err(error) if busy(&error) => {
-            let text = format!(
-                "Pseudolife-MCP: release {latest} is available (the daemon runs {current}); the unattended update held off because {error}. It tries again at the next scheduled run."
-            );
-            update.step(&text);
-            notice(update, &text);
-            return Ok(4);
-        }
-        Err(error) => return Err(error),
-    };
     if let Some(reason) = update.attended_resume_reason()? {
         return Ok(attended_hold(update, Some(&latest), &reason));
     }
@@ -517,7 +526,7 @@ fn run_inner(
     let current = health_version(&health)?;
     update.report.current = Some(current.clone());
     if !version_is_newer(&latest, &current) {
-        update.refuse_import_noop(true)?;
+        update.refuse_import_noop()?;
         update.step(format!(
             "current: the daemon already runs {current} (another update moved it); nothing to do"
         ));
@@ -678,22 +687,6 @@ fn run_clients(update: &mut Update) -> Result<u8> {
         ));
         return Ok(3);
     }
-    let _lock = match super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref()) {
-        Ok(lock) => lock,
-        Err(error) if busy(&error) => {
-            update.step(format!(
-                "held off: {error}; it tries again at the next scheduled run"
-            ));
-            return Ok(4);
-        }
-        Err(error) => return Err(error),
-    };
-    let own = client_version();
-    update.report.current = Some(own.clone());
-    if current(&own)? {
-        update.step(format!("current: this machine's shim already runs {own} (another update moved it); nothing to do"));
-        return Ok(3);
-    }
     refuse_checkout_shadow(&daemon)?;
     update.refuse_tunnel_move(None)?;
     update.step(format!("the daemon runs {daemon} and this machine's shim {own}: updating this machine's clients to {daemon} unattended"));
@@ -740,6 +733,60 @@ fn refuse_checkout_shadow(target: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(super) enum LockStage {
+    Entry,
+    Local { docker: bool },
+}
+
+/// None means a recorded hold. Only a transaction can borrow its handoff parent's lock.
+pub(super) fn scheduled_lock(
+    update: &mut Update,
+    stage: LockStage,
+) -> Result<Option<super::UpdateLock>> {
+    let result = match stage {
+        LockStage::Entry => super::UpdateLock::acquire(),
+        LockStage::Local { .. } => {
+            super::UpdateLock::acquire_borrowing(update.o.handoff.from.as_deref())
+        }
+    };
+    let error = match result {
+        Ok(lock) => return Ok(Some(lock)),
+        Err(error) if busy(&error) => error,
+        Err(error) => return Err(log_early_failure(error)),
+    };
+    // Only announce a release when the daemon and version were verified.
+    // Do not query a daemon being replaced during return or rollback.
+    let release = if matches!(stage, LockStage::Local { docker: true })
+        && !super::release::return_pending()
+        && let Some(health) = update.daemon_health()
+        && health["updates"]["unattended_daemon"] == true
+        && let Ok(current) = health_version(&health)
+        && let Ok(Some(latest)) = update.target_version()
+        && version_is_newer(&latest, &current)
+    {
+        update.report.current = Some(current.clone());
+        update.report.target = Some(latest.clone());
+        Some(format!(
+            "Pseudolife-MCP: release {latest} is available (the daemon runs {current}); the unattended update held off because {error}. It tries again at the next scheduled run."
+        ))
+    } else {
+        None
+    };
+    let text = release
+        .clone()
+        .unwrap_or_else(|| format!("held off: {error}; it tries again at the next scheduled run"));
+    // Exit 4 counts as success to the scheduler. Record the hold exactly
+    // once even before the step log opens, or surface both failures.
+    append_line(&text).map_err(|_| UpdateError::new(format!(
+        "{error}. Could not record the hold in {LOG_NAME}. Check file access and free disk space, then retry"
+    )))?;
+    update.report_step(text);
+    if let Some(text) = release {
+        notice(update, &text);
+    }
+    Ok(None)
 }
 
 fn busy(error: &UpdateError) -> bool {
