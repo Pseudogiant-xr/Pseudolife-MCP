@@ -2094,6 +2094,44 @@ async fn db_a_forgotten_note_retires_no_restored_lesson() {
     bank.close().await;
 }
 
+/// A lesson whose note was forgotten, that the user restored and a new note
+/// confirmed after a restart, stays when another lesson's note is forgotten.
+/// 0.32.0 wrote its retired row once more under today's name with that
+/// confirmation, and the forget then hid the lesson until the next start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_restored_lesson_stays_when_another_note_is_forgotten() {
+    use crate::graph_review_tools::slots::Store;
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    let other = "the other lesson";
+    for (k, (task, name)) in CASES.into_iter().enumerate() {
+        let notes = ["its first note", "its new note", "the other's note"];
+        let notes = notes.map(|n| format!("{n} {k}"));
+        let first = bank.note(&notes[0], 3 * k + 1).await;
+        let others = bank.note(&notes[2], 3 * k + 2).await;
+        bank.learned(task, name, "measure", 1000.0, first).await;
+        let home = crate::stores::cortex::norm_key(other);
+        bank.learned(other, &home, "wait", 1000.0, others).await;
+        assert!(!bank.stands_without(&notes[0], task).await, "{name}");
+        let out = bank.restore(Store::Lesson, task, "approach").await;
+        assert_eq!(out["restored"], json!(1), "{name}: {out}");
+        bank.restart().await;
+        let new = bank.note(&notes[1], 3 * k + 3).await;
+        bank.dream(task, "measure", 3000.0, new).await;
+        assert!(
+            bank.stands_without(&notes[2], task).await,
+            "{name}: hidden by another lesson's note"
+        );
+        assert!(bank.lesson_current(other).is_empty(), "{name}: served on");
+        assert!(!bank.stands_without(&notes[1], task).await, "{name}");
+        bank.no_lessons().await;
+    }
+    bank.close().await;
+}
+
 /// A lesson is still retired with its only note once a save has given its row
 /// today's name: a change to the lesson, the repair of a bank holding a copy
 /// of the row, or another lesson that needs the name it is stored under.
