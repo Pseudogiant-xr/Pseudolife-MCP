@@ -47,10 +47,12 @@ before acceptance; preparation is not a guarantee about an unobserved commit.
 [Operator closure](../cli-lease-operator-closure-2026/) partially answers
 it with server-side aborts at COMMIT; a transport cut is not yet reproduced.
 
-The additive [operator fixture plan](../../../evals/rust_port/lease_operator_cases.json)
-pins the first missing-row whole-command cell, queue/reserved/revocation,
+The additive operator fixture plan (`evals/rust_port/lease_operator_cases.json`,
+deleted on 29 November 2026; the comparisons it planned cannot be run again, and
+it stands at `bf76676de`)
+pinned the first missing-row whole-command cell, queue/reserved/revocation,
 rollback, secret-boundary and container/refusal controls. Held-row comparisons
-use `fixed-clock-replay` with the same clock seam in both arms and exact audit
+used `fixed-clock-replay` with the same clock seam in both arms and exact audit
 hashes. No build, service or native action was executed at the original break
 source checkpoint. Subsequent targeted execution is recorded above against
 `67478612`; those receipts retain that source identity. New source repairs need
