@@ -3458,7 +3458,9 @@ function Install-SelectedClient([string]$selectedClient) {
         if ($agReport.status -in "registered", "repaired", "unchanged") {
             Step "Google Antigravity: $($agReport.status)"
         } else {
-            Write-ClientSetupFailure antigravity "$($agReport.recovery) Check ~/.gemini/config/mcp_config.json, then rerun."
+            $agWhy = "$($agReport.recovery)"
+            if (-not $agWhy) { $agWhy = "The native client stopped before it could report. Check ~/.gemini/config/mcp_config.json, then rerun." }
+            Write-ClientSetupFailure antigravity $agWhy
         }
         return
     }
