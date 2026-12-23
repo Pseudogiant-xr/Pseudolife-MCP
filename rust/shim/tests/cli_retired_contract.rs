@@ -282,10 +282,9 @@ fn invite_refuses_a_lite_bank_and_still_needs_the_daemon_without_one() {
     assert_never_deferred(&output);
 }
 
-#[test]
-fn the_lite_default_is_a_lite_bank_only_when_it_holds_one() {
-    let home = Home::new("default");
-    let lite = if cfg!(windows) {
+/// The lite tier's default data directory in this home.
+fn lite_default(home: &Home) -> PathBuf {
+    if cfg!(windows) {
         home.0.join("AppData").join("Local").join("pseudolife-mcp")
     } else if cfg!(target_os = "macos") {
         home.0
@@ -294,7 +293,70 @@ fn the_lite_default_is_a_lite_bank_only_when_it_holds_one() {
             .join("pseudolife-mcp")
     } else {
         home.0.join("share").join("pseudolife-mcp")
-    };
+    }
+}
+
+#[test]
+fn a_client_of_a_daemon_elsewhere_is_sent_there_not_to_its_leftover_lite_folder() {
+    // #2141: the bank in use runs on another host; the folder is what a lite
+    // bank retired here long ago left behind.
+    let remote = "http://10.0.0.5:8765";
+    let home = Home::new("remote");
+    let lite = home.lite_bank(lite_default(&home).to_str().unwrap());
+    for (arguments, command, prefix, code) in [
+        (
+            &["board-audit", "verify"][..],
+            "board-audit",
+            "board-audit: ",
+            2,
+        ),
+        (
+            &["telemetry", "report"],
+            "telemetry report",
+            "pseudolife-mcp telemetry: ",
+            2,
+        ),
+        (&["maintainer", "list"], "maintainer", "error: ", 2),
+        (&["invite", "laptop"], "invite", "invite: ", 4),
+    ] {
+        let output = home
+            .command(arguments)
+            .env("PSEUDOLIFE_MCP_DAEMON_URL", remote)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{arguments:?}");
+        assert_eq!(
+            stderr(&output),
+            String::from_utf8(line(&format!(
+                "{prefix}this computer's apps use the bank at {remote}, so run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp {command} ...`). The old lite-tier bank in {} is not the one in use; nothing was changed.",
+                lite.display()
+            )))
+            .unwrap(),
+            "{arguments:?}"
+        );
+        // The near misses keep the lite refusal: an address on this computer
+        // (the default, or a tunnel's), and a folder the user named.
+        for (url, named) in [("http://127.0.0.1:9", false), (remote, true)] {
+            let mut near = home.command(arguments);
+            near.env("PSEUDOLIFE_MCP_DAEMON_URL", url);
+            if named {
+                near.env("PSEUDOLIFE_MCP_DATA_DIR", &lite);
+            }
+            let output = near.output().unwrap();
+            assert_eq!(output.status.code(), Some(code), "{arguments:?} {url}");
+            assert_eq!(
+                output.stderr,
+                line(&format!("{prefix}{}", retired::lite_bank_refusal(&lite))),
+                "{arguments:?} {url}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_lite_default_is_a_lite_bank_only_when_it_holds_one() {
+    let home = Home::new("default");
+    let lite = lite_default(&home);
     // The native client installs its runtimes here: no bank, no refusal.
     fs::create_dir_all(lite.join("runtimes")).unwrap();
     let output = home.command(&["board-audit", "verify"]).output().unwrap();

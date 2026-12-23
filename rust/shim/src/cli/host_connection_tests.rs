@@ -282,3 +282,40 @@ fn a_public_managed_connection_is_refused() {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(discover(&fixture.env(), "doctor", &[]).is_err());
 }
+
+#[test]
+fn a_remote_daemon_is_the_clients_own_address_with_a_host_that_is_not_loopback() {
+    let from = |env: &HashMap<String, OsString>| remote_from(|key| env.get(key).cloned());
+    let with = |url: &str| HashMap::from([(URL_KEY.to_owned(), OsString::from(url))]);
+    for url in ["http://10.0.0.5:8765", "https://daemon.example.com"] {
+        assert_eq!(from(&with(url)).as_deref(), Some(url));
+    }
+    // A loopback address (a tunnel's too), an empty one and one the client
+    // refuses prove nothing.
+    for url in [
+        "http://127.0.0.1:8765",
+        "http://localhost:18765",
+        "http://[::1]:8765",
+        "",
+        "http://user:secret@10.0.0.5:8765",
+        "10.0.0.5:8765",
+    ] {
+        assert_eq!(from(&with(url)), None, "{url}");
+    }
+    assert_eq!(from(&HashMap::new()), None);
+
+    // A Codex shell without the variable: the saved connection's address,
+    // whatever became of its token file. The variable wins when it is set.
+    let fixture = Fixture::new();
+    let connection = fixture.connection("/no/such/token");
+    let mut env = fixture.env();
+    assert_eq!(from(&env).as_deref(), Some("https://fixture.example"));
+    env.insert(URL_KEY.into(), "http://127.0.0.1:8765".into());
+    assert_eq!(from(&env), None);
+    env.remove(URL_KEY);
+    env.remove("CODEX_THREAD_ID");
+    assert_eq!(from(&env), None, "not a Codex shell");
+    let env = fixture.env();
+    std::fs::write(&connection, b"{").unwrap();
+    assert_eq!(from(&env), None, "an unreadable connection proves nothing");
+}

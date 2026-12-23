@@ -102,10 +102,37 @@ fn conflict(file: bool, reason: &str, literal: Option<&str>) -> SetupError {
     ))
 }
 
-fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Environment, SetupError> {
+/// The daemon's address this client itself uses, when it is on another
+/// computer as far as the address shows: `PSEUDOLIFE_MCP_DAEMON_URL`, or in a
+/// Codex shell without it the saved connection's, with a host that is not
+/// loopback. `None` for no address, one the client would refuse, a saved
+/// connection that cannot be read and a loopback address (a tunnel's
+/// included), which prove nothing. Only the address is read, so a problem
+/// with the credentials never stops a command that needs none.
+///
+/// The computer the daemon runs on can be configured with its own network
+/// address, so this alone does not prove that the bank is elsewhere.
+pub(super) fn remote_daemon() -> Option<String> {
+    remote_from(|key| std::env::var_os(key))
+}
+
+fn remote_from(lookup: impl Fn(&str) -> Option<OsString>) -> Option<String> {
+    let url = match lookup(URL_KEY) {
+        Some(url) => url.into_string().ok()?,
+        None => saved_connection(&lookup).ok()??.0,
+    };
+    crate::daemon_url::validate(&url)
+        .ok()
+        .filter(|url| !crate::daemon_url::is_loopback(url))
+}
+
+/// In a Codex shell, the address and token file its setup saved.
+fn saved_connection(
+    lookup: &impl Fn(&str) -> Option<OsString>,
+) -> Result<Option<(String, String)>, SetupError> {
     let truthy = |key| lookup(key).is_some_and(|value| !value.is_empty());
-    if lookup(URL_KEY).is_some() || !(truthy("CODEX_SESSION_ID") || truthy("CODEX_THREAD_ID")) {
-        return Ok(Environment::default());
+    if !(truthy("CODEX_SESSION_ID") || truthy("CODEX_THREAD_ID")) {
+        return Ok(None);
     }
     let home = lookup("CODEX_HOME")
         .filter(|value| !value.is_empty())
@@ -113,7 +140,15 @@ fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Environment,
         .unwrap_or_else(|| PathBuf::from("~/.codex"));
     let home = crate::credentials::expand_user(&home)
         .map_err(|_| SetupError("The Codex configuration path is invalid."))?;
-    let Some((url, token_file)) = codex::read_connection(&codex::connection_path(&home))? else {
+    codex::read_connection(&codex::connection_path(&home))
+}
+
+fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Environment, SetupError> {
+    let truthy = |key| lookup(key).is_some_and(|value| !value.is_empty());
+    if lookup(URL_KEY).is_some() {
+        return Ok(Environment::default());
+    }
+    let Some((url, token_file)) = saved_connection(&lookup)? else {
         return Ok(Environment::default());
     };
     let url = codex::validated_daemon_url(&url)?;

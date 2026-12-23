@@ -272,7 +272,10 @@ const NO_BANK: &str = "no bank found: set PSEUDOLIFE_MCP_DATABASE_URL to the ban
 
 fn local_refusal() -> Option<u8> {
     let bank = crate::cli::retired::find_lite_bank(None)?;
-    Some(fail(crate::cli::retired::lite_bank_refusal(&bank)))
+    Some(fail(crate::cli::retired::found_lite_refusal(
+        &bank,
+        "telemetry report",
+    )))
 }
 
 /// A report is only ever written whole: from either source it must end in its

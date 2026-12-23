@@ -156,6 +156,101 @@ fn a_lite_bank_refuses_lease_actions_plainly_before_container_launch() {
     assert!(!arguments.exists());
 }
 
+/// Where a lite bank lived by default in this home.
+fn lite_default(home: &Home) -> PathBuf {
+    if cfg!(windows) {
+        home.0.join("local").join("pseudolife-mcp")
+    } else if cfg!(target_os = "macos") {
+        home.0.join("Library/Application Support/pseudolife-mcp")
+    } else {
+        home.0.join(".local/share/pseudolife-mcp")
+    }
+}
+
+#[test]
+fn a_client_of_a_daemon_elsewhere_passes_over_its_leftover_lite_folder() {
+    const REMOTE: &str = "http://10.0.0.5:8765";
+    const HERE: &str = "http://127.0.0.1:1";
+    let note = format!(
+        "pseudolife-mcp lease: this works on the bank on this computer. The apps here use the one at {REMOTE}; if that is another computer, run the command there instead.\n"
+    );
+    let routed = "pseudolife-mcp lease: no bank in this shell; running it inside the pseudolife-mcp-daemon container\n";
+    for (action, invocation) in [
+        ("break", vec!["lease", "break", "resource"]),
+        (
+            "conductor",
+            vec!["lease", "conductor", "project", "fixture-agent"],
+        ),
+    ] {
+        let home = Home::new();
+        let fake = docker_fixture(&home);
+        let lite = lite_default(&home);
+        let run = |url: &str, docker: bool, name: &str| {
+            let calls = home.0.join(name);
+            let mut command = home.command();
+            command
+                .current_dir(&home.0)
+                .env_remove("PSEUDOLIFE_DAEMON_EXEC")
+                .env("PSEUDOLIFE_MCP_DAEMON_URL", url)
+                .env("LEASE_DOCKER_CALLS", &calls)
+                .env("LEASE_DOCKER_ARGUMENTS", home.0.join("arguments"))
+                .args(&invocation);
+            if docker {
+                command.env("PSEUDOLIFE_DOCKER", &fake);
+            } else {
+                command.env("PSEUDOLIFE_DOCKER", home.0.join("no-docker"));
+            }
+            let output = command.output().unwrap();
+            assert!(output.stdout.is_empty(), "{action} {name}");
+            (output.status.code(), output.stderr, calls.exists())
+        };
+        // Without the folder: a container here is used, as before, and the
+        // command says which bank that is when the client's own address may
+        // name another.
+        let (code, stderr, _) = run(REMOTE, true, "remote-container");
+        assert_eq!(code, Some(3), "{action}");
+        assert_eq!(stderr, native_text(&format!("{routed}{note}")), "{action}");
+        let (code, stderr, _) = run(HERE, true, "here-container");
+        assert_eq!(code, Some(3), "{action}");
+        assert_eq!(stderr, native_text(routed), "{action}");
+        assert_eq!(
+            run(REMOTE, false, "remote-nothing").1,
+            native_text(NO_BANK),
+            "{action}"
+        );
+
+        std::fs::create_dir_all(lite.join("embedded_pg")).unwrap();
+        std::fs::write(lite.join("embedded_pg/PG_VERSION"), "18\n").unwrap();
+        // With it: the same container, and without one the daemon's host.
+        let (code, stderr, _) = run(REMOTE, true, "remote-leftover-container");
+        assert_eq!(code, Some(3), "{action}");
+        assert_eq!(stderr, native_text(&format!("{routed}{note}")), "{action}");
+        let (code, stderr, _) = run(REMOTE, false, "remote-leftover");
+        assert_eq!(code, Some(1), "{action}");
+        assert_eq!(
+            stderr,
+            native_text(&format!(
+                "lease: {action} refused: this computer's apps use the bank at {REMOTE}, so run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp lease ...`). The old lite-tier bank in {} is not the one in use; nothing was changed.\n",
+                lite.display()
+            )),
+            "{action}"
+        );
+        // The near miss: this computer's own lite bank is still refused as
+        // one, before any container is asked for.
+        let (code, stderr, asked) = run(HERE, true, "here-lite");
+        assert_eq!(code, Some(1), "{action}");
+        assert_eq!(
+            stderr,
+            native_text(&format!(
+                "lease: {action} refused: {}\n",
+                pseudolife_stdio::cli::retired::lite_bank_refusal(&lite)
+            )),
+            "{action}"
+        );
+        assert!(!asked, "{action}");
+    }
+}
+
 #[test]
 fn old_names_reach_the_container_as_conductor_with_one_deprecation() {
     for old in ["delegate", "designate"] {

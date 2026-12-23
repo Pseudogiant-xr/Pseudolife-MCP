@@ -286,7 +286,10 @@ pub(super) async fn run(args: &Args, report: &mut Report, port: u32) -> Result<u
         }
         // No daemon container answers: a lite bank here is refused plainly.
         if let Some(bank) = crate::cli::retired::find_lite_bank(None) {
-            return Ok(report.fail(EXIT_REFUSED, &crate::cli::retired::lite_bank_refusal(&bank)));
+            return Ok(report.fail(
+                EXIT_REFUSED,
+                &crate::cli::retired::found_lite_refusal(&bank, "invite"),
+            ));
         }
         return Ok(report.fail(EXIT_REFUSED, "the pseudolife-mcp-daemon container is not running: start the daemon (an invite needs it to report its bank), then re-run"));
     }

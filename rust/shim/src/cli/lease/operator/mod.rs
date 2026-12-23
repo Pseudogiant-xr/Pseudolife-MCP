@@ -52,11 +52,11 @@ fn lite_directory() -> Result<std::path::PathBuf, pg::Error> {
         .unwrap_or_else(|| home.join(".local").join("share"));
     Ok(base.join("pseudolife-mcp"))
 }
-async fn container(arguments: &[String]) -> i32 {
+/// The command in this computer's daemon container, `None` without one.
+async fn container(arguments: &[String]) -> Option<i32> {
     let arguments: Vec<OsString> = arguments.iter().map(OsString::from).collect();
-    resolution::run_in_daemon("lease", &arguments, None, None)
-        .await
-        .unwrap_or_else(no_bank)
+    let note = crate::cli::retired::this_computers_bank("lease");
+    resolution::run_in_daemon("lease", &arguments, None, None, note.as_deref()).await
 }
 fn resolution() -> Result<resolution::Target, pg::Error> {
     let dsn = match std::env::var("PSEUDOLIFE_MCP_DATABASE_URL") {
@@ -90,15 +90,24 @@ pub(super) async fn command(args: &Args, arguments: &[String]) -> i32 {
     let dsn = match resolution() {
         Ok(resolution::Target::Direct(dsn)) => dsn,
         Ok(resolution::Target::ExistingEmbedded(pgdata)) => {
+            // A client of a daemon elsewhere goes on as if the folder, which
+            // it never named, were not there (#2141).
+            if crate::cli::retired::leftover_of_remote_client().is_some()
+                && let Some(code) = container(arguments).await
+            {
+                return code;
+            }
             let bank = pgdata.parent().unwrap_or(&pgdata);
             say(&format!(
                 "lease: {} refused: {}",
                 args.action,
-                crate::cli::retired::lite_bank_refusal(bank)
+                crate::cli::retired::found_lite_refusal(bank, "lease")
             ));
             return 1;
         }
-        Ok(resolution::Target::Container) => return container(arguments).await,
+        Ok(resolution::Target::Container) => {
+            return container(arguments).await.unwrap_or_else(no_bank);
+        }
         Err(error) => {
             say(&format!("cannot open the bank ({})", diagnostic(&error)));
             return 1;

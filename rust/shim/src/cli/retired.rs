@@ -5,7 +5,8 @@
 //! separate `pseudolife-daemon` binary in the Docker tier).
 //!
 //! Every command that finds a lite bank refuses with [`lite_bank_refusal`],
-//! so the wording comes from one place. The test for a lite bank is
+//! or with [`found_lite_refusal`] where it only came across the folder, so
+//! the wording comes from one place. The test for a lite bank is
 //! the exact signal the lite tier itself wrote, `embedded_pg/PG_VERSION` as a
 //! file: the lite default directory alone is not one, because the native
 //! client installs its own runtimes there too.
@@ -93,6 +94,46 @@ pub fn lite_bank_refusal(data_dir: &Path) -> String {
         "{} holds a lite-tier bank (embedded PostgreSQL). The lite tier is retired, so this client does not open it. Next step: move the bank to the Docker tier with \"Move a lite bank to Docker\" ({MOVE_GUIDE}), which backs the stopped bank up with the pip release that still opens it and then has you {DOCKER_INSTALL}.",
         data_dir.display()
     )
+}
+
+/// The refusal an operator command (`command`, as typed after
+/// `pseudolife-mcp`) gives the lite bank [`find_lite_bank`] or its own search
+/// found. On a client of a daemon elsewhere a lite folder nobody named is a
+/// leftover, not the bank in use, so the next step is the daemon's host and
+/// not the move of a stale bank (#2141); otherwise [`lite_bank_refusal`].
+pub fn found_lite_refusal(data_dir: &Path, command: &str) -> String {
+    leftover_of_remote_client().map_or_else(
+        || lite_bank_refusal(data_dir),
+        |url| leftover_refusal(data_dir, command, &url),
+    )
+}
+
+/// The address of the daemon this client uses, when a lite folder found
+/// without being named (`PSEUDOLIFE_MCP_DATA_DIR`) is not that daemon's bank.
+pub(crate) fn leftover_of_remote_client() -> Option<String> {
+    if std::env::var_os("PSEUDOLIFE_MCP_DATA_DIR").is_some_and(|dir| !dir.is_empty()) {
+        return None;
+    }
+    super::host_connection::remote_daemon()
+}
+
+fn leftover_refusal(data_dir: &Path, command: &str, url: &str) -> String {
+    format!(
+        "this computer's apps use the bank at {url}, so run the command on that daemon's host (Docker tier: `docker exec -it pseudolife-mcp-daemon pseudolife-mcp {command} ...`). The old lite-tier bank in {} is not the one in use; nothing was changed.",
+        data_dir.display()
+    )
+}
+
+/// What an operator command that found the daemon container on this computer
+/// says before it runs there, when the client's own address names a daemon
+/// that can be another: which bank it works on (#2141). The address can also
+/// lead back to this computer, so the line does not claim two banks.
+pub(crate) fn this_computers_bank(command: &str) -> Option<String> {
+    super::host_connection::remote_daemon().map(|url| {
+        format!(
+            "pseudolife-mcp {command}: this works on the bank on this computer. The apps here use the one at {url}; if that is another computer, run the command there instead."
+        )
+    })
 }
 
 /// `pseudolife-mcp serve`, without its line ending.
