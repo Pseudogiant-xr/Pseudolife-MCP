@@ -11,6 +11,7 @@
   import PasskeysPanel from "../components/settings/PasskeysPanel.svelte";
   import SignedInBrowsers from "../components/settings/SignedInBrowsers.svelte";
   import ErrorState from "../components/ErrorState.svelte";
+  import InlineCode from "../components/insight/InlineCode.svelte";
   import Modal from "../components/Modal.svelte";
   import { ApiError, softError } from "../lib/api/client";
   import { configApi, type ConfigResponse, type DreamerStatus, type Knob } from "../lib/api/config";
@@ -28,9 +29,11 @@
     type Draft,
     type Drafts,
   } from "../lib/config";
+  import { EFFORT_PATH, OVERRIDE_PATH } from "../lib/dreamer";
   import { actionError, explainError } from "../lib/errors";
   import { fmtNum, plural } from "../lib/format";
   import { toast } from "../lib/overlay.svelte";
+  import { restartStep, waitingForRestart, waitingLine } from "../lib/restart";
   import { signinCapability } from "../lib/signin";
   import { hrefTo, refresh, setSubtitle, store, ui } from "../lib/state.svelte";
 
@@ -74,6 +77,9 @@
     const cap = signinCapability(store.health.data);
     return !!cap && (cap.link || cap.passkey);
   });
+
+  const knobAt = (path: string) => config?.groups.flatMap((g) => g.knobs).find((k) => k.path === path);
+  const waiting = $derived(config ? waitingLine(waitingForRestart(config.groups), store.health.data) : "");
 
   const knobCount = $derived(config ? config.groups.reduce((n, g) => n + g.knobs.length, 0) : 0);
   $effect(() => {
@@ -160,7 +166,8 @@
       }
       reviewOpen = false;
       drafts = {};
-      toast(saveMessage(r), "ok", 6000);
+      const said = saveMessage(r, config?.groups ?? [], store.health.data);
+      toast(said.text, said.tone, said.tone === "warn" ? 15000 : 6000);
       const bak = backupName(r.backup);
       if (bak) toast(`Backup written: ${bak}`, "info", 5000);
       refresh();
@@ -204,8 +211,16 @@
       </p>
     {/if}
 
+    {#if waiting}<p class="warn-line"><InlineCode text={waiting} /></p>{/if}
+
     {#if dream?.primary_url}
-      <DreamerCard status={dream} blocked={unsaved} onsaved={refresh} />
+      <DreamerCard
+        status={dream}
+        modelKnob={knobAt(OVERRIDE_PATH)}
+        effortKnob={knobAt(EFFORT_PATH)}
+        blocked={unsaved}
+        onsaved={refresh}
+      />
     {:else if dreamFailed}
       <p class="caption">The dreamer's status could not be read, so its card is hidden. The settings below still load and save.</p>
     {:else if dream}
@@ -266,7 +281,7 @@
   bind:open={reviewOpen}
   wide
   title={review ? `Apply ${plural(review.rows.length, "config change")}?` : "Apply config changes?"}
-  description="Writes to config.yaml (atomic, with a timestamped backup). Live knobs take effect immediately; restart-flagged knobs apply on the next daemon restart."
+  description="Writes to config.yaml (atomic, with a timestamped backup). Live settings are used from the next run on; a dream or a judge already running finishes with the ones it started with. Settings marked restart wait for the next daemon start."
 >
   {#if review}
     <div class="table-wrap">
@@ -294,6 +309,9 @@
         </tbody>
       </table>
     </div>
+    {#if review.restart}
+      <p class="warn-line restart-step"><InlineCode text={"After the save, the settings marked restart wait. " + restartStep(store.health.data)} /></p>
+    {/if}
   {/if}
   {#snippet actions()}
     <button type="button" class="btn btn-secondary btn-sm" onclick={() => (reviewOpen = false)}>Cancel</button>
@@ -312,6 +330,9 @@
   .warn-line {
     font-size: 12.5px;
     color: var(--warn);
+  }
+  .restart-step {
+    margin-top: 12px;
   }
   .skel-card {
     height: 260px;

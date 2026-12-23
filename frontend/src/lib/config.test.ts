@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Knob, KnobGroup } from "./api/config";
+import type { Health } from "./api/types";
 import {
   atDefault,
   backupName,
@@ -224,6 +225,14 @@ describe("restart-required detection", () => {
     expect(needsRestart(pendingEdits(groups, { [intK.path]: "9", [restartK.path]: "30" }).edits)).toBe(true);
     expect(needsRestart([])).toBe(false);
   });
+
+  it("is false for a waiting setting put back to the value the daemon runs with", () => {
+    const waiting: Knob = { ...restartK, value: 20, saved: 30 };
+    const back = pendingEdits([{ name: "Reranker", knobs: [waiting] }], { [waiting.path]: "20" }).edits;
+    expect(back).toHaveLength(1);
+    expect(needsRestart(back)).toBe(false);
+    expect(diffRows(back)[0]).toMatchObject({ old: "30", new: "20", restart: false });
+  });
 });
 
 describe("the review diff rows", () => {
@@ -280,12 +289,26 @@ describe("defaults, ranges and labels", () => {
 });
 
 describe("save outcome", () => {
-  it("names what applied live and what needs a restart", () => {
-    expect(saveMessage({ applied: ["a", "b"], restart_required: ["c"] })).toBe(
-      "Settings saved: 2 applied live, 1 needs a daemon restart.",
+  const container: Health = { status: "ok", build: { git_sha: "abc1234", source: "release" } };
+
+  it("names what counts now, what waits for a restart, and how to restart", () => {
+    expect(saveMessage({ applied: ["a", "b"], restart_required: [restartK.path] }, groups, container)).toEqual({
+      text:
+        "Settings saved: 2 in use from now on, 1 waits for a daemon restart (Rerank top n). " +
+        "On the daemon's host, run `docker restart pseudolife-mcp-daemon`.",
+      tone: "warn",
+    });
+    expect(saveMessage({ applied: [], restart_required: ["c", "d"] }, groups, null).text).toMatch(
+      /^Settings saved: 2 wait for a daemon restart \(c, d\)\. /,
     );
-    expect(saveMessage({ applied: [], restart_required: ["c", "d"] })).toBe("Settings saved: 2 need a daemon restart.");
-    expect(saveMessage({})).toBe("Settings saved.");
+  });
+
+  it("mentions no restart when none is needed", () => {
+    expect(saveMessage({ applied: ["a"], restart_required: [] }, groups, container)).toEqual({
+      text: "Settings saved: 1 in use from now on.",
+      tone: "ok",
+    });
+    expect(saveMessage({}, groups, container)).toEqual({ text: "Settings saved.", tone: "ok" });
   });
 
   it("shows only the backup's file name", () => {

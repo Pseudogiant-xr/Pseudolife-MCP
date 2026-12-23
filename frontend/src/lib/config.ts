@@ -7,6 +7,8 @@
 // string in the field. A knob with no draft is untouched.
 
 import type { ConfigWriteResult, Knob, KnobGroup } from "./api/config";
+import type { Health } from "./api/types";
+import { nameSome, restartStep } from "./restart";
 
 /**
  * What an edit is measured against: the value saved in config.yaml for a
@@ -17,11 +19,6 @@ import type { ConfigWriteResult, Knob, KnobGroup } from "./api/config";
  */
 export function baseValue(knob: Knob): unknown {
   return Object.hasOwn(knob, "saved") ? knob.saved : knob.value;
-}
-
-/** A restart knob whose saved value waits for the next daemon start. */
-export function pendingRestart(knob: Knob): boolean {
-  return Object.hasOwn(knob, "saved");
 }
 
 export type Draft = string | boolean;
@@ -157,8 +154,13 @@ export function buildPatch(edits: Edit[]): Record<string, unknown> {
   return patch;
 }
 
+/** Saved back to the value the daemon runs with, a restart knob waits for nothing. */
+function waits(e: Edit): boolean {
+  return e.knob.restart === true && !sameValue(e.knob, e.value, e.knob.value);
+}
+
 export function needsRestart(edits: Edit[]): boolean {
-  return edits.some((e) => e.knob.restart === true);
+  return edits.some(waits);
 }
 
 /** A value as the review shows it. */
@@ -183,7 +185,7 @@ export function diffRows(edits: Edit[]): DiffRow[] {
     label: e.knob.label || e.knob.path,
     old: fmtKnobValue(e.knob, baseValue(e.knob)),
     new: fmtKnobValue(e.knob, e.value),
-    restart: e.knob.restart === true,
+    restart: waits(e),
   }));
 }
 
@@ -234,14 +236,29 @@ export function groupAnchor(name: string): string {
   return `settings-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")}`;
 }
 
-/** The toast after a save: what applied live and what waits for a restart. */
-export function saveMessage(r: ConfigWriteResult): string {
+/** The outcome of a save as the page says it. */
+export interface SaveNote {
+  text: string;
+  tone: "ok" | "warn";
+}
+
+/**
+ * The toast after a save, from the daemon's answer and not from the page's
+ * own idea of the settings: what is in use from now on, and what waits for a
+ * restart, by name and with the step that ends the wait.
+ */
+export function saveMessage(r: ConfigWriteResult, groups: KnobGroup[], health: Health | null | undefined): SaveNote {
   const live = r.applied?.length ?? 0;
-  const restart = r.restart_required?.length ?? 0;
+  const waits = r.restart_required ?? [];
   const parts: string[] = [];
-  if (live) parts.push(`${live} applied live`);
-  if (restart) parts.push(`${restart} ${restart === 1 ? "needs" : "need"} a daemon restart`);
-  return parts.length ? `Settings saved: ${parts.join(", ")}.` : "Settings saved.";
+  if (live) parts.push(`${live} in use from now on`);
+  if (waits.length) {
+    const knobs = groups.flatMap((g) => g.knobs);
+    const names = waits.map((path) => knobs.find((k) => k.path === path)?.label || path);
+    parts.push(`${waits.length} ${waits.length === 1 ? "waits" : "wait"} for a daemon restart (${nameSome(names)})`);
+  }
+  const said = parts.length ? `Settings saved: ${parts.join(", ")}.` : "Settings saved.";
+  return waits.length ? { text: `${said} ${restartStep(health)}`, tone: "warn" } : { text: said, tone: "ok" };
 }
 
 /** The backup's file name, without the host's directory. */
