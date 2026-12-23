@@ -1552,7 +1552,8 @@ jobs:
       # needs 20 clean hosted runs (CLAUDE.md). 37 s with a debug daemon on a
       # Linux dev box (23 December 2026). Ten minutes let one script reach its
       # own limit (420 s, one stalled daemon start) and clean up (60 s) beside
-      # the other two.
+      # the other two. test_scenario_fixtures.py starts no daemon; its database
+      # cases need this shard's PostgreSQL.
       - name: Daemon clean-exit checks
         if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.cli_postgres.outcome == 'success' }}
         timeout-minutes: 10
@@ -1562,7 +1563,7 @@ jobs:
         run: |
           python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-onnx-fixture.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest -q -p no:cacheprovider rust/daemon/harness/test_clean_exit_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-clean-exit.xml')
+          python -m pytest -q -p no:cacheprovider --require-databases rust/daemon/harness/test_clean_exit_ci.py rust/daemon/harness/test_scenario_fixtures.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-clean-exit.xml')
           exit $LASTEXITCODE
       # The second half of the updater transaction tests by test function,
       # with the same candidate and serial run as in cli (the shared fixture

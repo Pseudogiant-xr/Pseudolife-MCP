@@ -1414,11 +1414,6 @@ def extractor_env(scn: dict, stub: StubExtractor | None, side: str | None = None
     if scn.get("extractor_fallback"):
         env["PSEUDOLIFE_DREAM_FALLBACK_BASE_URL"] = stub.fallback_base_url
         env["PSEUDOLIFE_DREAM_FALLBACK_MODEL"] = spec.get("fallback_model", "stub-fallback-model")
-    keys = scn.get("extractor_keys") or {}
-    if keys.get("primary"):
-        env["PSEUDOLIFE_DREAM_API_KEY"] = keys["primary"]
-    if keys.get("fallback"):
-        env["PSEUDOLIFE_DREAM_FALLBACK_API_KEY"] = keys["fallback"]
     return env
 
 
