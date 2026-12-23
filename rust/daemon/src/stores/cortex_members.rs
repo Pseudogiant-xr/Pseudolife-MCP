@@ -333,7 +333,24 @@ impl CortexStore {
         rec.support = cur.support.clone();
         rec.writer_id = cur.writer_id.clone();
         rec.session_id = cur.session_id.clone();
-        self.push_member(rec);
+        // A list forgotten by name before an update can have left its entries
+        // under another stored name beside this value (#2485). Twice in one
+        // list, it would break the unique index, and with it every later save.
+        let nv = norm_value(&rec.value);
+        let same = |&i: &usize| {
+            self.records[i].status == "current" && norm_value(&self.records[i].value) == nv
+        };
+        let there = (self.members.get(key)).and_then(|m| m.iter().copied().find(same));
+        match there {
+            Some(i) => {
+                let entry = &mut self.records[i];
+                absorb(entry, &rec);
+                entry.last_confirmed = entry.last_confirmed.max(rec.last_confirmed);
+            }
+            None => {
+                self.push_member(rec);
+            }
+        }
     }
 
     /// The guarded add equals the current scalar (`cortex.py:875-882`,

@@ -542,7 +542,9 @@ impl Bank {
     }
 
     /// A single value and a list member of [`MICRO`] with these rows
-    /// ([`HISTORIES`]), each one record; "" is today's own name.
+    /// ([`HISTORIES`]), each one record; "" is today's own name. "other ..."
+    /// is another record of the same value, written when it was confirmed, and
+    /// "spelled ..." is one with a capital in the name, its value in capitals.
     async fn history(&self, rows: &[(&str, &str, f64, f64)]) {
         self.set(MICRO, "value").await;
         self.add(MICRO, "alpha").await;
@@ -553,6 +555,11 @@ impl Bank {
             .await;
         for &(name, end, at, confirmed) in rows {
             let name = if name.is_empty() { home.as_str() } else { name };
+            let (end, asserted, value) = match end.split_once(' ') {
+                Some(("other", end)) => (end, confirmed, "value"),
+                Some(("spelled", end)) => (end, confirmed, "upper(value)"),
+                _ => (end, 1000.0, "value"),
+            };
             let (status, by) = match end {
                 "note" => ("'retired'", "'forgotten source entry 7'"),
                 "ended" => ("'retired'", "NULL"),
@@ -565,13 +572,17 @@ impl Bank {
                 ),
                 _ => ("'current'", "NULL"),
             };
+            let entity = match value {
+                "value" => "entity",
+                _ => "upper(left(entity, 1)) || substr(entity, 2)",
+            };
             self.shadow
                 .exec(&format!(
                     "INSERT INTO facts (entity_norm, value, {columns}) SELECT 'model', value, \
-                     {columns} FROM stored_name_model; \
-                     UPDATE facts SET entity_norm = '{name}', status = {status}, \
+                     {columns} FROM stored_name_model; UPDATE facts SET \
+                     entity_norm = '{name}', entity = {entity}, value = {value}, status = {status}, \
                      superseded_by_value = {by}, superseded_at = NULLIF({at:?}, 0), \
-                     last_confirmed = {confirmed:?}, asserted_at = 1000 \
+                     last_confirmed = {confirmed:?}, asserted_at = {asserted:?} \
                      WHERE entity_norm = 'model'"
                 ))
                 .await;
@@ -1127,8 +1138,9 @@ async fn db_forgetting_the_newer_lesson_does_not_revive_the_older() {
 /// name and did not find the old rows. Those are copies, so the later state
 /// stands after the update without a call: a removed member stays removed, one
 /// added again stays, a retired world fact and lesson stay retired, and a
-/// replaced value is in the history once. A fact forgotten by name left no
-/// copy to tell by: it is there until it is forgotten once more.
+/// replaced value is in the history once, also when it was given again later. A
+/// fact forgotten by name left no copy to tell by: it is there until it is
+/// forgotten once more.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn db_a_leftover_copy_does_not_undo_the_later_change() {
     let Some(dsn) = test_dsn() else { return };
@@ -1136,7 +1148,7 @@ async fn db_a_leftover_copy_does_not_undo_the_later_change() {
     let _guard = DB.lock().await;
     let bank = Bank::open(&dsn, &model).await;
     let gone = "gone \u{b5}s";
-    for repaired_first in [true, false] {
+    for (repaired_first, value) in [(true, "new"), (false, "new"), (true, "old"), (false, "old")] {
         bank.set(MICRO, "old").await;
         bank.set(gone, "forgotten").await;
         for member in ["alpha", "beta", "gamma"] {
@@ -1148,6 +1160,9 @@ async fn db_a_leftover_copy_does_not_undo_the_later_change() {
             bank.copy_rows(table, OTHER_NAME).await;
         }
         bank.set(MICRO, "new").await;
+        if value == "old" {
+            bank.set(MICRO, value).await;
+        }
         bank.remove(MICRO, "alpha").await;
         bank.remove(MICRO, "beta").await;
         bank.add(MICRO, "beta").await;
@@ -1171,7 +1186,7 @@ async fn db_a_leftover_copy_does_not_undo_the_later_change() {
             .await;
 
         bank.restart().await;
-        assert_eq!(bank.value(MICRO).as_deref(), Some("new"));
+        assert_eq!(bank.value(MICRO).as_deref(), Some(value));
         assert_eq!(bank.members(MICRO), ["beta", "gamma"]);
         assert!(bank.world_current(MICRO).is_empty());
         assert!(bank.lesson_current(MICRO).is_empty());
@@ -2309,7 +2324,7 @@ async fn db_the_repair_keeps_a_lesson_another_note_supports() {
 /// which retired by stored name; "self" the copy its start set aside.
 type History<'h> = (&'h str, &'h [(&'h str, &'h str, f64, f64)], bool);
 
-const HISTORIES: [History<'static>; 26] = [
+const HISTORIES: [History<'static>; 33] = [
     (
         "written again with its list or fact, its old row forgotten",
         &[
@@ -2531,6 +2546,68 @@ const HISTORIES: [History<'static>; 26] = [
         ],
         false,
     ),
+    // Judged per value, not per record: that a value was given again can stand
+    // in a row that a forgotten note retired, and be another record.
+    (
+        "replaced, given again, and that note forgotten too",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "replaced", 2000.0, 1000.0),
+            ("", "note", 3000.0, 2500.0),
+        ],
+        true,
+    ),
+    (
+        "the same, given again as another record",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "replaced", 2000.0, 1000.0),
+            ("", "other note", 3000.0, 2500.0),
+        ],
+        true,
+    ),
+    (
+        "the same, given again in another spelling",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "replaced", 2000.0, 1000.0),
+            ("", "spelled note", 3000.0, 2500.0),
+        ],
+        true,
+    ),
+    (
+        "removed in another spelling after it was given",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "spelled removed", 3000.0, 2500.0),
+        ],
+        false,
+    ),
+    (
+        "replaced after it was given again as another record",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "other note", 3000.0, 1500.0),
+            ("", "replaced", 2000.0, 1000.0),
+        ],
+        false,
+    ),
+    (
+        "forgotten by name, given again as another record and removed",
+        &[
+            (GREEK_NAME, "current", 0.0, 1000.0),
+            ("", "other removed", 3000.0, 2500.0),
+        ],
+        false,
+    ),
+    (
+        "the same, the old row written last",
+        &[
+            ("", "other removed", 3000.0, 2500.0),
+            (GREEK_NAME, "current", 0.0, 1000.0),
+        ],
+        false,
+    ),
     (
         "ended and current under today's name alone: nothing to repair",
         &[
@@ -2673,6 +2750,67 @@ async fn db_a_lesson_forgotten_by_name_after_a_restore_stays_forgotten() {
         vec![row("measure", "retired")]
     );
     bank.no_lessons().await;
+    bank.close().await;
+}
+
+/// A list forgotten by name before the update leaves its old entries. A single
+/// value set after that, equal to one of them, stands beside it. The next entry
+/// makes the slot a list again: the value joins the equal entry, and that save
+/// and those after it succeed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_single_value_joins_the_equal_entry_of_its_list() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    for member in ["alpha", "beta"] {
+        bank.add(MICRO, member).await;
+    }
+    bank.set(MICRO, "alpha").await;
+    let old = format!(
+        "UPDATE facts SET entity_norm = '{GREEK_NAME}' WHERE kind = 'member'; \
+         UPDATE facts SET attribute = 'uses', attribute_norm = 'uses' WHERE kind <> 'member'"
+    );
+    bank.shadow.exec(&old).await;
+    bank.restart().await;
+    bank.add(MICRO, "gamma").await;
+    bank.set(ASCII, "saved too").await;
+    bank.restart().await;
+    assert_eq!(bank.members(MICRO), ["alpha", "beta", "gamma"]);
+    assert_eq!(bank.value(ASCII).as_deref(), Some("saved too"));
+    assert!(bank.clean());
+    bank.close().await;
+}
+
+/// A single value an earlier version turned into a list entry: the value's own
+/// row ended then, later than the entry was given, and its old row is still
+/// there. The entry stays, and the value does not come back beside the list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn db_a_single_value_turned_into_an_entry_stays_one() {
+    let Some(dsn) = test_dsn() else { return };
+    let Some(model) = fixture_model() else { return };
+    let _guard = DB.lock().await;
+    let _flag = crate::txn::tests::TESTS.lock().await;
+    let bank = Bank::open(&dsn, &model).await;
+    bank.set(MICRO, "alpha").await;
+    bank.shadow
+        .exec("UPDATE facts SET attribute = 'uses', attribute_norm = 'uses'")
+        .await;
+    bank.restart().await;
+    bank.copy_rows("facts", GREEK_NAME).await;
+    bank.add(MICRO, "beta").await;
+    let current = "SELECT kind || ' ' || value FROM facts WHERE status = 'current' ORDER BY 1";
+    for saved in [false, true] {
+        bank.restart().await;
+        assert_eq!(bank.members(MICRO), ["alpha", "beta"], "saved {saved}");
+        if saved {
+            let rows = bank.shadow.side.query(current, &[]).await.unwrap();
+            let rows: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+            assert_eq!(rows, ["member alpha", "member beta"]);
+        }
+        bank.autosave().await;
+    }
     bank.close().await;
 }
 

@@ -630,100 +630,206 @@ struct StoredFact<'r> {
     ended_by: &'r str,
 }
 
-/// The rows that say nothing against a current row of the same record, by
-/// index. They drop out of the comparison by time (`left_out`), whatever name
-/// they or the current row stand under, so an update hides nothing the version
-/// before still served, or served again at its next start. What is left
-/// decides as always: a removal or a replacement counts, unless the value was
-/// given again after it.
+/// What a load of facts does with the rows earlier versions left under
+/// another stored name (#2485).
+struct Repair {
+    /// Rows to leave out: older copies of a record that stays.
+    copies: BTreeSet<usize>,
+    /// Current rows whose value was taken away since, each with the row that
+    /// says so. They become history with that row's end.
+    over: Vec<(usize, usize)>,
+    slots: BTreeSet<SlotKey>,
+}
+
+/// A value stays when it has a current row and was last given after it was
+/// last taken away, whatever name its rows stand under. So an update hides
+/// nothing the version before still served, or served again at its next start,
+/// and nothing someone took away returns while a row says so.
 ///
-/// - Retired for a forgotten note. 0.23.0 to 0.29.0 retired by stored name:
-///   once all notes linked to one name were forgotten, every current row under
-///   it went, also one another note supports and one added by hand. The
-///   record's row under the other name stayed current. Later versions never
-///   retire such a record, since its sources are not fully known. What this
-///   leaves: a value whose notes were all forgotten there stays until it is
-///   forgotten once more.
-/// - Ended in any way, when the record still waits for a decision under its
-///   old name. Beside a current row, a row still waiting under the old name
-///   shows that the ended copies of that record were copies of the question
-///   and not of the value: the value was accepted, and each later start put the
-///   old copy up again, to be rejected or to give way to another value. A
-///   dream rollback is not such a case. It leaves the same row as a rejection,
-///   but for a value that *was* current, so its old row does not wait. That is
-///   the user's own undo, and a value rolled back must not return.
-/// - Set aside as replaced by its own value. Each start of those versions did
-///   that to the older of two current rows. Nobody asked for it.
+/// - **Given** is each time a user, an agent or a dream wrote or confirmed the
+///   value: `asserted_at` and `last_confirmed` of every row of it, also of one
+///   that ended later. An open question gives nothing.
+/// - **Taken away** is each time a user, an agent or a dream decided against
+///   the value: `superseded_at` of every row of it that was removed, replaced
+///   by another value or rolled back. At the same time as given, it stays.
+///
+/// Three ends decide nothing about the value, so they take nothing away:
+///
+/// - A forgotten note. 0.23.0 to 0.29.0 retired by stored name: once all notes
+///   linked to one name were forgotten, every current row under it went, also
+///   one another note supports and one added by hand. The row under the other
+///   name stayed current. Later versions never retire such a record, since its
+///   sources are not fully known. What this leaves: a value whose notes were
+///   all forgotten there stays until it is forgotten once more.
+/// - The end of a leftover question. While a record still waits for a decision
+///   under its old name, its ended copies were copies of the question and not
+///   of the value: each start put the old copy up again, to be rejected or to
+///   give way to another value. A dream rollback is not such a case. It leaves
+///   the same row as a rejection, but for a value that *was* current, so its
+///   old row does not wait. That is the user's own undo, and a value rolled
+///   back must not return.
+/// - Being replaced by its own value. Each start of those versions did that to
+///   the older of two current rows. Nobody asked for it.
+///
+/// Judged per slot and value, both folded as the daemon folds them, and not per
+/// record: a value can be given again as another record, in another spelling.
+/// A single value and a list entry are judged apart, as turning one into the
+/// other ends the first and writes the second in one step.
 ///
 /// The stored rows alone decide. Whether another note supports the row was
 /// asked before, in three ways, and each failed: a link names a list and not a
 /// member, a note's text names other words too, and a link can be gone before
-/// the load's choice is saved (#2485).
-fn says_nothing(facts: &[StoredFact<'_>]) -> Vec<usize> {
-    fn key<'r>(f: &StoredFact<'r>) -> (&'r str, &'r str, &'r str, &'r str, u64) {
-        let r = &f.row;
-        let at = r.asserted_at.to_bits();
-        (r.entity, r.attribute, r.value, r.kind, at)
+/// the load's choice is saved.
+fn repair(mut facts: Vec<StoredFact<'_>>) -> Repair {
+    let apart: BTreeSet<SlotKey> = (facts.iter())
+        .filter(|f| !f.row.at_home)
+        .map(|f| f.row.slot.clone())
+        .collect();
+    let mut over = match apart.is_empty() {
+        true => Vec::new(),
+        false => judge(&mut facts, &apart),
+    };
+    let slot_of = |(i, _): &(usize, usize)| facts[*i].row.slot.clone();
+    let mut slots: BTreeSet<SlotKey> = over.iter().map(slot_of).collect();
+    let (copies, changed) = older_copies(&facts.into_iter().map(|f| f.row).collect::<Vec<_>>());
+    over.retain(|(i, _)| !copies.contains(i));
+    slots.extend(changed);
+    Repair {
+        copies,
+        over,
+        slots,
     }
-    let current: HashSet<_> = (facts.iter())
-        .filter(|f| f.status == "current")
-        .map(key)
-        .collect();
-    let waiting: HashSet<_> = (facts.iter())
-        .filter(|f| f.status == "contested" && !f.row.at_home)
-        .map(key)
-        .collect();
-    (facts.iter().enumerate())
-        .filter(|(_, f)| current.contains(&key(f)))
-        .filter(|(_, f)| match f.status {
-            "current" | "contested" => false,
-            _ if waiting.contains(&key(f)) => true,
-            "retired" => f.ended_by.starts_with(NOTE_FORGOTTEN),
-            "superseded" => f.ended_by == f.row.value,
-            _ => false,
-        })
-        .map(|(i, _)| i)
-        .collect()
 }
 
-/// The rows a load of facts leaves out, by index, and their slots: the older
-/// copies of each record (`older_copies`), after those that say nothing.
-fn left_out(mut facts: Vec<StoredFact<'_>>) -> (BTreeSet<usize>, BTreeSet<SlotKey>) {
-    for i in says_nothing(&facts) {
-        let row = &mut facts[i].row;
-        (row.last_confirmed, row.superseded_at) = (f64::NEG_INFINITY, None);
+/// [`repair`]'s rule on the slots in `apart`. Of a value that stays, a current
+/// row that is the last of its record's copies carries it; when there is none,
+/// the current row confirmed last counts as touched last. Current rows of a
+/// value taken away are returned, each with the row that says so.
+fn judge(facts: &mut [StoredFact<'_>], apart: &BTreeSet<SlotKey>) -> Vec<(usize, usize)> {
+    use super::cortex_write::norm_value;
+    let rows: Vec<usize> = (0..facts.len())
+        .filter(|&i| apart.contains(facts[i].row.slot))
+        .collect();
+    // The value each row speaks of, and the record it is a copy of.
+    let mut value = HashMap::new();
+    let mut record = HashMap::new();
+    for &i in &rows {
+        let r = &facts[i].row;
+        let v = (r.slot.clone(), norm_value(r.value), r.kind.to_string());
+        record.insert(i, (v.clone(), r.asserted_at.to_bits()));
+        value.insert(i, v);
     }
-    older_copies(&facts.into_iter().map(|f| f.row).collect::<Vec<_>>())
+    let mut waiting = HashSet::new();
+    let mut current = HashSet::new();
+    for &i in &rows {
+        match facts[i].status {
+            "contested" if !facts[i].row.at_home => waiting.insert(&record[&i]),
+            "current" => current.insert(&record[&i]),
+            _ => continue,
+        };
+    }
+    let mut given = HashMap::new();
+    let mut taken = HashMap::new();
+    let mut silent = Vec::new();
+    for &i in &rows {
+        let f = &facts[i];
+        let of_question = waiting.contains(&record[&i]);
+        if f.status == "current" || (f.status != "contested" && !of_question) {
+            let at = given.entry(&value[&i]).or_insert(f64::NEG_INFINITY);
+            *at = f.row.asserted_at.max(f.row.last_confirmed).max(*at);
+        }
+        let decides_nothing = match f.status {
+            "current" | "contested" => continue,
+            _ if of_question => true,
+            "retired" => f.ended_by.starts_with(NOTE_FORGOTTEN),
+            "superseded" => norm_value(f.ended_by) == norm_value(f.row.value),
+            _ => false,
+        };
+        if decides_nothing {
+            silent.push(i);
+            continue;
+        }
+        let at = f.row.superseded_at.unwrap_or(f.row.last_confirmed);
+        let last = taken.entry(&value[&i]).or_insert((at, i));
+        if at >= last.0 {
+            *last = (at, i);
+        }
+    }
+    // Beside a current copy of their record these never win.
+    for i in silent {
+        if current.contains(&record[&i]) {
+            let row = &mut facts[i].row;
+            (row.last_confirmed, row.superseded_at) = (f64::NEG_INFINITY, None);
+        }
+    }
+    let loaded: Vec<Loaded<'_>> = facts.iter().map(|f| f.row.clone()).collect();
+    let (older, _) = older_copies(&loaded);
+    let mut over = Vec::new();
+    let mut stands = HashSet::new();
+    let mut lift: HashMap<_, usize> = HashMap::new();
+    for i in rows {
+        if facts[i].status != "current" {
+            continue;
+        }
+        let v = &value[&i];
+        match taken.get(v) {
+            Some(&(at, by)) if at > given[v] => over.push((i, by)),
+            _ if !older.contains(&i) => {
+                stands.insert(v);
+            }
+            _ => {
+                let last = lift.entry(v).or_insert(i);
+                if facts[i].row.last_confirmed >= facts[*last].row.last_confirmed {
+                    *last = i;
+                }
+            }
+        }
+    }
+    // One row carries the value. Another record of it that ended stays
+    // history, as does its end.
+    for (v, i) in lift {
+        if !stands.contains(v) {
+            facts[i].row.restored_at = Some(f64::INFINITY);
+        }
+    }
+    over
 }
 
 /// Whether a fact with this text has a current row under `name`, as the table
 /// will say once the start's repair is saved. Until then it still holds the
 /// rows the load left out, and the row that stays may have an old name: the
 /// save gives a slot with copies today's. This asks the load's own question of
-/// the rows of the one fact, so the answer is the same before and after it.
+/// the fact's rows: those under a name this text was stored by, and those under
+/// today's name, where a later version may have written it in another spelling.
 pub(crate) async fn has_current_row(
     c: &Client,
     entity: &str,
     attribute: &str,
     name: &str,
 ) -> Result<bool, tokio_postgres::Error> {
+    let slot = slot_key(entity, attribute);
     let rows = c
         .query(
             "SELECT entity_norm, attribute_norm, value, COALESCE(NULLIF(kind, ''), 'scalar'), \
              status, COALESCE(superseded_by_value, ''), asserted_at, last_confirmed, \
-             superseded_at FROM facts WHERE entity = $1 AND attribute = $2 ORDER BY id",
-            &[&entity, &attribute],
+             superseded_at, entity, attribute FROM facts WHERE (entity_norm, attribute_norm) IN \
+             (SELECT entity_norm, attribute_norm FROM facts WHERE entity = $1 AND attribute = $2) \
+             OR (entity_norm = $3 AND attribute_norm = $4) ORDER BY id",
+            &[&entity, &attribute, &slot.0, &slot.1],
         )
         .await?;
-    let slot = slot_key(entity, attribute);
+    // Not another fact that shares a stored name.
+    let rows: Vec<_> = (rows.into_iter())
+        .filter(|r| slot_key(r.get(9), r.get(10)) == slot)
+        .collect();
     let facts: Vec<StoredFact<'_>> = rows
         .iter()
         .map(|r| StoredFact {
             row: Loaded {
                 slot: &slot,
                 at_home: slot.0 == r.get::<_, &str>(0) && slot.1 == r.get::<_, &str>(1),
-                entity,
-                attribute,
+                entity: r.get(9),
+                attribute: r.get(10),
                 value: r.get(2),
                 kind: r.get(3),
                 asserted_at: r.get(6),
@@ -735,15 +841,18 @@ pub(crate) async fn has_current_row(
             ended_by: r.get(5),
         })
         .collect();
-    let (gone, repaired) = left_out(facts);
+    let fix = repair(facts);
+    let over: BTreeSet<usize> = fix.over.iter().map(|(i, _)| *i).collect();
     Ok(rows.iter().enumerate().any(|(i, r)| {
-        let (entity, attribute) = match repaired.is_empty() {
+        let stored = match fix.slots.is_empty() {
             true => (r.get(0), r.get(1)),
             false => (slot.0.as_str(), slot.1.as_str()),
         };
-        format!("{entity}-{attribute}") == name
+        (r.get::<_, &str>(9), r.get::<_, &str>(10)) == (entity, attribute)
+            && format!("{}-{}", stored.0, stored.1) == name
             && r.get::<_, &str>(4) == "current"
-            && !gone.contains(&i)
+            && !fix.copies.contains(&i)
+            && !over.contains(&i)
     }))
 }
 
@@ -820,7 +929,7 @@ async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
     // What an earlier version left beside rows it did not find (#2485) is
     // put right here, before the indexes: each slot changed is dirty, so
     // the next save writes it.
-    let (copies, mut changed) = left_out(
+    let fix = repair(
         records
             .iter()
             .map(|r| StoredFact {
@@ -841,7 +950,18 @@ async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
             })
             .collect(),
     );
-    without(&mut records, &copies);
+    for (i, by) in fix.over {
+        let end = &records[by];
+        let (status, at, value) = (
+            end.status.clone(),
+            end.superseded_at,
+            end.superseded_by_value.clone(),
+        );
+        let r = &mut records[i];
+        (r.status, r.superseded_at, r.superseded_by_value) = (status, at, value);
+    }
+    without(&mut records, &fix.copies);
+    let mut changed = fix.slots;
     changed.extend(super::cortex_members::merge_repeated_members(&mut records));
     let mut store = CortexStore {
         records,

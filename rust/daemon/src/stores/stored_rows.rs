@@ -318,6 +318,7 @@ pub async fn clear(
 }
 
 /// One row as a load compares it with the others of its slot.
+#[derive(Clone)]
 pub struct Loaded<'r> {
     pub slot: &'r SlotKey,
     /// Stored under the name this build computes for it.
