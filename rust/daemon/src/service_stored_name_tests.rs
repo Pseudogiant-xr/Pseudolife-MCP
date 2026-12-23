@@ -2739,16 +2739,17 @@ async fn db_a_cancelled_lesson_save_keeps_the_lesson_with_its_note() {
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        let (svc, ready) = (bank.shadow.service.clone(), bank.ready.clone());
-        let queued = tokio::spawn(async move {
-            let args = json!({"text": "the cancelled save's note"});
-            crate::forget_tools::forget(&svc, &ready, "memory", args.as_object().unwrap())
-                .await
-                .map_err(|e| format!("{e:?}"))
+        let mut queued = std::pin::pin!(bank.forget_note("the cancelled save's note"));
+        let waits = std::future::poll_fn(|cx| {
+            std::task::Poll::Ready(queued.as_mut().poll(cx).is_pending())
         });
+        assert!(waits.await, "the forget did not wait for the save");
         save.abort();
         assert!(save.await.unwrap_err().is_cancelled());
-        let e = queued.await.unwrap().unwrap_err();
+        // The save let go of the writer lock, and nobody else can take it: it
+        // went to the forget, which was next in line.
+        assert!(bank.ready.write.try_lock().is_err(), "nobody was waiting");
+        let e = queued.await.unwrap_err();
         assert!(e.contains("bank_reread_pending"), "{e}");
         bank.shadow
             .exec(&format!("SELECT pg_advisory_unlock({HOLD})"))
