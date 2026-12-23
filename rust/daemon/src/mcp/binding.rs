@@ -234,7 +234,16 @@ const PARAM_ALIASES: &[(&str, &[&str])] = &[
     ("note", &["detail"]),
     ("notes", &["detail"]),
     ("text", &["detail"]),
+    ("episode_id", &["id"]),
 ];
+
+/// The session handle. The session start tells an agent to pass it to the
+/// memory tools, so every tool takes it (#2437): one that declares it binds
+/// it like any parameter, and one that does not has it checked the same way
+/// and handed to its body, which reads it where the call records an episode.
+/// It stays out of those tools' schemas, because a schema is in every
+/// session's context, and so out of their `accepted` lists.
+const HANDLE: &str = "episode";
 
 impl Tool {
     pub fn accepted(&self) -> Vec<&str> {
@@ -242,12 +251,16 @@ impl Tool {
     }
 
     /// `validate_arguments`: the bound arguments, every parameter present in
-    /// declaration order, or the refusal payload `call_fn` answers with.
+    /// declaration order, or the refusal payload `call_fn` answers with. An
+    /// undeclared [`HANDLE`] follows them when the call gave one.
     pub fn bind(&self, tool: &str, args: &Map<String, Value>) -> Result<Map<String, Value>, Value> {
         let accepted = self.accepted();
+        let undeclared_handle =
+            !accepted.contains(&HANDLE) && !crate::mutants::active("mcp-bind-refuse-handle");
         let unknown: Vec<&String> = args
             .keys()
             .filter(|k| !accepted.contains(&k.as_str()))
+            .filter(|k| !(undeclared_handle && k.as_str() == HANDLE))
             .collect();
         if !unknown.is_empty() {
             let message = unknown
@@ -281,6 +294,15 @@ impl Tool {
                 Err(errs) => errors.extend(errs.into_iter().map(|e| e.at(param.name.clone()))),
             }
         }
+        if undeclared_handle && let Some(value) = args.get(HANDLE) {
+            match value {
+                Value::Null => {}
+                Value::String(_) => {
+                    bound.insert(HANDLE.into(), value.clone());
+                }
+                _ => errors.push(Error::new("Input should be a valid string").at(HANDLE)),
+            }
+        }
         if errors.is_empty() {
             return Ok(bound);
         }
@@ -306,8 +328,14 @@ fn unknown_message(tool: &str, key: &str, accepted: &[&str], last: bool) -> Stri
         .find(|(name, _)| *name == key)
         .and_then(|(_, targets)| targets.iter().copied().find(|t| accepted.contains(t)))
         .filter(|_| !crate::mutants::active("mcp-bind-no-alias"));
+    // A near-spelling of the handle (`episode_id`) means the handle, not the
+    // `episodes` result filter; `episodes` itself never means the handle.
+    let mut names = accepted.to_vec();
+    if key != "episodes" && !names.contains(&HANDLE) {
+        names.push(HANDLE);
+    }
     let guess = alias
-        .or_else(|| difflib::close_match(key, accepted))
+        .or_else(|| difflib::close_match(key, &names))
         .filter(|_| !crate::mutants::active("mcp-no-hint"));
     let hint = match guess {
         Some(g) => format!("; did you mean '{g}'?"),
@@ -794,6 +822,80 @@ mod tests {
                 .starts_with("unknown parameter 'limit' for memory_search; did you mean 'top_k'?"),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn every_tool_takes_the_session_handle() {
+        // The session start tells an agent to pass it on every call (#2437).
+        for t in super::super::catalogue::tools() {
+            let declares = tool(&t.name).unwrap().accepted().contains(&HANDLE);
+            for handle in [json!("0123456789ab"), Value::Null] {
+                match bind(&t.name, json!({"episode": handle})) {
+                    Ok(bound) if declares => assert_eq!(bound[HANDLE], handle, "{}", t.name),
+                    Ok(bound) => assert_eq!(
+                        bound.get(HANDLE),
+                        Some(&handle).filter(|h| !h.is_null()),
+                        "{}",
+                        t.name
+                    ),
+                    // Only what the call leaves out is refused.
+                    Err(refused) => {
+                        assert_eq!(refused["error"], "invalid_argument", "{}", t.name);
+                        let message = refused["message"].as_str().unwrap();
+                        assert!(!message.contains(HANDLE), "{}: {message}", t.name);
+                    }
+                }
+            }
+            let refused = bind(&t.name, json!({"episode": 7})).unwrap_err();
+            assert!(
+                refused["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("episode: Input should be a valid string"),
+                "{}: {refused}",
+                t.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_handle_leaves_a_foreign_parameters_refusal_as_it_was() {
+        for t in super::super::catalogue::tools() {
+            let alone = bind(&t.name, json!({"zzz": 1})).unwrap_err();
+            assert_eq!(alone["error"], "unknown_parameter", "{}", t.name);
+            let beside = bind(&t.name, json!({"episode": "0123456789ab", "zzz": 1}));
+            assert_eq!(beside.unwrap_err(), alone, "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn a_misspelled_handle_is_refused_and_named() {
+        let hint = |tool: &str, key: &str| {
+            let refused = bind(tool, json!({key: "0123456789ab"})).unwrap_err();
+            assert_eq!(refused["error"], "unknown_parameter", "{refused}");
+            let message = refused["message"].as_str().unwrap();
+            message
+                .split_once("did you mean '")
+                .map(|(_, rest)| rest.split('\'').next().unwrap().to_string())
+        };
+        for tool in ["memory_search", "memory_lesson_search", "memory_agents"] {
+            for key in ["episod", "episode_id", "episode_handle"] {
+                assert_eq!(hint(tool, key).as_deref(), Some(HANDLE), "{tool} {key}");
+            }
+        }
+        // `episodes` filters results, which the handle does not do.
+        assert_eq!(
+            hint("memory_search", "episods").as_deref(),
+            Some("episodes")
+        );
+        assert_eq!(hint("memory_lesson_search", "episodes"), None);
+        assert_eq!(
+            hint("memory_episode_summary", "episode_id").as_deref(),
+            Some("id")
+        );
+        let bound = bind("memory_search", json!({"query": "q", "episodes": ["a"]})).unwrap();
+        assert_eq!(bound["episodes"], json!(["a"]));
+        assert!(bound.get(HANDLE).is_none());
     }
 
     #[test]
