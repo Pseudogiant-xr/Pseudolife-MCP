@@ -331,7 +331,7 @@ pub struct Loaded<'r> {
     pub superseded_at: Option<f64>,
     /// For a current one: when it was last restored ([`restores`]), or when a
     /// forget by note retired the row beside it and rightly left this one
-    /// (`lessons::still_supported`, `cortex::still_linked`).
+    /// (`lessons::still_supported`).
     pub restored_at: Option<f64>,
 }
 

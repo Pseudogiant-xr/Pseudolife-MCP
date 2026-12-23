@@ -123,16 +123,7 @@ impl Bank {
     }
 
     async fn try_set(&self, entity: &str, value: &str) -> Result<Value, String> {
-        self.try_fact(entity, "target", value).await
-    }
-
-    /// A single value at any attribute.
-    async fn fact(&self, entity: &str, attribute: &str, value: &str) {
-        self.try_fact(entity, attribute, value).await.unwrap();
-    }
-
-    async fn try_fact(&self, entity: &str, attribute: &str, value: &str) -> Result<Value, String> {
-        let mut a = CortexWriteArgs::new(entity, attribute, value);
+        let mut a = CortexWriteArgs::new(entity, "target", value);
         a.support = Some("user".into());
         a.source = Source::Hand;
         crate::fact_set::cortex_write(
@@ -539,35 +530,6 @@ impl Bank {
             .exec(&format!(
                 "INSERT INTO lessons (entity_norm, value, {columns}) SELECT '{home}', value, \
                  {columns} FROM lessons WHERE entity = '{task}' AND entity_norm <> '{home}'"
-            ))
-            .await;
-    }
-
-    /// The rows 0.28.0 to 0.29.0 left of a fact and a list, beside those they
-    /// wrote under today's name and confirmed: the old ones under `name`, given
-    /// `status` by a forget; the member "beta" removed since; and the older of two current
-    /// rows set aside at a start, as replaced by its own value.
-    async fn left_retired(&self, entity: &str, name: &str, status: &str) {
-        let columns = self.copied_columns("facts").await;
-        self.shadow
-            .exec(&format!(
-                "INSERT INTO facts (entity_norm, value, {columns}) SELECT '{name}', value, \
-                 {columns} FROM facts WHERE entity = '{entity}'"
-            ))
-            .await;
-        self.remove(entity, "beta").await;
-        let home = crate::stores::cortex::norm_key(entity);
-        self.shadow
-            .exec(&format!(
-                "INSERT INTO facts (entity_norm, value, {columns}) SELECT '{home}', value, \
-                 {columns} FROM facts WHERE entity_norm = '{name}' AND value = 'beta'; \
-                 INSERT INTO facts (entity_norm, value, {columns}) SELECT '{home}-x', value, \
-                 {columns} FROM facts WHERE entity_norm = '{name}' AND value = 'value'; \
-                 UPDATE facts SET entity_norm = '{home}', status = 'superseded', \
-                 superseded_by_value = value, superseded_at = last_confirmed \
-                 WHERE entity_norm = '{home}-x'; \
-                 UPDATE facts SET {status}, superseded_at = last_confirmed + 100, \
-                 last_confirmed = last_confirmed - 100 WHERE entity_norm = '{name}'"
             ))
             .await;
     }
@@ -2272,132 +2234,75 @@ async fn db_the_repair_keeps_a_lesson_another_note_supports() {
     bank.close().await;
 }
 
-/// The same for a fact and a list member. The versions 0.28.0 to 0.29.0 retired
-/// every row under a stored name whose linked notes were all forgotten, and
-/// went on serving the rows they had written under today's name. Those stay
-/// while a note linked to today's name is live as those versions counted it,
-/// so not a superseded one. In doubt they stay forgotten: when the link stands
-/// under the name Python gave another fact too, or the old row was retired
-/// otherwise.
+/// The versions 0.28.0 to 0.29.0 retired the old row of a fact or list member
+/// with its note, and went on serving the row they had written beside it. The
+/// repair goes by the later change, so the fact is retired, also when another
+/// note had confirmed it. That does not depend on when the repair is saved: a
+/// forget of the other note before or after changes nothing. The value is still
+/// in the history, as `memory_history` shows it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn db_the_repair_keeps_a_fact_another_note_supports() {
-    const BY_NOTE: &str = "status = 'retired', superseded_by_value = 'forgotten source entry 7'";
-    const OTHERWISE: &str = "status = 'retired', superseded_by_value = NULL";
+async fn db_a_fact_retired_with_its_note_stays_retired() {
     let Some(dsn) = test_dsn() else { return };
     let Some(model) = fixture_model() else { return };
     let _guard = DB.lock().await;
     let _flag = crate::txn::tests::TESTS.lock().await;
     let bank = Bank::open(&dsn, &model).await;
     let home = crate::stores::cortex::norm_key(MICRO);
-    for (k, (old_rows, note, linked_to, stands)) in [
-        (BY_NOTE, "there", home.as_str(), true),
-        (BY_NOTE, "superseded", &home, false),
-        (BY_NOTE, "gone", &home, false),
-        (OTHERWISE, "there", &home, false),
-        // The note of the Greek fact, whose name Python gave both.
-        (BY_NOTE, "there", GREEK_NAME, false),
+    for (k, (saved_before, saved_after, listed)) in [
+        (true, true, false),
+        (false, true, false),
+        (false, false, false),
+        (false, false, true),
     ]
     .into_iter()
     .enumerate()
     {
-        let case = format!("{old_rows}, note {note}, under {linked_to}");
         bank.set(MICRO, "value").await;
         bank.add(MICRO, "alpha").await;
-        bank.add(MICRO, "beta").await;
-        bank.left_retired(MICRO, GREEK_NAME, old_rows).await;
+        let columns = bank.copied_columns("facts").await;
         let id = bank.note("the second note", k + 1).await;
         bank.shadow
             .exec(&format!(
-                "INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
-                 VALUES ('{linked_to}', 'target', {id}, 1), ('{linked_to}', 'uses', {id}, 1)"
-            ))
-            .await;
-        match note {
-            "gone" => bank.shadow.exec("DELETE FROM entries").await,
-            "superseded" => {
-                bank.shadow
-                    .exec("UPDATE entries SET superseded_at = 2500")
-                    .await
-            }
-            _ => {}
-        }
-        for written in [false, true] {
-            bank.restart().await;
-            let want: &[&str] = if stands { &["alpha"] } else { &[] };
-            assert_eq!(bank.members(MICRO), want, "{case}, {written}");
-            assert_eq!(bank.value(MICRO).is_some(), stands, "{case}, {written}");
-            bank.autosave().await;
-        }
-        assert!(bank.clean());
-        assert_eq!(bank.under("facts", GREEK_NAME).await, 0, "{case}");
-        bank.shadow
-            .exec("DELETE FROM facts; DELETE FROM entries")
-            .await;
-        bank.restart().await;
-    }
-    bank.close().await;
-}
-
-/// A link names a list, not a member. A member that was only written again
-/// with its list, because another one was added, does not stay on that one's
-/// note. One confirmed since its old row was does, while any note of the list
-/// is live: the versions before judged every list that way.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn db_a_list_keeps_only_members_confirmed_since() {
-    let Some(dsn) = test_dsn() else { return };
-    let Some(model) = fixture_model() else { return };
-    let _guard = DB.lock().await;
-    let _flag = crate::txn::tests::TESTS.lock().await;
-    let bank = Bank::open(&dsn, &model).await;
-    let home = crate::stores::cortex::norm_key(MICRO);
-    for (k, (confirmed_since, note_live, stands)) in [
-        (false, true, false),
-        (true, false, false),
-        (true, true, true),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        // As those versions saved it: "alpha", then "gamma" from its own note,
-        // and "alpha" once more. Both rows of "alpha" keep one assertion time.
-        bank.add(MICRO, "alpha").await;
-        let columns = bank.copied_columns("facts").await;
-        bank.shadow
-            .exec(&format!(
                 "INSERT INTO facts (entity_norm, value, {columns}) SELECT '{GREEK_NAME}', value, \
-                 {columns} FROM facts"
-            ))
-            .await;
-        bank.add(MICRO, "gamma").await;
-        if confirmed_since {
-            bank.add(MICRO, "alpha").await;
-        }
-        let id = bank.note("gamma is new", k + 1).await;
-        bank.shadow
-            .exec(&format!(
-                "UPDATE facts SET status = 'retired', superseded_at = last_confirmed + 100, \
-                 superseded_by_value = 'forgotten source entry 7' \
-                 WHERE entity_norm = '{GREEK_NAME}'; \
+                 {columns} FROM facts; \
+                 UPDATE facts SET status = 'retired', superseded_at = last_confirmed + 100, \
+                 superseded_by_value = 'forgotten source entry 7', \
+                 last_confirmed = last_confirmed - 100 WHERE entity_norm = '{GREEK_NAME}'; \
                  INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
-                 VALUES ('{home}', 'uses', {id}, 1)"
+                 VALUES ('{home}', 'target', {id}, 1), ('{home}', 'uses', {id}, 1)"
             ))
             .await;
-        if !note_live {
-            bank.shadow.exec("DELETE FROM entries").await;
+        if listed {
+            bank.add(MICRO, "gamma").await;
         }
-        let want: &[&str] = match stands {
-            true => &["alpha", "gamma"],
-            false => &["gamma"],
-        };
-        for written in [false, true] {
-            bank.restart().await;
-            assert_eq!(
-                bank.members(MICRO),
-                want,
-                "{confirmed_since}, {note_live}, {written}"
-            );
+        bank.restart().await;
+        if saved_before {
             bank.autosave().await;
         }
+        bank.forget_note("the second note").await.unwrap();
+        if saved_after {
+            bank.autosave().await;
+        }
+        for restarted in [false, true] {
+            if restarted {
+                bank.restart().await;
+            }
+            assert_eq!(bank.value(MICRO), None, "{saved_before}, {saved_after}");
+            let others: &[&str] = if listed { &["gamma"] } else { &[] };
+            assert_eq!(bank.members(MICRO), others);
+            for (attribute, value) in [("target", "value"), ("uses", "alpha")] {
+                let snap = bank.ready.cortex.snapshot();
+                let past = crate::read::history::history(&snap, MICRO, attribute, None, false, 0.0);
+                let shown = past["versions"].as_array().unwrap();
+                assert!(shown.iter().any(|v| v["value"] == value), "{past}");
+            }
+        }
+        bank.autosave().await;
+        let mut stored = vec![row("alpha", "retired"), row("value", "retired")];
+        if listed {
+            stored.insert(1, row("gamma", "current"));
+        }
+        assert_eq!(bank.rows("facts", MICRO).await, stored);
         bank.shadow
             .exec("DELETE FROM facts; DELETE FROM entries")
             .await;
@@ -2475,70 +2380,6 @@ async fn db_a_merged_and_restored_lesson_still_goes_with_its_note() {
             .exec("DELETE FROM meta WHERE key LIKE 'curation%'")
             .await;
         bank.no_lessons().await;
-    }
-    bank.close().await;
-}
-
-/// A link names a slot, entity and attribute. It counts for no fact when a row
-/// of another slot stands under that name, whose note it may be: another
-/// attribute of the same entity, or another entity. A row that shares only the
-/// entity's name takes nothing away.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn db_a_link_under_a_shared_slot_name_brings_no_fact_back() {
-    // Python stored the long s as "s".
-    const LONG_S: &str = "\u{17f}erver";
-    let Some(dsn) = test_dsn() else { return };
-    let Some(model) = fixture_model() else { return };
-    let _guard = DB.lock().await;
-    let _flag = crate::txn::tests::TESTS.lock().await;
-    let bank = Bank::open(&dsn, &model).await;
-    for (k, (other, stored, stands)) in [
-        (("server", MICRO), GREEK_NAME, false),
-        ((LONG_S, GREEK), GREEK_NAME, false),
-        ((LONG_S, "port"), "port", true),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        bank.fact(other.0, other.1, "else").await;
-        bank.shadow
-            .exec(&format!(
-                "UPDATE facts SET entity_norm = 'server', attribute_norm = '{stored}', \
-                 status = 'superseded', superseded_by_value = 'value', \
-                 superseded_at = last_confirmed"
-            ))
-            .await;
-        bank.restart().await;
-        bank.fact("server", GREEK, "value").await;
-        let id = bank.note("the second note", k + 1).await;
-        let columns = bank.copied_columns("facts").await;
-        bank.shadow
-            .exec(&format!(
-                "INSERT INTO facts (entity_norm, value, {columns}) SELECT 'old', value, \
-                 {columns} FROM facts WHERE status = 'current'; \
-                 UPDATE facts SET entity_norm = 'server', attribute_norm = '{OTHER_NAME}', \
-                 status = 'retired', superseded_by_value = 'forgotten source entry 7', \
-                 superseded_at = last_confirmed + 100, last_confirmed = last_confirmed - 100 \
-                 WHERE entity_norm = 'old'; \
-                 INSERT INTO memory_traces (entity_norm, attribute_norm, entry_id, created_at) \
-                 VALUES ('server', '{GREEK_NAME}', {id}, 1)"
-            ))
-            .await;
-        for written in [false, true] {
-            bank.restart().await;
-            let snap = bank.ready.cortex.snapshot();
-            assert_eq!(
-                snap.lookup("server", GREEK).is_some(),
-                stands,
-                "{other:?}, {written}"
-            );
-            drop(snap);
-            bank.autosave().await;
-        }
-        bank.shadow
-            .exec("DELETE FROM facts; DELETE FROM entries")
-            .await;
-        bank.restart().await;
     }
     bank.close().await;
 }
