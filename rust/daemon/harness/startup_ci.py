@@ -236,8 +236,9 @@ def writer_guard(binary: Path, client: Path, env: dict, output: Path) -> int:
     import pgdisposable as pg
     if pg.SLICE != "pgs":
         raise ValueError("writer guard requires the pgs fixture slice")
-    # First, because a check below that times out ends this function, while
-    # these report their own failures and never raise.
+    # First, because a check below that times out ends this function, while a
+    # group of these that fails or times out does not. Only the chmod before
+    # their first group can still raise.
     result = database_tests.run_all(binary, client, env, pg) if PLATFORM == "linux" else {}
     for variant in ("control", "mutant"):
         name = pg.name(pg.PREFIX + str(time.time_ns()))
