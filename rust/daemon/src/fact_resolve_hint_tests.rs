@@ -366,3 +366,88 @@ async fn following_a_resolve_hint_works_or_names_the_next_call() {
         fails.join("\n")
     );
 }
+
+/// The `cortex` entry a search serves for a set slot, and the whole answer.
+async fn searched_set(app: &crate::http::App, attribute: &str) -> (Value, Value) {
+    let got = call(
+        app,
+        "memory_search",
+        json!({"query": "who works on Atlas Cluster"}),
+    )
+    .await;
+    let entry = got["cortex"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|f| f["attribute"] == attribute)
+        .cloned()
+        .unwrap_or_else(|| panic!("{attribute} is not served: {got}"));
+    (entry, got)
+}
+
+/// A search shows a set slot's dispute as `memory_fact_get` does (#2278):
+/// the parked value and the calls that settle it. A set nobody disputes is
+/// served as settled, before, beside and after a disputed one.
+#[tokio::test]
+#[ignore = "run by startup_ci.py with a disposable PostgreSQL bank and the offline embedder"]
+async fn a_search_shows_a_contested_set_until_it_is_settled() {
+    let app = fixture_app().await;
+    for (attribute, member) in [("operators", "alice"), ("reviewers", "carol")] {
+        let added = call(
+            &app,
+            "memory_set_add",
+            json!({"entity": "Atlas Cluster", "attribute": attribute, "member": member}),
+        )
+        .await;
+        assert_eq!(added["action"], "member_added", "fixture: {added}");
+    }
+    let settled = |at: &str, entry: &Value| {
+        assert_eq!(entry["contested"], false, "{at}: {entry}");
+        for key in ["contender_value", "contender_origin", "correct_with"] {
+            assert!(entry.get(key).is_none(), "{at}: {key} in {entry}");
+        }
+    };
+    let (before, got) = searched_set(&app, "operators").await;
+    settled("before the park", &before);
+    assert!(got.get("correction_note").is_none(), "{got}");
+
+    assistant_join(&app, "Atlas Cluster", "operators", PARKED).await;
+    let (entry, got) = searched_set(&app, "operators").await;
+    assert_eq!(entry["contested"], true, "{entry}");
+    assert_eq!(entry["contender_value"], PARKED, "{entry}");
+    assert_eq!(entry["contender_origin"], "assistant", "{entry}");
+    assert_eq!(entry["value"], before["value"], "the set itself: {entry}");
+    let hint = entry["correct_with"].as_str().unwrap_or_default();
+    for want in set_calls("Atlas Cluster", "operators", PARKED) {
+        assert!(hint.contains(&want), "{hint:?} does not offer {want}");
+    }
+    assert!(got.get("correction_note").is_some(), "{got}");
+    let ready = app.service.ensure_init().await.unwrap();
+    let served: Value = crate::txn::with_client(ready.storage.client(), |c| async move {
+        c.query_one(
+            "SELECT served_facts FROM retrieval_events ORDER BY id DESC LIMIT 1",
+            &[],
+        )
+        .await
+        .map(|r| r.get(0))
+    })
+    .await
+    .unwrap();
+    for fact in served.as_array().unwrap() {
+        let disputed = fact["attribute_norm"] == "operators";
+        assert_eq!(fact["contested"], disputed, "the event's record: {fact}");
+    }
+    settled("beside it", &searched_set(&app, "reviewers").await.0);
+
+    let out = call(
+        &app,
+        "memory_fact_resolve",
+        json!({"entity": "Atlas Cluster", "attribute": "operators", "accept": false}),
+    )
+    .await;
+    assert_eq!(out["resolved"], true, "{out}");
+    settled(
+        "after the discard",
+        &searched_set(&app, "operators").await.0,
+    );
+}
