@@ -1048,6 +1048,11 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             ),
         ));
     }
+    let tokens = auth != Some(J::Bool(false));
+    discover::old_desktop(&ctx, &mut rows, &client_value, tokens)?;
+    if !args.dry_run {
+        tokens_sendable(&rows, token_file.as_deref())?;
+    }
     let version = pyjson::get(&health_dict, "version").cloned();
     let version_shown = match &version {
         Some(value) if value.truthy() => value.py_str()?,
@@ -1113,8 +1118,15 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             return Ok(report.fail(
                 EXIT_NOTHING,
                 format!(
-                    "no registration connect can write was found for {names}: {} manual action (listed above).{unpaired}",
-                    places(manual)
+                    "no registration connect can write was found for {names}: {} manual action (listed above).{}{unpaired}",
+                    places(manual),
+                    if rows.iter().any(|row| {
+                        row.client == "claude-desktop" && row.key.as_deref() == Some(SERVER)
+                    }) {
+                        " Nothing was written."
+                    } else {
+                        ""
+                    }
                 ),
             ));
         }
@@ -1162,36 +1174,6 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         }
     }
     let mut created: Vec<PathBuf> = Vec::new();
-    // Claude Desktop's entry under its old name holds up no other app: with
-    // its own login refused here it is a manual step.
-    for at in 0..rows.len() {
-        let old = rows[at].client == "claude-desktop"
-            && rows[at].key.as_deref() == Some(SERVER)
-            && matches!(rows[at].state, "current" | "change");
-        let mut rest = rows.iter().enumerate();
-        if token_file.is_some()
-            || pairing
-            || !old
-            || !rest.any(|(other, row)| other != at && row.state == "change")
-        {
-            continue;
-        }
-        let auth = auth != Some(J::Bool(false));
-        let Err(cause) = verify(&ctx, &rows[at..=at], auth).await else {
-            continue;
-        };
-        rows[at].state = "manual";
-        rows[at].detail = format!(
-            "the entry under the old name {SERVER} stays as it is: {cause}. To move it: pseudolife-mcp connect {} --read-code --client claude-desktop",
-            crate::cli::installer::antigravity::argument(&url)
-        );
-        report.rows = rows.iter().map(Row::public).collect();
-        // The check at the end asks only about what this run was to move.
-        ctx.clients.retain(|client| *client != "claude-desktop");
-        if !report.warn(format!("claude-desktop: {}", rows[at].detail)) {
-            return Ok(EXIT_STDERR_REFUSED);
-        }
-    }
     if args.read_token
         && let Some(token_file) = &token_file
     {
@@ -1301,6 +1283,12 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
                 ));
             }
         };
+        if discover::old_desktop(&ctx, &mut rows, &client_value, tokens).is_err() {
+            return Ok(report.fail(
+                EXIT_REFUSED,
+                format!("Claude Desktop's entry could not be read again after pairing. Nothing was written.{kept}"),
+            ));
+        }
         report.rows = rows.iter().map(Row::public).collect();
     }
 
