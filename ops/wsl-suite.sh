@@ -892,20 +892,23 @@ read_stat() {
 # yet. While a process starts another program (exec), its old memory goes and
 # the new one has no environment at first, so a read finds nothing or stops
 # half-way (24 December 2026: 247 of 400 detached children read empty once,
-# 102 of 300 were cut short). A "no" counts only if exec has finished, which
-# shows in the start of the program's code (field 26), filled in last, and if
-# every byte was read: as many as lie between the environment's start and end
-# (fields 50 and 51), with the start where it was before the read. A zombie or
-# a kernel thread has neither memory (field 23) nor arguments (field 48); the
-# memory alone can read 0 for an instant inside exec. Reads /proc without
-# forking, so no helper of the sweep's own carries the marker while it scans.
+# 102 of 300 were cut short). A "no" counts only if the start of the program's
+# code is known (field 26), which exec fills in last, and if every byte was
+# read: as many as lie between the environment's start and end (fields 50 and
+# 51), with the start where it was before the read. A zombie or a kernel
+# thread has neither memory (field 23) nor arguments (field 48); the memory
+# alone can read 0 for an instant inside exec. That makes a "no" almost
+# certain, not certain: when a thread other than the first starts the program,
+# or the first has ended while others live, the process looks like a dead one.
+# Reads /proc without forking, so no helper of the sweep's own carries the
+# marker while it scans.
 carries_marker() {
     local LC_ALL=C entry="" at bytes=0 marker="PSEUDOLIFE_SUITE_RUN_ID=$PSEUDOLIFE_SUITE_RUN_ID"
     local -a fields=()
     read_stat "$1"
     at="${fields[47]:-0}"
     # The loop fails only if the environment does not open: the process has
-    # gone, or is one this user may not look into.
+    # gone, is one this user may not look into, or looks dead (see above).
     while IFS= read -r -d '' entry; do
         if [[ "$entry" == "$marker" ]]; then return 0; fi
         (( bytes += ${#entry} + 1 ))
