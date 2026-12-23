@@ -215,8 +215,6 @@ fn proven(config: &Path, pair: &Pair) -> bool {
 
 /// Records that we are about to write `pair` into `config`. Safe to repeat.
 pub(in crate::cli) fn record(config: &Path, pair: &Pair) -> Result<(), String> {
-    // Whoever writes this pair chose it over what a stopped `connect` left.
-    crate::cli::connect::withdraw_pending(config)?;
     if proven(config, pair) {
         return Ok(());
     }
@@ -424,11 +422,6 @@ impl Setup<'_> {
             .entry(SERVER)
             .or_insert_with(|| json!({"command": self.launcher, "args": [], "env": guide()}));
         if self.settled(entry, &whose) {
-            // The user named the connection the entry has: a step a stopped
-            // `connect` left for it is out of date.
-            if self.caller == Caller::Installer {
-                crate::cli::connect::withdraw_pending(config).map_err(failed)?;
-            }
             return Ok(Done::Unchanged);
         }
         match &whose {

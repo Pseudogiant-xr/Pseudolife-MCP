@@ -8,7 +8,7 @@
   it alone.
 - Your other clients are always moved first. If Antigravity's entry cannot
   follow, for example because the new bank does not accept its token, it stays
-  complete on the old address and the command says what finishes it. Running
-  the same `connect` again also finishes a run that was stopped half way.
+  complete on the old address and the output names the one command that
+  finishes it.
 - An entry you customised is left exactly as it is and named once, with what to
   set. Its token is not read or sent anywhere.

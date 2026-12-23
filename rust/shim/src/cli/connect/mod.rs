@@ -46,8 +46,6 @@ use antigravity::Finish;
 use discover::{Ctx, Row};
 use pyjson::J;
 
-pub(in crate::cli) use antigravity::withdraw_pending;
-
 pub(super) type ProcessTable = procs::Table;
 
 /// `sys.stdin.isatty()` as CPython answers it (on Windows any character
@@ -532,7 +530,14 @@ async fn verify(ctx: &Ctx, rows: &[Row], auth: bool) -> Result<(Vec<J>, Vec<Stri
     let own = rows
         .iter()
         .any(|row| row.antigravity.as_ref().is_some_and(|plan| plan.own));
-    if credentials.is_empty() && !own {
+    // Its token is checked apart (`check_own`). Other registrations that send
+    // none are still checked with none.
+    let others = rows.iter().any(|row| {
+        row.client != antigravity::CLIENT
+            && matches!(row.state, "current" | "change")
+            && row.credential.is_some()
+    });
+    if credentials.is_empty() && (others || !own) {
         credentials.push((Cred::None, "no credential".to_owned()));
     }
     let mut results = Vec::new();
@@ -566,8 +571,9 @@ async fn check_own(
     plan: &antigravity::Plan,
 ) -> Result<(String, J, Option<String>), String> {
     let (file, token) = plan.token()?;
-    let credential = Cred::File(file);
-    let shown = shown_credential(&credential, "");
+    let shown = shown_credential(&Cred::File(file), "");
+    // Both requests send what was read once: the file may change meanwhile.
+    let credential = Cred::Literal(token.clone());
     let (result, warning) = verify_one(ctx, &credential, shown, Some(&token)).await?;
     Ok((token, result, warning))
 }
@@ -926,16 +932,6 @@ async fn discover_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
     discover::discover(ctx, codex)
 }
 
-/// When Google Antigravity's entry already is where this run wants it, a
-/// step that an earlier, stopped run left for somewhere else is out of date.
-fn settle_antigravity(rows: &[Row]) -> Result<(), String> {
-    rows.iter()
-        .filter(|row| row.client == antigravity::CLIENT && row.state == "current")
-        .filter_map(|row| row.file.as_deref())
-        .try_for_each(|file| withdraw_pending(std::path::Path::new(file)))
-        .map_err(|cause| format!("{cause}; remove it and run connect again. Nothing was changed"))
-}
-
 /// One line from stdin (`--read-code` without a terminal).
 fn stdin_line() -> String {
     let mut line = String::new();
@@ -1243,9 +1239,6 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         return Ok(report.finish(EXIT_OK));
     }
     if changes == 0 {
-        if let Err(cause) = settle_antigravity(&rows) {
-            return Ok(report.fail(EXIT_FAILED, cause));
-        }
         report.note(if manual > 0 {
             format!(
                 "{} manual action (listed above); nothing else to write",
@@ -1268,9 +1261,6 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         if !terminal::ask("Apply these changes? [y/N] ").await {
             return Ok(report.fail(EXIT_USAGE, "not confirmed; nothing was changed".to_owned()));
         }
-    }
-    if let Err(cause) = settle_antigravity(&rows) {
-        return Ok(report.fail(EXIT_FAILED, cause));
     }
     let mut created: Vec<PathBuf> = Vec::new();
     if args.read_token
@@ -1432,6 +1422,12 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             }
             Err(cause) => {
                 antigravity_left = Some(plan.left(&ctx, &cause, &Finish::NewToken));
+                if changes == 1 {
+                    // The token this run was given is of no use.
+                    for path in &created {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
             }
         }
     }
@@ -1450,15 +1446,6 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             // this run created stays.
             return Ok(EXIT_STDERR_REFUSED);
         }
-    }
-
-    // Before anything is written, so that a rerun finishes a stopped run.
-    if let Some(at) = at
-        && antigravity_left.is_none()
-        && let Some(plan) = &rows[at].antigravity
-        && let Err(cause) = plan.intend()
-    {
-        antigravity_left = Some(plan.left(&ctx, &cause, &Finish::SameToken));
     }
 
     // ---- apply, all or nothing ----
@@ -1482,12 +1469,6 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         if let Err(failure) = applied {
             let mut outcome = failure.events.clone();
             outcome.extend(rollback(&steps, &created));
-            let stale = at
-                .and_then(|at| rows[at].antigravity.as_ref())
-                .and_then(|plan| plan.abandon().err())
-                .map_or_else(String::new, |cause| {
-                    format!(" Remove it before the next run: {cause}.")
-                });
             for item in &outcome {
                 let item = item.as_dict().expect("an outcome");
                 let field = |key: &str| {
@@ -1511,7 +1492,7 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             return Ok(report.fail(
                 EXIT_FAILED,
                 format!(
-                    "writing {} failed ({}); every file this run wrote was rolled back as listed above.{stale}{kept}",
+                    "writing {} failed ({}); every file this run wrote was rolled back as listed above.{kept}",
                     show(&failure.path),
                     failure.reason
                 ),
@@ -1526,14 +1507,14 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         if antigravity_left.is_none() {
             match plan.apply(antigravity_token.as_deref()) {
                 Ok(backup) => rows[at].backup = Some(show(&backup)),
-                Err(cause) => antigravity_left = Some(plan.left(&ctx, &cause, &Finish::Again)),
+                Err(cause) => antigravity_left = Some(plan.left(&ctx, &cause, &Finish::SameToken)),
             }
         }
         if let Some(line) = &antigravity_left {
             rows[at].leave(line);
             if changes == 1 {
                 // Nothing else was to be written. A token file this run
-                // created stays: the recorded step names it.
+                // created stays: the command above names it.
                 report.rows = rows.iter().map(Row::public).collect();
                 report.only_antigravity_left = true;
                 return Ok(report.fail(
@@ -1633,14 +1614,18 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
     // file itself, and another entry than ours is its user's to look at.
     if antigravity_left.is_none()
         && let Some(at) = at
-        && let Ok(again) = &again
-        && !again
-            .iter()
-            .any(|row| row.client == antigravity::CLIENT && row.state == "current")
+        && !rows[at]
+            .antigravity
+            .as_ref()
+            .is_some_and(antigravity::Plan::stands)
     {
         let line = format!(
-            "Google Antigravity's entry was written and is no longer what was written: something saved {} since. Look at it, then run pseudolife-mcp connect {url} --client antigravity",
-            rows[at].file.as_deref().unwrap_or("its configuration")
+            "Google Antigravity's entry was written and is no longer what was written: something saved {} since. Look at it, and if it should use this bank: {}",
+            rows[at].file.as_deref().unwrap_or("its configuration"),
+            rows[at]
+                .antigravity
+                .as_ref()
+                .map_or_else(String::new, |plan| plan.command(&ctx))
         );
         rows[at].leave(&line);
         report.rows = rows.iter().map(Row::public).collect();
