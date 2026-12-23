@@ -16,6 +16,7 @@
 //! PSEUDOLIFE_INSTALLER_TOKENS or stdin, never the command line, and are
 //! never printed. Reports are JSON on stdout (`board` prints its line);
 //! exit 1 means failed.
+use super::antigravity::{self, Caller, Credential, Done};
 use crate::cli::connect::files::{self, Fail, Read as JsonRead, TokenFail};
 use crate::cli::connect::pyjson::{self, Dict, J};
 use crate::runtime::registrations;
@@ -312,7 +313,16 @@ pub(in crate::cli) fn parse_token_map(raw: &str) -> Vec<(String, String)> {
 
 /// This client's own entry in the token map, else the singular token.
 fn principal_token(principal: &str) -> Result<Option<String>, String> {
-    if let Some(raw) = env(MAP_SOURCE_ENV).filter(|r| !r.trim().is_empty()) {
+    token_for(principal, env(MAP_SOURCE_ENV), env(SOURCE_ENV))
+}
+
+/// The token a bank configured with `map` and `single` gives `principal`.
+pub(in crate::cli) fn token_for(
+    principal: &str,
+    map: Option<String>,
+    single: Option<String>,
+) -> Result<Option<String>, String> {
+    if let Some(raw) = map.filter(|r| !r.trim().is_empty()) {
         let wanted = principal.to_lowercase();
         let mut matches: Vec<String> = parse_token_map(&raw)
             .into_iter()
@@ -329,7 +339,7 @@ fn principal_token(principal: &str) -> Result<Option<String>, String> {
             return Ok(Some(token));
         }
     }
-    Ok(env(SOURCE_ENV))
+    Ok(single)
 }
 
 fn read_token(path: &Path) -> Result<Option<String>, &'static str> {
@@ -566,190 +576,39 @@ fn write_token_file(path: &Path) -> Value {
     }
 }
 
-// The config can name a generation, but cannot choose where we read or
-// write. Only a private receipt for this config and bank proves ownership.
-fn local_generation(base: &Path, id: uuid::Uuid) -> PathBuf {
-    base.with_extension(format!("{id}.token"))
-}
-
-fn local_receipt(config: &Path, url: &str, path: &Path) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(&json!({"config":config, "url":url, "file":path})).map_err(|e| e.to_string())
-}
-
-fn managed_local(base: &Path, value: &Value, config: &Path, url: &str) -> Option<PathBuf> {
-    let named = Path::new(value.as_str()?);
-    let id = named
-        .file_stem()?
-        .to_str()?
-        .rsplit_once('.')?
-        .1
-        .parse()
-        .ok()?;
-    let path = local_generation(base, id);
-    if path != named || !path.is_absolute() {
-        return None;
-    }
-    let receipt = crate::board::state::read(&path.with_extension("owner"), 64 * 1024).ok()?;
-    (receipt == local_receipt(config, url, &path).ok()?).then_some(path)
-}
-
 fn antigravity(options: &Options) -> Result<Value, String> {
-    let config = Path::new(options.need("config")?);
-    let launcher = options.need("command")?;
     let url = crate::daemon_url::validate(options.need("daemon-url")?)?;
-    if !Path::new(launcher).is_absolute() || !config.parent().is_some_and(Path::is_dir) {
-        return Err("Open Antigravity and install the native launcher first.".into());
-    }
-    crate::credentials::reject_ancestor_redirects(config)
-        .map_err(|_| "Use an unredirected Antigravity config directory.")?;
-    let _lock = crate::setup::files::TransactionLock::acquire_for(config, "Antigravity")
-        .map_err(|e| e.to_string())?;
-    registrations::check_antigravity_recovery(config)?;
-    let before = crate::setup::files::read_config(config).map_err(|e| e.to_string())?;
-    let mut data = match &before {
-        Some(bytes) => registrations::json_bytes(bytes)?,
-        None => json!({}),
+    let config = Path::new(options.need("config")?);
+    let (credential, base) = match options.get("token-file") {
+        Some("") => (Credential::Bank(None), None),
+        Some(file) => (Credential::File(PathBuf::from(file)), None),
+        None => {
+            let token = principal_token("antigravity")?;
+            if token.is_none() && env(MAP_SOURCE_ENV).is_some_and(|s| !s.trim().is_empty()) {
+                return Err("Configure a token for the antigravity principal.".into());
+            }
+            let base = PathBuf::from(options.need("path")?);
+            (Credential::Bank(token), Some(base))
+        }
     };
-    let servers = data
-        .as_object_mut()
-        .ok_or("Expected a JSON object.")?
-        .entry("mcpServers")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or("Expected an mcpServers object.")?;
-    let fresh = !servers.contains_key(SERVER);
-    let guide = json!({
-        "PSEUDOLIFE_WRITER_ID": "antigravity",
-        "PSEUDOLIFE_MCP_NO_SPAWN": "1"
-    });
-    let entry = servers
-        .entry(SERVER)
-        .or_insert_with(|| json!({"command": launcher, "args": [], "env": guide}));
-    let custom = "Custom entry preserved. Check its command and set PSEUDOLIFE_MCP_DAEMON_URL and PSEUDOLIFE_MCP_TOKEN_FILE together for the intended bank.";
-    let command = entry["command"].as_str().ok_or(custom)?;
-    let settings = entry["env"].as_object().ok_or(custom)?;
-    let supplied = options.get("token-file");
-    let local = if supplied.is_none() {
-        principal_token("antigravity")?
-    } else {
-        None
-    };
-    let mut expected_file = match supplied {
-        Some("") => None,
-        Some(file) => Some(file),
-        None if local.is_some() => Some(options.need("path")?),
-        None if env(MAP_SOURCE_ENV).is_some_and(|s| !s.trim().is_empty()) => {
-            return Err("Configure a token for the antigravity principal.".into());
-        }
-        None => None,
-    };
-    // Only read the installer's selected file. Never follow a path taken
-    // from a custom registration or send its credential to a new origin.
-    let configured = settings.contains_key(DAEMON_URL_KEY)
-        || settings.contains_key(TOKEN_FILE_KEY)
-        || settings.contains_key(TOKEN_KEY);
-    let owned;
-    if configured && local.is_some() {
-        owned = managed_local(
-            Path::new(options.need("path")?),
-            settings.get(TOKEN_FILE_KEY).ok_or(custom)?,
-            config,
-            &url,
-        )
-        .ok_or(custom)?;
-        expected_file = Some(owned.to_str().ok_or(custom)?);
+    let done = antigravity::Setup {
+        config,
+        launcher: Path::new(options.need("command")?),
+        url: &url,
+        credential,
+        base: match base {
+            Some(base) => base,
+            None => antigravity::local_token_base(config)?,
+        },
+        caller: Caller::Installer,
     }
-    let mut expected = guide.clone();
-    expected[DAEMON_URL_KEY] = json!(url);
-    if let Some(file) = expected_file {
-        expected[TOKEN_FILE_KEY] = json!(file);
-    }
-    if configured {
-        // A missing URL inherits the host environment, even on loopback.
-        if settings.get(DAEMON_URL_KEY) != expected.get(DAEMON_URL_KEY)
-            || settings.get(TOKEN_FILE_KEY) != expected.get(TOKEN_FILE_KEY)
-            || settings.contains_key(TOKEN_KEY)
-        {
-            return Err(custom.into());
-        }
-        if expected_file.is_none_or(|file| {
-            let path = Path::new(file);
-            path.is_absolute()
-                && read_token(path).is_ok_and(|v| v.is_some() && (local.is_none() || v == local))
-        }) {
-            return Ok(json!({"status":"unchanged"}));
-        }
-        // Only the exact managed entry can authorise re-creating a lost
-        // local file. Client-only paths belong to the operator.
-        if local.is_none()
-            || entry["env"] != expected
-            || !std::fs::symlink_metadata(expected_file.ok_or(custom)?)
-                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-        {
-            return Err(custom.into());
-        }
-    }
-    // Never attach the installer's credential to a different program or
-    // combine it with even a partial connection supplied by the host.
-    if entry["args"] != json!([])
-        || entry.as_object().is_none_or(|o| o.len() != 3)
-        || (!configured && entry["env"] != guide)
-    {
-        return Err(custom.into());
-    }
-    if !registrations::antigravity_launcher(command, Path::new(launcher)) {
-        return Err("The configured command does not resolve to the installed launcher. Set command to the launcher's full path.".into());
-    }
-    entry["env"] = expected;
-    let mut edit = None;
-    if let Some(file) = expected_file {
-        let path = Path::new(file);
-        if !path.is_absolute() {
-            return Err("Supply the absolute path to the private token file.".into());
-        }
-        if let Some(source) = local {
-            crate::credentials::CredentialProvider::new(Some(source.clone()), None)
-                .map_err(|e| e.to_string())?;
-            // A stale save may still name the missing file at another URL.
-            // Never refill it, even temporarily. Publish the new pair together.
-            let new_path = local_generation(Path::new(options.need("path")?), uuid::Uuid::new_v4());
-            entry["env"][TOKEN_FILE_KEY] = json!(new_path);
-            edit = Some(
-                crate::setup::files::PrivateEdit::prepare(&new_path, source.into_bytes())
-                    .map_err(|e| e.to_string())?,
-            );
-        } else if check_token_file(path)["status"] != "ready" {
-            return Err("Supply a usable private token file.".into());
-        }
-    }
-    let after = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
-    // Serialize publication with discovery through the last prune decision.
-    let _update = crate::runtime::UpdateLock::acquire(&crate::runtime::default_layout()?)?;
-    if let Some(edit) = edit.as_mut() {
-        if crate::setup::files::read_config(config).map_err(|e| e.to_string())? != before {
-            return Err(custom.into());
-        }
-        edit.commit_missing().map_err(|e| e.to_string())?;
-        let receipt = edit.path().with_extension("owner");
-        crate::setup::files::create_exclusive(&receipt, &local_receipt(config, &url, edit.path())?)
-            .and_then(|()| crate::setup::files::sync_parent(&receipt))
-            .map_err(|e| e.to_string())?;
-    }
-    if let Err(error) = super::codex_config::retry_sharing(|| {
-        registrations::check_antigravity_recovery(config)?;
-        registrations::write_antigravity(config, before.as_deref().unwrap_or_default(), &after)
-    }) {
-        // A late failure may have published the registration. Only undo a
-        // new credential if the original config is still in place.
-        if let Some(edit) = edit.as_mut()
-            && edit.created()
-            && crate::setup::files::read_config(config).is_ok_and(|current| current == before)
-        {
-            edit.rollback().map_err(|e| format!("{error}. {e}"))?;
-        }
-        return Err(error);
-    }
-    Ok(json!({"status":if fresh {"registered"} else {"repaired"}}))
+    .apply()
+    .map_err(antigravity::Refusal::into_text)?;
+    Ok(json!({"status": match done {
+        Done::Unchanged => "unchanged",
+        Done::Registered => "registered",
+        Done::Repaired => "repaired",
+    }}))
 }
 
 fn gemini_guard(path: &Path) -> Value {
