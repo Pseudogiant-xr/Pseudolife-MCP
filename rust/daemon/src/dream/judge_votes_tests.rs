@@ -1159,6 +1159,9 @@ impl Names {
     }
 }
 
+/// What makes a case of [`ALL_DIFFERENT`].
+type Change = fn(&mut Names);
+
 /// The rule behind the refusals. Each judge's answer is unknown once, and
 /// each name of the last judge is equal to an earlier judge's once: JM14 for
 /// two votes, JM18 for three, and "Distinct models" in the guide, which lets
@@ -1208,7 +1211,7 @@ async fn votes_count_only_from_known_and_different_models() {
         ("all different", ALL_DIFFERENT, true, true),
         ("one endpoint asked twice", ALL_DIFFERENT, false, false),
     ];
-    let refused: [(&str, fn(&mut Names)); 7] = [
+    let refused: [(&str, Change); 7] = [
         ("the first is unnamed", |n| n.served[0] = None),
         ("the first is empty", |n| n.served[0] = Some("")),
         ("the second is unnamed", |n| n.served[1] = None),
