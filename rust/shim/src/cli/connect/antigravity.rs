@@ -282,6 +282,10 @@ fn decide(
                 (Some(given), _) => change(Some(given.clone()), Whose::Given),
                 // A bank without tokens gets none: the entry's own is for the
                 // bank it names, and is not even opened.
+                // Accepted by the maintainer: without a token file the client
+                // takes a token from the environment, if Antigravity passes
+                // one on. `connect` admits a bank without tokens only on this
+                // machine.
                 (None, Some(file)) if !needs_token && (!here || gone(file)) => without_file(),
                 (None, Some(file)) => {
                     if gone(file) {

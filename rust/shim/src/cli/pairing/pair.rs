@@ -303,14 +303,12 @@ fn display(path: &Path) -> Result<String, Refusal> {
     path.to_str().map(str::to_owned).ok_or(Refusal::new("the --token-file destination is not valid Unicode; choose a Unicode path for the token file"))
 }
 
-const KEPT: &str = "{path} is kept: the code may already be spent, and this file is the only copy of a token the daemon may now accept. Re-run `pseudolife-mcp connect <url>{selection} --token-file {path}` once the daemon answers; delete the file only if the operator re-invites this machine";
-
 /// `selection` is what the user's own `connect` was limited to, each option
 /// with a space before it: without it the retry would change every client.
 fn kept(path: &str, selection: &str) -> String {
-    // The path comes last: whatever it contains is not a placeholder.
-    KEPT.replace("{selection}", selection)
-        .replace("{path}", path)
+    format!(
+        "{path} is kept: the code may already be spent, and this file is the only copy of a token the daemon may now accept. Re-run `pseudolife-mcp connect <url>{selection} --token-file {path}` once the daemon answers; delete the file only if the operator re-invites this machine"
+    )
 }
 
 /// `_text`: a printable string of 1..=128 characters from the daemon.
@@ -735,5 +733,21 @@ mod tests {
         assert_eq!(text(Some(&J::Str("x".repeat(129)))), None);
         assert_eq!(text(Some(&J::Int("1".into()))), None);
         assert_eq!(text(None), None);
+    }
+
+    /// What the user typed is no template, neither the path nor the options.
+    #[test]
+    fn the_retry_repeats_the_users_own_text() {
+        let told = kept(
+            "/t/{selection}.token",
+            " --leaving http://127.0.0.1:9/{path}",
+        );
+        assert!(told.starts_with("/t/{selection}.token is kept"), "{told}");
+        assert!(
+            told.contains(
+                "connect <url> --leaving http://127.0.0.1:9/{path} --token-file /t/{selection}.token` once"
+            ),
+            "{told}"
+        );
     }
 }
