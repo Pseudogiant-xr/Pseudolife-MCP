@@ -455,6 +455,7 @@ pub(crate) async fn supersede(
         source: "correction",
         raw_source: None,
         tags: Vec::new(),
+        handle: args.get("episode").and_then(Value::as_str),
         report_derivations: true,
     };
     apply_correction(
@@ -536,6 +537,7 @@ pub(crate) async fn consolidate(
         source,
         raw_source: raw_source.filter(|v| !v.is_string()),
         tags: store::normalize_tags(Some(&tags)),
+        handle: args.get("episode").and_then(Value::as_str),
         report_derivations: crate::mutants::active("mcp-consolidate-derived-keys"),
     };
     apply_correction(
@@ -562,6 +564,8 @@ struct Correction<'a> {
     source: &'a str,
     raw_source: Option<&'a Value>,
     tags: Vec<String>,
+    /// The call's `episode` handle, which attributes the replacement.
+    handle: Option<&'a str>,
     /// `report_derivations`: read the derived slots and answer them.
     report_derivations: bool,
 }
@@ -604,7 +608,12 @@ async fn apply_correction(
                 &DISTORTION_RANK,
             )
         });
-    let session = ws.resolve_session(caller).map_err(ToolError::Invalid)?;
+    let given = ws
+        .attribute(ready.storage.client(), caller, correction.handle)
+        .await;
+    let session = ws
+        .resolve_session(&given.caller)
+        .map_err(ToolError::Invalid)?;
     let ids: Vec<i64> = targets.iter().map(|t| t.id).collect();
     let new = NewEntry {
         text: new_text,
@@ -612,7 +621,7 @@ async fn apply_correction(
         source: correction.source,
         tags: correction.tags,
         session_key: session.as_deref(),
-        attribution: None,
+        attribution: given.root.as_deref(),
         authority,
         distortion,
     };
@@ -784,6 +793,9 @@ async fn apply_correction(
         out.insert("derived_flagged".into(), json!(capped));
         out.insert("derived_flagged_total".into(), json!(total));
         out.insert("derived_flagged_truncated".into(), json!(truncated));
+    }
+    if let Some(warning) = given.warning {
+        out.insert("episode_warning".into(), json!(warning));
     }
     Ok(Value::Object(out))
 }

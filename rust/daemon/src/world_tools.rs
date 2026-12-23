@@ -135,10 +135,15 @@ fn mcp_memory_world_set<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> To
             transport_session: call.ident.transport_session.clone(),
         };
         let writer = call.ident.writer.clone();
+        let handle = crate::episode_tools::handle_arg(a);
         let r2 = ready.clone();
         ready
             .writes
-            .spawn(async move { world_write(&svc, &r2, &caller, writer, args).await })
+            .spawn(async move {
+                let stamp = crate::episode_tools::attribute(&r2, &caller, handle).await;
+                let out = world_write(&svc, &r2, &stamp.caller, writer, args).await?;
+                Ok(crate::episode_tools::warned(out, stamp.warning))
+            })
             .await
             .map_err(internal)?
     })

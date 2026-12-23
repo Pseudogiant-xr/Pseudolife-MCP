@@ -205,13 +205,18 @@ fn mcp_memory_set_add<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> Tool
             transport_session: call.ident.transport_session.clone(),
         };
         let writer = call.ident.writer.clone();
+        let handle = crate::episode_tools::handle_arg(call.args);
         let args = Args::bind(call.args).add();
         // An admitted write runs to completion in its own task, as
         // `memory_fact_set` does.
         let r2 = ready.clone();
         ready
             .writes
-            .spawn(async move { set_add(&svc, &r2, &caller, writer, args).await.map(noted) })
+            .spawn(async move {
+                let stamp = crate::episode_tools::attribute(&r2, &caller, handle).await;
+                let out = set_add(&svc, &r2, &stamp.caller, writer, args).await?;
+                Ok(crate::episode_tools::warned(noted(out), stamp.warning))
+            })
             .await
             .map_err(internal)?
     })

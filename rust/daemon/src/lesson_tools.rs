@@ -167,7 +167,8 @@ fn mcp_memory_lesson_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -
             header_session: call.ident.header_session.clone(),
             transport_session: call.ident.transport_session.clone(),
         };
-        let mut out = lesson_search(&ready, &caller, query, top_k, floor, log).await?;
+        let handle = a.get("episode").and_then(Value::as_str);
+        let mut out = lesson_search(&ready, &caller, handle, query, top_k, floor, log).await?;
         if !verbose && let Some(Value::Array(entries)) = out.get_mut("entries") {
             for e in entries.iter_mut() {
                 if let Value::Object(m) = e {
@@ -191,6 +192,7 @@ fn mcp_memory_lesson_search<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -
 async fn lesson_search(
     ready: &Arc<Ready>,
     caller: &Caller,
+    handle: Option<&str>,
     query: String,
     top_k: usize,
     floor: f64,
@@ -246,6 +248,13 @@ async fn lesson_search(
                 crate::txn::run(db, |c| {
                     let served = &served;
                     async move {
+                        // The event's episode follows the call's handle; its
+                        // session stays the caller's, as for a search event.
+                        let named = match handle {
+                            Some(h) => crate::read::identity::open_handle_root(c, h).await,
+                            None => None,
+                        };
+                        let episode = &named.or_else(|| episode.clone());
                         c.execute(
                             "INSERT INTO lesson_search_events \
                              (query_text, session_id, episode_id, served, created_at) \

@@ -69,6 +69,8 @@ fn py_prefix<T: Clone>(v: &[T], n: i64) -> Vec<T> {
 pub(crate) struct Ident {
     pub(crate) header_session: Option<String>,
     pub(crate) transport_session: Option<String>,
+    /// The `episode` handle of an MCP call.
+    pub(crate) episode_handle: Option<String>,
 }
 
 fn mcp_limits(
@@ -93,6 +95,7 @@ fn mcp_memory_recall<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -> ToolF
         let ident = Ident {
             header_session: call.ident.header_session.clone(),
             transport_session: call.ident.transport_session.clone(),
+            episode_handle: a.get("episode").and_then(Value::as_str).map(str::to_string),
         };
         let ready = app.service.ensure_init().await.map_err(internal)?;
         let out = recall(
@@ -781,6 +784,7 @@ async fn search(
         count_access: true,
         header_session: ident.header_session.clone(),
         transport_session: ident.transport_session.clone(),
+        episode_handle: ident.episode_handle.clone(),
     };
     let _guard = crate::read::search_guard().lock().await;
     let out = search_route::run(svc, ready, req).await.map_err(internal)?;
