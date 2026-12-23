@@ -186,6 +186,11 @@ class Server:
         """Key/value conninfo without the password (PGPASSWORD carries it)."""
         return f"host={self.host} port={self.port} user={SUPERUSER} dbname={dbname}"
 
+    def connect(self, dbname: str = "postgres"):
+        """A superuser connection to this server, whatever libpq variables
+        the environment holds."""
+        return _connect(self.port, self.password, dbname)
+
     def url(self, dbname: str) -> str:
         """A superuser URL with the password, for the command line's export
         to a CI job's later steps (``main``)."""

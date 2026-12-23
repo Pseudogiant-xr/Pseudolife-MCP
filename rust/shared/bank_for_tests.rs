@@ -7,6 +7,11 @@
 //! stand in no other Rust file (`rust/daemon/harness/test_quiet_tests.py`
 //! searches for them).
 //!
+//! A test changes the database it is given, so one whose name is not a
+//! test's is refused here too, before anything connects. Every script names
+//! its throwaway databases `pl_cf_...` (`fixture_database_pattern` in
+//! `rust/harness_support/database_guard.py`).
+//!
 //! A new database test takes its database with `.dsn()`, is `#[ignore]`, and
 //! joins a selection that runs it (`run_in_ci` in
 //! `rust/daemon/harness/ignored_tests.py` lists them).
@@ -44,37 +49,85 @@ pub(crate) const OPENED: Bank = Bank("PL_W1A_OPEN_DSN");
 pub(crate) const BOARD: Bank = Bank("PL_W2F_BOARD_DSN");
 
 impl Bank {
-    /// The database's address. Panics when no script supplied one.
+    /// The database's address. Panics when no script supplied one, or when
+    /// it names a database that is not a test's.
     pub(crate) fn dsn(&self) -> String {
-        self.required(std::env::var(self.0).ok())
+        self.checked(std::env::var(self.0).ok())
+            .unwrap_or_else(|why| panic!("{why}"))
     }
 
-    fn required(&self, value: Option<String>) -> String {
-        value.filter(|dsn| !dsn.is_empty()).unwrap_or_else(|| {
-            panic!(
+    fn checked(&self, value: Option<String>) -> Result<String, String> {
+        let Some(dsn) = value.filter(|dsn| !dsn.is_empty()) else {
+            return Err(format!(
                 "{} names no test database: run this test through the script that creates one",
                 self.0
-            )
-        })
+            ));
+        };
+        let config = dsn.parse::<tokio_postgres::Config>().ok();
+        let name = config.as_ref().and_then(|config| config.get_dbname());
+        let ours = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+        if name
+            .and_then(|name| name.strip_prefix("pl_cf_"))
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(ours))
+        {
+            return Ok(dsn);
+        }
+        // The name alone: the address can carry a password.
+        Err(format!(
+            "{} names the database {:?}, which is not a test's: this test changes its database, \
+             so the name must be pl_cf_ and lower-case letters, digits or _, as the test scripts \
+             name theirs",
+            self.0,
+            name.unwrap_or("(none, or an address that cannot be read)")
+        ))
     }
 }
 
 #[test]
-#[should_panic(expected = "PL_W1A_TEST_DSN names no test database")]
-fn an_unset_variable_panics_and_is_named() {
-    CURRENT.required(None);
+fn a_missing_database_is_refused_and_its_variable_named() {
+    for value in [None, Some(String::new())] {
+        let why = CURRENT.checked(value).unwrap_err();
+        assert!(
+            why.starts_with("PL_W1A_TEST_DSN names no test database"),
+            "{why}"
+        );
+    }
 }
 
 #[test]
-#[should_panic(expected = "PL_W1A_TEST_DSN names no test database")]
-fn an_empty_variable_panics_and_is_named() {
-    CURRENT.required(Some(String::new()));
+fn a_database_that_is_not_a_tests_is_refused() {
+    let refused = |dsn: &str, named: &str| {
+        let why = CURRENT.checked(Some(dsn.into())).unwrap_err();
+        assert!(
+            why.starts_with("PL_W1A_TEST_DSN names the database") && why.contains(named),
+            "{why}"
+        );
+        assert!(!why.contains("secret"), "{why}");
+    };
+    for name in [
+        "pseudolife_memory",
+        "my_pl_cf_w1a_1",
+        "PL_CF_w1a_1",
+        "pl_cf_",
+        "pl_cf_w1a-1",
+    ] {
+        refused(
+            &format!("postgresql://u:secret@h/{name}"),
+            &format!("{name:?}"),
+        );
+    }
+    for dsn in ["postgresql://u:secret@h", "password=secret", "secret"] {
+        refused(dsn, "(none");
+    }
 }
 
 #[test]
-fn a_named_database_is_handed_on() {
-    assert_eq!(
-        CURRENT.required(Some("postgresql://h/d".into())),
-        "postgresql://h/d"
-    );
+fn a_tests_database_is_handed_on() {
+    for dsn in [
+        "postgresql://u:p@127.0.0.1:5433/pl_cf_w1a_1766500000_ab12",
+        "postgresql://u:p@127.0.0.1:5433/pl_cf_pgs_identity_17665_ab",
+        "host=127.0.0.1 port=5433 user=u dbname=pl_cf_w1a_roles",
+    ] {
+        assert_eq!(CURRENT.checked(Some(dsn.into())).as_deref(), Ok(dsn));
+    }
 }

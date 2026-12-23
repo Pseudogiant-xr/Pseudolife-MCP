@@ -128,15 +128,7 @@ fn seating_moves_only_when_a_band_overflows() {
 pub(crate) static DB: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(crate) fn test_dsn() -> String {
-    let dsn = crate::bank_for_tests::SHADOW.dsn();
-    assert!(
-        crate::storage::parse_dsn(&dsn)
-            .unwrap()
-            .get_dbname()
-            .is_some_and(|name| name.starts_with("pl_cf_")),
-        "the shadow refresh tests clear their bank: name a disposable pl_cf_ database"
-    );
-    dsn
+    crate::bank_for_tests::SHADOW.dsn()
 }
 
 #[tokio::test]

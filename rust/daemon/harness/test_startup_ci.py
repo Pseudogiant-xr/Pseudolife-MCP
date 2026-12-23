@@ -309,6 +309,41 @@ class DatabaseTests(unittest.TestCase):
                 self.assertEqual(database_tests.main(arguments), int(not accepted))
 
 
+class OnlyItsOwnServer(unittest.TestCase):
+    """A connection string that names its server still goes elsewhere when the
+    shell has PGHOSTADDR or PGSERVICE: libpq fills in what the string leaves out."""
+
+    def test_the_role_bank_connects_to_the_server_it_started(self):
+        from rust.ci import disposable_postgres
+        import psycopg
+        seen = []
+
+        def connect(*args, **kwargs):
+            seen.append((args, kwargs, os.environ.get("PGHOSTADDR")))
+            return contextlib.nullcontext(Connection())
+
+        server = disposable_postgres.Server(name="roles", data_dir=Path("d"), pgdata=Path("d"), port=55432, pid=1,
+                                            password="synthetic", owned=False)
+        with patch.dict(os.environ, {"PGHOSTADDR": "10.0.0.5"}), patch.object(psycopg, "connect", connect), \
+                patch.object(disposable_postgres, "start", return_value=server), \
+                patch.object(server, "stop", return_value=True), database_tests.role_bank() as dsn:
+            self.assertTrue(dsn.endswith("@127.0.0.1:55432/pl_cf_w1a_roles"), dsn)
+        self.assertEqual([kwargs.get("dbname") for _, kwargs, _ in seen], ["postgres", "pl_cf_w1a_roles"])
+        for args, kwargs, ambient in seen:
+            self.assertEqual((args, kwargs["hostaddr"], kwargs["port"], ambient), ((), "127.0.0.1", 55432, None))
+
+    def test_a_harness_that_makes_banks_drops_what_would_redirect_it(self):
+        repo = str(HERE.parents[2])
+        env = dict(os.environ, PGHOSTADDR="10.0.0.5", PGSERVICE="other", PGUSER="kept",
+                   PYTHONPATH=os.pathsep.join([str(HERE), repo]))
+        for module in ("pgdisposable", "rust.cli_harness.rows._bank", "rust.cli_harness.rows._cluster"):
+            with self.subTest(module):
+                run = subprocess.run([sys.executable, "-c", f"import os, {module}; "
+                                      "print(*(os.environ.get(k) for k in ('PGHOSTADDR', 'PGSERVICE', 'PGUSER')))"],
+                                     env=env, cwd=repo, capture_output=True, text=True, timeout=60)
+                self.assertEqual(run.stdout.split(), ["None", "None", "kept"], run.stderr[-500:])
+
+
 class StressProfileMatchesStartupCi(unittest.TestCase):
     """rust/ci/stress.py's shadow-refresh profile must give the tests what
     startup CI gives them, or every stressed test fails (#1333)."""

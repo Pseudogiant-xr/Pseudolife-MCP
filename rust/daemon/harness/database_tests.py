@@ -187,7 +187,6 @@ def role_bank():
     It lives on a throwaway server of its own, so the login every other step
     of the shard uses gains no right."""
     sys.path.insert(0, str(REPO))
-    import psycopg
     from psycopg import sql
     from rust.ci import disposable_postgres
     login, name = "pl_role_tests", "pl_cf_w1a_roles"
@@ -196,14 +195,14 @@ def role_bank():
     server = disposable_postgres.start(Path.home(), "pl-cli-lease-postgres-roles-")
     try:
         password = secrets.token_hex(16)
-        with psycopg.connect(server.url("postgres"), autocommit=True) as conn:
+        with server.connect() as conn:
             conn.execute(sql.SQL("CREATE ROLE {} LOGIN CREATEROLE PASSWORD {}").format(
                 sql.Identifier(login), sql.Literal(disposable_postgres.scram_verifier(password))))
             # Without it PostgreSQL 16 and later let a role's creator manage
             # the role but not act as it.
             conn.execute(sql.SQL("ALTER ROLE {} SET createrole_self_grant = 'set'").format(sql.Identifier(login)))
             conn.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(name), sql.Identifier(login)))
-        with psycopg.connect(server.url(name), autocommit=True) as conn:
+        with server.connect(name) as conn:
             conn.execute("CREATE EXTENSION vector")
         yield f"postgresql://{login}:{password}@{server.host}:{server.port}/{name}"
     finally:
