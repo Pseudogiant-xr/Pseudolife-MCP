@@ -1099,7 +1099,7 @@ stall record and reports it:
   `memory_dream(action="status")`'s `stall_line`, for example:
 
   ```text
-  Pseudolife-MCP: dream primary extractor down since 2026-12-06 18:58+11:00 (served_by_fallback): the primary extractor at http://host.docker.internal:8082/v1 refused the connection (nothing listens there), so the fallback is serving; start it, or point its URL at where it listens (`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`).
+  Pseudolife-MCP: dream primary extractor down since 2026-12-06 18:58+11:00 (served_by_fallback): the primary extractor at http://host.docker.internal:8082/v1 refused the connection (nothing listens here), so the fallback is serving; start it, or point its URL at where it listens (`PSEUDOLIFE_DREAM_BASE_URL`, or the Console's Extractor panel when its settings source is `config`).
   ```
 
   A cause the daemon cannot tell is said to be unknown, with where to look
