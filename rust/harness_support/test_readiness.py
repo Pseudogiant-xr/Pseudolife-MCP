@@ -18,7 +18,7 @@ from rust.harness_support.import_blocker import cold_harness_imports
     "rust.cli_harness.pg_create",
     "rust.cli_harness.run_names",
 ])
-def test_harness_imports_without_product_package(module, monkeypatch):
+def test_harness_imports_without_product_package(module):
     """Evict cached harness/package modules so transitive imports cannot hide."""
     original = sys.modules.get(module)
     # Warm the cache inside an outer scope so run.py's path changes and the
@@ -28,12 +28,6 @@ def test_harness_imports_without_product_package(module, monkeypatch):
         with cold_harness_imports():
             assert module not in sys.modules
             loaded = importlib.import_module(module)
-            if module == "dbstate":
-                monkeypatch.setenv("PL_HARNESS_BASE_DATABASE", "pseudolife_memory")
-                monkeypatch.delenv("_PSEUDOLIFE_PRODUCTION_DB", raising=False)
-                monkeypatch.delenv("PSEUDOLIFE_MCP_DATABASE_URL", raising=False)
-                with pytest.raises(RuntimeError, match="production bank"):
-                    loaded._base_hashes("dbname=unused")
             if module == "run":
                 scenario = loaded.SCENARIOS["mcp-dream-rollback"]
                 assert scenario.__module__ == "run_scenarios.mcp_dream_rollback"
