@@ -251,9 +251,10 @@ pub(super) fn no_daemon(tier: &Tier, port: u16, resume: &str) -> Error {
     })
 }
 
-/// This environment's own bearer.
-pub(super) fn own_token() -> Option<String> {
-    crate::credentials::CredentialProvider::from_environment()
+/// This environment's own bearer for the daemon on this port. A stored token
+/// that names another daemon's address is none.
+pub(super) fn own_token(port: u16) -> Option<String> {
+    crate::credentials::CredentialProvider::from_environment(&format!("http://127.0.0.1:{port}"))
         .ok()
         .and_then(|provider| provider.snapshot().ok())
         .and_then(|snapshot| snapshot.token().map(str::to_owned))
@@ -291,7 +292,7 @@ pub(super) async fn owner(port: u16, token: Option<&str>) -> Option<bool> {
 /// Only the code is taken from an answer, never an address.
 pub(super) async fn signin_code(tier: &Tier, port: u16) -> Option<String> {
     let url = format!("http://127.0.0.1:{port}");
-    let token = own_token();
+    let token = own_token(port);
     if let Some(token) = token
         && owner(port, Some(&token)).await != Some(false)
     {
@@ -451,15 +452,11 @@ pub(super) async fn health(port: u16) -> Option<Value> {
         .filter(Value::is_object)
 }
 pub(super) async fn running_name(port: u16) -> Option<(String, String)> {
-    let provider = crate::credentials::CredentialProvider::from_environment().ok()?;
+    let url = format!("http://127.0.0.1:{port}");
+    let provider = crate::credentials::CredentialProvider::from_environment(&url).ok()?;
     let snapshot = provider.snapshot().ok()?;
     let token = snapshot.token()?;
-    let (status, value) = get(
-        &format!("http://127.0.0.1:{port}"),
-        "/api/maintainer",
-        Some(token),
-    )
-    .await?;
+    let (status, value) = get(&url, "/api/maintainer", Some(token)).await?;
     if status == 200 {
         return Some((
             value["rp_id"].as_str().unwrap_or("").into(),

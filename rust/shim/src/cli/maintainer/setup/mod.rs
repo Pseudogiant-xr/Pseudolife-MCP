@@ -290,7 +290,8 @@ async fn host(args: &[&str]) -> Result<Value> {
         }
         // Whether this environment's own bearer may make a key that signs in.
         ["--host-owner"] => {
-            let owner = system::owner(system::PORT, system::own_token().as_deref()).await;
+            let token = system::own_token(system::PORT);
+            let owner = system::owner(system::PORT, token.as_deref()).await;
             Ok(json!({"owner": owner}))
         }
         // Remove a key only while it waits for its owner's answer.

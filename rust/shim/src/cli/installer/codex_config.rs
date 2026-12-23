@@ -32,7 +32,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) const CREDENTIALS_USAGE: &str = "usage: pseudolife-mcp installer codex-credentials [--installer-daemon-url URL] [--installer-token-stdin]";
+pub(super) const CREDENTIALS_USAGE: &str = "usage: pseudolife-mcp installer codex-credentials [--installer-daemon-url URL] [--installer-token-stdin [--installer-token-from FILE]]";
 pub(super) const RUNTIME_USAGE: &str =
     "usage: pseudolife-mcp installer codex-runtime-defaults [--approve-memory-message]";
 
@@ -128,6 +128,8 @@ pub(super) fn usage(message: &str, text: &str) -> u8 {
 struct CredentialOptions {
     daemon_url: Option<String>,
     token_stdin: bool,
+    /// The file the piped token was read from ([`same_as_stored`]).
+    token_from: Option<String>,
 }
 
 fn parse_credentials(arguments: &[String]) -> Result<Option<CredentialOptions>, String> {
@@ -143,11 +145,18 @@ fn parse_credentials(arguments: &[String]) -> Result<Option<CredentialOptions>, 
                     .ok_or("--installer-daemon-url needs a daemon URL")?;
                 options.daemon_url = Some(url.clone());
             }
+            "--installer-token-from" if options.token_from.is_none() => {
+                let file = items.next().ok_or("--installer-token-from needs a file")?;
+                options.token_from = Some(file.clone());
+            }
             other => return Err(format!("unknown or repeated option {other:?}")),
         }
     }
     if options.token_stdin && options.daemon_url.is_none() {
         return Err("--installer-token-stdin needs --installer-daemon-url".into());
+    }
+    if options.token_from.is_some() && !options.token_stdin {
+        return Err("--installer-token-from needs --installer-token-stdin".into());
     }
     Ok(Some(options))
 }
@@ -172,6 +181,24 @@ fn read_token(mut input: impl Read) -> Result<String, SetupError> {
     Ok(token)
 }
 
+/// Whether the token piped from `file` may go to `url`. The installer read
+/// the file a moment ago, after `credentials check-token-file` had found it
+/// usable. The client reads it again together with the address beside it, and
+/// takes the piped token only when this reading holds the same one.
+fn same_as_stored(token: &str, file: &std::path::Path, url: &str) -> Result<(), SetupError> {
+    use crate::bank_store::{self, OpenError};
+    // PowerShell hands the text over without a byte-order mark or blanks.
+    let plain = |token: &str| token.trim_start_matches('\u{feff}').trim().to_owned();
+    match bank_store::open(url, file) {
+        Err(OpenError::Elsewhere(refusal)) => Err(SetupError::detail(refusal.to_string())),
+        Ok(Some(pair)) if plain(pair.token()) == plain(token) => Ok(()),
+        _ => Err(SetupError::detail(format!(
+            "The token file {} changed while it was read, or it cannot be read. Rerun the installer.",
+            file.display()
+        ))),
+    }
+}
+
 pub(super) fn run_credentials(arguments: &[String]) -> u8 {
     let options = match parse_credentials(arguments) {
         Ok(Some(options)) => options,
@@ -183,7 +210,11 @@ pub(super) fn run_credentials(arguments: &[String]) -> u8 {
     };
     let report = (|| -> Result<Value, SetupError> {
         let token = if options.token_stdin {
-            Some(read_token(io::stdin().lock())?)
+            let token = read_token(io::stdin().lock())?;
+            if let (Some(file), Some(url)) = (&options.token_from, &options.daemon_url) {
+                same_as_stored(&token, std::path::Path::new(file), url)?;
+            }
+            Some(token)
         } else {
             None
         };
@@ -382,7 +413,8 @@ mod tests {
             ])),
             Ok(Some(CredentialOptions {
                 daemon_url: Some("http://127.0.0.1:8765".into()),
-                token_stdin: true
+                token_stdin: true,
+                token_from: None,
             }))
         );
         assert!(parse_credentials(&strings(&["--installer-token-stdin"])).is_err());
@@ -396,6 +428,21 @@ mod tests {
             ]))
             .is_err()
         );
+        let piped = |rest: &[&str]| {
+            let mut arguments = vec!["--installer-token-stdin", "--installer-daemon-url", "a"];
+            arguments.extend(rest);
+            parse_credentials(&strings(&arguments))
+        };
+        assert_eq!(
+            piped(&["--installer-token-from", "file"])
+                .unwrap()
+                .unwrap()
+                .token_from
+                .as_deref(),
+            Some("file")
+        );
+        assert!(piped(&["--installer-token-from"]).is_err());
+        assert!(parse_credentials(&strings(&["--installer-token-from", "file"])).is_err());
         assert_eq!(parse_credentials(&strings(&["--help"])), Ok(None));
         assert_eq!(
             parse_credentials(&[]),

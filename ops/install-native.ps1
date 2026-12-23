@@ -361,7 +361,7 @@ function Invoke-NativeBounded([string]$Exe, [string[]]$Arguments) {
     return [pscustomobject]@{ TimedOut = $false; Code = $process.ExitCode; Out = $out.Result; Err = $err.Result }
 }
 # The installer-protocol level the staged release must answer (Initialize-NativeClient).
-$NativeInstallerProtocol = 7
+$NativeInstallerProtocol = 8
 # The client side (the stdio MCP shim every agent registers, and the
 # pseudolife-mcp CLI) is the native binary published with this checkout's
 # release, so no Python is looked for or installed (docs/dev/native-runtimes.md,
@@ -2971,7 +2971,8 @@ foreach ($selectedClient in $clients) {
         $savedCredentialUrl = [Environment]::GetEnvironmentVariable(
             "PSEUDOLIFE_MCP_DAEMON_URL", "Process")
         # A client-only install: the remote daemon's token, from the
-        # operator's file on stdin, and its URL.
+        # operator's file on stdin, and its URL. The client compares the
+        # address stored beside that file.
         $installerToken = if ($ClientOnly) {
             (Get-Content -LiteralPath $TokenFile -Raw).Trim()
         } else { Get-EnvValue "PSEUDOLIFE_MCP_TOKEN" }
@@ -2981,6 +2982,7 @@ foreach ($selectedClient in $clients) {
             $credentialArgs = @("codex-credentials")
             if ($installerToken) {
                 $credentialArgs += "--installer-token-stdin"
+                if ($ClientOnly) { $credentialArgs += @("--installer-token-from", $TokenFile) }
             }
             $credentialArgs += @("--installer-daemon-url", $installerUrl)
             $credentialOutput = & {
