@@ -350,7 +350,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun starts from the saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -1949,6 +1949,11 @@ that ends in `/data` alone. The names are usually `pseudolife-mcp-bank` and
 with `bind`, the bank is in a folder of your own, and these steps leave it
 there. `ops/migrate-pg18.ps1` moved the bank to a new volume and kept the old
 one as a copy, which step 2 does not list: `docker volume ls` shows it.
+
+If the containers are already gone, step 2 cannot name the volumes. Then look
+in `ops/.env`: `PSEUDOLIFE_BANK_VOLUME` and `PSEUDOLIFE_STATE_VOLUME` name them,
+and without those lines they have the usual names. Do not delete a volume if you
+are not sure what it holds.
 
 A machine that ran the retired host-process daemon also has its logon
 task: remove it with

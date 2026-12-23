@@ -842,9 +842,9 @@ created); the token itself never goes on the command line.
 
 If you migrated to **Google Antigravity**, open it once to create
 `~/.gemini/config`. Gemini CLI is optional. For a bank on this computer, run
-the installer of release 0.32.0 or newer. Name every app you use, because the
-list replaces the saved one. For example, with Claude Code, Codex and
-Antigravity:
+the installer of release 0.32.0 or newer, with the default `shim` transport.
+Name every app you use, because the list replaces the saved one. For example,
+with Claude Code, Codex and Antigravity:
 
 ```bash
 ops/install.sh --client claude,codex,antigravity
@@ -852,9 +852,9 @@ ops/install.sh --client claude,codex,antigravity
 ```
 
 For a bank on another computer, use step 2 below. Without a client list, an
-unattended first install with the default `shim` transport adds Antigravity when
-`~/.gemini/config` exists. A rerun adds it too, unless you chose the saved list
-yourself, by flag or at the prompt. The `all` alias still selects Claude Code, Codex and Gemini CLI.
+unattended first install adds Antigravity when `~/.gemini/config` exists. A
+rerun adds it too, unless you chose the saved list yourself, by flag or at the
+prompt. The `all` alias still selects Claude Code, Codex and Gemini CLI.
 
 The installer writes a stdio entry in `~/.gemini/config/mcp_config.json`.
 It sets `PSEUDOLIFE_WRITER_ID=antigravity`, `PSEUDOLIFE_MCP_NO_SPAWN=1`,
@@ -873,7 +873,8 @@ address changed:
    settings of your own to the entry, keep a copy of it.
 2. **Bank on this computer:** run the installer as above. If you deployed the
    bank with your own Compose stack, use [its client
-   command](install-and-move.md#deploy-and-connect-clients) with `--client antigravity`.
+   command](install-and-move.md#deploy-and-connect-clients) with
+   `--client antigravity` and a token file that the bank still accepts.
 
    **Bank on another computer:** run `pseudolife-mcp invite <new-name>` there,
    with a name that you have not used before. It prints a pairing code. Then
