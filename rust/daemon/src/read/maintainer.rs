@@ -299,7 +299,10 @@ pub(crate) async fn route(
         })
         .await;
     match read {
-        Ok(v) => json_response(200, &v),
+        Ok(mut v) => {
+            only_resolving_sign_ins(app, &mut v);
+            json_response(200, &v)
+        }
         Err(e) => {
             // Python logs the exception type only; the text can carry row
             // data, so it is printed only when a harness asks for it.
@@ -309,6 +312,23 @@ pub(crate) async fn route(
                 eprintln!("maintainer route failed (internal)");
             }
             refusal("coordination_unavailable", None)
+        }
+    }
+}
+
+/// A key whose sign-in principal no longer exists signs nobody in, as a
+/// sign-in with it is refused: it reads `null`, so the page offers to change
+/// that. While the stored principals cannot be read, the record stands.
+fn only_resolving_sign_ins(app: &App, status: &mut Value) {
+    let Some(keys) = status.get_mut("passkeys").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for key in keys {
+        let gone = key["signs_in_as"].as_str().is_some_and(|name| {
+            !app.env_principals.contains(name) && app.store.available() && !app.store.resolves(name)
+        });
+        if gone {
+            key["signs_in_as"] = Value::Null;
         }
     }
 }
@@ -325,7 +345,8 @@ async fn maintainer_status(c: &Client, rp_id: &str, origin: &str, now: f64) -> R
     let rows = c
         .query(
             "SELECT credential_id, label, state, enrolled_by, active_from, created_at, \
-             last_used_at, revoked_at, revoked_by, flagged_at FROM maintainer_passkeys \
+             last_used_at, revoked_at, revoked_by, flagged_at, signs_in_as \
+             FROM maintainer_passkeys \
              ORDER BY created_at, credential_id",
             &[],
         )
@@ -351,6 +372,8 @@ async fn maintainer_status(c: &Client, rp_id: &str, origin: &str, now: f64) -> R
             "revoked_at": r.get::<_, Option<f64>>(7),
             "revoked_by": r.get::<_, Option<String>>(8),
             "flagged_at": r.get::<_, Option<f64>>(9),
+            // Whom the key signs the Console in as (`null`: nobody).
+            "signs_in_as": r.get::<_, Option<String>>(10),
         }));
     }
     if crate::mutants::active("maintainer-available-any-key") {

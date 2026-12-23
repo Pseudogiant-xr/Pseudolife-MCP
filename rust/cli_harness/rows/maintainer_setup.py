@@ -2,13 +2,16 @@
 
 The local cases perform real host writes. Docker cases use a disposable
 program fixture and verify the installed CLI command plus restart order.
-Only config serialization and validated backup names are normalized.
+Only config serialization, validated backup names and the fixture daemon's
+port in a command to run next are normalized.
 """
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 import os
+import re
 import shlex
 import sys
 
@@ -104,6 +107,24 @@ def _config_values(obs):
         for field in ("stdout", "stderr"):
             text = base64.b64decode(obs[field]).replace(backup.encode(), canonical.encode())
             obs[field] = base64.b64encode(text).decode()
+
+
+@normalize.rule("maintainer-setup-port")
+def _next_command_port(obs):
+    """The command to run next names the port the case passed, which is the
+    fixture daemon's per-arm port. Only ``--port`` with that whole number
+    changes, so another port, or none, still shows."""
+    port = (obs.get("daemon_url") or "").rsplit(":", 1)[-1]
+    if not port.isdigit():
+        return
+    pattern = re.compile(rb"--port " + port.encode() + rb"(?![0-9])")
+    for field in ("stdout", "stderr"):
+        normalize._put(obs, field, pattern.sub(b"--port {DAEMON_PORT}", normalize._get(obs, field)))
+
+
+# A fixture input, so goldens hold it tokenized: a recording drops
+# daemon_url, after which this rule could not find the port.
+normalize.RECORD_RULES.add("maintainer-setup-port")
 
 
 _DOCKER = r'''import json, os, sys
@@ -252,4 +273,4 @@ def cases():
                                     base + ["--container", "second-project-daemon"] + extra,
                                     env=docker_env, daemon=_daemon(), setup=_docker_setup,
                                     after=_docker_after(expected), programs=("docker", "tailscale")))
-    return result
+    return [dataclasses.replace(case, rules=(*case.rules, "maintainer-setup-port")) for case in result]

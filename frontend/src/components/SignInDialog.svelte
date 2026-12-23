@@ -9,6 +9,8 @@
 
   import { PENDING_KEY, signinCapability, signinChoices } from "../lib/signin";
   import { fixtureMode } from "../lib/maintainerFlow.svelte";
+  import { deviceUnlock, REPLACE_COMMAND, SETUP_COMMAND } from "../lib/passkeySteps";
+  import CommandBox from "./CommandBox.svelte";
   import {
     answerReplace,
     cancelSignin,
@@ -18,7 +20,7 @@
     signInWithPasskey,
     signinFlow,
   } from "../lib/signinFlow.svelte";
-  import { browserEnv } from "../lib/webauthn";
+  import { browserEnv, deviceCanUnlock } from "../lib/webauthn";
 
   let dialog: HTMLDialogElement | undefined = $state();
   let code = $state("");
@@ -31,6 +33,11 @@
   const cap = $derived(signinCapability(store.health.data));
   // Whether this page can run a passkey ceremony does not change while it is open.
   const env = browserEnv();
+  const unlock = deviceUnlock(navigator.userAgent);
+  let canUnlock = $state(true);
+  $effect(() => {
+    if (ui.tokenOpen && !fixtureMode()) void deviceCanUnlock().then((ok) => (canUnlock = ok));
+  });
   const choices = $derived(signinChoices(cap, env, fixtureMode()));
   // The daemon signs in with a passkey, but not from this page (not HTTPS).
   const passkeyElsewhere = $derived(cap?.passkey === true && !choices.passkey);
@@ -116,16 +123,18 @@
         </p>
       {/if}
       {#if choices.passkey}
-        <div class="stack">
+        <div class="keys">
+          {#if canUnlock}
+            <button type="button" class="btn btn-primary btn-sm" disabled={signinFlow.busy} onclick={() => void signInWithPasskey("device", unlock)}
+              >Sign in with {unlock}</button
+            >
+          {/if}
           <button
             type="button"
-            class="btn btn-primary btn-sm passkey"
+            class="btn btn-sm {canUnlock ? 'btn-secondary' : 'btn-primary'}"
             disabled={signinFlow.busy}
-            onclick={() => void signInWithPasskey()}>Sign in with your passkey</button
+            onclick={() => void signInWithPasskey(canUnlock ? "other" : "any")}>Use a phone or a security key</button
           >
-          <p class="caption">Use a passkey set up for sign-in here. For Windows Hello, choose this device if offered.
-            Enter your PIN only in the Windows prompt. Only see a QR code or security key?
-            Cancel and try the device or provider where you saved your passkey.</p>
         </div>
       {/if}
       {#if choices.code}
@@ -150,11 +159,11 @@
             >
           </div>
           <p class="caption">
-            On another Console using your client token, open Settings → Signed-in browsers → Create sign-in code.
-            Enter the 12 characters here. Never use someone else’s code.
+            Get one in a Console that is signed in with a client token: Settings, Signed-in browsers, Create sign-in code.
+            Never use someone else’s code.
           </p>
           {#if passkeyElsewhere}
-            <p class="caption">Use the configured HTTPS address, or localhost on the daemon host for local setup.</p>
+            <p class="caption">Keys work only at the Console’s own HTTPS address, or at localhost on the computer that runs the daemon.</p>
           {/if}
         </form>
       {:else if choices.passkey}
@@ -174,15 +183,15 @@
       {/if}
 
       {#if healthKnown && store.health.data?.auth}
-        <details>
-          <summary>First visit or no way to sign in?</summary>
-          <p class="caption">A new browser can’t create its own access. Use your installation’s sign-in link
-            or a code from a Console that has your client token. If neither is available and you have no
-            sign-in passkey, run <code>pseudolife-mcp console</code> in the terminal of a registered client.
-            Without a configured passkey address, run it on the daemon host. For that command, set
-            <code>PSEUDOLIFE_MCP_DAEMON_URL</code> to the daemon’s loopback address
-            (for example <code>http://127.0.0.1:8765</code>, using the actual host port).
-            Open the link there. Remote browsers need the configured HTTPS address. Keep the link and code private.</p>
+        <details class="stack">
+          <summary>Lost your key, or no key yet?</summary>
+          <p class="caption">Run this command on the computer that runs the daemon. It prints a link that signs this browser in and makes a new key.</p>
+          <CommandBox command={cap?.passkey ? REPLACE_COMMAND : SETUP_COMMAND} />
+        </details>
+        <details class="stack">
+          <summary>Your key is on another device?</summary>
+          <p class="caption">Run this command on a computer that already uses Pseudolife. It prints a link that signs a browser in.</p>
+          <CommandBox command="pseudolife-mcp console" />
         </details>
       {/if}
       <details bind:open={advanced}>
@@ -255,6 +264,9 @@
     flex-direction: column;
     gap: 12px;
   }
+  details :global(.command) {
+    margin-top: 8px;
+  }
   .field-label {
     font-size: 12.5px;
     color: var(--ink-3);
@@ -286,8 +298,10 @@
   .question {
     font-weight: 600;
   }
-  .passkey {
-    align-self: flex-start;
+  .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
   .msg {
     font-size: 12.5px;

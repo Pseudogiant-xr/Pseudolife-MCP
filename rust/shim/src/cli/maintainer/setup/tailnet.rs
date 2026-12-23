@@ -30,7 +30,7 @@ pub(super) async fn detect() -> Result<Option<Tailnet>> {
             "tailscale reports BackendState {}, not 'Running': run `tailscale up` (and log in) first; or pass --local to use http://localhost on this machine only",
             value["BackendState"]
                 .as_str()
-                .map(super::python_repr)
+                .map(crate::cli::mode_repr)
                 .unwrap_or_else(|| "None".into())
         )));
     }
@@ -50,16 +50,16 @@ pub(super) async fn detect() -> Result<Option<Tailnet>> {
         .unwrap_or_default();
     Ok(Some(Tailnet { binary, dns, certs }))
 }
-pub(super) fn choose(args: &Args, ts: Option<&Tailnet>) -> Result<(String, String)> {
+pub(super) fn choose(args: &Args, port: u16, ts: Option<&Tailnet>) -> Result<(String, String)> {
     if args.local || ts.is_none() {
         return Ok((
             "localhost".into(),
             format!(
                 "http://localhost{}",
-                if args.port == 80 {
+                if port == 80 {
                     String::new()
                 } else {
-                    format!(":{}", args.port)
+                    format!(":{port}")
                 }
             ),
         ));
@@ -72,8 +72,7 @@ pub(super) fn choose(args: &Args, ts: Option<&Tailnet>) -> Result<(String, Strin
     }
     if !ts.certs.contains(&ts.dns) {
         return Err(Error::refused(format!(
-            "HTTPS certificates are off for this tailnet, so the Console cannot be served over HTTPS here: turn them on in the Tailscale admin console (DNS, HTTPS Certificates) and run this again, or pass --local to use http://localhost:{} on this machine only",
-            args.port
+            "HTTPS certificates are off for this tailnet, so the Console cannot be served over HTTPS here: turn them on in the Tailscale admin console (DNS, HTTPS Certificates) and run this again, or pass --local to use http://localhost:{port} on this machine only"
         )));
     }
     Ok((

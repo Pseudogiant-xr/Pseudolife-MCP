@@ -1246,11 +1246,18 @@ offer_maintainer_setup() {
     case "${TOKEN_STATE:-}" in minted|present) ;; *) return 0 ;; esac
     ensure_shim
     # A re-run on a host where they are set up asks nothing.
+    setup_state=""
     if [ -n "$SHIM_OK" ] && [ -n "$SHIM_PATH" ] &&
-            "$SHIM_PATH" maintainer setup --check >/dev/null 2>&1; then
+            setup_state="$("$SHIM_PATH" maintainer setup --check 2>/dev/null)"; then
         echo "Maintainer passkeys: in place."
         return 0
     fi
+    # A key that was made and never answered for: name it, whatever else.
+    case "$setup_state" in
+        *" waits for your answer"*)
+            echo "Your Console key does not work yet: ${setup_state#maintainer passkeys: } in a terminal."
+            return 0 ;;
+    esac
     if [ -n "${INSTALLER_RERUN:-}" ] || ! bank_can_ask; then
         echo "Maintainer passkeys (sign Console messages and roles): run pseudolife-mcp maintainer setup in a terminal when you want them."
         return 0

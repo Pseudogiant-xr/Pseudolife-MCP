@@ -50,8 +50,9 @@ The shipped configuration is deliberately conservative:
   tokenless daemon can read the bank.
   The maintainer actions under `/api/maintainer` (a board message sent as
   the maintainer, withdrawing a sent message, a conductor or coordinator
-  role change, adding a passkey (after the first, which the one-time
-  enrolment code admits), cancelling or revoking one) need more than the bearer: each is
+  role change, adding a passkey (after the first, which needs a one-time
+  code printed on the daemon's host and the owner's answer there),
+  cancelling or revoking one) need more than the bearer: each is
   signed with the maintainer's WebAuthn passkey, user verification
   required, and a tokenless daemon refuses them all. Every `/ui/`
   response carries a strict `Content-Security-Policy` (no inline or

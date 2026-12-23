@@ -3,6 +3,8 @@ macro_rules! println {
     ($($argument:tt)*) => { crate::cli::maintainer::setup::line(format_args!($($argument)*)) };
 }
 mod config;
+mod keys;
+mod prompt;
 mod system;
 mod tailnet;
 
@@ -11,21 +13,23 @@ mod tailnet;
 pub(crate) use tailnet::permission_fix as tailscale_permission_fix;
 
 use crate::pg;
+use prompt::{Answer, Terminal, interactive};
 use serde_json::{Value, json};
-use std::{
-    ffi::OsString,
-    io::{self, IsTerminal, Write},
-    sync::{Arc, Mutex},
-};
+use std::ffi::OsString;
 use system::Tier;
-use tokio::io::AsyncBufReadExt;
 
 const SETUP: &str = "pseudolife-mcp maintainer setup";
-fn setup_command(container: Option<&str>) -> String {
-    match container.filter(|name| *name != system::CONTAINER) {
-        Some(container) => format!("{SETUP} --container {container}"),
-        None => SETUP.into(),
+/// The command that goes on from here: it names a container or a port only
+/// when it would not find them again by itself.
+fn setup_command(container: Option<&str>, port: Option<u16>) -> String {
+    let mut command = SETUP.to_owned();
+    if let Some(container) = container.filter(|name| *name != system::CONTAINER) {
+        command.push_str(&format!(" --container {container}"));
     }
+    if let Some(port) = port.filter(|port| *port != system::PORT) {
+        command.push_str(&format!(" --port {port}"));
+    }
+    command
 }
 static OUTPUT_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 fn line(arguments: std::fmt::Arguments<'_>) {
@@ -58,15 +62,21 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Default)]
 struct Args {
     local: bool,
-    port: u16,
+    /// `None`: found by itself (the container's published port, else 8765).
+    port: Option<u16>,
     https_port: u16,
     yes: bool,
     check: bool,
+    replace: bool,
     container: Option<String>,
+}
+impl Args {
+    fn resume(&self) -> String {
+        setup_command(self.container.as_deref(), self.port)
+    }
 }
 fn parse(values: &[String]) -> Result<Args> {
     let mut args = Args {
-        port: 8765,
         https_port: 8443,
         ..Default::default()
     };
@@ -79,6 +89,7 @@ fn parse(values: &[String]) -> Result<Args> {
             ("--local", None) => args.local = true,
             ("--yes", None) => args.yes = true,
             ("--check", None) => args.check = true,
+            ("--replace", None) => args.replace = true,
             ("--container", _) => {
                 let value = inline
                     .or_else(|| values.next().map(String::as_str))
@@ -113,7 +124,7 @@ fn parse(values: &[String]) -> Result<Args> {
                         )
                     })?;
                 if flag == "--port" {
-                    args.port = port;
+                    args.port = Some(port);
                 } else {
                     args.https_port = port;
                 }
@@ -123,21 +134,7 @@ fn parse(values: &[String]) -> Result<Args> {
     }
     Ok(args)
 }
-fn interactive() -> bool {
-    io::stdin().is_terminal() && io::stdout().is_terminal()
-}
-async fn ask(question: String) -> String {
-    tokio::task::spawn_blocking(move || {
-        print!("{question}");
-        let _ = io::stdout().flush();
-        let mut answer = String::new();
-        let _ = io::stdin().read_line(&mut answer);
-        answer.trim().to_lowercase()
-    })
-    .await
-    .unwrap_or_default()
-}
-async fn consent(args: &Args) -> Result<()> {
+async fn consent(args: &Args, terminal: &mut Option<Terminal>) -> Result<()> {
     if args.yes {
         return Ok(());
     }
@@ -147,13 +144,14 @@ async fn consent(args: &Args) -> Result<()> {
             2,
         ));
     }
-    if !matches!(
-        ask("make these changes? [y/N] ".into()).await.as_str(),
-        "y" | "yes"
-    ) {
-        return Err(Error::new("declined; nothing changed", 2));
+    let answer = terminal
+        .get_or_insert_with(Terminal::open)
+        .ask("Make these changes? [y/N]: ")
+        .await;
+    match answer {
+        Answer::Line(line) if matches!(line.to_lowercase().as_str(), "y" | "yes") => Ok(()),
+        _ => Err(Error::new("declined; nothing changed", 2)),
     }
-    Ok(())
 }
 
 /// Called by the parent maintainer dispatcher with the arguments after `setup`.
@@ -178,26 +176,19 @@ fn run_inner(values: Vec<OsString>) -> u8 {
     else {
         return 4;
     };
-    let resume = setup_command(
-        parse(&values)
-            .ok()
-            .and_then(|args| args.container)
-            .as_deref(),
-    );
-    let pending: Pending = Arc::new(Mutex::new(None));
-    let result=runtime.block_on(async {
+    let resume = parse(&values).map_or_else(|_| SETUP.into(), |args| args.resume());
+    let waiting = keys::Waiting::default();
+    let result = runtime.block_on(async {
         tokio::select! {
-            result=entry(&values,Arc::clone(&pending))=>result,
-            _=tokio::signal::ctrl_c()=>{
-                let pending=pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-                if let Some((tier,prefix,fresh))=pending {
-                    if fresh {
-                        let command=system::command(&tier,&["maintainer","revoke","--",&prefix])?;
-                        let revoked=system::run(&command,120).await.code==0;
-                        crate::stderrln!("\nmaintainer setup: passkey {prefix} {}",if revoked {"revoked".into()} else {format!("NOT revoked: run `pseudolife-mcp maintainer revoke {prefix}`")});
-                    } else {crate::stderrln!("\nmaintainer setup: passkey {prefix} is still pending");}
-                }
-                Err(Error::new(format!("interrupted. What was done stays done; run `{resume}` again to pick up from there"),130))
+            result = entry(&values, waiting.clone()) => result,
+            _ = tokio::signal::ctrl_c() => {
+                crate::stderrln!("");
+                let label = waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                let left = match label {
+                    Some(label) => format!("nothing was decided: {label:?} still waits"),
+                    None => "what was done stays done".into(),
+                };
+                Err(Error::new(format!("stopped; {left}. Go on, today or later, with `{resume}`"), 130))
             }
         }
     });
@@ -218,9 +209,8 @@ fn run_inner(values: Vec<OsString>) -> u8 {
         }
     }
 }
-type Pending = Arc<Mutex<Option<(Tier, String, bool)>>>;
 
-async fn entry(values: &[String], pending: Pending) -> Result<u8> {
+async fn entry(values: &[String], waiting: keys::Waiting) -> Result<u8> {
     if values.first().is_some_and(|v| v.starts_with("--host-")) {
         let refs: Vec<_> = values.iter().map(String::as_str).collect();
         let value = host(&refs).await?;
@@ -243,25 +233,25 @@ async fn entry(values: &[String], pending: Pending) -> Result<u8> {
             Err(error) if args.container.is_some() => return Err(Error::new(error.message, 2)),
             Err(_) => None,
         };
-        let (code, text) = match state {
-            None => (2, "could not read the daemon's state"),
-            Some(state) if !state["problem"].is_null() => (1, "not set up"),
-            Some(state) if !state["keys"].is_array() => (2, "could not read the daemon's state"),
-            Some(state)
-                if state["keys"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|v| v["state"] == "active") =>
-            {
-                (0, "in place")
-            }
-            _ => (1, "not set up"),
+        let (code, text): (u8, String) = match state {
+            None => (2, "could not read the daemon's state".into()),
+            Some(state) if !state["problem"].is_null() => (1, "not set up".into()),
+            Some(state) => match keys::Keys::read(&state) {
+                None => (2, "could not read the daemon's state".into()),
+                Some(keys) if keys.any_active() => (0, "in place".into()),
+                Some(keys) => (
+                    1,
+                    keys.waiting().map_or_else(
+                        || "not set up".into(),
+                        |key| format!("{}; run {}", keys::waiting_line(key), args.resume()),
+                    ),
+                ),
+            },
         };
         println!("maintainer passkeys: {text}");
         return Ok(code);
     }
-    setup(args, pending).await
+    setup(args, waiting).await
 }
 
 async fn host(args: &[&str]) -> Result<Value> {
@@ -288,12 +278,12 @@ async fn host(args: &[&str]) -> Result<Value> {
                 }
                 _ => Some("coordination.maintainer.rp_id and .origin must be strings".into()),
             };
-            let (keys, error) = match keys().await {
-                Ok(v) => (Some(v), None),
-                Err(e) => (None, Some(e.message)),
+            let (keys, codes, error) = match keys().await {
+                Ok((keys, codes)) => (Some(keys), Some(codes), None),
+                Err(e) => (None, None, Some(e.message)),
             };
             Ok(
-                json!({"config_path":path,"rp_id":rp,"origin":origin,"problem":problem,"keys":keys,"keys_error":error}),
+                json!({"config_path":path,"rp_id":rp,"origin":origin,"problem":problem,"keys":keys,"codes":codes,"keys_error":error}),
             )
         }
         ["--host-write", rp, origin] => {
@@ -307,7 +297,9 @@ async fn host(args: &[&str]) -> Result<Value> {
     }
 }
 
-async fn keys() -> Result<Value> {
+/// The keys, and the unused one-time codes by the start of their hash (never
+/// a code: the bank holds none).
+async fn keys() -> Result<(Value, Value)> {
     let (data, _) = config::data_dir()?;
     let dsn = if let Some(value) = std::env::var("PSEUDOLIFE_MCP_DATABASE_URL")
         .ok()
@@ -330,18 +322,37 @@ async fn keys() -> Result<Value> {
         if !present {
             return Err(Error::refused("this bank has no maintainer tables yet (schema older than v54); start a v54 daemon once to create them"));
         }
+        // `signs_in_as` came with v59: read through the row, so a bank before
+        // it answers null instead of failing.
         let rows = session.client().query(
-            "SELECT credential_id,label,state FROM maintainer_passkeys ORDER BY created_at,credential_id", &[]
+            "SELECT credential_id,label,state,created_at,active_from,last_used_at,\
+             to_jsonb(k) ? 'signs_in_as', to_jsonb(k)->>'signs_in_as' \
+             FROM maintainer_passkeys k ORDER BY created_at,credential_id", &[]
         ).await.map_err(bank_error)?;
         let mut keys = Vec::new();
         for row in rows {
             let id: String = row.try_get(0).map_err(bank_error)?;
             let label: String = row.try_get(1).map_err(bank_error)?;
             let state: String = row.try_get(2).map_err(bank_error)?;
-            keys.push(json!({"prefix": super::display::key_prefix(&id), "label": label, "state": state}));
+            let time = |column: usize| row.try_get::<_, Option<f64>>(column).map_err(bank_error);
+            let known: bool = row.try_get(6).map_err(bank_error)?;
+            let principal: Option<String> = row.try_get(7).map_err(bank_error)?;
+            keys.push(json!({
+                "prefix": super::display::key_prefix(&id), "label": label, "state": state,
+                "created_at": time(3)?, "active_from": time(4)?, "last_used_at": time(5)?,
+                "signs_in": known.then(|| principal.is_some_and(|p| !p.is_empty())),
+            }));
+        }
+        let mut codes = Vec::new();
+        for row in session.client().query(
+            "SELECT code_hash,failed_attempts FROM maintainer_bootstrap WHERE used_at IS NULL ORDER BY expires_at", &[]
+        ).await.map_err(bank_error)? {
+            let hash: String = row.try_get(0).map_err(bank_error)?;
+            let failed: i32 = row.try_get(1).map_err(bank_error)?;
+            codes.push(json!({"id": keys::code_id(&hash), "failed_attempts": failed}));
         }
         let _ = session.close().await;
-        Ok(json!(keys))
+        Ok((json!(keys), json!(codes)))
     }.await
 }
 
@@ -369,20 +380,23 @@ fn bank_error(error: tokio_postgres::Error) -> Error {
     )
 }
 
-async fn setup(args: Args, pending: Pending) -> Result<u8> {
-    let resume = setup_command(args.container.as_deref());
-    let url = format!("http://127.0.0.1:{}", args.port);
-    let answer = system::health(args.port).await.ok_or_else(|| {
-        Error::refused(format!(
-            "no daemon answers at {url}/health: start it first (or pass --port)"
-        ))
-    })?;
+async fn setup(args: Args, waiting: keys::Waiting) -> Result<u8> {
+    let resume = args.resume();
+    let tier = system::tier(args.container.as_deref()).await?;
+    let port = match args.port {
+        Some(port) => port,
+        None => system::published_port(&tier).await,
+    };
+    let url = format!("http://127.0.0.1:{port}");
+    let answer = system::health(port)
+        .await
+        .ok_or_else(|| system::no_daemon(&tier, port, &resume))?;
     if answer["auth"] != true {
         return Err(Error::refused(format!(
             "the daemon at {url} does not report \"auth\": true; maintainer passkeys need a daemon that requires a bearer token (an install without --no-token, or PSEUDOLIFE_MCP_TOKEN(S) in its environment)"
         )));
     }
-    let tier = system::tier(args.container.as_deref()).await?;
+    let mut terminal = None;
     if matches!(tier, Tier::Local) {
         refuse_lite()?;
     }
@@ -409,7 +423,7 @@ async fn setup(args: Args, pending: Pending) -> Result<u8> {
             state["origin"].as_str().unwrap_or("").into(),
         )
     } else {
-        tailnet::choose(&args, ts.as_ref())?
+        tailnet::choose(&args, port, ts.as_ref())?
     };
     let mut plan = Vec::new();
     let mut serve = None;
@@ -422,7 +436,7 @@ async fn setup(args: Args, pending: Pending) -> Result<u8> {
             .and_then(|u| u.port_or_known_default())
             .unwrap_or(443);
         let config = tailnet::configuration(ts).await?;
-        let (served, detail) = tailnet::state(&config, https, &rp, args.port);
+        let (served, detail) = tailnet::state(&config, https, &rp, port);
         if served == "foreign" {
             return Err(Error::refused(if configured {
                 format!(
@@ -439,8 +453,7 @@ async fn setup(args: Args, pending: Pending) -> Result<u8> {
         if served == "none" {
             serve = Some(https);
             plan.push(format!(
-                "run      tailscale serve --bg --https={https} http://127.0.0.1:{}",
-                args.port
+                "run      tailscale serve --bg --https={https} http://127.0.0.1:{port}"
             ));
         }
     }
@@ -455,7 +468,7 @@ async fn setup(args: Args, pending: Pending) -> Result<u8> {
         plan.push(format!("write    coordination.maintainer rp_id {rp}, origin {origin} into {} (a backup beside it)",state["config_path"].as_str().unwrap_or("")));
     }
     let loaded = if configured {
-        system::running_name(args.port).await
+        system::running_name(port).await
     } else {
         None
     };
@@ -470,16 +483,16 @@ async fn setup(args: Args, pending: Pending) -> Result<u8> {
         ));
     }
     if origin.starts_with("http://localhost") {
-        println!("Console name: {origin} (passkeys work in a browser on this machine only)");
+        println!("Address: {origin} (keys work only in a browser on this computer)");
     }
     if !plan.is_empty() {
-        println!("plan:");
+        println!("Keys need one fixed address for the Console. This will:");
         for line in &plan {
             println!("  {line}");
         }
-        consent(&args).await?;
+        consent(&args, &mut terminal).await?;
         if let (Some(https), Some(ts)) = (serve, &ts) {
-            tailnet::serve(ts, https, args.port).await?;
+            tailnet::serve(ts, https, port).await?;
         }
         if write {
             let written = match system::host(&tier, &["--host-write", &rp, &origin]).await {
@@ -507,174 +520,25 @@ async fn setup(args: Args, pending: Pending) -> Result<u8> {
             );
         }
         if restart && matches!(tier, Tier::Docker(..)) {
-            system::restart(&tier, args.port).await?;
+            system::restart(&tier, port, &resume).await?;
         }
     }
     if restart && matches!(tier, Tier::Local) {
         println!(
-            "Restart the daemon so it reads the name (stop it and start it again the way it was started), then run `{resume}` again to enrol your passkey."
+            "Restart the daemon so it reads the address (stop it and start it again the way it was started), then run `{resume}` again to make your key."
         );
         return Ok(if write { 0 } else { 4 });
     }
-    let keys=state["keys"].as_array().ok_or_else(||Error::refused(format!("could not read the passkeys ({}); the name is in place: run `{resume}` again once the bank answers",state["keys_error"].as_str().unwrap_or("None"))))?;
-    let active = keys.iter().filter(|v| v["state"] == "active").count();
-    if active != 0 {
-        println!(
-            "in place: maintainer passkeys on {origin} (rp_id {rp}), {active} active key(s){}",
-            if plan.is_empty() {
-                "; nothing changed"
-            } else {
-                ""
-            }
-        );
-        return Ok(0);
-    }
-    if !interactive() {
-        println!(
-            "The name is in place ({origin}). Enrolling a passkey needs you at the Console: run `{resume}` in a terminal."
-        );
-        return Ok(0);
-    }
-    if let Some(key) = keys.iter().find(|v| v["state"] == "pending") {
-        let prefix = key["prefix"].as_str().unwrap_or("");
-        let label = key["label"].as_str().unwrap_or("");
-        println!("A passkey is pending: {prefix} ({label}).");
-        return check_key(&tier, prefix, label, false, pending).await;
-    }
-    enrol(&tier, &origin, pending).await
-}
-
-async fn check_key(
-    tier: &Tier,
-    prefix: &str,
-    label: &str,
-    fresh: bool,
-    pending: Pending,
-) -> Result<u8> {
-    let resume = system::setup_command(tier);
-    *pending
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-        Some((tier.clone(), prefix.into(), fresh));
-    let quoted = python_repr(label);
-    let answer=ask(format!("Does the Console (Settings, Your passkeys) show {prefix} labelled {quoted}? Activate it [y/N] ({}): ",if fresh {"N revokes it"} else {"N leaves it pending"})).await;
-    if matches!(answer.as_str(), "y" | "yes") {
-        let output = system::run(
-            &system::command(tier, &["maintainer", "confirm", "--", prefix])?,
-            120,
-        )
-        .await;
-        if output.code != 0 {
-            crate::stderrln!("maintainer setup: confirm failed: {}", output.detail());
-            return Ok(4);
-        }
-        *pending
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        println!("active: passkey {prefix} ({label}) now signs your Console messages and roles");
-        return Ok(0);
-    }
-    if fresh {
-        let output = system::run(
-            &system::command(tier, &["maintainer", "revoke", "--", prefix])?,
-            120,
-        )
-        .await;
-        let state = if output.code == 0 {
-            "revoked".into()
-        } else {
-            format!("NOT revoked (run `pseudolife-mcp maintainer revoke {prefix}`)")
-        };
-        println!(
-            "passkey {prefix} {state}. If someone else redeemed the code, check `pseudolife-mcp maintainer list`; to try again, run `{resume}`"
-        );
-    } else {
-        println!(
-            "left pending. Revoke it if it is not yours: pseudolife-mcp maintainer revoke {prefix}"
-        );
-    }
-    *pending
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    Ok(4)
-}
-fn python_repr(value: &str) -> String {
-    let quote = if value.contains('\'') && !value.contains('"') {
-        '"'
-    } else {
-        '\''
+    let mut session = keys::Session {
+        tier,
+        origin,
+        port,
+        resume,
+        waiting,
+        terminal,
     };
-    let mut text = String::from(quote);
-    for c in value.chars() {
-        match c {
-            '\\' => text.push_str("\\\\"),
-            '\n' => text.push_str("\\n"),
-            '\r' => text.push_str("\\r"),
-            '\t' => text.push_str("\\t"),
-            v if v == quote => {
-                text.push('\\');
-                text.push(v);
-            }
-            v => text.push(v),
-        }
-    }
-    text.push(quote);
-    text
-}
-async fn enrol(tier: &Tier, origin: &str, pending: Pending) -> Result<u8> {
-    let resume = system::setup_command(tier);
-    println!(
-        "\nNext, in your browser: open {origin}/ui/. A browser keeps the Console's token per address: if this one says it did not accept the console's token, click \"Set a bearer token\" and paste the token your Console uses at its usual address: the daemon's PSEUDOLIFE_MCP_TOKEN, which a single-token install also keeps in your client's token file, ~/.pseudolife-mcp/<principal>.token. Then open Settings, Your passkeys, enter the code below with a label for this passkey, and create the passkey when the browser asks."
-    );
-    let command = system::command(tier, &["maintainer", "enrol-code"])?;
-    // Python's stream() uses stderr=STDOUT. Share one OS pipe so child
-    // diagnostics retain both their destination and their ordering.
-    let (reader, writer) =
-        io::pipe().map_err(|_| Error::refused("could not start passkey enrolment"))?;
-    let stderr = writer
-        .try_clone()
-        .map_err(|_| Error::refused("could not start passkey enrolment"))?;
-    let mut child = tokio::process::Command::new(&command[0])
-        .args(&command[1..])
-        .stdin(std::process::Stdio::null())
-        .stdout(writer)
-        .stderr(stderr)
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| Error::refused("could not start passkey enrolment"))?;
-    #[cfg(unix)]
-    let reader = std::fs::File::from(std::os::fd::OwnedFd::from(reader));
-    #[cfg(windows)]
-    let reader = std::fs::File::from(std::os::windows::io::OwnedHandle::from(reader));
-    let mut lines = tokio::io::BufReader::new(tokio::fs::File::from_std(reader)).lines();
-    let mut enrolled = None;
-    while let Some(line) = lines
-        .next_line()
-        .await
-        .map_err(|_| Error::refused("could not read passkey enrolment"))?
-    {
-        if let Some(rest) = line.strip_prefix("Enrolled (pending): ")
-            && let Some((prefix, label)) = rest.split_once("  label: ")
-        {
-            enrolled = Some((prefix.to_owned(), label.trim().to_owned()));
-            *pending
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some((tier.clone(), prefix.into(), true));
-            println!("{line}");
-        } else if enrolled.is_none() {
-            println!("{line}");
-        }
-        let _ = io::stdout().flush();
-    }
-    let _ = child.wait().await;
-    let Some((prefix, label)) = enrolled else {
-        crate::stderrln!(
-            "maintainer setup: no passkey was enrolled; run `{resume}` again for a new code"
-        );
-        return Ok(4);
-    };
-    check_key(tier, &prefix, &label, true, pending).await
+    let keys = keys::Keys::read(&state).ok_or_else(|| session.unreadable(&state))?;
+    session.run(keys, args.replace, plan.is_empty()).await
 }
 
 #[cfg(test)]
@@ -685,9 +549,15 @@ mod tests {
         let args = parse(&["--yes".into(), "--local".into(), "--https-port=443".into()]).unwrap();
         assert!(args.yes);
         assert_eq!(args.https_port, 443);
+        assert_eq!(args.port, None);
+        assert_eq!(args.resume(), SETUP);
+        let args = parse(&["--port=9000".into(), "--container=second".into()]).unwrap();
+        assert_eq!(
+            args.resume(),
+            format!("{SETUP} --container second --port 9000")
+        );
         for value in ["0", "65536", "bad"] {
             assert!(parse(&["--port".into(), value.into()]).is_err());
         }
-        assert_eq!(python_repr("Tom's phone"), "\"Tom's phone\"");
     }
 }

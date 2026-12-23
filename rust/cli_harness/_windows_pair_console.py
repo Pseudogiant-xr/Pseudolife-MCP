@@ -96,6 +96,24 @@ def exercise(command, token, action):
             assert written.value == len(records)
 
         before = mode()
+        if action == "dialogue":
+            # ``token`` names the script _terminal_dialogue.talk wrote.
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from _terminal_dialogue import DEADLINE, play
+            script = json.loads(token.read_text(encoding="utf-8"))
+            child = subprocess.Popen(command, stdin=console_in, stdout=console_out,
+                                     stderr=console_out)
+            try:
+                play(script["steps"], Path(script["state"]), screen=screen,
+                     send=lambda line: write(line + "\r"),
+                     interrupt=lambda: checked(kernel.GenerateConsoleCtrlEvent(0, 0)),
+                     end=lambda: write("\x1a\r"), alive=lambda: child.poll() is None)
+                code = child.wait(timeout=DEADLINE)
+                return {"exit_code": code, "screen": screen(), "isolated_console": True}
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=10)
         if action == "setup-refusal":
             with token.open("wb") as errors:
                 child = subprocess.Popen(command, stdin=console_in, stdout=console_out,

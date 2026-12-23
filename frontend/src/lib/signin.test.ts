@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api/client";
 import {
-  BIND_EXPLAINER,
   bindFailureLine,
   bindSuccess,
   browserLabel,
@@ -592,7 +591,10 @@ describe("redeemPasskey", () => {
     const d = passkeyDeps(fakeFetch({ challenge: () => json(200, CHALLENGE), post }), sign);
     const before = new Map(d.store.map);
     const r = await redeemPasskey(d);
-    expect(r).toEqual({ kind: "cancelled", message: "Sign-in cancelled." });
+    expect(r).toEqual({
+      kind: "cancelled",
+      message: "Nothing was signed. If this device has no key yet, use your phone, a security key or a code.",
+    });
     expect(post).not.toHaveBeenCalled();
     expect(d.store.map).toEqual(before);
   });
@@ -611,8 +613,8 @@ describe("redeemPasskey", () => {
   });
 
   it.each([
-    [409, { error: "passkey_signin_unavailable", hint: "No passkey can sign in yet: run `pseudolife-mcp console` on the daemon's host." }, "passkey_unavailable", /Use this passkey to sign in/],
-    [409, { error: "passkey_signin_unavailable" }, "passkey_unavailable", /Use this passkey to sign in/],
+    [409, { error: "passkey_signin_unavailable", hint: "No passkey can sign in yet: run `pseudolife-mcp console` on the daemon's host." }, "passkey_unavailable", /answer y in the terminal first/],
+    [409, { error: "passkey_signin_unavailable" }, "passkey_unavailable", /answer y in the terminal first/],
     [403, { error: "forbidden_origin" }, "forbidden_origin", /HTTPS address, localhost on the daemon host.*sign-in code/],
     [429, { error: "rate_limited" }, "rate_limited", /in a minute/],
     [400, { error: "invalid_request" }, "http", /HTTP 400, invalid_request/],
@@ -641,7 +643,7 @@ describe("redeemPasskey", () => {
 
   it.each([
     [400, { error: "signin_refused" }, "refused", /^The passkey sign-in was not accepted\. Try again; if it keeps failing, sign in with a code\.$/],
-    [409, { error: "passkey_signin_unavailable", hint: "Sign in on the daemon's host with `pseudolife-mcp console`, then Settings, Your passkeys." }, "passkey_unavailable", /Use this passkey to sign in/],
+    [409, { error: "passkey_signin_unavailable", hint: "Sign in on the daemon's host with `pseudolife-mcp console`, then Settings, Your passkeys." }, "passkey_unavailable", /answer y in the terminal first/],
     [403, { error: "forbidden_origin" }, "forbidden_origin", /HTTPS address/],
     [429, { error: "rate_limited" }, "rate_limited", /in a minute/],
   ])("a refused session (%i) keeps pl_token and drops the pending token", async (status, body, reason, msg) => {
@@ -723,11 +725,10 @@ describe("redeemPasskey", () => {
   });
 });
 
-describe("Use this passkey to sign in", () => {
-  it("explains itself and names the principal on success", () => {
-    expect(BIND_EXPLAINER).toMatch(/active signing key.*bank owner/);
+describe("Use it to sign in", () => {
+  it("names the principal on success", () => {
     expect(bindSuccess({ credential_id: "c1", signs_in_as: "owner-pc" })).toBe(
-      "This passkey now signs the Console in as owner-pc.",
+      "This key now signs you in as owner-pc.",
     );
   });
 
@@ -749,13 +750,13 @@ describe("Use this passkey to sign in", () => {
 
   it.each([
     [409, "maintainer_https_required", /HTTPS or localhost/],
-    [403, "assertion_invalid", /did not accept the passkey's signature/],
+    [403, "assertion_invalid", /did not accept this key/],
     [410, "challenge_expired", /two-minute challenge ran out/],
     [410, "challenge_spent", /already used once/],
 
   ])("reuses the maintainer routes' wording for %i %s", (status, code, msg) => {
     const line = bindFailureLine(new ApiError(status, code, { error: code }));
-    expect(line).toMatch(/^The passkey was not set to sign in: /);
+    expect(line).toMatch(/^The key was not set to sign in: /);
     expect(line).toMatch(msg);
   });
 
@@ -803,7 +804,7 @@ describe("the key-change record of a rebind", () => {
       at: 1, change: "bind-sign-in", credential_id: "AAAAAAAAAAAAAAAA", label: "laptop", by: "AAAAAAAAAAAAAAAA",
       path: "console", principal: "owner-pc", revoked: null,
     } as never);
-    expect(text).toMatch(/now signs the Console in as owner-pc/);
+    expect(text).toMatch(/now signs in as owner-pc/);
   });
 });
 

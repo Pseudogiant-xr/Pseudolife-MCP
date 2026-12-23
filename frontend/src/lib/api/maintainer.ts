@@ -26,6 +26,8 @@ export interface Passkey {
   revoked_by?: string | null;
   /** Set when a sign count went backwards (a replay or a cloned authenticator). */
   flagged_at?: Epoch | null;
+  /** Whom the key signs in as; null: nobody (now). Absent on a daemon before 0.33. */
+  signs_in_as?: string | null;
 }
 
 /** Whether maintainer mail rings the holder now (daemon 2026-10-05 on). */
@@ -217,11 +219,12 @@ export interface InboxMessage {
 }
 
 export const maintainerApi = {
-  status: (signal?: AbortSignal) => get<MaintainerStatus>("/api/maintainer", undefined, signal),
-  challenge: (body: ChallengeBody) => post<ChallengeAnswer>("/api/maintainer/challenge", body),
+  /** Read by the page itself, so a 401 is shown where the keys are, not in a dialog. */
+  status: (signal?: AbortSignal, quiet = false) => get<MaintainerStatus>("/api/maintainer", undefined, signal, quiet),
+  challenge: (body: ChallengeBody, quiet = false) => post<ChallengeAnswer>("/api/maintainer/challenge", body, quiet),
   /** Bootstrap or the second step of adding a key: {payload, mac, attestation, code?}. */
-  enrol: (body: { payload: unknown; mac: string; attestation: AttestationJSON; code?: string }) =>
-    post<EnrolResult>("/api/maintainer/enrol", body),
+  enrol: (body: { payload: unknown; mac: string; attestation: AttestationJSON; code?: string }, quiet = false) =>
+    post<EnrolResult>("/api/maintainer/enrol", body, quiet),
   /** The first step of adding a key: the enrol-approve signature, answered with the enrol challenge. */
   approveEnrol: (s: Signed) => post<ApproveAnswer>("/api/maintainer/enrol", { ...s }),
   send: (s: Signed) => post<SendResult>("/api/maintainer/send", { ...s }),

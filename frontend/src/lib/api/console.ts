@@ -12,7 +12,7 @@ export const consoleApi = {
   ),
   sessions: () => get<ConsoleSessions>(SESSIONS_PATH),
   revoke: (sessionId: string) => post<{ revoked?: boolean; error?: string }>(REVOKE_PATH, { session_id: sessionId }),
-  /** "Use this passkey to sign in", step 1: the bind-sign-in challenge. */
+  /** "Use it to sign in", step 1: the bind-sign-in challenge. */
   bindChallenge: () => post<ChallengeAnswer>(PASSKEY_BIND_PATH, {}),
   /** Step 2: the signed bind; answers which principal the key now signs in as. */
   bind: (s: Signed) => post<BindResult>(PASSKEY_BIND_PATH, { payload: s.payload, mac: s.mac, assertion: s.assertion }),

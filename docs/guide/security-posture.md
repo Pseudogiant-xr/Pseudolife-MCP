@@ -101,11 +101,23 @@ token may change the daemon's settings.
 
 **A passkey is now a way to get such a bearer:** anyone who can use the
 maintainer passkey at the Console's HTTPS address can sign a browser in, and
-a synced passkey can do that from every device in its sync group. Revoking
-the key (Settings, Your passkeys, or `pseudolife-mcp maintainer revoke` on
-the host) signs out every browser it signed in, and Settings, Signed-in
-browsers, or `pseudolife-mcp console --list` / `--revoke` shows and ends any
-one of them.
+a synced passkey can do that from every device in its sync group. Removing
+the key (`pseudolife-mcp maintainer setup --replace` on the daemon's host)
+signs out every browser it signed in, and Settings, Signed-in browsers, or
+`pseudolife-mcp console --list` / `--revoke` shows and ends any one of them.
+
+**Making a key needs the daemon's host twice.** The link `pseudolife-mcp
+maintainer setup` prints carries a one-time sign-in code (five minutes) and a
+one-time key code (ten minutes, five tries), both in its fragment, which a
+browser never sends to a server. The page takes them out of the address bar
+before it draws anything and keeps them in that tab's memory, except across
+the one reload a sign-in needs. The API never returns a key code and never
+accepts a key: the key made with the link works only after the owner types `y`
+on the host, where the command shows its name, time and ID. So the bank's
+token alone, or a signed-in browser alone, makes, accepts and replaces no key.
+Treat the link like a password while it is fresh: whoever opens it first is
+signed in as you, although a key they make still waits for your `y`. Anyone
+with a shell or Docker rights on the daemon's host can do all of this.
 
 ## Mechanism → threat map
 

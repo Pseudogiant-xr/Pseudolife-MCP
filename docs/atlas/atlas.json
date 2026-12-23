@@ -124,7 +124,7 @@
    "d": [
     "Talks only to /ui/*, /api/* and /health",
     "Bearer token kept in localStorage (pl_token): a Console session minted at sign-in (a pseudolife-mcp console link, a typed code or a passkey, schema v59) or a pasted token; a 401 opens the sign-in dialog",
-    "The Console checks a pasted token before replacing the saved sign-in. Settings separates browser sessions from passkeys and keeps host recovery instructions available when the browser cannot refresh the key list."
+    "The Console checks a pasted token before replacing the saved sign-in. Settings separates browser sessions from passkeys and shows the one next step for a key, read again while the page is visible; pseudolife-mcp maintainer setup on the daemon's host prints the link and asks whether the key is yours."
    ]
   },
   {

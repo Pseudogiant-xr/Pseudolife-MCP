@@ -1143,17 +1143,14 @@ impl Update {
         };
         let args = self.maintainer_command(&exe, &container, true);
         let (code, detail) = run_cli(&args, None, 120, false);
-        if code != 1 || detail.trim() != "maintainer passkeys: not set up" {
-            return;
-        }
         let mut remedy = self.maintainer_command(Path::new("pseudolife-mcp"), &container, false);
         remedy.retain(|arg| arg != "--yes");
-        self.step(format!("maintainer passkeys are not set up yet (they sign your Console messages and role changes): run {}", display(&remedy)));
-        if self.o.as_json
-            || !ask(
-                "Set them up now? When Tailscale runs, this serves the daemon over HTTPS with tailscale serve (devices on your tailnet can reach it at https://<this machine>:8443), sets its config and restarts it [y/N] ",
-            )
-        {
+        let remedy = display(&remedy);
+        let Some((step, question)) = maintainer_offer(code, &detail, &remedy) else {
+            return;
+        };
+        self.step(step);
+        if self.o.as_json || !ask(question) {
             return;
         }
         let args = self.maintainer_command(&exe, &container, false);
@@ -1514,6 +1511,27 @@ impl Update {
     }
 }
 
+/// The step and the question `maintainer setup --check` calls for, or `None`:
+/// keys are in place, or their state could not be read.
+fn maintainer_offer(code: i32, detail: &str, remedy: &str) -> Option<(String, &'static str)> {
+    let state = detail.trim().strip_prefix("maintainer passkeys: ")?;
+    if code != 1 {
+        return None;
+    }
+    if state == "not set up" {
+        return Some((
+            format!(
+                "maintainer passkeys are not set up yet (they sign your Console messages and role changes): run {remedy}"
+            ),
+            "Set them up now? When Tailscale runs, this serves the daemon over HTTPS with tailscale serve (devices on your tailnet can reach it at https://<this machine>:8443), sets its config and restarts it [y/N] ",
+        ));
+    }
+    let (waiting, _) = state.rsplit_once("; run ")?;
+    Some((
+        format!("your Console key {waiting}, and does not work until then: run {remedy}"),
+        "Answer now? It shows the key and asks whether it is yours [y/N] ",
+    ))
+}
 fn print_row(name: &str, step: &Value) {
     let _ = output(
         &format!(

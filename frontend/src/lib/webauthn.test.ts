@@ -255,6 +255,39 @@ describe("ceremonies", () => {
     expect(c.response.attestationObject).toBeTruthy();
   });
 
+  it("offers this device first, and a phone or security key as the other choice", async () => {
+    const asked: CredentialCreationOptions[] = [];
+    const wanted: CredentialRequestOptions[] = [];
+    const e = env(
+      async (o) => {
+        wanted.push(o);
+        return fakeAssertion();
+      },
+      vi.fn(async (o: CredentialCreationOptions) => {
+        asked.push(o);
+        throw new DOMException("denied", "NotAllowedError");
+      }),
+    );
+    const options = {
+      challenge,
+      user: { id: b64urlEncode(enc("u")), name: "maintainer" },
+      authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+    };
+    for (const where of ["device", "other", "any"] as const) {
+      await createCredential(options, { env: e, where }).catch(() => undefined);
+      await getAssertion({ challenge, allowCredentials: [{ type: "public-key", id: "AQID" }] }, { env: e, where });
+    }
+    const selection = asked.map((o) => o.publicKey?.authenticatorSelection);
+    expect(selection.map((s) => s?.authenticatorAttachment)).toEqual(["platform", "cross-platform", undefined]);
+    // What the daemon requires of the key survives the choice.
+    expect(selection.every((s) => s?.userVerification === "required" && s.residentKey === "preferred")).toBe(true);
+    const hints = (o: { publicKey?: object }) => (o.publicKey as { hints?: string[] }).hints;
+    expect(asked.map(hints)).toEqual([["client-device"], ["hybrid", "security-key"], undefined]);
+    expect(wanted.map(hints)).toEqual([["client-device"], ["hybrid", "security-key"], undefined]);
+    // A transport the daemon never recorded would hide a working key.
+    expect(wanted.every((o) => o.publicKey?.allowCredentials?.[0].transports === undefined)).toBe(true);
+  });
+
   it("creates a credential from decoded creation options", async () => {
     let seen: CredentialCreationOptions | undefined;
     const create = vi.fn(async (o: CredentialCreationOptions) => {

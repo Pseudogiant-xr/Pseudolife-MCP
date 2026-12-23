@@ -101,18 +101,18 @@
     <p class="blocked" role="status">
       <span class="blocked-title">{ready.title}.</span>
       {ready.body}
-      <a href="#/settings?section=passkeys">Check passkeys in Console Settings</a>
+      <a href="#/settings?section=passkeys">Open Your passkeys</a>
     </p>
   {/if}
   {#if keyNotice}
     <p class="key-notice" role="alert">
-      A passkey change this browser did not make: {keyChangeText(keyNotice)}, {fmtRelative(keyNotice.at, now)}.
+      This browser did not make this change: {keyChangeText(keyNotice)}, {fmtRelative(keyNotice.at, now)}.
       <a href={hrefTo("settings")}>Review it in Settings</a>.
     </p>
   {/if}
   {#each quarantined as k (k.credential_id)}
     <p class="quarantine" role="status">
-      A new passkey, {k.label}, is in quarantine until {fmtDateTime(k.active_from)}. If you did not add it,
+      A new key, {k.label}, works from {fmtDateTime(k.active_from)}. If you did not add it,
       <a href={hrefTo("settings")}>cancel it in Settings</a>.
     </p>
   {/each}

@@ -8,8 +8,9 @@ pseudolife-mcp-daemon container when it runs here.
 
 positional arguments:
   {setup,enrol-code,confirm,revoke,reset,list}
-    setup               guided: the Console's HTTPS name, the daemon's config
-                        and the first passkey (see `maintainer setup --help`)
+    setup               guided: the Console's address and your key, from
+                        wherever things were left; --replace for a lost key
+                        (see `maintainer setup --help`)
     enrol-code          print a one-time code for the first passkey
     confirm             activate the pending bootstrap passkey
     revoke              revoke one passkey

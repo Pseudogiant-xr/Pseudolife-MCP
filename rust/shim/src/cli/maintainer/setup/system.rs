@@ -1,9 +1,13 @@
 //! Bounded subprocess and HTTP seams for guided setup. No Python runtime.
-use super::{Error, Result};
+use super::{Error, Result, SETUP};
 use serde_json::Value;
 use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 
 pub(super) const CONTAINER: &str = "pseudolife-mcp-daemon";
+/// The daemon's port, in its container and by default on the host.
+pub(super) const PORT: u16 = 8765;
+/// Every daemon image and Compose file of this project sets it.
+const ENGINE_FILTER: &str = "label=org.pseudolife.engine";
 #[derive(Clone, Debug)]
 pub(super) enum Tier {
     Local,
@@ -151,7 +155,7 @@ pub(super) async fn tier(selected: Option<&str>) -> Result<Tier> {
                 return Err(scoped_refusal());
             }
             return Err(Error::refused(format!(
-                "the {CONTAINER} container is not running: start it first"
+                "the daemon is stopped. Start it with `docker start {CONTAINER}`, then run `{SETUP}` again"
             )));
         }
         return Ok(Tier::Docker(docker, container.into()));
@@ -163,13 +167,143 @@ pub(super) async fn tier(selected: Option<&str>) -> Result<Tier> {
         .to_lowercase()
         .contains("no such")
     {
-        return Ok(Tier::Local);
+        return other_daemons(docker).await;
     }
     Err(Error::refused(format!(
         "docker did not answer ({}), so whether the daemon is the {CONTAINER} container cannot be told: start Docker (or run this as a user who can use it) and run this again",
         output.detail()
     )))
 }
+/// No container has the usual name: take the one that is a daemon under
+/// another name, and never choose between two.
+async fn other_daemons(docker: OsString) -> Result<Tier> {
+    let command: Vec<OsString> = vec![
+        docker.clone(),
+        "ps".into(),
+        "--filter".into(),
+        ENGINE_FILTER.into(),
+        "--format".into(),
+        "{{.Names}}".into(),
+    ];
+    let output = run(&command, 60).await;
+    let names: Vec<&str> = output
+        .out
+        .lines()
+        .map(str::trim)
+        .filter(|name| output.code == 0 && !name.is_empty())
+        .collect();
+    match names.as_slice() {
+        [] => Ok(Tier::Local),
+        [name] => Ok(Tier::Docker(docker, (*name).into())),
+        names => Err(Error::refused(format!(
+            "more than one daemon runs on this computer. Run the line for yours:{}",
+            names
+                .iter()
+                .map(|name| format!("\n  {SETUP} --container {name}"))
+                .collect::<String>()
+        ))),
+    }
+}
+
+/// The host port the daemon's container publishes, else the usual one.
+pub(super) async fn published_port(tier: &Tier) -> u16 {
+    let Tier::Docker(docker, container) = tier else {
+        return PORT;
+    };
+    let mut command = scoped_inspect(docker, container, false);
+    let format = command.len() - 2;
+    command[format] = "{{json .NetworkSettings.Ports}}".into();
+    let output = run(&command, 60).await;
+    serde_json::from_str::<Value>(output.out.trim())
+        .ok()
+        .filter(|_| output.code == 0)
+        .and_then(|ports| host_port(&ports))
+        .unwrap_or(PORT)
+}
+
+/// `{"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "8765"}]}`.
+fn host_port(ports: &Value) -> Option<u16> {
+    ports[format!("{PORT}/tcp")]
+        .as_array()?
+        .iter()
+        .find_map(|binding| binding["HostPort"].as_str()?.parse().ok())
+}
+
+/// Nothing answers `/health`: the likely reason and the one next command.
+pub(super) fn no_daemon(tier: &Tier, port: u16, resume: &str) -> Error {
+    if let Tier::Docker(_, container) = tier {
+        return Error::refused(format!(
+            "the daemon ({container}) does not answer at http://127.0.0.1:{port}/health. If it was just started, wait a minute and run `{resume}` again; otherwise see `docker logs {container}`"
+        ));
+    }
+    let elsewhere = std::env::var("PSEUDOLIFE_MCP_DAEMON_URL")
+        .ok()
+        .and_then(|url| reqwest::Url::parse(&url).ok())
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .filter(|host| host != "localhost" && !host.starts_with("127.") && host != "[::1]");
+    Error::refused(match elsewhere {
+        Some(host) => format!(
+            "no daemon answers on this computer (http://127.0.0.1:{port}/health). This computer uses the daemon on {host}: run `{resume}` there"
+        ),
+        None => format!(
+            "no daemon answers on this computer (http://127.0.0.1:{port}/health). Run `{resume}` on the computer that runs the daemon; if that is this one, start the daemon first (or pass --port)"
+        ),
+    })
+}
+
+/// A one-time sign-in code for the link, as `pseudolife-mcp console` gets
+/// one: with this environment's bearer, else with the one the daemon's
+/// container was given. `None` when neither can: the person then signs in
+/// another way, and the key code still works. Only the code is taken from an
+/// answer, never an address.
+pub(super) async fn signin_code(tier: &Tier, port: u16) -> Option<String> {
+    let url = format!("http://127.0.0.1:{port}");
+    let token = crate::credentials::CredentialProvider::from_environment()
+        .ok()
+        .and_then(|provider| provider.snapshot().ok())
+        .and_then(|snapshot| snapshot.token().map(str::to_owned));
+    if let Some(token) = token {
+        let body = serde_json::json!({"origin": url}).to_string();
+        let reply = crate::cli::hook_http::call_json(
+            &url,
+            "/api/console/link",
+            Some(format!("Bearer {token}").as_bytes()),
+            Some(body.as_bytes()),
+            Duration::from_secs(10),
+            (Some(65_536), Some(65_536)),
+        )
+        .await;
+        if let Ok(reply) = reply
+            && reply.status == 200
+            && let Some(code) = link_code(&reply.body)
+        {
+            return Some(code);
+        }
+    }
+    if matches!(tier, Tier::Local) {
+        return None;
+    }
+    let output = run(
+        &command(tier, &["console", "--no-open", "--json"]).ok()?,
+        60,
+    )
+    .await;
+    (output.code == 0)
+        .then(|| link_code(output.out.trim().as_bytes()))
+        .flatten()
+}
+
+/// `{"code": "ABCD-EFGH-JKMN", ...}`, in the daemon's own alphabet.
+fn link_code(body: &[u8]) -> Option<String> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let code = value["code"].as_str()?;
+    (code.len() == 14
+        && code
+            .bytes()
+            .all(|b| b == b'-' || b.is_ascii_digit() || b.is_ascii_uppercase()))
+    .then(|| code.to_owned())
+}
+
 fn scoped_inspect(docker: &std::ffi::OsStr, container: &str, engine: bool) -> Vec<OsString> {
     let mut command = if engine {
         crate::pg::resolution::container_engine_inspect(docker)
@@ -302,15 +436,7 @@ pub(super) async fn running_name(port: u16) -> Option<(String, String)> {
     None
 }
 
-pub(super) fn setup_command(tier: &Tier) -> String {
-    super::setup_command(match tier {
-        Tier::Docker(_, container) => Some(container),
-        Tier::Local => None,
-    })
-}
-
-pub(super) async fn restart(tier: &Tier, port: u16) -> Result<()> {
-    let resume = setup_command(tier);
+pub(super) async fn restart(tier: &Tier, port: u16, resume: &str) -> Result<()> {
     let Tier::Docker(docker, container) = tier else {
         return Ok(());
     };
@@ -346,6 +472,30 @@ pub(super) async fn restart(tier: &Tier, port: u16) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_published_port_and_the_code_are_read_strictly() {
+        let ports = serde_json::json!({"8765/tcp": [{"HostIp": "127.0.0.1", "HostPort": "9001"}]});
+        assert_eq!(host_port(&ports), Some(9001));
+        for ports in [
+            serde_json::json!({"8765/tcp": null}),
+            serde_json::json!({"5432/tcp": [{"HostPort": "5433"}]}),
+            serde_json::json!(null),
+        ] {
+            assert_eq!(host_port(&ports), None);
+        }
+        assert_eq!(
+            link_code(br#"{"code":"ABCD-EFGH-JKMN","url":"https://elsewhere.example"}"#).as_deref(),
+            Some("ABCD-EFGH-JKMN")
+        );
+        for body in [
+            &br#"{"code":"ABCD-EFGH-JKMN&key=X"}"#[..],
+            br#"{"code":"abcd-efgh-jkmn"}"#,
+            br#"{"error":"unauthorized"}"#,
+            b"",
+        ] {
+            assert_eq!(link_code(body), None);
+        }
+    }
     #[test]
     fn timeout_output_fixture() {
         let name = "cli::maintainer::setup::system::tests::timeout_output_fixture";

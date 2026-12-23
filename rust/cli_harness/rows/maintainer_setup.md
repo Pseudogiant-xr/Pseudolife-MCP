@@ -55,6 +55,24 @@ the file untouched. Real terminal regressions passed both arms on Linux and Wind
 restores the terminal, and enrolment diagnostics retain their merged stream. All 30 live cases passed on Linux and Windows, including checks,
 fresh writes, restart failures and retries against all three engine labels.
 
+## One step at a time (24 December 2026, #2554)
+
+`setup` goes on wherever the keys were left, so these recordings moved on
+purpose: `--check` names a key that waits for its owner's answer, a stopped
+container is named with the command that starts it, the plan opens with a
+sentence, and a remembered `--port` stays in the command to run next. Every
+recorded case passes `--port`, so none asks Docker for the published port.
+`maintainer-setup-port` (record-time) turns the fixture daemon's per-arm port
+after `--port` into `{DAEMON_PORT}`, in this row only.
+
+`test_maintainer_setup_terminal.py` holds whole conversations in a real
+terminal (a pseudoterminal on POSIX, a console of its own on Windows, both
+through `_terminal_dialogue.py`): the link, a line typed before the question,
+yes, no, Enter, Ctrl-C and end of input, a key that waited for days, a
+container that restarts, another window that answers first, wrong codes, a newer
+link, `--replace` with one key and with several, no bearer on the host, and
+containers under other names. Ctrl-C no longer removes a new key: it waits.
+
 Validation after integration:
 
 ```text
