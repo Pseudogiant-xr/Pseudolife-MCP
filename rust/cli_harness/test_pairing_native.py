@@ -447,7 +447,7 @@ def test_nonpolicy_pg_setting_can_be_unset(candidate, tmp_path, bank, setting):
 @pytest.mark.parametrize("option", ["application_name", "connect_timeout", "client_encoding"])
 def test_nonpolicy_dsn_setting_can_be_removed(candidate, tmp_path, bank, option):
     env = environment(tmp_path)
-    env["PSEUDOLIFE_MCP_DATABASE_URL"] = _bank.url(bank) + "?" + option + "=fixture-private-secret"
+    env["PSEUDOLIFE_MCP_DATABASE_URL"] = _bank.redacted(_bank.url(bank) + "?" + option + "=fixture-private-secret")
     result = subprocess.run([candidate, "invite", "--list", "--json"], env=env,
                             cwd=tmp_path, input=b"", capture_output=True, timeout=20)
     assert_refusal(result, "remove " + option)
@@ -610,7 +610,7 @@ def test_implicit_pg_certificate_names_file_without_contents(candidate, tmp_path
 @pytest.mark.parametrize("option", ["sslcert", "sslkey", "sslcrl"])
 def test_unsupported_dsn_policy_keeps_required_policy(candidate, tmp_path, bank, option):
     env = environment(tmp_path)
-    env["PSEUDOLIFE_MCP_DATABASE_URL"] = _bank.url(bank) + "?" + option + "=fixture-private-secret"
+    env["PSEUDOLIFE_MCP_DATABASE_URL"] = _bank.redacted(_bank.url(bank) + "?" + option + "=fixture-private-secret")
     result = subprocess.run([candidate, "invite", "--list", "--json"], env=env,
                             cwd=tmp_path, input=b"", capture_output=True, timeout=20)
     assert_refusal(result, option)

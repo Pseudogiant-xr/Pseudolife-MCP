@@ -213,13 +213,17 @@ a whole number of days, default 90, and `0` keeps the log forever.
 
 `wake` caps the rings the daemon decides at send (schema v49; see
 [park records and the wake decision](#park-records-and-the-wake-decision)).
-A ring can start an unattended model turn, so every ring and Codex attention
-decision is bounded:
+A ring can start an unattended model turn, so rings and Codex attention
+decisions are limited. A lease grant rings for its one message; the caps in this
+section hold for the rest:
 
-- `per_recipient_per_hour` (20) counts every ring to one address. It is the
-  figure the Claude Code Stop hook already used.
+- `per_recipient_per_hour` (20) counts the rings to one address, except those
+  for a signed maintainer message, mail from the project's conductor or a
+  lease grant. It is the figure the Claude Code Stop hook already used; the
+  hook's own limit counts every wake.
 - `urgent_per_sender_per_hour` (6) bounds the `urgent` flag.
-- `nightly_total` (200) is a rolling day of rings across the bank.
+- `nightly_total` (200) is a rolling day of rings across the bank, with the
+  same exceptions.
 - `fan_out_stagger_seconds` (30) spaces the rings from one sender's burst.
 - `active_seconds` (60) is the window in which a recipient's own last board
   action makes ordinary mail `hinted` rather than rung.
@@ -235,8 +239,10 @@ sessions plus five individual follow-ups per hour. Explicit settings are
 preserved (see [Reopening a done park](#reopening-a-done-park)). Unparked
 Codex urgency takes capped attention first, with unknown host turn state.
 
-The values are whole numbers; a cap of 0 rings nobody (or never honours
-`urgent`), and `active_seconds` is at least 1. Over a cap the send answers
+The values are whole numbers; a cap of 0 stops the rings it counts (or never
+honours `urgent`), and `active_seconds` is at least 1. So with `nightly_total: 0`
+a signed maintainer message, the project's conductor and a lease grant still
+ring. Over a cap the send answers
 `capped` with the cap's name. A ring the board carries through T3 Code also
 passes a fixed cap of 12 notices an hour per session and per T3 thread
 (`capped`, reason `host_cap`; see [Sessions run in T3 Code](#sessions-run-in-t3-code)).
@@ -248,7 +254,8 @@ does nothing; it is no longer reported on `/health` or by `pseudolife-mcp
 doctor`.
 
 Wake is on by default and policy-gated (maintainer decision, 2026-09-28), so
-the caps are the guarantee, not the usual rate. `/health` reports the caps in
+the caps, with the exceptions above, are the guarantee, not the usual rate.
+`/health` reports the caps in
 force, and `pseudolife-mcp doctor` prints them beside each registered
 client's wake path: `stop_hook` for Claude Code, `doorbell` for Codex. Each
 path reads:
@@ -623,9 +630,11 @@ MCP can start a turn in a session that has gone idle, so the host has to.
 `pseudolife-mcp wait-mail` gives the host something to wake on: it blocks until
 the daemon rings this session for mail nothing has shown yet, prints the mail
 and exits. Plain mail never ends the wait (maintainer decision 2026-10-02):
-the daemon rings a parked session for mail that clears its need, or any
-idle session for `urgent` mail ([the wake decision](#park-records-and-the-wake-decision)),
-so park before you wait.
+the daemon rings a parked session for mail that clears its need, any
+idle session for `urgent` mail, and either for a signed maintainer message, mail
+from the project's conductor or a lease granted to it
+([the wake decision](#park-records-and-the-wake-decision)), so park before you
+wait.
 
 ```sh
 pseudolife-mcp wait-mail [--session-id ID | --digest PATH] [--timeout SECONDS] [--interval SECONDS]
@@ -1160,11 +1169,13 @@ it, and `action="release"` frees it or leaves its queue. `coordinator:<project>`
 says who is coordinating, for peers to read; it grants nothing, since any
 session can claim it (the operator's `conductor:` grant does). A `claim:` lease lasts
 a day between renewals, any other an hour. A claim is advisory: it tells peers,
-it blocks no edit. A queued session is not told when its turn comes: it sees
-the grant the next time it lists or claims, and must renew within the same
-300 s window. `memory_agents(action="list")` carries the held and queued leases
-(resource leases before claims, and `leases_truncated` when the page cut some
-off), and `memory_agents(action="update", status=..., expect=SECONDS)` gives a
+it blocks no edit. A queued session is told when its turn comes: the daemon
+sends it one message per grant, which rings it if it has a live wake path. It
+must renew within 300 s of the grant, or within its `ttl` if that is shorter.
+`memory_agents(action="list")` carries
+the held and queued leases (resource leases before claims, and
+`leases_truncated` when the page cut some off), and
+`memory_agents(action="update", status=..., expect=SECONDS)` gives a
 status an expected duration: past it the peer list marks the row
 `status_overdue`. Over REST these are the coordination actions `lease`
 (acquire, renew, or queue once), `release`, and `leases`, a listing that needs
@@ -1620,6 +1631,14 @@ the page), `confirm <prefix>` accepts the key whose ID begins so, `revoke
 <prefix>` removes one, `reset` removes every key and allows a first one again,
 and `list` shows them all. The API keeps `POST /api/maintainer/revoke`, which
 a key signs to remove itself; the page does not use it.
+
+If the approving key is removed before the new one is made, its approval counts
+for nothing and the new key is refused; a key it added earlier stays. A removed
+passkey cannot be enrolled in the same bank again, not even after `reset`: make
+a new one, on the same device if you like. (Restoring an older backup undoes a
+removal, see [Maintainer passkeys across a
+restore](coordination-recovery.md#maintainer-passkeys-across-a-restore).)
+
 An Ed25519 key of small order, a degenerate key no authenticator generates
 that would verify a forged signature over any message, is refused at
 enrolment and at every signature (`cose_key` in the daemon log), so such a
@@ -1919,8 +1938,10 @@ It is on by default since 2026-09-28 (before that, opt-in with
 coordination adapter is up (on by default with a bearer token, off with
 `PSEUDOLIFE_AGENT_COORDINATION=0`, which stays the master off switch). It
 rings only when the daemon decides a message should wake the task: the task
-is parked with a declared need and the message plausibly clears it, or an
-unparked task receives capped urgent mail with turn state unknown (see the
+is parked with a declared need and the message plausibly clears it, an
+unparked task receives capped urgent mail with turn state unknown, or the
+message is a signed one from the maintainer, from the project's conductor or
+says that a lease was granted to the task (see the
 `wake` caps under [Experimental agent coordination](#experimental-agent-coordination)).
 Set these in the Pseudolife MCP server's environment, next to
 `PSEUDOLIFE_AGENT_COORDINATION`, to turn it off or to name the CLI:
@@ -3504,7 +3525,9 @@ while you are away, in whatever permission mode the session runs; peer text
 still cannot grant approval. That is why wake is policy-gated: the daemon
 rings a session only while it is parked with a declared need that the message
 plausibly clears (the sender is the one it named, the message is tagged
-`clears=<need>`, or the sender set `urgent`), and never for chatter. Every
+`clears=<need>`, or the sender set `urgent`), and never for chatter. Only a
+signed maintainer message, mail from the project's conductor and a lease granted
+to the session ring it without that. Every
 wake spends tokens, and two sessions can keep waking each other, so wakes are
 also capped (below, and by the daemon's `wake` caps under
 [Experimental agent coordination](#experimental-agent-coordination)).
@@ -5229,7 +5252,9 @@ pair together and copy it off-disk.
 Options:
 
 - `--keep-days` defaults to 7. Docker rotation keeps or removes a dump and
-  its state archive together and always keeps the newest three pairs.
+  its state archive together and always keeps the newest three pairs, so 0
+  leaves those three. 0 does not mean "never delete": to keep every backup,
+  pass a large number such as `36500`.
 - For nonstandard names, pass `--container <postgres>` and
   `--daemon-container <daemon>`.
 - `--db`, `--user` and `--db-port` override the database identity
@@ -5492,6 +5517,14 @@ hour a daylight-saving change repeats) is refused with `a backup stamped
 <time> already exists in <directory>` and keeps nothing. Retry a second
 later, or give concurrent backups separate `--out` directories.
 
+**Rotation.** Each run removes this command's own files in the backup
+directory once they are older than `--keep-days` (default 7), and never the
+files it has just written. `--keep-days 0` therefore removes every earlier
+backup and keeps only the new one; to keep every backup, pass a large number
+such as `36500`. A negative number is refused before anything is written, also
+for a Docker bank. A run without a database rotates state archives only and
+leaves earlier dumps alone.
+
 **Permissions.** On Linux and macOS both files are created owner-only
 (`0600`), and a backup directory the run creates is `0700`; an existing
 directory keeps its mode.
@@ -5505,16 +5538,26 @@ the daemon's `config.yaml`, graph snapshots and any pre-v57 ChromaDB
 document store live only in that volume (the cortex, and ingested
 documents since v57, are in Postgres).
 
+- **Rotation.** `-KeepDays` / `--keep-days` (default 7) removes older
+  backups, never the files the run has just written. `-KeepDays 0` removes
+  every earlier backup; `--keep-days 0` in `backup.sh` counts whole days, so
+  it spares those less than a day old. To keep every backup, pass a large
+  number such as `36500`. A negative number is refused.
 - **Mirror.** An optional off-disk mirror via `PSEUDOLIFE_BACKUP_MIRROR`
   carries both artifacts. `PSEUDOLIFE_BACKUP_MIRROR_KEEP=N` (or
   `-MirrorKeep` / `--mirror-keep`) caps the mirror at the newest N files
-  per kind, which is handy for cloud-synced folders.
+  per kind by name, which is handy for cloud-synced folders. The complete
+  copy a run has just made always stays: beside N dumps with a tag in their
+  name (such as a migration's `pg18cut`), which sort above a date, the mirror
+  holds one more than N until you move or delete such a dump.
 - **Rehearsal.** The matching `restore` script rehearses the newest backup
   into a scratch database by default (never touching the live bank) and
   only replaces the live bank with an explicit `-Apply` / `--apply`. Add
   `-StateArchive <pseudolife_state-*.tgz>` / `--state-archive` to also
   restore the state volume (opt-in, so a DB-only restore never clobbers
-  current state).
+  current state). A rehearsal and a real restore both read the state archive
+  to its end first and stop if it is damaged. The safety backup a real
+  restore takes removes no older backup, whatever its age.
 
 Each dump also gets a `pseudolife_manifest-<stamp>.json` beside it: the
 per-table row counts, read from the dump itself. The manifests drive a

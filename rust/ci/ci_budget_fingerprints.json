@@ -6,7 +6,7 @@
       "guards": "cf7e8ec572040dd2",
       "scope": "1838726fac699c97",
       "test": "6d3685c5e2e74096",
-      "test-lite-macos": "a30da3e21e210d73",
+      "test-lite-macos": "37de320192f2bd1e",
       "test-lite-windows": "99f1e9287cd4b6f2"
     },
     "codeql.yml": {
@@ -16,7 +16,7 @@
       "candidate": "f10a1c2e97ed30d3",
       "candidate-harness": "94f7500db59b1142",
       "daemon-image": "a8cb2b02f923763f",
-      "fixtures": "8605d730b4b1879e",
+      "fixtures": "b360efdce41db641",
       "parity": "c428e1b1e849620d",
       "parity-checks": "40d3542c66db518d",
       "parity-pool": "01797f659d40450f",
