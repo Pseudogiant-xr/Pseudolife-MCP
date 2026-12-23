@@ -32,7 +32,8 @@ python ops/prune_worktrees.py --mine --cache-dir <dir> --apply
 - Every worktree check below applies except the grace period. A cache dir
   has no age check. Instead, no running process may name it on its command
   line. Where the process list cannot be read whole, only the processes
-  that can be seen count, and the output says so.
+  that can be seen count, and the output says that the process check was
+  unavailable.
 - Any failed check refuses the whole run, names the reason and changes
   nothing. The cache dir is refused, too, when it is or contains a
   configured cache root, contains a worktree, sits inside another

@@ -660,6 +660,7 @@ def test_owner_mode_process_check_unavailable_is_skipped(env, monkeypatch):
     wt = env.add("mine", age=False)
     cache = env.cache("mine-target", age=False)
     monkeypatch.setattr(prune, "list_processes", lambda: None)
+    monkeypatch.setattr(prune, "visible_processes", lambda: None)
     monkeypatch.chdir(wt)
     rc, out = run(env, "--mine", "--cache-dir", str(cache), "--apply", roots=False)
     assert rc == 0, out
