@@ -89,10 +89,10 @@
    "utc_offset": 39600,
    "exit": 2,
    "stdout": "",
-   "stderr": "Y29ubmVjdDogLS1jbGllbnQgdGFrZXMgY2xhdWRlLWNvZGUsIGNvZGV4LCBjbGF1ZGUtZGVza3RvcCwgZ2VtaW5pIG9yIGFsbCAoZ290ICdjbGF1ZGUtY29kZSxjdXJzb3InKQ0K",
+   "stderr": "Y29ubmVjdDogLS1jbGllbnQgdGFrZXMgY2xhdWRlLWNvZGUsIGNvZGV4LCBjbGF1ZGUtZGVza3RvcCwgZ2VtaW5pLCBhbnRpZ3Jhdml0eSBvciBhbGwgKGdvdCAnY2xhdWRlLWNvZGUsY3Vyc29yJykNCg==",
    "window": [
-    1791584776.5541387,
-    1791584776.6714888
+    1797996822.0561473,
+    1797996823.0827792
    ],
    "requests": [
     {
@@ -104,7 +104,7 @@
      "body": ""
     }
    ],
-   "fixture_url": "http://127.0.0.1:65051",
+   "fixture_url": "http://127.0.0.1:52239",
    "db": {
     "windows_acl": {}
    },
@@ -4612,6 +4612,12 @@
    "rust_tree": "clean",
    "platform": "windows",
    "candidate_sha256": "080d14faf250581202ec8f4c67adcabdd6e31944d56c736df6c74d73724bf5fb"
+  },
+  "bad-client": {
+   "commit": "300dfd06c385ff3e05cbeabd2e1d245c5febcff0",
+   "rust_tree": "clean",
+   "platform": "windows",
+   "candidate_sha256": "f3e4c0f517f247ca5c80bbd9fffb2847e35f53babf1c890b73c0060fa8272afb"
   },
   "board-authentication_required": {
    "commit": "562ef5bab916a283ec9b63961c1314362f24504c",

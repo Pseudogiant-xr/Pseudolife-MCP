@@ -1,6 +1,6 @@
 //! `pseudolife-mcp connect`: re-point this machine's existing client
 //! registrations (Claude Code with its settings copy, Codex through its own
-//! app-server, Claude Desktop, Gemini CLI) and a Windows User-scope daemon
+//! app-server, Claude Desktop, Gemini CLI, Google Antigravity) and a Windows User-scope daemon
 //! URL and the unattended-update schedules at a daemon, after an
 //! unauthenticated health probe, a plan, a confirmation at a terminal, and
 //! verification of every credential against the target; writes are all or
@@ -25,6 +25,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod antigravity;
 mod args;
 mod codex;
 mod discover;
@@ -100,7 +101,13 @@ const DESKTOP_SERVER: &str = "pseudolife-desktop";
 const DEFAULT_URL: &str = "http://127.0.0.1:8765";
 /// The token file a pairing run names before the daemon names its principal.
 const PAIRED_TOKEN_FILE: &str = "~/.pseudolife-mcp/<principal>.token (name from the daemon)";
-const CLIENTS: [&str; 4] = ["claude-code", "codex", "claude-desktop", "gemini"];
+const CLIENTS: [&str; 5] = [
+    "claude-code",
+    "codex",
+    "claude-desktop",
+    "gemini",
+    antigravity::CLIENT,
+];
 
 const EXIT_OK: u8 = 0;
 const EXIT_FAILED: u8 = 1;
@@ -147,6 +154,9 @@ struct Report {
     error: Option<String>,
     /// `--code`/`--read-code`: the redeemed pairing, after the other keys.
     pairing: Option<J>,
+    /// Google Antigravity's entry is all this run had left to do and did
+    /// not do; its row says why. `move` reads it.
+    only_antigravity_left: bool,
     /// A stdout write or flush failed: the run carries on, and the final
     /// status becomes `EXIT_STDOUT_REFUSED`.
     stdout_refused: Cell<bool>,
@@ -163,6 +173,7 @@ impl Report {
             rows: Vec::new(),
             verification: Vec::new(),
             pairing: None,
+            only_antigravity_left: false,
             warnings: Vec::new(),
             notes: Vec::new(),
             restart: None,
@@ -238,6 +249,9 @@ impl Report {
             ];
             if let Some(pairing) = &self.pairing {
                 data.push(("pairing".into(), pairing.clone()));
+            }
+            if self.only_antigravity_left {
+                data.push(("only_antigravity_left".into(), J::Bool(true)));
             }
             self.out(&pyjson::dumps(&J::Dict(data), true));
         }
@@ -447,7 +461,40 @@ fn check_token_file(value: &str) -> Result<String, String> {
     Ok(token)
 }
 
-/// `connect_cli.verify`: `(results, warnings)` or the first refusal.
+/// One credential against the target: what it was accepted for, and the
+/// board's warning if there is one.
+async fn verify_one(
+    ctx: &Ctx,
+    credential: &Cred,
+    shown: String,
+    token: Option<&str>,
+) -> Result<(J, Option<String>), String> {
+    if let Some(token) = token {
+        net::verify_credential(&ctx.url, &shown, token).await?;
+    }
+    let tools = net::handshake(&ctx.url, credential).await.map_err(|error| {
+        format!(
+            "the MCP handshake with {shown} failed ({error}); check the daemon's MCP access and compare daemon and shim versions"
+        )
+    })?;
+    let board = net::board_line(&ctx.url, token).await;
+    let warning = (!board.starts_with("on")).then(|| {
+        format!(
+            "the agent board for {shown}: {board}. Memory works without the board; {BOARD_HINT}"
+        )
+    });
+    Ok((
+        J::Dict(vec![
+            ("credential".into(), J::Str(shown)),
+            ("tools".into(), J::Int(tools.to_string())),
+            ("board".into(), J::Str(board)),
+        ]),
+        warning,
+    ))
+}
+
+/// `connect_cli.verify`: `(results, warnings)` or the first refusal. The
+/// token file only Google Antigravity's entry names is not in it (`check_own`).
 async fn verify(ctx: &Ctx, rows: &[Row], auth: bool) -> Result<(Vec<J>, Vec<String>), String> {
     let mut credentials: Vec<(Cred, String)> = Vec::new();
     for row in rows {
@@ -479,7 +526,19 @@ async fn verify(ctx: &Ctx, rows: &[Row], auth: bool) -> Result<(Vec<J>, Vec<Stri
             ));
         }
     }
-    if credentials.is_empty() {
+    let own = rows.iter().any(|row| {
+        row.antigravity
+            .as_ref()
+            .is_some_and(|plan| plan.has_token())
+    });
+    // Its token is checked apart (`check_antigravity`). Other registrations
+    // that send none are still checked with none.
+    let others = rows.iter().any(|row| {
+        row.client != antigravity::CLIENT
+            && matches!(row.state, "current" | "change")
+            && row.credential.is_some()
+    });
+    if credentials.is_empty() && (others || !own) {
         credentials.push((Cred::None, "no credential".to_owned()));
     }
     let mut results = Vec::new();
@@ -498,27 +557,39 @@ async fn verify(ctx: &Ctx, rows: &[Row], auth: bool) -> Result<(Vec<J>, Vec<Stri
             }
             Cred::None => None,
         };
-        if let Some(token) = &token {
-            net::verify_credential(&ctx.url, &shown, token).await?;
-        }
-        let tools = net::handshake(&ctx.url, &credential).await.map_err(|error| {
-            format!(
-                "the MCP handshake with {shown} failed ({error}); check the daemon's MCP access and compare daemon and shim versions"
-            )
-        })?;
-        let board = net::board_line(&ctx.url, token.as_deref()).await;
-        if !board.starts_with("on") {
-            warnings.push(format!(
-                "the agent board for {shown}: {board}. Memory works without the board; {BOARD_HINT}"
-            ));
-        }
-        results.push(J::Dict(vec![
-            ("credential".into(), J::Str(shown)),
-            ("tools".into(), J::Int(tools.to_string())),
-            ("board".into(), J::Str(board)),
-        ]));
+        let (result, warning) = verify_one(ctx, &credential, shown, token.as_deref()).await?;
+        results.push(result);
+        warnings.extend(warning);
     }
     Ok((results, warnings))
+}
+
+/// Google Antigravity's token against the target: the token it accepted, with
+/// its result and warning. Apart from `verify`, because a refusal here must
+/// not stop the other clients.
+async fn check_antigravity(
+    ctx: &Ctx,
+    plan: &antigravity::Plan,
+) -> Result<(String, J, Option<String>), String> {
+    let (file, token) = plan.token()?;
+    let shown = shown_credential(&Cred::File(file), "");
+    // Both requests send what was read once: the file may change meanwhile.
+    let credential = Cred::Literal(token.clone());
+    let (result, warning) = verify_one(ctx, &credential, shown, Some(&token)).await?;
+    Ok((token, result, warning))
+}
+
+/// Add Google Antigravity's row after the other clients' rows. It is decided
+/// from theirs, and from whether the target needs a token.
+fn add_antigravity(ctx: &Ctx, rows: &mut Vec<Row>, needs_token: bool) -> Result<(), Refusal> {
+    if let Some(row) = antigravity::row(ctx, rows, needs_token)? {
+        let index = rows
+            .iter()
+            .rposition(|row| CLIENTS.contains(&row.client))
+            .map_or(0, |last| last + 1);
+        rows.insert(index, row);
+    }
+    Ok(())
 }
 
 struct Step {
@@ -842,11 +913,13 @@ fn apply_user_env(
     }
 }
 
-/// Some client file was re-pointed (a JSON registration or Codex), so a
+/// Some client file was re-pointed (a registration, or Codex's), so a
 /// later failure says the registrations already name the new daemon.
 fn files_moved(rows: &[Row]) -> bool {
-    rows.iter()
-        .any(|row| row.state == "change" && (row.json.is_some() || row.codex.is_some()))
+    rows.iter().any(|row| {
+        row.state == "change"
+            && (row.json.is_some() || row.codex.is_some() || row.antigravity.is_some())
+    })
 }
 
 /// Discovery with the Codex rows, read from Codex's app-server when Codex
@@ -888,6 +961,17 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
                 format!(
                     "the daemon URL given ({shown}) is not an http(s) origin: give one such as http://100.64.0.2:8765, with no path, query, fragment or credentials"
                 ),
+            ));
+        }
+    };
+    let leaving = match args.leaving.as_deref().map(url::validated).transpose()? {
+        None => None,
+        Some(Ok(url)) => Some(url),
+        Some(Err(())) => {
+            return Ok(Report::new(args.json).fail(
+                EXIT_USAGE,
+                "--leaving takes the http(s) origin the bank moved away from, such as http://127.0.0.1:8765"
+                    .to_owned(),
             ));
         }
     };
@@ -980,6 +1064,10 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             .clone()
             .or_else(|| pairing.then(|| PAIRED_TOKEN_FILE.to_owned())),
         clients: selected.clone(),
+        antigravity_named: client_value
+            .split(',')
+            .any(|name| pyjson::py_strip(name) == antigravity::CLIENT),
+        leaving,
         layout: paths::layout()?,
     };
     let mut rows = discover_rows(&ctx).await?;
@@ -1054,6 +1142,12 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         _ => "unknown".to_owned(),
     };
 
+    let auth_required = auth != Some(J::Bool(false));
+    add_antigravity(&ctx, &mut rows, auth_required)?;
+    if !args.dry_run {
+        tokens_sendable(&rows, token_file.as_deref())?;
+    }
+
     // ---- report the plan before any mutation ----
     report.daemon = Some((version.unwrap_or(J::Null), auth.clone().unwrap_or(J::Null)));
     if remote
@@ -1091,7 +1185,7 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         sharing.dedup();
         if sharing.len() > 1
             && !report.warn(format!(
-                "{} clients ({}) will share one principal through this pairing code; invite one name per client (`pseudolife-mcp invite <name>` on the daemon host, then one `connect --code` per client with --client) to keep their writes apart",
+                "{} clients ({}) will share one principal through this pairing code; invite one name per client (`pseudolife-mcp invite <new name>` on the daemon host, then one `connect --code` per client with --client) to keep their writes apart",
                 sharing.len(),
                 sharing.join(", ")
             ))
@@ -1108,7 +1202,15 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         .iter()
         .any(|row| client_row(row, &["current", "change"]))
     {
-        let names = selected.join(", ");
+        // A machine without Google Antigravity is not told about it.
+        let names = selected
+            .iter()
+            .copied()
+            .filter(|name| {
+                *name != antigravity::CLIENT || rows.iter().any(|row| row.client == *name)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         if rows.iter().any(|row| client_row(row, &["manual"])) {
             return Ok(report.fail(
                 EXIT_NOTHING,
@@ -1207,10 +1309,27 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
     if let Some(code) = &code {
         // The paired file is never in `created`, so no failure below removes
         // the only copy of a token the daemon now accepts.
+        // What this run is limited to, for the retry a lost reply asks for.
+        let mut selection = String::new();
+        if args.client.is_some() {
+            // `all` stays `all`: a list that names Antigravity would also
+            // take an entry along that this run was not to move.
+            let named = if ctx.antigravity_named || selected.len() < CLIENTS.len() {
+                selected.join(",")
+            } else {
+                "all".to_owned()
+            };
+            selection.push_str(&format!(" --client {named}"));
+        }
+        if let Some(leaving) = &ctx.leaving {
+            let leaving = crate::cli::installer::antigravity::argument(leaving);
+            selection.push_str(&format!(" --leaving {leaving}"));
+        }
         let paired = match crate::cli::pairing::redeem_for_connect(
             &url,
             code,
             token_file.as_deref(),
+            &selection,
         )
         .await
         {
@@ -1262,7 +1381,11 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
                 .unwrap_or_else(|| "a principal whose name could not be used".to_owned())
         ));
         ctx.token_file = Some(paired_file);
-        rows = match discover_rows(&ctx).await {
+        let again = discover_rows(&ctx).await.and_then(|mut rows| {
+            add_antigravity(&ctx, &mut rows, auth_required)?;
+            Ok(rows)
+        });
+        rows = match again {
             Ok(rows) => rows,
             Err(_) => {
                 return Ok(report.fail(
@@ -1274,9 +1397,19 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         report.rows = rows.iter().map(Row::public).collect();
     }
 
+    let at = rows
+        .iter()
+        .position(|row| row.state == "change" && row.antigravity.is_some());
+    let mut antigravity_left: Option<String> = None;
+    if let Some(plan) = at.and_then(|at| rows[at].antigravity.as_mut())
+        && let Err(cause) = plan.stage()
+    {
+        antigravity_left = Some(plan.left(&ctx, &cause));
+    }
+    let mut antigravity_token = None;
+
     // ---- verify every credential against the target ----
-    let auth_required = auth != Some(J::Bool(false));
-    let (results, warnings) = match verify(&ctx, &rows, auth_required).await {
+    let (mut results, mut warnings) = match verify(&ctx, &rows, auth_required).await {
         Ok(found) => found,
         Err(failure) => {
             for path in &created {
@@ -1288,6 +1421,50 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             ));
         }
     };
+    // Google Antigravity's token, whose refusal leaves only its entry.
+    if let Some(at) = at
+        && antigravity_left.is_none()
+        && let Some(plan) = rows[at]
+            .antigravity
+            .as_ref()
+            .filter(|plan| plan.has_token())
+    {
+        match check_antigravity(&ctx, plan).await {
+            Ok((token, result, warning)) => {
+                antigravity_token = Some(token);
+                // Another client may have been checked with the same file.
+                if !results.contains(&result) {
+                    results.push(result);
+                    warnings.extend(warning);
+                }
+            }
+            Err(cause) => antigravity_left = Some(plan.left(&ctx, &cause)),
+        }
+    }
+    if antigravity_left.is_none()
+        && let Some(plan) = at.and_then(|at| rows[at].antigravity.as_mut())
+        && let Err(cause) = plan.accept(antigravity_token.as_deref())
+    {
+        antigravity_left = Some(plan.left(&ctx, &cause));
+    }
+    if changes == 1
+        && let (Some(at), Some(line)) = (at, &antigravity_left)
+    {
+        rows[at].leave(line);
+        report.rows = rows.iter().map(Row::public).collect();
+        report.only_antigravity_left = true;
+        // A token typed for this entry stays where it was put. The file may be
+        // somebody else's by now, so nobody is told to remove it.
+        let typed = if created.is_empty() {
+            ""
+        } else {
+            ". The next --read-token needs a file name that is not in use yet"
+        };
+        return Ok(report.fail(
+            EXIT_REFUSED,
+            format!("{line}. No registration was written.{typed}{kept}"),
+        ));
+    }
     report.verification = results.clone();
     for line in warnings {
         if !report.warn(line) {
@@ -1295,6 +1472,18 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             // this run created stays.
             return Ok(EXIT_STDERR_REFUSED);
         }
+    }
+
+    // Antigravity comes last, and nothing is remembered between runs: this
+    // line is what finishes a run that is stopped before that.
+    if changes > 1
+        && antigravity_left.is_none()
+        && let Some(plan) = at.and_then(|at| rows[at].antigravity.as_ref())
+    {
+        report.say(&format!(
+            "  Google Antigravity is written last. If this run is stopped before that: {}",
+            plan.command(&ctx)
+        ));
     }
 
     // ---- apply, all or nothing ----
@@ -1349,6 +1538,32 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
         }
     }
 
+    // ---- Google Antigravity's entry, once the others stand ----
+    let mut late_failures = Vec::new();
+    if let Some(at) = at {
+        let plan = rows[at].antigravity.as_ref().expect("its change row");
+        if antigravity_left.is_none() {
+            match plan.apply(antigravity_token.as_deref()) {
+                Ok(backup) => rows[at].backup = backup.as_deref().map(show),
+                Err(cause) => antigravity_left = Some(plan.left(&ctx, &cause)),
+            }
+        }
+        if let Some(line) = &antigravity_left {
+            rows[at].leave(line);
+            if changes == 1 {
+                // Nothing else was to be written. A token file this run
+                // created stays: the command above names it.
+                report.rows = rows.iter().map(Row::public).collect();
+                report.only_antigravity_left = true;
+                return Ok(report.fail(
+                    EXIT_FAILED,
+                    format!("{line}. Nothing else was written.{kept}"),
+                ));
+            }
+            late_failures.push(line.clone());
+        }
+    }
+
     // ---- report and check ----
     report.rows = rows.iter().map(Row::public).collect();
     for row in &rows {
@@ -1374,7 +1589,6 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
     // schedules, after the registrations ----
     // A failure here leaves the registrations re-pointed: the restart notes
     // and the post-apply check still run, then the run ends with every one.
-    let mut late_failures = Vec::new();
     match apply_user_env(&rows, &url, user_env::backend().as_ref()) {
         Ok(Some(line)) => report.note(line),
         Ok(None) => {}
@@ -1416,13 +1630,45 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
                 .to_owned(),
         );
     }
+    if rows
+        .iter()
+        .any(|row| row.state == "change" && row.antigravity.is_some())
+    {
+        report.note(
+            "restart Google Antigravity: it keeps the old daemon until its MCP servers start again"
+                .to_owned(),
+        );
+    }
     report.note(format!(
         "the agent board keys each session's address by the daemon URL, so sessions get new addresses on {url}; the old state stays in place, and peers see this machine's sessions under the new ones"
     ));
-    let pending: Vec<String> = match discover_rows(&ctx).await {
+    // The files are read last: that is how the run leaves them.
+    let after = net::probe_health(&url).await.unwrap_or(None);
+    let again = discover_rows(&ctx).await.and_then(|mut rows| {
+        add_antigravity(&ctx, &mut rows, auth_required)?;
+        Ok(rows)
+    });
+    // The entry this run wrote must still be there and usable: Antigravity
+    // saves the file itself, and what is there now is its user's to look at.
+    if antigravity_left.is_none()
+        && let Some(at) = at
+        && let Some(line) = rows[at]
+            .antigravity
+            .as_ref()
+            .and_then(|plan| plan.disturbed(&ctx))
+    {
+        rows[at].leave(&line);
+        report.rows = rows.iter().map(Row::public).collect();
+        late_failures.push(line.clone());
+        antigravity_left = Some(line);
+    }
+    let pending: Vec<String> = match again {
         Ok(again) => again
             .iter()
             .filter(|row| CLIENTS.contains(&row.client) && row.state == "change")
+            // For an entry this run was to write, its own look above has the
+            // last word: the file it was copied from may have changed since.
+            .filter(|row| row.client != antigravity::CLIENT || at.is_none())
             .map(|row| {
                 format!(
                     "{} {} ({})",
@@ -1434,7 +1680,6 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             .collect(),
         Err(_) => vec!["the post-apply re-read".to_owned()],
     };
-    let after = net::probe_health(&url).await.unwrap_or(None);
     if !pending.is_empty() || !health_ok(&after) {
         let what = if pending.is_empty() {
             format!("the daemon at {url} stopped answering /health")
@@ -1452,6 +1697,7 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             .to_owned(),
     );
     if !late_failures.is_empty() {
+        report.only_antigravity_left = antigravity_left.is_some() && late_failures.len() == 1;
         return Ok(report.fail(EXIT_UNVERIFIED, late_failures.join(". Also: ")));
     }
     Ok(report.finish(EXIT_OK))
@@ -1516,6 +1762,10 @@ mod tests {
         );
         assert!(clients("all,codex").is_none());
         assert!(clients("cursor").is_none());
+        assert_eq!(
+            clients("antigravity,gemini").unwrap(),
+            ["gemini", "antigravity"]
+        );
         assert_eq!(places(1), "1 place needs");
         assert_eq!(places(2), "2 places need");
     }

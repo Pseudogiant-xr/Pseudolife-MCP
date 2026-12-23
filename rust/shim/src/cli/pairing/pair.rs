@@ -303,10 +303,12 @@ fn display(path: &Path) -> Result<String, Refusal> {
     path.to_str().map(str::to_owned).ok_or(Refusal::new("the --token-file destination is not valid Unicode; choose a Unicode path for the token file"))
 }
 
-const KEPT: &str = "{path} is kept: the code may already be spent, and this file is the only copy of a token the daemon may now accept. Re-run `pseudolife-mcp connect <url> --token-file {path}` once the daemon answers; delete the file only if the operator re-invites this machine";
-
-fn kept(path: &str) -> String {
-    KEPT.replace("{path}", path)
+/// `selection` is what the user's own `connect` was limited to, each option
+/// with a space before it: without it the retry would change every client.
+fn kept(path: &str, selection: &str) -> String {
+    format!(
+        "{path} is kept: the code may already be spent, and this file is the only copy of a token the daemon may now accept. Re-run `pseudolife-mcp connect <url>{selection} --token-file {path}` once the daemon answers; delete the file only if the operator re-invites this machine"
+    )
 }
 
 /// `_text`: a printable string of 1..=128 characters from the daemon.
@@ -341,9 +343,10 @@ pub(super) async fn redeem_for_connect(
     url: &str,
     code: &str,
     token_file: Option<&str>,
+    selection: &str,
 ) -> Result<serde_json::Value, ()> {
     let (target, bank_directory) = resolve_target(token_file).map_err(|_| ())?;
-    let report = redeem(url, code, target, bank_directory.as_deref())
+    let report = redeem(url, code, target, bank_directory.as_deref(), selection)
         .await
         .map_err(|_| ())?;
     serde_json::from_str(&pyjson::dumps_line(&report.json())).map_err(|_| ())
@@ -433,7 +436,7 @@ async fn run_inner(arguments: &[String]) -> Result<u8, Refusal> {
             Some(&url),
         ));
     };
-    let mut report = redeem(&url, &code, target, bank_directory.as_deref()).await?;
+    let mut report = redeem(&url, &code, target, bank_directory.as_deref(), "").await?;
     if remote && url.starts_with("http://") {
         report.warnings.insert(0, format!("WARNING: {url} is plain HTTP: the link itself is unencrypted, so it must be a private network such as a tailnet, or a TLS reverse proxy must front the daemon."));
     }
@@ -446,6 +449,7 @@ async fn redeem(
     code: &str,
     mut target: PathBuf,
     bank_directory: Option<&Path>,
+    selection: &str,
 ) -> Result<Report, Refusal> {
     let report = Report::new(Some(url));
     let shown = display(&target)?;
@@ -545,7 +549,7 @@ async fn redeem(
         if uncertain && (300..500).contains(&status) {
             let error = format!(
                 "the daemon then answered HTTP {status}, after an attempt whose answer was lost. {}",
-                kept(&shown)
+                kept(&shown, selection)
             );
             return Ok(report.done("unknown", EXIT_UNKNOWN, Some(error)));
         }
@@ -577,7 +581,7 @@ async fn redeem(
         let error = format!(
             "no answer from the daemon at {url} after {} attempts. {}",
             1 + RETRIES,
-            kept(&shown)
+            kept(&shown, selection)
         );
         return Ok(report.done("unknown", EXIT_UNKNOWN, Some(error)));
     };
@@ -624,7 +628,7 @@ async fn redeem(
     if !net::credential_valid(url, &token).await {
         let error = format!(
             "the daemon at {url} accepted the code but refused the new token on an authenticated request. {}",
-            kept(&path)
+            kept(&path, selection)
         );
         return Ok(report.done("unverified", EXIT_UNKNOWN, Some(error)));
     }
@@ -729,5 +733,21 @@ mod tests {
         assert_eq!(text(Some(&J::Str("x".repeat(129)))), None);
         assert_eq!(text(Some(&J::Int("1".into()))), None);
         assert_eq!(text(None), None);
+    }
+
+    /// What the user typed is no template, neither the path nor the options.
+    #[test]
+    fn the_retry_repeats_the_users_own_text() {
+        let told = kept(
+            "/t/{selection}.token",
+            " --leaving http://127.0.0.1:9/{path}",
+        );
+        assert!(told.starts_with("/t/{selection}.token is kept"), "{told}");
+        assert!(
+            told.contains(
+                "connect <url> --leaving http://127.0.0.1:9/{path} --token-file /t/{selection}.token` once"
+            ),
+            "{told}"
+        );
     }
 }

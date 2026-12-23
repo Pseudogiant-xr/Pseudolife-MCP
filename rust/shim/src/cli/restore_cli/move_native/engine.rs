@@ -112,8 +112,9 @@ pub(super) trait Hosts {
     fn target(&mut self, request: &Request, payload: Option<&Path>) -> Result<Answer, String>;
     /// `GET <url>/health` from this host.
     fn target_health(&mut self, url: &str) -> Option<Value>;
-    /// Point this host's clients at the target (`connect <url> --yes`).
-    fn repoint(&mut self, url: &str) -> Result<(), String>;
+    /// Point this host's clients at the target (`connect <url> --yes`): what
+    /// is left to do for Google Antigravity, if anything.
+    fn repoint(&mut self, url: &str) -> Result<Option<String>, String>;
     /// Write the record whole.
     fn save(&mut self, record: &Record) -> Result<(), String>;
     /// Whether the user asked the move to stop.
@@ -692,10 +693,13 @@ impl<H: Hosts> Run<'_, H> {
                 .follow_ups
                 .push(format!("ssh {to} rm -f {}", claim_path()));
         }
-        if let Err(why) = self.hosts.repoint(&self.record.target_url) {
-            self.record
+        match self.hosts.repoint(&self.record.target_url) {
+            Ok(None) => {}
+            Ok(Some(left)) => self.record.follow_ups.push(left),
+            Err(why) => self
+                .record
                 .follow_ups
-                .push(repoint_line(&self.record, &why));
+                .push(repoint_line(&self.record, &why)),
         }
         self.record.phase = if self.record.follow_ups.is_empty() {
             Phase::Complete
@@ -2031,15 +2035,21 @@ fn planned_follow_ups(record: &Record) -> Vec<String> {
     steps
 }
 
-fn repoint_line(record: &Record, detail: &str) -> String {
+pub(super) fn repoint_line(record: &Record, detail: &str) -> String {
+    use crate::cli::installer::antigravity::argument as word;
     let argument = if record.carried_identities {
         "<a file holding a carried source token>".to_owned()
     } else {
         format!("<a file holding a token of {}'s>", record.target)
     };
+    let leaving = if record.source.health_url.is_empty() {
+        String::new()
+    } else {
+        format!(" --leaving {}", word(&record.source.health_url))
+    };
     format!(
-        "pseudolife-mcp connect {} --token-file {argument} --yes   # {detail}",
-        record.target_url
+        "pseudolife-mcp connect {} --token-file {argument}{leaving} --yes   # {detail}",
+        word(&record.target_url)
     )
 }
 

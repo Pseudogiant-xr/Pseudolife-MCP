@@ -15,6 +15,10 @@ pub(super) struct Ctx {
     pub remote: bool,
     pub token_file: Option<String>,
     pub clients: Vec<&'static str>,
+    /// `--client` names Google Antigravity itself, rather than `all`.
+    pub antigravity_named: bool,
+    /// `--leaving`: the address of the bank that moved.
+    pub leaving: Option<String>,
     pub layout: Option<paths::Layout>,
 }
 
@@ -59,6 +63,8 @@ pub(super) struct Row {
     pub codex_after: Option<serde_json::Map<String, serde_json::Value>>,
     /// The unattended-update schedule row: what it re-creates.
     pub schedule: Option<super::schedule::Plan>,
+    /// The Google Antigravity change row: what it writes, after the others.
+    pub antigravity: Option<super::antigravity::Plan>,
 }
 
 pub(super) fn row(
@@ -85,6 +91,7 @@ pub(super) fn row(
         user_env: None,
         codex_after: None,
         schedule: None,
+        antigravity: None,
     })
 }
 
@@ -101,6 +108,12 @@ pub(super) fn manual(
 }
 
 impl Row {
+    /// The change was not made, and why.
+    pub(super) fn leave(&mut self, detail: &str) {
+        self.state = "manual";
+        self.detail = detail.to_owned();
+    }
+
     pub(super) fn public(&self) -> J {
         let text = |value: &Option<String>| value.clone().map_or(J::Null, J::Str);
         J::Dict(vec![
@@ -299,6 +312,12 @@ fn register_command(client: &str, ctx: &Ctx) -> Result<String, Refusal> {
             "gemini mcp add -s user {} {SERVER} {shim}",
             flags("-e", "gemini")
         ),
+        super::antigravity::CLIENT => {
+            let (sh, ps) = install_arguments(ctx.remote, &ctx.url, ctx.token_file.as_deref());
+            format!(
+                "rerun the installer for Google Antigravity: ops/install.sh --client antigravity{sh} (Windows: ops\\install.ps1 -Client antigravity{ps})"
+            )
+        }
         _ => desktop_install_command(ctx.remote, &ctx.url, ctx.token_file.as_deref()),
     })
 }
@@ -328,12 +347,20 @@ fn ps_word(text: &str) -> String {
 }
 
 /// The installer run that registers Claude Desktop with the native client.
-/// The daemon URL and token file are kept whenever they differ from the
-/// installer's defaults (a remote daemon, a non-default local port, an SSH
-/// tunnel to a loopback port), and a loopback URL that carries a token file
-/// is a client-only install, so the installer wires Desktop to that daemon
-/// instead of setting one up here. Values are quoted for each shell.
 fn desktop_install_command(remote: bool, url: &str, token: Option<&str>) -> String {
+    let (sh, ps) = install_arguments(remote, url, token);
+    format!(
+        "rerun the native installer for Claude Desktop: PSEUDOLIFE_SHIM_ENGINE=native ops/install.sh --client claude-desktop{sh} (Windows: $env:PSEUDOLIFE_SHIM_ENGINE='native'; ops\\install.ps1 -Client claude-desktop{ps})"
+    )
+}
+
+/// The connection arguments of an installer run, for each shell. The daemon
+/// URL and token file are kept whenever they differ from the installer's
+/// defaults (a remote daemon, a non-default local port, an SSH tunnel to a
+/// loopback port), and a loopback URL that carries a token file
+/// is a client-only install, so the installer wires the client to that daemon
+/// instead of setting one up here. Values are quoted for each shell.
+fn install_arguments(remote: bool, url: &str, token: Option<&str>) -> (String, String) {
     let keep_url = remote || url != DEFAULT_URL || token.is_some();
     let token = token
         .map(|t| (sh_word(t), ps_word(t)))
@@ -352,9 +379,7 @@ fn desktop_install_command(remote: bool, url: &str, token: Option<&str>) -> Stri
         sh += " --client-only";
         ps += " -ClientOnly";
     }
-    format!(
-        "rerun the native installer for Claude Desktop: PSEUDOLIFE_SHIM_ENGINE=native ops/install.sh --client claude-desktop{sh} (Windows: $env:PSEUDOLIFE_SHIM_ENGINE='native'; ops\\install.ps1 -Client claude-desktop{ps})"
-    )
+    (sh, ps)
 }
 
 pub(super) fn absent(client: &'static str, ctx: &Ctx) -> Result<Row, Refusal> {
@@ -661,8 +686,12 @@ fn environment_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
 /// change row when it exists and names another daemon (`connect` re-points
 /// it), never one that creates it; when no User-scope value overrides it, a
 /// Machine-scope value naming another daemon is a manual row (`connect`
-/// never writes Machine scope).
+/// never writes Machine scope). Google Antigravity's entry names its address
+/// itself, so a run for it alone leaves what other programs inherit.
 pub(super) fn windows_environment_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
+    if ctx.clients == [super::antigravity::CLIENT] {
+        return Ok(Vec::new());
+    }
     let backend = super::user_env::backend();
     let normalised = |value: &str| -> Result<String, Refusal> {
         Ok(url::validated(value)?.unwrap_or_else(|()| value.to_owned()))
@@ -716,6 +745,13 @@ pub(super) fn windows_environment_rows(ctx: &Ctx) -> Result<Vec<Row>, Refusal> {
     }
 }
 
+/// `all`, or a list of every client from before Google Antigravity was one.
+fn every_client(selected: &[&str]) -> bool {
+    super::CLIENTS
+        .iter()
+        .all(|client| *client == super::antigravity::CLIENT || selected.contains(client))
+}
+
 /// Discovery; `codex` holds the Codex rows, read asynchronously from Codex's
 /// app-server (`super::codex::rows`), in their place in the plan.
 pub(super) fn discover(ctx: &Ctx, codex: Vec<Row>) -> Result<Vec<Row>, Refusal> {
@@ -733,7 +769,7 @@ pub(super) fn discover(ctx: &Ctx, codex: Vec<Row>) -> Result<Vec<Row>, Refusal> 
         rows.extend(gemini_rows(ctx)?);
     }
     rows.extend(environment_rows(ctx)?);
-    if ctx.clients.len() == super::CLIENTS.len() {
+    if every_client(&ctx.clients) {
         rows.extend(super::schedule::rows(ctx)?);
     }
     Ok(rows)
@@ -742,6 +778,20 @@ pub(super) fn discover(ctx: &Ctx, codex: Vec<Row>) -> Result<Vec<Row>, Refusal> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_of_the_four_older_clients_still_covers_the_schedules() {
+        let four = ["claude-code", "codex", "claude-desktop", "gemini"];
+        assert!(every_client(&four));
+        assert!(every_client(&super::super::CLIENTS));
+        assert!(!every_client(&four[..3]));
+        assert!(!every_client(&[
+            "antigravity",
+            "codex",
+            "gemini",
+            "claude-code"
+        ]));
+    }
 
     #[test]
     fn the_legacy_desktop_note_names_the_installer_step() {

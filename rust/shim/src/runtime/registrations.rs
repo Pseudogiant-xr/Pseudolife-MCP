@@ -377,13 +377,9 @@ pub fn json_bytes(bytes: &[u8]) -> Result<Value> {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
     serde_json::from_slice(bytes).map_err(|_| "client configuration is not valid JSON".into())
 }
-fn json_registrations(
-    client: &str,
-    path: PathBuf,
-    keys: &[&str],
-    found: &mut Vec<Registration>,
-) -> Result<()> {
-    let Some(bytes) = read_optional(&path)? else {
+type Visit<'a> = dyn FnMut(&str, &Path, &str, &Value) -> Result<()> + 'a;
+fn json_entries(client: &str, path: &Path, keys: &[&str], visit: &mut Visit) -> Result<()> {
+    let Some(bytes) = read_optional(path)? else {
         return Ok(());
     };
     let data = json_bytes(&bytes)?;
@@ -396,7 +392,7 @@ fn json_registrations(
     let servers = servers.as_object().ok_or("mcpServers must be an object")?;
     for key in keys {
         if let Some(entry) = servers.get(*key) {
-            add_registration(client, &path, key, entry, found)?;
+            visit(client, path, key, entry)?;
         }
     }
     Ok(())
@@ -459,17 +455,16 @@ pub(crate) fn for_update(layout: &Layout, repo: Option<&Path>) -> Result<Vec<Reg
 fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration>> {
     let mut found = find_selected_registrations(|_| true)?;
     // Update, tunnel checks and pruning need this evidence. The installer’s
-    // selected migration and connect must never rewrite an Antigravity entry.
+    // selected migration must never rewrite an Antigravity entry.
     let path = home().join(".gemini/config/mcp_config.json");
-    let registration = check_antigravity_recovery(&path)
-        .or_else(|_| {
-            // Initial discovery runs before the update lock. A live
-            // publisher can still own the marker or have just cleared it.
-            let _owner = crate::setup::files::TransactionLock::existing_antigravity(&path)
-                .map_err(|error| error.to_string())?;
-            check_antigravity_recovery(&path)
-        })
-        .and_then(|()| json_registrations("antigravity", path, &[SERVER], &mut found));
+    let registration = settled_antigravity(&path).and_then(|()| {
+        json_entries(
+            "antigravity",
+            &path,
+            &[SERVER],
+            &mut |client, file, key, entry| add_registration(client, file, key, entry, &mut found),
+        )
+    });
     if let Err(error) = registration
         && !update.is_some_and(|(layout, repo)| {
             found
@@ -481,38 +476,56 @@ fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration
     }
     Ok(found)
 }
+/// `check_antigravity_recovery` for a reader that does not hold the setup
+/// lock: a live publisher can still own the marker or have just cleared it.
+pub(crate) fn settled_antigravity(path: &Path) -> Result<()> {
+    check_antigravity_recovery(path).or_else(|_| {
+        let _owner = crate::setup::files::TransactionLock::existing_antigravity(path)
+            .map_err(|error| error.to_string())?;
+        check_antigravity_recovery(path)
+    })
+}
+
 /// As `find_registrations`, reading only the files of the clients `selected`
 /// admits, so an unreadable configuration of another client cannot block them.
 pub fn find_selected_registrations(selected: impl Fn(&str) -> bool) -> Result<Vec<Registration>> {
     let mut found = Vec::new();
+    visit_entries(&selected, &mut |client, file, key, entry| {
+        add_registration(client, file, key, entry, &mut found)
+    })?;
+    Ok(found)
+}
+/// The Pseudolife entry of each `selected` client as its file holds it, an
+/// HTTP registration included.
+pub(crate) fn visit_entries(selected: &dyn Fn(&str) -> bool, visit: &mut Visit) -> Result<()> {
     if selected("claude-code") {
         let claude = std::env::var_os("CLAUDE_CONFIG_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(home)
             .join(".claude.json");
-        json_registrations("claude-code", claude, &[SERVER], &mut found)?;
+        json_entries("claude-code", &claude, &[SERVER], visit)?;
     }
     if selected("claude-desktop") {
         for path in desktop_files()? {
-            json_registrations(
+            json_entries(
                 "claude-desktop",
-                path,
+                &path,
                 &["pseudolife-desktop", SERVER],
-                &mut found,
+                visit,
             )?;
         }
     }
     if selected("gemini") {
-        json_registrations(
+        json_entries(
             "gemini",
-            home().join(".gemini/settings.json"),
+            &home().join(".gemini/settings.json"),
             &[SERVER],
-            &mut found,
+            visit,
         )?;
     }
     let path = codex_home().join("config.toml");
     if !selected("codex") {
-        return Ok(found);
+        return Ok(());
     }
     if let Some(bytes) = read_optional(&path)? {
         let text = std::str::from_utf8(&bytes)
@@ -523,10 +536,10 @@ pub fn find_selected_registrations(selected: impl Fn(&str) -> bool) -> Result<Ve
         if let Some(entry) = data.get("mcp_servers").and_then(|v| v.get(SERVER)) {
             let value =
                 serde_json::to_value(entry).map_err(|_| "Codex server table cannot be read")?;
-            add_registration("codex", &path, SERVER, &value, &mut found)?;
+            visit("codex", &path, SERVER, &value)?;
         }
     }
-    Ok(found)
+    Ok(())
 }
 pub fn pinned(layout: &Layout, registrations: &[Registration]) -> BTreeSet<PathBuf> {
     registrations
@@ -546,7 +559,9 @@ pub fn migrated_args(args: &[String]) -> &[String] {
 }
 
 pub use super::config_file::write_config;
-pub(crate) use super::config_file::{check_antigravity_recovery, write_antigravity};
+pub(crate) use super::config_file::{
+    check_antigravity_recovery, write_antigravity, write_antigravity_if,
+};
 
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {
     let result = (|| -> Result<Value> {

@@ -62,7 +62,7 @@ pub(super) fn write_retrying(path: &Path, before: &[u8], after: &[u8]) -> Result
     retry_sharing(|| crate::runtime::registrations::write_config(path, before, after))
 }
 
-pub(super) fn retry_sharing(
+pub(in crate::cli) fn retry_sharing(
     write: impl Fn() -> Result<PathBuf, String>,
 ) -> Result<PathBuf, String> {
     let mut attempts = 0;

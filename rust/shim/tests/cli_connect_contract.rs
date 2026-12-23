@@ -965,7 +965,7 @@ fn usage_refusals_match_the_oracle() {
     refused(
         &home.run(DEAD, &[DEAD, "--client", "claude-code,cursor"]),
         2,
-        "connect: --client takes claude-code, codex, claude-desktop, gemini or all (got 'claude-code,cursor')\n",
+        "connect: --client takes claude-code, codex, claude-desktop, gemini, antigravity or all (got 'claude-code,cursor')\n",
     );
     refused(
         &home.run(DEAD, &[DEAD, "--read-token", "--yes"]),

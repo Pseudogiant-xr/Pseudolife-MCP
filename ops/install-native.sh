@@ -3555,7 +3555,7 @@ for selected_client in $CLIENTS; do
         if ag_report=$(PSEUDOLIFE_INSTALLER_TOKEN="$ag_token" PSEUDOLIFE_INSTALLER_TOKENS="$ag_tokens" native_helper "${ag_args[@]}"); then
             step "Google Antigravity: $(printf '%s' "$ag_report" | native_helper json-field status)"
         else
-            warn_client_failure antigravity "$(printf '%s' "$ag_report" | native_helper json-field recovery) Check ~/.gemini/config/mcp_config.json, then rerun."
+            warn_client_failure antigravity "$(printf '%s' "$ag_report" | native_helper json-field recovery)"
         fi
         unset ag_token ag_tokens
         continue

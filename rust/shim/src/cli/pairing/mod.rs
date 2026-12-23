@@ -18,8 +18,9 @@ pub(in crate::cli) async fn redeem_for_connect(
     url: &str,
     code: &str,
     token_file: Option<&str>,
+    selection: &str,
 ) -> Result<serde_json::Value, ()> {
-    pair::redeem_for_connect(url, code, token_file).await
+    pair::redeem_for_connect(url, code, token_file, selection).await
 }
 
 #[allow(dead_code)]
