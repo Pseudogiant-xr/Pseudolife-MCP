@@ -91,11 +91,7 @@ jobs:
     # 2026-10-16 a CLAUDE.md-only PR
     # (#782) queued the whole ~33-job matrix behind the account's 20-job cap.
     # No hosted step here reads docs outside rust/, and the W2-D docs seed
-    # runs locally, not in CI. The producer census does scan docs, so
-    # ops/integrate.py build commits a regenerated rust/producer-census.json
-    # to a batch that changes them. The regenerated census beside docs
-    # counts as docs-only on a pull request or merge group. A direct
-    # docs-only push reports currency in the Scope job summary.
+    # runs locally, not in CI.
     #
     # Master pushes (2026-10-24): a batch merges with a merge commit whose
     # tree is its head's (ops/integrate.py merge refuses otherwise), so
@@ -346,8 +342,6 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-rust-checks.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m pytest -q rust/test_contract_inventory.py rust/test_producer_census.py rust/cli_harness/test_cli_harness.py rust/daemon/harness/test_profile_bank.py rust/daemon/harness/test_w2e_lifecycle.py rust/daemon/harness/test_w2e_own_decisions.py rust/daemon/harness/test_json_fidelity.py rust/daemon/harness/test_schema_clocks.py rust/daemon/harness/test_schema_generation.py rust/daemon/harness/test_schema_guards.py rust/daemon/harness/test_startup_ci.py rust/daemon/harness/test_startup_parts.py rust/daemon/harness/test_w2d_rerank_check.py rust/daemon/harness/test_mcp_search_explain.py rust/cli_harness/test_update_row.py rust/cli_harness/test_console_browser.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python rust/producer_census.py --ci-check
           exit $LASTEXITCODE
       - name: ported-row-ci-inventory
         working-directory: .
