@@ -899,6 +899,10 @@ gh workflow run rust.yml --ref master -f mode=ci -f frozen_head=<master head> \
   -f selfhosted_runners='["windows"]'
 ```
 
+With `-f selfhosted_runners='[]'` the same dispatch runs the hosted jobs only
+and starts nothing on the dev machines. Without the input it starts the lane
+on the machines the variable lists.
+
 A trial shares the manual-CI concurrency group, which cancels in
 progress: it cancels a `mode=ci` dispatch already running on master, such
 as merge evidence, and the next one cancels it. Check `gh run list
