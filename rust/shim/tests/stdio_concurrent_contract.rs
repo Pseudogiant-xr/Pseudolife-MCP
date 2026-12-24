@@ -1,4 +1,6 @@
+mod auth_fixture;
 mod common;
+use auth_fixture::PATIENT_PROBE;
 use common::*;
 use serde_json::json;
 use std::sync::Arc;
@@ -22,7 +24,8 @@ fn concurrent_case(modern: bool, release_order: &str) {
         ],
         ..Setup::default()
     });
-    let mut shim = Shim::start(&fixture.url);
+    // The test ends on an empty stderr: a dropped first check prints a line.
+    let mut shim = Shim::start_with_env(&fixture.url, &[PATIENT_PROBE]);
     shim.send(if modern {
         json!({"jsonrpc":"2.0","id":"open","method":"server/discover","params":{"_meta":meta()}})
     } else {
