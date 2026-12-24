@@ -18,10 +18,11 @@
 //! more than 8192 encoded bytes raises at that print instead). connect's
 //! plan and JSON report are far smaller; a longer refused output is not
 //! modelled: this leaf still runs every step and exits 120.
+use crate::bank_store::{self, TokenFor};
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -435,16 +436,16 @@ fn shown_credential(credential: &Cred, label: &str) -> String {
     }
 }
 
-/// `client_config.check_token_file`: the token, or the recovery text.
-fn check_token_file(value: &str) -> Result<String, String> {
-    let snapshot = crate::credentials::CredentialProvider::new(None, Some(value.into()))
-        .and_then(|provider| provider.snapshot())
-        .map_err(|error| error.0.to_owned())?;
-    let token = snapshot.token().unwrap_or_default().to_owned();
-    if token.starts_with('\u{feff}') {
+/// `client_config.check_token_file`: the token, paired with the address it is
+/// about to go to, or the recovery text.
+fn check_token_file(url: &str, value: &str) -> Result<TokenFor, String> {
+    let pair = bank_store::open(url, Path::new(value))
+        .map_err(|error| error.to_string())?
+        .unwrap_or_else(|| bank_store::given(url, ""));
+    if pair.token().starts_with('\u{feff}') {
         return Err("the file starts with a UTF-8 byte-order mark, which the shim would send as part of the token; write it without one".to_owned());
     }
-    Ok(token)
+    Ok(pair)
 }
 
 /// `connect_cli.verify`: `(results, warnings)` or the first refusal.
@@ -486,27 +487,28 @@ async fn verify(ctx: &Ctx, rows: &[Row], auth: bool) -> Result<(Vec<J>, Vec<Stri
     let mut warnings = Vec::new();
     for (credential, label) in credentials {
         let shown = shown_credential(&credential, &label);
-        let token = match &credential {
-            Cred::File(value) => {
-                Some(check_token_file(value).map_err(|recovery| format!("{shown}: {recovery}"))?)
-            }
+        let pair = match &credential {
+            Cred::File(value) => Some(
+                check_token_file(&ctx.url, value)
+                    .map_err(|recovery| format!("{shown}: {recovery}"))?,
+            ),
             Cred::Literal(value) => {
                 if crate::credentials::decode_token(value.as_bytes()).is_err() {
                     return Err(format!("{shown} is not a well-formed token"));
                 }
-                Some(value.clone())
+                Some(bank_store::given(&ctx.url, value))
             }
             Cred::None => None,
         };
-        if let Some(token) = &token {
-            net::verify_credential(&ctx.url, &shown, token).await?;
+        if let Some(pair) = &pair {
+            net::verify_credential(pair, &shown).await?;
         }
-        let tools = net::handshake(&ctx.url, &credential).await.map_err(|error| {
+        let tools = net::handshake(&ctx.url, &credential, pair.as_ref()).await.map_err(|error| {
             format!(
                 "the MCP handshake with {shown} failed ({error}); check the daemon's MCP access and compare daemon and shim versions"
             )
         })?;
-        let board = net::board_line(&ctx.url, token.as_deref()).await;
+        let board = net::board_line(pair.as_ref()).await;
         if !board.starts_with("on") {
             warnings.push(format!(
                 "the agent board for {shown}: {board}. Memory works without the board; {BOARD_HINT}"

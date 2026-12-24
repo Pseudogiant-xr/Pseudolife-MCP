@@ -365,10 +365,10 @@ pub(super) fn health_json(url: &str, timeout: u64, follow: bool) -> Option<Value
     let result: Value = serde_json::from_slice(&reply.body).ok()?;
     result.is_object().then_some(result)
 }
-pub(crate) fn authenticated_read(url: &str, token: &str) -> bool {
-    let authorization = format!("Bearer {token}");
+pub(crate) fn authenticated_read(pair: &crate::bank_store::TokenFor) -> bool {
+    let authorization = format!("Bearer {}", pair.token());
     let Some(reply) = daemon_get(
-        url.trim_end_matches('/'),
+        pair.url().trim_end_matches('/'),
         "/api/facts?limit=1",
         Some(authorization.as_bytes()),
         10,

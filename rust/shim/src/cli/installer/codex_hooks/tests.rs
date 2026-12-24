@@ -320,7 +320,11 @@ impl Host for FakeHost {
     fn codex(&self, _home: &Path, _cwd: &Path) -> Result<Launcher, Fail> {
         Ok(Launcher(self.shared.clone()))
     }
-    fn daemon(&self, url: String, token: Option<String>) -> FakeDaemon {
+    fn daemon(&self, url: String, token: Option<TokenFor>) -> FakeDaemon {
+        let token = token.map(|pair| {
+            assert_eq!(pair.url(), url);
+            pair.token().to_owned()
+        });
         *self.connected.borrow_mut() = Some((url, token));
         self.daemon.borrow().clone().unwrap()
     }
@@ -1992,6 +1996,35 @@ async fn the_managed_bearer_goes_only_to_the_managed_daemon() {
         "{recovery}"
     );
     assert_eq!(*world.host.connected.borrow(), None);
+}
+
+#[tokio::test]
+async fn the_managed_bearer_goes_only_to_the_address_beside_its_file() {
+    for (named, expected) in [
+        ("http://10.0.0.5:8765", "ready"),
+        ("http://10.0.0.6:8765", "unavailable"),
+    ] {
+        let mut world = World::new();
+        without_registration(&world);
+        credential_step_before_registration(&mut world, None);
+        let managed = crate::setup::codex::connection_path(&world.home);
+        let (_, file) = crate::setup::codex::read_connection(&managed)
+            .unwrap()
+            .unwrap();
+        let beside = Path::new(&file).with_file_name(bank_store::ADDRESS_FILE);
+        crate::setup::files::create_exclusive(&beside, format!("{named}\n").as_bytes()).unwrap();
+        let report = world.run("manual", "yes", "auto").await;
+        assert_eq!(report.status, expected, "{:?}", report.recovery);
+        if expected == "unavailable" {
+            assert_eq!(*world.host.connected.borrow(), None);
+            let recovery = report.recovery.unwrap_or_default();
+            assert!(
+                recovery.contains("http://10.0.0.6:8765")
+                    && recovery.contains("pseudolife-mcp connect http://10.0.0.5:8765"),
+                "{recovery}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 //! Best-effort GET hooks and their private, non-transactional cursor file.
+use crate::pytext::py_space;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -231,10 +232,6 @@ fn help(width: usize) -> String {
         }
     }
     output
-}
-
-fn whitespace(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
 }
 
 fn integer(raw: &str) -> Option<String> {
@@ -675,7 +672,7 @@ async fn briefing(argv: &[Argument]) -> u8 {
     };
     if args.coordination {
         let setting = std::env::var("PSEUDOLIFE_AGENT_COORDINATION").unwrap_or_default();
-        let setting = setting.trim_matches(whitespace).to_lowercase();
+        let setting = setting.trim_matches(py_space).to_lowercase();
         if !setting.is_empty() && !matches!(setting.as_str(), "1" | "true" | "yes" | "on") {
             return 0;
         }
@@ -702,7 +699,7 @@ async fn briefing(argv: &[Argument]) -> u8 {
     }
     // The token file the installers write wins over the variable, as in
     // prompt-hook and the shim; an unusable credential sends no request.
-    let Some(credentials) = crate::credentials::CredentialProvider::from_environment()
+    let Some(credentials) = crate::credentials::CredentialProvider::from_environment(&url)
         .ok()
         .and_then(|provider| provider.snapshot().ok())
     else {
@@ -755,7 +752,7 @@ async fn briefing(argv: &[Argument]) -> u8 {
             Some(_) => return reply_not_understood(),
         }
     };
-    let context = markdown.trim_matches(whitespace);
+    let context = markdown.trim_matches(py_space);
     if context.is_empty() {
         return 0;
     }
@@ -798,7 +795,7 @@ fn first_line(path: &Path) -> String {
     if !first.is_ascii() {
         return String::new();
     }
-    let text = std::str::from_utf8(first).unwrap().trim_matches(whitespace);
+    let text = std::str::from_utf8(first).unwrap().trim_matches(py_space);
     if cursor(text) {
         text.into()
     } else {
@@ -859,7 +856,10 @@ async fn prompt_hook() -> Option<()> {
     let directory_path = mark_directory()?;
     let mark = directory_path.join(format!("{:x}.mark", Sha256::digest(session.as_bytes())));
     let since = first_line(&mark);
-    let credentials = crate::credentials::CredentialProvider::from_environment()
+    // The credential is looked at first, as ever: an address that cannot be
+    // used is named only when there is a credential to send.
+    let address = crate::daemon_url::from_environment().unwrap_or_default();
+    let credentials = crate::credentials::CredentialProvider::from_environment(&address)
         .ok()?
         .snapshot()
         .ok()?;

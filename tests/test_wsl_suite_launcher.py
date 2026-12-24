@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -190,6 +191,133 @@ def test_the_launcher_stops_what_the_run_left_behind(tmp_path):
         outsider.wait(timeout=10)
         if leftover is not None and _alive(leftover):
             os.kill(leftover, signal.SIGKILL)
+
+
+def _sweep(proc: Path, *, during: str = ":", on_kill: str = ":", first: str = ":") -> str:
+    """Run the launcher's own sweep over a made-up /proc, with ``kill``
+    recorded instead of sent; ``first`` runs before it, ``during`` beside it
+    and ``on_kill`` at each kill. Returns the record."""
+    source = SCRIPT.read_text(encoding="utf-8")
+    start = source.index("# Sets `fields` to /proc/$1/stat")
+    end = source.index("# pytest runs as a background child", start)
+    (proc / "self").mkdir()
+    (proc / "self" / "environ").write_bytes(b"")
+    log = proc.parent / "kills"
+    log.write_text("", encoding="utf-8")
+    script = proc.parent / "sweep.sh"
+    script.write_text(
+        "set -euo pipefail\nPSEUDOLIFE_SUITE_RUN_ID=this-run\n"
+        f"kill() {{ echo \"$*\" >> '{log}'; local a; for a in \"${{@:2}}\"; do rm -rf '{proc}'/\"$a\"; done; {on_kill}; }}\n"
+        + source[start:end].replace("/proc/", f"{proc}/")
+        + f"\n( {during} ) &\n{first}\nstop_leftovers\nwait\n", encoding="utf-8")
+    done = subprocess.run([BASH, str(script)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return log.read_text(encoding="utf-8")
+
+
+def _process(proc: Path, pid: int, environ: bytes, *, memory: int = 4096, at: int = 7000,
+             code: int = 5000, args: int = 6000) -> None:
+    """One entry of a made-up /proc; the command name holds a space and a
+    parenthesis, as a real one may. ``at`` is where the environment lies;
+    exec fills it in after ``args`` and before ``code``."""
+    (proc / str(pid)).mkdir(parents=True)
+    (proc / str(pid) / "environ").write_bytes(environ)
+    (proc / str(pid) / "cmdline").write_bytes(b"sleep\x00300\x00")
+    fields = ["1"] * 50
+    fields[0], fields[20], fields[23], fields[45] = "S", str(memory), str(code), str(args)
+    fields[47], fields[48] = str(at), str(at and at + len(environ))
+    (proc / str(pid) / "stat").write_text(f"{pid} (a b) c) {' '.join(fields)}\n", encoding="ascii")
+
+
+def _becomes(proc: Path, pid: int, read: bytes, environ: bytes, *, at: int = 7000) -> str:
+    """Shell that lets the sweep's first read of ``pid`` get ``read`` and no
+    more, and makes it another process before that read ends. The sweep
+    waits in the read, so no clock decides whether it saw the first state."""
+    fifo, later = proc / str(pid) / "environ", proc.parent / "later"
+    fifo.unlink()
+    os.mkfifo(fifo)
+    _process(later, pid, environ, at=at)
+    (later / "read").write_bytes(read)
+    return (f"exec 3> '{fifo}'; cat '{later}/read' >&3; mv '{later}/{pid}/environ' '{fifo}'; "
+            f"mv '{later}/{pid}/stat' '{proc}/{pid}/stat'; exec 3>&-")
+
+
+MARKED = b"HOME=/x\x00PSEUDOLIFE_SUITE_RUN_ID=this-run\x00"
+
+
+@_LINUX_ONLY
+@pytest.mark.parametrize("before, read, after", [
+    (0, b"", 7000), (7000, b"HOME=/x\x00", 9000), (7000, b"HOME=/x\x00", 7000), (7000, b"HOME=/x\x00PSEUDO", 7000)],
+    ids=["nothing-yet", "cut-short", "cut-short-same-address", "cut-inside-the-marker"])
+def test_the_sweep_finds_a_child_that_is_inside_exec(tmp_path, before, read, after):
+    """A process that starts another program has no environment for a moment,
+    and a read that goes on just then is cut short. Such a process was taken
+    for a stranger's and outlived the run."""
+    proc = tmp_path / "proc"
+    _process(proc, 41, b"HOME=/x\x00")                       # the near miss: someone else's
+    _process(proc, 42, MARKED if before else b"", at=before, code=before)
+    assert _sweep(proc, during=_becomes(proc, 42, read, MARKED, at=after)) == "-TERM 42\n"
+
+
+@_LINUX_ONLY
+@pytest.mark.parametrize("state", [{"at": 7000, "code": 0}, {"at": 0, "code": 0, "memory": 0}],
+                         ids=["environment-placed-but-empty", "memory-reads-zero"])
+def test_the_sweep_waits_until_exec_has_finished(tmp_path, state):
+    """Two states exec passes through that look like an empty environment and
+    like a dead process. This one lasts until the sweep first waits."""
+    proc, later = tmp_path / "proc", tmp_path / "later"
+    _process(proc, 42, b"", **state)
+    _process(later, 42, MARKED)
+    done = " ; ".join(f"mv '{later}/42/{name}' '{proc}/42/{name}'" for name in ("environ", "stat"))
+    assert _sweep(proc, first=f"sleep() {{ {done}; }}") == "-TERM 42\n"
+
+
+@_LINUX_ONLY
+def test_the_sweep_asks_again_right_before_it_signals(tmp_path):
+    """The look found the marker; then the process exited and its pid was
+    reused."""
+    proc = tmp_path / "proc"
+    _process(proc, 42, MARKED)
+    _process(proc, 43, MARKED)
+    assert _sweep(proc, during=_becomes(proc, 42, MARKED, b"HOME=/x\x00")) == "-TERM 43\n"
+
+
+@_LINUX_ONLY
+def test_the_sweep_leaves_a_process_it_cannot_tell_and_a_dead_one(tmp_path):
+    """Only the marker is a reason to stop a process: one that stays in exec
+    or was started with an empty environment is left, and so is a zombie."""
+    proc = tmp_path / "proc"
+    _process(proc, 40, b"", at=0, code=0)
+    _process(proc, 41, b"")
+    _process(proc, 42, b"", memory=0, at=0, code=0, args=0)
+    _process(proc, 43, MARKED)
+    assert _sweep(proc) == "-TERM 43\n"
+
+
+@_LINUX_ONLY
+def test_the_sweep_waits_for_nobody_on_an_ordinary_machine(tmp_path):
+    """Neither a stranger, nor an empty environment, nor one this user may
+    not open, nor a zombie costs a second look."""
+    proc = tmp_path / "proc"
+    _process(proc, 40, b"HOME=/x\x00")
+    _process(proc, 41, b"")
+    _process(proc, 42, b"", memory=0, at=0, code=0, args=0)
+    _process(proc, 43, b"", at=0, code=0, args=0)            # its addresses are hidden, too
+    (proc / "43" / "environ").unlink()
+    os.mknod(proc / "43" / "environ", stat.S_IFSOCK | 0o600)    # -r says yes, but it does not open
+    naps = tmp_path / "naps"
+    assert _sweep(proc, first=f"sleep() {{ echo nap >> '{naps}'; }}") == ""
+    assert not naps.exists()
+
+
+@_LINUX_ONLY
+def test_the_sweep_looks_again_for_what_a_leftover_started(tmp_path):
+    """A leftover can start another process after the list was read."""
+    proc = tmp_path / "proc"
+    _process(proc, 42, MARKED)
+    _process(tmp_path / "later", 43, MARKED)
+    record = _sweep(proc, on_kill=f"mv '{tmp_path}/later/43' '{proc}/43' 2>/dev/null")
+    assert record == "-TERM 42\n-TERM 43\n"
 
 
 @_LINUX_ONLY

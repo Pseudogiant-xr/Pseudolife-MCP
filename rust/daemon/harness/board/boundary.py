@@ -57,10 +57,11 @@ PACKAGE = "pseudolife-daemon"
 DEV_BOX_HOST_PORT = "127.0.0.1:5434"
 # A mutants build honours this; a selection must run the code as shipped.
 MUTANT_ENV = "PSEUDOLIFE_DAEMON_MUTANT"
-# One selection's tests take 0.03 to 5 s on a Linux dev box (20 runs of the
-# CI set, 10 December 2026; t3-rings' 17 tests took 5.0 s in one run the same
-# day, the longest selection); a hung test is killed well inside the CI step's
-# 10 minutes, so the selections after it still run and report.
+# One selection's tests take 0.03 to 9 s on a Linux dev box (20 runs of the
+# CI set, 10 December 2026; lease-recovery, the longest selection, took 8.1 to
+# 8.8 s in three runs on 24 December 2026, and 24.5 to 28.7 s in three beside
+# other heavy work); a hung test is killed well inside the CI step's 10
+# minutes, so the selections after it still run and report.
 SELECTION_TIMEOUT_SECONDS = 120
 
 
@@ -122,6 +123,15 @@ SELECTIONS: dict[str, Selection] = {
     "conductor-reminder": Selection(
         "board::conductor::db_tests::", False, True,
         "who the per-prompt conductor reminder reaches: the grant matrix and its off-states"),
+    "lease-recovery": Selection(
+        "board::recovery_db_tests::leases::", False, True,
+        "who a lease passes to after a missed turn, and how its new holder is told (#2547)"),
+    "wake-order": Selection(
+        "board::recovery_db_tests::wakes::", False, True,
+        "which ring a session is handed first, and whose allowance each ring spends (#2547)"),
+    "signed-actions": Selection(
+        "board::recovery_db_tests::signed_actions::", False, True,
+        "the maintainer's passkey-signed actions: once, as signed, and refused otherwise (#2547)"),
 }
 
 # What the Linux cli-store parity shard runs (rust.yml "Board database
@@ -132,7 +142,7 @@ CI: tuple[str, ...] = (
     "conductor-authority",
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
     "host-identity", "episode-rows", "t3-rings", "conductor-reminder", "succession",
-    "succession-maintainer", "earlier-mail-init",
+    "succession-maintainer", "earlier-mail-init", "lease-recovery", "wake-order", "signed-actions",
 )
 # Registered selections CI leaves out, each with the reason.
 NOT_IN_CI: dict[str, str] = {}
