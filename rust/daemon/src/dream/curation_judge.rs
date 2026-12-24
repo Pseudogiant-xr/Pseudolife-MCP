@@ -1067,7 +1067,6 @@ async fn apply_slot_duplicate(
     let [retired_i] = retired[..] else {
         return Ok(false);
     };
-    final_stage.only_dirty(&loser_slot);
     let expected_survivor = evidence_fingerprint(&survivor_stage.snapshot(survivor_i)?);
     let audit = audit_snapshot(
         ev.store,
@@ -1078,15 +1077,15 @@ async fn apply_slot_duplicate(
         keep,
     );
     let outcome = {
-        let (s1, s2, audit) = (&survivor_stage, &final_stage, &audit);
+        let (s1, s2, audit) = (&mut survivor_stage, &mut final_stage, &audit);
+        let loser_slot = &loser_slot;
         let (ne, na) = (&loser_slot.0, &loser_slot.1);
         in_txn(client, |c| async move {
             let locked = locked_evidence_state(c, ev).await?;
             if locked != "current" {
                 return Ok(Some(locked));
             }
-            s1.sync_in(c).await.map_err(internal)?;
-            s2.sync_in(c).await.map_err(internal)?;
+            s2.sync_over(s1, loser_slot, c).await.map_err(internal)?;
             if !crate::mutants::active("mcp-dream-curation-fold-unaudited") {
                 crate::forget_tools::record_store_decision(
                     c,

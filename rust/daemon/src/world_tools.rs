@@ -261,19 +261,18 @@ pub(crate) fn safe_source_url(url: &str) -> bool {
 /// error and raises (`PersistenceError`), as `save_cortex` does.
 pub(crate) async fn save_world(svc: &Service, ready: &Ready) -> Result<(), ToolError> {
     let snap = ready.world.snapshot();
-    let synced = crate::stores::world::sync_slot_rows(ready.storage.client(), &snap).await;
+    let mut inserted = Vec::new();
+    let synced =
+        crate::stores::world::sync_slot_rows(ready.storage.client(), &snap, &mut inserted).await;
     drop(snap);
-    let slots = synced.map_err(|e| {
+    let saved = synced.map_err(|e| {
+        ready.world.write(|s| s.rows.unanswered(&inserted));
         svc.persist_errors
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         eprintln!("World cortex save failed (NOT durably persisted): {e:#}");
         internal(format!("world cortex save failed: {e:#}"))
     })?;
-    ready.world.write(|s| {
-        for key in &slots {
-            s.dirty_slots.remove(key);
-        }
-    });
+    ready.world.write(|s| s.mark_saved(&saved));
     Ok(())
 }
 

@@ -305,6 +305,7 @@ fn store_of(records: Vec<LessonRecord>) -> LessonStore {
     LessonStore {
         records,
         dirty_slots: Default::default(),
+        rows: Default::default(),
     }
 }
 

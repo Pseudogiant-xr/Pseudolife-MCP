@@ -10,6 +10,9 @@
 use super::*;
 use crate::shadow::tests::{CLEAR, DB, required, test_dsn, vector};
 
+#[path = "service_stored_name_tests.rs"]
+mod stored_names;
+
 /// The fixture model and the runtime, or `None` to skip (a panic when the
 /// database tests are required).
 pub(crate) fn fixture_model() -> Option<PathBuf> {

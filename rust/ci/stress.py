@@ -129,11 +129,12 @@ HARNESS = Path(__file__).resolve().parents[1] / "daemon" / "harness"
 # `env` variable when `fixture` is set, and the onnxruntime wheel's library
 # in `ort_env` when set. Adding one is one entry here.
 CARGO_DATABASE_PROFILES = {
-    # PR #1332's read-only shadow refresh tests, as startup_ci.py's
-    # shadow_refresh runs them; REQUIRED makes a missing input panic.
+    # PR #1332's read-only shadow refresh tests and the stored-name tests
+    # (#2485), as startup_ci.py's shadow_refresh runs them; REQUIRED makes a missing input panic.
     "shadow-refresh": {
         "target": "pseudolife-daemon/bin/pseudolife-daemon",
-        "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_"),
+        "prefixes": ("shadow::tests::db_", "service::shadow_refresh_tests::db_",
+                     "service::shadow_refresh_tests::stored_names::db_"),
         "slice": "pgs",
         "dsn_env": "PL_SHADOW_REFRESH_DSN",
         # startup_ci.py's daemon test environment: no GPU, no model hub.
