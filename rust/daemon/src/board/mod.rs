@@ -36,6 +36,8 @@ mod host_tests;
 #[cfg(test)]
 mod recovery_db_tests;
 #[cfg(test)]
+mod roster_db_tests;
+#[cfg(test)]
 mod succession_db_tests;
 #[cfg(test)]
 mod t3_db_tests;
