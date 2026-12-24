@@ -355,7 +355,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer: [one run for each app](docs/guide/remote-bank.md#with-the-installer-client-only-path) |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer (client-only install): [one run for each app](docs/guide/remote-bank.md#with-the-installer-client-only-path) |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -391,7 +391,9 @@ release set up.
 private token file, use `--token-file <new-path> --read-token` and supply
 the token through stdin; PowerShell uses `-TokenFile <new-path> -ReadToken`
 with the same stdin requirement. An unattended run refuses terminal token
-input instead of waiting for it.
+input instead of waiting for it. Name one app with `--client` / `-Client`, and
+use [one run for each app](docs/guide/remote-bank.md#with-the-installer-client-only-path):
+a run gives its one token file to every app that it sets up.
 
 Image sizes, the Windows WSL2 memory cap, and what the installer automates:
 [the containerized install](#install--containerized-any-os) below.
@@ -1509,9 +1511,11 @@ start).
 
 For an existing Codex installation, rerun the installer with
 `--codex-hook-trust yes` (`-CodexHookTrust yes`): a rerun of a Docker
-install does not ask, so it approves only with that flag. Add `--client`
-only to add Codex, naming every client you use. Or approve the handlers
-yourself in Codex's `/hooks`.
+install does not ask, so it approves only with that flag. For a bank on this
+computer, add `--client` only to add Codex, naming every app you use. For a bank
+on another computer, name `codex` alone, [with its own token
+file](docs/guide/remote-bank.md#with-the-installer-client-only-path). Or approve
+the handlers yourself in Codex's `/hooks`.
 
 The installer's step detects the hook source, backs up changed
 configuration, persists scoped trust through Codex, and verifies startup

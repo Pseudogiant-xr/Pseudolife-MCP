@@ -371,14 +371,14 @@ message, then rerun the original installer:
 
 | What preflight found | Recovery |
 |---|---|
-| A foreign container, even stopped, or a selected volume attached to another stack | Maintain it with that stack's own compose file. For clients only, use `ops/install.sh --client-only --daemon-url <url>` (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url>`). |
+| A foreign container, even stopped, or a selected volume attached to another stack | Maintain it with that stack's own compose file. For clients only, use `ops/install.sh --client-only --daemon-url <url> --client <app>` (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | An existing volume not recorded by this install | Restore the original `ops/.env`, including `POSTGRES_PASSWORD`, `PSEUDOLIFE_BANK_VOLUME` and `PSEUDOLIFE_STATE_VOLUME`; do not delete the volume. For pre-rename volumes, use the exact names printed by preflight. |
 | Postgres rejects `POSTGRES_PASSWORD` | Restore that setting from the original `ops/.env`. If a stopped container records a different initialization password, start the original stack with its own compose file so preflight can verify the current password. |
 | Port 8765 or 5433 belongs to another service | Stop or reconfigure that service, then rerun. The installer's own bound ports are valid on reruns. If the refusal says no service answers on the port, a service that stopped a moment ago most likely held it: rerun in about a minute. |
 | A different install directory or missing recorded origin | Rerun from the original checkout with its original `ops/.env`; restore that checkout or env file if missing. A stack using multiple env files is maintained with `pseudolife-mcp update`. |
 | The configuration no longer retains daemon authentication | Restore the original `ops/.env` instead of generating replacement credentials. |
 | No extractor mode given, so the default `sidecar`, on a Docker host with 4 GiB of memory or less | Rerun with a mode that runs no sidecar: `--extractor claude-only`, `--extractor openai-only`, or `--extractor endpoint --extractor-url <url> --model <name>` (Windows: `-Extractor ...`), or give Docker more memory, or, on a host that can carry it, `--extractor sidecar` ([Memory](#daemon-engine)). |
-| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -PairingCode <code>`). |
+| An arm64 Linux host that would run the daemon | Install the daemon on an x86_64 Linux host, then run `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` here (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | The checkout's release predates its installer, or is not published yet | Check out the newest release tag and rerun its installer: `git fetch --tags origin && git checkout "$(git tag --list 'v[0-9]*' --sort=-v:refname \| head -n 1)"` (PowerShell: `git fetch --tags origin; git checkout (git tag --list 'v[0-9]*' --sort=-v:refname \| Select-Object -First 1)`). |
 | A tunnel the Python client registered to start by itself | Remove that autostart with the command the refusal names, then rerun the installer. That ends the tunnel for good; [Tunnels](tunnels.md) has the rest of the cleanup. |
 | `PSEUDOLIFE_SHIM_ENGINE=python` (exit 2) | The Python client is retired: unset the variable, or set it to `native`, and rerun. |
@@ -562,8 +562,9 @@ ops/install.sh --client-only --client codex \
 ```
 
 Choose `--client claude`, `--client gemini`, or a comma-separated list as
-needed. On a remote client, use its reachable daemon URL and redeem an
-invite, or supply its own private token file. To repoint clients that are
+needed: every app in the list uses this one token file. On another computer,
+use the daemon's reachable URL and [one run for each app](remote-bank.md#with-the-installer-client-only-path),
+each with its own pairing code or private token file. To repoint clients that are
 already registered (connect does not create missing registrations, and does not
 change Google Antigravity's entry):
 

@@ -282,8 +282,9 @@ trust checks.
 For an existing installation with the daemon running, rerun the installer
 with `--codex-hook-trust yes` (`-CodexHookTrust yes`), which runs the same
 setup step: a rerun of a Docker install does not ask, so it approves only
-with that flag. Add `--client` only to add Codex, naming every client you
-use.
+with that flag. For a bank on this computer, add `--client` only to add Codex,
+naming every app you use. For a bank on another computer, name `codex` alone,
+[with its own token file](remote-bank.md#with-the-installer-client-only-path).
 
 Auto detection reuses an enabled PseudoLife plugin when its complete hook
 bundle matches this installation. Otherwise it installs a private copy of
@@ -543,10 +544,8 @@ for existing installations and rotation behavior.
 After a successful fresh Codex registration, the installer supplies missing
 startup and tool budgets of 240 seconds and marks memory as required. Explicit
 settings and existing registrations are preserved. If saving these defaults
-fails, setup reports the remaining step: rerun the installer for the same apps
-(it runs `pseudolife-mcp installer codex-runtime-defaults`), then retry the
-Codex task. If you gave it a pairing code, give it `--token-file` with the file
-that pairing wrote instead: a code works once.
+fails, setup says so. Then run `pseudolife-mcp installer
+codex-runtime-defaults` and retry the Codex task.
 
 | Setting | Installer flag |
 |---|---|
@@ -573,8 +572,8 @@ rerun the installer as you installed it and add the flags that follow
 - **Bank on this computer:** name every app you use in `--client`, because the
   list replaces the saved one. `--instructions append` then applies to each
   listed app that has a standing file.
-- **Bank on another computer:** name `codex` alone, [with its own token
-  file](remote-bank.md#with-the-installer-client-only-path).
+- **Bank on another computer (client-only install):** name `codex` alone, [with
+  its own token file](remote-bank.md#with-the-installer-client-only-path).
 
 ```bash
 # Full unattended setup with automatic memory approved:
