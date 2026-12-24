@@ -1513,3 +1513,6 @@ async fn a_deep_exact_merge_keeps_the_folded_entitys_review_rows() {
 
 #[path = "judge_merge_accept_tests.rs"]
 mod accepts;
+
+#[path = "judge_votes_tests.rs"]
+mod votes;

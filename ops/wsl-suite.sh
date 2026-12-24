@@ -880,49 +880,119 @@ PSEUDOLIFE_SUITE_RUN_ID="$(cat /proc/sys/kernel/random/uuid 2>/dev/null \
     || printf '%s-%s-%s' "$$" "$RANDOM" "$(date +%s%N)")"
 export PSEUDOLIFE_SUITE_RUN_ID
 
-# Whether process $1 carries this run's marker. Reads /proc without
-# forking, so no helper of the sweep's own carries the marker while it scans.
+# Sets `fields` to /proc/$1/stat from its third field (the state) on, past
+# the command name, which may hold spaces; to nothing when $1 has gone.
+read_stat() {
+    local line=""
+    IFS= read -r -d '' line 2>/dev/null < "/proc/$1/stat"
+    fields=(${line##*) })
+}
+
+# Whether process $1 carries this run's marker: 0 yes, 1 no, 2 not to be told
+# yet. While a process starts another program (exec), its old memory goes and
+# the new one has no environment at first, so a read finds nothing or stops
+# half-way (24 December 2026: 247 of 400 detached children read empty once,
+# 102 of 300 were cut short). A "no" counts only if the start of the program's
+# code is known (field 26), which exec fills in last, and if every byte was
+# read: as many as lie between the environment's start and end (fields 50 and
+# 51), with the start where it was before the read. A zombie or a kernel
+# thread has neither memory (field 23) nor arguments (field 48); the memory
+# alone can read 0 for an instant inside exec. That makes a "no" almost
+# certain, not certain: when a thread other than the first starts the program,
+# or the first has ended while others live, the process looks like a dead one.
+# Reads /proc without forking, so no helper of the sweep's own carries the
+# marker while it scans.
 carries_marker() {
-    local entry marker="PSEUDOLIFE_SUITE_RUN_ID=$PSEUDOLIFE_SUITE_RUN_ID"
+    local LC_ALL=C entry="" at bytes=0 marker="PSEUDOLIFE_SUITE_RUN_ID=$PSEUDOLIFE_SUITE_RUN_ID"
+    local -a fields=()
+    read_stat "$1"
+    at="${fields[47]:-0}"
+    # The loop fails only if the environment does not open: the process has
+    # gone, is one this user may not look into, or looks dead (see above).
     while IFS= read -r -d '' entry; do
-        [[ "$entry" == "$marker" ]] && return 0
-    done 2>/dev/null < "/proc/$1/environ"
-    return 1
+        if [[ "$entry" == "$marker" ]]; then return 0; fi
+        (( bytes += ${#entry} + 1 ))
+    done 2>/dev/null < "/proc/$1/environ" || return 1
+    (( bytes += ${#entry} ))                 # what follows the last NUL
+    read_stat "$1"
+    [[ "${fields[20]:-0}" == 0 && "${fields[45]:-0}" == 0 ]] && return 1
+    [[ "${fields[23]:-0}" != 0 && "${fields[48]:-0}" != 0 && "${fields[47]}" == "$at" ]] \
+        && (( fields[48] - fields[47] == bytes )) && return 1
+    return 2
+}
+
+# Sets `left` to every other process carrying this run's marker. One that
+# cannot be told yet is asked again for about a second.
+find_leftovers() {
+    local dir pid try
+    local -a ask=() untold=()
+    left=()
+    for dir in /proc/[0-9]*; do
+        pid="${dir#/proc/}"
+        [[ "$pid" != "$$" && -r "$dir/environ" ]] && ask+=("$pid")
+    done
+    for try in {1..20}; do
+        untold=()
+        for pid in ${ask[@]+"${ask[@]}"}; do
+            carries_marker "$pid"
+            case $? in
+                0) left+=("$pid") ;;
+                2) untold+=("$pid") ;;
+            esac
+        done
+        (( ${#untold[@]} )) || return 0
+        ask=("${untold[@]}")
+        sleep 0.05
+    done
+}
+
+# Sends signal $1 to each of the other arguments that carries the marker at
+# that moment: one may have exited since the look, and its pid been reused.
+signal_marked() {
+    local pid try
+    for pid in "${@:2}"; do
+        for try in {1..20}; do
+            carries_marker "$pid"
+            case $? in
+                0) kill "-$1" "$pid" 2>/dev/null; break ;;
+                1) break ;;
+            esac
+            sleep 0.05
+        done
+    done
 }
 
 # Stops every other process carrying this run's marker; does nothing where
 # there is no /proc (macOS). It runs as the EXIT trap, so neither a failed
 # command nor a closed stderr (the run's reader gone) nor a second signal
 # may cut it short: the leftovers are signalled before anything is printed.
-# A pid is checked for the marker again before SIGKILL, in case it exited
-# and the pid was reused (zombies, whose environment reads empty, drop out
-# the same way).
+# After stopping some it looks again, three looks in all, because one of them
+# may have started another while the first look went on.
 stop_leftovers() {
     set +e
     trap '' HUP INT TERM PIPE
     [[ -r /proc/self/environ ]] || return 0
-    local dir pid
+    local pid round
     local -a left=() alive=()
-    for dir in /proc/[0-9]*; do
-        pid="${dir#/proc/}"
-        [[ "$pid" != "$$" && -r "$dir/environ" ]] || continue
-        carries_marker "$pid" && left+=("$pid")
-    done
-    (( ${#left[@]} )) || return 0
-    kill -TERM "${left[@]}" 2>/dev/null
-    echo "wsl-suite: the run left ${#left[@]} process(es) behind; stopping them:" >&2
-    for pid in "${left[@]}"; do
-        echo "  $pid $(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | cut -c1-200)" >&2
-    done
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        alive=()
+    for round in 1 2 3; do
+        find_leftovers
+        (( ${#left[@]} )) || return 0
+        signal_marked TERM "${left[@]}"
+        echo "wsl-suite: the run left ${#left[@]} process(es) behind; stopping them:" >&2
         for pid in "${left[@]}"; do
-            carries_marker "$pid" && alive+=("$pid")
+            echo "  $pid $(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | cut -c1-200)" >&2
         done
-        (( ${#alive[@]} )) || return 0
-        sleep 1
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            alive=()
+            for pid in "${left[@]}"; do
+                carries_marker "$pid"
+                (( $? == 1 )) || alive+=("$pid")
+            done
+            (( ${#alive[@]} )) || continue 2
+            sleep 1
+        done
+        signal_marked KILL "${alive[@]}"
     done
-    kill -KILL "${alive[@]}" 2>/dev/null
 }
 
 # pytest runs as a background child, not through exec, so the sweep runs

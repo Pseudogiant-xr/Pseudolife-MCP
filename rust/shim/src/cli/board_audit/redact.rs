@@ -46,17 +46,13 @@ struct Redacted {
     other_copies: Option<Vec<String>>,
 }
 
-fn python_whitespace(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
-}
-
 /// The reason checks retain their order; `Err` refuses a character whose
 /// Cf/Co/Cn category the pinned table cannot distinguish safely.
 fn reason_refusal(reason: &str) -> Result<Option<&'static str>, ()> {
     let certain = |c: char| {
         c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c) || c == '\u{2028}' || c == '\u{2029}'
     };
-    if reason.chars().all(python_whitespace)
+    if reason.chars().all(crate::pytext::py_space)
         || reason.chars().count() > 240
         || reason.chars().any(certain)
     {

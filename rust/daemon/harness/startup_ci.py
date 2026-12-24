@@ -158,6 +158,8 @@ BANK_IDENTITY_CHECKS = (
     "dream::run::members_hint_tests::an_add_beside_a_contained_member_is_tallied",
     "dream::run::members_hint_tests::the_hint_ranks_hydrated_members_by_their_own_embedding",
     "read::fact_get::alias_tests::contenders_follow_the_slot_an_alias_read_returns",
+    # Issue #2278: search shows a disputed set as memory_fact_get does.
+    "fact_resolve::hint_tests::a_search_shows_a_contested_set_until_it_is_settled",
     # Issue #2392: a long rewrite's answer stays short through the tool.
     "fact_set::echo_tests::a_long_rewrite_answers_its_kind_and_lengths_through_the_tool",
     # Issue #1516: a merge keeps the folded entity's review rows.
@@ -173,6 +175,25 @@ BANK_IDENTITY_CHECKS = (
     "dream::judge::merge_queue_tests::accepts::a_junk_accept_that_breaks_at_any_step_changes_nothing",
     "dream::judge::merge_queue_tests::accepts::an_automatic_junk_delete_and_its_record_go_together",
     "dream::judge::merge_queue_tests::accepts::a_forget_after_a_merge_does_what_it_would_have_done_before_it",
+    # Issue #2547, w2e judge-merge-*: what the merge judge's votes apply, what
+    # it refuses, and which votes it clears and asks for again.
+    "dream::judge::merge_queue_tests::votes::trial_mode_records_every_vote_and_applies_none",
+    "dream::judge::merge_queue_tests::votes::a_reject_applies_on_one_confident_vote_or_two_agreeing_ones",
+    "dream::judge::merge_queue_tests::votes::two_votes_of_one_configured_model_authorise_nothing",
+    "dream::judge::merge_queue_tests::votes::two_rejects_need_to_know_which_models_answered",
+    "dream::judge::merge_queue_tests::votes::a_third_vote_settles_a_split_as_the_mode_allows",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_by_the_first_judges_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_by_the_second_judges_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_by_an_unnamed_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::a_tiebreak_beside_an_unnamed_first_model_is_refused",
+    "dream::judge::merge_queue_tests::votes::votes_count_only_from_known_and_different_models",
+    "dream::judge::merge_queue_tests::votes::nothing_applies_on_the_vote_of_an_unnamed_second_model",
+    "dream::judge::merge_queue_tests::votes::a_third_judge_set_to_the_first_model_is_never_called",
+    "dream::judge::merge_queue_tests::votes::a_failed_later_opinion_is_asked_again_and_holds_nothing_up",
+    "dream::judge::merge_queue_tests::votes::new_evidence_reopens_an_automatic_reject",
+    "dream::judge::merge_queue_tests::votes::votes_of_a_replaced_second_model_are_cleared_and_asked_again",
+    "dream::judge::merge_queue_tests::votes::a_verdict_of_a_replaced_first_model_is_cleared_and_asked_again",
+    "dream::judge::merge_queue_tests::votes::recorded_votes_apply_once_the_tiebreak_is_automatic",
     # Issue #2270: a resolve hint names a call that works at its slot.
     "fact_resolve::hint_tests::following_a_resolve_hint_works_or_names_the_next_call",
     # Issue #2506: a change to one episode writes the rows PostgreSQL is not

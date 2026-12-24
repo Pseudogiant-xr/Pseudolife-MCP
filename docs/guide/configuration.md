@@ -2937,6 +2937,22 @@ served from one whose turn started. Against a daemon older than v49 nothing
 rings; pull delivery, tool-result hints and the prompt-hook digest are
 unchanged.
 
+#### What rings a session that is not parked
+
+Plain mail to it waits for its next turn. These ring it, if it has a live wake
+path:
+
+- `urgent` mail, within the caps, once its own last board action is older than
+  `active_seconds`; before that the mail is `hinted`. An unparked Codex thread
+  gets one capped bell instead, because its turn state is unknown;
+- a signed message from the maintainer;
+- mail from the project's conductor, `urgent` or not;
+- the daemon's message that a lease was granted to it.
+
+The last three have limits of their own (see the `wake` caps under
+[Experimental agent coordination](#experimental-agent-coordination)) and ring a
+parked session too, whatever its park says.
+
 #### Reopening a done park
 
 A `done` park means "I expect no follow-up", not "unreachable" (maintainer
@@ -3203,7 +3219,10 @@ Pseudolife settings, and a T3 release can change them.
     receive.` with `t3_thread_send` if its T3 Code can reach it, and
     otherwise to tell the maintainer if it is urgent. Any other sender gets
     no ids and an empty `fallback_paths`, and is told to tell the maintainer
-    if it is urgent. A session that is still attached keeps the receipts
+    if it is urgent. After a database restore every sender gets that for a
+    session whose route the board still holds, until that session has attached
+    again
+    ([recovery guide](coordination-recovery.md)). A session that is still attached keeps the receipts
     above, or, once it agreed to rings through T3, the receipts that
     section describes. A retried send (the same `request_id`) answers with
     its first receipt, without the ids once the recipient no longer holds
@@ -3270,8 +3289,14 @@ Pseudolife settings, and a T3 release can change them.
       by the current session, unless it is a `done` park, whose reopen
       right stays with the exact address; no lease, conductor grant or
       urgent allowance moves.
-    A row still inside its attachment keeps its mail and its sends until
-    its attachment lapses. A session that starts while the earlier one
+    A row still inside its attachment keeps its mail until its attachment
+    lapses, and a send to its own address still reaches it. A send to `all`
+    or a project skips it; the thread's newer session gets such a send only
+    if it is one of the attached, recently active sessions (for a project,
+    of that project) the send goes to. An address that
+    `coordination-recovery recover` revoked after a database restore is no
+    thread's earlier address until it is rebound: its mail stays on it
+    ([recovery guide](coordination-recovery.md)). A session that starts while the earlier one
     still looks attached gets `duplicate_route` and takes the thread, and
     the mail, at its next attach after the earlier attachment lapses. The
     earlier session takes the thread back the same way: when it attaches on
@@ -3335,7 +3360,8 @@ Pseudolife settings, and a T3 release can change them.
     session has ended, and a lease no such session handed over (one the
     prune pass settled after an expiry, say) wait for the session's next
     turn (`host_unattended`) or until its own shim attaches again; a later
-    ring's notice counts all of its unread mail.
+    ring's notice counts all of its unread mail. After a database restore a
+    session's rings wait for its own shim to attach once, whoever sent them.
   - **The notice** is fixed and carries only a count, sent on the command's
     standard input, never on its command line: `Pseudolife board: 1
     addressed message is waiting for this session. Read it with
@@ -3464,13 +3490,13 @@ through T3 is rung by a notice through T3 instead, its watcher never firing
 
 A wake lets a peer allowed to mail this session start a model turn in it
 while you are away, in whatever permission mode the session runs; peer text
-still cannot grant approval. That is why wake is policy-gated: the daemon
-rings a session only while it is parked with a declared need that the message
-plausibly clears (the sender is the one it named, the message is tagged
-`clears=<need>`, or the sender set `urgent`), and never for chatter. Only a
-signed maintainer message, mail from the project's conductor and a lease granted
-to the session ring it without that. Every
-wake spends tokens, and two sessions can keep waking each other, so wakes are
+still cannot grant approval. That is why wake is policy-gated: a peer's message
+rings a parked session when it plausibly clears the need the session declared
+(the sender is the one it named, the message is tagged `clears=<need>`, or the
+sender set `urgent`), and never for chatter. What else rings a session, parked
+or not, is listed under
+[What rings a session that is not parked](#what-rings-a-session-that-is-not-parked).
+Every wake spends tokens, and two sessions can keep waking each other, so wakes are
 also capped (below, and by the daemon's `wake` caps under
 [Experimental agent coordination](#experimental-agent-coordination)).
 `pseudolife-mcp doctor` reports the hook's state under `wake.claude_code`.
@@ -3581,9 +3607,14 @@ also capped (below, and by the daemon's `wake` caps under
   session-end and coordination-start hooks say why on stderr; the Stop gate
   and the subagent-board hook keep their stderr closed, so for them the
   refusal shows only as a `token` line with value `rejected` in the digest
-  directory's `ledger.log` (no path or token). This applies to the bash
-  hooks (Linux, macOS, Git Bash); the native-Windows PowerShell hooks
-  (`lifecycle.ps1`) check only the token file itself today.
+  directory's `ledger.log` (no path or token). The hooks also compare the
+  daemon address with the one a stored token file names
+  ([Token files stored for an address](#token-files-stored-for-an-address)):
+  when `pseudolife-bank-address` beside the file does not hold the address
+  letter for letter, they ask the native client (`pseudolife-mcp
+  token-address-check`), and without its yes they send nothing. This applies
+  to the bash hooks (Linux, macOS, Git Bash); the native-Windows PowerShell
+  hooks (`lifecycle.ps1`) make the same checks and say nothing on stderr.
 - **The woke marker.** After a wake fires, the hook posts once to the daemon
   that this address's turn is starting, `POST /api/hook/woke?agent=<id>` (in
   the background, 2 s, the same bearer and URL as the gate, so a daemon that
@@ -4766,6 +4797,8 @@ and the fix for each:
 | `credential path must not contain redirects` | A folder on the path is a link another account could change, or a Windows reparse point that is not a link. The shim's stderr and the error name the link and the one fix ([Private files behind a symlink or junction](#private-files-behind-a-symlink-or-junction)). |
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
+| `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. To use the address in use, run `pseudolife-mcp invite <name>` on its host, then `pseudolife-mcp connect <address> --read-code` here. |
+| `the file that names the token's address is damaged` | The file `pseudolife-bank-address` beside it does not hold one address. Pair this machine again, as above. |
 
 **Repairing a token file:** fix the file by hand as the account that runs
 the shim: `chmod 600 <file>` on Linux and macOS, and on Windows
@@ -4801,6 +4834,23 @@ write refuses with `credential file permissions could not be protected`
 and the Windows error; move the file to a folder you have full control of,
 such as one under your user profile. This applies to every private file
 Pseudolife writes: token files and client configs.
+
+### Token files stored for an address
+
+A token file that Pseudolife stores for a bank lies in a folder of that
+bank's address, `~/.pseudolife-mcp/banks/<key>/<app>.token`, and the file
+`pseudolife-bank-address` beside it holds the address in one line. (No
+command writes such files yet.) Whatever sends the token compares that
+address with the one it is about to use: the shim, the commands and the
+plugin's hooks. If they differ, or the file is damaged, the token is not
+sent. The shim then exits at startup, and the message names both addresses
+and the command that pairs this machine with the one in use.
+
+Spelling makes no difference: capitals, a slash at the end, a port left out
+when it is 80 or 443, a long form of an IPv6 address and an international
+host name all count as the address they mean. `localhost`, `127.0.0.1` and
+`[::1]` are three addresses. A token file without `pseudolife-bank-address`
+beside it, such as one you made yourself, is used as it is.
 
 ## Claude Code plugin
 

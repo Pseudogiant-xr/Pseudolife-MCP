@@ -1559,6 +1559,25 @@ jobs:
           chmod +x $env:PL_BOARD_BOUNDARY_TEST_BIN
           python -m pytest -q -p no:cacheprovider rust/daemon/harness/board/test_boundary_ci.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/board-database-regressions.xml')
           exit $LASTEXITCODE
+      # What a daemon keeps when it stops: its counters, what a search finds
+      # after the restart, and a store still running at the signal. Linux
+      # only: the checks rest on signals and sockets, and a Windows leg first
+      # needs 20 clean hosted runs (CLAUDE.md). 37 s with a debug daemon on a
+      # Linux dev box (23 December 2026). Ten minutes let one script reach its
+      # own limit (420 s, one stalled daemon start) and clean up (60 s) beside
+      # the other two. test_scenario_fixtures.py starts no daemon; its database
+      # cases need this shard's PostgreSQL.
+      - name: Daemon clean-exit checks
+        if: ${{ !cancelled() && matrix.suite == 'cli-store' && runner.os == 'Linux' && steps.shard_setup.outcome == 'success' && steps.cli_postgres.outcome == 'success' }}
+        timeout-minutes: 10
+        shell: pwsh
+        env:
+          PL_CLEAN_EXIT_DAEMON: rust/target/release/pseudolife-daemon
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r rust/ci/requirements-onnx-fixture.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -q -p no:cacheprovider --require-databases rust/daemon/harness/test_clean_exit_ci.py rust/daemon/harness/test_scenario_fixtures.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/daemon-clean-exit.xml')
+          exit $LASTEXITCODE
       # The second half of the updater transaction tests by test function,
       # with the same candidate and serial run as in cli (the shared fixture
       # is rust/cli_harness/update_transactions_support.py). It runs after
@@ -1670,6 +1689,14 @@ jobs:
             $env:R1_PAIR_CANDIDATE = $candidate
             python -m pytest -q rust/cli_harness/test_maintainer_setup_terminal.py rust/cli_harness/test_operator_transport.py rust/cli_harness/test_audit_stats.py rust/cli_harness/test_audit_native.py rust/cli_harness/test_maintainer_setup_native.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-setup-terminal.xml')
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # The audit cases and the backup cases that guard data, in a
+            # process of their own: the audit tests above replace parts of
+            # the row module these cases load. Linux only until the file has
+            # its 20 clean windows-latest runs (CLAUDE.md, "Dev machines").
+            if ($IsLinux) {
+              python -m pytest -q -p no:cacheprovider rust/cli_harness/test_kept_cases.py -ra --durations=30 --junitxml (Join-Path $env:RUNNER_TEMP 'junit/cli-kept-cases.xml')
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
           }
           $golden = $rows | ForEach-Object { '--row'; $_ }
           python rust/cli_harness @golden --golden --candidate $candidate -v --out (Join-Path $env:RUNNER_TEMP 'cli-harness-w1c-golden.json')
