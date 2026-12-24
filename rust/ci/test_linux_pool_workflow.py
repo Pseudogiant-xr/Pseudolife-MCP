@@ -133,7 +133,7 @@ def test_a_manual_run_can_ask_for_no_selfhosted_machine(event, asked, listed, ru
     values["inputs"] = {"mode": "ci", "selfhosted_runners": asked} if event == "workflow_dispatch" else {}
     values["vars"] = {"PARITY_SELFHOSTED_RUNNERS": listed}
     assert evaluate(lane["if"], values) is runs
-    # GitHub fails a job whose list of machines is empty, so none may start with one.
+    # GitHub fails a job whose list of machines is empty.
     assert not runs or evaluate(lane["strategy"]["matrix"]["runner"], values)
 
 
