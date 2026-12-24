@@ -44,8 +44,8 @@
   "health": "normalize_health in run.py"
  },
  "recorded_from_candidate": {
-  "candidate_sha256": "92a1c1f69efc0a8993e046e231677795e3ce14ff0d489aa41614770fa49e3d41",
-  "commit": "bb55db5fe156e6150e9a7e5a8191159d0f413cd3",
+  "candidate_sha256": "a82ce21e66d9f1c626b4dcbbfc477a100243eff5302bf15e6f76c83a17c16c19",
+  "commit": "e69cd65008fe90645ea101fbc1b2c6c15c110a8e",
   "platform": "windows",
   "rust_tree": "clean"
  },
@@ -84,7 +84,7 @@
    "status": 307
   },
   {
-   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-DjKwtDQK.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-DDVgng20.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
+   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-ClamwTUp.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-yr7YtIgm.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
    "headers": {
     "cache-control": "no-store",
     "content-length": "637",
@@ -97,7 +97,7 @@
    "status": 200
   },
   {
-   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-DjKwtDQK.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-DDVgng20.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
+   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-ClamwTUp.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-yr7YtIgm.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
    "headers": {
     "cache-control": "no-store",
     "content-length": "637",
@@ -110,7 +110,7 @@
    "status": 200
   },
   {
-   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-DjKwtDQK.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-DDVgng20.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
+   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-ClamwTUp.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-yr7YtIgm.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
    "headers": {
     "cache-control": "no-store",
     "content-length": "637",
@@ -123,7 +123,7 @@
    "status": 200
   },
   {
-   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-DjKwtDQK.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-DDVgng20.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
+   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-ClamwTUp.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-yr7YtIgm.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
    "headers": {
     "cache-control": "no-store",
     "content-length": "637",
@@ -136,7 +136,7 @@
    "status": 200
   },
   {
-   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-DjKwtDQK.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-DDVgng20.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
+   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-ClamwTUp.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-yr7YtIgm.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
    "headers": {
     "cache-control": "no-store",
     "content-length": "637",
@@ -227,23 +227,10 @@
    "status": 200
   },
   {
-   "bytes": "<117214 bytes sha256:52348c557b47a57f89b3d2d2>",
+   "bytes": "<483401 bytes sha256:eeb784a9023d8c9ce49d050c>",
    "headers": {
     "cache-control": "no-store",
-    "content-length": "117214",
-    "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-    "content-type": "text/css; charset=utf-8",
-    "referrer-policy": "no-referrer",
-    "x-content-type-options": "nosniff",
-    "x-frame-options": "DENY"
-   },
-   "status": 200
-  },
-  {
-   "bytes": "<480234 bytes sha256:0960a456aa02c9a9b55915b1>",
-   "headers": {
-    "cache-control": "no-store",
-    "content-length": "480234",
+    "content-length": "483401",
     "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     "content-type": "application/javascript; charset=utf-8",
     "referrer-policy": "no-referrer",
@@ -253,12 +240,25 @@
    "status": 200
   },
   {
+   "bytes": "<117036 bytes sha256:ed4f10c5d1f54506ced52bef>",
+   "headers": {
+    "cache-control": "no-store",
+    "content-length": "117036",
+    "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    "content-type": "text/css; charset=utf-8",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY"
+   },
+   "status": 200
+  },
+  {
    "bytes": "<177594 bytes sha256:541aee28daed26ee53042a3b>",
    "headers": {
-    "cache-control": "max-age=86400",
+    "cache-control": "no-store",
     "content-length": "177594",
     "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-    "content-type": "image/webp",
+    "content-type": "application/octet-stream",
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY"
@@ -279,7 +279,7 @@
    "status": 200
   },
   {
-   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-DjKwtDQK.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-DDVgng20.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
+   "bytes": "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n    <meta name=\"color-scheme\" content=\"dark light\" />\n    <meta name=\"robots\" content=\"noindex\" />\n    <title>Cortex Console</title>\n    <!-- Classic, blocking: applies the stored theme before first paint. -->\n    <script src=\"/ui/theme.js\"></script>\n    <script type=\"module\" crossorigin src=\"/ui/assets/index-ClamwTUp.js\"></script>\n    <link rel=\"stylesheet\" crossorigin href=\"/ui/assets/index-yr7YtIgm.css\">\n  </head>\n  <body>\n    <div id=\"app\"></div>\n  </body>\n</html>\n",
    "headers": {
     "cache-control": "no-store",
     "content-length": "637",
@@ -318,7 +318,7 @@
    "status": 200
   },
   {
-   "bytes": "# Vendored third-party assets\n\nThese files are vendored (committed in-tree) so the Cortex Console stays fully\n**offline** â no CDN at runtime, matching the daemon's baked `HF_HUB_OFFLINE`\nimage. They live in `frontend/public/vendor/`, which Vite copies into the\nbuild unchanged, so the daemon serves them verbatim at `/ui/vendor/`; the\nconsole lazy-loads them on demand.\n\n## `galaxy.bundle.js`\n\n- **What:** [`3d-force-graph`](https://github.com/vasturiano/3d-force-graph)\n  (WebGL 3D force-directed graph) bundled together with its own\n  [three.js](https://github.com/mrdoob/three.js) so the console can build\n  custom scene objects (label sprites, community nebulae) against the **same\n  three instance** the graph uses â two three copies in one scene is the\n  classic `instanceof`/render-state landmine this bundle exists to avoid.\n- **Exports:** `default` â the `ForceGraph3D` constructor; `THREE` â the full\n  three namespace. Powers the Graph view's galaxy via\n  `frontend/src/lib/galaxy.ts`.\n- **Versions (pinned):** `3d-force-graph@1.73.6`, `three@0.185.1` (resolved,\n  single deduped copy â verified with `npm ls three`).\n- **Size:** â1.5 MB minified ESM, target es2020.\n\n### Build recipe (reproducible)\n\n```bash\nmkdir galaxy-bundle && cd galaxy-bundle && npm init -y\nnpm install --save-exact 3d-force-graph@1.73.6\nnpm install --save-dev --save-exact esbuild@0.24.2 license-checker-rseidelsohn@4.4.2\n\n# license gate â allowlist: MIT/ISC/BSD-2/BSD-3/Apache-2.0/0BSD/CC0/Unlicense\nnpx license-checker-rseidelsohn --production --summary\nnpm ls three          # must resolve to exactly ONE copy\n\ncat > entry.mjs <<'EOF'\nimport ForceGraph3D from \"3d-force-graph\";\nimport * as THREE from \"three\";\nexport default ForceGraph3D;\nexport { THREE };\nEOF\nnpx esbuild entry.mjs --bundle --format=esm --target=es2020 --minify \\\n  --legal-comments=eof --outfile=galaxy.bundle.js\n\n# self-containment checks\ngrep -c  WebGLRenderer galaxy.bundle.js          # > 0\ngrep -cE 'from ?\"(https?:|/)' galaxy.bundle.js   # must be 0\n```\n\nTo update: bump the pinned version, rerun the recipe (the license gate and the\none-three check are mandatory, not advisory), re-run the galaxy QA.\n\n### License inventory (audit of 2026-07-15, all permissive)\n\n`license-checker-rseidelsohn --production` summary: **MIT Ã18, ISC Ã14,\nBSD-3-Clause Ã4** â nothing copyleft, nothing unknown. Upstream `@license`\nbanners are embedded at the end of the bundle (`--legal-comments=eof`).\n\n- **MIT:** 3d-force-graph, three, three-forcegraph, three-render-objects,\n  d3-force-3d, d3-binarytree, d3-octree, @tweenjs/tween.js, @babel/runtime,\n  accessor-fn, data-bind-mapper, float-tooltip, kapsule, lodash-es,\n  ngraph.merge, polished, preact, tinycolor2\n- **ISC:** d3-array, d3-color, d3-dispatch, d3-format, d3-interpolate,\n  d3-quadtree, d3-scale, d3-scale-chromatic, d3-selection, d3-time,\n  d3-time-format, d3-timer, internmap\n- **BSD-3-Clause:** ngraph.events, ngraph.forcelayout, ngraph.graph,\n  ngraph.random\n\nAttribution: `3d-force-graph` Â© Vasco Asturiano (MIT); `three.js` Â© three.js\nauthors (MIT); d3 modules Â© Mike Bostock (ISC); ngraph Â© Andrei Kashcha\n(BSD-3-Clause).\n\n(The previous `3d-force-graph.bundle.js` â an esm.sh bundle exporting only the\ndefault constructor â was superseded by `galaxy.bundle.js` and removed in\nAtlas stage 2.)\n",
+   "bytes": "# Vendored third-party assets\n\nThese files are vendored (committed in-tree) so the Cortex Console stays fully\n**offline** \u00e2\u0080\u0094 no CDN at runtime, matching the daemon's baked `HF_HUB_OFFLINE`\nimage. They live in `frontend/public/vendor/`, which Vite copies into the\nbuild unchanged, so the daemon serves them verbatim at `/ui/vendor/`; the\nconsole lazy-loads them on demand.\n\n## `galaxy.bundle.js`\n\n- **What:** [`3d-force-graph`](https://github.com/vasturiano/3d-force-graph)\n  (WebGL 3D force-directed graph) bundled together with its own\n  [three.js](https://github.com/mrdoob/three.js) so the console can build\n  custom scene objects (label sprites, community nebulae) against the **same\n  three instance** the graph uses \u00e2\u0080\u0094 two three copies in one scene is the\n  classic `instanceof`/render-state landmine this bundle exists to avoid.\n- **Exports:** `default` \u00e2\u0086\u0092 the `ForceGraph3D` constructor; `THREE` \u00e2\u0086\u0092 the full\n  three namespace. Powers the Graph view's galaxy via\n  `frontend/src/lib/galaxy.ts`.\n- **Versions (pinned):** `3d-force-graph@1.73.6`, `three@0.185.1` (resolved,\n  single deduped copy \u00e2\u0080\u0094 verified with `npm ls three`).\n- **Size:** \u00e2\u0089\u00881.5 MB minified ESM, target es2020.\n\n### Build recipe (reproducible)\n\n```bash\nmkdir galaxy-bundle && cd galaxy-bundle && npm init -y\nnpm install --save-exact 3d-force-graph@1.73.6\nnpm install --save-dev --save-exact esbuild@0.24.2 license-checker-rseidelsohn@4.4.2\n\n# license gate \u00e2\u0080\u0094 allowlist: MIT/ISC/BSD-2/BSD-3/Apache-2.0/0BSD/CC0/Unlicense\nnpx license-checker-rseidelsohn --production --summary\nnpm ls three          # must resolve to exactly ONE copy\n\ncat > entry.mjs <<'EOF'\nimport ForceGraph3D from \"3d-force-graph\";\nimport * as THREE from \"three\";\nexport default ForceGraph3D;\nexport { THREE };\nEOF\nnpx esbuild entry.mjs --bundle --format=esm --target=es2020 --minify \\\n  --legal-comments=eof --outfile=galaxy.bundle.js\n\n# self-containment checks\ngrep -c  WebGLRenderer galaxy.bundle.js          # > 0\ngrep -cE 'from ?\"(https?:|/)' galaxy.bundle.js   # must be 0\n```\n\nTo update: bump the pinned version, rerun the recipe (the license gate and the\none-three check are mandatory, not advisory), re-run the galaxy QA.\n\n### License inventory (audit of 2026-07-15, all permissive)\n\n`license-checker-rseidelsohn --production` summary: **MIT \u00c3\u009718, ISC \u00c3\u009714,\nBSD-3-Clause \u00c3\u00974** \u00e2\u0080\u0094 nothing copyleft, nothing unknown. Upstream `@license`\nbanners are embedded at the end of the bundle (`--legal-comments=eof`).\n\n- **MIT:** 3d-force-graph, three, three-forcegraph, three-render-objects,\n  d3-force-3d, d3-binarytree, d3-octree, @tweenjs/tween.js, @babel/runtime,\n  accessor-fn, data-bind-mapper, float-tooltip, kapsule, lodash-es,\n  ngraph.merge, polished, preact, tinycolor2\n- **ISC:** d3-array, d3-color, d3-dispatch, d3-format, d3-interpolate,\n  d3-quadtree, d3-scale, d3-scale-chromatic, d3-selection, d3-time,\n  d3-time-format, d3-timer, internmap\n- **BSD-3-Clause:** ngraph.events, ngraph.forcelayout, ngraph.graph,\n  ngraph.random\n\nAttribution: `3d-force-graph` \u00c2\u00a9 Vasco Asturiano (MIT); `three.js` \u00c2\u00a9 three.js\nauthors (MIT); d3 modules \u00c2\u00a9 Mike Bostock (ISC); ngraph \u00c2\u00a9 Andrei Kashcha\n(BSD-3-Clause).\n\n(The previous `3d-force-graph.bundle.js` \u00e2\u0080\u0094 an esm.sh bundle exporting only the\ndefault constructor \u00e2\u0080\u0094 was superseded by `galaxy.bundle.js` and removed in\nAtlas stage 2.)\n",
    "headers": {
     "cache-control": "no-store",
     "content-length": "3336",

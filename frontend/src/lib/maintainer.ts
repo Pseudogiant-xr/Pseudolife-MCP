@@ -282,7 +282,7 @@ function statusBlocked(status: MaintainerStatus | null, statusError: ApiError | 
         return {
           ok: false,
           title: "Passkeys need HTTPS or localhost",
-          body: "The bank has no usable passkey address. See Your passkeys in Console Settings for local or remote setup.",
+          body: "This Console has no address for keys yet. Console Settings shows the one command that sets it.",
         };
       case "maintainer_not_enrolled":
         // Only a successful read can defer to the pending/quarantined key list.
@@ -326,22 +326,22 @@ export function signReadiness(input: {
     if (pending) {
       return {
         ok: false,
-        title: "Your passkey needs confirmation",
-        body: "Check the label and prefix (" + keyPrefix(pending.credential_id) + ") in Console Settings. The bank owner must independently confirm this key before it can sign.",
+        title: "Your key is waiting for your answer",
+        body: `“${pending.label}” works once you say yes on the computer that runs the daemon. Console Settings shows the command.`,
       };
     }
     const q = keys.find((k) => inQuarantine(k, input.nowMs));
     if (q) {
       return {
         ok: false,
-        title: "Your only active passkey is still in quarantine",
-        body: `"${q.label}" can sign from ${new Date((q.active_from ?? 0) * 1000).toLocaleString()}.`,
+        title: "Your new key does not work yet",
+        body: `“${q.label}” works from ${new Date((q.active_from ?? 0) * 1000).toLocaleString()}.`,
       };
     }
     return {
       ok: false,
-      title: "No passkey is enrolled",
-      body: "Open Console Settings to check first passkey enrolment.",
+      title: "You have no key yet",
+      body: "Console Settings shows how to make one.",
     };
   }
   if (input.fixtures) return { ok: true };
@@ -359,77 +359,20 @@ export function signReadiness(input: {
   return { ok: true };
 }
 
-/** Whether a first (bootstrap) passkey can be enrolled from this page. */
-export function bootstrapReadiness(input: {
-  status: MaintainerStatus | null;
-  statusError: ApiError | null;
-  support: Support;
-  pageOrigin: string;
-  fixtures: boolean;
-}): Readiness {
-  const s = input.status;
-  const blocked = statusBlocked(s, input.statusError);
-  if (blocked) return blocked;
-  if (!Array.isArray(s?.passkeys) || s.passkeys.some((k) => k.state !== "revoked")) {
-    return { ok: false, title: "Check your passkeys first", body: "Refresh passkeys to check whether enrolment is open." };
-  }
-  if (input.fixtures) return { ok: true };
-  if (!input.support.ok) {
-    return { ok: false, title: "This browser cannot create a passkey here", body: input.support.message };
-  }
-  if (s?.origin && s.origin !== input.pageOrigin) {
-    return {
-      ok: false,
-      title: "Open the Console at its passkey address",
-      body: `Passkeys for this daemon belong to ${s.origin}; this page is ${input.pageOrigin}.`,
-    };
-  }
-  return { ok: true };
-}
-
-/** The host can read the bank independently. Enrolment and confirmation
- * guidance need a fresh inventory at this browser's passkey address. */
-export function ownerGuidePlan(
-  read: { status: MaintainerStatus | null; loading: boolean; error: ApiError | null },
-  pageOrigin: string,
-) {
-  const fresh = read.loading || read.error ? null : read.status;
-  const reported = fresh?.origin || null;
-  const matches = !!reported && reported === pageOrigin;
-  const unset = fresh?.reason === "maintainer_https_required";
-  const setup = unset || !!reported?.startsWith("http://localhost");
-  // A successful list can have no signer yet. A refusal says nothing about
-  // which keys remain in the bank, even if the address needs setup.
-  const inventory = fresh?.available || fresh?.reason === "maintainer_not_enrolled" ? fresh.passkeys : undefined;
-  const live = inventory?.filter((key) => key.state !== "revoked");
-  return {
-    reported,
-    matches,
-    unset,
-    setup,
-    recover: setup || !fresh,
-    hostKeys: live?.length !== 0,
-    code: matches && live?.length === 0,
-    confirm: matches && !!live?.some((key) => key.state === "pending"),
-  };
-}
-
 // ---- errors -------------------------------------------------------------------------
 
 const REASONS: Record<string, string> = {
-  maintainer_https_required: "passkeys need a configured HTTPS or localhost address. Check Your passkeys in Console Settings.",
-  maintainer_not_enrolled: "no passkey can sign yet. Check the current key status in Settings → Your passkeys.",
+  maintainer_https_required: "keys need an HTTPS or localhost address. Settings, Your passkeys, shows the command that sets it.",
+  maintainer_not_enrolled: "no key works yet. Settings, Your passkeys, shows the next step.",
   challenge_expired: "the signature came after the two-minute challenge ran out. Try again.",
   challenge_spent: "that signature was already used once. Try again for a fresh challenge.",
-  assertion_invalid:
-    "the daemon did not accept the passkey's signature. Check in Settings that this key is active and out of quarantine.",
+  assertion_invalid: "the daemon did not accept this key. Check in Settings, Your passkeys, that it works.",
   recipient_unknown: "the daemon does not know that session any more. Refresh the board.",
   recipient_reserved: "that address is reserved; it cannot take maintainer mail or a role.",
   rate_capped: "the hourly limit of maintainer messages to this session is reached. Try again later.",
   config_protected: "the Console cannot change these protected settings.",
-  enrolment_closed: "a passkey is already enrolled or waiting for the host confirm, so the one-time code no longer applies.",
-  bootstrap_code_invalid:
-    "the one-time code was wrong, already used or older than 10 minutes. Use a fresh enrolment code from the bank owner.",
+  enrolment_closed: "a key already works or is waiting for your answer, so the code no longer applies.",
+  bootstrap_code_invalid: "the code was wrong, already used or too old. Press Enter in the terminal for a new one.",
   message_not_found: "the daemon has no such maintainer message any more.",
   credential_not_found: "the daemon has no such passkey any more. Refresh the list.",
   invalid_request: "the daemon refused the request as malformed (a label must be one printable line of up to 64 characters).",
@@ -543,6 +486,8 @@ function confirmed(purpose: unknown, r: Record<string, unknown>): boolean {
 
 /** Credential ids this browser signed or enrolled with: "the key this Console uses". */
 export const OWN_KEYS_KEY = "pl_maintainer_keys";
+/** The ones among them that this device itself unlocked (Windows Hello, Touch ID). */
+export const DEVICE_KEYS_KEY = "pl_device_keys";
 /** Key changes the maintainer said they made, so their notice stops. */
 export const SEEN_CHANGES_KEY = "pl_maintainer_seen_changes";
 /** How long a key change the Console did not make stays a notice. */
@@ -597,27 +542,28 @@ export function keyNotices(
   return (changes ?? []).filter((c) => c.at >= since && !ownChange(c, mine) && !acked.has(changeId(c)));
 }
 
-/** A key change in words, naming the path it came by. */
+/** A key change in words, naming where it was made. */
 export function keyChangeText(c: KeyChange): string {
-  const key = c.credential_id ? `${c.label ? `“${c.label}” ` : "key "}(${keyPrefix(c.credential_id)})` : "a key";
+  const key = c.credential_id ? `${c.label ? `“${c.label}” ` : "a key "}(${keyPrefix(c.credential_id)})` : "a key";
   const signer = `key ${keyPrefix(c.by)}`;
+  const host = "on the daemon’s computer";
   switch (c.change) {
     case "enrol":
-      return `${key} was enrolled in the Console with a one-time code from the daemon host`;
+      return `${key} was made in the Console with a code from the daemon’s computer`;
     case "confirm":
-      return `${key} was confirmed on the daemon host`;
+      return `${key} was accepted ${host}`;
     case "add":
       return `${key} was added in the Console, approved by ${signer}`;
     case "cancel":
       return `${key} was cancelled in the Console by ${signer}`;
     case "revoke":
-      return c.path === "host" ? `${key} was revoked on the daemon host` : `${key} revoked itself`;
+      return c.path === "host" ? `${key} was removed ${host}` : `${key} removed itself`;
     case "reset":
-      return `every passkey was revoked on the daemon host (reset; ${c.revoked ?? 0} revoked)`;
+      return `every key was removed ${host} (${c.revoked ?? 0})`;
     case "bind-sign-in":
-      return `${key} now signs the Console in${c.principal ? ` as ${c.principal}` : ""}`;
+      return `${key} now signs in${c.principal ? ` as ${c.principal}` : ""}`;
     default:
-      return `${words(c.change)}: ${key}${c.path === "host" ? " on the daemon host" : ""}`;
+      return `${words(c.change)}: ${key}${c.path === "host" ? ` ${host}` : ""}`;
   }
 }
 

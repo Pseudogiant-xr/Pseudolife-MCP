@@ -168,17 +168,17 @@ fn unavailable_hint() -> Value {
     json!(
         "this passkey has no Console sign-in, or the principal it signs in as no longer \
          exists. On the daemon's host run `pseudolife-mcp console`, open Settings, Your \
-         passkeys, and choose \"Use this passkey to sign in\"; after that this passkey signs \
-         the Console in"
+         passkeys, and choose \"Use it to sign in\"; after that this passkey signs the Console \
+         in"
     )
 }
 
 /// The `db_` tests share the bank's key table, so they run one at a time.
 static DB_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-const NO_KEYS_HINT: &str = "no passkey can sign yet: none is set up (`pseudolife-mcp maintainer \
-     setup` on the daemon's host), the first one still waits for the host's `pseudolife-mcp \
-     maintainer confirm <prefix>`, or a newly added one is still in its 24-hour wait. Meanwhile \
+const NO_KEYS_HINT: &str = "no passkey can sign yet: none is set up, the first one still waits \
+     for its owner's answer, or a newly added one is still in its 24-hour wait. Run \
+     `pseudolife-mcp maintainer setup` on the daemon's host: it goes on from there. Meanwhile \
      sign in with `pseudolife-mcp console`";
 
 // -- /health ---------------------------------------------------------------------
@@ -840,6 +840,20 @@ async fn db_a_key_with_no_sign_in_principal_names_the_recovery() {
     let mut soft = Soft::new("unbound", 1);
     seed_key(&c, &soft, None).await;
     let app = app(&dsn, true, vec![], true);
+    // The page reads the same answer, so it offers the same way out.
+    let id = soft.id();
+    let signs_in_as = async || {
+        let (status, _, out) = call(&app, bearer("GET", "/api/maintainer", ENV_TOKEN, None)).await;
+        assert_eq!(status, 200, "{out}");
+        let keys = out["passkeys"].as_array().expect("a list of keys");
+        // The bank may hold other tests' keys: this one, not the first.
+        let key = keys.iter().find(|k| k["credential_id"] == json!(id));
+        key.expect("this test's key")
+            .get("signs_in_as")
+            .expect("served for every key")
+            .clone()
+    };
+    assert_eq!(signs_in_as().await, Value::Null);
     let (status, out) = challenge(&app, "rs59-passkey-browser-unbound").await;
     assert_eq!(
         (status, out),
@@ -851,6 +865,22 @@ async fn db_a_key_with_no_sign_in_principal_names_the_recovery() {
     // Bound to a principal that no longer resolves: the challenge is
     // issued, the completion refused with the same recovery, the browser not
     // signed in.
+    c.execute(
+        "UPDATE maintainer_passkeys SET signs_in_as = 'ghost' WHERE credential_id = $1",
+        &[&soft.id()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(signs_in_as().await, Value::Null, "ghost no longer exists");
+    for name in ["alice", "laptop"] {
+        c.execute(
+            "UPDATE maintainer_passkeys SET signs_in_as = $1 WHERE credential_id = $2",
+            &[&name, &soft.id()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(signs_in_as().await, json!(name));
+    }
     c.execute(
         "UPDATE maintainer_passkeys SET signs_in_as = 'ghost' WHERE credential_id = $1",
         &[&soft.id()],

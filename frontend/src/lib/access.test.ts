@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import { SIGNOUT_KEY, TOKEN_KEY } from "./storage";
 import { matchNav } from "./nav";
 import { PENDING_AT_KEY, PENDING_KEY, verifyToken, validSessions } from "./signin";
-import { bootstrapReadiness } from "./maintainer";
 
 describe("Console access", () => {
   it("finds tasks without changing exact route names", () => {
@@ -179,8 +178,5 @@ describe("Console access", () => {
     expect(validSessions({ sessions: [], operator: false, available: true })).toBe(true);
     expect(validSessions({ sessions: [null], operator: true })).toBe(false);
     expect(validSessions({ error: "unavailable" })).toBe(false);
-    const input = { statusError: null, support: { ok: true as const }, fixtures: true, pageOrigin: "" };
-    expect(bootstrapReadiness({ ...input, status: { available: false, reason: "maintainer_not_enrolled" } }).ok).toBe(false);
-    expect(bootstrapReadiness({ ...input, status: { available: false, reason: "maintainer_not_enrolled", passkeys: [] } }).ok).toBe(true);
   });
 });

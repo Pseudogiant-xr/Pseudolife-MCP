@@ -251,11 +251,13 @@ export const MESSAGES = {
   unsupported:
     "Sign-in needs this Console at https or on this machine (localhost); open it there, or use Advanced.",
   cancelled: "Sign-in cancelled.",
+  keyLinkRefused: "This link no longer signs in. In the terminal, press Enter for a new link.",
+  passkeyClosed: "Nothing was signed. If this device has no key yet, use your phone, a security key or a code.",
   passkeyForbiddenOrigin:
     "Use the configured HTTPS address, localhost on the daemon host for local setup, or a sign-in code.",
   passkeyRefused: "The passkey sign-in was not accepted. Try again; if it keeps failing, sign in with a code.",
   passkeyUnavailable:
-    'No passkey is ready for sign-in here. Use a code or a client token, then check Console Settings → Your passkeys. An active key may need “Use this passkey to sign in”.',
+    "No key signs in here yet. If you just made one, answer y in the terminal first. Otherwise use a code, or the command below.",
   passkeyNoAnswer: "The daemon did not answer, so nothing changed. Check that it is running, then try again.",
   passkeyNotCompleted: "The passkey sign-in did not complete. Try again; if it keeps failing, sign in with a code.",
 } as const;
@@ -560,7 +562,7 @@ export async function redeemPasskey(
   try {
     assertion = await deps.sign(ch.publicKey);
   } catch (e) {
-    if (e instanceof CeremonyError && e.code === "cancelled") return { kind: "cancelled", message: MESSAGES.cancelled };
+    if (e instanceof CeremonyError && e.code === "cancelled") return { kind: "cancelled", message: MESSAGES.passkeyClosed };
     const message =
       e instanceof CeremonyError ? e.message : "The passkey prompt failed before anything was sent. Try again.";
     return { kind: "refused", reason: "ceremony", message };
@@ -657,11 +659,7 @@ export function replaceQuestion(principal: string | null): string {
   return `This browser is already signed in as ${principal ?? "another account"}. Replace that sign-in?`;
 }
 
-// ---- "Use this passkey to sign in" (Settings, Your passkeys) ------------------
-
-/** What the bind action is for, under its button. */
-export const BIND_EXPLAINER =
-  "Choose an active signing key to use for future sign-ins to this account. Only the bank owner can do this.";
+// ---- "Use it to sign in" (Settings, Your passkeys) -----------------------------
 
 export interface BindResult {
   credential_id: string;
@@ -669,10 +667,10 @@ export interface BindResult {
 }
 
 export function bindSuccess(r: BindResult): string {
-  return `This passkey now signs the Console in as ${r.signs_in_as}.`;
+  return `This key now signs you in as ${r.signs_in_as}.`;
 }
 
-const BIND_FAILURE = "The passkey was not set to sign in";
+const BIND_FAILURE = "The key was not set to sign in";
 
 /**
  * Why binding failed, as a toast line. The maintainer routes' codes keep

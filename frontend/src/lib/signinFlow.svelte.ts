@@ -4,6 +4,7 @@
 // this module wires them to fetch, localStorage, the address bar and the UI.
 
 import { accountChanged, api } from "./api/client";
+import { holdKeyLink, keyCode, keyLink } from "./keyLink.svelte";
 import { DEFAULT_ROUTE } from "./nav";
 import { toast } from "./overlay.svelte";
 import {
@@ -25,7 +26,8 @@ import {
 } from "./signin";
 import { sign } from "./maintainerFlow.svelte";
 import { readKey, SIGNOUT_KEY, writeKey } from "./storage";
-import { saveToken, ui } from "./state.svelte";
+import { reloadAccount, saveToken, ui } from "./state.svelte";
+import type { Where } from "./webauthn";
 
 export type Tone = "info" | "warn" | "danger";
 
@@ -141,7 +143,7 @@ function finish(r: RedeemResult): void {
   if (r.kind === "signed_in") {
     say(r.principal ? `Signed in as ${r.principal}. Reloading.` : "Signed in. Reloading.");
     ui.accountStale = true;
-    location.reload();
+    reloadAccount();
     return;
   }
   say(r.message, r.kind === "cancelled" ? "info" : r.kind === "unconfirmed" ? "warn" : "danger");
@@ -162,17 +164,18 @@ export async function signInWithCode(raw: string): Promise<void> {
 }
 
 /**
- * The dialog's "Sign in with your passkey". The person clicked it here, so
- * nothing is asked first, even over a working sign-in.
+ * The dialog's key buttons: this device first, or a phone or security key.
+ * The person clicked it here, so nothing is asked first, even over a working
+ * sign-in.
  */
-export async function signInWithPasskey(): Promise<void> {
+export async function signInWithPasskey(where: Where = "any", unlock = "your key"): Promise<void> {
   if (signinFlow.busy) return;
   signinFlow.busy = true;
-  say("Waiting for your passkey.");
+  say(where === "device" ? `Waiting for ${unlock}.` : "Waiting for your key.");
   try {
     const { signal, cancelled } = beginSignin();
     if (!await ready(cancelled)) return;
-    const r = await redeemPasskey({ ...deps(), sign: (key) => sign(key, signal), cancelled });
+    const r = await redeemPasskey({ ...deps(), sign: (key) => sign(key, signal, where), cancelled });
     if (r.kind === "cancelled" && !ui.tokenOpen) return;
     finish(r);
   } finally {
@@ -188,6 +191,17 @@ export async function signInWithPasskey(): Promise<void> {
  */
 export function takeSigninRoute(): void {
   const { code, to } = ui.query;
+  // The link `pseudolife-mcp maintainer setup` prints also carries a one-time
+  // key code: it lands on the keys, whatever it says of the target.
+  const key = keyCode(ui.query.key);
+  if (key) {
+    holdKeyLink(key, code ?? "");
+    ui.query = { section: "passkeys" };
+    history.replaceState(history.state, "", "#/settings?section=passkeys");
+    ui.route = "settings";
+    void openKeyLink();
+    return;
+  }
   const target = signinTarget(to);
   history.replaceState(history.state, "", landingHash(target));
   ui.route = target ?? DEFAULT_ROUTE;
@@ -196,7 +210,33 @@ export function takeSigninRoute(): void {
   if (code) void signInWithLink(code);
 }
 
-async function signInWithLink(code: string): Promise<void> {
+/**
+ * A key link in a browser that is signed in needs no sign-in, and keeps the
+ * one it has. Otherwise its sign-in code is used first.
+ */
+async function openKeyLink(): Promise<void> {
+  await settleOnStart();
+  const current = await currentSignin(deps());
+  // An unreachable daemon: the page keeps asking, and a 401 comes back here.
+  if (current && current.state !== "refused") return;
+  useKeyLinkSignin();
+}
+
+/**
+ * This browser is not signed in and a key link is in hand: sign in with its
+ * code, once. The daemon can go on accepting a sign-in for some seconds after
+ * the key behind it was removed, so this also runs when that sign-in ends.
+ */
+export function useKeyLinkSignin(): boolean {
+  const code = keyLink.signin;
+  if (!keyLink.code || signinFlow.busy) return false;
+  keyLink.signin = "";
+  ui.tokenOpen = true;
+  if (code) void signInWithLink(code, true);
+  return true;
+}
+
+async function signInWithLink(code: string, forKey = false): Promise<void> {
   if (signinFlow.busy) return;
   signinFlow.busy = true;
   say("Signing in.");
@@ -245,7 +285,9 @@ async function signInWithLink(code: string): Promise<void> {
       return;
     }
     say("Signing in.");
-    finish(await redeem(code, { ...deps(), cancelled }));
+    const r = await redeem(code, { ...deps(), cancelled });
+    if (forKey && r.kind === "refused" && r.reason === "refused") return say(MESSAGES.keyLinkRefused, "warn");
+    finish(r);
   } finally {
     signinFlow.busy = false;
   }
@@ -263,7 +305,7 @@ export function settleOnStart(): Promise<void> {
     const r = await settlePending(deps());
     if (r === "promoted") {
       ui.accountStale = true;
-      location.reload();
+      reloadAccount();
     } else if (r === "dropped") {
       toast("An earlier sign-in was not restored. Check Signed-in browsers for any session it created.", "warn", 6000);
     }

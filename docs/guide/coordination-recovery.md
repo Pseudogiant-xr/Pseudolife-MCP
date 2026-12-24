@@ -134,8 +134,10 @@ Before step 6, with `PSEUDOLIFE_MCP_DATABASE_URL` still pointing at the
 restored database, run `pseudolife-mcp maintainer list` and
 `pseudolife-mcp maintainer revoke <prefix>` any key you revoked since the
 backup. If you cannot tell, `pseudolife-mcp maintainer reset` revokes every
-key, rotates the secret and reopens enrolment; after step 6, enrol again with
-`pseudolife-mcp maintainer setup`.
+key, rotates the secret and reopens enrolment; after step 6, run
+`pseudolife-mcp maintainer setup` to make a new key. A key that waited for your
+answer at the time of the backup waits again: the same command shows it and
+asks.
 
 Portable exports never carry these tables or the secret (full backups only),
 so an imported bank starts with no passkeys.

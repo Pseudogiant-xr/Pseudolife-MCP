@@ -96,6 +96,34 @@ def exercise(command, token, action):
             assert written.value == len(records)
 
         before = mode()
+        if action == "dialogue":
+            # ``token`` names the script _terminal_dialogue.talk wrote.
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from _terminal_dialogue import DEADLINE, play
+            script = json.loads(token.read_text(encoding="utf-8"))
+            child_in = console_in
+            if script["readonly"]:
+                # Python opens a console with both rights whatever the mode
+                # says. Without the right to write, the usual call that clears
+                # the input fails: the case is about exactly that.
+                handle = kernel.CreateFileW("CONIN$", 0x80000000, 3, None, 3, 0, None)
+                assert handle != wintypes.HANDLE(-1).value
+                kernel.FlushConsoleInputBuffer.argtypes = [wintypes.HANDLE]
+                assert not kernel.FlushConsoleInputBuffer(handle), "this input can be cleared"
+                child_in = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+            child = subprocess.Popen(command, stdin=child_in, stdout=console_out,
+                                     stderr=console_out)
+            try:
+                play(script["steps"], Path(script["state"]), screen=screen,
+                     send=lambda line: write(line + "\r"),
+                     interrupt=lambda: checked(kernel.GenerateConsoleCtrlEvent(0, 0)),
+                     end=lambda: write("\x1a\r"), alive=lambda: child.poll() is None)
+                code = child.wait(timeout=DEADLINE)
+                return {"exit_code": code, "screen": screen(), "isolated_console": True}
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=10)
         if action == "setup-refusal":
             with token.open("wb") as errors:
                 child = subprocess.Popen(command, stdin=console_in, stdout=console_out,

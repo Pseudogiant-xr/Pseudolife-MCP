@@ -9,6 +9,7 @@ import {
   creationOptionsFromJSON,
   explainCeremonyFailure,
   getAssertion,
+  onlyCredential,
   requestOptionsFromJSON,
   webauthnSupport,
   type CredentialLike,
@@ -130,6 +131,16 @@ function fakeAssertion(): CredentialLike {
     getClientExtensionResults: () => ({}),
   };
 }
+
+describe("a request for one key", () => {
+  it("keeps the rest and refuses a key the daemon does not offer", () => {
+    const options = { publicKey: { challenge: "AAAA", allowCredentials: [{ type: "public-key", id: "a" }, { type: "public-key", id: "b" }] } };
+    expect(onlyCredential(options, "b")).toEqual({ challenge: "AAAA", allowCredentials: [{ type: "public-key", id: "b" }] });
+    for (const other of [options, { challenge: "AAAA" }]) {
+      expect(() => onlyCredential(other, "c")).toThrow("Nothing was changed.");
+    }
+  });
+});
 
 describe("credentials to the daemon's JSON", () => {
   it("encodes an assertion's byte fields as base64url", () => {
@@ -253,6 +264,39 @@ describe("ceremonies", () => {
     expect(create).not.toHaveBeenCalled();
     expect(a.response.signature).toBeTruthy();
     expect(c.response.attestationObject).toBeTruthy();
+  });
+
+  it("offers this device first, and a phone or security key as the other choice", async () => {
+    const asked: CredentialCreationOptions[] = [];
+    const wanted: CredentialRequestOptions[] = [];
+    const e = env(
+      async (o) => {
+        wanted.push(o);
+        return fakeAssertion();
+      },
+      vi.fn(async (o: CredentialCreationOptions) => {
+        asked.push(o);
+        throw new DOMException("denied", "NotAllowedError");
+      }),
+    );
+    const options = {
+      challenge,
+      user: { id: b64urlEncode(enc("u")), name: "maintainer" },
+      authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+    };
+    for (const where of ["device", "other", "any"] as const) {
+      await createCredential(options, { env: e, where }).catch(() => undefined);
+      await getAssertion({ challenge, allowCredentials: [{ type: "public-key", id: "AQID" }] }, { env: e, where });
+    }
+    const selection = asked.map((o) => o.publicKey?.authenticatorSelection);
+    expect(selection.map((s) => s?.authenticatorAttachment)).toEqual(["platform", "cross-platform", undefined]);
+    // What the daemon requires of the key survives the choice.
+    expect(selection.every((s) => s?.userVerification === "required" && s.residentKey === "preferred")).toBe(true);
+    const hints = (o: { publicKey?: object }) => (o.publicKey as { hints?: string[] }).hints;
+    expect(asked.map(hints)).toEqual([["client-device"], ["hybrid", "security-key"], undefined]);
+    expect(wanted.map(hints)).toEqual([["client-device"], ["hybrid", "security-key"], undefined]);
+    // A transport the daemon never recorded would hide a working key.
+    expect(wanted.every((o) => o.publicKey?.allowCredentials?.[0].transports === undefined)).toBe(true);
   });
 
   it("creates a credential from decoded creation options", async () => {

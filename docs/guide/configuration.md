@@ -1308,11 +1308,15 @@ content.
 
 ### Signing in to the Console
 
-On a daemon with a token, open **Sign in** in the Console. If you already
-set up a sign-in passkey, choose it at the Console’s HTTPS address. For
-Windows Hello, choose this device if Windows offers it. Enter your PIN
-only in the Windows prompt. If you only see a phone or security key, cancel
-and try the device or provider where you saved the passkey.
+On a daemon with a token, open **Sign in** in the Console. With a key
+([Maintainer messages and roles from the
+Console](#maintainer-messages-and-roles-from-the-console)), at the Console's
+HTTPS address, the first button uses this device: "Sign in with Windows
+Hello", "Sign in with Touch ID" or "Sign in with this device". "Use a phone or
+a security key" is the other choice. Enter a PIN only in the system's own
+prompt. If the prompt closes without a sign-in, this device probably has no key:
+use your phone, a security key or a code. If you lost your key, or never made
+one, the dialog shows the command that leads to a new one.
 
 **From another browser.** In a Console using your client token, go to
 **Settings → Signed-in browsers → Create sign-in code**. Check the account
@@ -1369,17 +1373,18 @@ What a signed-in browser holds:
 
 **With your passkey.** Once passkeys are set up ([Maintainer messages and
 roles from the Console](#maintainer-messages-and-roles-from-the-console)),
-the Console at its HTTPS address also offers "Sign in with your passkey".
-The browser mints its token first and the passkey signs a challenge that
+the Console at its HTTPS address also signs in with the passkey. The browser
+is asked for this device's own unlock first, or for a phone or security key
+when you choose that. The browser mints its token first and the passkey signs a challenge that
 carries that token's SHA-256, so the assertion is good for that browser's
 token only. The browser is signed in as the passkey's sign-in principal:
 the principal of the Console that enrolled the key (an existing key gets the
 one its enrolment was recorded under). A key with none, or whose principal no
-longer exists, cannot sign in. Sign in as the bank owner by another method,
-open **Settings → Your passkeys** and choose "Use this
-passkey to sign in", which binds the passkey you sign with to the principal
-this Console is signed in as (the bank owner's only). From then on that
-passkey signs the Console in with the same rights. A passkey can now get a
+longer exists, cannot sign in: **Settings → Your passkeys** says that it signs
+Board messages only. Sign in as the bank owner by another method and choose
+"Use it to sign in" there, which binds the passkey you sign with to the
+principal this Console is signed in as (the bank owner's only). From then on
+that passkey signs the Console in with the same rights. A passkey can now get a
 bank bearer: see the [security posture](security-posture.md). Revoking a
 key signs out every browser it signed in.
 
@@ -1499,58 +1504,108 @@ holds one of the two roles at most: the conductor's own claim of the
 coordinator lease is refused `already_conductor`, and a session queued for it
 leaves the queue when it is made the conductor.
 
-**Setup.** On the daemon host, run:
+**Setup.** On the computer that runs the daemon, in a terminal, run:
 
 ```sh
 pseudolife-mcp maintainer setup
 ```
 
-A daemon-host install offers it at the end (default no, since it can put
-the daemon on your tailnet), and `pseudolife-mcp update` names it until it
-is done. It shows what it will change and asks once
-before changing anything (`--yes` answers for it), then:
+It is the one command for your key, and it goes on wherever things were left.
+**Settings → Your passkeys** in the Console shows the same command and the one
+step that is next, and moves on by itself while you look at it. A daemon-host
+install offers the command at the end (default no, since it can put the daemon
+on your tailnet), and `pseudolife-mcp update` names it until a key works.
 
-1. Names the Console at one fixed address. Browsers offer passkeys only
-   over HTTPS (or on `localhost`), and a passkey is bound to that name. With
-   Tailscale running and the tailnet's HTTPS certificates on, the name is
-   `https://<machine>.<tailnet>.ts.net:8443`, served by `tailscale serve --bg
-   --https=8443 http://127.0.0.1:8765` (verified, and taken back off if it
-   does not take). Without Tailscale, or with `--local`, it is
-   `http://localhost:8765`, for a browser on this machine only. Tailscale
+1. **The address.** Browsers offer passkeys only over HTTPS (or on
+   `localhost`), and a passkey is bound to that name, so the Console gets one
+   fixed address. With Tailscale running and the tailnet's HTTPS certificates
+   on, it is `https://<machine>.<tailnet>.ts.net:8443`, served by `tailscale
+   serve --bg --https=8443 http://127.0.0.1:8765` (verified, and taken back off
+   if it does not take). Without Tailscale, or with `--local`, it is
+   `http://localhost:8765`, for a browser on that computer only. Tailscale
    installed but stopped, or without HTTPS certificates, is refused, and the
-   message names both ways out. `--port` and `--https-port` pick other
-   ports.
-2. Writes `coordination.maintainer.rp_id` and `origin` into the daemon's
-   config file, with a backup beside it, and restarts the daemon container
-   (`docker restart`: the same container and volumes). A daemon outside
-   Docker is not restarted for you: restart it the way it was started and
-   run the command again.
-3. Opens the Console at the new address (`<origin>/ui/`) signed in, the
-   way `pseudolife-mcp console` does, with the bearer of the environment it
-   runs in; a browser keeps its sign-in per address, so a new address needs
-   one. With no bearer there it says how to sign in instead (`pseudolife-mcp
-   console` from any machine that uses Pseudolife, or the token pasted under
-   "Advanced"). Then it prints a one-time enrolment code, valid for 10
-   minutes: in the Console open Settings, Your passkeys, enter the code and a
-   label, and create the passkey. The command prints the new key's id prefix and label and asks
-   whether the Console shows the same: `y` activates the key, anything else
-   revokes it (someone else may have redeemed the code); run the command
-   again to retry.
+   message names both ways out. `--https-port` picks another port. The command
+   shows what it will change, asks once (`--yes` answers for it), writes
+   `coordination.maintainer.rp_id` and `origin` into the daemon's config file
+   with a backup beside it, and restarts the daemon container (`docker
+   restart`: the same container and volumes). A daemon outside Docker is not
+   restarted for you: restart it the way it was started and run the command
+   again.
+2. **The link.** It prints one link and waits. Open the link in the browser
+   where you want the key. The link signs that browser in, unless it is signed
+   in already, and carries a one-time code for one key. It works once. The
+   sign-in part lasts five minutes and the key code ten. After five minutes the
+   command offers a new link: press Enter. The link is printed and never opened
+   for you, because other users of that computer can read a browser's command
+   line. Do not share it. The line below it holds the same codes for typing.
+3. **The key.** On the page, "Use Windows Hello" (or Touch ID, or this device)
+   keeps the key on the device in front of you; "Use a phone or a security key"
+   keeps it there instead. The name is filled in and yours to change. The
+   browser calls the key a "passkey" for "maintainer".
+4. **Your yes.** The terminal shows the name, the time and the ID of the key
+   that arrived, and asks "Is this yours?". The page shows the same ID. Type
+   `y` to use it. Type `n` if you did not make it: the key is removed, nobody
+   can use it, and you get a new link. Enter alone decides nothing. If you stop
+   with Ctrl-C, close the terminal or restart the computer, the key waits, today
+   or in a month: run the command again and it asks again. A key works only
+   after a `y` on that computer, so an agent that holds the bank's token, or
+   drives a signed-in browser, cannot make itself the owner.
+
+**A lost, broken or unwanted key.** "I lost my key" and "Replace this key" on
+the page, and the sign-in dialog when you are signed out, all show
+
+```sh
+pseudolife-mcp maintainer setup --replace
+```
+
+It asks once, removes the old key and prints a link for a new one. Every
+browser the old key signed in is signed out within seconds; browsers signed in
+with a code or a client token stay signed in. With more than one key it lists
+them: type a number to remove that one (another key can then add a new one from the
+page), `all` to remove every key and start again, or Enter to change nothing.
+
+**Another device.** "Add another device" on the page asks for a key that works
+first, then makes the new one. The new key works after 24 hours, and until then
+an older key can cancel it. A key kept in Windows Hello or Touch ID stays on
+its computer, so it cannot approve a key on another one. Add your phone or a
+security key first; with that you can then add other computers. A key synced by
+a password manager is already on your other devices.
+
+**The daemon's computer has no browser, and there is no Tailscale.** The
+address is then `localhost`, which on your own computer means your own
+computer. Bring the daemon's port over with ssh, leave it running, and open the
+link there:
+
+```sh
+ssh -L 8765:localhost:8765 <user>@<daemon-computer>
+```
+
+`maintainer setup` prints this line ready to run when you are connected by ssh.
+The key then works in browsers that reach the daemon through that tunnel. For
+an address that needs no tunnel, set up Tailscale before you make the key, or
+serve the Console over HTTPS yourself ("By hand", below).
+
+**Which daemon.** The command finds the container `pseudolife-mcp-daemon`, or
+the only running container that is a daemon under another name, and the port it
+publishes. With two such containers it prints one ready command for each. Every
+step then uses only that container; `--container <name>` and `--port` choose
+for yourself. It reads and writes the daemon's config and the bank from the
+daemon's own environment (inside the container on the Docker tier). It needs a
+bearer of the owner's only for the sign-in part of the link, and takes the one
+in its own environment, else the container's; with neither, the page asks you
+to sign in first, as the owner of the bank. A stopped daemon, or a computer that runs none, gets a
+message with the next command.
 
 `pseudolife-mcp doctor` reports the state in its `maintainer_passkeys`
 line: `off` (not configured), `on` with the RP ID, the origin and the number
 of active keys, or `invalid` with the rule the config breaks, which fails
 the report and names the fix.
 
-Run again, it reports what is in place and changes nothing (`--check` only
-answers: exit 0 set up, 1 not, 2 when that cannot be read), and an installer
-re-run asks nothing once passkeys are in place. It never renames a valid name,
-since every passkey bound to it would stop working. It reads and writes the
-daemon's config and the bank from the daemon's own environment (inside the
-container on the Docker tier), so it needs no bearer token. `--container
-<name>` picks the daemon container when the host runs more than one; every
-step (inspection, config, keys, restart) then uses only that container, and a
-name it cannot read is refused rather than replaced by another daemon.
+Run again when a key works, it says so in one line and changes nothing.
+`--check` only answers: exit 0 set up, 1 not set up or a key waits for your
+answer (it names the key), 2 when that cannot be read. An installer re-run asks
+nothing once passkeys are in place. The command never renames a valid name,
+since every passkey bound to it would stop working.
 
 By hand, the same steps: serve the Console over HTTPS as above; set the
 name in the daemon's config file (these keys are refused through `POST
@@ -1567,23 +1622,23 @@ coordination:
 any other plain-HTTP origin is refused, `409 maintainer_https_required`, and
 so is an origin written with its scheme's default port, `https://<rp_id>:443`
 or `http://localhost:80`, since browsers send it without);
-then run `pseudolife-mcp maintainer enrol-code` on the daemon host (on the
-Docker tier it runs itself inside the daemon container, as
-[`lease conductor`](#leases-pseudolife-mcp-lease) does), redeem the code in the Console, check the printed
-prefix against it, and run `pseudolife-mcp maintainer confirm <prefix>`.
-Only then is the key active.
+then run `pseudolife-mcp maintainer setup`, which finds the name in place and
+goes on with the key. The single steps are also commands (on the Docker tier
+each runs itself inside the daemon container, as
+[`lease conductor`](#leases-pseudolife-mcp-lease) does): `pseudolife-mcp
+maintainer enrol-code` prints a code (type it under "Type the code instead" on
+the page), `confirm <prefix>` accepts the key whose ID begins so, `revoke
+<prefix>` removes one, `reset` removes every key and allows a first one again,
+and `list` shows them all. The API keeps `POST /api/maintainer/revoke`, which
+a key signs to remove itself; the page does not use it.
 
-Add more keys from Settings: an active key approves the new one, which waits
-24 hours before it can sign anything, and any older key can cancel it in
-that time. If the approving key is revoked before the new one is created, the
-approval counts for nothing and the new key is refused; a key it added earlier
-stays. A key can revoke itself; only the host revokes an older key:
-`pseudolife-mcp maintainer revoke <prefix>`, or `reset`, which revokes every
-key and reopens enrolment. A revoked passkey cannot be enrolled in the same
-bank again, not even after `reset`: create a new one, on the same device if you
-like. (Restoring an older backup undoes a revocation, see
-[Maintainer passkeys across a restore](coordination-recovery.md#maintainer-passkeys-across-a-restore).)
-`pseudolife-mcp maintainer list` shows them all.
+If the approving key is removed before the new one is made, its approval counts
+for nothing and the new key is refused; a key it added earlier stays. A removed
+passkey cannot be enrolled in the same bank again, not even after `reset`: make
+a new one, on the same device if you like. (Restoring an older backup undoes a
+removal, see [Maintainer passkeys across a
+restore](coordination-recovery.md#maintainer-passkeys-across-a-restore).)
+
 An Ed25519 key of small order, a degenerate key no authenticator generates
 that would verify a forged signature over any message, is refused at
 enrolment and at every signature (`cose_key` in the daemon log), so such a
@@ -1600,11 +1655,14 @@ maintainer revoke <prefix>`) and enrol a real passkey.
   and a surprise one can be withdrawn there. A signed role change shows only
   as the current holder in the Roles band; its record is in the board's
   [audit log](#audit-log) (`pseudolife-mcp board-audit export`, actor
-  `maintainer`). Key changes show in Settings, Your passkeys: every
-  enrolment, confirmation, added key, cancel, revoke and reset, with the
-  path it came by (Console or host). A change from the last 7 days that
-  this browser did not make is a banner there and on the Roles band; if you
-  did not make it, run `pseudolife-mcp maintainer list` on the host.
+  `maintainer`). Key changes show in Settings, Your passkeys, under "Removed
+  keys and history": every key made, accepted, added, cancelled or removed,
+  and where. A change from the last 7 days that this browser did not make is
+  a notice there and on the Roles band; if it was not you, "That was not me"
+  leads to the replacement.
+- When a key's signature counter goes backwards, the daemon refuses the
+  signature and the page says "Check this key": the key may have been copied.
+  If you cannot explain it, replace the key.
 - Anyone who can run `pseudolife-mcp maintainer ...` on the daemon host, or
   who holds the database owner's credentials, can reset the keys and enrol
   their own. Root and the docker group on the host can run that command too.
@@ -1613,11 +1671,11 @@ maintainer revoke <prefix>`) and enrol a real passkey.
   Agent sessions that run as your own OS user can read what you can and
   use Docker if you can, so on such a host the passkey makes a takeover
   visible (above) rather than impossible.
-- A one-time enrolment code burns after 5 wrong attempts; run
-  `pseudolife-mcp maintainer enrol-code` again for a new one.
+- A one-time key code stops working after 5 wrong attempts. If they were not
+  yours, someone else tried; `maintainer setup` says so and offers a new link.
 - Moving the bank to another host changes the name, so every passkey stops
-  working: run `pseudolife-mcp maintainer reset` on the new host and enrol
-  again.
+  working: run `pseudolife-mcp maintainer reset` on the new host, then
+  `pseudolife-mcp maintainer setup`.
 - The board proves who sent a message. It does not change what an agent's
   harness lets the model do: an agent that reserves purchases or destructive
   actions for its own chat still asks there.
@@ -5862,10 +5920,10 @@ command in a terminal to answer the hook approval question.
 | `--allow-auth-change` | explicit attended bearer handover only, with the required options [below](#changing-daemon-bearer-settings); ordinary and scheduled updates preserve the guard |
 | `--no-backup`, `--rollback-tag`, `--keep-rollbacks`, `--force-rollback-tag`, `--health-retries`, `--health-delay-ms`, `--no-cache-prune`, `--json` | the checkout deploy's knobs, same meaning; the Python updater keeps every rollback tag (it cannot prove which project an older tag belongs to) and says it skipped retention, even with `--keep-rollbacks 0` |
 
-Until maintainer passkeys are set up on a daemon that requires a bearer, a
+Until a maintainer passkey works on a daemon that requires a bearer, a
 Docker-tier update (release or checkout, not `--clients-only`) ends with
-one line naming `pseudolife-mcp maintainer setup`; at a terminal it offers
-to run it, default no (see
+one line naming `pseudolife-mcp maintainer setup`, and the key by name when
+one waits for your answer; at a terminal it offers to run it, default no (see
 [Maintainer messages and roles from the Console](#maintainer-messages-and-roles-from-the-console)).
 A checkout deploy also creates the test suite's own Postgres login when it
 is missing (see

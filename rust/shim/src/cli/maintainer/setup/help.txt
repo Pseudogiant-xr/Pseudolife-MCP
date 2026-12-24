@@ -1,22 +1,30 @@
-usage: pseudolife-mcp maintainer setup [-h] [--local] [--port PORT]
-                                       [--https-port HTTPS_PORT] [--yes]
-                                       [--check] [--container CONTAINER]
+usage: pseudolife-mcp maintainer setup [-h] [--replace] [--local]
+                                       [--port PORT] [--https-port HTTPS_PORT]
+                                       [--yes] [--check]
+                                       [--container CONTAINER]
 
-Set up maintainer passkeys on this daemon host: the Console's HTTPS name, the
-daemon's config, and your first passkey.
+Make the key that signs you in to the Console and signs your Board messages
+and roles. Run it on the computer that runs the daemon. It goes on wherever
+things were left: it sets the Console's address, prints one link that opens
+the page where you make the key, waits, and asks once whether the key that
+arrives is yours. Run it again at any time.
 
 options:
   -h, --help            show this help message and exit
+  --replace             replace a key that works, because it is lost or you want
+                        a new one; asks once first
   --local               name the Console http://localhost:<port> (this machine
                         only), even on a tailnet
-  --port PORT           the daemon's port (default 8765)
+  --port PORT           the daemon's port (default: the one its container
+                        publishes, else 8765)
   --https-port HTTPS_PORT
                         the tailnet HTTPS port for the Console (default 8443)
-  --yes                 make the host changes without asking (the passkey
-                        check is always asked)
+  --yes                 make the host changes without asking (whether a key is
+                        yours, and whether to replace one, is always asked)
   --check               change nothing: exit 0 when passkeys are set up (a
-                        valid name and an active key), 1 when not, 2 when that
-                        cannot be read
+                        valid name and an active key), 1 when not or when a key
+                        waits for your answer, 2 when that cannot be read
   --container CONTAINER
                         scope Docker operations to this daemon container
-                        (default pseudolife-mcp-daemon)
+                        (default pseudolife-mcp-daemon, else the only one that
+                        runs)

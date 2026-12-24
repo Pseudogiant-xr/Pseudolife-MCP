@@ -7,6 +7,7 @@ import { accountChanged, api, ApiError, setUnauthorizedHandler } from "./api/cli
 import { settleConfirm, toast } from "./overlay.svelte";
 import { settlePick } from "./reviewRunner.svelte";
 import type { BoardSnapshot, Health, Overview } from "./api/types";
+import { carryKeyLink } from "./keyLink.svelte";
 import { DEFAULT_ROUTE, resolveRoute } from "./nav";
 import { changeSignin, readKey, SIGNOUT_KEY, THEME_KEY, TOKEN_KEY, writeKey } from "./storage";
 
@@ -63,6 +64,12 @@ export function setSubtitle(route: string, subtitle: string): void {
   page.subtitle = subtitle;
 }
 
+/** Reload for another account. A key link opened in this tab goes on after it. */
+export function reloadAccount(): void {
+  carryKeyLink();
+  location.reload();
+}
+
 export function startRouter(): () => void {
   const onHash = () => {
     const next = parseHash();
@@ -91,7 +98,7 @@ export function startRouter(): () => void {
   const sync = () => {
     if (!accountChanged()) return;
     if (ui.settingsDirty) ui.accountStale = true;
-    else location.reload();
+    else reloadAccount();
   };
   window.addEventListener("storage", sync);
   window.addEventListener("pageshow", sync);
@@ -152,7 +159,7 @@ export function saveToken(token: string, cancelled?: () => boolean, pending = ""
     writeKey(TOKEN_KEY, token);
     if (readKey(TOKEN_KEY) !== token) return false;
     ui.accountStale = true;
-    location.reload();
+    reloadAccount();
     return true;
   }, false);
 }

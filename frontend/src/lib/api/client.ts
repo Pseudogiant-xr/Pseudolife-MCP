@@ -70,7 +70,14 @@ async function parse(res: Response): Promise<unknown> {
 async function request<T>(
   method: "GET" | "POST",
   path: string,
-  opts: { params?: Params; body?: unknown; acceptStatus?: number[]; signal?: AbortSignal } = {},
+  opts: {
+    params?: Params;
+    body?: unknown;
+    acceptStatus?: number[];
+    signal?: AbortSignal;
+    /** A read the page makes by itself: a 401 is the caller's to show, and opens no dialog. */
+    quiet?: boolean;
+  } = {},
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const access = path.startsWith("/api/console/") || path.startsWith("/api/maintainer") || path === "/health";
@@ -103,20 +110,20 @@ async function request<T>(
   if (!res.ok && !(opts.acceptStatus ?? []).includes(res.status)) {
     const body = (data && typeof data === "object" ? data : null) as Partial<ApiErrorBody> | null;
     const code = typeof body?.error === "string" ? body.error : `http_${res.status}`;
-    if (!accountChanged() && res.status === 401 && code === "unauthorized") onUnauthorized?.();
+    if (!opts.quiet && !accountChanged() && res.status === 401 && code === "unauthorized") onUnauthorized?.();
     throw new ApiError(res.status, code, body);
   }
   return (data ?? {}) as T;
 }
 
 /** GET a JSON route. Empty and null params are dropped; arrays join with commas. */
-export function get<T>(path: string, params?: Params, signal?: AbortSignal): Promise<T> {
-  return request<T>("GET", path, { params, signal });
+export function get<T>(path: string, params?: Params, signal?: AbortSignal, quiet = false): Promise<T> {
+  return request<T>("GET", path, { params, signal, quiet });
 }
 
 /** POST a JSON object. The daemon requires an object body on every POST. */
-export function post<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
-  return request<T>("POST", path, { body });
+export function post<T>(path: string, body: Record<string, unknown> = {}, quiet = false): Promise<T> {
+  return request<T>("POST", path, { body, quiet });
 }
 
 /**

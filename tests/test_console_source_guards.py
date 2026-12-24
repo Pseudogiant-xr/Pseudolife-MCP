@@ -87,6 +87,8 @@ _REVIEWED_HREFS = {
     ("SourceLink.svelte", "safe"),
     ("Graph.svelte", "reviewHref"),
     ("Observatory.svelte", "s.href"),
+    # Built through safeHttpUrl from an origin a key was made for.
+    ("PasskeysPanel.svelte", "keyAddress(step.origin)"),
 }
 
 

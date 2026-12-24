@@ -1039,9 +1039,15 @@ function Invoke-MaintainerSetupOffer {
     # A re-run on a host where they are set up asks nothing.
     if ($haveShim) {
         $global:LASTEXITCODE = 1
-        try { & $script:shimInstallPath maintainer setup --check *> $null } catch { $global:LASTEXITCODE = 1 }
+        $setupState = ""
+        try { $setupState = "$(& $script:shimInstallPath maintainer setup --check 2>$null)" } catch { $global:LASTEXITCODE = 1 }
         if ($LASTEXITCODE -eq 0) {
             Write-Host "Maintainer passkeys: in place."
+            return
+        }
+        # A key that was made and never answered for: name it, whatever else.
+        if ($setupState -like "* waits for your answer*") {
+            Write-Host "Your Console key does not work yet: $($setupState -replace '^maintainer passkeys: ', '') in a terminal."
             return
         }
     }

@@ -20,6 +20,12 @@ from tests.test_installer_client_only_native import BASH, ROOT, _Shell, _stub
 from tests.test_installer_client_only_ps_native import _PowerShell, _output
 
 COMMAND = "pseudolife-mcp maintainer setup"
+# `--check`'s line for a key that was made and never answered for, and what
+# the installers make of it: the next command stands in it ready to run.
+WAITS = ('maintainer passkeys: "Chrome on Windows" waits for your answer '
+         "since 16 December 2026, 16:28; run pseudolife-mcp maintainer setup")
+WAITS_LINE = ('Your Console key does not work yet: "Chrome on Windows" waits for your answer '
+              "since 16 December 2026, 16:28; run pseudolife-mcp maintainer setup in a terminal.")
 
 
 def _text(name: str) -> str:
@@ -50,9 +56,10 @@ def test_it_is_offered_once_after_the_board_line_on_a_daemon_host(script, call):
 # -- install-native.sh ---------------------------------------------------------
 
 def _sh(shell: _Shell, *, tty: bool = True, reply: str = "", token: str = "minted",
-        setup_exit: int = 0, shim: bool = True, check_exit: int = 1):
+        setup_exit: int = 0, shim: bool = True, check_exit: int = 1,
+        check_text: str = "maintainer passkeys: not set up"):
     _stub(shell.bin / "fakeshim",
-          "case \"$*\" in *--check*) exit \"$FAKE_CHECK_EXIT\" ;; esac\n"
+          "case \"$*\" in *--check*) printf '%s\\n' \"$FAKE_CHECK_TEXT\"; exit \"$FAKE_CHECK_EXIT\" ;; esac\n"
           "printf 'shim|%s|%s\\n' \"$*\" \"${PSEUDOLIFE_MCP_TOKEN_FILE:-}\" >>\"$CALL_LOG\"\n"
           "exit \"$FAKE_SETUP_EXIT\"\n")
     return shell.run(
@@ -65,7 +72,7 @@ def _sh(shell: _Shell, *, tty: bool = True, reply: str = "", token: str = "minte
         + _block("maintainer setup offer", "install-native.sh")
         + "\noffer_maintainer_setup\necho DONE\n",
         extra_env={"FAKE_REPLY": reply, "FAKE_SETUP_EXIT": str(setup_exit),
-                   "FAKE_CHECK_EXIT": str(check_exit)})
+                   "FAKE_CHECK_EXIT": str(check_exit), "FAKE_CHECK_TEXT": check_text})
 
 
 def _shim_calls(shell: _Shell) -> list[str]:
@@ -124,6 +131,16 @@ def test_sh_passkeys_in_place_are_not_asked_about_again(bash, tmp_path, tty):
 
 
 @BASH
+@pytest.mark.parametrize("tty", [True, False])
+def test_sh_a_key_that_waits_is_named_and_nothing_is_offered(bash, tmp_path, tty):
+    shell = _Shell(bash, tmp_path)
+    proc = _sh(shell, tty=tty, reply="y", check_text=WAITS)
+    assert proc.returncode == 0, proc.stderr
+    assert _shim_calls(shell) == [] and "[y/N]" not in proc.stdout
+    assert WAITS_LINE in proc.stdout.splitlines()
+
+
+@BASH
 def test_sh_a_failed_setup_warns_and_the_install_completes(bash, tmp_path):
     shell = _Shell(bash, tmp_path)
     proc = _sh(shell, reply="y", setup_exit=4)
@@ -144,10 +161,11 @@ def test_sh_without_the_shim_it_says_so_and_goes_on(bash, tmp_path):
 # -- install-native.ps1 --------------------------------------------------------
 
 def _ps(ps: _PowerShell, *, tty: bool = True, reply: str = "", token: str = "minted",
-        setup_exit: int = 0, shim: bool = True, check_exit: int = 1):
+        setup_exit: int = 0, shim: bool = True, check_exit: int = 1,
+        check_text: str = "maintainer passkeys: not set up"):
     return ps.run(
         "function global:fakeshim {\n"
-        f"    if (@($args) -contains '--check') {{ $global:LASTEXITCODE = {check_exit}; return }}\n"
+        f"    if (@($args) -contains '--check') {{ $global:LASTEXITCODE = {check_exit}; '{check_text}'; return }}\n"
         f"    Add-Content -LiteralPath '{ps.calls}' -Value ('fakeshim|' + (@($args) -join ' '))\n"
         f"    Add-Content -LiteralPath '{ps.calls}' -Value ('token|' + $env:PSEUDOLIFE_MCP_TOKEN_FILE)\n"
         f"    $global:LASTEXITCODE = {setup_exit}\n}}\n"
@@ -206,6 +224,15 @@ def test_ps_passkeys_in_place_are_not_asked_about_again(tmp_path, tty):
     assert proc.returncode == 0, _output(proc)
     assert ps.logged() == [] and "[y/N]" not in _output(proc)
     assert "Maintainer passkeys: in place" in _output(proc)
+
+
+@pytest.mark.parametrize("tty", [True, False])
+def test_ps_a_key_that_waits_is_named_and_nothing_is_offered(tmp_path, tty):
+    ps = _PowerShell(tmp_path)
+    proc = _ps(ps, tty=tty, reply="y", check_text=WAITS)
+    assert proc.returncode == 0, _output(proc)
+    assert ps.logged() == [] and "[y/N]" not in _output(proc)
+    assert WAITS_LINE in _output(proc).splitlines()
 
 
 def test_ps_a_failed_setup_warns_and_the_install_completes(tmp_path):

@@ -2039,6 +2039,33 @@ fn native_update_compose_publication_is_atomic_immutable_and_keeps_prior_version
 }
 
 #[test]
+fn the_passkey_offer_names_a_key_that_waits_and_stays_silent_otherwise() {
+    let remedy = "pseudolife-mcp maintainer setup --container daemon";
+    let (step, question) =
+        maintainer_offer(1, "maintainer passkeys: not set up\n", remedy).unwrap();
+    assert!(step.contains("not set up yet") && step.ends_with(remedy));
+    assert!(question.contains("tailscale serve"));
+    let waits = "maintainer passkeys: \"Chrome; run on Windows\" waits for your answer since 16 December 2026, 16:28; run pseudolife-mcp maintainer setup\n";
+    let (step, question) = maintainer_offer(1, waits, remedy).unwrap();
+    assert_eq!(
+        step,
+        format!(
+            "your Console key \"Chrome; run on Windows\" waits for your answer since 16 December 2026, 16:28, and does not work until then: run {remedy}"
+        )
+    );
+    // Nothing on the host changes for an answer, so nothing else is announced.
+    assert!(!question.contains("tailscale") && question.contains("[y/N]"));
+    for (code, detail) in [
+        (0, "maintainer passkeys: in place"),
+        (2, "maintainer passkeys: could not read the daemon's state"),
+        (1, ""),
+        (1, "error: something else"),
+    ] {
+        assert_eq!(maintainer_offer(code, detail, remedy), None, "{detail}");
+    }
+}
+
+#[test]
 fn maintainer_check_and_interactive_setup_keep_the_selected_target() {
     let mut update = Update::new(Options::default());
     update.o.daemon_url = "http://127.0.0.1:9876".into();

@@ -94,8 +94,9 @@ modes:
   maintainer    on the daemon host, the maintainer's passkeys (operator
                  only; reads PSEUDOLIFE_MCP_DATABASE_URL, else runs inside
                  the pseudolife-mcp-daemon container):
-                 `maintainer setup` does it all, guided (the Console's
-                 HTTPS name, the config, the first passkey); `enrol-code`
+                 `maintainer setup` does it all, guided, and goes on
+                 wherever things were left (the Console's address, one
+                 link, your yes; `--replace` for a lost key); `enrol-code`
                  admits the first passkey from the Console,
                  `confirm PREFIX` activates it, `revoke PREFIX`, `reset
                  --yes` revokes all and reopens enrolment, `list`

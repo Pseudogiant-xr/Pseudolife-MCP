@@ -416,6 +416,38 @@ async fn revoke(session: &mut pg::Session, prefix: &str) -> Result<(String, Stri
     finish(tx, result).await
 }
 
+/// End a key only while it waits for its owner's answer: `false` when it no
+/// longer does. The row is locked before its state is judged, so a yes in
+/// another window either came first and stays, or finds the key gone.
+pub(super) async fn reject(session: &mut pg::Session, prefix: &str) -> Result<bool, String> {
+    async {
+        let tx = session.client_mut().transaction().await?;
+        let result = async {
+            let pattern = checked_prefix(prefix)?;
+            let (id, label) = by_prefix(&tx, &pattern, None).await?;
+            let removed = tx
+                .execute(
+                    "UPDATE maintainer_passkeys SET state='revoked',revoked_at=$1,revoked_by='host' WHERE credential_id=$2 AND state='pending'",
+                    &[&clock()?, &id],
+                )
+                .await?;
+            if removed != 0 {
+                key_change(&tx, "revoke", Some(&id), Some(&label), None).await?;
+            }
+            Ok(removed != 0)
+        }
+        .await;
+        finish(tx, result).await
+    }
+    .await
+    .map_err(|stop: Stop| match stop {
+        Stop::Internal(text) | Stop::Refused(text) => text.to_owned(),
+        Stop::Failed(state) => state
+            .map_or("OperationalError", |code| sqlstate::class_name(code.code()))
+            .to_owned(),
+    })
+}
+
 async fn reset(session: &mut pg::Session) -> Result<u64, Stop> {
     let tx = session.client_mut().transaction().await?;
     let result = async {

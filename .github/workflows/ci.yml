@@ -936,6 +936,16 @@ jobs:
           interrupted_first_publication_needs_no_cleanup_to_be_readable
           first_upgrade_distinguishes_a_visible_choice_from_a_failed_save
 
+      - name: Guided passkey setup in a real terminal
+        # The one lane on macOS, where a terminal reports waiting input in its
+        # own way (`poll` refuses it). Without the client the step fails: the
+        # file alone would skip.
+        env:
+          R1_PAIR_CANDIDATE: ${{ env.PSEUDOLIFE_NATIVE_TEST_BINARY }}
+        run: |
+          test -x "$R1_PAIR_CANDIDATE"
+          python -m pytest -q -rs rust/cli_harness/test_maintainer_setup_terminal.py
+
       - name: Hook, installer and embedded-provider tests
         # The plugin hooks' BSD branches (stat -f, base64 -D, shasum,
         # ps -o lstart=) execute only here. No Postgres is started, so the

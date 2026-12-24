@@ -106,6 +106,65 @@ export function creationOptionsFromJSON(json: unknown): PublicKeyCredentialCreat
   return out;
 }
 
+// ---- which authenticator the browser offers first --------------------------------
+
+/**
+ * "device": this device's own unlock (Windows Hello, Touch ID). "other": a
+ * phone or a security key. "any": the browser decides, for a device with no
+ * unlock of its own, where a password manager may be the only answer.
+ */
+export type Where = "device" | "other" | "any";
+
+const HINTS: Record<Where, string[]> = {
+  device: ["client-device"],
+  other: ["hybrid", "security-key"],
+  any: [],
+};
+
+/**
+ * The daemon signs none of these options and accepts every authenticator, so
+ * the choice is the page's. A browser that knows no hints shows its own list.
+ */
+export function preferForCreate(json: unknown, where: Where): Json {
+  const o = unwrap(json);
+  if (where === "any") return o;
+  const selection = o.authenticatorSelection && typeof o.authenticatorSelection === "object" ? (o.authenticatorSelection as Json) : {};
+  return {
+    ...o,
+    authenticatorSelection: {
+      ...selection,
+      authenticatorAttachment: where === "device" ? "platform" : "cross-platform",
+    },
+    hints: HINTS[where],
+  };
+}
+
+/** Sign-in and approval: hints only. Naming transports the daemon does not
+ *  know would hide a working key in some browsers. */
+export function preferForGet(json: unknown, where: Where): Json {
+  const o = unwrap(json);
+  return where === "any" ? o : { ...o, hints: HINTS[where] };
+}
+
+/** The same request for one key only; it throws when the daemon does not offer that key. */
+export function onlyCredential(json: unknown, id: string): Json {
+  const o = unwrap(json);
+  const allowCredentials = Array.isArray(o.allowCredentials) ? o.allowCredentials.filter((c) => obj(c, "credential descriptor").id === id) : [];
+  if (!allowCredentials.length) throw new CeremonyError("failed", "This key cannot sign now. Nothing was changed.");
+  return { ...o, allowCredentials };
+}
+
+/** Whether this device can unlock a key itself. */
+export async function deviceCanUnlock(): Promise<boolean> {
+  try {
+    const api = (globalThis as { PublicKeyCredential?: { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> } })
+      .PublicKeyCredential;
+    return (await api?.isUserVerifyingPlatformAuthenticatorAvailable?.()) === true;
+  } catch {
+    return false;
+  }
+}
+
 // ---- credential: browser -> daemon JSON ---------------------------------------
 
 /** What the completing routes take as `assertion`. */
@@ -277,7 +336,7 @@ export function explainCeremonyFailure(e: unknown, kind: "get" | "create"): Cere
     case "InvalidStateError":
       return new CeremonyError(
         "already_enrolled",
-        "This authenticator already holds a passkey for this Console. Use another one, or revoke the old key first.",
+        "This device already holds a key for this Console. Use a phone or a security key.",
       );
     case "NotSupportedError":
       return new CeremonyError("unsupported", "This authenticator does not support the key types the daemon accepts.");
@@ -319,6 +378,8 @@ export interface CeremonyOpts {
   /** The daemon declared fixture data: skip the browser and send a dummy. */
   fixtures?: boolean;
   env?: WebAuthnEnv;
+  /** Which authenticator to offer first; absent: the browser decides. */
+  where?: Where;
 }
 
 /** Ask the authenticator to sign the daemon's request options (the tap). */
@@ -329,7 +390,10 @@ export async function getAssertion(publicKey: unknown, opts: CeremonyOpts = {}):
   if (!support.ok) throw new CeremonyError("unsupported", support.message);
   let cred: Credential | null;
   try {
-    cred = await env.credentials!.get({ publicKey: requestOptionsFromJSON(publicKey), signal: opts.signal });
+    cred = await env.credentials!.get({
+      publicKey: requestOptionsFromJSON(preferForGet(publicKey, opts.where ?? "any")),
+      signal: opts.signal,
+    });
   } catch (e) {
     throw explainCeremonyFailure(e, "get");
   }
@@ -345,7 +409,10 @@ export async function createCredential(publicKey: unknown, opts: CeremonyOpts = 
   if (!support.ok) throw new CeremonyError("unsupported", support.message);
   let cred: Credential | null;
   try {
-    cred = await env.credentials!.create({ publicKey: creationOptionsFromJSON(publicKey), signal: opts.signal });
+    cred = await env.credentials!.create({
+      publicKey: creationOptionsFromJSON(preferForCreate(publicKey, opts.where ?? "any")),
+      signal: opts.signal,
+    });
   } catch (e) {
     throw explainCeremonyFailure(e, "create");
   }

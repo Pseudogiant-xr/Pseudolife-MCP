@@ -51,13 +51,13 @@ pub(crate) const BIND_SIGN_IN: &str = "bind-sign-in";
 /// `UNAVAILABLE_HINT`: a key that cannot sign anyone in, and the way out.
 pub(crate) const UNAVAILABLE_HINT: &str = "this passkey has no Console sign-in, or the principal \
      it signs in as no longer exists. On the daemon's host run `pseudolife-mcp console`, open \
-     Settings, Your passkeys, and choose \"Use this passkey to sign in\"; after that this passkey \
-     signs the Console in";
+     Settings, Your passkeys, and choose \"Use it to sign in\"; after that this passkey signs the \
+     Console in";
 /// `NO_KEYS_HINT`: no key can sign yet.
-pub(crate) const NO_KEYS_HINT: &str = "no passkey can sign yet: none is set up (`pseudolife-mcp \
-     maintainer setup` on the daemon's host), the first one still waits for the host's \
-     `pseudolife-mcp maintainer confirm <prefix>`, or a newly added one is still in its 24-hour \
-     wait. Meanwhile sign in with `pseudolife-mcp console`";
+pub(crate) const NO_KEYS_HINT: &str = "no passkey can sign yet: none is set up, the first one \
+     still waits for its owner's answer, or a newly added one is still in its 24-hour wait. Run \
+     `pseudolife-mcp maintainer setup` on the daemon's host: it goes on from there. Meanwhile sign \
+     in with `pseudolife-mcp console`";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
