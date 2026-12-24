@@ -26,6 +26,7 @@ pub mod maintainer_sent;
 mod owned_transport;
 pub mod pg;
 pub mod private_path;
+mod pytext;
 mod raw_http;
 mod recovery;
 pub mod runtime;

@@ -56,8 +56,25 @@ credentials and requires deliberate rebinds.
    file access. It prints no credentials and never overwrites old adapter state.
 6. After the intended addresses are rebound, enable coordination in the daemon
    configuration and restart the daemon. Point each adapter at its new explicit
-   state file. Wake remains off until separately requested at adapter launch;
-   restoring a backup never grants live delivery by itself.
+   state file. Restoring a backup never grants live delivery by itself:
+   - The optional push (`wake_enabled`) remains off until separately requested
+     at adapter launch.
+   - A T3 Code notice the backup still held waits: the board has no other
+     session start a turn for an address, and names its thread to nobody,
+     until that address's own adapter has attached again. From then on T3
+     Code notices work as before the backup, with no separate request. Launch
+     the adapter with `PSEUDOLIFE_AGENT_WAKE_HOOK=0` to keep them off.
+
+An address you do not rebind keeps its restored mail: a session that comes back
+in the same T3 Code thread does not take that mail over. After a rebind the
+ordinary rules hold for the address again, so a new session that takes its
+thread also takes over its unread mail from other sessions (see "A thread's
+earlier address" under
+[Sessions run in T3 Code](configuration.md#sessions-run-in-t3-code)). If you
+rebind an address only after a new session took its thread, the two are not
+linked, and its mail waits for the adapter that uses its state file. An address
+that the backup already held as a thread's earlier address is linked again by
+the rebind, whenever you do it.
 
 ## A move is not a restore
 

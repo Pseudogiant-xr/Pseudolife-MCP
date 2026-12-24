@@ -37,8 +37,11 @@ def test_interrupt_with_open_partial_stdin(tmp_path, termination):
                PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"))
     reader, writer = os.pipe()
     flags = fcntl.fcntl(reader, fcntl.F_GETFL)
+    # A suite started with nohup ignores SIGHUP, and a child inherits that;
+    # the client is tested as a terminal starts it.
     child = subprocess.Popen(command, stdin=reader, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, env=env, start_new_session=True,
+                             preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL),
                              cwd=Path(__file__).resolve().parents[2])
     try:
         os.write(writer, b"ABCD")  # No newline or EOF: the reader must still be waiting.
@@ -92,15 +95,25 @@ def test_interrupt_restores_terminal_echo(tmp_path, phase):
         daemon.server.handle_error = lambda *_: None  # The interrupted client closes its socket.
         url = daemon.url
     command += ["pair", url, "--read-code", "--token-file", str(tmp_path / "token")]
+    # The client starts only once the reference modes are read: on a busy
+    # machine it had echo off before this process ran again (#2521).
+    go, ready = os.pipe()
     pid, master = pty.fork()
     if pid == 0:
+        os.close(ready)
+        os.read(go, 1)
+        os.close(go)
         os.chdir(Path(__file__).resolve().parents[2])
         env = {k: v for k, v in os.environ.items() if not k.startswith("PSEUDOLIFE_")}
         env.update(HOME=str(tmp_path), PSEUDOLIFE_MCP_DATA_DIR=str(tmp_path / "data"))
         os.execvpe(command[0], command, env)
     status = None
+    os.close(go)
     try:
-        before = termios.tcgetattr(master)
+        try:
+            before = termios.tcgetattr(master)
+        finally:
+            os.close(ready)
         output = b""
         deadline = time.monotonic() + 15
         while b"pairing code: " not in output and time.monotonic() < deadline:

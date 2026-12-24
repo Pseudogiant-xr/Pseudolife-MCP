@@ -1,37 +1,12 @@
 //! The login file: where it lives, how it is shown, read and written
 //! (`read_file`, `_write_private`, `_shown` and `Path.home()`).
+pub(super) use crate::pytext::py_strip;
 use std::{
     collections::HashMap,
     fs,
     io::{self, Write},
     path::{Component, Path, PathBuf},
 };
-
-/// Python's `str.isspace()`, which `str.strip()` and `re`'s `\s` use.
-pub(super) fn py_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n'
-            | '\u{b}'
-            | '\u{c}'
-            | '\r'
-            | '\u{1c}'..='\u{1f}'
-                | ' '
-                | '\u{85}'
-                | '\u{a0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200a}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202f}'
-                | '\u{205f}'
-                | '\u{3000}'
-    )
-}
-
-pub(super) fn py_strip(text: &str) -> &str {
-    text.trim_matches(py_space)
-}
 
 /// Python's `str.splitlines()`.
 pub(super) fn py_splitlines(text: &str) -> Vec<&str> {

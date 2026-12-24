@@ -335,7 +335,7 @@ jobs:
           tests/test_regression_gate_mcp.py
           tests/test_atlas_currency.py tests/test_client_install_ux.py
           tests/test_codex_hook_launcher.py
-          tests/test_plugin_packaging.py
+          tests/test_plugin_packaging.py tests/test_program_addresses.py
           tests/test_schema_version.py
           tests/test_changelog_fragments.py tests/test_wall_clock_budgets.py
           "tests/test_disposable_database_guard.py::test_every_reap_and_full_bank_truncate_is_guarded_first"

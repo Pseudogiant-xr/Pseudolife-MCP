@@ -43,6 +43,7 @@ def _load():
 prune = _load()
 REAL_ARRIVAL = getattr(prune, "_arrival", None)   # before any fixture replaces it
 REAL_LIST_PROCESSES = prune.list_processes
+REAL_VISIBLE_PROCESSES = prune.visible_processes
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -660,11 +661,29 @@ def test_owner_mode_process_check_unavailable_is_skipped(env, monkeypatch):
     wt = env.add("mine", age=False)
     cache = env.cache("mine-target", age=False)
     monkeypatch.setattr(prune, "list_processes", lambda: None)
+    monkeypatch.setattr(prune, "_others_hidden", lambda: False)
+    monkeypatch.setattr(prune, "visible_processes", lambda: pytest.fail("asked a failed query again"))
     monkeypatch.chdir(wt)
     rc, out = run(env, "--mine", "--cache-dir", str(cache), "--apply", roots=False)
     assert rc == 0, out
     assert not cache.exists()
     assert "process check unavailable" in out
+
+
+def test_owner_mode_counts_the_processes_it_can_see_when_others_are_hidden(env, monkeypatch):
+    """The owner's own build is visible under every hidepid value, and a list
+    that is not whole is no reason to look past it."""
+    wt = env.add("mine", age=False)
+    cache = env.cache("busy", age=False)
+    monkeypatch.setattr(prune, "list_processes", lambda: None)
+    monkeypatch.setattr(prune, "_others_hidden", lambda: True)
+    monkeypatch.setattr(prune, "visible_processes", lambda: [
+        (999999, 1, f"rustc --out-dir {cache}{os.sep}debug{os.sep}deps")])
+    monkeypatch.chdir(wt)
+    rc, out = run(env, "--mine", "--cache-dir", str(cache), "--apply", roots=False)
+    assert rc != 0
+    assert "in use by process 999999" in out
+    assert wt.exists() and env.registered(wt) and cache.exists()
 
 
 def test_owner_mode_refuses_a_shared_cache_root(env, monkeypatch):
@@ -844,7 +863,7 @@ def test_toml_fallback_keeps_hash_inside_quotes():
 def test_process_listing_sees_this_process():
     """Unmocked: the Windows listing once printed a literal backtick-t, so
     every row failed to parse and the owner-mode process check never ran."""
-    procs = prune.list_processes()
+    procs = prune.visible_processes()    # not list_processes: a hidepid host shows this one too
     assert procs is not None, "this platform's process listing failed"
     assert os.getpid() in {pid for pid, _, _ in procs}
 
@@ -2083,7 +2102,7 @@ def test_a_running_program_from_a_target_keeps_it(env, targets_root, monkeypatch
     # stays cargo's own and only the process keeps it.
     (target / "debug" / "app.d").write_text(f"{app}: {gone}\n")
     _backdate(target)
-    monkeypatch.setattr(prune, "list_processes", REAL_LIST_PROCESSES)
+    monkeypatch.setattr(prune, "list_processes", REAL_VISIBLE_PROCESSES)
     # argv[0] names nothing in the target: only the executable path can.
     child = subprocess.Popen(["renamed-argv0"], executable=str(app))
     try:
@@ -2449,6 +2468,140 @@ def test_a_timestamp_preserving_copy_after_the_checks_renames_back(env, targets_
     assert "written during the checks; renamed back" in out
 
 
+def _after_the_rename_aside(monkeypatch, act) -> None:
+    """Run ``act(aside)`` once the tool has renamed a dir aside: the moment
+    between its checks and its last look."""
+    real_rename = prune.os.rename
+
+    def rename(src, dst, *a, **kw):
+        real_rename(src, dst, *a, **kw)
+        if ".retention-" in os.path.basename(str(dst)):
+            act(Path(dst))
+
+    monkeypatch.setattr(prune.os, "rename", rename)
+
+
+def _copy_in(dst: Path, when: float) -> None:
+    """A copy as ``cp -a`` and ``rsync -a`` leave it: the file and the dir it
+    went into both carry the source's time, not the time of the copy."""
+    dst.write_bytes(b"the only copy")
+    for path in (dst, dst.parent):
+        os.utime(path, (when, when))
+
+
+@pytest.mark.parametrize("where", ["debug/deps/kept.bin", "kept.bin", "debug/deps/libthing.rlib"],
+                         ids=["into-a-subdir", "into-the-root", "over-a-file"])
+def test_a_copy_that_sets_the_dirs_time_back_is_seen(env, targets_root, monkeypatch, where):
+    """No time tells of this copy, so the last look compares what is there."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "archived-late", gone)
+    _after_the_rename_aside(monkeypatch, lambda aside: _copy_in(aside / where, _old() - 86400))
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert (target / where).read_bytes() == b"the only copy"
+    assert f"{where} in it arrived or was written during the checks; renamed back" in out
+    assert env.ledger_lines() == []
+
+
+def test_a_copy_in_the_clock_tick_of_the_checks_is_seen(env, targets_root, monkeypatch):
+    """#2558: a file system stamps a write with a clock that stands still for
+    up to 10 ms, so a write after the checks began can carry a time before."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "same-tick", gone)
+    began = []
+    real = prune.delete_target
+
+    def noting(path, **kw):
+        began.append(kw["checked_at"])
+        return real(path, **kw)
+
+    monkeypatch.setattr(prune, "delete_target", noting)
+    _after_the_rename_aside(monkeypatch, lambda aside: _copy_in(
+        aside / "debug" / "deps" / "kept.bin", began[0] - 0.003))
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert (target / "debug" / "deps" / "kept.bin").read_bytes() == b"the only copy"
+    assert "renamed back" in out
+
+
+def test_a_late_copy_into_one_profile_keeps_that_profile(env, targets_root, monkeypatch):
+    """A foreign entry makes the tool delete one profile at a time; each is
+    compared with its own part of what the checks saw, so the profile that
+    did not change still goes."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "one-profile", gone, age=None)
+    _profile(target, "release", gone)
+    (target / "notes.txt").write_text("mine\n", encoding="utf-8")
+    _backdate(target)
+
+    def copy(aside):
+        if aside.name.startswith(".release."):
+            _copy_in(aside / "deps" / "kept.bin", _old())
+
+    with monkeypatch.context() as late:
+        _after_the_rename_aside(late, copy)
+        rc, out = run_targets(env, "--apply")
+    assert rc == 1, out
+    assert (target / "release" / "deps" / "kept.bin").read_bytes() == b"the only copy"
+    assert not (target / "debug").exists()
+    assert "release: in use or access denied, skipped: deps/kept.bin in it arrived" in out
+    # The next sweep: the partial delete itself restarted the waiting period.
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0 and "in grace period" in out, out
+    assert (target / "release" / "deps" / "kept.bin").exists()
+    # Once that is over the profile goes, and what is not cargo's stays.
+    _backdate(target)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert not (target / "release").exists() and (target / "notes.txt").exists()
+    assert [line["complete"] for line in env.ledger_lines()] == [False, True]
+
+
+@pytest.mark.parametrize("where, profiles", [
+    ("kept.bin", ()), ("debug/kept.bin", ()), ("debug/kept.bin", ("release",))],
+    ids=["at-the-root", "in-the-only-profile", "in-one-of-two-profiles"])
+def test_a_file_that_makes_part_of_the_target_foreign_keeps_all_of_it(env, targets_root, monkeypatch,
+                                                                      where, profiles):
+    """It lands after the checks and before the layout is read for the
+    delete. The new file itself was never deleted, but the rest went, or
+    nothing did, and the row and the ledger said the target was removed."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "turned-foreign", gone, age=None)
+    for name in profiles:
+        _profile(target, name, gone)
+    _backdate(target)
+    real = prune.delete_target
+
+    def copy_first(path, **kw):
+        _copy_in(target / where, _old())
+        return real(path, **kw)
+
+    monkeypatch.setattr(prune, "delete_target", copy_first)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert (target / where).exists()
+    assert all((target / name / "deps" / "libthing.rlib").exists() for name in ("debug", *profiles))
+    assert f"{where} in it arrived or was written during the checks" in out
+    assert env.ledger_lines() == []
+
+
+def test_a_file_that_leaves_during_the_checks_keeps_the_dir(env, targets_root, monkeypatch):
+    """Someone is at work in it, even when no time says so."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "taken-late", gone)
+
+    def take(aside):
+        taken = aside / "debug" / "deps" / "libthing.rlib"
+        taken.unlink()
+        os.utime(taken.parent, (_old(), _old()))
+
+    _after_the_rename_aside(monkeypatch, take)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert target.exists()
+    assert "debug/deps/libthing.rlib in it went away during the checks; renamed back" in out
+
+
 def test_named_scratch_rows_still_show_size_and_last_write(env):
     big = _scratch(env, "claude-session")
     (big / "data.bin").write_bytes(b"x" * 5000)
@@ -2713,6 +2866,73 @@ def test_a_bind_mount_made_during_the_run_is_seen_by_the_second_look(env, target
     assert rc == 0, out
     assert (target / "debug" / "deps" / "libthing.rlib").exists()
     assert "a link appeared" in out and "renamed back" in out
+
+
+def _proc_mounted(env: Env, monkeypatch, options: str | None, source: str = "proc") -> None:
+    """A mount list whose /proc line carries ``options``; none for None."""
+    lines = ["22 1 0:1 / / rw - ext4 /dev/sda1 rw"]
+    if options is not None:
+        lines.append(f"23 22 0:21 / /proc rw,nosuid shared:5 - proc {source} {options}")
+    info = env.tmp / "mountinfo"
+    info.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    monkeypatch.setattr(prune, "MOUNTINFO", str(info))
+    monkeypatch.setattr(prune, "_MOUNTS", [])
+    monkeypatch.setattr(prune, "list_processes", REAL_LIST_PROCESSES)
+
+
+LINUX_ONLY = pytest.mark.skipif(not sys.platform.startswith("linux"),
+                                reason="hidepid is a Linux mount option")
+
+
+@LINUX_ONLY
+@pytest.mark.parametrize("options", [
+    "rw,hidepid=1", "rw,hidepid=2", "rw,hidepid=4", "rw,hidepid=noaccess", "rw,hidepid=invisible",
+    "rw,hidepid=ptraceable", "rw,gid=4,hidepid=ptraceable", "rw,hidepid=some-later-mode", None])
+def test_a_proc_that_hides_other_users_keeps_every_target(env, targets_root, monkeypatch, options):
+    """#2238: a process this user cannot see may be using the target, so only
+    a /proc known to show everyone lets a target go."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "maybe-in-use", gone)
+    _proc_mounted(env, monkeypatch, options)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert target.exists()
+    assert "so no target is removed" in out and "hidepid" in out
+    assert env.ledger_lines() == []
+
+
+@LINUX_ONLY
+@pytest.mark.parametrize("options, source", [
+    ("rw", "proc"), ("rw,relatime", "proc"), ("rw,hidepid=0", "proc"), ("rw,hidepid=off", "proc"),
+    ("rw,gid=4", "proc"), ("rw", "hidepid=ptraceable")])
+def test_a_proc_that_shows_every_process_lets_the_sweep_work(env, targets_root, monkeypatch,
+                                                             options, source):
+    """The last row's mount is only labelled so: its options hide nothing."""
+    gone = env.tmp / "deleted-worktree" / "rust" / "src" / "lib.rs"
+    target = _target(env, "unused", gone)
+    _proc_mounted(env, monkeypatch, options, source)
+    rc, out = run_targets(env, "--apply")
+    assert rc == 0, out
+    assert not target.exists(), out
+
+
+@LINUX_ONLY
+@pytest.mark.parametrize("lower, upper, hides", [
+    ("rw,hidepid=ptraceable", "rw", False), ("rw", "rw,hidepid=ptraceable", True)])
+def test_only_the_top_proc_mount_counts(env, monkeypatch, lower, upper, hides):
+    """One /proc mounted over another: the lower one shows nothing any more."""
+    info = env.tmp / "mountinfo"
+    lines = [f"23 22 0:21 / /proc rw - proc proc {lower}", f"99 23 0:44 / /proc rw - proc proc {upper}"]
+    for order in (lines, lines[::-1]):
+        info.write_text("\n".join(["22 1 0:1 / / rw - ext4 /dev/sda1 rw", *order]) + "\n", encoding="utf-8")
+        monkeypatch.setattr(prune, "MOUNTINFO", str(info))
+        assert prune._proc_hides_others() is hides, order
+
+
+@LINUX_ONLY
+def test_an_unreadable_mount_list_counts_as_hidden(env, monkeypatch):
+    monkeypatch.setattr(prune, "MOUNTINFO", str(env.tmp / "no-such-file"))
+    assert REAL_LIST_PROCESSES() is None
 
 
 @pytest.mark.parametrize("names", [
