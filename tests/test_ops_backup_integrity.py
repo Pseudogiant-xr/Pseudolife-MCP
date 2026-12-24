@@ -285,6 +285,7 @@ class GateCase:
     # Manifests on the mirror whose dump never got there.
     mirror_orphans: tuple[tuple[str, str, dict[str, int]], ...] = ()
     mirror_dumps: bool = True  # False: none of OLD_MIRROR_FILES
+    same_folder: bool = False  # the mirror is the out-dir, under another path
     accept: bool = False
     max_drop: int | None = None
     daemon_down: bool = False
@@ -328,6 +329,7 @@ GATE_SCENARIOS: dict[str, GateCase] = {
     "gate_mirror_orphan": GateCase(
         dump=_counts(entries=60), mirror=_GOOD, mirror_keep=1,
         mirror_orphans=((LATER_STAMP, "ok", _counts(entries=76)),)),
+    "gate_same_folder": GateCase(dump=WIPED, legacy="base", same_folder=True),
     "gate_only_an_orphan": GateCase(
         dump=WIPED, legacy="none", mirror=(), mirror_dumps=False, mirror_keep=1,
         mirror_orphans=((LATER_STAMP, "ok", BASE),)),
@@ -785,6 +787,8 @@ def _ps1_scenarios(root: Path) -> list[Scenario]:
         args = f'-OutDir "{out_dir}"'
         if mirror is not None:
             args += f' -MirrorDir "{mirror}"'
+        if case.same_folder:
+            args += f' -MirrorDir "{out_dir.as_posix()}/../{out_dir.name}"'
         if case.mirror_keep is not None:
             args += f" -MirrorKeep {case.mirror_keep}"
         if case.accept:
@@ -850,6 +854,8 @@ def _sh_scenarios(root: Path) -> list[Scenario]:
         args = f'--out-dir "{out_dir.as_posix()}"'
         if mirror is not None:
             args += f' --mirror-dir "{mirror.as_posix()}"'
+        if case.same_folder:
+            args += f' --mirror-dir "{out_dir.as_posix()}/../{out_dir.name}"'
         if case.mirror_keep is not None:
             args += f" --mirror-keep {case.mirror_keep}"
         if case.accept:
@@ -1542,6 +1548,13 @@ def test_a_mirror_manifest_without_its_dump_is_no_baseline(gate):
     assert manifest["baseline"] == _manifest_name(BASELINE_STAMP), manifest
     assert manifest["rotation"] == "held", manifest
     assert set(OLD_MIRROR_FILES) <= set(_mirror_names(mirror)), res.detail()
+
+
+def test_a_dump_is_never_its_own_baseline(gate):
+    """Also when the mirror is the backup folder under another path."""
+    res, out_dir, _, manifest = gate("gate_same_folder")
+    assert manifest["rotation"] == "held" and manifest["baseline"] == AGED_DUMP, manifest
+    assert (out_dir / AGED_DUMP).exists(), res.detail()
 
 
 def test_a_mirror_manifest_without_its_dump_is_still_history(gate):
