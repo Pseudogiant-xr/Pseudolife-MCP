@@ -252,6 +252,8 @@ journey("a second tab and a restarted daemon: every page follows the bank", asyn
   await settings(other);
   await heading(other, "Make a key for this Console").waitFor();
 
+  // Chrome makes no key in a tab behind another one.
+  await page.bringToFront();
   await button(page, "Use Windows Hello").click();
   await heading(page, "Last step: answer y in the terminal").waitFor();
   // The other tab of this browser: its own key, no alarm, and the command.
