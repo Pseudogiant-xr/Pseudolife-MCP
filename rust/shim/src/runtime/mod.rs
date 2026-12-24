@@ -475,7 +475,7 @@ pub fn update_shim(
             "runtime":runtime.path,"launcher":layout.launcher,"registrations":migrations,"left":left,"exposure":exposed,"pruned":pruned}),
         )
     })();
-    result.unwrap_or_else(|detail| json!({"state":"failed", "detail":format!("native shim update failed ({detail}); existing sessions and registrations are preserved; retry pseudolife-mcp update --clients-only")}))
+    result.unwrap_or_else(|detail| json!({"state":"failed", "detail":format!("native shim update failed ({detail}); existing sessions and registrations are preserved; once that is fixed, retry pseudolife-mcp update --clients-only")}))
 }
 
 /// `evidence` with the runtimes extractor autostarts run directly added to
