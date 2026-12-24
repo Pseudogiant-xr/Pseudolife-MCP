@@ -101,3 +101,21 @@ def test_a_response_scrub_applies_to_its_path_only_and_once(monkeypatch):
     assert run.normalize_response(answer, "/api/stats", [])["json"]["config_path"] == "/home/x/data/config.yaml"
     with pytest.raises(ValueError, match="already registered"):
         run.register_response_scrub("/api/config", scrub)
+
+
+def test_only_the_named_files_are_split_among_workers():
+    import importlib.util
+    from types import SimpleNamespace
+
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("rust_conftest_units", root / "rust/conftest.py")
+    conftest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(conftest)
+    assert all((root / file).is_file() for file in conftest.SPLIT_FILES)
+    split = "rust/ci/test_workflow.py::test_a_gate[push-false]"
+    assert conftest.work_unit(split) == split
+    # A database file's tests share a bank or a container, so it stays whole.
+    whole = "rust/daemon/harness/board/test_boundary.py::TestBoundary::test_x"
+    assert conftest.work_unit(whole) == "rust/daemon/harness/board/test_boundary.py"
+    # Another --dist keeps xdist's own meaning.
+    assert conftest.pytest_xdist_make_scheduler(SimpleNamespace(getoption=lambda name: "load"), None) is None

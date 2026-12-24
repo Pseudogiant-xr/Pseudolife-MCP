@@ -150,7 +150,7 @@ RUST_HARNESS = (
     "rust/cli_harness/test_console_browser.py",
     "rust/ci",
 )
-RUST_HARNESS_COMMAND = ("python -m pytest -q -p no:cacheprovider --require-databases "
+RUST_HARNESS_COMMAND = ("python -m pytest -q -p no:cacheprovider --require-databases -n 4 --dist loadfile "
                         + " ".join(RUST_HARNESS))
 # Neither the full suite nor the harness run compiles Rust, so two members
 # that each compile alone can still break the batch: #991 changed record()'s

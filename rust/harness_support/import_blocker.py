@@ -1,5 +1,6 @@
 """Cold imports for tests of the Rust harness's package independence."""
 from contextlib import contextmanager
+import functools
 from importlib.abc import MetaPathFinder
 from pathlib import Path
 import sys
@@ -30,6 +31,15 @@ def _evict(modules):
     return bindings
 
 
+@functools.lru_cache(maxsize=None)
+def _resolved(filename):
+    """A module file's real path, looked up once in a process: Windows opens
+    the file for it, and a long run asks for thousands of modules twice in
+    each test that uses cold_harness_imports. On the Windows dev VM that was
+    about a quarter of the batch harness's test time (24 December 2026)."""
+    return Path(filename).resolve()
+
+
 @contextmanager
 def cold_harness_imports():
     """Re-execute harness modules and their imports even when pytest cached them."""
@@ -48,7 +58,7 @@ def cold_harness_imports():
         filename = getattr(module, "__file__", None)
         if filename is None:
             return False
-        path = Path(filename).resolve()
+        path = _resolved(filename)
         return (path.is_relative_to(harness) or path.is_relative_to(support)) and not path.name.startswith("test_")
 
     saved = {name: module for name, module in sys.modules.copy().items() if owned(name, module)}

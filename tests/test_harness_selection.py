@@ -78,6 +78,25 @@ def test_recipe_adds_candidate_free_parity_but_keeps_native_cases_in_their_lane(
     assert "--require-databases" in result.display()
 
 
+def test_the_far_half_and_the_printed_command_start_pytest_alike():
+    # The result file names the display, so it must be what the VM really ran.
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "ops/rust-harness-remote.ps1").read_text(encoding="utf-8")
+    assert f"& $py -m pytest {selection.PYTEST_OPTIONS} @PytestArgs" in script
+    from ops import integrate
+    assert integrate.RUST_HARNESS_COMMAND.startswith(f"python -m pytest {selection.PYTEST_OPTIONS} rust/")
+
+
+def test_worker_options_do_not_change_what_a_pytest_step_selects(tree):
+    expected = recipe(tree).commands
+    workflow(tree, "parity-checks", "python -m pytest -q -n 4 --dist loadfile rust/test_extra.py rust/test_native.py")
+    assert recipe(tree).commands == expected
+    for refused in ("-n auto", "-n 0", "-n 4 --dist each"):
+        workflow(tree, "parity-checks", f"python -m pytest -q {refused} rust/test_extra.py")
+        with pytest.raises(selection.SelectionError, match="is not one this reader knows"):
+            recipe(tree)
+
+
 def test_docs_scope_module_is_allowed_only_in_scope(tree):
     command = "python3 -m rust.ci.docs_scope rust"
     expected = recipe(tree).commands

@@ -3,6 +3,7 @@
 import argparse
 import copy
 from collections import Counter
+import functools
 import json
 import os
 import re
@@ -617,12 +618,24 @@ def check_executable_coverage(jobs):
     require_command(graph, ("python", "rust/daemon/harness/test_graph_read_compare.py"))
 
 
+@functools.lru_cache(maxsize=None)
+def _parsed(text):
+    return yaml.safe_load(text)
+
+
 def workflow():
     """rust.yml as the nightly runs it: the scope-chosen parity matrix
     expanded to every suite (rust/ci/parity_scope.py; test_parity_scope.py
-    pins the expressions and the per-pull-request selection)."""
+    pins the expressions and the per-pull-request selection). Each caller gets
+    its own copy to change; the text is parsed once."""
     from parity_scope import resolve
-    return resolve(yaml.safe_load(WORKFLOW.read_text(encoding="utf-8")))
+    return resolve(copy.deepcopy(_parsed(WORKFLOW.read_text(encoding="utf-8"))))
+
+
+def test_a_caller_that_changes_the_workflow_changes_only_its_copy():
+    changed = workflow()
+    changed["jobs"].clear()
+    assert workflow()["jobs"]
 
 
 # A harness named by path in any spelling (rust/cli_harness runs as a

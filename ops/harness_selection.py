@@ -60,6 +60,13 @@ JOB_MODULES = {"scope": {"ops.ci_push_passed", "rust.ci.docs_scope"}}
 WINDOWS_IMPORT_PROFILES = {"rust": "debug", "candidate": "release"}
 
 
+# How the batch's harness run starts pytest: ops/rust-harness-remote.ps1 has
+# the same options (test_harness_selection.py pins them equal). Four
+# pytest-xdist workers, each taking whole files, so a file's tests keep their
+# order and their one process, as in a run without workers.
+PYTEST_OPTIONS = "-q -p no:cacheprovider --require-databases -n 4 --dist loadfile"
+
+
 class SelectionError(ValueError):
     pass
 
@@ -91,7 +98,7 @@ class Recipe:
         out = []
         for command in self.commands:
             if command.runner == "pytest":
-                out.append("python -m pytest -q -p no:cacheprovider --require-databases " + " ".join(command.paths))
+                out.append(f"python -m pytest {PYTEST_OPTIONS} " + " ".join(command.paths))
             elif command.runner == "unittest-discover":
                 out.append(f"python -m unittest discover -s {command.start} -p {command.pattern}")
             else:
@@ -363,13 +370,16 @@ def _pytest(words, *, filtered=False):
             continue
         elif word.startswith(("--durations=", "--junitxml=")) and word.partition("=")[2]:
             continue
-        elif word in {"-p", "--junitxml", "-k", "-m"}:
+        elif word in {"-p", "--junitxml", "-k", "-m", "-n", "--dist"}:
             if position == len(arguments) or arguments[position].startswith("-"):
                 raise SelectionError(f"pytest option {word} has no readable value")
             value = arguments[position]
             position += 1
             if word == "-p" and value != "no:cacheprovider":
                 raise SelectionError("unknown pytest plugin; classify its selection before gating")
+            # Worker processes change where a test runs, never which tests do.
+            if word == "-n" and not re.fullmatch(r"[1-9][0-9]?", value) or word == "--dist" and value != "loadfile":
+                raise SelectionError(f"pytest option {word} {value} is not one this reader knows")
             if word == "--junitxml" and value == "(Join-Path":
                 if position + 1 >= len(arguments) or not arguments[position + 1].endswith(")"):
                     raise SelectionError("unreadable pytest report path")

@@ -15,7 +15,8 @@
 #      rust-harness-services.ps1) starts its test PostgreSQL and a Linux
 #      Docker engine and must prove both answer (Start-HarnessServices throws
 #      otherwise), and stops them afterwards (Stop-HarnessServices);
-#   5. pytest runs the paths given with --require-databases, so a database
+#   5. pytest runs the paths given in four worker processes, whole files at a
+#      time, with --require-databases, so a database
 #      case that cannot run fails instead of skipping, then each unittest
 #      selection runs; a selection that executes no case (pytest's exit 5,
 #      unittest's "Ran 0 tests") is refused as not run, never a failure;
@@ -404,7 +405,7 @@ try {
         $env:CUDA_VISIBLE_DEVICES = '-1'
         Push-Location -LiteralPath $gate
         try {
-            & $py -m pytest -q -p no:cacheprovider --require-databases @PytestArgs
+            & $py -m pytest -q -p no:cacheprovider --require-databases -n 4 --dist loadfile @PytestArgs
             $verdict = $LASTEXITCODE
             # pytest's exit 5 means it collected nothing: an empty selection,
             # not a failing test.
