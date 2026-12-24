@@ -197,8 +197,32 @@ class ContainerTests(unittest.TestCase):
     def test_image_ships_the_console_and_selects_its_asset_directory(self):
         dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
         self.assertIn("COPY frontend/dist /app/static", dockerfile.splitlines())
+        self.assertIn("COPY --from=checkout-files /app /app", dockerfile.splitlines())
         self.assertIn("PSEUDOLIFE_DAEMON_STATIC_DIR=/app/static", dockerfile)
         self.assertTrue((ROOT / "frontend/dist/index.html").is_file())
+
+    def test_what_the_daemon_reads_from_the_checkout_gets_the_images_own_modes(self):
+        # COPY keeps the build context's modes, so a checkout made under umask
+        # 077 gave the daemon's account a Console and hooks it cannot read
+        # (#2548). Everything the final stage takes from the context passes a
+        # stage that sets the modes, or sets them itself.
+        dockerfile = (ROOT / "ops/Dockerfile.daemon-rust").read_text(encoding="utf-8")
+        final = re.split(r"(?m)^FROM ", dockerfile)[-1]
+        for copy in re.findall(r"(?m)^COPY .+$", final):
+            self.assertRegex(copy, r"^COPY --(from=[a-z-]+|chmod=[0-7]{3}) ")
+        stage = dockerfile.split("AS checkout-files\n", 1)[1].split("\nFROM ", 1)[0]
+        steps = [line for line in stage.splitlines() if line and not line.startswith("#")]
+        self.assertTrue(all(step.startswith("COPY ") for step in steps[:-1]), steps)
+        self.assertEqual(steps[-1], "RUN chmod -R u=rwX,go=rX /app")
+        # The image job proves it: it builds from a context only its owner can
+        # read, then reads the Console through the running daemon.
+        job = (ROOT / ".github/workflows/rust.yml").read_text(encoding="utf-8").split(
+            "\n  daemon-image:", 1)[1].split("\n  parity:", 1)[0]
+        strict = job.index("chmod -R go= frontend/dist plugin/hooks rust/daemon/src/storage/schema_meta.rs")
+        self.assertLess(strict, job.index("docker build "))
+        self.assertLess(job.index("docker build "), job.index(
+            """--user 10001:10001 --entrypoint sh w3j-daemon-rust:prep -c 'test -s /app/static/index.html """
+            """&& unreadable=$(find /app ! -readable) && test -z "$unreadable"'"""))
 
     def test_image_probe_rejects_changed_console_bytes(self):
         import io
