@@ -252,8 +252,11 @@ pub(super) fn source(docker: &mut impl Docker, facts: &Facts) -> Result<[bool; 4
     source_with_token(docker, facts, configured_bearer)
 }
 
+/// The bearer this computer's settings pair with their daemon address. It is
+/// compared with the source's principals before the move uses it.
 fn configured_bearer() -> Result<Option<String>, crate::credentials::CredentialError> {
-    crate::credentials::CredentialProvider::from_environment()
+    let url = crate::daemon_url::from_environment().unwrap_or_default();
+    crate::credentials::CredentialProvider::from_environment(&url)
         .and_then(|provider| provider.snapshot())
         .map(|snapshot| snapshot.token().map(str::to_owned))
 }

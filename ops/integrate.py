@@ -139,7 +139,7 @@ RUST_HARNESS = (
     "rust/daemon/harness/test_pgdisposable_slices.py",
     "rust/daemon/harness/test_w2e_expects.py", "rust/daemon/harness/test_dbstate_event_scores.py",
     "rust/daemon/harness/test_profile_bank_copy.py", "rust/daemon/harness/test_mcp_search_explain.py",
-    "rust/daemon/harness/test_background_harness.py",
+    "rust/daemon/harness/test_background_harness.py", "rust/daemon/harness/test_scenario_fixtures.py",
     "rust/daemon/harness/test_json_fidelity.py",
     "rust/daemon/harness/test_schema_clocks.py", "rust/daemon/harness/test_schema_generation.py",
     "rust/daemon/harness/test_schema_guards.py",

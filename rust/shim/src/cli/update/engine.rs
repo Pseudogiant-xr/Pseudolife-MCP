@@ -1002,7 +1002,7 @@ fn verify_stopped_database(
 
 fn stored_probe_token(u: &Update, pg: &str, user: &str, db: &str) -> Result<String> {
     use sha2::{Digest, Sha256};
-    let token = crate::credentials::CredentialProvider::from_environment()
+    let token = crate::credentials::CredentialProvider::from_environment(&u.o.daemon_url)
         .and_then(|provider| provider.snapshot())
         .ok()
         .and_then(|snapshot| snapshot.token().map(str::to_owned));
@@ -1223,7 +1223,8 @@ pub(super) fn deploy(u: &mut Update, repo: &Path) -> Result<()> {
         u.daemon_health().ok_or_else(||UpdateError::usage("the running daemon did not answer /health; use the previous update's rollback commands before retrying; no rollback tag was moved"))?
     };
     if !stopped_handover
-        && (before["status"] != "ok" || !seams::authenticated_read(&u.o.daemon_url, &token))
+        && (before["status"] != "ok"
+            || !seams::authenticated_read(&crate::bank_store::given(&u.o.daemon_url, &token)))
     {
         return Err(UpdateError::usage(
             "the running daemon did not pass an authenticated bank read; use the previous update's rollback commands before retrying; no rollback tag was moved",

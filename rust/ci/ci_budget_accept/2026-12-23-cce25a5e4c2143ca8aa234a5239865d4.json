@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "37de320192f2bd1e",
+  "fingerprint": "1663f2ea67563968",
+  "reason": "Adds two test functions of tests/test_token_file_address.py to the pytest step, beside the two backup test files that joined it on master: 36 short process starts, about half a minute at the pace of the Linux dev box (1.9 s for a PowerShell row, under 0.3 s for the others). No new job, shard or setup, and the lane keeps its 37-minute bound."
+}

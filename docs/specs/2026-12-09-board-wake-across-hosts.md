@@ -655,6 +655,10 @@ under the maintainer's delegation of 10 December 2026):
   what it does not recognise and a foreign principal must never be able to
   strip another's route (the conductor's ruling under the maintainer's
   delegation of 10 December 2026, made during the phase 1 build).
+  Within one principal the board takes a session's word for the thread it
+  runs in: the route, and since #2478 the mail that other agents left
+  waiting for the thread's earlier session, follow what its attach says.
+  Neither crosses to another principal.
 - **A foreign holder that never returns is an accepted gap** (§9
   question 11, the conductor's ruling under the maintainer's delegation
   of 10 December 2026). Phase 2a adds no mechanism: no expiry, Console
@@ -1283,7 +1287,13 @@ nothing for a non-listening Claude row, sends a non-listening Codex row to
   apply the roles without the timing clauses (a heartbeat, an open turn):
   - the ring's `origin_agent_id`, while the recipient is not attached. An
     attached recipient is in a turn or between turns, and its own shim
-    covers both;
+    covers both. Since #2576 the recipient's own session must also have
+    attached with the credential the row holds now: after a database
+    restore, a row that `coordination-recovery` revoked or rebound keeps its
+    rings, and nobody else starts a turn for it until that session attaches.
+    The fence checks this again and answers `recipient_restored`. Until
+    then no receipt names the row's thread, whatever its ring's state or
+    mode, and the Stop gate holds no turn open for its T3 mail;
   - the attached recipient itself, on a heartbeat, while no turn is open
     (above). It may also claim while a turn is open once `now` reaches
     the latest of: the ring's due time plus 60 s, its own attachment's
@@ -1521,6 +1531,7 @@ the send's response or in a `host_report` response (§4.4).
 | Held behind another send (§4.5) | `pending` | `held` | None. The text says a notice to this recipient is already in flight or has just been sent, and this ring follows if that notice does not start a turn that reads it |
 | The recipient is attached (§4.3) and `can_carry` holds for its own shim (§4.5) | `pending` | `recipient_executor` | None. The recipient's own session reads it before its turn ends, or rings it between turns |
 | No executor passes `can_carry` now (§4.5) | `no_path` | `host_unattended` | The fallback below |
+| The bank was restored and the recipient's own session has not attached since (#2576): any stored state but `satisfied`, while the mail is unread and not expired | `no_path` | `host_unattended` | None. The text says why, and names no route. The mail waits for that session; tell the maintainer if it is urgent |
 | `failed` (three faults at the recipient's own shim) | `no_path` | `host_send_failed` | The fallback below |
 | `rejected` (thread gone or archived, or an id the CLI refuses) | `no_path` | `host_route_stale` | None that reaches the thread. The mail stays queued for the recipient's next session; tell the maintainer if it is urgent |
 | Capped | `capped` | `host_cap` | None |
