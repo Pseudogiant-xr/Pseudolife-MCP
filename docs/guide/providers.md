@@ -700,7 +700,12 @@ upgrade the client or configure that entry manually before using the shim.
      registration (`~/.claude.json`, or under `CLAUDE_CONFIG_DIR`), else
      from the Codex one (`config.toml` under `CODEX_HOME`, default
      `~/.codex`). `credential_source` names which, and a daemon that
-     requires a token with none found reports `BearerMissing`.
+     requires a token with none found reports `BearerMissing`. A
+     registration's token is for the address in that registration. If the
+     shell names another one in `PSEUDOLIFE_MCP_DAEMON_URL`, the token is
+     not used, and `saved_login` says whose it is and names both
+     addresses. A Codex registration without an address is for
+     `http://127.0.0.1:8765`, where Codex connects then.
    - **Board.** Its `board` line says whether the agent board is on for
      that environment's token, or the daemon's reason it is off.
    - **Coordination.** Its `coordination` snapshot separates daemon

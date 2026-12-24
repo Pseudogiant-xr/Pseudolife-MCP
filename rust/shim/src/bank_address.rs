@@ -82,9 +82,44 @@ impl fmt::Display for Address {
     }
 }
 
+/// Whether two addresses are one. An address without a canonical spelling is
+/// one with itself only.
+pub fn same(one: &str, other: &str) -> bool {
+    let plain =
+        |value: &str| crate::daemon_url::validate(value).unwrap_or_else(|_| value.to_owned());
+    plain(one) == plain(other)
+        || Address::parse(one)
+            .is_ok_and(|one| Address::parse(other).is_ok_and(|other| one == other))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_is_one_with_its_spellings_and_with_no_other() {
+        for (first, spellings) in SAME {
+            for spelling in *spellings {
+                assert!(same(first, spelling) && same(spelling, first), "{spelling}");
+            }
+            for (other, _) in SAME {
+                assert_eq!(same(first, other), first == other, "{first} {other}");
+            }
+        }
+        for odd in [
+            "http://[fe80::1%25eth0]:8765",
+            "http://127.0.0.1:0",
+            "nonsense",
+            "",
+        ] {
+            assert!(same(odd, odd), "{odd}");
+            assert!(!same(odd, "http://127.0.0.1:8765"), "{odd}");
+        }
+        assert!(same(
+            "http://[fe80::1%25eth0]:8765/",
+            "http://[fe80::1%25eth0]:8765"
+        ));
+    }
 
     /// Every spelling on a line is one address, the first one.
     const SAME: &[(&str, &[&str])] = &[

@@ -1872,12 +1872,15 @@ fn native_review_bad_claude_registration_keeps_codex_credentials() {
     std::fs::create_dir(home.0.join("claude")).unwrap();
     std::fs::create_dir(home.0.join("codex")).unwrap();
     std::fs::write(home.0.join("claude/.claude.json"), b"{").unwrap();
+    let fixture = healthy_fixture();
     std::fs::write(
         home.0.join("codex/config.toml"),
-        "[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN = 'w44-secret-value'\n",
+        format!(
+            "[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN = 'w44-secret-value'\nPSEUDOLIFE_MCP_DAEMON_URL = '{}'\n",
+            fixture.url
+        ),
     )
     .unwrap();
-    let fixture = healthy_fixture();
     let output = diagnose(&home, &fixture.url).output().unwrap();
     let map = report(&output);
     assert!(
@@ -1914,7 +1917,7 @@ fn native_review_registration_source_path_redacts_credentials() {
         std::fs::create_dir(&codex).unwrap();
         std::fs::write(
             codex.join("config.toml"),
-            "[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN = 'w44-secret-value'\n",
+            "[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN = 'w44-secret-value'\nPSEUDOLIFE_MCP_DAEMON_URL = 'http://127.0.0.1:1'\n",
         )
         .unwrap();
         let output = diagnose(&home, "http://127.0.0.1:1")
@@ -2012,7 +2015,9 @@ fn review_round2_recovery_registration_path_is_redacted() {
             std::fs::create_dir(&directory).unwrap();
             std::fs::write(
                 directory.join("config.toml"),
-                format!("[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN = '{token}'\n"),
+                format!(
+                    "[mcp_servers.pseudolife-memory.env]\nPSEUDOLIFE_MCP_TOKEN = '{token}'\nPSEUDOLIFE_MCP_DAEMON_URL = 'http://127.0.0.1:1'\n"
+                ),
             )
             .unwrap();
             let output = diagnose(&home, "http://127.0.0.1:1")
