@@ -88,6 +88,26 @@ def _command_fixture(tmp_path, source):
                             stderr=subprocess.DEVNULL)
 
 
+def _await_process_end(pid):
+    """Wait until process ``pid`` is gone, or a zombie nobody has reaped yet.
+
+    The updater kills its command's whole process group but can wait only for
+    its own child, so a grandchild may still show as running for a moment
+    after the updater's exit (issue #2595). One it left alive fails here: the
+    test's own program runs for 60 seconds, well past this bound."""
+    stat = Path("/proc") / pid / "stat"
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            state = stat.read_text().rsplit(")", 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            return
+        if state == "Z":
+            return
+        assert time.monotonic() < deadline, f"process {pid} outlived the cancelled update (state {state})"
+        time.sleep(0.02)
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="POSIX process-group cancellation")
 @pytest.mark.parametrize("signal_name", ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"])
 @pytest.mark.parametrize("resistant", [False, True])
@@ -133,8 +153,7 @@ child.wait(timeout=10)
         assert proc.returncode != 0
         # Interrupted, the update runs no further command.
         assert (tmp_path / "invocations").read_text().splitlines() == ["call"]
-        status = Path("/proc") / (tmp_path / "ready").read_text() / "stat"
-        assert not status.exists() or status.read_text().split(")", 1)[1].split()[0] == "Z"
+        _await_process_end((tmp_path / "ready").read_text())
     finally:
         (tmp_path / "stop").touch()
         if proc.poll() is None:
