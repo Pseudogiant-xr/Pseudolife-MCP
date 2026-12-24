@@ -297,11 +297,11 @@ OWN_IMAGES = Fetch("the PostgreSQL images this repository publishes (an accepted
 ))
 FETCHES = {
     (".github/workflows/rust.yml", "rust", "Install pinned nextest in the runner temporary directory",
-     "invoke-webrequest"): NEXTEST,
+     "curl"): NEXTEST,
     (".github/workflows/rust.yml", "stress-build", "Install pinned nextest in the runner temporary directory",
-     "invoke-webrequest"): NEXTEST,
+     "curl"): NEXTEST,
     (".github/workflows/rust.yml", "stress", "Install pinned nextest in the runner temporary directory",
-     "invoke-webrequest"): NEXTEST,
+     "curl"): NEXTEST,
     (".github/workflows/ci.yml", "scope", "Classify the change", "git fetch"): OWN_REPOSITORY,
     (".github/workflows/hosted-acceptance.yml", "acceptance", "Fetch observation tooling anonymously",
      "git fetch"): OWN_REPOSITORY,
