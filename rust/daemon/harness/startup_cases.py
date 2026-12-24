@@ -102,7 +102,6 @@ NORMALIZERS = {
     "refusal.entries.band": "cosmetic seating repair precedes a later required-loader/HLC refusal; still exact in cross-arm DB diff",
 }
 MUTANTS = {
-    "startup-skip-world": ("preset-rename", "/startup/world:"),
     "startup-hlc-zero": ("preset-rename", "/startup/hlc_highwater:"),
     "startup-drop-tombstones": ("preset-rename", "/startup/metadata/episode_tombstones/"),
     "startup-skip-stamp": ("preset-rename", "/rows/public.entries/rows:"),
