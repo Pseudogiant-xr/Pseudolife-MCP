@@ -62,6 +62,8 @@ BANK_IDENTITY_CHECKS = (
     "store::gate_tests::the_gates_decide_in_the_recorded_order",
     "store::gate_tests::an_exact_repeat_is_filtered_meta_with_the_word_for_word_note",
     "store::gate_tests::a_default_store_keeps_what_it_was_given_and_its_session",
+    # Issue #2559: a search after any change answers like a fresh bank.
+    "search::word_count_tests::every_search_between_changes_answers_like_a_fresh_bank",
     # Issue #2437: every memory tool takes the session handle.
     "mcp::handle_tests::a_read_takes_the_handle_and_records_the_episode_it_names",
     "mcp::handle_tests::a_write_takes_the_handle_as_memory_store_does",

@@ -64,6 +64,7 @@ mod meta_filter;
 mod migrate_flat_config;
 mod mutants;
 mod native;
+mod note_text;
 mod onnx_artifacts;
 mod onnx_runtime;
 mod openblas_sdot;
