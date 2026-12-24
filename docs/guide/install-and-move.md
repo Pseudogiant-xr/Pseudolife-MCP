@@ -371,7 +371,7 @@ message, then rerun the original installer:
 
 | What preflight found | Recovery |
 |---|---|
-| A foreign container, even stopped, or a selected volume attached to another stack | Maintain it with that stack's own compose file. For clients only, use `ops/install.sh --client-only --daemon-url <url> --client <app>` (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
+| A foreign container, even stopped, or a selected volume attached to another stack | Maintain it with that stack's own compose file. For clients only, use `ops/install.sh --client-only --daemon-url <url> --client <app> --pairing-code <code>` (Windows: `ops/install.ps1 -ClientOnly -DaemonUrl <url> -Client <app> -PairingCode <code>`), [one run for each app](remote-bank.md#with-the-installer-client-only-path). |
 | An existing volume not recorded by this install | Restore the original `ops/.env`, including `POSTGRES_PASSWORD`, `PSEUDOLIFE_BANK_VOLUME` and `PSEUDOLIFE_STATE_VOLUME`; do not delete the volume. For pre-rename volumes, use the exact names printed by preflight. |
 | Postgres rejects `POSTGRES_PASSWORD` | Restore that setting from the original `ops/.env`. If a stopped container records a different initialization password, start the original stack with its own compose file so preflight can verify the current password. |
 | Port 8765 or 5433 belongs to another service | Stop or reconfigure that service, then rerun. The installer's own bound ports are valid on reruns. If the refusal says no service answers on the port, a service that stopped a moment ago most likely held it: rerun in about a minute. |

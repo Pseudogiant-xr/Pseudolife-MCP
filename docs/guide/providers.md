@@ -544,8 +544,9 @@ for existing installations and rotation behavior.
 After a successful fresh Codex registration, the installer supplies missing
 startup and tool budgets of 240 seconds and marks memory as required. Explicit
 settings and existing registrations are preserved. If saving these defaults
-fails, setup says so. Then run `pseudolife-mcp installer
-codex-runtime-defaults` and retry the Codex task.
+fails, setup says so and suggests a rerun, which does not add them. Run
+`pseudolife-mcp installer codex-runtime-defaults` instead, and retry the Codex
+task.
 
 | Setting | Installer flag |
 |---|---|
