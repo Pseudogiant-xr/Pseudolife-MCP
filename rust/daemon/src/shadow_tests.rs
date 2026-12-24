@@ -820,3 +820,63 @@ async fn db_pending_flat_migration_refuses_the_refresh() {
     }
     fx.close().await;
 }
+
+/// One canonical row with a full-size vector and a clock stamp, for the
+/// facts, world_facts and lessons tables alike.
+pub(crate) fn canonical_row(table: &str, n: usize, hlc: (i64, i32)) -> String {
+    format!(
+        "INSERT INTO {table} (entity, attribute, entity_norm, attribute_norm, value, status, \
+                              confidence, asserted_at, last_confirmed, embedding, hlc_phys, hlc_logical) \
+             VALUES ('e{n}', 'a', 'e{n}', 'a', 'v', 'current', 1, 5, 5, \
+                     array_fill(0.123456789::real, ARRAY[{DIM}])::vector, {}, {});",
+        hlc.0, hlc.1
+    )
+}
+
+/// Startup checks every canonical row and keeps none: the stores hold them.
+/// Kept as JSON, these 96 rows took about 9 MB.
+#[tokio::test]
+async fn db_startup_state_keeps_no_canonical_rows() {
+    let Some(dsn) = test_dsn() else { return };
+    let _guard = DB.lock().await;
+    let fx = Fixture::open(&dsn, flat()).await;
+    for table in ["facts", "world_facts", "lessons"] {
+        for n in 0..32 {
+            fx.exec(&canonical_row(table, n, (100 + n as i64, 0))).await;
+        }
+    }
+    let (_, startup) = fx.resident_with(async {}).await;
+    assert_eq!(startup.stamps.lessons, (131, 0), "the rows were read");
+    let held = crate::test_alloc::held_by(startup);
+    assert!(held < 96 * 1024, "startup holds {held} bytes for 96 rows");
+    fx.close().await;
+}
+
+/// A cold start seeds the clock from the newest row of whichever store holds
+/// it, also when the stored mark cannot be read at the first attempt.
+#[tokio::test]
+async fn db_cold_start_seeds_the_clock_from_every_store() {
+    let Some(dsn) = test_dsn() else { return };
+    let _guard = DB.lock().await;
+    let tables = ["facts", "world_facts", "lessons"];
+    for newest in tables {
+        let fx = Fixture::open(&dsn, flat()).await;
+        fx.exec(
+            "INSERT INTO meta (key, value) VALUES ('coordination_hlc_highwater', '\"malformed\"')",
+        )
+        .await;
+        for table in tables {
+            let stamp = if table == newest { 500 } else { 100 };
+            fx.exec(&canonical_row(table, 1, (stamp, 7))).await;
+            fx.exec(&canonical_row(table, 2, (50, 9))).await;
+        }
+        let (_, startup) = fx.resident_with(async {}).await;
+        assert!(startup.reseed(&fx.reader).await.is_err(), "{newest}");
+        assert!(startup.clock_state().hlc_reseed_pending, "{newest}");
+        fx.exec("UPDATE meta SET value = '[200, 1]' WHERE key = 'coordination_hlc_highwater'")
+            .await;
+        startup.reseed(&fx.reader).await.unwrap();
+        assert_eq!(startup.clock_state().hlc_highwater, (500, 7), "{newest}");
+        fx.close().await;
+    }
+}
