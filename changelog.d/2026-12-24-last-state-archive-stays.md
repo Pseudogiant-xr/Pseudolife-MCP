@@ -7,3 +7,5 @@
   that needs you to free some space; the warning now names that too.
 - An old file in the backup folder that cannot be removed no longer stops the
   run before the mirror and the `/health` record. It gets a warning.
+- The row-count check of `ops/backup.sh` leaves the new dump out also when the
+  mirror is the backup folder under another path.

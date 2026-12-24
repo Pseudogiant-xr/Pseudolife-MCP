@@ -7,7 +7,7 @@
 #
 #   ops/backup.sh                  # dump into <repo>/data/backups
 #   ops/backup.sh --keep-days 30
-#   ops/backup.sh --keep-days 0   # remove every backup a day old or more
+#   ops/backup.sh --keep-days 0   # remove every backup a day old or more (on macOS: every earlier one)
 #   ops/backup.sh --mirror-keep 2  # cap the mirror at the newest 2 per kind
 #   ops/backup.sh --accept-row-drop  # rotate despite a held row-count gate
 #   ops/backup.sh --no-rotate      # remove nothing older, here or on the mirror
@@ -186,7 +186,7 @@ for d in "$OUT_DIR" ${MIRROR_DIR:+"$MIRROR_DIR"}; do
     done
     for f in "$d"/pseudolife_memory-*.sql.gz; do
         n="$(basename "$f")"
-        if [ -f "$f" ] && [ "$f" != "$out" ] && [[ $n =~ $legacy_re ]]; then
+        if [ -f "$f" ] && [ "$n" != "$(basename "$out")" ] && [[ $n =~ $legacy_re ]]; then
             legacy="$legacy$n"$'\t'"$f"$'\n'
         fi
     done
