@@ -11,6 +11,7 @@ mod background_sessions;
 mod bank;
 mod board;
 mod briefing;
+mod command_line;
 mod config;
 mod config_check;
 mod config_io;
@@ -156,9 +157,14 @@ fn nodelay_listener(
 }
 
 fn main() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    match command_line::answer(&args) {
+        Some((0, help)) => return print!("{help}"),
+        Some((code, refusal)) => fail(code, &refusal),
+        None => {}
+    }
     // `provision <runtime>` installs a pinned native runtime and exits,
     // before anything that needs a bank or configuration.
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "migrate-flat-config") {
         std::process::exit(migrate_flat_config::command(&args[1..]));
     }

@@ -27,7 +27,8 @@ The control is separate from the four producer domains below. Companion cells
 keep valid-string/no-home, invalid-session/no-home and non-string/resolvable-home
 outcomes distinct, and reject wrong exits, streams and file mutations. Their
 Windows no-home process controls completed against `710970c9` through
-`cli_doorbell_fable125.py`; actual POSIX empty-HOME/effective-uid and Windows
+`cli_doorbell_fable125.py`, which was deleted on 29 November 2026 and cannot be
+run again; actual POSIX empty-HOME/effective-uid and Windows
 symlink-parent controls remain pending.
 
 A refused input writes no receipt. The doorbell therefore clears by expiry

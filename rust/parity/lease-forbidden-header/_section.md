@@ -9,10 +9,11 @@ The ordinary decoder's trailing CR/LF file terminator remains outside the
 header value. Checked header constructors retain ordinary non-ASCII/surrogate
 failures and unrelated fallback behavior.
 
-`evals.rust_port.lease_headers` adds executable inputs for the retained eight
+`evals.rust_port.lease_headers` added executable inputs for the retained eight
 instance cases, bearer/folded/all-C0 cases and field/output/file/request mutation
-controls. It preserves raw pinned Python captures and separately labels the
-approved refusal expectation. Historical preparation rows above retain their
+controls. It preserved raw pinned Python captures and separately labelled the
+approved refusal expectation. It was deleted on 29 November 2026 and cannot be
+run again (it stands at `bf76676de`). Historical preparation rows above retain their
 old dispositions; they are not final-head acceptance receipts. CLI-LEASE
 remains deferred, including successful-child invocation windows, Windows
 unlock/Ctrl-C, hosted acceptance and measurements.

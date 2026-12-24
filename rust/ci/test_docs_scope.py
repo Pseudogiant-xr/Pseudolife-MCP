@@ -637,6 +637,52 @@ def test_the_docs_runner_fetches_the_census_pin_only_for_census_readers(monkeypa
     assert fetched == ([ROOT] if fetches else [])
 
 
+@pytest.mark.parametrize("path, fetches", [
+    ("rust/parity/parity-rows/config-load.md", True),
+    ("rust/daemon/divergences/README.md", False),
+])
+def test_the_docs_runner_fetches_the_contract_pins_only_for_the_parity_register(monkeypatch, path, fetches):
+    """A documentation change to the register runs the contract inventory's
+    tests, which read two old commits the guards job does not check out."""
+    monkeypatch.setattr(sys, "argv", ["docs_scope", "tests"])
+    monkeypatch.setenv("DOC_TESTS", json.dumps(docs_scope.doc_tests([path])))
+    order = []
+    monkeypatch.setattr(docs_scope, "fetch_contract_pins", lambda: order.append("fetch"))
+    monkeypatch.setattr(subprocess, "call", lambda argv, *, cwd: order.append("pytest") or 0)
+    with pytest.raises(SystemExit):
+        docs_scope.main()
+    assert order == (["fetch", "pytest"] if fetches else ["pytest"])
+
+
+def test_the_contract_pins_reach_a_shallow_checkout(tmp_path, monkeypatch):
+    from rust import contract_inventory
+
+    def git(folder, *args):
+        return subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    origin, checkout, pins = tmp_path / "origin", tmp_path / "checkout", []
+    origin.mkdir()
+    git(origin, "init", "-q")
+    git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")  # as GitHub does
+    for text in ("first", "second", "third", "fourth"):
+        (origin / "old.py").write_text(text, encoding="utf-8")
+        git(origin, "add", "old.py")
+        git(origin, "commit", "-q", "-m", text)
+        pins.append(git(origin, "rev-parse", "HEAD"))
+    git(tmp_path, "clone", "-q", "--depth=1", origin.as_uri(), str(checkout))
+    monkeypatch.setattr(docs_scope, "ROOT", checkout)
+    monkeypatch.setattr(contract_inventory, "ORACLE", pins[0])
+    monkeypatch.setattr(contract_inventory, "PHASE1_ORACLE", pins[1])
+    with pytest.raises(subprocess.CalledProcessError):
+        git(checkout, "show", f"{pins[0]}:old.py")
+    docs_scope.fetch_contract_pins()
+    assert [git(checkout, "show", f"{pin}:old.py") for pin in pins[:2]] == ["first", "second"]
+    # With both there, as in a full clone, it asks the remote for nothing.
+    git(checkout, "remote", "remove", "origin")
+    docs_scope.fetch_contract_pins()
+
+
 def test_the_push_census_report_fetches_the_pin_first(tmp_path, monkeypatch):
     order = []
     monkeypatch.setattr(docs_scope, "fetch_frozen_sources", lambda root: order.append("fetch"))
