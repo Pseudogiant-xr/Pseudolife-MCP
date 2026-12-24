@@ -171,53 +171,11 @@ fn measured_key(t: &str) -> Option<&str> {
     .then_some(t)
 }
 
-/// The measured keys of `s` in the order it states them, each with where its
-/// token stands.
-fn measured(s: &str) -> Vec<(&str, std::ops::Range<usize>)> {
+/// The measured keys of `s`, in the order and as often as it states them.
+fn measured_keys(s: &str) -> Vec<&str> {
     s.split(|c: char| !c.is_ascii_alphanumeric())
-        .filter_map(|t| {
-            let start = t.as_ptr() as usize - s.as_ptr() as usize;
-            Some((measured_key(t)?, start..start + t.len()))
-        })
+        .filter_map(measured_key)
         .collect()
-}
-
-/// Whether `new` states `cur`'s numbers, dates, units and frequencies as
-/// `cur` does: its measured keys are how `cur`'s begin, in the same order, so
-/// a date or a score whose parts change places is a change (#2357). `cur` may
-/// go on with keys `new` has said ("desk 5" for "desk 5, near the lift on
-/// floor 5"), unless that makes the last number a longer one ("1.2" for
-/// "1.2.2", "one hundred" for "one hundred and one"). A repeat before another
-/// key is a change too: skipping it could hide one.
-fn same_measures_in_order(new: &str, cur: &str) -> bool {
-    let (new, keys) = (measured(new), measured(cur));
-    if keys.len() < new.len() || new.iter().zip(&keys).any(|(n, c)| n.0 != c.0) {
-        return false;
-    }
-    let (same, more) = keys.split_at(new.len());
-    let (Some((_, last)), Some((_, next))) = (same.last(), more.first()) else {
-        return more.is_empty();
-    };
-    let said: std::collections::BTreeSet<&str> = same.iter().map(|(k, _)| *k).collect();
-    more.iter().all(|(k, _)| said.contains(k))
-        && !(is_number(&cur[last.clone()])
-            && is_number(&cur[next.clone()])
-            && one_number(&cur[last.end..next.start]))
-}
-
-/// Whether a token is a number or part of one, not a unit or a date word.
-fn is_number(t: &str) -> bool {
-    t.bytes().any(|b| b.is_ascii_digit()) || ECHO_QUANTITY_WORDS.contains(&t)
-}
-
-/// Whether two numbers with `gap` between them are parts of one: no space
-/// ("1.2"), only space ("1 000"), "and", or a spaced sign ("2 - 1").
-fn one_number(gap: &str) -> bool {
-    !gap.contains(char::is_whitespace)
-        || matches!(
-            gap.trim(),
-            "" | "and" | "-" | "\u{2013}" | "\u{2014}" | "/" | ":" | "\u{d7}"
-        )
 }
 
 /// A negating contraction ("doesn't"): "n't", with either the ASCII or the
@@ -269,8 +227,10 @@ fn stem4(t: &str) -> Option<&str> {
 /// `_is_compression_echo` (`cortex.py:97`): `new` is a strictly shorter
 /// restatement whose tokens (at least three) are nearly all in `cur`, with
 /// no negator on either side, and that changes no value: the two hold the
-/// same quantities and measure words in the same order (a spelled cardinal
-/// matching its digits), and `new` adds no other value word and no name.
+/// same quantities and measure words, in the same order and as often (a
+/// spelled cardinal matching its digits), and `new` adds no other value word
+/// and no name. A number `cur` says once more is not let pass: every rule
+/// tried for that let a swapped date or score pass too (#2357).
 /// Python checked only for a novel digit-bearing token, so a correction that
 /// spelled its number ("six months" to "nine months") was confirmed and the
 /// old value kept (#1924).
@@ -297,7 +257,7 @@ pub fn is_compression_echo(new: &str, cur: &str) -> bool {
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())
         .collect();
-    if !same_measures_in_order(&ns, &cs)
+    if measured_keys(&ns) != measured_keys(&cs)
         || nt.difference(&ct).any(|t| ECHO_VALUE_WORDS.contains(t))
         || adds_name(new.trim(), &ct, &cur_words)
     {
@@ -1712,10 +1672,14 @@ mod tests {
                 "Stays ten nights in room two",
                 "Stays two nights in room ten by the lift",
             ),
-            // The longer value says one of the moved numbers again.
+            // The current value holds both orders.
             (
-                "Lost to Chelsea 1-2 at home",
-                "Lost to Chelsea 2-1 at home with 2 injured",
+                "Meeting moved to 2026-11-12",
+                "Meeting moved from 2026-11-12 to 2026-12-11",
+            ),
+            (
+                "Upgraded to release 0.1.0",
+                "Upgraded from release 0.1.0 to release 0.1.1",
             ),
             (
                 "Chelsea score 1 - 2; Leeds score 1 - 2",
@@ -1725,45 +1689,19 @@ mod tests {
                 "Runs 5 km on Monday, 10 km on Friday and Sunday",
                 "Runs 5 km on Monday, 10 km on Friday and 5 km on Sunday",
             ),
-            (
-                "Runs 10 km in 5 minutes",
-                "Runs 5 km in 10 minutes, then rests 5 minutes",
-            ),
-            // The same numbers, but another one of them twice.
+            // The same numbers, one of them more or less often.
             (
                 "Pinned to release 1.2.2 here",
                 "Pinned to release 1.1.2 here for now",
             ),
             (
-                "The daemon runs build 3.0.0.1",
-                "The daemon runs on build 3.0.1.1 in the lab",
-            ),
-            // One number longer or shorter by a part it already has.
-            (
                 "Pinned to release 1.2 here",
                 "Pinned to release 1.2.2 here for now",
-            ),
-            (
-                "Pinned to release 3 here",
-                "Pinned to release 3.3 here for now",
             ),
             (
                 "Guests number one hundred",
                 "Guests number one hundred and one at the last count",
             ),
-            (
-                "One room costs one hundred dollars",
-                "One room costs one hundred and one dollars a night",
-            ),
-            (
-                "The budget is 1 000",
-                "The budget is 1 000 000 in total",
-            ),
-            (
-                "Lost to Chelsea 2 - 1",
-                "Lost to Chelsea 2 - 1 - 1 in the end",
-            ),
-            // A number the current value has once, stated a second time.
             (
                 "Alice sits at desk 5 on floor 5",
                 "Alice sits at desk 5 on the floor by the window",
@@ -1773,8 +1711,8 @@ mod tests {
         }
     }
 
-    /// The near misses of the ordered comparison: the same numbers in the
-    /// same places stay an echo, also when one of them is repeated.
+    /// The same numbers in the same places stay an echo, also when the two
+    /// values repeat one or write them another way.
     #[test]
     fn a_shorter_value_with_its_numbers_in_place_stays_an_echo() {
         for (new, cur) in [
@@ -1787,10 +1725,17 @@ mod tests {
                 "Lost to Chelsea 2-1 at home in the rain",
             ),
             (
+                "Drew 2-2 with Chelsea at home",
+                "Drew 2-2 with Chelsea at home in the rain",
+            ),
+            (
+                "Alice sits at desk 5 on floor 5",
+                "Alice sits at desk 5 on floor 5 by the window",
+            ),
+            (
                 "Runs 5 km in ten minutes",
                 "Runs 5 km in 10 minutes along the river",
             ),
-            // Another way to write the same numbers.
             (
                 "Meeting due 2026/11/12",
                 "Meeting is due on 2026-11-12 please",
@@ -1799,46 +1744,17 @@ mod tests {
                 "Trip takes 5-10 minutes",
                 "Trip takes 5 to 10 minutes by tram",
             ),
-            (
-                "Trip takes 5 to 10 minutes",
-                "Trip takes about 5-10 minutes by tram, we think",
-            ),
-            // A number both values repeat.
-            (
-                "Drew 2-2 with Chelsea at home",
-                "Drew 2-2 with Chelsea at home in the rain",
-            ),
-            (
-                "Alice sits at desk 5 on floor 5",
-                "Alice sits at desk 5 on floor 5 by the window",
-            ),
-            // A number only the longer value repeats, after all the others.
-            (
-                "Alice sits at desk 5",
-                "Alice sits at desk 5, near the lift on floor 5",
-            ),
-            (
-                "Meeting due 2026-11-12",
-                "Meeting is due 2026-11-12, so book the room for 2026-11-12",
-            ),
-            (
-                "Lost to Chelsea 2-1 at home",
-                "Lost to Chelsea 2-1 at home with 2 injured",
-            ),
-            (
-                "Release 1.2.2 shipped today",
-                "Release 1.2.2 shipped today, 2 fixes",
-            ),
         ] {
             assert!(is_compression_echo(new, cur), "{new:?} vs {cur:?}");
         }
     }
 
-    /// Order decides, not meaning: a shorter value that names the same day
-    /// and hour the other way round, or leaves out a repeat before another
-    /// number, replaces the longer one, which stays in the slot's history.
+    /// Order and count decide, not meaning: a shorter value that names the
+    /// same day and hour the other way round, or leaves out a number the
+    /// longer one says again, replaces it, as one that leaves out any other
+    /// number does. The longer value stays in the slot's history.
     #[test]
-    fn a_shorter_value_that_only_moves_a_date_phrase_is_not_an_echo() {
+    fn a_shorter_value_that_moves_or_omits_a_number_is_not_an_echo() {
         for (new, cur) in [
             (
                 "Standup at 9 on Monday",
@@ -1851,6 +1767,14 @@ mod tests {
             (
                 "Runs 5 km on Monday and Friday",
                 "Runs 5 km on Monday and 5 km on Friday",
+            ),
+            (
+                "Lost to Chelsea 2-1 at home",
+                "Lost to Chelsea 2-1 at home with 2 injured",
+            ),
+            (
+                "Lost to Chelsea 2-1 at home",
+                "Lost to Chelsea 2-1 at home with 3 injured",
             ),
         ] {
             assert!(!is_compression_echo(new, cur), "{new:?} vs {cur:?}");

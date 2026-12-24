@@ -3414,9 +3414,8 @@ or in words, such as "six months" to "nine months"), a date, a time unit, a
 frequency or a measurement unit, says these in another order (2026-12-11 for
 2026-11-12, "2-1" for "1-2"), adds a quantifier, comparative, state,
 tense or modal word or a new name, or carries a negation: then it is a correction and supersedes or parks like any
-other new value. The current value may say a number again after all the
-others ("Desk 5 in the hall, near floor 5" still confirms for "Desk 5 in the
-hall"). The order of any other words is not compared, so a
+other new value. A number the current value says twice and the new one once
+counts as dropped. The order of any other words is not compared, so a
 correction that only reorders those ("from Sydney to Melbourne") is still an
 echo.
 
