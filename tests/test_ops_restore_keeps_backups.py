@@ -42,6 +42,8 @@ from tests.ops_harness import (
 REPO = Path(__file__).resolve().parents[1]
 STAMP = "20261201-030000"
 OTHER = "20261130-030000"
+# What a killed copy to the mirror leaves; a daily backup clears it.
+LEFTOVER = f"pseudolife_memory-{OTHER}.sql.gz.part"
 DAY = 86400
 
 # scenario -> (age of the staged backups in days, damage to the state archive)
@@ -69,6 +71,7 @@ NAMES = {
 }
 if os.name != "nt":  # characters Windows does not allow in a file name
     NAMES["name_posix_only"] = 'a:b "c" * ? | < >\n{}'
+    NAMES["name_ends_in_a_line_break"] = "{}\n"
 SCENARIOS |= dict.fromkeys(NAMES, (1, None))
 # The same archives rehearsed instead of restored.
 REHEARSALS = {f"rehearse_{name}": SCENARIOS[name] for name in ["fresh", *DAMAGED, *NAMES]}
@@ -120,6 +123,7 @@ def _stage(root: Path, name: str, suffix: str) -> Path:
     then = time.time() - age * DAY
     for folder in (sdir / "repo" / "data" / "backups", sdir / "mirror"):
         folder.mkdir(parents=True)
+        (folder / LEFTOVER).write_bytes(b"x")
         for stamp in (STAMP, OTHER):
             dump, state = _pair(stamp, name)
             (folder / dump).write_bytes(_DUMP)
@@ -276,7 +280,7 @@ def _volume(res) -> str:
 def test_a_restore_removes_no_backup(restore, name):
     res = restore[name]
     for folder in _folders(res):
-        for file in _pair(STAMP, name) + _pair(OTHER, name):
+        for file in (*_pair(STAMP, name), *_pair(OTHER, name), LEFTOVER):
             assert (folder / file).exists(), f"{folder.name}/{file} is gone" + res.detail()
 
 

@@ -118,7 +118,7 @@ $stage = "/tmp/pl_restore-$stamp"
 $tmp = "$stage/bank.sql.gz"
 docker exec $Container mkdir -m 700 $stage
 if ($LASTEXITCODE -ne 0) { throw "could not stage the backup in $Container; check that it is running and has free space in /tmp. Nothing was restored." }
-docker cp $BackupFile "${Container}:$tmp"
+docker cp "$BackupFile" "${Container}:$tmp"
 if ($LASTEXITCODE -ne 0) { docker exec $Container rm -rf -- $stage *> $null; throw "docker cp into $Container failed. Nothing was restored." }
 docker exec $Container test -r $tmp
 if ($LASTEXITCODE -ne 0) {
