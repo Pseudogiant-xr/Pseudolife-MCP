@@ -3384,6 +3384,8 @@ def test_harness_note_is_no_longer_an_open_bypass(world):
 
 @pytest.mark.parametrize("result,said", [
     ("passed", "records no pass count"), ("0 passed", "records no pass count"), ("", "records no pass count"),
+    # pytest ran nothing and still ended with 0; only the unittest runs passed.
+    ("28 passed, 0 skipped in 2.0s (unittest); 66 passed, 0 skipped in 28.4s (unittest)", "records no pass count"),
     ("3 failed, 764 passed", "bisect"), ("764 passed, 1 error", "bisect"), ("764 passed, 2 errors", "bisect")])
 def test_open_refuses_a_harness_result_without_a_clean_pass_count(world, capsys, result, said):
     _three_with_a_collision(world)
@@ -4963,6 +4965,27 @@ def test_harness_far_half_refuses_a_pytest_selection_that_collects_nothing(harne
 
     assert proc.returncode == 3, proc.stdout + proc.stderr
     assert "pytest collected no tests from the harness paths" in _verdict(proc)
+    assert harness_far.hook_calls() == ["start", "stop"]
+    assert harness_far.harness_leftovers() == []
+
+
+@needs_pwsh
+def test_harness_far_half_does_not_run_on_after_a_lost_worker(harness_far):
+    # rust/harness_support/workers.py ends such a run with its own code.
+    from rust.harness_support import workers
+
+    ends_incomplete = _GATE_CONFTEST + f"""
+
+def pytest_sessionfinish(session):
+    if not hasattr(session.config, "workerinput"):
+        session.exitstatus = {workers.INCOMPLETE}
+"""
+    head, ref, data = harness_far.batch(unit_body=ends_incomplete, unit_name="conftest.py")
+
+    proc = harness_far.run_harness(head, ref, data, pytest_path="gate_tests/test_gate.py")
+
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert "not run: pytest lost a worker process" in _verdict(proc)
     assert harness_far.hook_calls() == ["start", "stop"]
     assert harness_far.harness_leftovers() == []
 

@@ -5847,7 +5847,12 @@ def _gate_result_line(path: str | None, head: str, source: StackSource | None = 
     if result.get("exit_code") is None:
         raise Refusal(f"the {name} did not run ({result.get('not_run')}); {again}")
     summary = result.get("summary")
-    passed = re.search(r"\b([1-9]\d*) passed\b", summary) if isinstance(summary, str) else None
+    # pytest's own line must hold the pass count: a run whose workers never
+    # started can exit 0 with "no tests ran", and the unittest runs behind it
+    # still pass.
+    own = "; ".join(part for part in summary.split("; ") if not part.endswith("(unittest)")) \
+        if isinstance(summary, str) else ""
+    passed = re.search(r"\b([1-9]\d*) passed\b", own)
     failed = isinstance(summary, str) and re.search(r"\b0*[1-9]\d*\s+(failed|errors?)\b", summary)
     skipped = isinstance(summary, str) and re.search(r"\b[1-9]\d* skipped\b", summary)
     if (type(result.get("exit_code")) is int and result["exit_code"] == 0 and skipped

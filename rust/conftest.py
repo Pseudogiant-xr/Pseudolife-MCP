@@ -5,8 +5,6 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
-import pytest
-
 # database_gate.REQUIRE_DATABASES_ENV; test_pgdisposable_slices pins that they match.
 REQUIRE_DATABASES_ENV = "PL_HARNESS_REQUIRE_DATABASES"
 
@@ -21,6 +19,7 @@ runpy.run_path(str(Path(__file__).resolve().parents[1] / "tests" / "windowless_c
 # because pytest shows the arguments of every frame, psycopg's own included.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
+    from rust.harness_support import workers  # noqa: E402
     from tests.pg_defaults import RedactedUrl  # noqa: E402
     from tests.report_redaction import (  # noqa: E402, F401 — two are conftest hooks
         known_passwords, pytest_make_collect_report, pytest_runtest_makereport,
@@ -51,39 +50,15 @@ def pytest_addoption(parser):
              "Rust harness run; see ops/integrate.py RUST_HARNESS)")
 
 
-# Files whose tests xdist may hand out one by one; every other file stays whole
-# on one worker. test_workflow.py starts PowerShell 276 times, its tests share
-# nothing, and whole it took 861 of the 911 seconds of the batch harness's run
-# with four workers (Windows dev VM, 24 December 2026).
-SPLIT_FILES = frozenset({"rust/ci/test_workflow.py"})
-
-
-def work_unit(nodeid):
-    """What one worker takes as a whole: a test's file, or in SPLIT_FILES the
-    test alone."""
-    file = nodeid.split("::", 1)[0]
-    return nodeid if file in SPLIT_FILES else file
-
-
-@pytest.hookimpl(optionalhook=True)
-def pytest_xdist_make_scheduler(config, log):
-    """`--dist loadfile`, with `work_unit` as the unit."""
-    if config.getoption("dist") != "loadfile":
-        return None
-    from xdist.scheduler import LoadFileScheduling
-
-    class Scheduling(LoadFileScheduling):
-        def _split_scope(self, nodeid):
-            return work_unit(nodeid)
-
-    return Scheduling(config, log)
-
-
 def pytest_configure(config):
+    workers.register(config)
     marker = Path.home() / ".pseudolife-mcp/locks/test-postgres.turn-enabled"
     if marker.exists():
         # Default machines stop at that one existence check. Only an opted-in
         # machine imports the engine or inspects process identities.
+        import sys
+        import pytest
+
         root = str(Path(__file__).resolve().parents[1])
         inserted = root not in sys.path
         if inserted:

@@ -135,6 +135,7 @@ def test_the_option_turns_database_skips_into_failures(monkeypatch):
         # not release that shared session lease during the unit test.
         return SimpleNamespace(
             getoption=lambda name: required if name == "--require-databases" else 0,
+            pluginmanager=SimpleNamespace(hasplugin=lambda name: False),
             add_cleanup=lambda callback: None)
 
     conftest.pytest_configure(config(False))

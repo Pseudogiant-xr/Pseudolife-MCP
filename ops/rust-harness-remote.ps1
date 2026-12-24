@@ -19,7 +19,8 @@
 #      time, with --require-databases, so a database
 #      case that cannot run fails instead of skipping, then each unittest
 #      selection runs; a selection that executes no case (pytest's exit 5,
-#      unittest's "Ran 0 tests") is refused as not run, never a failure;
+#      unittest's "Ran 0 tests") or loses a worker (exit 70) is refused as
+#      not run, never a failure;
 #   6. the private ref and bundle are removed on exit; stale private refs
 #      from an interrupted run are cleared before the next fetch.
 # Its last line is the verdict integrate.py reads, tagged with the run's
@@ -410,6 +411,9 @@ try {
             # pytest's exit 5 means it collected nothing: an empty selection,
             # not a failing test.
             if ($verdict -eq 5) { throw 'pytest collected no tests from the harness paths; inspect its selection before retrying' }
+            # rust/harness_support/workers.py: a worker was lost or never
+            # started, so some tests did not run. It says nothing about them.
+            if ($verdict -eq 70) { throw 'pytest lost a worker process, so not every test is proved to have run (its INCOMPLETE RUN lines name it); check the free memory of the machine and rerun' }
             if ($verdict -eq 0) {
                 foreach ($unit in $units) {
                     $unitPaths = @($unit.paths)
