@@ -1204,7 +1204,7 @@ async fn mirror_target(
                 embedding,
                 band,
                 stored_band,
-                text: r.get(2),
+                text: r.get::<_, String>(2).into(),
                 surprise: surprise_value as f32,
                 surprise_value,
                 // `MemoryEntry.__post_init__` replaces a zero timestamp.
