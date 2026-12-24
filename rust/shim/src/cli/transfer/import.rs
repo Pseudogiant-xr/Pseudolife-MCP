@@ -212,7 +212,7 @@ fn format_refusal(value: Option<&Value>) -> Result<Option<String>, Stop> {
         Some(Value::Bool(true)) => return Ok(None),
         Some(Value::Bool(false)) => "False".to_owned(),
         Some(Value::Float(value)) if *value == 1.0 => return Ok(None),
-        Some(Value::Float(value)) => json::float_repr(*value),
+        Some(Value::Float(value)) => crate::pytext::float_repr(*value),
         Some(Value::Str(text)) => crate::cli::mode_repr(text),
         Some(_) => {
             return Err(refuse(
@@ -238,7 +238,7 @@ fn dim_refusal(value: Option<&Value>, live: Option<i64>) -> Result<Option<String
         Some(Value::Bool(true)) => ("True".to_owned(), live == Some(1)),
         Some(Value::Float(value)) if *value == 0.0 => return Ok(None),
         Some(Value::Float(value)) => (
-            json::float_repr(*value),
+            crate::pytext::float_repr(*value),
             live.is_some_and(|live| live as f64 == *value),
         ),
         Some(Value::Str(text)) if text.is_empty() => return Ok(None),
@@ -333,7 +333,7 @@ fn float8(value: f64) -> String {
             "'Infinity'::float8".into()
         }
     } else {
-        format!("'{}'::float8", json::float_repr(value))
+        format!("'{}'::float8", crate::pytext::float_repr(value))
     }
 }
 

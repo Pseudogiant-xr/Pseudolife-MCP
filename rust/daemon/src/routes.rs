@@ -1,6 +1,5 @@
-//! The Console route table (spec R8), embedded from the golden the harness
-//! records from Python's `ConsoleRoutes` (`harness/record_routes.py`), and
-//! the handlers behind `http.rs`'s gates, one module per route family so
+//! The Console route table (spec R8), whose source is `routes/routes.json`,
+//! and the handlers behind `http.rs`'s gates, one module per route family so
 //! each family's port edits only its own module (`rust/CUTOVER.md`,
 //! "Ordered plan").
 
@@ -22,7 +21,7 @@ pub(crate) mod writes;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-const GOLDEN: &str = include_str!("../harness/goldens/routes.json");
+const ROUTES_JSON: &str = include_str!("routes/routes.json");
 
 pub struct RouteTable {
     get: HashSet<String>,
@@ -47,7 +46,7 @@ impl RouteTable {
 
     pub fn get() -> &'static RouteTable {
         static TABLE: OnceLock<RouteTable> = OnceLock::new();
-        TABLE.get_or_init(|| RouteTable::parse(GOLDEN))
+        TABLE.get_or_init(|| RouteTable::parse(ROUTES_JSON))
     }
 
     /// `ConsoleRoutes.table.get((method, path))` is not None.
@@ -70,7 +69,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn golden_table_matches_python_counts_and_verbs() {
+    fn the_table_keeps_pythons_counts_and_verbs() {
         let t = RouteTable::get();
         assert_eq!(t.get.len() + t.post.len(), 72);
         assert!(t.handles("GET", "/api/search"));

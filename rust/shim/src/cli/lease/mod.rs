@@ -9,9 +9,7 @@ pub mod operator;
 mod run;
 pub(super) mod view;
 
-fn whitespace(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
-}
+use crate::pytext::py_space as whitespace;
 
 fn repr(text: &str) -> String {
     super::mode_repr(text)

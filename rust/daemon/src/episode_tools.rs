@@ -88,7 +88,7 @@ fn mcp_memory_episode_start<'a>(app: &'a crate::http::App, call: ToolCall<'a>) -
 
 /// `service.episode_start`: a sub-episode nested under the handle root's
 /// open subtree leaf (or the root itself), else under the caller's session,
-/// whose root opens lazily as a store opens it; then the sweep. An unknown
+/// whose root opens lazily as a store opens it; then the save. An unknown
 /// handle degrades to the no-handle path with `episode_warning`.
 async fn episode_start(
     ready: &Arc<Ready>,
@@ -491,6 +491,7 @@ mod tests {
             closed_by_new_start: false,
             session_key: Some("k".into()),
             parent_id: None,
+            saved: Default::default(),
         }
     }
 

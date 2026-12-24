@@ -294,8 +294,8 @@ async fn from_container(since: f64, until: f64, deadlines: &Deadlines) -> Result
     };
     let arguments: Vec<OsString> = vec![
         "report".into(),
-        format!("--since={}", crate::cli::pyjson::float_repr(since)).into(),
-        format!("--until={}", crate::cli::pyjson::float_repr(until)).into(),
+        format!("--since={}", crate::pytext::float_repr(since)).into(),
+        format!("--until={}", crate::pytext::float_repr(until)).into(),
     ];
     let mut invocation = crate::pg::resolution::container_exec_for_engine(
         &docker,

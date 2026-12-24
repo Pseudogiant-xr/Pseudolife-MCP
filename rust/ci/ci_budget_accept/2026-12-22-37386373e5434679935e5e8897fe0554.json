@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "rust",
+  "before": "49fa5de32eedde8c",
+  "fingerprint": "4fc3cdb55df15cb6",
+  "reason": "Two pytest steps lose files and gain three small ones. Removed: the offline tests of the w2e, search, Console and forced-run scenarios that needed the deleted Python daemon. Added: test_profile_bank_copy.py (moved from the removed mirror tests, the same throwaway PostgreSQL cases) and test_mcp_search_explain.py (one mocked case moved from a removed file). test_w2e_expects.py and test_dbstate_event_scores.py are what is left of two renamed files. No setup changes, so the job does not get slower."
+}

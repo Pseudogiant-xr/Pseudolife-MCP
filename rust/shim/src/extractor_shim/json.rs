@@ -27,20 +27,8 @@ pub(super) fn dumps(v: &Value, ascii: bool) -> String {
 }
 
 fn quote(s: &str, ascii: bool) -> String {
-    let encoded = serde_json::to_string(s).expect("string JSON");
-    if !ascii {
-        return encoded;
-    }
     let mut out = String::new();
-    for c in encoded.chars() {
-        if c <= '\u{7e}' {
-            out.push(c);
-        } else {
-            for unit in c.encode_utf16(&mut [0; 2]) {
-                out.push_str(&format!("\\u{unit:04x}"));
-            }
-        }
-    }
+    crate::pytext::json_str(&mut out, s, ascii);
     out
 }
 

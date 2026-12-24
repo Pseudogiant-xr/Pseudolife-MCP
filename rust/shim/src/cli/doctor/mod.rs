@@ -336,8 +336,9 @@ enum BearerProblem {
     FileRefused(&'static str, std::path::PathBuf),
     /// The token is outside printable ASCII.
     Unsendable,
-    /// A folder above the token file is a link another account could
-    /// change: the private-path rule's line, which names the link and the fix.
+    /// The token file is not the one to use here: a folder above it is a
+    /// link another account could change, or it is stored for another
+    /// address. The line names the cause and the fix.
     Behind(String),
 }
 
@@ -828,11 +829,23 @@ async fn diagnose(
             } else {
                 Source::Inline
             };
-            match crate::credentials::CredentialProvider::from_lookup(|key| match key {
-                "PSEUDOLIFE_MCP_TOKEN_FILE" => token_file.clone().map(OsString::from),
-                "PSEUDOLIFE_MCP_TOKEN" => token_value.clone().map(OsString::from),
-                _ => None,
-            }) {
+            // Without a URL nothing is requested, so there is nothing to
+            // compare a token file with.
+            let made = match (&url, &token_file) {
+                (None, Some(path)) => crate::credentials::CredentialProvider::new(
+                    None,
+                    Some(std::path::PathBuf::from(path)),
+                ),
+                _ => crate::credentials::CredentialProvider::from_lookup(
+                    url.as_deref().unwrap_or_default(),
+                    |key| match key {
+                        "PSEUDOLIFE_MCP_TOKEN_FILE" => token_file.clone().map(OsString::from),
+                        "PSEUDOLIFE_MCP_TOKEN" => token_value.clone().map(OsString::from),
+                        _ => None,
+                    },
+                ),
+            };
+            match made {
                 Ok(provider) => Some(provider),
                 Err(error) => {
                     problem = Some(BearerProblem::Unavailable(source, error.0));
@@ -845,7 +858,28 @@ async fn diagnose(
             None
         }
     };
-    let token = match provider.as_ref().map(|provider| provider.snapshot()) {
+    // A path that holds the configured inline token is never printed.
+    let shown_file = |path: &std::path::Path| {
+        let raw = path.to_string_lossy();
+        if env.display_path(&raw, None) == raw {
+            path.to_path_buf()
+        } else {
+            std::path::PathBuf::from("<the token file>")
+        }
+    };
+    let elsewhere = provider
+        .as_ref()
+        .and_then(|provider| provider.address_refusal());
+    let snapshot = match &elsewhere {
+        Some(refusal) => {
+            let mut refusal = refusal.clone();
+            refusal.file = shown_file(&refusal.file);
+            problem = Some(BearerProblem::Behind(refusal.to_string()));
+            None
+        }
+        None => provider.as_ref().map(|provider| provider.snapshot()),
+    };
+    let token = match snapshot {
         Some(Ok(snapshot)) => snapshot.token().map(str::to_owned),
         // Only a file is read at snapshot time.
         Some(Err(error)) => {
@@ -857,17 +891,7 @@ async fn diagnose(
                 .and_then(private_credential_reason);
             problem = Some(match (behind, provider.as_ref().and_then(|p| p.path())) {
                 (Some(line), _) => BearerProblem::Behind(line),
-                (None, Some(path)) => {
-                    // The fix quotes the path, and a path that holds the
-                    // configured inline token is never printed.
-                    let raw = path.to_string_lossy();
-                    let shown = if env.display_path(&raw, None) == raw {
-                        path.to_path_buf()
-                    } else {
-                        std::path::PathBuf::from("<the token file>")
-                    };
-                    BearerProblem::FileRefused(error.0, shown)
-                }
+                (None, Some(path)) => BearerProblem::FileRefused(error.0, shown_file(path)),
                 (None, None) => BearerProblem::Unavailable(Source::File, error.0),
             });
             None

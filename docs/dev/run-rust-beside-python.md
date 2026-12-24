@@ -48,12 +48,8 @@ same in PowerShell and POSIX shells, and assume the default Compose project,
 
 3. **Its model cache volume** (`pseudolife-mcp_pseudolife_shadow_models`;
    `docker volume ls --filter name=pseudolife_shadow_models` lists it under
-   any project name). **Keep it if you run the Rust mirror rehearsal**
-   (`rust/daemon/harness/mirror/`): it is that mirror's default model cache,
-   the mirror cannot download models, and nothing provisions the volume any
-   more. Its containers are often removed between runs, so an empty list
-   below does not prove the mirror is done with it. Otherwise list what still
-   mounts it, and remove it only when nothing does:
+   any project name). List what still mounts it, and remove it only when
+   nothing does:
 
    ```sh
    docker ps -a --filter volume=pseudolife-mcp_pseudolife_shadow_models

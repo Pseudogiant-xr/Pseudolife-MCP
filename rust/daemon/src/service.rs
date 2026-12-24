@@ -1018,6 +1018,7 @@ impl Service {
             return Ok(());
         };
         let fresh = Arc::new(fresh);
+        crate::episodes::writer_session_replaced();
         inner.storage = Some(fresh.clone());
         let republished = inner
             .ready
@@ -1747,7 +1748,7 @@ fn stale_dims_text(
 
 #[cfg(test)]
 #[path = "service_shadow_tests.rs"]
-mod shadow_refresh_tests;
+pub(crate) mod shadow_refresh_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3163,6 +3164,142 @@ mod tests {
             .await;
     }
 
+    /// #2478: attach and heartbeat answer from the storage tier, flag
+    /// included, while full initialization runs and maintainer mail waits at
+    /// an earlier address of the session's T3 thread. The mail is written by
+    /// SQL, because a send needs the full service; the takeover is real.
+    #[tokio::test]
+    #[ignore = "requires a disposable board database through board.boundary"]
+    async fn board_earlier_mail_flag_during_paused_initialization() {
+        let dsn = crate::board::fixture_dsn::board_dsn();
+        let service = Arc::new(Service::new(
+            Config::default(),
+            DaemonEnv::from_env(&|_| None).unwrap(),
+            PathBuf::new(),
+            dsn.clone(),
+            true,
+        ));
+        let board = crate::board::Board::new(
+            service.config.coordination.clone(),
+            dsn,
+            service.clone(),
+            Arc::new(crate::auth::PrincipalStore::new()),
+        );
+        let params = |v: Value| v.as_object().unwrap().clone();
+        let host = json!({"kind": "t3", "thread_id": "mcp:00000000-0000-4000-8000-000000000301",
+                          "env": "00000000-0000-4000-8000-0000000000e1"});
+        let mut rows = Vec::new();
+        for label in ["earlier session", "later session"] {
+            let r = board
+                .dispatch(
+                    "register",
+                    params(
+                        json!({"label": label, "capabilities": {"pull": true, "resumable": true}}),
+                    ),
+                    &std::collections::HashMap::new(),
+                    "default",
+                )
+                .await
+                .unwrap();
+            let id = r["agent_id"].as_str().unwrap().to_string();
+            let mut headers = std::collections::HashMap::new();
+            headers.insert("x-pl-agent".to_string(), id.clone());
+            headers.insert(
+                "x-pl-agent-key".to_string(),
+                r["credential"].as_str().unwrap().to_string(),
+            );
+            rows.push((id, headers));
+        }
+        let (earlier, eh) = rows[0].clone();
+        let (_, lh) = rows[1].clone();
+        let first = board
+            .dispatch(
+                "attach",
+                params(json!({"attachment_id": "a".repeat(32), "host": host})),
+                &eh,
+                "default",
+            )
+            .await
+            .unwrap();
+        assert_eq!(first["host"]["generation"], json!(1), "{first}");
+        board
+            .dispatch(
+                "detach",
+                params(json!({"attachment_id": "a".repeat(32), "generation": first["generation"]})),
+                &eh,
+                "default",
+            )
+            .await
+            .unwrap();
+        let storage = service.snapshot().storage.unwrap();
+        storage
+            .client()
+            .execute(
+                "INSERT INTO coordination_messages (message_id,sender_agent_id,recipient_agent_id,\
+                 sender_principal,text,request_id,fingerprint,recipient_sequence,created_at,\
+                 expires_at,origin) VALUES (repeat('e',32),$1,$1,'maintainer','signed','signed',\
+                 'fixture',1,extract(epoch FROM now()),extract(epoch FROM now())+3600,'maintainer')",
+                &[&earlier],
+            )
+            .await
+            .unwrap();
+        drop(storage);
+        let initializing = service.inner.lock().await;
+        let limit = Duration::from_secs(2);
+        let attached = tokio::time::timeout(
+            limit,
+            board.dispatch(
+                "attach",
+                params(json!({"attachment_id": "b".repeat(32), "host": host})),
+                &lh,
+                "default",
+            ),
+        )
+        .await
+        .map(|r| r.unwrap());
+        let beat = match &attached {
+            Ok(attached) => tokio::time::timeout(
+                limit,
+                board.dispatch(
+                    "heartbeat",
+                    params(json!({"attachment_id": "b".repeat(32),
+                                  "generation": attached["generation"]})),
+                    &lh,
+                    "default",
+                ),
+            )
+            .await
+            .map(|r| r.unwrap()),
+            Err(_) => Ok(Value::Null),
+        };
+        drop(initializing);
+        let attached = attached.expect("attach waited behind full service initialization");
+        let beat = beat.expect("heartbeat waited behind full service initialization");
+        for reply in [&attached, &beat] {
+            assert_eq!(reply["earlier_address_mail"][0]["agent_id"], json!(earlier));
+            assert_eq!(
+                reply["earlier_address_mail"][0]["maintainer_pending"],
+                json!(1)
+            );
+            assert_eq!(reply["pending_count"], json!(0), "{reply}");
+        }
+        drop(board);
+        let storage = {
+            let mut inner = service.inner.lock().await;
+            inner.ready = None;
+            inner.storage.take().unwrap()
+        };
+        service.update(|s| {
+            s.storage = None;
+            s.startup = None;
+        });
+        Arc::try_unwrap(storage)
+            .ok()
+            .expect("storage released")
+            .close()
+            .await;
+    }
+
     #[tokio::test]
     #[ignore = "requires a disposable board database through board.boundary"]
     async fn board_json_capabilities_roundtrip() {
@@ -3415,10 +3552,10 @@ mod tests {
     /// the second writer (`--other-writer`, `--hold-lease`) and the
     /// per-phase database dumps, identically for the Python arm.
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_writer_session_phases() {
-        let Ok(dsn) = std::env::var("PL_PGS_WRITER_DSN") else {
-            return;
-        };
+        let dsn = std::env::var("PL_PGS_WRITER_DSN")
+            .expect("writer_session_cases.py supplies the bank in PL_PGS_WRITER_DSN");
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed

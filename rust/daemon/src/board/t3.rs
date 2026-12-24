@@ -295,6 +295,17 @@ pub fn attached(row: &AgentRow, now: f64) -> bool {
     row.attachment_id.is_some() && row.lease_until.unwrap_or(0.0) > now + LIVE_MARGIN
 }
 
+/// The row's own session has attached with the credential the row holds now.
+/// `coordination-recovery recover` clears every credential of a restored
+/// bank and `rebind` issues a new one, and neither touches `ring_mode` or
+/// the rings the backup held. Only an attach leaves the `lifecycle` they
+/// write (`revoked`, `registered`). Until then no other session may start a
+/// turn for the row, no receipt may name its thread as one to write to, and
+/// its T3 mail does not hold a turn open at the Stop gate (#2576).
+pub fn returned(row: &AgentRow) -> bool {
+    row.credential_hash.is_some() && matches!(row.lifecycle.as_str(), "attached" | "detached")
+}
+
 // ---- agreement (§4.1) ------------------------------------------------------------
 
 /// Why an admitted T3 row is not on the T3 path, or `None` when it could

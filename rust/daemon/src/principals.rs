@@ -529,19 +529,17 @@ mod tests {
         assert_eq!(bank_fingerprint(None), None);
     }
 
-    fn test_dsn() -> Option<String> {
-        let dsn = std::env::var("PL_W1A_TEST_DSN")
+    fn test_dsn() -> String {
+        std::env::var("PL_W1A_TEST_DSN")
             .ok()
-            .filter(|d| !d.is_empty());
-        if dsn.is_none() {
-            eprintln!("PL_W1A_TEST_DSN unset: skipping database test");
-        }
-        dsn
+            .filter(|d| !d.is_empty())
+            .expect("PL_W1A_TEST_DSN must name a disposable bank")
     }
 
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_shadow_refresher_connections_are_read_only() {
-        let Some(dsn) = test_dsn() else { return };
+        let dsn = test_dsn();
         let recorder = Arc::new(Recorder::new());
         let mut r = Refresher::new(dsn, Arc::new(auth::PrincipalStore::new()), vec![])
             .with_activity(Some(recorder.clone()))
@@ -559,6 +557,13 @@ mod tests {
                     .unwrap()
                     .get::<_, bool>(0)
             );
+            // Without the table the write below fails whatever the session is.
+            let has_table: bool = client
+                .query_one("SELECT to_regclass('public.meta') IS NOT NULL", &[])
+                .await
+                .unwrap()
+                .get(0);
+            assert!(has_table, "the bank has no meta table");
             assert!(
                 client
                     .execute(
@@ -576,8 +581,9 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_refresh_reads_rows_and_keeps_view_on_failure() {
-        let Some(dsn) = test_dsn() else { return };
+        let dsn = test_dsn();
         let (c, t) = storage::connect(&storage::parse_dsn(&dsn).unwrap(), Duration::from_secs(10))
             .await
             .unwrap();
@@ -587,10 +593,7 @@ mod tests {
             .unwrap()
             .and_then(|r| r.get::<_, Option<String>>(0))
             .is_some();
-        if !has_table {
-            eprintln!("principals table absent (bank not initialized): skipping");
-            return;
-        }
+        assert!(has_table, "the bank has no principals table");
         let hash = hex::encode(Sha256::digest(b"w1a-refresher-token"));
         c.execute(
             "INSERT INTO principals (principal, token_hash, tier, board, created_at) \
@@ -633,8 +636,9 @@ mod tests {
     /// v58: after a good refresh the refresher writes the recorder's batch
     /// on its own connection, and holds the next one for the minute.
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_refresher_writes_activity_when_due() {
-        let Some(dsn) = test_dsn() else { return };
+        let dsn = test_dsn();
         let (c, t) = storage::connect(&storage::parse_dsn(&dsn).unwrap(), Duration::from_secs(10))
             .await
             .unwrap();
@@ -644,10 +648,7 @@ mod tests {
             .unwrap()
             .and_then(|r| r.get::<_, Option<String>>(0))
             .is_some();
-        if !has_table {
-            eprintln!("principal_activity absent (bank below v58): skipping");
-            return;
-        }
+        assert!(has_table, "the bank has no principal_activity table (v58)");
         c.batch_execute("DELETE FROM principal_activity WHERE principal = 'w58-refresher'")
             .await
             .unwrap();
@@ -684,14 +685,12 @@ mod tests {
     /// On a database with no schema at all (PL_W1A_EMPTY_DSN), a missing
     /// table reads as no rows and no bank, and the view becomes available.
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn db_missing_tables_read_as_empty() {
-        let Some(dsn) = std::env::var("PL_W1A_EMPTY_DSN")
+        let dsn = std::env::var("PL_W1A_EMPTY_DSN")
             .ok()
             .filter(|d| !d.is_empty())
-        else {
-            eprintln!("PL_W1A_EMPTY_DSN unset: skipping database test");
-            return;
-        };
+            .expect("PL_W1A_EMPTY_DSN must name a disposable database without tables");
         let store = Arc::new(auth::PrincipalStore::new());
         let mut r = Refresher::new(dsn, store.clone(), vec![]);
         assert!(r.refresh_once().await);

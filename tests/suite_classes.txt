@@ -126,6 +126,7 @@ live test_ops_install_cache_retention.py
 live test_ops_install_worktree_retention.py
 live test_ops_prune_build_cache.py
 live test_ops_prune_rollbacks.py
+live test_ops_restore_keeps_backups.py
 live test_ops_restore_rehearsal.py
 live test_ops_restore_skips_held.py
 live test_ops_script_modes.py
@@ -136,6 +137,7 @@ live test_pg_run_isolation.py
 live test_plugin_packaging.py
 live test_postgres_container_nonroot.py
 live test_private_path_hooks.py
+live test_program_addresses.py
 live test_prompt_example_lifts.py
 live test_prune_worktrees.py
 live test_pytest_retry_once.py
@@ -172,6 +174,7 @@ live test_suite_profile_plugin.py
 live test_suite_profile_summary.py
 live test_taubench_adapter.py
 live test_taubench_plugin.py
+live test_token_file_address.py
 live test_wall_clock_budgets.py
 live test_windowless_children.py
 live test_workflow_pins.py

@@ -377,8 +377,10 @@ fn a_replay_names_a_route_only_while_the_recipient_still_holds_it() {
     let mut attached = stored.clone();
     wake::replay_route(&mut attached, Some(&admitted(true)));
     assert_eq!(attached, stored);
-    // Taken over, cleared, moved to another thread, or the row is gone: the
-    // decision stays and the text is the one without ids.
+    // Taken over (superseded, ids kept), cleared, moved to another thread, or
+    // the row is gone: the decision stays and the text is the one without ids.
+    let mut superseded = held.clone();
+    superseded.host_refused = Some(host::SUPERSEDED.into());
     let mut cleared = held.clone();
     cleared.host_kind = None;
     cleared.host_thread_id = None;
@@ -388,7 +390,13 @@ fn a_replay_names_a_route_only_while_the_recipient_still_holds_it() {
     let mut other_env = held.clone();
     other_env.host_env = Some("env-other".into());
     let other = Value::Object(receipt(&held, false).unwrap());
-    for recipient in [Some(&cleared), Some(&moved), Some(&other_env), None] {
+    for recipient in [
+        Some(&superseded),
+        Some(&cleared),
+        Some(&moved),
+        Some(&other_env),
+        None,
+    ] {
         let mut replayed = stored.clone();
         wake::replay_route(&mut replayed, recipient);
         assert_eq!(replayed["decision"], stored["decision"]);
@@ -425,14 +433,13 @@ fn an_attached_t3_claude_row_keeps_todays_receipt_byte_for_byte() {
 
 #[test]
 fn a_row_whose_route_was_taken_over_keeps_todays_receipt() {
-    // Ruling 3: a displaced holder's route fields are cleared as an attach
-    // without `host` clears them; its generation stays. It is not admitted
-    // and answers as before, with no ids. Near-miss: a row left with
-    // `host_kind = t3`, no refusal and no ids is not admitted either.
+    // Ruling 3, as #2478 left it: a displaced holder is marked superseded
+    // and keeps its ids and generation (`host::displace`). It is not
+    // admitted and answers as before, with no ids. Near-miss: a row left
+    // with `host_kind = t3`, no refusal and no ids is not admitted either.
     let mut displaced = admitted(false);
-    displaced.host_kind = None;
-    displaced.host_thread_id = None;
-    displaced.host_env = None;
+    displaced.host_refused = Some(host::SUPERSEDED.into());
+    assert!(displaced.host_thread_id.is_some() && displaced.host_env.is_some());
     assert!(!displaced.t3_admitted());
     let mut half = admitted(false);
     half.host_thread_id = None;

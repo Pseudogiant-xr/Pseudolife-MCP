@@ -16,7 +16,7 @@ import psycopg
 import w2e as h
 from embedding_fixture import mean_unit_vector
 from rust.harness_support.bank_fixture import assert_fixture_database
-from w2e_shutdown_seed import prepare_empty
+from w2e_shutdown_seed import replay
 
 
 SCENARIO = {"config": "memory:\n  dream:\n    enabled: false\n  retrieval_log:\n    enabled: false\n"}
@@ -48,7 +48,7 @@ FOR EACH ROW EXECUTE FUNCTION public.w2e_pause_store();
 def prepare_template(owned):
     name = h.pg.name("pl_cf_w2e_shutdown_t")
     owned.append(name)
-    prepare_empty(h.pg.create(name), "standalone-shutdown", copied=h.pg.base_database() is not None)
+    replay(h.pg.create(name), "standalone-shutdown")
     return name
 
 
@@ -136,11 +136,10 @@ def run_arm(binary, root, template, label, mutant, owned):
                     "persisted": len(store_rows(stopped, TEXT)),
                     "after_restart": len(store_rows(restarted, TEXT))}
         # The template is empty, so the store is the band's first: surprise 1
-        # under any model. A copied real bank has neighbours; its surprise
-        # is checked for range only.
+        # under any model.
         differences = durable_diffs(
             before, stopped, restarted, TEXT, (began, ended),
-            surprise=None if h.pg.base_database() is not None else 1.0,
+            surprise=1.0,
             vector=mean_unit_vector(TEXT) if h.offline_fixture_model(env) else None)
         if exit_code:
             differences.append(f"{label}: owned daemon exited {exit_code}")

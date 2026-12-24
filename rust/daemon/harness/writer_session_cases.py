@@ -159,7 +159,7 @@ def invoke(binary, kind, dsn, home, model, phases, output, gate, mutant=None):
     for key in list(env):
         if key.startswith("PL_") and key != "PL_HARNESS_SLICE" and not key.startswith("PL_PGS_WRITER_"):
             env.pop(key)
-    command = [str(binary), "--exact", "service::tests::db_writer_session_phases", "--nocapture"]
+    command = [str(binary), "--ignored", "--exact", "service::tests::db_writer_session_phases", "--nocapture"]
     if mutant:
         env["PSEUDOLIFE_DAEMON_MUTANT"] = mutant
     run = subprocess.run(command, cwd=REPO, env=env, capture_output=True, text=True, timeout=300)

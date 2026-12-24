@@ -1,5 +1,7 @@
 """Startup CI's writer guard runs offline against a stubbed admin connection."""
+import contextlib
 import importlib
+import io
 import json
 import os
 import subprocess
@@ -12,6 +14,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 sys.path.insert(0, str(HERE))
+import database_tests
 import startup_ci
 
 
@@ -49,8 +52,8 @@ FIXTURE = {"PL_SHADOW_EMBED_FIXTURE": "model", "ORT_DYLIB_PATH": "runtime"}
 
 
 class Disposable:
-    """The two pgdisposable calls the shadow step makes, recorded."""
-    PREFIX = "pl_cf_pgs_"
+    """The pgdisposable calls a step makes, recorded."""
+    SLICE, PREFIX = "pgs", "pl_cf_pgs_"
 
     def __init__(self):
         self.created, self.dropped = [], []
@@ -124,19 +127,129 @@ class WriterGuard(unittest.TestCase):
                         patch.object(startup_ci.subprocess, "run", side_effect=fake_run), \
                         patch.object(startup_ci, "shadow_fixture", return_value=FIXTURE), \
                         patch.object(startup_ci, "PLATFORM", platform), \
+                        patch.object(database_tests, "run_all",
+                                     return_value={"bank_tests": {"accepted": True}}) as run_all, \
                         tempfile.TemporaryDirectory() as tmp:
                     output = Path(tmp) / "startup.json"
-                    code = startup_ci.writer_guard(Path("daemon-test"), {}, output)
+                    code = startup_ci.writer_guard(Path("daemon-test"), Path("client-test"), {}, output)
                     result = json.loads(output.read_text(encoding="utf-8"))
         finally:
             sys.modules.pop("pgdisposable", None)
             if saved is not None:
                 sys.modules["pgdisposable"] = saved
         self.assertEqual(code, 0)
+        linux = platform == "linux"
         self.assertEqual(set(result), {"control", "hydration_rows", "mutant", "shadow_refresh",
-                                      *identity_checks})
+                                      *identity_checks, *(["bank_tests"] if linux else [])})
+        self.assertEqual([call.args[:2] for call in run_all.call_args_list],
+                         [(Path("daemon-test"), Path("client-test"))] if linux else [])
         self.assertTrue(all(value["accepted"] for value in result.values()), result)
         self.assertEqual(len(created), 4 + len(identity_checks))
+
+    def test_the_database_tests_run_before_a_check_that_breaks_off(self):
+        def hang(command, **kwargs):
+            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        pg = Disposable()
+        with patch.dict(os.environ), patch.dict(sys.modules, {"pgdisposable": pg}), \
+                patch.object(startup_ci.subprocess, "run", side_effect=hang), \
+                patch.object(startup_ci, "PLATFORM", "linux"), \
+                patch.object(database_tests, "run_all", return_value={}) as run_all:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                startup_ci.writer_guard(Path("daemon-test"), Path("client-test"), {}, Path("unwritten.json"))
+        run_all.assert_called_once()
+        self.assertEqual(pg.created, pg.dropped)
+
+
+def libtest(*passed, failed=(), code=0):
+    """A libtest run as subprocess.run returns it."""
+    lines = [f"test {name} ... ok" for name in passed] + [f"test {name} ... FAILED" for name in failed]
+    status = "FAILED" if failed else "ok"
+    return subprocess.CompletedProcess([], code, "\n".join(
+        [*lines, "", f"test result: {status}. {len(passed)} passed; {len(failed)} failed; 0 ignored; "
+                     "0 measured; 9 filtered out; finished in 0.10s", ""]), "")
+
+
+class DatabaseTests(unittest.TestCase):
+    """The 42 database tests (#2504): a group passes only when exactly the
+    tests it names ran and passed."""
+
+    def run_tests(self, outcome, tests=("a::one", "a::two")):
+        with patch.object(database_tests.subprocess, "run", side_effect=[outcome]) as run, \
+                patch("sys.stdout"), patch("sys.stderr"):
+            result = database_tests.run_tests(Path("bin"), tests, {"PSEUDOLIFE_DAEMON_MUTANT": "x"},
+                                              "PL_W1A_TEST_DSN", "dsn")
+        return result, run.call_args
+
+    def test_exactly_the_named_tests_passing_is_accepted(self):
+        result, call = self.run_tests(libtest("a::one", "a::two"))
+        self.assertTrue(result["accepted"], result)
+        self.assertEqual(call.args[0], ["bin", "--include-ignored", "--exact", "a::one", "a::two",
+                                        "--test-threads=1"])
+        self.assertEqual(call.kwargs["env"], {"PL_W1A_TEST_DSN": "dsn"})
+
+    def test_anything_else_is_refused(self):
+        hung = subprocess.TimeoutExpired([], 1, output=b"test a::one ... ok\n")
+        for name, outcome in {
+            "fewer": libtest("a::one"), "none": libtest(),
+            "more": libtest("a::one", "a::two", "a::three"), "another": libtest("a::one", "a::three"),
+            "failed": libtest("a::one", failed=["a::two"], code=101),
+            "nonzero exit": libtest("a::one", "a::two", code=1),
+            "no summary": subprocess.CompletedProcess([], 0, "test a::one ... ok\ntest a::two ... ok\n", ""),
+            "hung": hung,
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(self.run_tests(outcome)[0]["accepted"])
+
+    def test_the_groups_hold_the_42_tests_once_each(self):
+        tests = [*database_tests.DAEMON_TESTS, *database_tests.CLIENT_TESTS]
+        self.assertEqual(len(tests), 42)
+        self.assertEqual(len(set(tests)), 42)
+
+    def run_all(self, **broken):
+        seen = []
+
+        def run_tests(binary, tests, env, variable, dsn):
+            seen.append((str(binary), tests, variable, dsn))
+            return {"accepted": True}
+
+        @contextlib.contextmanager
+        def bank(pg, slice_id):
+            yield slice_id
+
+        @contextlib.contextmanager
+        def role_bank():
+            yield "roles"
+
+        fakes = {"run_tests": run_tests, "bank": bank, "role_bank": role_bank,
+                 "writer_session": lambda binary, env: {"accepted": True},
+                 **broken}
+        with patch.multiple(database_tests, **fakes), patch("sys.stderr"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            result = database_tests.run_all(Path("daemon"), Path("client"), {}, None)
+        self.printed = out.getvalue()
+        return result, seen
+
+    def test_every_group_runs_on_the_bank_it_needs(self):
+        result, seen = self.run_all()
+        self.assertEqual(seen, [
+            ("daemon", (database_tests.CREATE_BANK,), "PL_W1A_OPEN_DSN", "w1a"),
+            ("daemon", database_tests.BANK_TESTS, "PL_W1A_TEST_DSN", "w1a"),
+            ("client", database_tests.CLIENT_TESTS, "PL_W1A_TEST_DSN", "w1a"),
+            ("daemon", database_tests.ROLE_TESTS, "PL_W1A_TEST_DSN", "roles"),
+            ("daemon", database_tests.EMPTY_TESTS, "PL_W1A_EMPTY_DSN", "w1a"),
+            ("daemon", database_tests.TRACE_TESTS, "PL_W2D_GUARD_DSN", "w2d")])
+        self.assertIn("writer_tests", result)
+        self.assertTrue(all(value["accepted"] for value in result.values()))
+        self.assertEqual(self.printed, "database tests: all ran and passed\n")
+
+    def test_a_group_that_cannot_start_fails_and_the_others_still_run(self):
+        def no_server():
+            raise RuntimeError("no server")
+        result, seen = self.run_all(role_bank=no_server)
+        self.assertEqual(result["role_tests"], {"error": "RuntimeError", "accepted": False})
+        self.assertEqual([name for name, value in result.items() if not value["accepted"]], ["role_tests"])
+        self.assertEqual(self.printed, "database tests: FAIL (role_tests)\n")
+        self.assertEqual(seen[-1][2], "PL_W2D_GUARD_DSN")
 
 
 class StressProfileMatchesStartupCi(unittest.TestCase):

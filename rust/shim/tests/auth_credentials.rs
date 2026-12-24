@@ -5,6 +5,8 @@ use auth_fixture::DisposableHome;
 use credentials::{CredentialProvider, decode_token};
 use std::{ffi::OsString, fs};
 
+const URL: &str = "http://127.0.0.1:8765";
+
 #[test]
 fn test_static_snapshot_is_frozen_stable_and_secret_free() {
     let provider = CredentialProvider::new(Some("fixture-secret".into()), None).unwrap();
@@ -67,7 +69,7 @@ fn test_generation_detects_unobserved_a_b_a_replacement() {
 fn test_from_environment_prefers_explicit_file_and_never_falls_back() {
     let home = DisposableHome::new();
     let path = home.private_token("token", b"file-secret");
-    let provider = CredentialProvider::from_lookup(|key| match key {
+    let provider = CredentialProvider::from_lookup(URL, |key| match key {
         "PSEUDOLIFE_MCP_TOKEN_FILE" => Some(path.clone().into_os_string()),
         "PSEUDOLIFE_MCP_TOKEN" => Some(OsString::from("stale-secret")),
         _ => None,
@@ -82,7 +84,7 @@ fn test_from_environment_prefers_explicit_file_and_never_falls_back() {
 
 #[test]
 fn test_empty_explicit_file_path_never_falls_back() {
-    let error = CredentialProvider::from_lookup(|key| match key {
+    let error = CredentialProvider::from_lookup(URL, |key| match key {
         "PSEUDOLIFE_MCP_TOKEN_FILE" => Some(OsString::new()),
         "PSEUDOLIFE_MCP_TOKEN" => Some("stale-secret".into()),
         _ => None,
@@ -93,7 +95,7 @@ fn test_empty_explicit_file_path_never_falls_back() {
 #[test]
 fn test_tokenless_environment_is_valid() {
     assert!(
-        CredentialProvider::from_lookup(|_| None)
+        CredentialProvider::from_lookup(URL, |_| None)
             .unwrap()
             .snapshot()
             .unwrap()
@@ -101,12 +103,13 @@ fn test_tokenless_environment_is_valid() {
             .is_none()
     );
     assert!(
-        CredentialProvider::from_lookup(|key| (key == "PSEUDOLIFE_MCP_TOKEN").then(OsString::new))
-            .unwrap()
-            .snapshot()
-            .unwrap()
-            .token()
-            .is_none()
+        CredentialProvider::from_lookup(URL, |key| (key == "PSEUDOLIFE_MCP_TOKEN")
+            .then(OsString::new))
+        .unwrap()
+        .snapshot()
+        .unwrap()
+        .token()
+        .is_none()
     );
 }
 #[test]

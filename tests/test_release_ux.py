@@ -510,7 +510,7 @@ def test_tracked_tree_carries_no_maintainer_identifiers(
     assert hits == [], f"maintainer identifiers in tracked files: {hits}"
 
 
-@pytest.mark.parametrize("name", ["continuum", "cortex"])
+@pytest.mark.parametrize("name", ["continuum"])
 def test_fixed_seed_capture_carries_no_maintainer_identifiers(name):
     repo = Path(__file__).resolve().parents[1]
     rel = f"rust/daemon/harness/fixtures/{name}.json.gz"

@@ -19,17 +19,15 @@ const MEMORY_POLICY_VARIANTS: [&str; 3] = ["none", "compact", "full_separate_hoo
 /// `CONTINUED_SOURCES`: SessionStart sources that continue a conversation.
 const CONTINUED_SOURCES: [&str; 2] = ["resume", "compact"];
 
-/// `MEMORY_LOOP_BLOCK`, recorded byte for byte from Python
-/// (`harness/record_routes.py`).
-const MEMORY_LOOP_BLOCK: &str = include_str!("../harness/goldens/memory-loop-block.txt");
+/// The `full_separate_hook` variant's policy text. The file is its source;
+/// `examples/CLAUDE.memory.md` carries the same text (guard-tested).
+const MEMORY_LOOP_BLOCK: &str = include_str!("session_hook/memory-loop-block.txt");
 
-/// `STARTUP_MEMORY_CORE`, the `compact` variant's policy text, recorded
-/// byte for byte from Python (`harness/record_routes.py`).
-const STARTUP_MEMORY_CORE: &str = include_str!("../harness/goldens/startup-memory-core.txt");
+/// The `compact` variant's policy text. The file is its source.
+const STARTUP_MEMORY_CORE: &str = include_str!("session_hook/startup-memory-core.txt");
 
-/// `ONBOARDING_BLOCK`, served when the bank is provably empty, recorded
-/// byte for byte from Python (`harness/record_routes.py`).
-const ONBOARDING_BLOCK: &str = include_str!("../harness/goldens/onboarding-block.txt");
+/// Served when the bank is provably empty. The file is its source.
+const ONBOARDING_BLOCK: &str = include_str!("session_hook/onboarding-block.txt");
 
 /// `UPDATE_COMMAND`: what the notices name when the hook reported no
 /// launcher path.
@@ -782,7 +780,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_texts_are_lf_only() {
+    fn the_served_texts_are_lf_only() {
         for text in [STARTUP_MEMORY_CORE, ONBOARDING_BLOCK] {
             assert!(!text.contains('\r'));
             assert!(!text.ends_with('\n'));

@@ -57,10 +57,11 @@ PACKAGE = "pseudolife-daemon"
 DEV_BOX_HOST_PORT = "127.0.0.1:5434"
 # A mutants build honours this; a selection must run the code as shipped.
 MUTANT_ENV = "PSEUDOLIFE_DAEMON_MUTANT"
-# One selection's tests take 0.03 to 5 s on a Linux dev box (20 runs of the
-# CI set, 10 December 2026; t3-rings' 17 tests took 5.0 s in one run the same
-# day, the longest selection); a hung test is killed well inside the CI step's
-# 10 minutes, so the selections after it still run and report.
+# One selection's tests take 0.03 to 9 s on a Linux dev box (20 runs of the
+# CI set, 10 December 2026; lease-recovery, the longest selection, took 8.1 to
+# 8.8 s in three runs on 24 December 2026, and 24.5 to 28.7 s in three beside
+# other heavy work); a hung test is killed well inside the CI step's 10
+# minutes, so the selections after it still run and report.
 SELECTION_TIMEOUT_SECONDS = 120
 
 
@@ -82,6 +83,9 @@ SELECTIONS: dict[str, Selection] = {
     "heartbeat": Selection(
         "service::tests::board_heartbeat_during_paused_initialization", True, False,
         "an attached agent heartbeats while full initialization holds the service mutex"),
+    "earlier-mail-init": Selection(
+        "service::tests::board_earlier_mail_flag_during_paused_initialization", True, False,
+        "attach and heartbeat with maintainer mail at an earlier address during paused initialization"),
     "json-keys": Selection(
         "service::tests::board_json_capabilities_roundtrip", True, False,
         "reserved JSON keys in capabilities, byte for byte through roster and Console"),
@@ -107,12 +111,27 @@ SELECTIONS: dict[str, Selection] = {
     "episode-rows": Selection(
         "board::host_db_tests::episode_rows_counts_live_rows_idle_or_not", True, True,
         "agents counts the live rows carrying an episode, idle ones included (#2390)"),
+    "succession": Selection(
+        "board::succession_db_tests::", False, True,
+        "mail to a T3 Code thread's old board address after a new session takes the thread (#2478)"),
+    "succession-maintainer": Selection(
+        "maintainer_ops::succession_db_tests::", False, True,
+        "a maintainer withdrawal after a T3 thread's takeover reaches the address that read it (#2478)"),
     "t3-rings": Selection(
         "board::t3_db_tests::", False, True,
         "the T3 ring agreement, turn counters and T3 rings (board wake phase 2a)"),
     "conductor-reminder": Selection(
         "board::conductor::db_tests::", False, True,
         "who the per-prompt conductor reminder reaches: the grant matrix and its off-states"),
+    "lease-recovery": Selection(
+        "board::recovery_db_tests::leases::", False, True,
+        "who a lease passes to after a missed turn, and how its new holder is told (#2547)"),
+    "wake-order": Selection(
+        "board::recovery_db_tests::wakes::", False, True,
+        "which ring a session is handed first, and whose allowance each ring spends (#2547)"),
+    "signed-actions": Selection(
+        "board::recovery_db_tests::signed_actions::", False, True,
+        "the maintainer's passkey-signed actions: once, as signed, and refused otherwise (#2547)"),
 }
 
 # What the Linux cli-store parity shard runs (rust.yml "Board database
@@ -122,7 +141,8 @@ SELECTIONS: dict[str, Selection] = {
 CI: tuple[str, ...] = (
     "conductor-authority",
     "heartbeat", "json-keys", "statement-timeout", "shared-clock", "clock-retry", "handover",
-    "host-identity", "episode-rows", "t3-rings", "conductor-reminder",
+    "host-identity", "episode-rows", "t3-rings", "conductor-reminder", "succession",
+    "succession-maintainer", "earlier-mail-init", "lease-recovery", "wake-order", "signed-actions",
 )
 # Registered selections CI leaves out, each with the reason.
 NOT_IN_CI: dict[str, str] = {}

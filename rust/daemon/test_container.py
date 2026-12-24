@@ -377,19 +377,19 @@ class ContainerTests(unittest.TestCase):
     def test_default_embedder_stores_and_searches_without_a_reranker(self):
         import psycopg.conninfo
         sys.path.insert(0, str(ROOT / "rust/daemon/harness"))
-        import w2d_search as search
+        import w2e as harness
         dsn = os.environ["PSEUDOLIFE_TEST_MODEL_DATABASE_URL"]
         self.assertTrue(psycopg.conninfo.conninfo_to_dict(dsn)["dbname"].startswith(("s1_", "pl_cf_")),
                         "the model startup test requires a disposable database")
         with tempfile.TemporaryDirectory() as temporary:
-            home = search.daemons.make_home(Path(temporary), "without-reranker", search.config_for(search.Scenario()))
-            env = search.daemons.base_env(home, dict(search.common_env(dsn),
+            home = harness.daemons.make_home(Path(temporary), "without-reranker", harness.COUNTERS_CONFIG)
+            env = harness.daemons.base_env(home, dict(harness.side_env({}, dsn),
                 ORT_DYLIB_PATH=os.environ["ORT_DYLIB_PATH"],
                 PSEUDOLIFE_DAEMON_ONNX_DIR=os.environ["PSEUDOLIFE_TEST_MODEL_ROOT"],
                 PSEUDOLIFE_DAEMON_ORT_THREADS="3"))
             self.assertNotIn("PSEUDOLIFE_DAEMON_RERANK_DIR", env)
-            daemon = search.daemons.rust_daemon(Path(os.environ["PSEUDOLIFE_TEST_MODEL_BINARY"]),
-                                               home, search.daemons.free_port(), env)
+            daemon = harness.daemons.rust_daemon(Path(os.environ["PSEUDOLIFE_TEST_MODEL_BINARY"]),
+                                                home, harness.daemons.free_port(), env)
             try:
                 daemon.start(wait_s=180)
                 cause = "Cross-encoder reranker failed to load (model artifact is missing or unsafe:"
@@ -398,13 +398,15 @@ class ContainerTests(unittest.TestCase):
                     time.sleep(0.05)
                 self.assertEqual(daemon.log.read_text(encoding="utf-8").count(cause), 1, daemon.log.read_text(encoding="utf-8"))  # Before any store/search.
                 text = "Default pinned embedding works without the optional reranker."
-                stored = search.mcp_call(daemon.port, search.mcp_case("store", {"text": text}, tool="memory_store"), None)
-                self.assertEqual(stored["status"], 200, stored)
-                found = search.mcp_call(daemon.port, search.mcp_case("search", {"query": text, "rerank": True}), None)
-                self.assertEqual(found["status"], 200, found)
+                client = harness.Mcp(daemon.port)
+                client.init()
+                stored = client.call("memory_store", {"text": text})
+                self.assertFalse(stored["isError"], stored)
+                found = client.call("memory_search", {"query": text, "rerank": True})
+                self.assertFalse(found["isError"], found)
                 self.assertIn(text, json.dumps(found))
                 self.assertEqual(daemon.log.read_text(encoding="utf-8").count(cause), 1)  # Reuses the disabled state.
-                health = search.call(daemon.port, "GET", "/health", [])
+                health = harness.w1a.call(daemon.port, "GET", "/health", [])
                 self.assertTrue(health["json"]["ready"])
                 self.assertEqual(health["json"]["embedder"]["backend"], "onnx")
             finally:
@@ -609,7 +611,7 @@ class RuntimeAccountTest(unittest.TestCase):
             result, seen = run(SETPRIV_FAIL="1")
             self.assertEqual(result.returncode, 5)
             self.assertFalse(any(line.startswith("daemon ") for line in seen))
-            # An explicit non-root `user:` (mirror, shadow) changes nothing.
+            # An explicit non-root `user:` (shadow) changes nothing.
             result, seen = run(FAKE_UID="10001")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(seen, ["daemon provision models --if-missing uid=10001", "daemon  uid=10001"])

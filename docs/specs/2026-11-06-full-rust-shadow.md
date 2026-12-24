@@ -1,7 +1,11 @@
 # Full Rust shadow on real data
 
-**Status:** design, 2026-11-06. The maintainer decided all of §6 the same
-day; nothing here is built or deployed yet, and each phase lands as its own
+**Status:** retired. The Python daemon this design compares with was deleted
+on 3 December 2026, and the mirror (its Compose project and scripts) was
+removed later that month. The text below is the
+design of 2026-11-06.
+
+The maintainer decided all of §6 the same day; nothing here is built or deployed yet, and each phase lands as its own
 reviewed PR. It answers the maintainer's question of 2026-11-06:
 "I want to run the rust daemon in shadow mode as well if possible. How can
 we work out the best way to test the complete rust version using real data

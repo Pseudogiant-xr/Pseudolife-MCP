@@ -1,4 +1,4 @@
-"""Replay complete captured rows for the shutdown and commit-loss scenarios."""
+"""Replay complete captured rows for the clean-exit, shutdown and commit-loss scenarios."""
 import json
 from pathlib import Path
 
@@ -7,15 +7,6 @@ import psycopg
 from rust.harness_support.bank_fixture import initialize_bank, require_fixture_database
 from rust.harness_support.database_guard import dsn_database_name
 from rust.harness_support.fixture_rows import checked_fixture_insert
-
-
-def prepare_empty(dsn, name, *, copied):
-    if not copied:
-        replay(dsn, name)
-        return
-    require_fixture_database(dsn_database_name(dsn) or "")
-    with psycopg.connect(dsn) as conn:
-        initialize_bank(conn)
 
 
 def replay(dsn, name):

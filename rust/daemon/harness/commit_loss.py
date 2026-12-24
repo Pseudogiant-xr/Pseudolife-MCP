@@ -891,10 +891,6 @@ def _health(port: int) -> dict:
 def prepare_template(name: str, owned: list[str]) -> str:
     from w2e_shutdown_seed import replay
 
-    if pg.base_database() is not None:
-        raise RuntimeError(
-            f"{pgdisposable.BASE_ENV} is set, but commit-loss cases replay captured rows into an "
-            f"empty bank and cannot start from a copied real bank; unset {pgdisposable.BASE_ENV}")
     template = pg.name(f"pl_cf_w7c_{name.replace('-', '_')[:24]}_t")
     owned.append(template)
     replay(pg.create(template), name)

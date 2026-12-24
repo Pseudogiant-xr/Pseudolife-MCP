@@ -612,7 +612,10 @@ async fn set_entry(
         ),
     );
     d.insert("score".into(), json!(score.map_or(0.0, round4)));
-    d.insert("contested".into(), json!(false));
+    contender_fields(
+        &mut d,
+        &store.contenders_for(&first.entity, &first.attribute),
+    );
     d.insert("last_confirmed".into(), opt_f64(last_confirmed));
     d.insert("asserted_at".into(), opt_f64(anchor_t));
     d.insert(
@@ -1033,10 +1036,10 @@ mod tests {
     /// key: ascending ids, a repeated key's rows once, no entry for a slot
     /// without traces. Needs a disposable bank (`pl_cf_w2d_*`).
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn batched_traces_match_the_per_slot_read() {
-        let Ok(dsn) = std::env::var("PL_W2D_GUARD_DSN") else {
-            return;
-        };
+        let dsn = std::env::var("PL_W2D_GUARD_DSN")
+            .expect("PL_W2D_GUARD_DSN must name a disposable pl_cf_w2d_ bank");
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed
@@ -1097,10 +1100,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "run by startup_ci.py with a disposable PostgreSQL bank"]
     async fn served_facts_recovers_abandoned_writer_transaction() {
-        let Ok(dsn) = std::env::var("PL_W2D_GUARD_DSN") else {
-            return;
-        };
+        let dsn = std::env::var("PL_W2D_GUARD_DSN")
+            .expect("PL_W2D_GUARD_DSN must name a disposable pl_cf_w2d_ bank");
         let parsed = crate::storage::parse_dsn(&dsn).unwrap();
         assert!(
             parsed
@@ -1314,83 +1317,6 @@ mod tests {
         let d = record_to_dict(&r, "annotate", r.asserted_at);
         assert_eq!(d["confidence"], json!(0.0001));
         assert_eq!(d["effective_confidence"], json!(0.0001));
-    }
-
-    /// The Rust half of `harness/w2d_cortex_check.py`: hydrate the cortex
-    /// from `W2D_CORTEX_DSN` (a disposable bank), run every case in
-    /// `W2D_CORTEX_IN` with the query vector Python used, attach a non-empty
-    /// block to the case's retrieval event as the route does, and write the
-    /// entries to `W2D_CORTEX_OUT`.
-    #[tokio::test]
-    #[ignore = "differential harness only: needs a disposable bank"]
-    async fn differential_cases_from_harness() {
-        let dsn = std::env::var("W2D_CORTEX_DSN").expect("W2D_CORTEX_DSN");
-        let input: Value = serde_json::from_str(
-            &std::fs::read_to_string(std::env::var("W2D_CORTEX_IN").expect("W2D_CORTEX_IN"))
-                .expect("read input"),
-        )
-        .expect("input json");
-        let db = fixture_client(&dsn).await.expect("fixture connection");
-        let kj = &input["knobs"];
-        let knobs = CortexKnobs {
-            pin_constraints: kj["pin_constraints"].as_bool().unwrap(),
-            read_tracking: kj["read_tracking"].as_bool().unwrap(),
-            stale_policy: kj["stale_policy"].as_str().unwrap().into(),
-            traces_enabled: kj["traces_enabled"].as_bool().unwrap(),
-            bm25: kj["bm25"].as_object().map(|b| Bm25Knobs {
-                k1: b["k1"].as_f64().unwrap(),
-                b: b["b"].as_f64().unwrap(),
-                weight: b["weight"].as_f64().unwrap(),
-                top_n: b["top_n"].as_u64().unwrap() as usize,
-                min_norm: b["min_score"].as_f64().unwrap(),
-            }),
-            ..CortexKnobs::default()
-        };
-        let now = input["now"].as_f64().unwrap();
-        let store = crate::stores::cortex::hydrate(
-            &db,
-            input["cases"][0]["vec"]
-                .as_array()
-                .expect("query vector")
-                .len(),
-        )
-        .await
-        .expect("hydrate");
-        let mut results = Vec::new();
-        for case in input["cases"].as_array().unwrap() {
-            let q: Vec<f32> = case["vec"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|x| x.as_f64().unwrap() as f32)
-                .collect();
-            let query = case["query"].as_str().unwrap();
-            let entries = cortex_search(
-                &store,
-                &db,
-                &q,
-                query,
-                case["top_k"].as_u64().unwrap() as usize,
-                case["min_score"].as_f64().unwrap(),
-                &knobs,
-                now,
-            )
-            .await
-            .expect("cortex_search");
-            if !entries.is_empty()
-                && let Some(evt) = case["event_id"].as_i64()
-            {
-                attach_served_facts(&db, evt, &entries)
-                    .await
-                    .expect("attach");
-            }
-            results.push(json!({"query": query, "entries": entries}));
-        }
-        std::fs::write(
-            std::env::var("W2D_CORTEX_OUT").expect("W2D_CORTEX_OUT"),
-            serde_json::to_string(&json!({"results": results})).unwrap(),
-        )
-        .expect("write output");
     }
 
     #[test]

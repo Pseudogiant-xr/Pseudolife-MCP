@@ -1,6 +1,16 @@
 """The review-queue judges' native scenarios (task P3b), merged into
 ``w2e.py``'s ``SCENARIOS`` by ``scenarios(w2e_module)``.
 
+NOTHING RUNS THESE SCENARIOS: no CI job and no gate does, and by hand each
+fails from its first step, because ``w2e_queue_contract.json`` pins the bank
+at schema 59. On 23 December 2026 nothing else differed: the columns and rows
+later schemas added, and the decision times the contract holds as raw numbers
+where a run gives ``<clock>``. Every request, verdict and expectation held.
+They are kept on purpose as the only end-to-end tests of the automatic
+clean-up of the memory graph: the Rust tests pin each judge's rules, not the
+sweep that applies them. On 24 December 2026 the maintainer decided that they
+are repaired and get a CI job.
+
 Each judge runs from the sweep. The harness loads a captured seed, serves
 the judge's prompts from a local stub, inserts pending proposals and waits
 for durable witnesses. Each scenario enables its own judge and keeps other
@@ -60,7 +70,6 @@ from pathlib import Path
 
 import psycopg
 from psycopg import sql
-from psycopg.types.json import Json
 
 from rust.harness_support.bank_fixture import initialize_bank, require_fixture_database
 from rust.harness_support.database_guard import dsn_database_name
@@ -271,7 +280,7 @@ def seed_shape(name):
     return "deep" if name.startswith(("candidate-", "curation-")) else "judge"
 
 
-def seed_queue(dsn, shape, *, copied=False):
+def seed_queue(dsn, shape):
     require_fixture_database(dsn_database_name(dsn) or "")
     fixture = json.loads(Path(__file__).with_name("w2e_queue_seed_rows.json").read_text(encoding="utf-8"))
     selected = fixture[shape]
@@ -290,23 +299,10 @@ def seed_queue(dsn, shape, *, copied=False):
             ids[name] = dict(enumerate(
                 (i for (i,) in conn.execute("SELECT nextval(%s::regclass) FROM generate_series(1,%s)",
                                             (f"public.{name}_id_seq", count))), start=1))
-        adopted = set()
-        if copied:
-            # A cloned graph may already contain one of the fixture's named
-            # entities. Attach new references to its identity in this bank.
-            for row in rows["entities"]:
-                previous = conn.execute("SELECT id FROM entities WHERE canonical=%s",
-                                        (row["canonical"],)).fetchone()
-                if previous:
-                    adopted.add(row["id"])
-                    ids["entities"][row["id"]] = previous[0]
-
         references = {"src_id": "entities", "dst_id": "entities", "entity_id": "entities",
                       "object_entity_id": "entities", "into_id": "entities",
                       "entry_id": "entries", "proposal_id": "entity_proposals"}
         for name, records in rows.items():
-            if name == "entities" and adopted:
-                records[:] = [row for row in records if row["id"] not in adopted]
             for row in records:
                 for column, source in references.items():
                     if row.get(column):
@@ -314,19 +310,7 @@ def seed_queue(dsn, shape, *, copied=False):
                 if name in ids:
                     row["id"] = ids[name][row["id"]]
             statement, params = inserts[name]
-            if copied:
-                statement += sql.SQL(" ON CONFLICT DO NOTHING")
-                refused = []
-                for row in records:
-                    if conn.execute(statement, (Json([row]),)).rowcount != 1:
-                        fields = ("id",) if "id" in row else (
-                            "key", "preset", "a_norm", "b_norm", "entity_id", "entry_id",
-                            "entity_norm", "attribute_norm", "source")
-                        refused.append({field: row[field] for field in fields if field in row})
-                if refused:
-                    raise ValueError(f"copied bank conflicts with public.{name} fixture rows: {refused}")
-            else:
-                conn.execute(statement, params)
+            conn.execute(statement, params)
 
 
 def run_native(harness, name, scenario, binary, root, owned, mutant=None):
@@ -341,8 +325,7 @@ def run_native(harness, name, scenario, binary, root, owned, mutant=None):
     tag = name.replace("-", "_")
     template = harness.pg.name(f"pl_cf_w2e_{tag}_t")
     owned.append(template)
-    seed_queue(harness.pg.create(template), seed_shape(name),
-               copied=harness.pg.base_database() is not None)
+    seed_queue(harness.pg.create(template), seed_shape(name))
     bank = harness.pg.name(f"pl_cf_w2e_{tag}_rs")
     owned.append(bank)
     dsn = harness.pg.create(bank, template=template)
@@ -369,7 +352,6 @@ def run_native(harness, name, scenario, binary, root, owned, mutant=None):
             return client
 
         client = start()
-        first_start = daemon.started_at_unix
         diffs = harness.wait_warmups(sides, before) if harness.warmup_expected(scenario) else []
         steps = []
         asked = set()
@@ -436,9 +418,8 @@ def run_native(harness, name, scenario, binary, root, owned, mutant=None):
                     diffs.append("judge request did not carry the fixture's caller key")
             raw = harness.dbstate.dump(dsn)
             diffs.extend(harness.run_clock_diffs("rust", raw, result if op.get("name") == "memory_dream" else None))
-            windows = [(first_start, time.time())]
             diffs.extend(step_diffs(harness, contract, expected, op, result, raw, before["rust"],
-                                    windows, stub.origin, tol, hashes))
+                                    stub.origin, tol, hashes))
             steps.append({"step": index, "op": op, "diffs": diffs, "rust": result,
                           "wall_s": time.monotonic() - begun,
                           "extractor": {"rust": harness.extractor_summary(sent)}})

@@ -281,15 +281,11 @@ pub(super) async fn health(port: u16) -> Option<Value> {
         .filter(Value::is_object)
 }
 pub(super) async fn running_name(port: u16) -> Option<(String, String)> {
-    let provider = crate::credentials::CredentialProvider::from_environment().ok()?;
+    let url = format!("http://127.0.0.1:{port}");
+    let provider = crate::credentials::CredentialProvider::from_environment(&url).ok()?;
     let snapshot = provider.snapshot().ok()?;
     let token = snapshot.token()?;
-    let (status, value) = get(
-        &format!("http://127.0.0.1:{port}"),
-        "/api/maintainer",
-        Some(token),
-    )
-    .await?;
+    let (status, value) = get(&url, "/api/maintainer", Some(token)).await?;
     if status == 200 {
         return Some((
             value["rp_id"].as_str().unwrap_or("").into(),

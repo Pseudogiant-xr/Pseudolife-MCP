@@ -301,6 +301,10 @@ pub(crate) async fn complete_signin(
                         eprintln!("maintainer {SIGN_IN} refused: {code} ({check})");
                         Ok(json!({"_refused": code}))
                     }
+                    Err(Refusal::Detail(code, detail)) => {
+                        eprintln!("maintainer route refused: {code}");
+                        Ok(json!({"_refused": code, "_detail": detail}))
+                    }
                     Err(Refusal::Board(e)) => Err(e),
                 }
             })
@@ -442,6 +446,10 @@ async fn bind_complete(
                     Err(Refusal::Code(code, check)) => {
                         eprintln!("maintainer route refused: {code} ({check})");
                         Ok(json!({"_refused": code}))
+                    }
+                    Err(Refusal::Detail(code, detail)) => {
+                        eprintln!("maintainer route refused: {code}");
+                        Ok(json!({"_refused": code, "_detail": detail}))
                     }
                     Err(Refusal::Board(e)) => Err(e),
                 }

@@ -249,8 +249,7 @@ def test_inventory_rejects_empty_exception_reason(monkeypatch):
 
 @pytest.mark.parametrize('name', ['session-reap', 'session-restart', 'session-resume-refusal',
                                  'session-sweep', 'session-tombstone-restart'])
-@pytest.mark.parametrize('inherited_base', [False, True])
-def test_background_seed_uses_fixture_with_empty_model_cache(tmp_path, monkeypatch, name, inherited_base):
+def test_background_seed_uses_fixture_with_empty_model_cache(tmp_path, monkeypatch, name):
     import os
     import subprocess
 
@@ -262,9 +261,6 @@ def test_background_seed_uses_fixture_with_empty_model_cache(tmp_path, monkeypat
     cache = tmp_path / 'empty-cache'
     cache.mkdir()
     monkeypatch.setenv('HF_HOME', str(cache))
-    if inherited_base:
-        monkeypatch.setenv('PL_HARNESS_BASE_DATABASE', 'pl_cf_mir_inherited')
-    monkeypatch.delenv('PL_HARNESS_BASE_DATABASE', raising=False)
     monkeypatch.setattr(background_sessions.dbstate, 'dump', lambda dsn: {})
 
     class Bank:
@@ -417,7 +413,6 @@ LIVE_LINES = [
     "python rust/ci/run_coverage.py --suite ${{ matrix.suite }} --out-dir x --keep-going",
     "python rust/cli_harness --row lease --candidate $candidate -v --out x",
     "python rust/cli_harness @live --candidate $candidate -v",
-    "python3 rust/ci/body_evidence.py run --rust-bin x --out y",
     # Near misses the first pattern let through (reviewer of 462ada24).
     "python rust/cli_harness --row mail --golden-dir x --candidate $candidate",
     "python -m rust.cli_harness --row mail --candidate $candidate",

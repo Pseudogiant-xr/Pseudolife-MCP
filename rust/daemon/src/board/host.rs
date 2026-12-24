@@ -10,6 +10,7 @@
 
 use super::db::AgentRow;
 use super::error::{BoardError, Result};
+use super::succession::BOUND;
 use serde_json::{Map, Value, json};
 use tokio_postgres::GenericClient;
 
@@ -29,6 +30,13 @@ pub const DUPLICATE_ROUTE: &str = "duplicate_route";
 /// keeps its listener path while a holder of another principal can keep
 /// the pair until prune deletes its row.
 pub const DUPLICATE_ROUTE_DETAIL: &str = "Another session holds this T3 thread's route, so the board does not ring this session through T3 Code; mail and listener rings still reach it. When the holder is a session of this principal, this session takes the route over at its next attach after the holder's attachment lapses. When it belongs to another principal, the route is freed only when that session attaches without a T3 route or its row is pruned after 7 days with no activity, lease or mail to or from it; nothing on this side clears it sooner.";
+/// Stored by [`displace`] on the earlier row of a thread another row of the
+/// same principal took over (#2478): the row keeps its thread and
+/// environment ids, so the board can name the thread's current session, but
+/// holds no route.
+pub const SUPERSEDED: &str = "superseded";
+/// What the owner's view says beside `superseded`.
+pub const SUPERSEDED_DETAIL: &str = "A newer session of this principal took over this session's T3 thread, so this address no longer reads mail once its attachment has lapsed: a send to it is refused with the newer session's address, and unread mail waiting here moves to that session, except mail from the maintainer, which stays here. This session takes the thread back when it attaches in that thread after the newer session's attachment lapses.";
 pub const NO_MARKER: &str = "no_marker";
 pub const NESTED_SESSION: &str = "nested_session";
 pub const MAX_ROUTE_ID: usize = 256;
@@ -268,14 +276,18 @@ pub async fn taken(
     )
 }
 
-/// Clear the route of every other row of the same principal that holds the
+/// Take the route from every other row of the same principal that holds the
 /// one `admission` gives and is not attached, so at most one row holds a
 /// route and a stale row never answers `host_unattended` with ids for a
 /// thread another row now owns (the conductor's rulings of 10 December
-/// 2026). [`taken`] has already refused a pair another principal holds. Its
-/// route fields are cleared as an attach without `host` clears them (spec
-/// §4.2): `host_kind`, the ids and `host_refused`; its generation stays.
-/// Returns the agent ids it cleared.
+/// 2026). [`taken`] has already refused a pair another principal holds. The
+/// row is marked [`SUPERSEDED`] and keeps its ids and generation, so it is
+/// no longer admitted and the board can name the thread's current session
+/// for its mail (#2478, `succession`). A row superseded earlier is not
+/// matched again. A row that is not [`BOUND`] is not marked: its route
+/// fields are cleared, as every displaced row's were before #2478, so its
+/// mail stays on it and a later rebind links it to nobody. Returns the agent
+/// ids it took the route from.
 pub async fn displace(
     c: &impl GenericClient,
     row: &AgentRow,
@@ -286,13 +298,27 @@ pub async fn displace(
         return Ok(Vec::new());
     };
     let sql = format!(
-        "UPDATE coordination_agents SET host_kind=NULL,host_thread_id=NULL,host_env=NULL,\
-         host_refused=NULL \
+        "UPDATE coordination_agents SET \
+         host_kind=CASE WHEN {BOUND} THEN host_kind END,\
+         host_thread_id=CASE WHEN {BOUND} THEN host_thread_id END,\
+         host_env=CASE WHEN {BOUND} THEN host_env END,\
+         host_refused=CASE WHEN {BOUND} THEN $6 END \
          WHERE agent_id<>$1 AND host_env=$2 AND host_thread_id=$3 AND principal=$5 \
+         AND host_kind='t3' AND host_refused IS NULL \
          AND NOT ({LIVE}) RETURNING agent_id"
     );
     let rows = c
-        .query(&sql, &[&row.agent_id, env, thread_id, &now, &row.principal])
+        .query(
+            &sql,
+            &[
+                &row.agent_id,
+                env,
+                thread_id,
+                &now,
+                &row.principal,
+                &SUPERSEDED,
+            ],
+        )
         .await?;
     let mut ids: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
     ids.sort();

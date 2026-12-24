@@ -148,8 +148,12 @@ ROW_IMPORTS = {"migrate_flat": ("backup",)}
 # Rows no shard replays since the freeze: their only CI goldens were
 # recordings the H5 suites made from the Python oracle in the same run
 # (backup has no committed golden; audit's committed one was never replayed
-# in CI). A change to them reaches the floor only.
+# in CI). rust/cli_harness/test_kept_cases.py runs audit's cases and the
+# backup cases that guard a user's data.
 UNREPLAYED_ROWS = ("audit", "backup")
+# The shard whose test_kept_cases.py runs cases of those rows, so
+# a change to their row files or recordings reaches it.
+KEPT_CASES_SUITE = "w1c-connect"
 # The pseudolife-stdio binary: every CLI row.
 SHIM = ("cli", "w1c-doctor", "w1c-pairing", "w1c-connection", "w1c-connect")
 # The pseudolife-daemon crate (and its graph and dream contract binaries).
@@ -284,7 +288,7 @@ def reached(path: str) -> tuple[str, ...]:
                 if row in ROW_SUITES:
                     return (ROW_SUITES[row],)
                 if row in UNREPLAYED_ROWS:
-                    return ()
+                    return (KEPT_CASES_SUITE,)
             # Shared harness code: the daemon harness's disposable banks and
             # every shard's PostgreSQL prep import it too.
             return ALL

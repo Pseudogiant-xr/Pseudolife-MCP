@@ -66,9 +66,15 @@ candidate through that same replay path (a dry run unless `--write`; see
 golden` were retired in December 2026 (#1378); the recordings remain in Git
 history at `af79e5131`, and comments in the Rust tests that name a recording
 as the source of their expected values refer to those files.
-`gen_schema_sql.py --check` validates the native schema inputs. The route
-table and the embedded check-in texts were recorded from the Python source by
-`record_routes.py`, which left with the Python oracle.
+`gen_schema_sql.py --check` validates the native schema inputs.
+
+Nothing the daemon ships lives in `harness/`. The files it embeds are product
+source beside the code that uses them: the route table
+(`src/routes/routes.json`), the Console knob table
+(`src/config_io/config-knobs.json`) and the session-start texts
+(`src/session_hook/`). CI fails when a shipped program is compiled from a file
+in this folder or another that holds test or evaluation data
+(`ops/codeql_depinfo.py`).
 
 Dream cursor snapshots use `python rust/daemon/harness/dream_cursors.py golden
 --rust-bin <dream-contract> --record-candidate [--write] [--only <scenario>]`.
@@ -227,9 +233,10 @@ attention-mask, token-type and position inputs.
 Run `cargo test -p pseudolife-daemon --bin pseudolife-daemon
 config_io::tests::record_config_knobs -- --exact` from `rust/` to compare
 native defaults, coercion and YAML reads and writes with the Console knob
-golden. Review the diff first. For a deliberate update, run the same test
-with `PL_CONFIG_KNOBS_WRITE=1` in its environment outside CI and Nextest, then review the golden
-diff and update the fixture hash in `harness/test_config_knobs_golden.py`.
+table, `src/config_io/config-knobs.json`. Review the diff first. For a
+deliberate update, run the same test with `PL_CONFIG_KNOBS_WRITE=1` in its
+environment outside CI and Nextest, then review the table's diff and update
+its hash in `harness/test_config_knobs_golden.py`.
 `harness/gen_config_knobs.py --rust-test-bin <test executable>` runs the
 comparison with a prebuilt test binary.
 

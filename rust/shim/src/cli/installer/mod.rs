@@ -38,7 +38,8 @@ const USAGE: &str = "usage: pseudolife-mcp installer migrate-registrations [--cl
 /// the native installers read as no answer, leaving the refusal to `prepare`.
 /// Level 6 added `postgres`, stage 7's whole stack start (issue #2363).
 /// Level 7 adds Antigravity registration and repair.
-pub const INSTALLER_PROTOCOL: u32 = 7;
+/// Level 8 adds `codex-credentials --installer-token-from`.
+pub const INSTALLER_PROTOCOL: u32 = 8;
 const CLIENTS: [&str; 4] = ["claude-code", "claude-desktop", "codex", "gemini"];
 
 /// Arguments follow `installer`. Exit 0 when every selected registration

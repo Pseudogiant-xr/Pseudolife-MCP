@@ -1,5 +1,6 @@
 """The dep-info check (ops/codeql_depinfo.py): no file a test-only glob
-matches is read by the compiler for a non-test Rust unit.
+matches is read by the compiler for a non-test Rust unit, and no file in a
+folder of test or evaluation data for a shipped one.
 
 Every case feeds the check synthetic cargo messages and dep-info through a
 fake file system, in POSIX and Windows spellings, and spawns nothing. The
@@ -15,6 +16,7 @@ import os
 import posixpath
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -85,7 +87,10 @@ TRACKED = ["rust/shim/Cargo.toml", "rust/shim/src/lib.rs", "rust/shim/src/main.r
            "rust/shim/src/a.rs", "rust/shim/src/a_tests.rs", "rust/shim/src/cli/tests.rs",
            "rust/shim/tests/it.rs", "rust/shim/tests/data/blob.json", "rust/shim/build.rs",
            "rust/shim/src/with space.rs", "rust/fixtures/Cargo.toml", "rust/fixtures/lib.rs",
-           "tests/test_thing.py"]
+           "tests/test_thing.py",
+           "rust/daemon/harness/goldens/recording.json", "rust/daemon/harness/graph_contract.rs",
+           "rust/extractor_harness/fixtures/lib.rs", "rust/extractor_harness/stub.rs",
+           "rust/shim/src/cli/testdata/stats.json", "evals/prompts/extractor.md"]
 
 
 class World:
@@ -102,6 +107,7 @@ class World:
         self.links, self.dirs = {}, set()
         self.messages = []
         self.tracked = list(TRACKED)
+        self.exceptions = {}
         self.target = j(self.ws, "target")
         home = "C:\\cargo" if fl.windows else "/home/u/.cargo"
         self.roots = [j(home, "registry"), j(home, "git"),
@@ -122,7 +128,7 @@ class World:
         return pid
 
     def unit(self, kind="lib", name="pseudolife_stdio", test=False, src="rust/shim/src/lib.rs",
-             deps=None, depinfo=None, package="pseudolife-stdio", h=HASH, local=True):
+             deps=None, depinfo=None, package="pseudolife-stdio", h=HASH, local=True, features=()):
         artifact = self.fl.join(self.deps, f"lib{name}-{h}.rmeta")
         d_path = self.fl.join(self.deps, f"{name.replace('-', '_')}-{h}.d")
         if deps is None:
@@ -142,7 +148,8 @@ class World:
             "manifest_path": manifest,
             "target": {"kind": [kind] if isinstance(kind, str) else kind, "name": name,
                        "src_path": self.p(src)},
-            "profile": {"test": test}, "filenames": [artifact], "fresh": True})
+            "profile": {"test": test}, "features": list(features),
+            "filenames": [artifact], "fresh": True})
         return d_path
 
     def build_script(self, deps=None, output="", package="pseudolife-stdio"):
@@ -157,8 +164,8 @@ class World:
             "manifest_path": self.p("rust/shim/Cargo.toml"),
             "target": {"kind": ["custom-build"], "name": "build-script-build",
                        "src_path": self.p("rust/shim/build.rs")},
-            "profile": {"test": False}, "filenames": [self.fl.join(folder, f"build-script-build{exe}")],
-            "fresh": True})
+            "profile": {"test": False}, "features": [],
+            "filenames": [self.fl.join(folder, f"build-script-build{exe}")], "fresh": True})
         out_parent = self.fl.join(self.build, f"{package}-{HASH2}")
         out_dir = self.fl.join(out_parent, "out")
         self.files[self.fl.join(out_parent, "output")] = output
@@ -172,8 +179,8 @@ class World:
                     "packages": list(self.packages.values())}
         fs = FakeFS(self.fl, self.files, self.links, self.dirs)
         return dep.check(messages, metadata=metadata, repo_root=self.repo, tracked=self.tracked,
-                         globs=GLOBS, expect=list(expect), outside_roots=self.roots,
-                         fl=self.fl, fs=fs)
+                         globs=GLOBS, data_folders=dep.DATA_FOLDERS, exceptions=self.exceptions,
+                         expect=list(expect), outside_roots=self.roots, fl=self.fl, fs=fs)
 
 
 FLAVOURS = pytest.mark.parametrize("fl", [POSIX, MACOS, WINDOWS], ids=["posix", "macos", "windows"])
@@ -350,9 +357,273 @@ def test_cargos_one_rule_dep_info_beside_an_uplifted_binary_is_read(fl):
                        "manifest_path": w.p("rust/shim/Cargo.toml"),
                        "target": {"kind": ["bin"], "name": "pseudolife-stdio",
                                   "src_path": w.p("rust/shim/src/main.rs")},
-                       "profile": {"test": False}, "filenames": [exe, *pdb], "fresh": True})
+                       "profile": {"test": False}, "features": [],
+                       "filenames": [exe, *pdb], "fresh": True})
     problems = w.run().problems
     assert len(problems) == 1 and "rust/shim/src/a_tests.rs" in problems[0]
+
+
+# --- test and evaluation data in a shipped program ---------------------------------
+
+RECORDING = "rust/daemon/harness/goldens/recording.json"
+PROMPT = "evals/prompts/extractor.md"
+
+
+@FLAVOURS
+@pytest.mark.parametrize("file", [RECORDING, PROMPT, "rust/shim/src/cli/testdata/stats.json"])
+def test_a_shipped_unit_compiled_from_test_or_evaluation_data_fails(fl, file):
+    w = World(fl)
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.rel_ws(f"shim/src/../../../{file}")])
+    report = w.run()
+    assert report.problems == [] and len(report.data_problems) == 1
+    assert file in report.data_problems[0] and "pseudolife-stdio lib" in report.data_problems[0]
+
+
+@FLAVOURS
+def test_the_same_include_passes_in_a_test_module_and_fails_in_shipped_code(fl):
+    # One line of shim/src/a.rs, `include_str!("../../daemon/harness/goldens/recording.json")`:
+    # inside its #[cfg(test)] module only the test unit's record lists the file.
+    for shipped, problems in ((False, 0), (True, 1)):
+        w = World(fl)
+        deps = [w.rel_ws("shim/src/lib.rs"), w.rel_ws("shim/src/a.rs")]
+        embedded = [*deps, w.rel_ws("shim/src/../../daemon/harness/goldens/recording.json")]
+        w.unit(deps=embedded if shipped else deps)
+        w.unit(test=True, h=HASH2, deps=embedded)
+        report = w.run()
+        assert report.test_units == 1 and len(report.data_problems) == problems, shipped
+
+
+@FLAVOURS
+def test_a_file_two_units_of_a_package_read_is_reported_once(fl):
+    w = World(fl)
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(RECORDING)])
+    w.unit(kind="bin", name="main", src="rust/shim/src/main.rs", h=HASH2,
+           deps=[w.rel_ws("shim/src/main.rs"), w.p(RECORDING)])
+    report = w.run()
+    assert report.shipped_units == 2 and len(report.data_problems) == 1
+
+
+@pytest.mark.parametrize("link, target", [("rust/shim/src/a.rs", RECORDING), (RECORDING, "rust/shim/src/a.rs")],
+                         ids=["into-the-folder", "out-of-the-folder"])
+def test_a_tracked_link_into_or_out_of_a_data_folder_fails(link, target):
+    # A cleanup of the folder deletes the link as surely as the file.
+    w = World()
+    w.links[w.p(link)] = w.p(target)
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(link)])
+    problems = w.run().data_problems
+    assert len(problems) == 1 and RECORDING in problems[0]
+
+
+@pytest.mark.parametrize("fl", [MACOS, WINDOWS], ids=["macos", "windows"])
+def test_a_recording_spelled_in_another_case_is_judged_by_its_tracked_name(fl):
+    w = World(fl)
+    w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(RECORDING.upper()), w.p(PROMPT.replace("extractor", "Extractor"))])
+    report = w.run()
+    assert len(report.data_problems) == 1 and RECORDING in report.data_problems[0]
+    assert report.unused_exceptions == []
+
+
+@FLAVOURS
+def test_an_exception_covers_its_own_file_and_package_only(fl):
+    w = World(fl)
+    w.exceptions = {("pseudolife-stdio", PROMPT): "why"}
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
+    report = w.run()
+    assert report.data_problems == report.unused_exceptions == []
+    w.unit(package="pseudolife-daemon", name="pseudolife_daemon", h=HASH2,
+           deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
+    report = w.run()
+    assert len(report.data_problems) == 1 and "pseudolife-daemon lib" in report.data_problems[0]
+
+
+CLIENT, DAEMON = "pseudolife-stdio", "pseudolife-daemon"
+
+
+def _included(w):
+    w.unit(deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
+
+
+def _not_read(w):
+    w.unit()
+
+
+def _only_tests_read_it(w):
+    w.unit()
+    w.unit(test=True, h=HASH2, deps=[w.rel_ws("shim/src/lib.rs"), w.p(PROMPT)])
+
+
+def _a_build_script_declares_it(w):
+    w.build_script(output=f"cargo:rerun-if-changed=../../{PROMPT}\n")
+    w.unit()
+
+
+def _a_client_file_compiled_into_the_daemon_reads_it(w):
+    w.unit(package=DAEMON, kind="bin", name="daemon", src="rust/shim/src/main.rs",
+           deps=[w.rel_ws("shim/src/main.rs"), w.rel_ws("shim/src/a.rs"), w.p(PROMPT)])
+
+
+def _only_a_harness_program_reads_it(w):
+    w.unit(package=DAEMON, kind="bin", name="daemon", src="rust/shim/src/main.rs")
+    w.unit(package=DAEMON, kind="bin", name="graph_contract", features=["graph-harness"], h=HASH2,
+           src="rust/daemon/harness/graph_contract.rs",
+           deps=[w.p("rust/daemon/harness/graph_contract.rs"), w.p(PROMPT)])
+
+
+@FLAVOURS
+@pytest.mark.parametrize("package, world, needed", [
+    (CLIENT, _included, True),
+    (CLIENT, _a_build_script_declares_it, True),
+    (DAEMON, _a_client_file_compiled_into_the_daemon_reads_it, True),
+    (CLIENT, _not_read, False),
+    (CLIENT, _only_tests_read_it, False),
+    (DAEMON, _only_a_harness_program_reads_it, False),
+])
+def test_an_exception_is_used_exactly_when_the_check_fails_without_it(fl, package, world, needed):
+    without, with_it = World(fl), World(fl)
+    for w in (without, with_it):
+        world(w)
+    with_it.exceptions = {(package, PROMPT): "why"}
+    assert bool(without.run(expect=(package,)).data_problems) == needed
+    report = with_it.run(expect=(package,))
+    assert report.data_problems == []
+    assert [PROMPT in line and package in line for line in report.unused_exceptions] == ([] if needed else [True])
+
+
+@pytest.mark.parametrize("features, package", [((), CLIENT), (("harness", "mutants"), DAEMON)],
+                         ids=["another-package", "nothing-that-ships"])
+def test_a_run_that_does_not_build_the_shipped_package_cannot_judge_its_exceptions(features, package):
+    # Three of CI's steps build the daemon alone, with harness features.
+    w = World()
+    w.exceptions = {(DAEMON, PROMPT): "why"}
+    w.unit(package=package, features=features)
+    assert w.run(expect=(package,)).unused_exceptions == []
+
+
+@pytest.mark.parametrize("package, kind, features, src, problems", [
+    # The daemon as every release builds it, and built with a feature nobody listed.
+    ("pseudolife-daemon", "bin", [], "rust/shim/src/main.rs", 1),
+    ("pseudolife-daemon", "bin", ["new-feature"], "rust/shim/src/main.rs", 1),
+    ("pseudolife-stdio", "lib", ["default", "codex-delivery"], "rust/shim/src/lib.rs", 1),
+    # The harness features belong to the daemon; the client's own would be judged.
+    ("pseudolife-stdio", "lib", ["harness"], "rust/shim/src/lib.rs", 1),
+    ("pseudolife-daemon", "bin", ["harness", "mutants"], "rust/shim/src/main.rs", 0),
+    # A test program and a test crate whose own source is in a harness folder.
+    ("pseudolife-daemon", "bin", ["graph-harness"], "rust/daemon/harness/graph_contract.rs", 0),
+    ("pseudolife-extractor-fixtures", "lib", [], "rust/extractor_harness/fixtures/lib.rs", 0),
+])
+def test_only_what_ships_is_kept_from_test_data(package, kind, features, src, problems):
+    w = World()
+    w.unit(kind=kind, name="unit", package=package, features=features, src=src,
+           deps=[w.p(src), w.p(RECORDING)])
+    report = w.run(expect=(package,))
+    assert len(report.data_problems) == problems and report.shipped_units == problems
+
+
+@pytest.mark.parametrize("features", [None, "harness", [1]])
+def test_a_unit_whose_features_are_unreadable_is_refused(features):
+    w = World()
+    w.unit()
+    w.messages[-1]["features"] = features
+    refused(w, "features .* unreadable")
+
+
+@FLAVOURS
+def test_a_shipped_build_script_may_not_declare_test_data(fl):
+    w = World(fl)
+    w.dirs |= {w.p("evals/prompts"), w.p("rust/shim/assets")}
+    w.build_script(output="cargo:rerun-if-changed=../daemon/harness/goldens/recording.json\n"
+                          "cargo:rerun-if-changed=../../evals/prompts\n"
+                          "cargo:rerun-if-changed=assets\n")
+    w.unit()
+    report = w.run()
+    assert report.problems == [] and len(report.data_problems) == 2
+    assert RECORDING in report.data_problems[0]
+    assert "watches the folder evals/prompts" in report.data_problems[1]
+
+
+@FLAVOURS
+def test_the_extractor_fixtures_build_script_may_declare_its_sources(fl):
+    w = World(fl)
+    package = "pseudolife-extractor-fixtures"
+    w.build_script(output="cargo:rerun-if-changed=../extractor_harness/stub.rs\n", package=package)
+    w.unit(package=package, name="fixtures", src="rust/extractor_harness/fixtures/lib.rs")
+    report = w.run(expect=(package,))
+    assert report.data_problems == [] and report.build_scripts == 1
+
+
+# Each data folder with a tracked file it must match.
+IN_DATA_FOLDERS = {
+    "evals/**": "evals/prompts/sonnet_extractor_v5.md",
+    "tests/**": "tests/suite_classes.txt",
+    "rust/daemon/harness/**": "rust/daemon/harness/queries.json",
+    "rust/*_harness/**": "rust/cli_harness/producer_payloads.json",
+    "rust/harness_support/**": "rust/harness_support/README.md",
+    "rust/ci/**": "rust/ci/harness-test-selections.json",
+    "rust/evidence/**": "rust/evidence/wait-mail-ring219.json",
+    "docs/evidence/**": "docs/evidence/rust-stream-c-episode-20261009.json",
+    "rust/*.json": "rust/lease-policy-cases.json",
+    "**/goldens/**": "rust/extractor_harness/goldens/contract.linux.json",
+    "**/fixtures/**": "rust/shim/src/setup/codex/fixtures/codex-0.177.1-config-read.json",
+    "**/testdata/**": "rust/shim/src/cli/board_audit/testdata/stats.json",
+}
+
+
+def _data_folder(path):
+    return dep.reader.matching_glob(dep.DATA_FOLDERS, path)
+
+
+def test_every_data_folder_is_real_and_says_what_it_holds():
+    assert set(IN_DATA_FOLDERS) == {f.glob for f in dep.DATA_FOLDERS}
+    for folder in dep.DATA_FOLDERS:
+        path = IN_DATA_FOLDERS[folder.glob]
+        assert (ROOT / path).is_file() and folder.regex.fullmatch(path), folder.glob
+        assert folder.why.strip()
+
+
+@pytest.mark.parametrize("path", [
+    "rust/daemon/src/routes/routes.json", "rust/daemon/src/config_io/config-knobs.json",
+    "rust/daemon/src/session_hook/memory-loop-block.txt",
+    "rust/daemon/src/session_hook/startup-memory-core.txt",
+    "rust/daemon/src/session_hook/onboarding-block.txt",
+    "rust/daemon/src/mcp/tools.jsonl", "rust/daemon/pdfium-pin.json", "rust/shared/pg_tls.rs",
+    "rust/shim/src/cli/test_login/create_help.txt", "rust/daemon/src/harness_route.rs",
+])
+def test_product_source_is_in_no_data_folder(path):
+    assert (ROOT / path).is_file() and _data_folder(path) is None
+
+
+def test_a_product_module_may_be_called_evidence():
+    # "Evidence" is a product word too (GET /api/graph/proposal-evidence).
+    assert _data_folder("rust/daemon/src/evidence/render.rs") is None
+
+
+def test_every_exception_is_a_real_file_in_a_data_folder_that_a_ci_build_judges():
+    # The all-targets build runs for every pull request and batch that changes
+    # Rust, and ships each package it expects unless NEVER_SHIPS names it whole.
+    judged = {p for p in CHECKED[ALL][0].split(",") if (p, None) not in dep.NEVER_SHIPS}
+    assert judged == {CLIENT, DAEMON} and "--features" not in ALL_CMD
+    for (package, path), why in dep.SHIPPED_DATA.items():
+        assert (ROOT / path).is_file() and _data_folder(path) and why.strip(), (package, path)
+        assert package in judged, f"no CI build ships {package}, so nothing would judge its entry"
+
+
+def test_what_never_ships_is_outside_every_release_build():
+    # The check skips these units, so a release that built one would hide its
+    # test data: no release command names a feature, and no default does.
+    dockerfile = COVERED[("ops/Dockerfile.daemon-rust", None, None)][0]
+    for command in (RELEASE_CMD, CANDIDATE_CMD, dockerfile):
+        assert "features" not in command, command
+    manifests = {name: tomllib.loads((ROOT / "rust" / name / "Cargo.toml").read_text(encoding="utf-8"))
+                 for name in ("daemon", "shim")}
+    packages = {m["package"]["name"]: m for m in manifests.values()}
+    for package, feature in dep.NEVER_SHIPS:
+        if feature is None:
+            assert all(package not in m.get("dependencies", {}) for m in packages.values()), package
+            assert any(package in m["dev-dependencies"] for m in packages.values()), package
+        else:
+            assert feature in packages[package]["features"], feature
+            assert feature not in packages[package]["features"].get("default", []), feature
 
 
 # --- refusals: never a pass ------------------------------------------------------
@@ -535,10 +806,15 @@ def _fake_subprocess(monkeypatch, repo, messages, metadata, tracked, calls, cwds
     monkeypatch.setattr(dep.subprocess, "run", run)
 
 
-def _real_tree(tmp_path, extra_dep=None, definition=None):
-    """A real directory tree, so the command line's own file system runs."""
+REAL_PROMPTS = tuple(path for _, path in dep.SHIPPED_DATA)
+
+
+def _real_tree(tmp_path, extra_dep=None, definition=None, prompts=REAL_PROMPTS):
+    """A real directory tree, so the command line's own file system runs. Its
+    client reads the prompts the check's own list names, as the real one does."""
     repo = tmp_path / "repo"
-    for rel in ["rust/shim/src/lib.rs", "rust/shim/src/a_tests.rs", "rust/shim/Cargo.toml"]:
+    for rel in ["rust/shim/src/lib.rs", "rust/shim/src/a_tests.rs", "rust/shim/Cargo.toml",
+                RECORDING, *REAL_PROMPTS]:
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text("")
     (repo / ".github/codeql").mkdir(parents=True)
@@ -547,7 +823,8 @@ def _real_tree(tmp_path, extra_dep=None, definition=None):
     deps_dir = repo / "rust/target/debug/deps"
     deps_dir.mkdir(parents=True)
     artifact = deps_dir / f"libpseudolife_stdio-{HASH}.rmeta"
-    listed = [str(Path("shim/src/lib.rs"))] + ([str(Path(extra_dep))] if extra_dep else [])
+    listed = [str(Path("shim/src/lib.rs")), *(str(Path("..") / p) for p in prompts)]
+    listed += [str(Path(extra_dep))] if extra_dep else []
     (deps_dir / f"pseudolife_stdio-{HASH}.d").write_text(rustc_d([str(artifact)], listed))
     ws = repo / "rust"
     pid = f"path+file://{ws.as_posix()}/shim#pseudolife-stdio@0.28.0"
@@ -555,13 +832,14 @@ def _real_tree(tmp_path, extra_dep=None, definition=None):
                  "manifest_path": str(ws / "shim/Cargo.toml"),
                  "target": {"kind": ["lib"], "name": "pseudolife_stdio",
                             "src_path": str(ws / "shim/src/lib.rs")},
-                 "profile": {"test": False}, "filenames": [str(artifact)], "fresh": True},
+                 "profile": {"test": False}, "features": ["codex-delivery", "default"],
+                 "filenames": [str(artifact)], "fresh": True},
                 {"reason": "build-finished", "success": True}]
     metadata = {"workspace_root": str(ws), "target_directory": str(ws / "target"),
                 "packages": [{"id": pid, "name": "pseudolife-stdio",
                               "manifest_path": str(ws / "shim/Cargo.toml")}]}
     tracked = ["rust/shim/src/lib.rs", "rust/shim/src/a_tests.rs", "rust/shim/Cargo.toml",
-               ".github/codeql/test-only-paths.json"]
+               RECORDING, *REAL_PROMPTS, ".github/codeql/test-only-paths.json"]
     return repo, messages, metadata, tracked
 
 
@@ -575,6 +853,27 @@ def test_the_command_line_reruns_the_steps_command_and_judges_it(tmp_path, monke
     assert calls[0] == ["cargo", "check", "--locked", "--all-targets", "--message-format=json"]
     err = capsys.readouterr().err
     assert ("rust/shim/src/a_tests.rs" in err) == (code == 1)
+
+
+def test_the_command_line_names_the_shipped_recording_and_the_ways_to_fix_it(tmp_path, monkeypatch, capsys):
+    repo, messages, metadata, tracked = _real_tree(tmp_path, "daemon/harness/goldens/recording.json")
+    _fake_subprocess(monkeypatch, repo.as_posix(), messages, metadata, tracked, [])
+    assert dep.main(["--expect", "pseudolife-stdio", "--", "cargo", "check"]) == 1
+    err = capsys.readouterr().err
+    assert err.count("FAIL") == 1 and RECORDING in err
+    assert "beside the code" in err and "#[cfg(test)]" in err
+    # An entry for a file that only some builds read would fail the others.
+    assert "that every build of the package reads, can be named with the reason in SHIPPED_DATA" in err
+    assert "CodeQL" not in err
+
+
+def test_the_command_line_names_an_unused_exception_and_the_ways_to_fix_it(tmp_path, monkeypatch, capsys):
+    repo, messages, metadata, tracked = _real_tree(tmp_path, prompts=REAL_PROMPTS[1:])
+    _fake_subprocess(monkeypatch, repo.as_posix(), messages, metadata, tracked, [])
+    assert dep.main(["--expect", "pseudolife-stdio", "--", "cargo", "check", "--locked"]) == 1
+    err = capsys.readouterr().err
+    assert err.count("FAIL") == 1 and REAL_PROMPTS[0] in err
+    assert "delete the entry" in err and "beside the code" in err
 
 
 @pytest.mark.parametrize("argv, cwd", [(["--cwd", "rust"], "rust"), ([], ".")], ids=["cwd", "default"])

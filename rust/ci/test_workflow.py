@@ -185,7 +185,7 @@ PARITY_CHECKS = {
     "Check CI coverage contract": "eval",
     "Compare sent YAML startup with PyYAML": "cli",
     "Offline embedding golden and mutant row": "eval",
-    "Offline W2-D search harness regressions": "eval",
+    "Config knob golden": "eval",
     "CLI differential harness": "cli",
     "CLI updater transaction harness part 2": "cli-store",
     "Prepare disposable PostgreSQL for CLI lease row": "cli*",
@@ -449,13 +449,10 @@ def check_executable_coverage(jobs):
     assert 'PSEUDOLIFE_SENT_YAML_BIN' in sent_yaml["run"]
     assert 'rust/target/release/pseudolife-stdio' in sent_yaml["run"]
     assert not any(words[0] == "cargo" for words in commands(sent_yaml["run"]))
-    search = parity["Offline W2-D search harness regressions"]
-    require_command(commands(search["run"]), ("python", "-m", "pytest"),
-                    ("rust/daemon/harness/test_w2d_controls.py",
-                     "rust/daemon/harness/test_w2d_namespace.py",
-                     "rust/daemon/harness/test_w2d_recent.py",
-                     "rust/daemon/harness/test_config_knobs_golden.py"), PYTEST_FILTERS)
-    assert search["timeout-minutes"] == 1
+    knobs = parity["Config knob golden"]
+    require_command(commands(knobs["run"]), ("python", "-m", "pytest"),
+                    ("rust/daemon/harness/test_config_knobs_golden.py",), PYTEST_FILTERS)
+    assert knobs["timeout-minutes"] == 1
     # The mail, hook, episode and update rows replay their goldens in the
     # required cli shard, and so do lease and lease_operator.
     row_commands(commands(parity["CLI differential harness"]["run"]), ("mail", "hook", "episode", "update"), True)
@@ -791,6 +788,17 @@ def test_shards_cover_both_systems_and_build_once():
     fixture_steps = {step.get("name"): step for step in fixtures["steps"]}
     require_command(commands(fixture_steps["Build the daemon storage test executable"]["run"]),
                     ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--test-bin-out",))
+    # The client's executable, for its database tests (#2504), travels in the
+    # same artifact under the name startup_ci.py part 2 looks for.
+    client = fixture_steps["Build the client library test executable"]
+    assert client["if"] == "runner.os == 'Linux'"
+    require_command(commands(client["run"]),
+                    ("python", "rust/daemon/harness/schema_ci.py", "--build-only"), ("--client", "--test-bin-out"))
+    source = (ROOT / "rust/daemon/harness/database_tests.py").read_text(encoding="utf-8")
+    name = re.search(r'^CLIENT_TEST_BIN = "([\w-]+)"$', source, re.M)[1]
+    assert f"-Destination 'rust/target/storage-test/{name}'" in client["run"]
+    assert f"rust/target/storage-test/{name}" in fixture_steps[
+        "Retain daemon storage test executable"]["with"]["path"].split()
     # No job builds, keeps or fetches the debug bind fixture any more: no
     # step names its artifact, and outside the Rust job (whose PR precheck
     # runs its own debug build) none reads or writes rust/target/debug.
@@ -1790,7 +1798,7 @@ def test_daemon_artifact_retains_both_harness_features(monkeypatch, features):
 
 
 @pytest.mark.parametrize("name, old, new", [
-    ("Offline W2-D search harness regressions", "--junitxml", "--durations=10 --junitxml"),
+    ("Config knob golden", "--junitxml", "--durations=10 --junitxml"),
     ("CLI differential harness", "--row episode", "--row episode --row audit"),
 ])
 def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
@@ -1871,9 +1879,7 @@ def test_coverage_contract_allows_additions(monkeypatch, name, old, new):
     ("Offline embedding golden and mutant row", "--fixture", ""),
     ("Offline embedding golden and mutant row", "--golden", "--record"),
     ("Offline embedding golden and mutant row", "rust/daemon/harness/test_embedding.py", ""),
-    ("Offline W2-D search harness regressions", "rust/daemon/harness/test_w2d_controls.py", ""),
-    ("Offline W2-D search harness regressions", "rust/daemon/harness/test_w2d_namespace.py", ""),
-    ("Offline W2-D search harness regressions", "rust/daemon/harness/test_config_knobs_golden.py", ""),
+    ("Config knob golden", "rust/daemon/harness/test_config_knobs_golden.py", ""),
     ("CLI W1-C golden harness", "$rows = @(${{ matrix.w1c_rows }})", "$rows = @('move')"),
     ("CLI W1-C golden harness", "python rust/cli_harness @golden",
      "# python rust/cli_harness @golden"),
@@ -2098,12 +2104,18 @@ function python {
         expected_terminals.append("rust/cli_harness/test_pair_terminal.py")
     if "maintainer_setup" in rows:
         expected_terminals.append("rust/cli_harness/test_maintainer_setup_terminal.py")
+    # The kept audit and backup cases run after them, in their own process.
+    kept = "rust/cli_harness/test_kept_cases.py"
+    run_kept = [call for call in terminals if kept in call]
+    assert len(run_kept) == int("maintainer_setup" in rows and not windows)
+    assert not run_kept or terminals[-1] is run_kept[0]
+    terminals = [call for call in terminals if kept not in call]
     assert [call[3] for call in terminals] == expected_terminals
     if "maintainer_setup" in rows:
         for required in ("test_operator_transport.py", "test_audit_stats.py",
                          "test_maintainer_setup_native.py", "test_audit_native.py"):
             assert f"rust/cli_harness/{required}" in terminals[-1]
-    calls = [call for call in calls if call not in terminals]
+    calls = [call for call in calls if call not in terminals + run_kept]
     # One golden pass over every row of the shard; no live pass since the
     # Python freeze (14 November 2026).
     assert len(calls) == 1
@@ -2113,17 +2125,36 @@ function python {
     assert call[call.index("--candidate") + 1] == "fixture-candidate"
 
 
-def test_w1c_guard_rejects_dropping_native_audit_tests(tmp_path, monkeypatch):
+def test_the_clean_exit_step_runs_in_the_linux_cli_store_shard():
+    steps = workflow()["jobs"]["parity-checks"]["steps"]
+    index = {step.get("id") or step.get("name"): number for number, step in enumerate(steps)}
+    step = steps[index["Daemon clean-exit checks"]]
+    for part in ("matrix.suite == 'cli-store'", "runner.os == 'Linux'", "steps.shard_setup.outcome == 'success'",
+                 "steps.cli_postgres.outcome == 'success'"):
+        assert part in step["if"]
+    assert index["shard_setup"] < index["cli_postgres"] < index["Daemon clean-exit checks"]
+    source = (ROOT / "rust/daemon/harness/test_clean_exit_ci.py").read_text(encoding="utf-8")
+    assert [name for name in step["env"]] == ["PL_CLEAN_EXIT_DAEMON"] and 'DAEMON_ENV = "PL_CLEAN_EXIT_DAEMON"' in source
+    # Its PostgreSQL also serves the harness's own database checks, which may not skip here.
+    assert ("python -m pytest -q -p no:cacheprovider --require-databases rust/daemon/harness/test_clean_exit_ci.py "
+            "rust/daemon/harness/test_scenario_fixtures.py ") in step["run"]
+    # The step's daemon is the one with the deliberate breaks compiled in.
+    build = next(s for s in workflow()["jobs"]["candidate-harness"]["steps"]
+                 if "-p pseudolife-daemon --bins --features mutants" in s.get("run", ""))
+    assert build
+
+
+@pytest.mark.parametrize("path", ["rust/cli_harness/test_audit_native.py", "rust/cli_harness/test_kept_cases.py"])
+def test_w1c_guard_rejects_dropping_native_audit_tests(tmp_path, monkeypatch, path):
     changed = copy.deepcopy(workflow())
     job = changed["jobs"]["parity-checks"]
     step = next(s for s in job["steps"] if s.get("name") == "CLI W1-C golden harness")
-    path = "rust/cli_harness/test_audit_native.py"
     assert path in step["run"]
     step["run"] = step["run"].replace(path, "")
     suite = next(s["suite"] for s in job["strategy"]["matrix"]["include"]
                  if "'maintainer_setup'" in s.get("w1c_rows", ""))
     monkeypatch.setattr(__import__(__name__, fromlist=["workflow"]), "workflow", lambda: changed)
-    with pytest.raises(AssertionError, match="test_audit_native.py"):
+    with pytest.raises(AssertionError):
         test_w1c_powershell_replays_every_row_of_its_shard(tmp_path, suite, False)
 
 
@@ -2221,7 +2252,7 @@ def test_binaryless_harness_units_run_on_both_platforms():
                      "rust/daemon/harness/test_startup_ci.py",
                      "rust/daemon/harness/test_startup_parts.py",
                      "rust/daemon/harness/test_w2d_rerank_check.py",
-                     "rust/daemon/harness/test_w2d_trace_compare.py",
+                     "rust/daemon/harness/test_mcp_search_explain.py",
                      "rust/cli_harness/test_update_row.py",
                      "rust/cli_harness/test_console_browser.py",
                      # The harness's offline self-test and recording checks

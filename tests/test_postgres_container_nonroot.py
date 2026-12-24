@@ -41,12 +41,6 @@ def test_postgres_healthcheck_bypasses_the_perl_wrapper(path):
     assert _pg(path)["healthcheck"]["test"] == ["CMD-SHELL", HEALTHCHECK]
 
 
-def test_mirror_postgres_healthcheck_bypasses_the_perl_wrapper():
-    text = (ROOT / "ops/docker-compose.rust-mirror.yml").read_text(encoding="utf-8")
-    test = yaml.safe_load(text)["services"]["mirror-pg"]["healthcheck"]["test"]
-    assert test[1].startswith("exec /usr/lib/postgresql/$$PG_MAJOR/bin/pg_isready ")
-
-
 def test_image_replaces_gosu_with_a_setpriv_shim_and_prefers_real_clients():
     dockerfile = (ROOT / "ops/Dockerfile.pg").read_text(encoding="utf-8")
     assert "rm -f /usr/local/bin/gosu" in dockerfile

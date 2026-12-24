@@ -125,7 +125,7 @@ CENSUS_SUBJECT = "Regenerate producer census and CI metadata for this batch"
 # engine (rust/conftest.py, rust/daemon/harness/database_gate.py), so a
 # skipped database case cannot pass unseen.
 # Harness unit tests that other jobs' pytest steps run (the background
-# pruning, W2-D controls and recall-llm wiring tests) are here too, so a
+# pruning tests) are here too, so a
 # harness change cannot reach a batch without them running locally; every
 # path here is still one a CI pytest step names (a test pins that too).
 RUST_HARNESS = (
@@ -135,23 +135,17 @@ RUST_HARNESS = (
     "rust/daemon/harness/board/test_norm.py", "rust/daemon/harness/board/test_run.py",
     "rust/daemon/harness/board/test_boundary.py",
     "rust/daemon/harness/board/test_lease_recovery.py",
-    "rust/daemon/harness/board/test_maintainer_rollback.py", "rust/daemon/harness/board/test_base_delta.py",
-    "rust/daemon/harness/test_pgdisposable_slices.py", "rust/daemon/harness/test_w2e_judge_settle.py",
-    "rust/daemon/harness/test_real_bank_timer_env.py",
-    "rust/daemon/harness/test_w2e_real_bank_expects.py",
-    "rust/daemon/harness/mirror/test_seed.py", "rust/daemon/harness/mirror/test_forced.py",
-    "rust/daemon/harness/mirror/test_base_delta.py",
-    "rust/daemon/harness/test_dbstate_real_bank.py",
-    "rust/daemon/harness/mirror/test_seed_keys.py",
-    "rust/daemon/harness/mirror/test_real_base_routes.py",
-    "rust/daemon/harness/test_w2e_recall_llm.py",
-    "rust/daemon/harness/test_background_harness.py", "rust/daemon/harness/test_w2d_controls.py",
+    "rust/daemon/harness/board/test_maintainer_rollback.py",
+    "rust/daemon/harness/test_pgdisposable_slices.py",
+    "rust/daemon/harness/test_w2e_expects.py", "rust/daemon/harness/test_dbstate_event_scores.py",
+    "rust/daemon/harness/test_profile_bank_copy.py", "rust/daemon/harness/test_mcp_search_explain.py",
+    "rust/daemon/harness/test_background_harness.py", "rust/daemon/harness/test_scenario_fixtures.py",
     "rust/daemon/harness/test_json_fidelity.py",
     "rust/daemon/harness/test_schema_clocks.py", "rust/daemon/harness/test_schema_generation.py",
     "rust/daemon/harness/test_schema_guards.py",
     "rust/daemon/harness/test_startup_ci.py", "rust/daemon/harness/test_startup_parts.py",
     "rust/daemon/harness/test_w2d_rerank_check.py",
-    "rust/daemon/harness/test_w2d_trace_compare.py", "rust/cli_harness/test_update_row.py",
+    "rust/cli_harness/test_update_row.py",
     "rust/cli_harness/test_cli_harness.py",
     "rust/cli_harness/test_console_browser.py",
     "rust/ci",
@@ -1434,9 +1428,9 @@ def _changes_release_version(base: str, head: str) -> bool:
 
 
 def _fragments(rev: str) -> set[str]:
-    """The changelog fragments at `rev`: changelog.d/*.md but its README, as
-    ops/assemble_changelog.py folds them."""
-    listed = git("ls-tree", "-z", "--name-only", rev, f"{CHANGELOG_FRAGMENTS}/", check=False)
+    """The changelog fragments at `rev` (a commit or a tree): changelog.d/*.md
+    but its README, as ops/assemble_changelog.py folds them."""
+    listed = git("ls-tree", "-z", "--name-only", rev, f"{CHANGELOG_FRAGMENTS}/")
     return {path for path in listed.stdout.split("\0")
             if path.endswith(".md") and path != f"{CHANGELOG_FRAGMENTS}/README.md"}
 
@@ -1447,21 +1441,36 @@ def _is_release_cut(base_sha: str, m: Member) -> bool:
     return common.returncode == 0 and _changes_release_version(common.stdout.strip(), m.sha)
 
 
-def _unfolded_reason(base_sha: str, fork: str, m: Member) -> str | None:
-    """Why a release cut forked at ``fork`` may not merge onto ``base_sha``:
-    the merge would leave changelog fragments unfolded."""
-    at_base, at_fork, at_cut = _fragments(base_sha), _fragments(fork), _fragments(m.sha)
-    # What the merge keeps: master's fragments the cut did not fold, and any
-    # the cut adds.
-    unfolded = sorted((at_base - (at_fork - at_cut)) | (at_cut - at_fork))
+def _unfolded_reason(base_sha: str, m: Member, stack: StackParent | None = None) -> str | None:
+    """Why a release cut may not merge onto ``base_sha``: the merge would
+    leave changelog fragments unfolded. ``stack`` is the open batch whose
+    head ``base_sha`` is, in a stacked build.
+
+    Read from the tree the merge writes, never worked out from one fork
+    point: a cut and an open batch that each merged the same pull requests
+    have several merge bases, and a fragment missing from the one git names
+    looked as if it had landed after the fold (#2544)."""
+    merged = git("merge-tree", "--write-tree", "--name-only", "--no-messages", base_sha, m.sha, check=False)
+    lines = merged.stdout.splitlines()
+    # Exit 1 is a conflict: git still writes a tree, and it holds a fragment
+    # the cut folded and the base changed.
+    if merged.returncode not in (0, 1) or not lines:
+        raise Refusal(f"cannot tell which changelog fragments release cut #{m.number} leaves unfolded: "
+                      f"`git merge-tree` of {base_sha[:12]} and {m.sha[:12]} exited {merged.returncode} "
+                      f"({merged.stderr.strip() or 'no tree'})")
+    unfolded = sorted(_fragments(lines[0]))
     if not unfolded:
         return None
-    return (f"it is a release cut, but merging it onto {BASE} leaves "
+    onto = f"the open batch #{stack.number}" if stack else BASE
+    # A fact this build has checked (_open_stack_parent), not advice: which
+    # fragment came from where is not worked out.
+    fact = f". The open batch #{stack.number} had not landed on {BASE} when this build began" if stack else ""
+    return (f"it is a release cut, but merging it onto {onto} leaves "
             f"{len(unfolded)} changelog fragment(s) unfolded "
             f"({', '.join(unfolded[:3])}{', ...' if len(unfolded) > 3 else ''}), "
             "so the release would ship changes its notes do not describe; merge "
             f"{BASE} forward, run `python ops/assemble_changelog.py` again, "
-            "rerun the cut's pinned tests, then re-apply the label")
+            f"rerun the cut's pinned tests, then re-apply the label{fact}")
 
 
 def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None = None) -> list[Member]:
@@ -1495,7 +1504,7 @@ def _release_cut_alone(plan: Plan, members: list[Member], refused: dict | None =
         # cannot run on a member this cut defers does not stop it.
         if _hygiene_verdict(plan, m):
             continue
-        reason = _unfolded_reason(plan.base_sha, base, m)
+        reason = _unfolded_reason(plan.base_sha, m, plan.stacked_parent)
         if reason:
             plan.dropped.append(Dropped(m, reason))
             print(f"  dropped #{m.number}: {reason}")
@@ -2527,7 +2536,8 @@ def _carried_reason(freeze, carried: list[int]) -> str:
             "an exception")
 
 
-def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str]:
+def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass,
+                stack: StackParent | None = None) -> list[str]:
     """What would still refuse a member that sits this batch out as not
     ready, once it is: the checks `_merge_members` runs only after
     readiness, judged against master alone. Without this, a pending replay
@@ -2547,7 +2557,7 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str
         reasons.append(_carried_reason(freeze, carried))
         judged = True
     if _is_release_cut(base_sha, m):
-        unfolded = _unfolded_reason(base_sha, _out("merge-base", base_sha, m.sha), m)
+        unfolded = _unfolded_reason(base_sha, m, stack)
         if unfolded:
             reasons.append(unfolded)
     try:
@@ -2578,11 +2588,12 @@ def _once_ready(base_sha: str, m: Member, freeze, prepass: _Prepass) -> list[str
     return list(dict.fromkeys(reasons))
 
 
-def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]], freeze, prepass: _Prepass) -> None:
+def _report_once_ready(base_sha: str, waiting: list[tuple[Member, str]], freeze, prepass: _Prepass,
+                       stack: StackParent | None = None) -> None:
     """Report only: it never refuses, so a build it follows stands as built."""
     for m, _ in waiting:
         try:
-            later = _once_ready(base_sha, m, freeze, prepass)
+            later = _once_ready(base_sha, m, freeze, prepass, stack)
         except Refusal as error:
             later = [f"it could not be judged further ({error})"]
         print(f"  #{m.number}, once ready: " + ("nothing else refuses it" if not later else
@@ -5213,11 +5224,13 @@ def build(args: argparse.Namespace) -> int:
         _require_merged_stack_parent(source, master, _stack_parent_view(source.stacked_parent.number))
     open_prs = _open_batches()
     parent = _open_stack_parent(open_prs, master) if args.stacked else None
+    stack = None
     if parent:
         if _out("rev-parse", "HEAD") != master:
             raise Refusal(f"HEAD is not {REMOTE}/{BASE}; switch the second worktree to "
                           f"`git switch --detach {REMOTE}/{BASE}` and retry --stacked")
         base_sha = parent.head
+        stack = StackParent(parent.pr, parent.branch, master)
     elif open_prs:
         raise Refusal("a batch is already open: " + ", ".join(
             f"#{n} ({name})" for n, name, _, _ in open_prs)
@@ -5256,13 +5269,12 @@ def build(args: argparse.Namespace) -> int:
             except Refusal as error:
                 print(f"  (what would refuse them once ready could not be judged: {error})")
             else:
-                _report_once_ready(base_sha, waiting, freeze, prepass)
+                _report_once_ready(base_sha, waiting, freeze, prepass, stack)
         return 0
     n = max(_used_numbers(args.date, stacked=bool(parent)), default=0) + 1
     prefix = STACKED_PREFIX if parent else PREFIX
     plan = Plan(branch=f"{prefix}{args.date}-batch-{n}", base_sha=base_sha, label=args.label)
-    if parent:
-        plan.stacked_parent = StackParent(parent.pr, parent.branch, master)
+    plan.stacked_parent = stack
     print(f"{'[dry run] ' if args.dry_run else ''}building {plan.branch} "
           f"from {parent.branch if parent else f'{REMOTE}/{BASE}'} {base_sha[:12]}")
     if args.dry_run:
@@ -5306,7 +5318,7 @@ def build(args: argparse.Namespace) -> int:
     for d in plan.dropped:
         print(f"  left out #{d.member.number}: {d.reason}")
     if waiting and judged:
-        _report_once_ready(base_sha, waiting, *judged)
+        _report_once_ready(base_sha, waiting, *judged, stack)
     if len(plan.merged) < MIN_MEMBERS:
         merged = ", ".join(f"#{m.number}" for m in plan.merged) or "none"
         print(f"{merged} merged cleanly; no batch built.")

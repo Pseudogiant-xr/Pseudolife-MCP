@@ -3,6 +3,7 @@
 //! (`codex_connection.installer_credential_valid`) uses a no-redirect opener
 //! that honours environment proxies. HTTPS uses system trust.
 use super::pyjson::{self, J};
+use crate::bank_store::TokenFor;
 use std::time::Duration;
 
 /// `pair_cli.MAX_RESPONSE_BYTES`.
@@ -151,7 +152,8 @@ pub(super) async fn post_pair(url: &str, body: &str) -> Result<(u16, Option<pyjs
 
 /// `codex_connection.installer_credential_valid(url, token)`: a 200 to an
 /// authenticated `GET /api/episodes?limit=1`, without following redirects.
-pub(super) async fn credential_valid(url: &str, token: &str) -> bool {
+pub(super) async fn credential_valid(pair: &TokenFor) -> bool {
+    let (url, token) = (pair.url(), pair.token());
     let Some(client) = client(url, Duration::from_secs(3), true) else {
         return false;
     };
@@ -202,7 +204,8 @@ mod tests {
             }
             requests
         });
-        let valid = credential_valid(&format!("http://{address}"), "fixture-token").await;
+        let pair = crate::bank_store::given(&format!("http://{address}"), "fixture-token");
+        let valid = credential_valid(&pair).await;
         finished.send(()).unwrap();
         let requests = server.await.unwrap();
         assert!(!valid, "a redirect must not validate a credential");

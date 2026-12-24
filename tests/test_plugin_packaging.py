@@ -684,6 +684,26 @@ def test_memory_loop_block_explains_replacement_currency():
     assert "`current: false`" in text and "search again" in text
 
 
+def test_example_host_rules_fit_what_the_daemon_serves():
+    """``session_hook.rs`` serves an install's ``hook-instructions.md`` in
+    whole paragraphs up to a byte limit and leaves out each one that does not
+    fit. The example promises to be served whole, and hosts copy it as it is,
+    so it is measured here as the daemon measures it: stripped paragraphs,
+    joined by one blank line, in UTF-8 bytes. The limit is read from both
+    places that serve the file (session start and compaction)."""
+    source = (ROOT / "rust" / "daemon" / "src" / "session_hook.rs").read_text(encoding="utf-8")
+    limits = [int(n.replace("_", "")) for n in
+              re.findall(r"\b(\d[\d_]*)\.min\((?:remaining\(&parts\)|room\b)", source)]
+    calls = re.findall(r"(?<!fn )\bbounded_custom_instructions\(", source)
+    assert len(limits) == len(calls) == 2, (limits, calls)
+    assert len(set(limits)) == 1, limits
+    text = (ROOT / "examples/hook-instructions.md").read_text(encoding="utf-8")
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", text.strip())]
+    size = len("\n\n".join(b for b in blocks if b).encode("utf-8"))
+    assert size < limits[0], f"{size} bytes; the daemon serves {limits[0]} and drops whole paragraphs"
+    assert f"under {limits[0]:,} bytes" in text
+
+
 # Host-shaped vocabulary that belongs in a per-install hook-instructions.md,
 # never in the served core (2026-09-27 review: a research lab, an agency, a
 # data team and a solo developer must all read the check-in naturally).

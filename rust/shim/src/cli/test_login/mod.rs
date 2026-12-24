@@ -14,7 +14,6 @@ use std::{
     cell::Cell,
     collections::HashMap,
     ffi::OsString,
-    fmt::Write as _,
     io::{self, Write},
     path::{Path, PathBuf},
     process::ExitCode,
@@ -123,28 +122,7 @@ fn py_json(value: &Value, out: &mut String) {
         Value::Null => out.push_str("null"),
         Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
         Value::Number(number) => out.push_str(&number.to_string()),
-        Value::String(text) => {
-            out.push('"');
-            for c in text.chars() {
-                match c {
-                    '"' => out.push_str("\\\""),
-                    '\\' => out.push_str("\\\\"),
-                    '\n' => out.push_str("\\n"),
-                    '\r' => out.push_str("\\r"),
-                    '\t' => out.push_str("\\t"),
-                    '\u{8}' => out.push_str("\\b"),
-                    '\u{c}' => out.push_str("\\f"),
-                    ' '..='~' => out.push(c),
-                    _ => {
-                        let mut units = [0u16; 2];
-                        for unit in c.encode_utf16(&mut units) {
-                            let _ = write!(out, "\\u{unit:04x}");
-                        }
-                    }
-                }
-            }
-            out.push('"');
-        }
+        Value::String(text) => crate::pytext::json_str(out, text, true),
         Value::Array(items) => {
             out.push('[');
             for (index, item) in items.iter().enumerate() {
@@ -161,7 +139,7 @@ fn py_json(value: &Value, out: &mut String) {
                 if index > 0 {
                     out.push_str(", ");
                 }
-                py_json(&Value::String(key.clone()), out);
+                crate::pytext::json_str(out, key, true);
                 out.push_str(": ");
                 py_json(item, out);
             }

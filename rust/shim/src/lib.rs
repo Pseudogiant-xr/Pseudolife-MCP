@@ -4,6 +4,8 @@
 #[cfg(test)]
 extern crate self as pseudolife_stdio;
 
+pub mod bank_address;
+pub mod bank_store;
 pub mod board;
 pub mod cache;
 pub mod cli;
@@ -24,6 +26,7 @@ pub mod maintainer_sent;
 mod owned_transport;
 pub mod pg;
 pub mod private_path;
+mod pytext;
 mod raw_http;
 mod recovery;
 pub mod runtime;

@@ -1,8 +1,6 @@
 """MCP explain projection with the offline embedding fixture.
 
-Real-model ranking, cortex projection and retrieval-event writes are also
-compared by w2d_search.py's mcp-search-explain scenario. This small bank
-pins the complete structured trace for portable golden replay.
+This small bank pins the complete structured trace for portable golden replay.
 """
 
 import json
@@ -71,7 +69,7 @@ def register(harness):
                     assert row["created_at"] <= served_at <= end
             clocks = {**harness.DB_NONDETERMINISTIC,
                       ("retrieval_events", "created_at"): "clock: per retrieval event"}
-            return harness.dbstate.normalize(state, clocks, before, windows=self.clock_window(side))
+            return harness.dbstate.normalize(state, clocks, before)
 
         def timeline(self, procs, holders):
             sessions = {side: Session(proc.port, harness.T_DEFAULT) for side, proc in procs.items()}

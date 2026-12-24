@@ -1500,3 +1500,6 @@ async fn a_judge_merge_accept_keeps_the_folded_entitys_review_rows() {
 async fn a_deep_exact_merge_keeps_the_folded_entitys_review_rows() {
     run(Caller::Deep, "dpx").await;
 }
+
+#[path = "judge_votes_tests.rs"]
+mod votes;

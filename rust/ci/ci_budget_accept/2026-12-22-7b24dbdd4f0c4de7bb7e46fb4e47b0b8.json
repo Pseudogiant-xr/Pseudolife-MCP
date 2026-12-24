@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "rust.yml",
+  "job": "parity-checks",
+  "before": "fa11b84c551362b1",
+  "fingerprint": "40d3542c66db518d",
+  "reason": "The eval shard's step 'Offline W2-D search harness regressions' loses its four search test files, which tested scenarios that can no longer run, and is renamed 'Config knob golden' for the one file left. No other step of any shard changes, so no shard gets slower."
+}

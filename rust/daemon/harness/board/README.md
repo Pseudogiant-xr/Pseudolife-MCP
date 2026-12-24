@@ -136,10 +136,6 @@ baseline at `32fc652c6`. The archive has no regeneration path. Edit it only
 with a stated reason. The board runner tests read each input and decision;
 the Rust wake test checks the same archive against the implementation.
 
-`test_base_delta.py` seeds its disposable base with the daemon's committed
-base DDL and three fixture audit rows. Copied banks start from that schema
-and chain when the tests compare base deltas.
-
 `board.boundary` runs the board's `#[ignore]` Cargo tests that need a real
 PostgreSQL, by named selection (`SELECTIONS` in `boundary.py`; one flag per
 selection, `--select NAME ...`, or `--ci` for every selection CI runs). Each
@@ -169,6 +165,12 @@ grants `settle` makes. `--conductor-reminder` runs the per-prompt
 conductor reminder through the hook and SQL: who of eight recorded kinds of
 agent is told, and that a disabled board, a denied principal and a caller
 without a bearer tell no one.
+`--lease-recovery`, `--wake-order` and `--signed-actions` replace the
+scenarios of `lease_recovery.py`, `conductor_wake.py`, `maintainer.py` and
+`maintainer_refusals.py` that no Rust test covered (#2547): who a lease
+passes to after a missed turn, which ring a session is handed first and whose
+allowance it spends, and the maintainer's actions through the HTTP routes,
+signed by a software passkey. Each test names its scenario.
 
 The server is the Linux dev boxes' test PostgreSQL on 127.0.0.1:5434, or,
 with `--ci-fixture`, the loopback server a GitHub Actions job started for

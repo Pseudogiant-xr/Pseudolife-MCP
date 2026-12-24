@@ -575,7 +575,7 @@ class Scenario:
         return []
 
     def normalize_db(self, state: dict, before: dict, side: str) -> dict:
-        return dbstate.normalize(state, DB_NONDETERMINISTIC, before, windows=self.clock_window(side))
+        return dbstate.normalize(state, DB_NONDETERMINISTIC, before)
 
     def snapshot_db(self, dsn: str) -> dict:
         return dbstate.dump(dsn)
@@ -874,7 +874,7 @@ class Pairing(Scenario):
         if table and prior:
             at = table["columns"].index("paired_at")
             was = {json.dumps(r[0]): r[at]
-                   for r in dbstate.prior_rows(before, "public.principals", table["rows"])}
+                   for r in dbstate.prior_rows(before, "public.principals")}
             for row in table["rows"]:
                 value = row[at]
                 if was.get(json.dumps(row[0])) is None and isinstance(value, (int, float)) \
@@ -1017,15 +1017,6 @@ class Reaper(Scenario):
 
     def __init__(self):
         self.env = {"PSEUDOLIFE_SESSION_REAP_SECONDS": "5"}
-        if os.environ.get("PL_HARNESS_BASE_DATABASE"):
-            # Its 5 s tick, which overrides real_bank_env's, also closed a
-            # genuinely idle real session, whose session-end dream Rust
-            # finished before the stop and Python's was killed at. The
-            # scenario seeds no session, so only the init retry is tested.
-            # Ten years, not a day: idle is measured from now, so any value
-            # below the seed's age reaps the real open sessions again (the
-            # forced runs' seed was a backup about 4 days old, 2026-11-10).
-            self.env["PSEUDOLIFE_SESSION_IDLE_SECONDS"] = "315360000"
 
     def timeline(self, procs, holders):
         time.sleep(110)  # failures near 0, 5, 15, 35, 75 s: the fifth arms 60 s; warmup stops
@@ -1178,9 +1169,6 @@ class SeededBank(Scenario):
     name = "seeded"
 
     def __init__(self):
-        if pg.base_database() is not None:
-            raise ValueError("seeded uses fixed continuum rows and requires an empty template; "
-                             "unset PL_HARNESS_BASE_DATABASE for this scenario")
         self.env = {"PSEUDOLIFE_MCP_TOKEN": T_DEFAULT}
 
     def prepare_template(self, dsn: str) -> None:
@@ -1737,27 +1725,10 @@ def rust_env(extra: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def real_bank_env() -> dict[str, str]:
-    """On a copy of a real bank (PL_HARNESS_BASE_DATABASE), the daemons'
-    background timers are put out of reach. Their ticks come one interval
-    after each daemon starts, not at any step, and on a real copy they did
-    work inside one arm's dumps and not the other's (forced run 8eb08c214,
-    daemon box, 2026-11-09):
-    - the idle-session reaper (300 s) closed real idle sessions and empty
-      roots on Rust's arm only;
-    - Python's autosave (30 s) re-saved still-dirty cortex slots, each save
-      re-inserting the slot's rows, so its facts_id_seq ran one ahead.
-    A scenario that drives either timer sets its own interval, which wins."""
-    if not os.environ.get("PL_HARNESS_BASE_DATABASE"):
-        return {}
-    return {"PSEUDOLIFE_SESSION_REAP_SECONDS": "86400", "PSEUDOLIFE_MCP_AUTOSAVE_SECONDS": "86400"}
-
-
 def common_env(scn: Scenario, dsn: str) -> dict[str, str]:
     env = {"PSEUDOLIFE_RELEASE_CHECK": "0", "PSEUDOLIFE_PLUGIN_DIR": str(REPO / "plugin")}
     if dsn:
         env["PSEUDOLIFE_MCP_DATABASE_URL"] = dsn
-    env.update(real_bank_env())
     env.update(scn.env)
     return env
 
@@ -2128,7 +2099,7 @@ def scrub_declared_rows(state: dict, before: dict) -> dict:
             continue
         identity = t["columns"].index("key" if table == "meta" else "id")
         old = {json.dumps(r[identity], sort_keys=True)
-               for r in dbstate.prior_rows(before, f"public.{table}", t["rows"])}
+               for r in dbstate.prior_rows(before, f"public.{table}")}
         new = [r for r in t["rows"] if json.dumps(r[identity], sort_keys=True) not in old]
         if kind == "warmup":
             # The oracle warmup runs search("warmup probe") once. A row alone
@@ -2497,8 +2468,6 @@ def main() -> int:
 def rescrub_goldens() -> None:
     """Apply golden_scrub to committed goldens in place (no re-record)."""
     for path in sorted(GOLDENS.glob("*.json")):
-        if path.name == "routes.json":
-            continue
         data = golden_scrub(json.loads(path.read_text(encoding="utf-8")))
         data.setdefault("normalizers", {})["golden"] = "golden_scrub in run.py"
         text = json.dumps(data, indent=1, sort_keys=True) + "\n"

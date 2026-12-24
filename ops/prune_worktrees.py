@@ -197,10 +197,12 @@ class Scan:
     first_file: str | None = None
 
 
-def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False) -> Scan:
+def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False,
+         seen: dict[str, tuple] | None = None) -> Scan:
     """One lstat walk (never following a link): size, newest mtime, and
     every symlink, reparse point or mount point. Any OSError fails closed.
-    With ``arrival``, an entry's arrival time counts as a write too."""
+    With ``arrival``, an entry's arrival time counts as a write too.
+    ``seen`` is filled with every entry under the root, for `first_change`."""
     out = Scan()
     base = _long(root)
     mounts = _mount_points() if sys.platform != "win32" else set()
@@ -248,6 +250,9 @@ def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False) -> S
                     continue
                 out.newest_dir = max(out.newest_dir, st.st_mtime,
                                      _arrival(st) if arrival else 0.0)
+                if seen is not None:
+                    # Not its time: a Windows listing can give a stale one.
+                    seen[rel] = ("dir",)
                 stack.append((rel, entry.path))
                 continue
             out.bytes += st.st_size
@@ -255,7 +260,24 @@ def scan(root: str, *, skip_mtime=lambda rel: False, arrival: bool = False) -> S
                 out.first_file = rel
             if not skip_mtime(rel):
                 out.newest = max(out.newest, st.st_mtime, _arrival(st) if arrival else 0.0)
+            if seen is not None:
+                seen[rel] = (stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns, st.st_ctime_ns)
     return out
+
+
+def first_change(before: dict[str, tuple], after: dict[str, tuple]) -> str | None:
+    """What differs between two walks of one tree, or None. No clock is
+    read: a copy can keep its files' old times and set its dir's time back
+    (``cp -a``, ``rsync -a``), and the file system's clock need not agree
+    with ``time.time()`` (it stands still between two ticks, and a network
+    or WSL drive has another one)."""
+    for rel, what in after.items():
+        if before.get(rel) != what:
+            return f"{rel} in it arrived or was written during the checks"
+    for rel in before:
+        if rel not in after:
+            return f"{rel} in it went away during the checks"
+    return None
 
 
 # --- git -------------------------------------------------------------------
@@ -521,7 +543,16 @@ def cargo_pins(places: list[str], exclude: list[str]) -> dict[str, str]:
 
 def list_processes() -> list[tuple[int, int, str]] | None:
     """(pid, ppid, command line) for every process, or None when this host
-    cannot list command lines."""
+    cannot list command lines or /proc hides other users' processes."""
+    return None if _others_hidden() else visible_processes()
+
+
+def _others_hidden() -> bool:
+    return os.path.isdir("/proc/self") and _proc_hides_others()
+
+
+def visible_processes() -> list[tuple[int, int, str]] | None:
+    """The processes this user can see, whether or not that is all of them."""
     try:
         if sys.platform == "win32":
             shell = shutil.which("pwsh") or shutil.which("powershell")
@@ -543,8 +574,6 @@ def list_processes() -> list[tuple[int, int, str]] | None:
                     out.append((int(parts[0]), int(parts[1]), parts[2]))
             return out or None
         if os.path.isdir("/proc/self"):
-            if _proc_hides_others():
-                return None             # other users' processes are invisible
             out = []
             for name in os.listdir("/proc"):
                 if not name.isdigit():
@@ -577,19 +606,28 @@ def list_processes() -> list[tuple[int, int, str]] | None:
 
 
 def _proc_hides_others() -> bool:
-    """True when /proc is mounted with hidepid, so a listing would show only
-    this user's processes and look like nobody else uses anything."""
+    """True unless /proc is known to show everyone's processes: mounted with
+    hidepid, a listing shows only this user's and looks like nobody else
+    uses anything. Every value but ``0`` and ``off`` counts as hiding, a
+    later kernel's too, and so does a mount list that does not say."""
+    mounts: dict[str, tuple[str, bool]] = {}         # id -> (parent id, hides)
     try:
-        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as fh:
+        with open(MOUNTINFO, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 fields = line.split()
-                if len(fields) > 4 and fields[4] == "/proc":
-                    opts = line.rsplit(" - ", 1)[-1]
-                    if re.search(r"hidepid=(1|2|invisible|noaccess)", opts):
-                        return True
+                if len(fields) > 5 and fields[4] == "/proc":
+                    # The mount's own options and, last on the line, the file
+                    # system's; never the source's free text between them.
+                    values = [value for option in f"{fields[5]},{fields[-1]}".split(",")
+                              for key, _, value in [option.partition("=")] if key == "hidepid"]
+                    mounts[fields[0]] = (fields[1], any(v not in ("0", "off") for v in values))
     except OSError:
-        pass
-    return False
+        # Only Linux has this file, and only Linux has hidepid.
+        return sys.platform.startswith("linux")
+    # One mounted over another has it as its parent; only the top one shows.
+    below = {parent for parent, _ in mounts.values()}
+    top = [hides for mount, (_, hides) in mounts.items() if mount not in below]
+    return not top or any(top)
 
 
 def _fold(text: str) -> str:
@@ -650,14 +688,17 @@ def evaluate_cache(path: str, *, grace_days: float | None, now: float,
     v.passed.append("no-reparse-points")
     if grace_days is None:
         procs = list_processes()
+        # A process that can be seen counts, also when others are hidden. (A
+        # query that failed is not asked again: it can take minutes.)
+        seen = procs if procs is not None or not _others_hidden() else visible_processes()
+        pid = process_naming(path, seen or [])
+        if pid is not None:
+            v.failure = f"in use by process {pid}"
+            return v
         if procs is None:
             v.note = "process check unavailable; skipped"
             v.passed.append("process-check-unavailable")
         else:
-            pid = process_naming(path, procs)
-            if pid is not None:
-                v.failure = f"in use by process {pid}"
-                return v
             v.passed.append("no-process-names-it")
     elif now - v.newest < grace_days * DAY:
         v.failure = (f"in grace period (last write {(now - v.newest) / DAY:.1f} days "
@@ -704,16 +745,18 @@ def _newest_dir_fresh(root: str) -> float:
     return newest
 
 
-def delete_cache(path: str, *, checked_at: float | None = None) -> str | None:
+def delete_cache(path: str, *, checked_at: float | None = None,
+                 seen: dict[str, tuple] | None = None) -> str | None:
     """Rename aside (fails atomically while cargo holds a file open on
     Windows), then delete. Returns an error text, or None.
 
-    With ``checked_at`` (when the last checks began), the process list is
-    taken just before the rename, and after it the aside copy is scanned
-    again: a file written since ``checked_at`` or a process using the copy
-    means something started there during the checks, and the copy is
-    renamed back and kept. If renaming back fails, nothing is deleted and
-    the error says where the copy is."""
+    With ``checked_at`` (when the last checks began) and ``seen`` (what
+    their walk found under ``path``), the process list is taken just before
+    the rename, and after it the aside copy is scanned again: an entry that
+    is not as the checks saw it, a file written since ``checked_at`` or a
+    process using the copy means something started there during the checks,
+    and the copy is renamed back and kept. If renaming back fails, nothing
+    is deleted and the error says where the copy is."""
     parent, name = os.path.split(os.path.abspath(path))
     trash = os.path.join(parent, f".{name}.retention-{os.getpid()}-{int(time.time())}")
     if checked_at is not None:
@@ -731,7 +774,8 @@ def delete_cache(path: str, *, checked_at: float | None = None) -> str | None:
     if checked_at is not None:
         procs = list_processes()
         _MOUNTS.clear()          # a bind mount made during the run must be seen
-        late = scan(trash)
+        now_there: dict[str, tuple] = {}
+        late = scan(trash, seen=now_there)
         try:
             root_moved = os.lstat(trash).st_mtime > before_root
         except OSError:
@@ -742,6 +786,7 @@ def delete_cache(path: str, *, checked_at: float | None = None) -> str | None:
         user = process_in(trash, procs) if procs is not None else -1
         why = (late.error and f"cannot scan it again ({late.error})"
                or (late.links and f"a link appeared ({late.links[0]})")
+               or first_change(seen or {}, now_there)
                or ((late.newest > checked_at or late.newest_dir > checked_at
                     or fresh_dirs > checked_at or root_moved)
                    and "a file or dir in it was written during the checks")
@@ -1249,7 +1294,10 @@ def process_in(path: str, procs) -> int | None:
 
 def evaluate_target(path: str, *, repo: str, main: str, grace_hours: float,
                     unowned_days: float, now: float, pins: dict[str, str],
-                    procs=None) -> Verdict:
+                    procs=None, seen: dict[str, tuple] | None = None) -> Verdict:
+    """``seen`` is filled with what this check's walk found, for
+    `delete_target`; only a check right before a delete asks for it, since
+    a listing of every candidate at once would not fit in memory."""
     v = Verdict("target", path)
     try:
         st = os.lstat(path)
@@ -1272,7 +1320,7 @@ def evaluate_target(path: str, *, repo: str, main: str, grace_hours: float,
             v.failure = f"pinned as target-dir by {cfg}"
             return v
     v.passed.append("not-pinned")
-    s = scan(path)
+    s = scan(path, seen=seen)
     # A dir created or emptied counts as a write, so a tree of empty dirs
     # is never idle for ever.
     v.bytes, v.newest = s.bytes, max(s.newest, s.newest_dir)
@@ -1358,22 +1406,35 @@ def evaluate_target(path: str, *, repo: str, main: str, grace_hours: float,
     return v
 
 
-def delete_target(path: str, *, checked_at: float | None = None) -> str | None:
+def delete_target(path: str, *, checked_at: float, seen: dict[str, tuple]) -> str | None:
     """Delete the entries cargo's layout explains; anything else stays.
-    Whole when nothing else is there (renamed aside first)."""
+    Whole when nothing else is there (renamed aside first). ``checked_at``
+    and ``seen`` are the last checks', as for `delete_cache`."""
     try:
         cargo, _profiles, foreign, _locks = target_layout(path)
     except OSError as exc:
         return f"in use or access denied, skipped: {exc.strerror or exc}"
     if not foreign:
-        return delete_cache(path, checked_at=checked_at)
+        return delete_cache(path, checked_at=checked_at, seen=seen)
+    # The layout was read after the checks: with something that arrived in
+    # between, it is not the target they judged, and a new file at the top
+    # makes its profile foreign, which nothing below would compare.
+    now_there: dict[str, tuple] = {}
+    again = scan(path, seen=now_there)
+    why = (again.error and f"cannot scan it again ({again.error})"
+           or (again.links and f"a link appeared ({again.links[0]})")
+           or first_change(seen, now_there))
+    if why:
+        return f"in use or access denied, skipped: {why}"
     # With foreign entries, cargo's markers stay: the dir remains a target
     # (with nothing of cargo's own left, a later sweep keeps it and names
     # the rest), and a delete that stopped part-way is finished later.
     dirs = [n for n in cargo if n not in CARGO_FILES]
     errors, deleted = [], 0
     for name in dirs:
-        err = delete_cache(os.path.join(path, name), checked_at=checked_at)
+        inside = {rel[len(name) + 1:]: what for rel, what in seen.items()
+                  if rel.startswith(name + "/")}
+        err = delete_cache(os.path.join(path, name), checked_at=checked_at, seen=inside)
         if err:
             errors.append(f"{name}: {err}")
         else:
@@ -2177,7 +2238,8 @@ def run_sweep(args, cfg: dict) -> int:
 
     procs = list_processes() if (target_norm or clone_norm or scratch_norm) else None
     if (target_norm or clone_norm or scratch_norm) and procs is None:
-        print("note: the process list cannot be read here, so no target is removed")
+        print("note: this host does not show every process (the list cannot be read, or /proc "
+              "is mounted with hidepid), so no target is removed")
     if target_norm and not pins:
         pins = current_pins()
     def borrowed() -> dict[str, str]:
@@ -2273,10 +2335,11 @@ def run_sweep(args, cfg: dict) -> int:
 
     def apply_marked(v: Verdict) -> tuple[Verdict, str]:
         checked_at = time.time()
+        seen: dict[str, tuple] = {}
         if v.kind == "target":
             again = evaluate_target(v.path, repo=repo, main=main, grace_hours=tgrace,
                                     unowned_days=unowned, now=time.time(), pins=current_pins(),
-                                    procs=list_processes())
+                                    procs=list_processes(), seen=seen)
         else:
             # Never: clone and scratch rows are list only.
             raise Refusal(f"a {v.kind} row reached the delete path")
@@ -2285,7 +2348,7 @@ def run_sweep(args, cfg: dict) -> int:
             return again, "keep"
         _c, _p, _f, lock_dirs = target_layout(v.path)
         with _BuildLocks(lock_dirs) as free:
-            err = (delete_target(v.path, checked_at=checked_at) if free else
+            err = (delete_target(v.path, checked_at=checked_at, seen=seen) if free else
                    "in use or access denied, skipped: a build took cargo's lock")
         if err and err.startswith("in use"):
             again.failure = err

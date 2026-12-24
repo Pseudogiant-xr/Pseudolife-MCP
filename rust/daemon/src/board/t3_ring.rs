@@ -325,7 +325,8 @@ pub fn held_by<'a>(
 
 /// `can_carry(executor, ring)` (§4.5): one predicate for claims, settle and
 /// receipts. With `timing` off it answers who can carry the ring at all,
-/// without the heartbeat and open-turn clauses.
+/// without the heartbeat and open-turn clauses. The originator carries only
+/// for a recipient that has [`t3::returned`]; an attached one always has.
 pub fn can_carry(
     exec: &Executor,
     ring: &Ring,
@@ -350,7 +351,7 @@ pub fn can_carry(
             .max(ring.retry_at.unwrap_or(f64::MIN));
         return now >= due;
     }
-    ring.origin.as_deref() == Some(exec.agent_id.as_str()) && !attached
+    ring.origin.as_deref() == Some(exec.agent_id.as_str()) && !attached && t3::returned(recipient)
 }
 
 /// A lapse the read applies (§4.5 "Lapses apply when read").
@@ -469,7 +470,7 @@ pub fn receipt(
             "last_activity".into(),
             super::canon::float_value(recipient.last_activity),
         );
-        if owner && ids {
+        if owner && ids && t3::returned(recipient) {
             m.insert(
                 "fallback".into(),
                 json!(format!("{text} {}", wake::HOST_FALLBACK_OWNER)),
@@ -478,8 +479,17 @@ pub fn receipt(
                 "fallback_paths".into(),
                 json!(wake::FALLBACK_PATHS_HOST_OWNER),
             );
-            m.insert("host_thread_id".into(), json!(recipient.host_thread_id));
-            m.insert("host_env".into(), json!(recipient.host_env));
+            // A superseded row keeps its ids only to name its thread's
+            // current session (#2478); a receipt names no route it lost.
+            let held = !super::succession::superseded(recipient);
+            m.insert(
+                "host_thread_id".into(),
+                json!(recipient.host_thread_id.as_ref().filter(|_| held)),
+            );
+            m.insert(
+                "host_env".into(),
+                json!(recipient.host_env.as_ref().filter(|_| held)),
+            );
         } else {
             m.insert(
                 "fallback".into(),
@@ -489,6 +499,15 @@ pub fn receipt(
         }
         m
     };
+    // After a restore the stored state is from before it, whatever it says:
+    // unread mail waits for the recipient's own session (#2576).
+    if !t3::returned(recipient)
+        && !ring.acknowledged
+        && ring.expires_at > now
+        && ring.state != "satisfied"
+    {
+        return no_path("host_unattended", wake::HOST_RESTORED, false);
+    }
     match ring.state.as_str() {
         "sent" => with("rung", "host_sent", NOTE_SENT),
         "spawning" => with("rung", "host_starting", NOTE_STARTING),
@@ -1328,7 +1347,11 @@ pub async fn report(
         });
     } else if report.state == "spawning" {
         let origin_fence = caller.agent_id != recipient.agent_id;
-        if ring.claim_generation != Some(recipient.host_generation) {
+        if !t3::returned(&recipient) {
+            ring.state = "pending".into();
+            ring.clear_claim();
+            outcome = Some("recipient_restored");
+        } else if ring.claim_generation != Some(recipient.host_generation) {
             ring.state = "pending".into();
             ring.clear_claim();
             outcome = Some("route_changed");
@@ -1440,7 +1463,7 @@ pub async fn gate(
     now: f64,
     events: &mut Vec<Event>,
 ) -> Result<Option<bool>> {
-    if !recipient.t3.ring_mode_t3 {
+    if !recipient.t3.ring_mode_t3 || !t3::returned(recipient) {
         return Ok(None);
     }
     let rings = apply_due(c, recipient, owners, now, events).await?;

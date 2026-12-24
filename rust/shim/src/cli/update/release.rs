@@ -1404,7 +1404,7 @@ impl Update {
                     self.o.daemon_url
                 )));
             }
-            if !seams::authenticated_read(&self.o.daemon_url, &running) {
+            if !seams::authenticated_read(&crate::bank_store::given(&self.o.daemon_url, &running)) {
                 return Err(UpdateError::usage(
                     "the running daemon did not pass an authenticated bank read; check the configured daemon endpoint and bearer before retrying",
                 ));
@@ -2353,7 +2353,10 @@ impl Update {
                 3,
             );
             let failed = gate_failure(health.as_ref(), version, schema, token.is_some(), || {
-                token.is_none_or(|token| seams::authenticated_read(&self.o.daemon_url, token))
+                token.is_none_or(|token| {
+                    let pair = crate::bank_store::given(&self.o.daemon_url, token);
+                    seams::authenticated_read(&pair)
+                })
             });
             if let Some(failed) = failed {
                 reason = failed;

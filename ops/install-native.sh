@@ -449,7 +449,7 @@ if [ -n "$native_probe_setting" ]; then
         *) echo "PSEUDOLIFE_NATIVE_PROBE_SECONDS='$native_probe_setting' is not a whole number of seconds from 1 to 99999; the probe waits 30 s." >&2 ;;
     esac
 fi
-NATIVE_INSTALLER_PROTOCOL=7
+NATIVE_INSTALLER_PROTOCOL=8
 NATIVE_VERSION=""
 NATIVE_TARGET=""
 NATIVE_ARCHIVE=""
@@ -3105,8 +3105,10 @@ for selected_client in $CLIENTS; do
             installer_url="${DAEMON_URL:-$(get_env PSEUDOLIFE_MCP_DAEMON_URL)}"
             installer_url="${installer_url:-http://127.0.0.1:8765}"
             if [ -n "${CLIENT_ONLY:-}" ]; then
-                # The remote daemon's token, from the operator's file on stdin.
+                # The remote daemon's token, from the operator's file on stdin;
+                # the client compares the address stored beside that file.
                 credential_output=$(native_helper codex-credentials --installer-token-stdin \
+                    --installer-token-from "$TOKEN_FILE" \
                     --installer-daemon-url "$installer_url" < "$TOKEN_FILE") || credential_exit=$?
             elif [ -n "$installer_token" ]; then
                 credential_output=$(native_helper codex-credentials --installer-token-stdin \

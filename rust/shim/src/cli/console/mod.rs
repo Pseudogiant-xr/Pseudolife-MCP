@@ -261,7 +261,7 @@ fn credentials() -> Result<(String, String), String> {
     let file = lookup(FILE_KEY, file);
     let (provider, key) = match file {
         Some(path) => (
-            crate::credentials::CredentialProvider::new(None, Some(path.into())),
+            crate::credentials::CredentialProvider::for_address(&origin, None, Some(path.into())),
             FILE_KEY,
         ),
         None => (

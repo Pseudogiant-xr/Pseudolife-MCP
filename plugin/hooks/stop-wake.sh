@@ -398,6 +398,91 @@ private_regular() {
     [ "$(wc -c < "$path" 2>/dev/null || echo $((maximum + 1)))" -le "$maximum" ]
 }
 
+# Prints the token in the file "$1" when it may go to the daemon address "$2",
+# and fails otherwise. A token file that Pseudolife stores for a bank lies
+# beside `pseudolife-bank-address`, which holds that bank's address in one
+# line. Without that file the token is printed as it is. This says yes alone
+# only when every byte of that file is the address in use, in the spelling
+# Pseudolife stores, and one line end. Everything else (another address or
+# spelling, a damaged file) the native client answers
+# (rust/shim/src/bank_store.rs, the one implementation), and only its exact
+# line counts, so a missing or older client lets nothing out. The shell goes
+# into the folder and opens the token file first. Where the address file lies
+# there, it is compared whole, in one reading, and the token is printed from
+# the file that was open before, so the two are one folder's.
+token_for_address() (
+    file=$1 url=$2 inside=$1 beside=pseudolife-bank-address
+    launcher="" answer=""
+    case "$OSTYPE" in
+        msys*|mingw*|cygwin*) name=${file##*[/\\]} ;;
+        *) name=${file##*/} ;;
+    esac
+    folder=${file%"$name"}
+    if [ -n "$folder" ]; then
+        # -P: a `..` after a link means here what it means to cat.
+        CDPATH='' cd -P -- "$folder" >/dev/null 2>&1 || exit 1
+        inside=./$name
+    fi
+    # On Windows a shell stands in a folder's name, not in the folder; the open
+    # file keeps Windows from renaming it.
+    exec 3<&-
+    [ ! -f "$inside" ] || { exec 3< "$inside"; } 2>/dev/null
+    if [ ! -e "$beside" ] && [ ! -L "$beside" ]; then
+        cat "$inside"
+        exit
+    fi
+    # The stored spelling of the address in use, or nothing where that takes
+    # more than adding the port.
+    authority=${url#*://}
+    case "$authority" in
+        *:*[0123456789]) wanted=$url ;;
+        *:*) wanted="" ;;
+        *)  case "$url" in https://*) wanted=$url:443 ;; *) wanted=$url:80 ;; esac ;;
+    esac
+    case "$wanted" in
+        *[!abcdefghijklmnopqrstuvwxyz0123456789./:-]*|*:0*) wanted="" ;;
+    esac
+    host=${authority%:*}
+    case "$host" in
+        *[!0123456789.]*)  # a name, unless it ends in a number
+            case "${host##*.}" in [0123456789]*) wanted="" ;; esac ;;
+        *.*.*.*.*|0[0123456789]*|*.0[0123456789]*) wanted="" ;;
+        *.*.*.*) ;;
+        *) wanted="" ;;
+    esac
+    if [ -n "$wanted" ] && [ -f "$beside" ] && [ ! -L "$beside" ]; then
+        for end in $'\n' $'\r\n' ''; do
+            if printf '%s%s' "$wanted" "$end" | cmp -s - "$beside"; then
+                cat <&3
+                exit
+            fi
+        done
+    fi
+    case "$OSTYPE" in
+        msys*|mingw*|cygwin*)
+            launcher=${PSEUDOLIFE_SHIM_LAUNCHER:-}
+            [ -n "$launcher" ] || [ -z "${LOCALAPPDATA:-}" ] ||
+                launcher="$(cygpath -u "$LOCALAPPDATA")/pseudolife-mcp/bin/pseudolife-mcp.exe"
+            [ -z "$launcher" ] || launcher=$(cygpath -u "$launcher") || exit 1 ;;
+        *)
+            launcher=${PSEUDOLIFE_SHIM_LAUNCHER:-${XDG_DATA_HOME:-$HOME/.local/share}/pseudolife-mcp/bin/pseudolife-mcp} ;;
+    esac
+    if [ -n "$launcher" ] && [ -f "$launcher" ] && [ -x "$launcher" ]; then
+        answer=$("$launcher" token-address-check "$url" "$inside" "$file" </dev/null 2>/dev/null)
+        case $?:$answer in
+            "0:pseudolife-token-address: same")
+                cat <&3
+                exit ;;
+            "1:pseudolife-token-address: refused: "*)
+                # The client named the addresses and the fix.
+                printf '%s\n' "pseudolife-mcp: ${answer#pseudolife-token-address: refused: }" >&2
+                exit 1 ;;
+        esac
+    fi
+    printf '%s\n' "pseudolife-mcp: not sending the token in $file to $url: $beside beside it does not hold that address, and no native client answered whether it means the same one; fix: update the native client (rerun the installer)." >&2
+    exit 1
+)
+
 # Sets GATE_URL to $1 without its trailing slash when it is a bare http(s)
 # origin (no path, query, fragment or userinfo).
 gate_url() {
@@ -410,16 +495,16 @@ gate_url() {
 }
 
 # Sets GATE_AUTH from $1 (a bearer, or empty) or, when $2 names a file, its
-# one line, which must be a private file holding a token with no spaces.
+# one line, which must be a private file holding a token with no spaces, and
+# one that may go to GATE_URL, which gate_url sets first.
 gate_auth() {
     local token="$1" file="$2"
     if [ -n "$file" ]; then
-        if ! private_regular "$file" 4096; then
+        if ! private_regular "$file" 4096 || ! token=$(token_for_address "$file" "$GATE_URL"); then
             printf '%s\ttoken\t%s\t0\t0\trejected\n' "$(date +%s)" "${KEY:0:8}" \
                 2>/dev/null >> "$DIGEST_DIR/ledger.log"
             return 1
         fi
-        token=$(cat "$file")
         token=${token//[$'\r\n']/}
         case "$token" in ''|*[[:space:]]*) return 1 ;; esac
     fi

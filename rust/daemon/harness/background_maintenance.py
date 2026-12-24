@@ -5,10 +5,8 @@ import copy
 import time
 
 import psycopg
-from psycopg import sql
 
 import dbstate
-import pgdisposable as pg
 from background_seed import seed_bank, seed_pruning_refusal
 from rust.harness_support.bank_fixture import assert_fixture_database
 
@@ -43,12 +41,6 @@ def register(harness):
                     ("00000000-0000-4000-8000-000000000001",),
                 )
             self.before = self.snapshot_db(dsn)
-
-        def snapshot_db(self, dsn):
-            state = super().snapshot_db(dsn)
-            if pg.base_database():
-                read_prunable_rows(dsn, state)
-            return state
 
         def validate_snapshot(self, state, before):
             # SweepRecovery replaces self.before after removing its injected
@@ -86,8 +78,7 @@ def register(harness):
             relation_table = "public.relations"
             columns = state["rows"][relation_table]["columns"]
             clock = columns.index("created_at")
-            prior = {row[0]: row for row in dbstate.prior_rows(
-                before, relation_table, state["rows"][relation_table]["rows"])}
+            prior = {row[0]: row for row in dbstate.prior_rows(before, relation_table)}
             for row in state["rows"][relation_table]["rows"]:
                 if row[0] in prior and row[clock] != prior[row[0]][clock]:
                     raise RuntimeError("sweep changed a seeded relation clock")
@@ -148,21 +139,6 @@ def register(harness):
             return rows
 
     return {s.name: s for s in (SweepPruning, SweepRecovery)}
-
-
-def read_prunable_rows(dsn, state):
-    """Read the copied rows the sweep may remove, including unchanged base rows."""
-    with psycopg.connect(dsn) as conn:
-        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
-        conn.read_only = True
-        assert_fixture_database(conn)
-        for name in PRUNED_TABLES:
-            table = state["rows"]["public." + name]
-            ident = sql.Identifier("public", name)
-            columns = sql.SQL(", ").join(map(sql.Identifier, table["columns"]))
-            table["rows"] = [list(row) for row in conn.execute(
-                sql.SQL("SELECT {} FROM {} ORDER BY id::text").format(columns, ident))]
-            table.pop("base_missing", None)
 
 
 def validate_pruning(state, before, *, pruned=True):

@@ -3112,6 +3112,246 @@ for _cid, _doc, _needle, _art, _val, _stated, _places in [
         value=_val, stated=_stated, places=_places))
 
 
+# ── the daemon profile on a synthetic bank at default settings (#1533) ─────
+# Added 2026-12-23. One quiet window on a Linux dev box, two runs per setting.
+PROFILE_DOC = "rust/daemon/harness/profile-bank.md"
+DAEMON_PROFILE = RESULTS + "daemon-profile-seeded-20261223.json"
+_PROFILE_RAW = "1ccf2b2ca41544ac78d4a0691627c6a2904f373d261a2aae35fa3c7794fe3afe"
+
+
+def _run(cell: int, operation: str, figure: str) -> Callable[[dict], float]:
+    return lambda d: d["cells"][cell - 1]["result"][operation][figure]
+
+
+def _pooled(setting: str, operation: str, figure: str) -> Callable[[dict], float]:
+    return lambda d: d["pooled"][setting][operation][figure]
+
+
+def _stage(cell: int, operation: str, timer: str, figure: str = "ms") -> Callable[[dict], float]:
+    return lambda d: d["cells"][cell - 1]["stage"][operation][timer][figure]
+
+
+def _stage_share(cell: int, operation: str, timer: str) -> Callable[[dict], float]:
+    return lambda d: 100 * _stage(cell, operation, timer)(d) / _run(cell, operation, "mean")(d)
+
+
+# Each table row is one needle. Runs 1 and 4 had reranking off, 2 and 3 on;
+# runs 11 and 12 are the instrumented ones.
+_PROFILE_SEARCH = {
+    "search_1": "| 1 | cached | 6.26, 6.19 | 160, 175 | 0 | 1.41, 1.43 | 709, 740 | 0 |",
+    "search_2": "| 2 | cached | 6.37, 6.27 | 314, 333 | 156 | 1.42, 1.42 | 1,409, 1,461 | 716 |",
+    "search_4": "| 4 | cached | 6.23, 6.11 | 645, 676 | 456 | 1.41, 1.43 | 2,806, 2,897 | 2,102 |",
+    "search_8": "| 8 | cached | 6.29, 6.21 | 1,270, 1,320 | 1,011 | 1.42, 1.41 | 5,630, 5,765 | 4,681 |",
+    "search_new_1": "| 1 | new | 3.83, 3.86 | 258, 276 | 0 | 1.21, 1.17 | 838, 899 | 0 |",
+    "search_new_2": "| 2 | new | 3.76, 3.89 | 516, 601 | 250 | 1.19, 1.19 | 1,681, 1,758 | 865 |",
+    "search_new_4": "| 4 | new | 3.85, 3.86 | 1,036, 1,060 | 744 | 1.19, 1.19 | 3,359, 3,441 | 2,627 |",
+    "search_new_8": "| 8 | new | 3.74, 3.86 | 2,074, 2,305 | 1,640 | 1.17, 1.20 | 6,726, 6,944 | 5,831 |",
+}
+_PROFILE_CLAIMS: list[tuple[str, str, Callable[[dict], float], float, int]] = []
+for _op, _row in _PROFILE_SEARCH.items():
+    # Thousands separators have no space after them, cell separators do.
+    _cells = [[float(v.replace(",", "")) for v in part.strip().split(", ")]
+              for part in _row.strip("| ").split("|")[2:]]
+    for _setting, _runs, _timed, _at in (("off", (1, 4), 11, 0), ("on", (2, 3), 12, 3)):
+        for _cell, _stated in zip(_runs, _cells[_at]):
+            _PROFILE_CLAIMS.append((f"{_op}-qps-{_cell}", _row, _run(_cell, _op, "qps"), _stated, 2))
+        for _figure, _stated in zip(("p50", "p95"), _cells[_at + 1]):
+            _PROFILE_CLAIMS.append((f"{_op}-{_setting}-{_figure}", _row, _pooled(_setting, _op, _figure), _stated, 0))
+        _PROFILE_CLAIMS.append((f"{_op}-{_setting}-wait", _row, _stage(_timed, _op, "searchwait"),
+                                _cells[_at + 2][0], 0))
+for _label, _timer, _row in (
+    ("whole", None, "| Whole recall | 3,603 | 3,383 | 6,446 | 6,327 |"),
+    ("names", "seeds", "| Matching names against hits | 1,908 | 983 | 1,984 | 1,005 |"),
+    ("rank", "rank", "| Ranking, reranker included | 994 | 977 | 3,723 | 3,797 |"),
+    ("neighbour", "neighbour", "| Neighbourhood lookups | 350 | 529 | 370 | 567 |"),
+    ("embed", "embed", "| Embedding | 105 | 639 | 98 | 688 |"),
+    ("vocabulary", "vocabulary", "| Loading all names | 103 | 103 | 111 | 110 |"),
+    ("annotate", "annotate", "| Checking facts at the end | 110 | 109 | 116 | 116 |"),
+    ("database", "pg", "| Waiting for the first reply to each database request | 29 | 26 | 24 | 28 |"),
+):
+    for (_cell, _op), _stated in zip(((11, "recall"), (11, "recall_new"), (12, "recall"), (12, "recall_new")),
+                                     _row.strip("| ").split("|")[1:]):
+        _PROFILE_CLAIMS.append((
+            f"recall-{_label}-{_cell}-{_op}", _row,
+            _stage(_cell, _op, _timer) if _timer else _run(_cell, _op, "mean"), float(_stated.replace(",", "")), 0))
+for _bank, _row, _off, _on in (
+    ("whole", "| Whole bank | 3,272, 3,425 | 3,282, 3,492 |", 5, 10),
+    ("no-board", "| Without board rows | 3,168, 3,484 | 3,272, 3,911 |", 6, 9),
+    ("no-episodes", "| Without episode history | 88, 180 | 36, 60 |", 7, 8),
+):
+    for _cell, _part in zip((_off, _on), _row.strip("| ").split("|")[1:]):
+        for _figure, _stated in zip(("p50", "p95"), _part.strip().split(", ")):
+            _PROFILE_CLAIMS.append((f"hook-{_bank}-{_cell}-{_figure}", _row, _run(_cell, "hook", _figure),
+                                    float(_stated.replace(",", "")), 0))
+for _op, _row in (("recall", "| Eight repeated questions | 3,406, 4,375 | 6,146, 7,084 |"),
+                  ("recall_new", "| New questions | 3,998, 5,681 | 6,912, 11,843 |")):
+    for _setting, _part in zip(("off", "on"), _row.strip("| ").split("|")[1:]):
+        for _figure, _stated in zip(("p50", "p95"), _part.strip().split(", ")):
+            _PROFILE_CLAIMS.append((f"{_op}-{_setting}-{_figure}", _row, _pooled(_setting, _op, _figure),
+                                    float(_stated.replace(",", "")), 0))
+_PROFILE_CLAIMS += [
+    ("hook-mixed-off-p50", "workload was 745 ms at both settings", _pooled("off", "hook", "p50"), 745, 0),
+    ("hook-mixed-on-p50", "workload was 745 ms at both settings", _pooled("on", "hook", "p50"), 745, 0),
+    ("hook-mixed-off-p95", "(p95 779 ms\noff, 774 ms on)", _pooled("off", "hook", "p95"), 779, 0),
+    ("hook-mixed-on-p95", "(p95 779 ms\noff, 774 ms on)", _pooled("on", "hook", "p95"), 774, 0),
+    ("hook-episode-share", "the episode write took 98.6% of the", _stage_share(11, "hook", "episodes"), 98.6, 1),
+    ("hook-requests", "sent 5,622 database requests in", _stage(11, "hook", "pg", "count"), 5622, 0),
+    ("hook-transactions", "1,124 transactions, five requests", _stage(11, "hook", "txheld", "count"), 1124, 0),
+    ("search-held", "held the search lock for 159 ms", _stage(11, "search_1", "searchheld"), 159, 0),
+    ("search-rank", "of which ranking took 143 ms", _stage(11, "search_1", "rank"), 143, 0),
+    ("search-new-held", "held it for 261 ms", _stage(11, "search_new_1", "searchheld"), 261, 0),
+    ("search-new-embed", "its embedding (97 ms)", _stage(11, "search_new_1", "embed"), 97, 0),
+    ("search-tail-cached", "p95 is 7.6 times that of one client for",
+     lambda d: d["pooled"]["off"]["search_8"]["p95"] / d["pooled"]["off"]["search_1"]["p95"], 7.6, 1),
+    ("search-tail-new", "a cached question and 8.3 times for a new one",
+     lambda d: d["pooled"]["off"]["search_new_8"]["p95"] / d["pooled"]["off"]["search_new_1"]["p95"], 8.3, 1),
+    ("rerank-mean", "| Mean reranker time in a search (ms) | 1,145 | 553 |", _stage(12, "search", "rerank"), 553, 0),
+    ("search-on-tail", "| p95 with eight clients (ms) | 11,086 | 5,765 |", _pooled("on", "search_8", "p95"), 5765, 0),
+    ("search-on-p50", "| Search p50 (ms) | 1,498 | 711 |", _pooled("on", "search", "p50"), 711, 0),
+]
+for _timer, _row in (("seeds", "| Matching entity names against the hits | 29% | 53% |"),
+                     ("rank", "| Ranking | 29% | 28% |"), ("embed", "| Embedding | 19% | 3% |"),
+                     ("neighbour", "| Neighbourhood lookups | 16% | 10% |")):
+    for _op, _part in zip(("recall_new", "recall"), _row.strip("| ").split("|")[1:]):
+        _PROFILE_CLAIMS.append((f"share-{_timer}-{_op}", _row, _stage_share(11, _op, _timer),
+                                float(_part.strip(" %")), 0))
+
+
+def _on_over_off(operation: str) -> Callable[[dict], float]:
+    return lambda d: _pooled("on", operation, "p50")(d) / _pooled("off", operation, "p50")(d)
+
+
+def _added_seconds(operation: str) -> Callable[[dict], float]:
+    return lambda d: (_pooled("on", operation, "p50")(d) - _pooled("off", operation, "p50")(d)) / 1000
+
+
+def _timer_excess(cell: int, clean: tuple[int, int], pick: Callable, *operations: str) -> Callable[[dict], float]:
+    """How far the means of a run with timers are above its runs without them, in percent."""
+    return lambda d: pick(100 * (2 * _run(cell, op, "mean")(d) / sum(_run(c, op, "mean")(d) for c in clean) - 1)
+                          for op in operations)
+
+
+def _traced(operation: str, figure: str, like: str = "") -> Callable[[dict], float]:
+    """Per call, in the reranking-off trace of eight calls."""
+    return lambda d: sum(s[figure] for s in d["cells"][15]["result"]["trace"][operation]["statements"]
+                         if like in s["query"]) / 8
+
+
+def _disk_commits(pick: Callable, slow: bool) -> Callable[[dict], float]:
+    return lambda d: pick([c["commit_ms"] for c in d["cells"] if (c["commit_ms"] > 1) == slow])
+
+
+def _host_load(pick: Callable) -> Callable[[dict], float]:
+    return lambda d: pick(c["result"][when][0] for c in d["cells"] for when in ("load_before", "load_after"))
+
+
+def _clean_qps(operation: str, pick: Callable) -> Callable[[dict], float]:
+    return lambda d: pick(_run(cell, operation, "qps")(d) for cell in (1, 4))
+
+
+for _setting, _needle, _figures in (
+    ("off", "at the default were 99 and 129 ms for a store, 75 and\n"
+            "91 ms for a fact set, and 1.9 and 2.1 ms for a fact get.", (99, 129, 75, 91, 1.9, 2.1)),
+    ("on", "they were 100 and 120 ms, 76 and 91 ms, and 1.9 and 2.2 ms.", (100, 120, 76, 91, 1.9, 2.2)),
+):
+    for _index, _stated in enumerate(_figures):
+        _op, _figure = ("store", "fact_set", "fact_get")[_index // 2], ("p50", "p95")[_index % 2]
+        _PROFILE_CLAIMS.append((f"other-{_setting}-{_op}-{_figure}", _needle, _pooled(_setting, _op, _figure),
+                                _stated, int(_op == "fact_get")))
+for _op, _stated in (("recall", 2624), ("recall_new", 2733)):
+    _PROFILE_CLAIMS.append((f"recall-reranker-{_op}", "| Reranker | 0 | 0 | 2,624 | 2,733 |",
+                            _stage(12, _op, "rerank"), _stated, 0))
+_FAST = "0.39 to 0.56 ms each before twelve runs"
+_SLOW = "2.56 to 2.81 ms before the\n  other five"
+_CACHED = "| Search with cached questions, and recall | 3 to 5% |"
+_CACHED_OPS = ("search", "search_1", "search_2", "search_4", "search_8", "recall", "recall_new")
+_NEW = "| Search with new questions | 3 to 10% |"
+_NEW_OPS = ("search_new_1", "search_new_2", "search_new_4", "search_new_8")
+_LOADS = "it was three loads each of all entities, all aliases and all links."
+_BANK = "The bank held 7,000\nentries, 16,000 facts, 1,100 episodes and 150,000 board events in 334 MB."
+_REPEATED = "| Recall p50, p95 (ms) | 5,695, 20,696 | 6,146, 7,084 |"
+
+
+def _slowest_writer_wait(d: dict) -> float:
+    return max(_stage(cell, op, "writewait")(d) for cell in (11, 12) for op in _PROFILE_SEARCH)
+
+
+def _rows(table: str) -> Callable[[dict], float]:
+    """Thousands of rows in the seeded bank. The daemon's first start adds one row to some tables."""
+    return lambda d: d["rows"][table] / 1000
+
+
+_PROFILE_CLAIMS += [
+    ("ratio-new", "a search 3.3 times as long for a new question", _on_over_off("search_new_1"), 3.3, 1),
+    ("ratio-cached", "4.4 times for a cached one**", _on_over_off("search_1"), 4.4, 1),
+    ("added-new", "2.9 s and 2.7 s to a median recall", _added_seconds("recall_new"), 2.9, 1),
+    ("added-repeated", "2.9 s and 2.7 s to a median recall", _added_seconds("recall"), 2.7, 1),
+    ("recall-headline-new", "takes 4.0 s at the median for a new question",
+     lambda d: _pooled("off", "recall_new", "p50")(d) / 1000, 4.0, 1),
+    ("recall-headline-repeated", "3.4 s for a repeated one",
+     lambda d: _pooled("off", "recall", "p50")(d) / 1000, 3.4, 1),
+    ("qps-new-low", "gets 3.8 to 3.9 searches/s", _clean_qps("search_new_1", min), 3.8, 1),
+    ("qps-new-high", "gets 3.8 to 3.9 searches/s", _clean_qps("search_new_1", max), 3.9, 1),
+    ("qps-cached-low", "6.2 to 6.3 with cached ones", _clean_qps("search_1", min), 6.2, 1),
+    ("qps-cached-high", "6.2 to 6.3 with cached ones", _clean_qps("search_1", max), 6.3, 1),
+    ("hook-headline-fast", "took 0.74 s here while the disk was fast",
+     lambda d: _run(4, "hook", "p50")(d) / 1000, 0.74, 2),
+    ("hook-headline-slow", "3.3 s once it had slowed down", lambda d: _run(5, "hook", "p50")(d) / 1000, 3.3, 1),
+    ("hook-fastest", "fastest of the 40 calls took 717 ms", _run(5, "hook", "low"), 717, 0),
+    ("hook-median-beside-fastest", "took 717 ms and the median\n  3,272 ms", _run(5, "hook", "p50"), 3272, 0),
+    ("hook-project", "p50 3,273 ms against 3,272 ms", _run(5, "hook_project", "p50"), 3273, 0),
+    ("hook-few-requests", "was 218 requests in 44 transactions", _stage(15, "hook", "pg", "count"), 218, 0),
+    ("hook-few-transactions", "was 218 requests in 44 transactions", _stage(15, "hook", "txheld", "count"), 44, 0),
+    ("hook-server-time", "PostgreSQL spent 20 ms executing", _traced("hook", "ms"), 20, 0),
+    ("recall-server-time", "PostgreSQL spent 44 ms executing", _traced("recall", "ms"), 44, 0),
+    ("recall-loads", _LOADS, _traced("recall", "calls", "FROM entities ORDER"), 3, 0),
+    ("recall-loads-aliases", _LOADS, _traced("recall", "calls", "FROM entity_aliases ORDER"), 3, 0),
+    ("recall-loads-links", _LOADS, _traced("recall", "calls", "FROM edges WHERE"), 3, 0),
+    ("recall-searches", "A recall ran about seven searches", _stage(11, "recall", "rank", "count"), 7, 0),
+    ("commit-before-off", "took 2.81 ms before the reranking-off run", lambda d: d["cells"][6]["commit_ms"], 2.81, 2),
+    ("commit-before-on", "0.43 ms\n  before the reranking-on run", lambda d: d["cells"][7]["commit_ms"], 0.43, 2),
+    ("commit-fast-low", _FAST, _disk_commits(min, False), 0.39, 2),
+    ("commit-fast-high", _FAST, _disk_commits(max, False), 0.56, 2),
+    ("commit-fast-runs", _FAST, _disk_commits(len, False), 12, 0),
+    ("commit-slow-low", _SLOW, _disk_commits(min, True), 2.56, 2),
+    ("commit-slow-high", _SLOW, _disk_commits(max, True), 2.81, 2),
+    ("load-low", "between 2.6 and 7.0", _host_load(min), 2.6, 1),
+    ("load-high", "between 2.6 and 7.0", _host_load(max), 7.0, 1),
+    ("bank-size", "events in 334 MB", lambda d: d["bytes"] / 1e6, 334, 0),
+    ("bank-entries", _BANK, _rows("entries"), 7, 2),
+    ("bank-facts", _BANK, _rows("facts"), 16, 2),
+    ("bank-episodes", _BANK, _rows("episodes"), 1.1, 2),
+    ("bank-events", _BANK, _rows("coordination_events"), 150, 2),
+    ("bank-events-compared", "and these had 150,000 and 21,000.", _rows("coordination_events"), 150, 2),
+    ("bank-sessions-compared", "and these had 150,000 and 21,000.", _rows("client_sessions"), 21, 2),
+    # Stated as under 0.1 ms, so one decimal place is enough.
+    ("writer-wait", "lock behind the search lock was under 0.1 ms at every width.", _slowest_writer_wait, 0.0, 1),
+    ("compared-qps-2", "| Searches/s, one client | 0.73 | 1.41, 1.43 |", _run(2, "search_1", "qps"), 1.41, 2),
+    ("compared-qps-3", "| Searches/s, one client | 0.73 | 1.41, 1.43 |", _run(3, "search_1", "qps"), 1.43, 2),
+    ("compared-recall-p50", _REPEATED, _pooled("on", "recall", "p50"), 6146, 0),
+    ("compared-recall-p95", _REPEATED, _pooled("on", "recall", "p95"), 7084, 0),
+    ("compared-hook", "| Session start p50 (ms) | 773 | 745 |", _pooled("on", "hook", "p50"), 745, 0),
+    ("compared-store", "| Store p50 (ms) | 100 | 100 |", _pooled("on", "store", "p50"), 100, 0),
+    *((f"overlap-{_name}", _needle, _timer_excess(12, (2, 3), _pick, *_ops), _stated, 0)
+      for _name, _needle, _pick, _ops, _stated in (
+          ("cached-low", _CACHED, min, _CACHED_OPS, 3), ("cached-high", _CACHED, max, _CACHED_OPS, 5),
+          ("new-low", _NEW, min, _NEW_OPS, 3), ("new-high", _NEW, max, _NEW_OPS, 10),
+          ("fact-set", "| Fact set, store | 10%, 11% |", max, ("fact_set",), 10),
+          ("store", "| Fact set, store | 10%, 11% |", max, ("store",), 11),
+          ("hook", "| Session start | 27% |", max, ("hook",), 27))),
+    ("no-overlap-most", "within 2% of its runs without timers", _timer_excess(
+        11, (1, 4), lambda values: max(map(abs, values)), "store", "fact_set", *_CACHED_OPS, *_NEW_OPS), 2, 0),
+    ("no-overlap-fact-get", "and were 25% above", _timer_excess(11, (1, 4), max, "fact_get"), 25, 0),
+    ("fact-get-size", "Fact gets take about 2 ms", _pooled("off", "fact_get", "p50"), 2, 0),
+    ("valid-runs", "All 17 runs were\nvalid", lambda d: sum(not c["problems"] for c in d["cells"]), 17, 0),
+    ("no-overlap-hook", "and 6% above them for session starts", _timer_excess(11, (1, 4), max, "hook"), 6, 0),
+]
+for _id, _needle, _value, _stated, _places in _PROFILE_CLAIMS:
+    CLAIMS.append(Claim(
+        id=f"daemon-profile-{_id}", doc=PROFILE_DOC, needle=_needle, artifacts=(DAEMON_PROFILE,),
+        value=_value, stated=_stated, places=_places, raw_rows_sha256=_PROFILE_RAW))
+
+
 def test_beam_range_quotes_match_the_committed_verdict():
     """The evals README quotes three sweep ranges; they must be the
     verdict file's, not a recollection of it."""

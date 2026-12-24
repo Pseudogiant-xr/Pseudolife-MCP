@@ -1,6 +1,8 @@
 //! Own response bytes for the sent HTTP slice; no Python serialization bridge.
 //!
 //! Objects retain producer order, including database-observed JSONB order.
+use crate::pytext::json_str;
+#[cfg(test)]
 use std::fmt::Write as _;
 
 #[derive(Clone, Debug)]
@@ -23,34 +25,6 @@ pub enum Json {
 
 #[derive(Debug)]
 pub struct InvalidInteger;
-
-fn quoted(text: &str, out: &mut String) {
-    out.push('"');
-    for value in text.chars() {
-        match value {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{20}'..='\u{7e}' => out.push(value),
-            value => {
-                let point = value as u32;
-                if point <= 0xffff {
-                    let _ = write!(out, "\\u{point:04x}");
-                } else {
-                    let point = point - 0x10000;
-                    let high = 0xd800 + (point >> 10);
-                    let low = 0xdc00 + (point & 0x3ff);
-                    let _ = write!(out, "\\u{high:04x}\\u{low:04x}");
-                }
-            }
-        }
-    }
-    out.push('"');
-}
 
 fn float(value: f64, out: &mut String) -> Result<(), InvalidInteger> {
     #[cfg(not(test))]
@@ -91,7 +65,7 @@ fn append(value: &Json, out: &mut String) -> Result<(), InvalidInteger> {
             out.push_str(value);
         }
         Json::Float(value) => float(*value, out)?,
-        Json::String(value) => quoted(value, out),
+        Json::String(value) => json_str(out, value, true),
         Json::Array(values) => {
             out.push('[');
             for (index, value) in values.iter().enumerate() {
@@ -108,14 +82,14 @@ fn append(value: &Json, out: &mut String) -> Result<(), InvalidInteger> {
                 if index > 0 {
                     out.push_str(", ");
                 }
-                quoted(key, out);
+                json_str(out, key, true);
                 out.push_str(": ");
                 append(value, out)?;
             }
             out.push('}');
         }
         #[cfg(test)]
-        Json::FixtureUuid(value) => quoted(&value.to_string(), out),
+        Json::FixtureUuid(value) => json_str(out, &value.to_string(), true),
         #[cfg(test)]
         Json::FixtureTimestamp(value) => {
             let mut text = value.format("%Y-%m-%d %H:%M:%S").to_string();
@@ -123,7 +97,7 @@ fn append(value: &Json, out: &mut String) -> Result<(), InvalidInteger> {
             if micros != 0 {
                 let _ = write!(text, ".{micros:06}");
             }
-            quoted(&text, out);
+            json_str(out, &text, true);
         }
         #[cfg(test)]
         Json::FixtureUtcTimestamp(value) => {
@@ -133,7 +107,7 @@ fn append(value: &Json, out: &mut String) -> Result<(), InvalidInteger> {
                 let _ = write!(text, ".{micros:06}");
             }
             text.push_str("+00:00");
-            quoted(&text, out);
+            json_str(out, &text, true);
         }
     }
     Ok(())

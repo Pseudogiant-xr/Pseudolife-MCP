@@ -48,9 +48,10 @@ def test_an_unreadable_or_empty_pull_request_diff_runs_every_suite(files):
     # A row, its golden or its spec reaches the shard that runs it.
     (["rust/cli_harness/rows/doctor.py"], {"w1c-doctor"}),
     (["rust/cli_harness/goldens/test_login.linux.json"], {"w1c-connection"}),
-    (["rust/cli_harness/rows/invite.md", "rust/cli_harness/rows/audit.py"], {"w1c-pairing"}),
-    # Rows no shard replays since the freeze reach the floor only.
-    (["rust/cli_harness/rows/backup.py", "rust/cli_harness/goldens/migrate_flat.linux.json"], set()),
+    (["rust/cli_harness/rows/invite.md", "rust/cli_harness/goldens/migrate_flat.linux.json"], {"w1c-pairing"}),
+    # The rows no shard replays reach the one that runs their kept cases.
+    (["rust/cli_harness/rows/backup.py"], {"w1c-connect"}),
+    (["rust/cli_harness/rows/audit.fixtures.json", "rust/cli_harness/goldens/audit.linux.json"], {"w1c-connect"}),
     (["rust/cli_harness/rows/mail.py", "rust/cli_harness/specs/CLI-LEASE-core.md"], set()),
     # Python tests the harness never imports: the floor's MCP catalogue step.
     (["tests/test_shim.py", "tests/conftest.py"], set()),
