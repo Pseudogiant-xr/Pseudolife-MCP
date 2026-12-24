@@ -185,6 +185,9 @@ SHIM_COMMANDS = {
     # console and conductor_watch also read move's argv and stream helpers;
     # expose reads them too, and connect's stdin check (UPDATE_CYCLE).
     "connect": UPDATE_CYCLE, "doctor": ("doctor", "console"), "console": ("console",),
+    # The apps' entries, which connect and the installer's steps read and
+    # change; it reads connect's file helpers.
+    "entries": UPDATE_CYCLE,
     "conductor_watch": ("conductor_watch",),
     # expose's rows include move's, added while the import scan still read
     # move's help text ("use `expose status`") as a use of expose; the scan

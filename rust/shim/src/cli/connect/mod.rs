@@ -19,6 +19,7 @@
 //! plan and JSON report are far smaller; a longer refused output is not
 //! modelled: this leaf still runs every step and exits 120.
 use crate::bank_store::{self, TokenFor};
+use crate::cli::entries::json;
 use std::cell::Cell;
 use std::ffi::OsString;
 use std::io::Read as _;
@@ -42,6 +43,7 @@ pub(super) mod terminal;
 mod url;
 mod user_env;
 
+use crate::cli::entries::{DESKTOP_SERVER, FILE_KEY, SERVER, TOKEN_KEY, URL_KEY};
 use discover::{Ctx, Row};
 use pyjson::J;
 
@@ -75,6 +77,12 @@ pub(super) fn interactive() -> bool {
 #[derive(Debug)]
 pub(super) struct Refusal(String);
 
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Compatibility marker for the schedule module's unchanged interface.
 #[derive(Debug)]
 pub(super) struct Defer;
@@ -91,13 +99,8 @@ impl From<Defer> for Refusal {
     }
 }
 
-const URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
-const FILE_KEY: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
-const TOKEN_KEY: &str = "PSEUDOLIFE_MCP_TOKEN";
 const NO_SPAWN_KEY: &str = "PSEUDOLIFE_MCP_NO_SPAWN";
 const STATE_KEY: &str = "PSEUDOLIFE_AGENT_STATE";
-const SERVER: &str = "pseudolife-memory";
-const DESKTOP_SERVER: &str = "pseudolife-desktop";
 const DEFAULT_URL: &str = "http://127.0.0.1:8765";
 /// The token file a pairing run names before the daemon names its principal.
 const PAIRED_TOKEN_FILE: &str = "~/.pseudolife-mcp/<principal>.token (name from the daemon)";
@@ -597,32 +600,12 @@ fn apply_json(row: &mut Row, steps: &mut Vec<Step>) -> Result<(), WriteFailed> {
             Ok(files::Read::Missing) => Vec::new(),
             Err(_) => return Err(files::Fail::Name("ValueError")),
         };
-        let (last, parents) = pointer.split_last().expect("a pointer");
-        let mut node = &mut data;
-        for part in parents {
-            node = match pyjson::get_mut(node, part) {
-                Some(J::Dict(child)) => child,
-                Some(_) => return Err(files::Fail::Name("TypeError")),
-                None => return Err(files::Fail::Name("KeyError")),
-            };
-        }
-        let env = match node.iter().find(|(k, _)| k == last).map(|(_, v)| v) {
-            None | Some(J::Null) => Vec::new(),
-            Some(J::Dict(env)) => env.clone(),
-            Some(_) => {
-                return Err(files::Fail::Helper(format!(
-                    "{} is not a JSON object",
-                    pointer.join(".")
-                )));
-            }
-        };
-        pyjson::set(node, last, J::Dict(discover::after(&env, &edits)));
-        if steps[record].original.is_some() {
-            backup = Some(files::backup(&path)?);
-        } else {
-            created = true;
-        }
-        files::write_json(&path, &data)?;
+        let env = json::env_at(&mut data, &pointer)?;
+        let env = discover::after(&env, &edits);
+        let existed = steps[record].original.is_some();
+        // The settings are found by now, so only the write can still fail.
+        created = !existed;
+        json::save_env(&path, &mut data, &pointer, env, existed, &mut backup)?;
         steps[record].written = files::bytes(&path).ok().flatten();
         read_back(&path, &data)
     })();

@@ -291,7 +291,7 @@ pub(crate) fn create_exclusive(path: &Path, bytes: &[u8]) -> Result<(), SetupErr
 
 /// The longest wait for a program that keeps a file open. Not measured: the
 /// client holds a token file open for one read, and the installers' own
-/// writers wait as long (`installer::codex_config::retry_sharing`).
+/// writers wait as long (`cli::entries::json::retry_sharing`).
 pub(crate) const IN_USE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Publish a whole private file or none, for a caller that holds its
@@ -357,6 +357,19 @@ fn retry_in_use<T>(
 
 pub(crate) fn move_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
     removal::restore_exclusive(from, to)
+}
+
+/// The filesystem or kernel lacks the operation (not a refusal of this file).
+/// By number, because Rust sorts macOS's `ENOTSUP` under no kind of its own.
+pub(crate) fn unsupported(error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Some(code) = error.raw_os_error() {
+        return [libc::EINVAL, libc::ENOSYS, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code);
+    }
+    false
 }
 
 pub(crate) fn sync_parent(path: &Path) -> Result<(), SetupError> {
