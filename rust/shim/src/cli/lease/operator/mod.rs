@@ -95,7 +95,7 @@ pub(super) async fn command(args: &Args, arguments: &[String]) -> i32 {
             // once: what lets the command past the folder is what it names.
             let remote = crate::cli::retired::leftover_of_remote_client();
             if let Some(url) = &remote {
-                let note = crate::cli::retired::containers_bank_not("lease", url);
+                let note = crate::cli::retired::containers_bank_line("lease", url);
                 if let Some(code) = container(arguments, Some(note)).await {
                     return code;
                 }

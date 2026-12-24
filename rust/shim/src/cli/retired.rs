@@ -132,13 +132,13 @@ pub(crate) fn leftover_of_remote_client() -> Option<String> {
 /// before it runs there, when the client's own address can name another bank:
 /// which one it works on (#2141). `None` when the address proves nothing.
 pub(crate) fn containers_bank(command: &str) -> Option<String> {
-    super::host_connection::remote_daemon().map(|url| containers_bank_not(command, &url))
+    super::host_connection::remote_daemon().map(|url| containers_bank_line(command, &url))
 }
 
 /// [`containers_bank`] for a caller that has already read the address. The
 /// line claims neither two banks nor a place: the address can lead back to
 /// this computer, and Docker can be set to another one's engine.
-pub(crate) fn containers_bank_not(command: &str, url: &str) -> String {
+pub(crate) fn containers_bank_line(command: &str, url: &str) -> String {
     format!(
         "pseudolife-mcp {command}: this works on the bank in the containers that `docker ps` shows here. The apps on this computer use the one at {url}; if that is another bank, run the command on that daemon's host instead."
     )
