@@ -9,16 +9,20 @@
 //! "An active task should use", "Initial limits" and what follows it, the
 //! table of `wake.decision`, "Secret-shaped text", "Audit log"), the board
 //! section of `rust/daemon/spec.md` (BT2, BD1, BD2, BD5, BH1, BH2, BA1 to
-//! BA3, BS1, BS4, BS6), CHANGELOG.md "Receive and acknowledge board mail in
-//! one call" and, for the minute an attachment lasts,
-//! `docs/specs/2026-12-09-board-wake-across-hosts.md`.
+//! BA3, BS1, BS4, BS6), CHANGELOG.md (above all "Receive and acknowledge
+//! board mail in one call") and two designs:
+//! `docs/specs/2026-12-09-board-wake-across-hosts.md` for the minute an
+//! attachment lasts, and
+//! `docs/superpowers/specs/2026-10-02-maintainer-wake-design.md` for
+//! `recipient_reserved`.
 //!
 //! Some names stand in none of them, only in the recording and the code: the
 //! refusals `invalid_reply`, `invalid_urgent`, `invalid_ack`,
 //! `invalid_recipient`, `message_not_pending`, `attempts_exhausted` and
-//! `stale_attachment`, `wake_disabled` as the refusal of an attempt, and the
-//! states `queued` and `attempted` of a receipt. A client tells refusals
-//! apart by these names, so the tests hold them too.
+//! `stale_attachment`, `wake_disabled` as the refusal of an attempt, the
+//! states `queued` and `attempted` of a receipt, and the fields
+//! `acknowledged_at`, `recipient_sequence` and `sender_label`. A client goes
+//! by these names, so the tests hold them too.
 //!
 //! Refusals and waits go through the HTTP route, as a client makes them;
 //! the calls that must succeed go through `dispatch`.
@@ -40,6 +44,9 @@ struct Room {
     f: Fixture,
     a: Session,
     b: Session,
+    /// A second session of B's bearer, in B's project and not attached. What
+    /// is B's alone must be closed to it as well.
+    twin: Session,
     c: Session,
     /// B's and C's attachment generations.
     b_at: i64,
@@ -62,6 +69,7 @@ impl Room {
         .await;
         let a = f.session("writer", PROJECT, json!({})).await;
         let b = f.session_of("alice", "reader", PROJECT, json!({})).await;
+        let twin = f.session_of("alice", "twin", PROJECT, json!({})).await;
         let c = f.session_of("bob", "visitor", "mail-two", json!({})).await;
         let b_at = f.join(&b, true).await;
         let c_at = f.join(&c, false).await;
@@ -69,6 +77,7 @@ impl Room {
             f,
             a,
             b,
+            twin,
             c,
             b_at,
             c_at,
@@ -188,8 +197,11 @@ async fn a_direct_message_is_kept_once_for_its_recipient() {
 
     let mailbox = r.f.pending(&r.b).await;
     assert_eq!(texts(&mailbox), ["please review", "second note"]);
-    assert_eq!(id(&mailbox[0]), id(&sent));
+    for field in ["message_id", "created_at", "expires_at"] {
+        assert_eq!(mailbox[0][field], sent[field], "{field}");
+    }
     assert_eq!(texts(&r.f.pending(&r.c).await), ["to another project"]);
+    assert!(r.f.pending(&r.twin).await.is_empty(), "not B's mailbox");
 }
 
 /// A message to `all` or to a project reaches the attached sessions it names
@@ -494,7 +506,8 @@ async fn only_waiting_mail_of_the_session_itself_is_attempted() {
     let read = r.note(&r.a, &r.b, "read").await;
     r.f.call(&r.b, "ack", json!({"message_id": read})).await;
     let foreign = r.note(&r.a, &r.c, "for C").await;
-    for message in [UNKNOWN, &read, &foreign] {
+    let twins = r.note(&r.a, &r.twin, "for B's twin").await;
+    for message in [UNKNOWN, &read, &foreign, &twins] {
         let params = json!({"message_id": message, "attachment_id": ADAPTER,
                             "generation": r.b_at});
         r.f.declined(&r.b, "attempt", params, "message_not_pending", &[])
@@ -556,10 +569,8 @@ async fn an_acknowledgement_keeps_its_first_time() {
 #[ignore = "run by board.boundary with a disposable PostgreSQL bank"]
 async fn no_session_acknowledges_anothers_mail() {
     let r = Room::new(|_| {}).await;
-    let twin = r.f.session_of(r.b.principal, "twin", PROJECT, json!({}));
-    let twin = twin.await;
     let foreign = r.note(&r.a, &r.b, "for B alone").await;
-    for reader in [&r.a, &r.c, &twin] {
+    for reader in [&r.a, &r.c, &r.twin] {
         for message in [foreign.as_str(), &foreign[..12]] {
             let params = json!({"message_id": message});
             r.f.declined(reader, "ack", params, "message_not_found", &[])
@@ -597,7 +608,8 @@ async fn a_reply_goes_back_to_the_sender_and_to_nobody_else() {
         assert_eq!(reply["reply_to"], json!(question), "the full id: {reply}");
     }
 
-    // B may not pass A's mail on as an answer to C, and C never had it.
+    // B may not pass A's mail on as an answer to C. C never had it, and nor
+    // had the other session of B's bearer.
     for (from, to, parent) in [
         (&r.b, Some(&r.a), UNKNOWN),
         (&r.b, None, UNKNOWN),
@@ -605,6 +617,9 @@ async fn a_reply_goes_back_to_the_sender_and_to_nobody_else() {
         (&r.c, Some(&r.a), &question),
         (&r.c, None, &question),
         (&r.c, None, &question[..12]),
+        (&r.twin, Some(&r.a), &question),
+        (&r.twin, None, &question),
+        (&r.twin, None, &question[..12]),
     ] {
         let mut params = json!({"reply_to": parent, "text": "no", "request_id": "refused"});
         if let Some(to) = to {
@@ -655,6 +670,20 @@ async fn history_shows_a_sessions_own_mail_and_changes_nothing() {
     let mut pair = [r.a.id.clone(), r.b.id.clone()];
     pair.sort();
     let read = &shown[0];
+    let received = &first_page["messages"][0];
+    for field in [
+        "text",
+        "sender_principal",
+        "project",
+        "task",
+        "recipient_sequence",
+        "hlc",
+        "created_at",
+        "expires_at",
+        "origin",
+    ] {
+        assert_eq!(read[field], received[field], "{field}");
+    }
     assert_eq!(read["text"], "one");
     assert_eq!(read["body_state"], "retained");
     assert_eq!(read["sender_agent_id"], json!(r.a.id));
@@ -671,7 +700,7 @@ async fn history_shows_a_sessions_own_mail_and_changes_nothing() {
     assert_eq!(unread["first_read_at"], Value::Null);
     assert_eq!(shown[3]["reply_to"], json!(one));
     assert_eq!(shown[3]["participants"], json!(pair));
-    assert_eq!(shown[3]["sender_principal"], r.b.principal);
+    assert_eq!(shown[3]["sender_principal"], "alice", "not A's bearer");
 
     // One peer at a time, page by page.
     let page = json!({"peer": r.a.id, "limit": 2});
@@ -716,13 +745,14 @@ async fn a_heartbeat_previews_waiting_mail_without_reading_it() {
     assert_eq!(attached["pending_count"], 0);
     assert_eq!(attached["pending_preview"], json!([]));
 
-    r.note(&r.a, &r.b, "for B, not C").await;
+    r.note(&r.a, &r.c, "for C, not B").await;
+    r.note(&r.a, &r.twin, "for the twin, not B").await;
     let long = "word ".repeat(40);
-    let short = r.note(&r.a, &r.c, "short").await;
-    let cut = r.note(&r.a, &r.c, &long).await;
+    let short = r.note(&r.a, &r.b, "short").await;
+    let cut = r.note(&r.a, &r.b, &long).await;
     let before = now();
-    let beat = json!({"attachment_id": ADAPTER, "generation": r.c_at});
-    let beat = r.f.call(&r.c, "heartbeat", beat).await;
+    let beat = json!({"attachment_id": ADAPTER, "generation": r.b_at});
+    let beat = r.f.call(&r.b, "heartbeat", beat).await;
     lasts_a_minute(&beat, before);
     assert_eq!(beat["pending_count"], 2, "{beat}");
     let preview = beat["pending_preview"].as_array().unwrap();

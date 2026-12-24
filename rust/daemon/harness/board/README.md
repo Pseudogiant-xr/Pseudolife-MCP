@@ -174,7 +174,8 @@ signed by a software passkey. Each test names its scenario.
 `--mail` takes over what the recorded `mail` scenario checks (#2547): whom a
 message reaches, what a refused call says and that it changes no row, paging,
 waiting, delivery attempts, acknowledgement, history and the audit log's rows
-and chain. Left out are its set-up and its call 42, which records a fault.
+and chain. Left out are its set-up, its call 42, which records a fault, the
+exact history cursors and some fields of successful answers.
 
 The server is the Linux dev boxes' test PostgreSQL on 127.0.0.1:5434, or,
 with `--ci-fixture`, the loopback server a GitHub Actions job started for
