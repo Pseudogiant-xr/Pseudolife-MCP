@@ -415,6 +415,81 @@ def test_success_commits_schema_and_data_together(native, tmp_path, bank):
         assert conn.execute("SELECT value FROM meta WHERE key='native_roundtrip'").fetchone()[0] == {"ok": True}
 
 
+def _entry(entry_id):
+    return {"id": entry_id, "band": "working", "text": f"note {entry_id}", "ts": 1,
+            "embedding": "[" + ",".join(["0"] * 1024) + "]"}
+
+
+def _record(provenance, **extra):
+    return {"entity": "deploys", "attribute": "approach", "entity_norm": "deploys",
+            "attribute_norm": "approach", "value": "verify live", "status": "current",
+            "confidence": 0.8, "provenance": provenance, "asserted_at": 1, "last_confirmed": 1, **extra}
+
+
+def _decision(record):
+    return {"id": 1, "store": "lesson", "entity_norm": "deploys", "attribute_norm": "approach",
+            "action": "retire", "record": record, "decided_at": 1}
+
+
+def _event(entry_id):
+    return {"id": 1, "recorded_at": 1, "actor": "a", "actor_norm": "a", "description": "d",
+            "description_norm": "d", "src_entry_id": entry_id}
+
+
+def _next_entry_id(bank):
+    """The id the bank gives the next note stored after the import."""
+    with _bank.connect(bank) as conn:
+        return conn.execute("SELECT nextval('entries_id_seq')").fetchone()[0]
+
+
+@pytest.mark.parametrize("member,row", [
+    pytest.param("lessons", _record(["episode:e", "entry:41", "signal:900"]), id="lesson"),
+    pytest.param("lessons", _record(["entry:41"], status="superseded"), id="superseded-lesson"),
+    pytest.param("facts", _record(["entry:3", "hand", "entry:41"]), id="fact"),
+    pytest.param("chronicle_events", _event(41), id="dated-event"),
+    pytest.param("store_decisions", _decision({"lesson": "x", "provenance": ["entry:41"]}),
+                 id="retired-lesson"),
+    pytest.param("store_decisions", _decision(
+        {"_curation_duplicate": {"a": {"provenance": ["entry:2"]}, "b": {"provenance": ["entry:41"]}}}),
+        id="folded-duplicate"),
+    pytest.param("store_decisions", _decision({"lesson": "x", "source_entry_ids": [2, 41]}),
+                 id="lesson-lineage"),
+])
+def test_an_id_a_record_still_names_is_not_given_to_a_new_note(native, tmp_path, bank, member, row):
+    """#2379: note 41 is gone, but the record still names it as its source."""
+    archive(tmp_path / "bank.zip", members={
+        "entries.jsonl": json.dumps(_entry(5)), f"{member}.jsonl": json.dumps(row)})
+    code, stdout, stderr = native("import", "bank.zip", dsn=_bank.url(bank))
+    assert code == 0 and "imported:" in stdout and not stderr
+    assert _next_entry_id(bank) == 42
+
+
+@pytest.mark.parametrize("provenance", [
+    ["episode:e", "signal:900", "hand", "unattributed", "sources_forgotten"],
+    ["entry:3"],  # below the newest note
+    # Text that is not an id the daemon gave out: a sequence moved by the
+    # long ones could never number another note.
+    ["entry:", "entry:x", "entry:0", "entry:-9", "entry:009", "entry:9 ", " entry:9", "entry:9x",
+     "entry:9223372036854775807", "entry:99999999999999999999", "Entry:9", "note entry:9"],
+    [9, None, True, 9.5, {"entry": 9}, ["x"]],
+    [[["entry:9"]], {"id": "entry:9"}],  # lists in lists: no form the daemon writes
+    [], "entry", 9, {"entry": "entry-9"},
+])
+def test_provenance_without_a_later_id_leaves_the_next_id_as_it_was(native, tmp_path, bank, provenance):
+    """The near miss: such an archive imports, and the next note follows the newest one."""
+    archive(tmp_path / "bank.zip", members={
+        "entries.jsonl": json.dumps(_entry(5)),
+        "lessons.jsonl": json.dumps(_record(provenance)),
+        "facts.jsonl": json.dumps(_record(provenance)),
+        "store_decisions.jsonl": json.dumps(_decision(
+            {"provenance": provenance, "source_entry_ids": ["9", None, -9, 10 ** 15, [[9]], 3]})),
+        # A number no daemon gave out; taking it would leave no id for another note.
+        "chronicle_events.jsonl": json.dumps(_event(2 ** 63 - 1))})
+    code, stdout, stderr = native("import", "bank.zip", dsn=_bank.url(bank))
+    assert code == 0 and "imported:" in stdout and not stderr
+    assert _next_entry_id(bank) == 6
+
+
 @pytest.mark.parametrize("member,row", [
     ("meta.jsonl", '{"key":"x","value":null}'),
     ("meta.jsonl", '{"key":"x","value":{"n":1.25,"s":"literal U+0000"}}'),
