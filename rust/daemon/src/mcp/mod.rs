@@ -13,6 +13,8 @@ mod catalogue;
 mod difflib;
 pub mod dispatch;
 mod envelope;
+#[cfg(test)]
+mod handle_tests;
 pub mod identity;
 mod modern;
 pub(crate) mod py_loads;
