@@ -28,5 +28,5 @@ instrument bindings and cleanup are in `policy-evidence.json`/`policy-inputs.jso
 in the bundle. The additive `evals/rust_port/test_lease_extreme_list_exit_policy.py`
 rejected unrelated list exit differences and malformed/no traceback; the
 checker of that time also replayed all 32 captured cells and rejected 32
-wrong-exit controls offline. Both were deleted on 29 November 2026 and cannot be run again
-(they stand at `bf76676de`).
+wrong-exit controls offline. Both were deleted on 29 November 2026 (they stand
+at `bf76676de`).

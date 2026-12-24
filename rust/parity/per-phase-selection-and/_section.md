@@ -37,8 +37,9 @@ the case ledger (`episode_policy_cases.json`, deleted with them) held all
 57 outside-policy raw-header case IDs per OS. Both episode modes remain
 deferred. Static checker tests do not rebind historical receipts or establish
 runtime acceptance. The episode executable nodes (`evals/rust_port/test_episode_executable.py`)
-launched the candidate when configured in the both-OS hosted lane; they were
-deleted on 29 November 2026 and cannot be run again. The original ten in-process episode/title nodes and
+were to launch the candidate when configured in the both-OS hosted lane; that
+wiring had not yet run on the prepared head. They were deleted on 29 November 2026
+and cannot be run again. The original ten in-process episode/title nodes and
 all existing eval assertions remain unchanged.
 
 The episode hook input producer is `episode_cli.py::_read_stdin` (legacy
