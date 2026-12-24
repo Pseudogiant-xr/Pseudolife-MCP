@@ -698,9 +698,7 @@ pub async fn synthesize_lessons(
             let synced = crate::stores::lessons::sync_slot_rows_in(c, staged_ref)
                 .await
                 .map_err(internal)?;
-            for key in &synced {
-                staged_ref.dirty_slots.remove(key);
-            }
+            staged_ref.mark_saved(&synced);
             let consumed = consume_signals(c, &handled).await.map_err(internal)?;
             if consumed != handled.len() as u64 {
                 return Err(TxFail::Tool(internal(

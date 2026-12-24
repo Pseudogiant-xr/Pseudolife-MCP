@@ -557,8 +557,21 @@ pub(crate) async fn ensure_subject_entity(
 /// The slot half of [`save_cortex`]: rewrite every dirty slot (or only
 /// those of them in `only`), then clear the marks of the slots written and
 /// record their new row ids. A failure keeps every mark, so the next save
-/// retries.
+/// retries. A partial save that another waiting slot's row stands in the way
+/// of saves every dirty slot instead, which settles both.
 pub(crate) async fn save_slots(
+    ready: &Ready,
+    only: Option<&std::collections::BTreeSet<crate::stores::cortex::SlotKey>>,
+) -> anyhow::Result<()> {
+    match save_dirty_slots(ready, only).await {
+        Err(e) if only.is_some() && e.is::<crate::stores::stored_rows::UnsavedNeighbour>() => {
+            save_dirty_slots(ready, None).await
+        }
+        saved => saved,
+    }
+}
+
+async fn save_dirty_slots(
     ready: &Ready,
     only: Option<&std::collections::BTreeSet<crate::stores::cortex::SlotKey>>,
 ) -> anyhow::Result<()> {
@@ -570,13 +583,20 @@ pub(crate) async fn save_slots(
     if slots.is_empty() {
         return Ok(());
     }
-    let rows = crate::stores::cortex_sync::sync_slots(ready.storage.client(), &snap, slots).await;
+    let mut inserted = Vec::new();
+    let rows =
+        crate::stores::cortex_sync::sync_slots(ready.storage.client(), &snap, slots, &mut inserted)
+            .await;
     drop(snap);
-    let synced = rows?;
-    ready.cortex.write(|s| {
-        for key in &synced.slots {
-            s.dirty_slots.remove(key);
+    let synced = match rows {
+        Ok(synced) => synced,
+        Err(e) => {
+            ready.cortex.write(|s| s.rows.unanswered(&inserted));
+            return Err(e);
         }
+    };
+    ready.cortex.write(|s| {
+        s.mark_saved(&synced.saved);
         for &(i, id) in &synced.ids {
             s.records[i].id = id;
         }

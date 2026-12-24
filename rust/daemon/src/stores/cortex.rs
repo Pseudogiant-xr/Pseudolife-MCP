@@ -19,6 +19,8 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use tokio_postgres::Client;
 
+use super::stored_rows::{Loaded, Saved, StoredRows, older_copies, without};
+
 #[cfg(test)]
 pub const DIM: usize = 1024;
 
@@ -85,9 +87,10 @@ pub struct CortexRecord {
     pub id: i64,
     pub entity: String,
     pub attribute: String,
-    /// The stored `entity_norm` / `attribute_norm` columns. The slot key is
-    /// recomputed from `entity` / `attribute` (`CortexRecord.key`), as Python
-    /// does; these are kept for the write slice.
+    /// The `entity_norm` / `attribute_norm` columns the row was loaded with.
+    /// The slot key is recomputed from `entity` / `attribute`
+    /// (`CortexRecord.key`), as Python does, and may differ (#2485); the
+    /// traces an older version stored for the fact are still under these.
     pub entity_norm: String,
     pub attribute_norm: String,
     pub value: String,
@@ -224,6 +227,9 @@ pub struct CortexStore {
     /// Slots mutated since the last storage sync (`dirty_slots`), sorted as
     /// `_replace_slot_rows` sorts them.
     pub(crate) dirty_slots: BTreeSet<SlotKey>,
+    /// The `facts` rows of each slot, those of records already dropped from
+    /// `records` included.
+    pub(crate) rows: StoredRows,
     /// The supersession log or dream cursor changed since the last sync.
     pub(crate) meta_dirty: bool,
     /// `supersession_log`: the resident audit rows, seeded from
@@ -244,6 +250,7 @@ impl Default for CortexStore {
             supersede_confidence_margin: 0.15,
             reinforce_rate: 0.34,
             dirty_slots: BTreeSet::new(),
+            rows: StoredRows::default(),
             meta_dirty: false,
             supersession_log: Vec::new(),
             dream_cursor: 0.0,
@@ -277,6 +284,14 @@ impl SharedCortex {
 }
 
 impl CortexStore {
+    /// A committed save: its slots are clean and hold the rows it wrote.
+    pub(crate) fn mark_saved(&mut self, saved: &Saved) {
+        for slot in &saved.slots {
+            self.dirty_slots.remove(slot);
+        }
+        self.rows.saved(saved);
+    }
+
     #[allow(dead_code)] // the write slice's accessor
     pub fn records(&self) -> &[CortexRecord] {
         &self.records
@@ -616,6 +631,7 @@ async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
         )
         .await?;
     let mut records = Vec::with_capacity(rows.len());
+    let mut stored = StoredRows::default();
     for r in rows {
         let id: i64 = r.get(0);
         let embedding: Option<Vec<f32>> = r.get(17);
@@ -669,10 +685,35 @@ async fn hydrate_locked(client: &Client, dim: usize) -> Result<CortexStore> {
             version: version.filter(|&v| v != 0).unwrap_or(1),
         };
         rec.refresh_derived();
+        stored.loaded(&rec.key, id);
         records.push(rec);
     }
+    // What an earlier version left beside rows it did not find (#2485) is
+    // put right here, before the indexes: each slot changed is dirty, so
+    // the next save writes it.
+    let (copies, mut changed) = older_copies(
+        &records
+            .iter()
+            .map(|r| Loaded {
+                slot: &r.key,
+                at_home: r.key.0 == r.entity_norm && r.key.1 == r.attribute_norm,
+                entity: &r.entity,
+                attribute: &r.attribute,
+                value: &r.value,
+                kind: &r.kind,
+                asserted_at: r.asserted_at,
+                last_confirmed: r.last_confirmed,
+                superseded_at: r.superseded_at,
+                restored_at: None,
+            })
+            .collect::<Vec<_>>(),
+    );
+    without(&mut records, &copies);
+    changed.extend(super::cortex_members::merge_repeated_members(&mut records));
     let mut store = CortexStore {
         records,
+        rows: stored,
+        dirty_slots: changed,
         ..CortexStore::default()
     };
     // `_reindex_current` marks each demoted record's slot dirty, so the
