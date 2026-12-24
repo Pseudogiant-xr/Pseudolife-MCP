@@ -1068,9 +1068,11 @@ revoke shows within a minute; for the brief it checks at each session start.
 the conductor to start this once with `pseudolife-mcp conductor-watch
 --detach --owner <its board address>` (`delegate-watch`, its older name,
 still works and prints one line naming `conductor-watch`). It waits without a model and sends its owner
-one board message per batch of events. The owner is by default the session
-whose `.agent` file sits beside its digest; `--owner` names another. The
-events are:
+one board message per batch of events. In Claude Code the owner is by default
+the session itself, whose `.agent` file sits beside its digest, and `--owner`
+names another. In a Codex session, or a shell that carries both hosts' session
+ids, `--owner` is required: it is the `agent_id` that session's
+`memory_agents(action="update")` returns. The events are:
 
 - a pull request opened, merged or closed, turning green (with its merge
   state), failing on its head, finishing with checks cancelled (reported
@@ -1090,7 +1092,8 @@ carries `clears="decision events"`, so park with
 `park_needs="decision events"` and `park_clear_by=<that id>` and the daemon
 rings you for it, then read with `memory_message(action="receive",
 ack=true)`. After 55 quiet minutes (`--quiet-after`) it sends one quiet line,
-unless you are parked `done`.
+unless you are parked `done`; a park that has lapsed (12 hours after it was
+set, unless you gave it another end) no longer counts.
 
 It exits 0 when the owner leaves the board, when `--until-lease NAME` names a
 lease the owner no longer holds, after 14 days (`--max-age`), or on `--stop`.

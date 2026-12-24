@@ -375,6 +375,15 @@ fn session(context: &Context<'_>) -> Res<Option<String>> {
         .filter(|session| !session.is_empty()))
 }
 
+/// Whether a Codex session's id is in the environment, alone or beside a
+/// Claude Code one. Only presence is read, so a value that is not Unicode
+/// counts and is never refused here.
+fn codex_marker(context: &Context<'_>) -> bool {
+    ["CODEX_THREAD_ID", "CODEX_SESSION_ID"].iter().any(|key| {
+        (context.var)(key).is_some_and(|value| !value.to_string_lossy().trim().is_empty())
+    })
+}
+
 fn is_agent_id(bytes: &[u8]) -> bool {
     bytes.len() == 32
         && bytes
@@ -382,7 +391,11 @@ fn is_agent_id(bytes: &[u8]) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
 }
 
-/// `resolve_owner(flag)`: the owner, or the `OwnerError` text.
+/// `resolve_owner(flag)`: the owner, or the `OwnerError` text. Without the
+/// flag only a Claude Code session's own owner is found. A Codex session has
+/// to name it, and so does a shell that carries both hosts' ids: one was
+/// started inside the other, so which of them asks is unknown, the rule
+/// `lease run` follows too (`lease::hold::launcher`).
 fn resolve_owner(flag: Option<&str>, context: &Context<'_>) -> Res<Result<String, String>> {
     if let Some(flag) = flag {
         return Ok(if is_agent_id(flag.as_bytes()) {
@@ -396,7 +409,18 @@ fn resolve_owner(flag: Option<&str>, context: &Context<'_>) -> Res<Result<String
             ))
         });
     }
-    let Some(session) = session(context)? else {
+    let session = session(context)?;
+    if codex_marker(context) {
+        return Ok(Err(format!(
+            "{}; {OWN_ADDRESS}",
+            if session.is_some() {
+                "this shell carries a Claude Code session id and a Codex one, so which session to wake is unknown"
+            } else {
+                "a Codex session's board address is not looked up here"
+            }
+        )));
+    }
+    let Some(session) = session else {
         return Ok(Err(
             "no session to read the owner from (CLAUDE_CODE_SESSION_ID is unset)".into(),
         ));
@@ -457,6 +481,10 @@ fn resolve_owner(flag: Option<&str>, context: &Context<'_>) -> Res<Result<String
         ))
     })
 }
+
+/// Where a session finds the value for `--owner`.
+const OWN_ADDRESS: &str =
+    "that session's address is the agent_id its memory_agents(action=\"update\") returns";
 
 fn agent_read_error(error: &io::Error) -> String {
     format!(
@@ -548,15 +576,27 @@ fn decide(argv: &[String], context: &Context<'_>) -> Res<Out> {
                 EXIT_SETUP,
             ));
         };
-        // The owner's watcher may run on another state file (one started
-        // from another session or shell): stop that one.
-        if running(&state)?.is_none()
-            && let Ok(owner) = &owner
-            && let Some(other) = owner_watcher(&home, owner)
-            && other != state
-            && running(&other)?.is_some()
-        {
-            return stop(&other);
+        if running(&state)?.is_none() {
+            // The owner's watcher may run on another state file (one started
+            // from another session or shell): stop that one.
+            if let Ok(owner) = &owner
+                && let Some(other) = owner_watcher(&home, owner)
+                && other != state
+                && running(&other)?.is_some()
+            {
+                return stop(&other);
+            }
+            // With both hosts' ids the owner is unknown, so a watcher on
+            // another state file cannot be ruled out.
+            if args.state.is_none() && args.owner.is_none() && codex_marker(context) {
+                return Ok(Out::say(
+                    &format!(
+                        "no watcher running for {}, and this shell carries a Claude Code session id and a Codex one, so whose watcher to stop is unknown; pass --owner <id> or --state <path>",
+                        shown(&state)?
+                    ),
+                    EXIT_SETUP,
+                ));
+            }
         }
         return stop(&state);
     }
