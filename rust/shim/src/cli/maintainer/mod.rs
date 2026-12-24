@@ -157,11 +157,12 @@ pub fn run(arguments: Vec<OsString>) -> Option<i32> {
         }
         // A running daemon container wins: a completed Docker migration can
         // leave a stopped lite cluster behind (ops/preflight_lite.py).
-        if let Some(code) = crate::pg::resolution::run_in_daemon("maintainer", &arguments, None, None).await {
+        let note = crate::cli::retired::containers_bank("maintainer");
+        if let Some(code) = crate::pg::resolution::run_in_daemon("maintainer", &arguments, None, None, note.as_deref()).await {
             return Some(code);
         }
         if let Some(bank) = crate::cli::retired::find_lite_bank(None) {
-            crate::stderrln!("error: {}", crate::cli::retired::lite_bank_refusal(&bank));
+            crate::stderrln!("error: {}", crate::cli::retired::found_lite_refusal(&bank, "maintainer"));
             return Some(2);
         }
         crate::stderrln!("error: no bank found: set PSEUDOLIFE_MCP_DATABASE_URL to the bank's database URL (Docker tier: start the daemon, or run `docker exec -it pseudolife-mcp-daemon pseudolife-mcp maintainer ...` on its host)");
