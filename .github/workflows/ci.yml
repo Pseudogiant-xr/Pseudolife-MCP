@@ -940,8 +940,10 @@ jobs:
         # The one lane on macOS, where a terminal reports waiting input in its
         # own way (`poll` refuses it). Without the client the step fails: the
         # file alone would skip.
-        run: >-
-          R1_PAIR_CANDIDATE="${PSEUDOLIFE_NATIVE_TEST_BINARY:?}"
+        env:
+          R1_PAIR_CANDIDATE: ${{ env.PSEUDOLIFE_NATIVE_TEST_BINARY }}
+        run: |
+          test -x "$R1_PAIR_CANDIDATE"
           python -m pytest -q -rs rust/cli_harness/test_maintainer_setup_terminal.py
 
       - name: Hook, installer and embedded-provider tests

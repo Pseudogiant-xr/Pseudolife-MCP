@@ -37,11 +37,12 @@ RUST_TREES = re.compile(
     r"rust/(?:(?:cli_harness|daemon|dossiers|evidence|extractor_harness|parity|shared|shim)/.+"
     r"|ci/test_\w+\.py|ci/(?:.+/)?[^/]+\.json|producer-census\.json|split_parity\.py|Cargo\.(?:toml|lock)|\.gitattributes|\.gitignore)")
 # The files in those trees that the suite itself loads: modules and sources
-# its shared helpers read, the schema its test databases are built from, and
-# the two rust/ci test files its Windows lane runs. test_docs_scope.py derives
-# them. They run everything too.
+# its shared helpers read, the schema its test databases are built from, the
+# two rust/ci test files its Windows lane runs, and the terminal conversations
+# its Mac lane runs. test_docs_scope.py derives them. They run everything too.
 SUITE_LOADS = re.compile(
-    r"rust/(?:cli_harness/(?:__init__|_credential_checks|credential_files)\.py"
+    r"rust/(?:cli_harness/(?:__init__|_credential_checks|credential_files|_terminal_dialogue|fixture_daemon"
+    r"|test_maintainer_setup_terminal)\.py"
     r"|daemon/src/storage/schema(?:\.sql|_plan\.json)"
     r"|shim/src/(?:cli/installer/mod|runtime/install)\.rs|ci/test_pr_precheck(?:_run)?\.py)")
 # The guards steps such a batch runs in place of the Python suite lanes. Its
