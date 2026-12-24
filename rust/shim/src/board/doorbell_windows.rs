@@ -226,7 +226,9 @@ impl QueueProcess {
     /// Terminate the job, else taskkill the still-live leader tree; always reap.
     #[allow(unsafe_code)]
     pub async fn kill(&mut self) {
-        let killed = !self.phases.refuses(Phase::Terminate)
+        // PROBE, never merged: the tree is not killed, only its leader below.
+        let killed = true
+            || !self.phases.refuses(Phase::Terminate)
             && self.job.as_ref().is_some_and(|job| {
                 // OwnedHandle remains live; the job was created with terminate access.
                 unsafe { TerminateJobObject(job.as_raw_handle(), 1) != 0 }
