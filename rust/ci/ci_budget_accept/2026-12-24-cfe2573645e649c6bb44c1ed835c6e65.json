@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "test-lite-macos",
+  "before": "1663f2ea67563968",
+  "fingerprint": "2944bc9985c8d4f1",
+  "reason": "One more step runs rust/cli_harness/test_maintainer_setup_terminal.py with the client this job already builds: 24 conversations of the maintainer setup command in a pseudoterminal, no build, database or setup of its own. It took 82 seconds on a hosted Mac (run 51464884999, 24 December 2026). The price of 22.1 minutes holds with it: the job took 18.2, 20.8, 21.9 and 19.6 minutes on the last four completed batches (runs 51382924496, 51405076355, 51418059079, 51443024815; median 20.2). The lane keeps its 37-minute bound, and no limit changes."
+}
