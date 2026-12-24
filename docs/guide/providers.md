@@ -543,9 +543,10 @@ for existing installations and rotation behavior.
 After a successful fresh Codex registration, the installer supplies missing
 startup and tool budgets of 240 seconds and marks memory as required. Explicit
 settings and existing registrations are preserved. If saving these defaults
-fails, setup reports the remaining step: rerun the installer with `codex` in
-its `--client` list (it runs `pseudolife-mcp installer
-codex-runtime-defaults`), then retry the Codex task.
+fails, setup reports the remaining step: rerun the installer for the same apps
+(it runs `pseudolife-mcp installer codex-runtime-defaults`), then retry the
+Codex task. If you gave it a pairing code, give it `--token-file` with the file
+that pairing wrote instead: a code works once.
 
 | Setting | Installer flag |
 |---|---|
@@ -566,9 +567,14 @@ tool, so this also covers sending board mail
 ([details](configuration.md#codex-cli-and-desktop)).
 
 These commands set up a new installation with Codex alone. On an existing one,
-rerun the installer as you installed it, name every app you use in `--client`,
-and add the flags that follow `--client codex` here. `--instructions append`
-then applies to each listed app that has a standing file.
+rerun the installer as you installed it and add the flags that follow
+`--client codex` here:
+
+- **Bank on this computer:** name every app you use in `--client`, because the
+  list replaces the saved one. `--instructions append` then applies to each
+  listed app that has a standing file.
+- **Bank on another computer:** name `codex` alone, [with its own token
+  file](remote-bank.md#with-the-installer-client-only-path).
 
 ```bash
 # Full unattended setup with automatic memory approved:
@@ -908,8 +914,9 @@ where that has been configured as the context file name).
 
 ## Other MCP agents (Cursor, Windsurf, Zed, Copilot CLI, …)
 
-With `generic` beside your other apps in its `--client` list, the installer
-prints two `mcpServers` shapes, plus the usual config homes per tool:
+With `generic` in its `--client` list, the installer prints two `mcpServers`
+shapes, plus the usual config homes per tool. For a bank on this computer, name
+your other apps in that list too, because it replaces the saved one.
 
 - **stdio shim**: per-session identity. It needs the `pseudolife-mcp` client
   on `PATH` or by its full path in `"command"`: the native client the

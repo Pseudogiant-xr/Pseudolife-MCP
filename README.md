@@ -355,7 +355,7 @@ jobs.
 | Choice | Unattended default | Override |
 |---|---|---|
 | Extractor | The CPU sidecar on a fresh local install. A client-only install has no extractor choice. | `--extractor` / `-Extractor` |
-| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags. Name every app you use: the list replaces the saved one |
+| Clients | Omitted `--client` / `-Client` selects installed Claude, Codex and Gemini CLIs, and Google Antigravity (`shim` transport only) when `~/.gemini/config` exists, or `generic` when none are found. A rerun of a local install starts from its saved list ([Antigravity](docs/guide/providers.md#gemini-cli)). | Explicit client flags. Bank on this computer: name every app you use, because the list replaces the saved one. Bank on another computer: [one run for each app](docs/guide/remote-bank.md#with-the-installer-client-only-path) |
 | Existing legacy hooks | Kept. | `--claude-legacy-hooks remove` / `-ClaudeLegacyHooks remove` |
 | Codex hooks | They receive no trust. | `--codex-hook-trust yes` / `-CodexHookTrust yes`; or choose `--codex-hooks skip --instructions append` for standing instructions |
 | Gemini and generic standing instructions | Their standing-instruction prompt's Enter default: append to `~/.gemini/GEMINI.md` or `~/AGENTS.md`. | `--instructions skip` / `-Instructions skip` skips that choice |
@@ -1265,9 +1265,10 @@ For a token-protected daemon, add a `headers` key to that Claude JSON entry:
 token itself in the file, which the stdio shim's token file avoids.
 
 **Claude Desktop** (the app, including its Cowork and Code sessions) — the
-installer writes the entry for you. On the bank's own computer, name your
-other apps too, because the list replaces the saved one. For example, with
-Claude Code:
+installer writes the entry for you. For a bank on another computer, use [one
+run for each app](docs/guide/remote-bank.md#with-the-installer-client-only-path).
+For a bank on this computer, name your other apps too, because the list replaces
+the saved one. For example, with Claude Code:
 
 ```bash
 ops/install.sh --client claude,claude-desktop      # Windows: ops\install.ps1 -Client "claude,claude-desktop"
@@ -1404,10 +1405,11 @@ or use Google Antigravity itself, which connects to the same bank via
 [the providers guide](docs/guide/providers.md#gemini-cli).
 
 **Any other MCP-capable agent** (Cursor, Windsurf, Zed, Copilot CLI, …) —
-add the generic `mcpServers` entry to that tool's MCP config (with `generic`
-beside your other apps in its `--client` list, the installer prints a stdio and
-an HTTP shape, neither with the token-file line below, which a token-gated
-daemon needs):
+add the generic `mcpServers` entry to that tool's MCP config. With `generic` in
+its `--client` list, the installer prints a stdio and an HTTP shape. For a bank
+on this computer, name your other apps in that list too, because it replaces the
+saved one. Neither shape has the token-file line below, which a token-gated
+daemon needs:
 
 ```json
 {
@@ -1899,10 +1901,12 @@ check `docker logs pseudolife-mcp-daemon`).
   Desktop-launched shim holds no credential: Desktop sanitizes the
   environment, so put `PSEUDOLIFE_MCP_TOKEN_FILE` in the entry's `env` (see
   Claude Desktop under [Wire into your coding
-  agent](#wire-into-your-coding-agent)) or re-run the installer with
-  `claude-desktop` and every other app you use in its `--client` list, then
-  fully quit and relaunch. On the Windows Store build
-  the file lives under
+  agent](#wire-into-your-coding-agent)) or re-run the installer. For a bank on
+  this computer, name `claude-desktop` and every other app you use in its
+  `--client` list. For a bank on another computer, name `claude-desktop` alone,
+  [with its own token file or pairing
+  code](docs/guide/remote-bank.md#with-the-installer-client-only-path). Then
+  fully quit and relaunch. On the Windows Store build the file lives under
   `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\`. If the
   entry already carries `PSEUDOLIFE_MCP_TOKEN_FILE` and still 401s, the
   shim predates token-file support (releases through 0.15.0 read only
