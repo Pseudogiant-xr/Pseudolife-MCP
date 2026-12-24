@@ -1,11 +1,14 @@
 """Differential harness for the MCP surface (spec.md, "MCP surface (W2-G)").
 
 usage:
-  python mcp_compare.py compare <python-port> <rust-port> <out.json>
-  python mcp_compare.py record  <python-port> <golden.json>
-  python mcp_compare.py golden  <golden.json> <rust-port> <out.json>
+  python mcp_compare.py compare <reference-port> <candidate-port> <out.json>
+  python mcp_compare.py record  <reference-port> <golden.json>
+  python mcp_compare.py golden  <golden.json> <candidate-port> <out.json>
 
-Both daemons run on disposable banks with the same environment:
+The reference was the Python daemon until it was deleted; today it is an
+earlier build of this one. You start both, on disposable banks that hold the
+stored principals beside TOK (principal_fixtures.seed_principal) and with the
+same environment:
   PSEUDOLIFE_MCP_TOKEN=tok-default-0001
   PSEUDOLIFE_MCP_TOKENS=tok-alice-0001:alice,tok-bob-0001:bob,tok-carol-0001:carol
   PSEUDOLIFE_MCP_TIER_MAP=alice:minimal,bob:core,writer-m:minimal
@@ -31,7 +34,7 @@ from mcp_wire import ACCEPT, PROTOCOL, Session, header, request, sse_data, sse_e
 
 TOK = {"default": "tok-default-0001", "alice": "tok-alice-0001", "bob": "tok-bob-0001",
        "carol": "tok-carol-0001",
-       # Stored principals the retired mcp_run.py seeded: dave minimal, erin no tier, frank full.
+       # Stored principals to seed: dave minimal, erin no tier, frank full.
        "dave": "tok-dave-0001", "erin": "tok-erin-0001", "frank": "tok-frank-0001"}
 JSON_HDRS = [("Content-Type", "application/json"), ("Accept", ACCEPT)]
 # Free text after these prefixes (spec M-free): pydantic and jiter wording.
@@ -47,9 +50,34 @@ BINDING = json.loads((Path(__file__).resolve().parents[1] / "src/mcp/binding.jso
                      .read_text(encoding="utf-8"))["tools"]
 
 
+def baseline(node):
+    """A value the binding of this parameter accepts."""
+    kind = node["kind"]
+    if kind == "str":
+        return "probe" * max(1, node.get("min_length", 1))
+    if kind == "literal":
+        return node["expected"][0]
+    if kind == "int":
+        return max(node.get("ge", 1), node.get("gt", 0) + 1)
+    if kind == "float":
+        return 0.5
+    if kind == "bool":
+        return False
+    if kind == "list":
+        return []
+    if kind == "dict":
+        return {}
+    if kind in ("nullable",):
+        return None
+    if kind == "union":
+        return baseline(node["choices"][0]["node"])
+    if kind == "after":
+        return "probe" if node["validator"] == "_non_blank" else None
+    return None
+
+
 def binding_args(name):
     """Each required parameter of the tool at a value its binding accepts."""
-    from mcp_binding_sweep import baseline
     return {p["name"]: baseline(p["schema"])
             for p in BINDING[name]["params"] if "default" not in p}
 
@@ -533,10 +561,10 @@ def rebinding_edges(port):
                   [("Host", "LOCALHOST:1")], [("Host", "localhost.evil.example:1")],
                   [good, ("Origin", "null")],
                   [good, ("Origin", "http://localhost.evil.example:1")],
-                  # The SDK matches a prefix, so any text after the colon passes;
-                  # no browser sends a Host or Origin like these. Since 27 November
-                  # 2026 the Rust daemon accepts only digits there and refuses both
-                  # (421, 403): MCP-PORT-DIGITS (rust/daemon/divergences).
+                  # The Python SDK matched a prefix, so any text after the colon
+                  # passed. Since 27 November 2026 the daemon accepts only digits
+                  # there and refuses both (421, 403): MCP-PORT-DIGITS
+                  # (rust/daemon/divergences).
                   [("Host", "127.0.0.1:notaport")],
                   [good, ("Origin", "http://localhost:x")],
                   # Duplicate Host headers: the first one counts.
@@ -589,7 +617,12 @@ def open_lists(port):
 
 def config_lists(port):
     """PSEUDOLIFE_WRITER_ID keys the default principal's tier; the default tier
-    and tier map parse leniently (the retired mcp_run.py --config2)."""
+    and tier map parse leniently. For --config2, start both daemons with the
+    tokens above and
+      PSEUDOLIFE_WRITER_ID=writer-m
+      PSEUDOLIFE_MCP_TOOLSET=" Bogus "
+      PSEUDOLIFE_MCP_TIER_MAP=" Alice : Minimal ,bad,:core,writer-m:minimal,bob:huge,bob:core, x:y:z"
+    """
     out = []
     for who, extra in [("default", {}), ("default", {"X-PL-Writer": "writer-x"}),
                        ("alice", {}), ("bob", {}), ("carol", {})]:
@@ -773,13 +806,13 @@ def sanity(data, diffs):
             diffs.append(f"sanity rebinding: statuses {statuses}")
     if "rebinding_edges" in data:
         got = [r.get("status") for r in data["rebinding_edges"]]
-        # Host before Origin; the near misses on each side (the prefix rule
-        # admits any port text; the first of two Hosts counts); the stateless
+        # Host before Origin; the near misses on each side (a port is digits
+        # only: MCP-PORT-DIGITS; the first of two Hosts counts); the stateless
         # era checks first; a binding refuses before the transport; the
         # router answers first; a live session's stream and DELETE are
         # checked, and the refused DELETE leaves it usable.
         x = None  # NO_SESSION: the opening was refused
-        want_edges = [421, x, 421, x, 421, x, 403, x, 403, x, 200, 200, 200, 200, 200, 200, 421, x,
+        want_edges = [421, x, 421, x, 421, x, 403, x, 403, x, 421, x, 403, x, 200, 200, 421, x,
                       421, 403, 400, 401, 401, 409, 307, 404, 421, 421, 200]
         if got != want_edges:
             diffs.append(f"sanity rebinding_edges: statuses {got} != {want_edges}")
@@ -790,7 +823,7 @@ def diff_case(name, a, b, diffs):
         diffs.append(f"{name}: {len(a)} vs {len(b)} responses")
     for i, (x, y) in enumerate(zip(a, b)):
         if x != y:
-            diffs.append(f"{name}[{i}]: python={json.dumps(x)[:600]}\n          rust  ={json.dumps(y)[:600]}")
+            diffs.append(f"{name}[{i}]: reference={json.dumps(x)[:600]}\n          candidate={json.dumps(y)[:600]}")
 
 
 def check_stubs(py_stub, rust_stub, diffs, served):

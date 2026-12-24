@@ -189,7 +189,7 @@ def test_w1a_named_golden_exceptions_match_scenario_support():
         if name in EXCEPTIONS['w1a']:
             continue
         scenario = run.SCENARIOS[name]()
-        if scenario.live_only or (type(scenario).timeline is not run.Scenario.timeline and not scenario.golden_replay):
+        if type(scenario).timeline is not run.Scenario.timeline and not scenario.golden_replay:
             live_only.add(name)
     assert set(EXCEPTIONS['w1a_golden']) == live_only
 
