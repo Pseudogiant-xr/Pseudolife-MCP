@@ -16,9 +16,6 @@ W1A = ('tokens', 'tokenless', 'pair-budget', 'config', 'extractor', 'db-down',
 # selection remains named so the inventory cannot silently erase the gap.
 EXCEPTIONS = {
     'w2d_search': {
-        'live-and-mutants': 'w2d_search.py needs disposable PostgreSQL plus matching Qwen and cross-encoder exports. Local live and controls are measured; hosted CI currently runs only the offline namespace/control regressions and Rust unit tests.',
-        'golden': 'Search recordings require the identical seeded template and clock-compatible ages; no portable committed search golden exists.',
-        'cortex-differential': 'w2d_cortex_check.py and the ignored differential_cases_from_harness need disposable PostgreSQL and replay captured query vectors; not a hosted CI row.',
         'rerank-differential': 'w2d_rerank_check.py needs the matching cross-encoder ONNX export and Python checkpoint; not provisioned in hosted CI.',
         'pg-unit-fixtures': 'PG-backed Rust unit fixtures return early without their DSNs; default nextest is not database parity evidence.',
     },
@@ -70,7 +67,7 @@ EXCEPTIONS = {
             'reason': 'CPython 3.11.9 Windows reference measurement (2026-10-12, GetSystemTimeAsFileTime, 0.015625s resolution): 300 zero-retention writes of 64 bytes kept 254/deleted 46; 300 writes of 1 MiB kept 229/deleted 71. Independent live/golden archives can cross different clock ticks even after the clock API repair (run 38221206535: live55/55, golden54/55). Linux zero retention stays live/record/golden; both OSes retain zero-option grammar/help, and mandatory native injected old/equal/new mtime and Windows same-tick API tests cover retention without normalizing observations.',
         },
     },
-    'audit_golden': 'Only the stable cases in audit_golden_cases.json replay across processes (29 measured on Linux 2026-10-11; 23 after #730 ported six deferral cases, whose successors are not yet measured for cross-process stability); the rest carry fresh IDs, hashes or redaction state. Every audit case runs live.',
+    'audit_golden': 'Only the stable cases in audit_golden_cases.json replay across processes (29 measured on Linux 2026-10-11; 23 after #730 ported six deferral cases, whose successors are not yet measured for cross-process stability); the rest carry fresh IDs, hashes or redaction state. rust/cli_harness/test_kept_cases.py runs these and 171 more, whose answers do not come from the client.',
 }
 
 DAEMON_CONTROLS = {

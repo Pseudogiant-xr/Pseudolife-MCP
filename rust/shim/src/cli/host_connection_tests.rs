@@ -324,3 +324,37 @@ fn a_public_managed_connection_is_refused() {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert!(discover(&fixture.env(), "doctor", &[]).is_err());
 }
+
+#[test]
+fn an_exported_file_goes_to_the_saved_address_only_when_it_is_stored_for_it() {
+    for (named, accepted) in [
+        ("https://fixture.example:443", true),
+        ("https://other.example:443", false),
+    ] {
+        let fixture = Fixture::new();
+        let saved = fixture.0.join("saved-token");
+        private_file(&saved, b"fixture-bearer\n");
+        fixture.connection(saved.to_str().unwrap());
+        let folder = fixture.0.join("stored");
+        std::fs::create_dir(&folder).unwrap();
+        private_file(&folder.join("codex.token"), b"fixture-bearer");
+        private_file(
+            &folder.join(crate::bank_store::ADDRESS_FILE),
+            format!("{named}\n").as_bytes(),
+        );
+        let mut env = fixture.env();
+        env.insert(FILE_KEY.into(), folder.join("codex.token").into());
+        let found = discover(&env, "doctor", &[]);
+        if accepted {
+            assert!(found.unwrap().daemon_url().is_ok());
+        } else {
+            let error = found.unwrap_err().to_string();
+            assert!(
+                error.contains(named)
+                    && error.contains("pseudolife-mcp connect https://fixture.example:443"),
+                "{error}"
+            );
+            assert!(!error.contains("fixture-bearer"));
+        }
+    }
+}

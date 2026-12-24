@@ -70,6 +70,9 @@ impl fmt::Debug for CredentialSnapshot {
 struct Source {
     token: Option<String>,
     path: Option<PathBuf>,
+    /// The address a file's token is sent to; `None` for a credential that
+    /// is only read.
+    address: Option<String>,
     generation: Generation,
     lock: Mutex<()>,
 }
@@ -91,7 +94,27 @@ impl fmt::Debug for CredentialProvider {
 }
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 impl CredentialProvider {
+    /// A credential that is read and never sent: a token file is not
+    /// compared with any address. Whoever sends one names the address, with
+    /// [`Self::for_address`], [`Self::from_lookup`] or
+    /// [`Self::from_environment`].
     pub fn new(token: Option<String>, path: Option<PathBuf>) -> Result<Self, CredentialError> {
+        Self::source(None, token, path)
+    }
+    /// The credential for requests to `url`. A token file that is stored for
+    /// another address gives no snapshot (`bank_store::check`).
+    pub fn for_address(
+        url: &str,
+        token: Option<String>,
+        path: Option<PathBuf>,
+    ) -> Result<Self, CredentialError> {
+        Self::source(Some(url.to_owned()), token, path)
+    }
+    fn source(
+        address: Option<String>,
+        token: Option<String>,
+        path: Option<PathBuf>,
+    ) -> Result<Self, CredentialError> {
         if token.is_some() && path.is_some() {
             return Err(CredentialError("configure exactly one credential source"));
         }
@@ -110,20 +133,23 @@ impl CredentialProvider {
         Ok(Self(Arc::new(Source {
             token,
             path,
+            address,
             generation: Generation(GenerationMarker::Static(
                 NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             )),
             lock: Mutex::new(()),
         })))
     }
-    pub fn from_environment() -> Result<Self, CredentialError> {
-        Self::from_lookup(|key| std::env::var_os(key))
+    /// The configured credential for requests to `url`.
+    pub fn from_environment(url: &str) -> Result<Self, CredentialError> {
+        Self::from_lookup(url, |key| std::env::var_os(key))
     }
     pub fn from_lookup(
+        url: &str,
         mut lookup: impl FnMut(&str) -> Option<std::ffi::OsString>,
     ) -> Result<Self, CredentialError> {
         if let Some(path) = lookup("PSEUDOLIFE_MCP_TOKEN_FILE") {
-            return Self::new(None, Some(path.into()));
+            return Self::for_address(url, None, Some(path.into()));
         }
         let token = lookup("PSEUDOLIFE_MCP_TOKEN")
             .map(|v| {
@@ -133,10 +159,15 @@ impl CredentialProvider {
             })
             .transpose()?
             .filter(|v| !v.is_empty());
-        Self::new(token, None)
+        Self::for_address(url, token, None)
     }
     pub fn path(&self) -> Option<&Path> {
         self.0.path.as_deref()
+    }
+    /// Why the configured file's token may not go to this credential's
+    /// address, for a message; `None` when it may.
+    pub fn address_refusal(&self) -> Option<crate::bank_store::Refusal> {
+        crate::bank_store::check(self.path()?, self.0.address.as_deref()?).err()
     }
     pub fn snapshot(&self) -> Result<CredentialSnapshot, CredentialError> {
         self.snapshot_checked(|_| Ok(()))
@@ -152,7 +183,20 @@ impl CredentialProvider {
             .lock()
             .map_err(|_| CredentialError("configured credential file is unavailable"))?;
         match self.path() {
-            Some(path) => open_token_checked(path, check),
+            Some(path) => match &self.0.address {
+                None => open_token_checked(path, check),
+                Some(address) => {
+                    reject_ancestor_redirects(path)?;
+                    // The address and the token come from one folder,
+                    // whatever happens to its name or a link meanwhile.
+                    let folder = TokenFolder::hold(path);
+                    let file = folder.token()?;
+                    #[cfg(test)]
+                    crate::bank_store::tests::meanwhile();
+                    crate::bank_store::admit(folder.address_file(), path, address)?;
+                    snapshot_file_checked(file, check)
+                }
+            },
             None => Ok(CredentialSnapshot {
                 token: self.0.token.clone(),
                 generation: self.0.generation.clone(),
@@ -359,6 +403,10 @@ fn open_token_checked(
     check: fn(&[u8]) -> Result<(), CredentialError>,
 ) -> Result<CredentialSnapshot, CredentialError> {
     reject_ancestor_redirects(path)?;
+    snapshot_file_checked(open_regular(path)?, check)
+}
+/// Open a token file whose folders have passed the private-path rule.
+fn open_regular(path: &Path) -> Result<File, CredentialError> {
     if inspect_redirect(path).map_err(open_failure)? {
         return Err(CredentialError(
             "credential file must be a private regular file",
@@ -384,9 +432,9 @@ fn open_token_checked(
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
     }
     let mut attempt = 0;
-    let file = loop {
+    loop {
         match options.open(path) {
-            Ok(file) => break file,
+            Ok(file) => return Ok(file),
             // Python maps Windows sharing/lock violations to PermissionError;
             // Rust 1.94 leaves ERROR_SHARING_VIOLATION as Uncategorized.
             Err(error)
@@ -400,8 +448,96 @@ fn open_token_checked(
             }
             Err(error) => return Err(open_failure(error)),
         }
-    };
-    snapshot_file_checked(file, check)
+    }
+}
+
+/// A token file's folder, held while two files in it are read. Both then
+/// come from the same folder, also when a link to it is turned, or another
+/// folder takes its name, between the two.
+struct TokenFolder {
+    /// The folder itself: POSIX opens files from it. `None` where this
+    /// account may enter the folder but not open it (macOS).
+    #[cfg(unix)]
+    folder: Option<std::os::fd::OwnedFd>,
+    /// The token file, without the links that lead to its folder where the
+    /// system can say. On Windows the token file, once open, keeps every
+    /// folder on this path in place, because it is not shared for deletion.
+    token: PathBuf,
+}
+impl TokenFolder {
+    fn hold(path: &Path) -> Self {
+        let token = match (path.parent().map(std::fs::canonicalize), path.file_name()) {
+            (Some(Ok(folder)), Some(name)) => folder.join(name),
+            _ => path.to_path_buf(),
+        };
+        #[cfg(unix)]
+        {
+            use rustix::fs::{Mode, OFlags, open};
+            // Linux needs no permission to list the folder for this.
+            #[cfg(target_os = "linux")]
+            let access = OFlags::PATH;
+            #[cfg(not(target_os = "linux"))]
+            let access = OFlags::RDONLY;
+            let folder = token.parent().and_then(|parent| {
+                open(
+                    parent,
+                    access | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .ok()
+            });
+            Self { folder, token }
+        }
+        #[cfg(windows)]
+        {
+            Self { token }
+        }
+    }
+
+    /// The opened token file, refused as [`open_regular`] refuses it.
+    fn token(&self) -> Result<File, CredentialError> {
+        #[cfg(unix)]
+        if let (Some(folder), Some(name)) = (&self.folder, self.token.file_name()) {
+            return open_in(folder, name, false)
+                .map_err(open_failure)?
+                .ok_or(CredentialError(
+                    "credential file must be a private regular file",
+                ));
+        }
+        open_regular(&self.token)
+    }
+
+    /// The opened file that names the folder's address, `None` without one.
+    fn address_file(&self) -> io::Result<Option<File>> {
+        #[cfg(unix)]
+        if let Some(folder) = &self.folder {
+            let name = std::ffi::OsStr::new(crate::bank_store::ADDRESS_FILE);
+            return match open_in(folder, name, true) {
+                Ok(Some(file)) => Ok(Some(file)),
+                Ok(None) => Err(io::ErrorKind::InvalidData.into()),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            };
+        }
+        crate::bank_store::address_file(&self.token)
+    }
+}
+/// `name` in `folder`, opened for reading: `None` for a link, and with
+/// `regular` for anything else that is no regular file.
+#[cfg(unix)]
+fn open_in(
+    folder: &std::os::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+    regular: bool,
+) -> io::Result<Option<File>> {
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat, statat};
+    let kind = FileType::from_raw_mode(statat(folder, name, AtFlags::SYMLINK_NOFOLLOW)?.st_mode);
+    if kind == FileType::Symlink || (regular && kind != FileType::RegularFile) {
+        return Ok(None);
+    }
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file = rustix::io::retry_on_intr(|| openat(folder, name, flags, Mode::empty()))?;
+    Ok(Some(file.into()))
 }
 #[cfg(all(test, unix))]
 fn snapshot_file(file: File) -> Result<CredentialSnapshot, CredentialError> {

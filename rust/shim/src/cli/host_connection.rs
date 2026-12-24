@@ -166,7 +166,7 @@ fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Environment,
         return Ok(Environment::default());
     };
     let url = codex::validated_daemon_url(&url)?;
-    let mut additions = vec![(URL_KEY.to_owned(), url)];
+    let mut additions = vec![(URL_KEY.to_owned(), url.clone())];
     let file = lookup(FILE_KEY).is_some();
     if file || truthy(TOKEN_KEY) {
         let problem = |reason| {
@@ -177,9 +177,14 @@ fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Environment,
             )
         };
         let unmatched = || problem("could not be matched to the saved Codex connection");
-        let ambient = CredentialProvider::from_lookup(&lookup)
-            .and_then(|provider| provider.snapshot())
-            .map_err(|_| unmatched())?;
+        // The exported credential is the one that goes to the saved address.
+        let provider = CredentialProvider::from_lookup(&url, &lookup).map_err(|_| unmatched())?;
+        if let Some(refusal) = provider.address_refusal() {
+            return Err(SetupError::detail(format!(
+                "The active {FILE_KEY} cannot be used with the saved Codex connection: {refusal}"
+            )));
+        }
+        let ambient = provider.snapshot().map_err(|_| unmatched())?;
         let saved = if token_file.is_empty() {
             None
         } else {

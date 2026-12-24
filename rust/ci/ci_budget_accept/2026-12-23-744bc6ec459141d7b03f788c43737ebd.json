@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "workflow": "ci.yml",
+  "job": "guards",
+  "before": "cf7e8ec572040dd2",
+  "fingerprint": "36363c3cba4b3bbe",
+  "reason": "One more small test file in the tree-wide step, tests/test_program_addresses.py: it reads source files only, starts no process and takes under a second (22 cases in 0.24 s on a Windows desktop). No step, setup or condition changes."
+}

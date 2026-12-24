@@ -753,6 +753,22 @@ fn the_pin_a_hook_mode_takes_never_waits_for_an_update() {
 }
 
 #[test]
+fn the_hooks_questions_never_wait_for_an_update() {
+    for mode in ["private-path-check", "token-address-check"] {
+        assert!(super::launch::asked_by_a_hook(mode.as_ref()), "{mode}");
+        let hooks = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../plugin/hooks/session-end.sh"
+        );
+        let hook = fs::read_to_string(hooks).unwrap();
+        assert!(hook.contains(&format!("\"$launcher\" {mode} ")), "{mode}");
+    }
+    for mode in ["shim", "update", "private-path-checks", ""] {
+        assert!(!super::launch::asked_by_a_hook(mode.as_ref()), "{mode}");
+    }
+}
+
+#[test]
 fn a_runtime_that_cannot_pin_itself_gives_its_advice_once() {
     // The busy refusal says "retry shortly" itself; adding "retry after the
     // update finishes" gave two pieces of advice (#1644 verifier, N-e).

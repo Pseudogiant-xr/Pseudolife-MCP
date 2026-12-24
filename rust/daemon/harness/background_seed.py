@@ -36,8 +36,7 @@ def seed_bank(dsn, kind, *, auto_title=False):
             row["run_id"] = ids["dream_runs"][row["run_id"]]
         for table, (statement, params) in inserts.items():
             if table == "meta":
-                # A copied bank keeps its existing cursor, signing seed and
-                # other initial state. Only the fixture's missing keys are new.
+                # The initialized bank's own keys stay; only missing ones are new.
                 statement += sql.SQL(" ON CONFLICT (key) DO NOTHING")
             conn.execute(statement, params)
 

@@ -63,6 +63,10 @@
       "kind": "unit",
       "reason": "Harness comparison and transport fixtures use mocks or owned Python stand-ins, not a Rust candidate."
     },
+    "rust/cli_harness/test_kept_cases.py": {
+      "kind": "native",
+      "reason": "Runs the audit and backup cases that guard a user's data on a built client with PostgreSQL programs under ~/.pg0. It fails rather than skips in Actions and belongs only to the Linux w1c-connect parity lane."
+    },
     "rust/cli_harness/test_lease.py": {
       "kind": "unit",
       "reason": "Harness comparison and transport fixtures use mocks or owned Python stand-ins, not a Rust candidate."
@@ -138,6 +142,10 @@
       "kind": "unit",
       "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
     },
+    "rust/daemon/harness/test_clean_exit_ci.py": {
+      "kind": "native",
+      "reason": "Runs w2e.py's and w2e_shutdown.py's clean-exit checks on the harness daemon and the parity job's own PostgreSQL. It fails rather than skips in Actions and belongs only to the Linux cli-store parity lane."
+    },
     "rust/daemon/harness/test_config_knobs_golden.py": {
       "kind": "unit",
       "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
@@ -198,18 +206,6 @@
       "native_tests": [
         "test_production_capability_switch_does_not_replace_startup"
       ]
-    },
-    "rust/daemon/harness/test_w2d_namespace.py": {
-      "kind": "unit",
-      "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
-    },
-    "rust/daemon/harness/test_w2d_recent.py": {
-      "kind": "unit",
-      "reason": "Harness unit and rejecting controls use fixtures or mocked native processes; no built release candidate is needed."
-    },
-    "rust/daemon/harness/test_w2d_seed_base.py": {
-      "kind": "unit",
-      "reason": "Uses the test PostgreSQL login but no built Rust candidate; the gate requires databases."
     }
   }
 }

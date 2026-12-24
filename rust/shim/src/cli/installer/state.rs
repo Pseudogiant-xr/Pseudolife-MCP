@@ -1217,33 +1217,10 @@ fn record(
 
 // -- Python-compatible JSON and base64 ----------------------------------------
 
-fn py_escape(text: &str, out: &mut String) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 || (c as u32) > 0x7e => {
-                let mut units = [0u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    out.push_str(&format!("\\u{unit:04x}"));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 /// `json.dumps(text, ensure_ascii=True)`.
 pub(in crate::cli) fn py_json_string(text: &str) -> String {
     let mut out = String::new();
-    py_escape(text, &mut out);
+    crate::pytext::json_str(&mut out, text, true);
     out
 }
 
@@ -1255,7 +1232,7 @@ fn py_number(number: &serde_json::Number) -> String {
         return u.to_string();
     }
     let f = number.as_f64().unwrap_or(0.0);
-    crate::cli::connect::pyjson::float_repr(f)
+    crate::pytext::float_repr(f)
 }
 
 /// Python's `json.dumps(value, ensure_ascii=True)` with the given key order
@@ -1266,7 +1243,7 @@ fn py_dumps_with(value: &Value, sort: bool, item: &str, key: &str) -> String {
             Value::Null => out.push_str("null"),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Value::Number(n) => out.push_str(&py_number(n)),
-            Value::String(text) => py_escape(text, out),
+            Value::String(text) => crate::pytext::json_str(out, text, true),
             Value::Array(items) => {
                 out.push('[');
                 for (i, entry) in items.iter().enumerate() {
@@ -1287,7 +1264,7 @@ fn py_dumps_with(value: &Value, sort: bool, item: &str, key: &str) -> String {
                     if i > 0 {
                         out.push_str(item);
                     }
-                    py_escape(name, out);
+                    crate::pytext::json_str(out, name, true);
                     out.push_str(key);
                     walk(&map[*name], sort, item, key, out);
                 }
