@@ -324,9 +324,8 @@ deletion — `would_junk` in the dry run, counted as `junk_proposed` on apply.
 On `apply=true`, a pending junk proposal whose entity carries **no edges
 and at most the one fact slot it was minted from** is auto-deleted
 (`junk_deleted` in the result, recorded as a `dream-auto` decision in
-`merge_decisions`; the pre-apply graph snapshot records it, but nothing reads a
-snapshot back, so only a backup undoes it. A later mention creates the entity
-again). Accepting a junk proposal also writes a
+`merge_decisions`; the pre-apply graph snapshot is the undo, and the node
+simply re-mints on next mention). Accepting a junk proposal also writes a
 durable tombstone in `merge_decisions`: if the same name re-mints and is
 re-flagged, it is auto-deleted with the **degree** half of that guard
 relaxed to the detector's own `junk_max_degree` bar — so an `apply=true`

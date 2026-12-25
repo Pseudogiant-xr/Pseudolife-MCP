@@ -222,9 +222,9 @@ Plain HTTP is acceptable only inside a private network you trust.
   `ops/update.sh` add to every compose call; it sits beside the loopback
   publish, so local clients keep working. If the installer made that file (its
   first line begins with `# pseudolife-mcp install:`), it also rewrites or
-  removes it: delete that line, and the file is yours. Put the lines below under
-  the `services:` it has, and take its `pseudolife-extractor` part out yourself if
-  you ever want the sidecar back:
+  removes it: delete that line, and the file is yours. Put the
+  `pseudolife-daemon` part below under the `services:` it has, and take
+  its `pseudolife-extractor` part out yourself if you ever want the sidecar back:
 
   ```yaml
   services:

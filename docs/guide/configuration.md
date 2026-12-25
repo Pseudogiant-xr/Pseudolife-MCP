@@ -5688,8 +5688,8 @@ python -m venv '<venv>'
 **Documents from `document_ingest`** are in the bank since release 0.20.0;
 before that they lay in files beside it, which the Rust daemon does not read. If
 no release from 0.20.0 to 0.23.x has opened this bank yet, let the 0.23.x
-release open it once before step 1. Stop the lite daemon first, then start that
-release's own daemon by its path, on this bank:
+release open it once before step 1. Close your coding clients and stop the lite
+daemon first, then start that release's own daemon by its path, on this bank:
 
 ```bash
 env -u PSEUDOLIFE_MCP_DATABASE_URL PSEUDOLIFE_MCP_DATA_DIR="<lite-data-dir>" \
@@ -5703,7 +5703,8 @@ $env:PSEUDOLIFE_MCP_DATA_DIR = '<lite-data-dir>'
 & '<venv>\Scripts\pseudolife-mcp.exe' serve
 ```
 
-Check that `document_search` finds one of your documents, then go on with step 1.
+Open one client and check that `document_search` finds one of your documents,
+then go on with step 1.
 The start copies the documents into the bank, and the backup then carries them.
 Without it they stay behind, and `pseudolife-mcp update` later refuses the
 moved bank.
@@ -5877,9 +5878,12 @@ them; PyPI and the MCP Registry stay at 0.27.0, the last wheel.
 shim answers "unknown mode", and that daemon never checks for a release,
 so nothing announces it):
 
-- **From a checkout:** `git pull`, then rerun the installer as you
-  installed it, which installs the native client (`ops/update.sh` /
-  `ops/update.ps1` refuse until it is there).
+- **A Docker host** is refused by today's installer while its daemon is the
+  Python one, and no way for it is tested yet
+  ([#2667](https://github.com/Pseudogiant-xr/Pseudolife-MCP/issues/2667)).
+- **A machine that only uses a bank, from a checkout:** `git pull`, then rerun
+  the installer as you installed it, which installs the native client
+  (`ops/update.sh` / `ops/update.ps1` refuse until it is there).
 - **For a pipx or pip install:** run the installer, which installs the
   native client and moves the registrations to its launcher (PyPI has no
   package newer than 0.27.0).
