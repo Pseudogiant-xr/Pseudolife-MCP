@@ -490,6 +490,7 @@ fn discover(update: Option<(&Layout, Option<&Path>)>) -> Result<Vec<Registration
             // publisher can still own the marker or have just cleared it.
             let _owner = crate::setup::files::TransactionLock::existing_antigravity(&path)
                 .map_err(|error| error.to_string())?;
+            clear_finished_antigravity(&path)?;
             check_antigravity_recovery(&path)
         })
         .and_then(|()| json_registrations("antigravity", path, &[SERVER], &mut found));
@@ -570,8 +571,8 @@ pub fn migrated_args(args: &[String]) -> &[String] {
 
 pub use super::config_file::write_config;
 pub(crate) use super::config_file::{
-    Left, Stopped, check_antigravity_recovery, display_path, held_open, write_antigravity,
-    write_shared,
+    Left, Stopped, check_antigravity_recovery, clear_finished_antigravity, display_path, held_open,
+    write_antigravity, write_shared,
 };
 
 pub fn migrate(registration: &Registration, layout: &Layout) -> Value {

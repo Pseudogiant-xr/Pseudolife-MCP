@@ -5,7 +5,7 @@ beside it holds the address in one line. Everything that sends the token
 compares the two first: the client, each plugin hook in bash, and
 ``lifecycle.ps1``. A recording bank stands at the address in use, and one
 table runs through every sender. A token file with nothing beside it goes out
-as it always did.
+as it always did, except from a folder that Pseudolife made for a bank.
 
 The comparison itself has one implementation, in the client
 (``rust/shim/src/bank_address.rs``). A hook decides alone only when the line
@@ -352,6 +352,27 @@ def test_a_file_of_the_users_own_beside_the_token_is_never_looked_at(tmp_path, b
     assert set(bank.bearers) == {f"Bearer {TOKEN}"}, result.stderr
 
 
+@pytest.mark.parametrize("sender", [pytest.param("client", marks=needs_client), *HOOK_SENDERS])
+def test_a_token_in_a_banks_folder_goes_nowhere_without_its_address(tmp_path, bank, sender):
+    """`banks/<20 hexadecimal digits>` always held the address before the
+    token, so one that is gone was lost. No other folder needs it."""
+    url = f"http://127.0.0.1:{bank.port}"
+    for name, sent in (("banks/0123456789abcdef0123", False), ("banks/0123456789abcdef012", True),
+                       ("banks/0123456789abcdef0123/more", True), ("tokens/0123456789abcdef0123", True)):
+        folder = tmp_path / name
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder.chmod(0o700)
+        write_token_file(folder / "claude-code.token", TOKEN)
+        result = _send(sender, tmp_path, url, folder / "claude-code.token")
+        assert set(bank.bearers) == ({f"Bearer {TOKEN}"} if sent else set()), (name, result.stderr)
+        assert sent or bank.requests == [], result.stderr
+        assert TOKEN not in result.stdout + result.stderr
+        if not sent and sender not in QUIET:
+            assert BESIDE in result.stderr and "missing" in result.stderr, result.stderr
+            assert "pseudolife-mcp connect" in result.stderr, result.stderr
+        bank.requests.clear()
+
+
 def _after(tmp_path: Path, folder: Path, tools: str, then: str) -> str:
     """A bash start file: each of ``tools`` does ``then`` once it has run
     inside ``folder``. A function finds its tool on every platform."""
@@ -570,3 +591,18 @@ def test_only_the_clients_exact_answer_counts(tmp_path, bank, answer, code):
     result = _send("session-end.sh", tmp_path, f"http://LOCALHOST:{bank.port}", token_file, client)
     assert bank.requests == []
     assert "fix: update the native client" in result.stderr, result.stderr
+
+
+@pytest.mark.parametrize("beside", [None, ELSEWHERE])
+@pytest.mark.parametrize("sender", BASH)
+def test_a_hook_never_prints_a_password_of_the_address(tmp_path, bank, sender, beside):
+    folder = tmp_path / "banks/0123456789abcdef0123"
+    folder.mkdir(mode=0o700, parents=True)
+    folder.chmod(0o700)
+    write_token_file(folder / "claude-code.token", TOKEN)
+    if beside:
+        write_token_file(folder / BESIDE, f"{beside}\n")
+    url = f"http://user:hidden-word@127.0.0.1:{bank.port}"
+    result = _send(sender, tmp_path, url, folder / "claude-code.token")
+    assert bank.bearers == []
+    assert "hidden-word" not in result.stdout + result.stderr, result.stderr

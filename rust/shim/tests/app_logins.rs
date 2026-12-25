@@ -1,0 +1,1071 @@
+//! `installer app-logins`, the step that `update` and the installers end
+//! with, as the real client runs it: every app of a throwaway home, two banks
+//! that write down each token they are sent, and a stand-in Docker. The two
+//! banks show the same fingerprint, as a restored copy of a bank does.
+mod common;
+
+use common::cli::cleared_command;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+use std::sync::{Arc, Mutex};
+
+const PRINT: &str = "00112233445566aa";
+const URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
+const FILE_KEY: &str = "PSEUDOLIFE_MCP_TOKEN_FILE";
+
+/// A bank that accepts some tokens, each under its own name.
+struct Bank {
+    url: String,
+    port: u16,
+    seen: Arc<Mutex<BTreeSet<String>>>,
+    requests: Arc<Mutex<Vec<String>>>,
+    /// Whom the next pairing code is for, and who was paired, with the
+    /// SHA-256 of the token.
+    invited: Arc<Mutex<String>>,
+    paired: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+fn sha256(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(text.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn bank(tokens: &'static [(&'static str, &'static str)]) -> Bank {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(BTreeSet::new()));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let (record, paths) = (Arc::clone(&seen), Arc::clone(&requests));
+    let invited = Arc::new(Mutex::new(String::new()));
+    let paired = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let (guest, known) = (Arc::clone(&invited), Arc::clone(&paired));
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+            let (mut length, mut token) = (0, None);
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+                    break;
+                }
+                let (name, value) = header.split_once(':').unwrap_or((&header, ""));
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.trim().parse().unwrap_or(0),
+                    "authorization" => {
+                        token = value.trim().strip_prefix("Bearer ").map(str::to_owned);
+                    }
+                    _ => {}
+                }
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            paths.lock().unwrap().push(path.clone());
+            let name = token.and_then(|token| {
+                record.lock().unwrap().insert(token.clone());
+                let given = tokens.iter().find(|(held, _)| *held == token);
+                let hash = sha256(&token);
+                let known = known.lock().unwrap();
+                let paired = known.iter().find(|(_, held)| *held == hash);
+                given
+                    .map(|(_, name)| (*name).to_owned())
+                    .or_else(|| paired.map(|(name, _)| name.clone()))
+            });
+            let (status, body) = match (path.as_str(), name) {
+                ("/health", _) => (
+                    200,
+                    json!({"status": "ok", "auth": true, "bank": PRINT, "ready": true, "pending": []}),
+                ),
+                // As the bank does it: a name has one token, the last one.
+                ("/api/pair", _) => {
+                    let body: Value = serde_json::from_slice(&body).unwrap();
+                    let name = guest.lock().unwrap().clone();
+                    let mut known = known.lock().unwrap();
+                    known.retain(|(held, _)| *held != name);
+                    known.push((name.clone(), body["token_sha256"].as_str().unwrap().into()));
+                    (200, json!({"principal": name, "tier": null, "bank": PRINT}))
+                }
+                (_, None) => (401, json!({"error": "unauthorized"})),
+                ("/api/episodes?limit=1", _) => (200, json!({"episodes": []})),
+                ("/api/facts?limit=1", _) => (200, json!({"entries": []})),
+                ("/api/coordination/context", Some(name)) => {
+                    (200, json!({"bank_id": "b", "principal": name}))
+                }
+                ("/api/hook/coordination-start", _) => (200, json!({})),
+                _ => (404, json!({"error": "not_found"})),
+            };
+            let body = body.to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\nx-pl-board: on\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    Bank {
+        url: format!("http://127.0.0.1:{port}"),
+        port,
+        seen,
+        requests,
+        invited,
+        paired,
+    }
+}
+
+impl Bank {
+    fn saw(&self) -> BTreeSet<String> {
+        self.seen.lock().unwrap().clone()
+    }
+    fn forget(&self) {
+        self.seen.lock().unwrap().clear();
+        self.requests.lock().unwrap().clear();
+    }
+}
+
+struct Home(PathBuf);
+impl Home {
+    fn new() -> Self {
+        let temp = fs::canonicalize(std::env::temp_dir()).unwrap();
+        let temp = PathBuf::from(temp.to_str().unwrap().trim_start_matches(r"\\?\"));
+        let path = temp.join(format!("app-logins-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(path.join("cwd")).unwrap();
+        Self(path)
+    }
+    fn at(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+    fn desktop(&self) -> PathBuf {
+        self.at(if cfg!(windows) {
+            "AppData/Roaming/Claude/claude_desktop_config.json"
+        } else if cfg!(target_os = "macos") {
+            "Library/Application Support/Claude/claude_desktop_config.json"
+        } else {
+            ".config/Claude/claude_desktop_config.json"
+        })
+    }
+    /// The real client, with every folder it looks at inside this home.
+    fn client(&self, arguments: &[&str], stdin: &str) -> Output {
+        self.client_with(arguments, stdin, &[])
+    }
+    fn client_with(&self, arguments: &[&str], stdin: &str, more: &[(&str, &str)]) -> Output {
+        let mut command = cleared_command(Path::new(env!("CARGO_BIN_EXE_pseudolife-stdio")));
+        command
+            .current_dir(self.at("cwd"))
+            .env("HOME", &self.0)
+            .env("USERPROFILE", &self.0)
+            .env("APPDATA", self.at("AppData/Roaming"))
+            .env("LOCALAPPDATA", self.at("AppData/Local"))
+            .env("XDG_CONFIG_HOME", self.at(".config"))
+            .env("XDG_DATA_HOME", self.at(".local/share"))
+            .env("CODEX_HOME", self.at(".codex"))
+            .env(
+                "PSEUDOLIFE_DOCKER",
+                self.at("fake-docker").with_extension(DOCKER),
+            )
+            .env("FAKE_DOCKER", self.at("docker"))
+            .envs(more.iter().copied())
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    }
+    /// The step's lines.
+    fn settle(&self) -> Vec<String> {
+        let output = self.client(&["installer", "app-logins"], "");
+        assert!(output.status.success(), "{output:?}");
+        let mut lines: Vec<String> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        lines.sort();
+        lines
+    }
+    /// A private file, written by the client itself.
+    fn token(&self, path: &Path, token: &str) {
+        let _ = fs::remove_file(path);
+        let output = self.client(
+            &[
+                "installer",
+                "credentials",
+                "write-token-file",
+                "--path",
+                path.to_str().unwrap(),
+            ],
+            token,
+        );
+        assert!(output.status.success(), "{output:?}");
+    }
+    fn json(&self, path: &Path, data: Value) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec_pretty(&data).unwrap()).unwrap();
+    }
+    /// Docker with this computer's bank at `port`.
+    fn docker(&self, port: u16) {
+        let folder = self.at("docker");
+        fs::create_dir_all(&folder).unwrap();
+        let host = if cfg!(windows) {
+            "npipe:////./pipe/docker_engine"
+        } else {
+            "unix:///var/run/docker.sock"
+        };
+        fs::write(folder.join("context"), format!("{host}\n")).unwrap();
+        let container = json!([{
+            "State": {"Running": true},
+            "Config": {"Env": ["PSEUDOLIFE_MCP_TOKENS=l-claude:claude-code",
+                               "PSEUDOLIFE_MCP_TOKEN=l-all"]},
+            "NetworkSettings": {"Ports": {"8765/tcp": [
+                {"HostIp": "127.0.0.1", "HostPort": port.to_string()}]}}
+        }]);
+        fs::write(folder.join("inspect"), format!("{container}\n")).unwrap();
+        fs::write(
+            folder.join("exec"),
+            format!("{}\n", json!({"status": "ok", "bank": PRINT})),
+        )
+        .unwrap();
+        let script = self.at("fake-docker").with_extension(DOCKER);
+        #[cfg(windows)]
+        fs::write(
+            &script,
+            "@echo off\r\nset WHAT=%~1\r\nif \"%WHAT%\"==\"--host\" set WHAT=%~3\r\nif not exist \"%FAKE_DOCKER%\\%WHAT%\" exit /b 3\r\ntype \"%FAKE_DOCKER%\\%WHAT%\"\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+        // A shell writes it, so no descriptor of this process names the file
+        // when it runs (ETXTBSY).
+        #[cfg(unix)]
+        {
+            let text = "#!/bin/sh\nwhat=$1\n[ \"$what\" != --host ] || what=$3\n[ -f \"$FAKE_DOCKER/$what\" ] || exit 3\nIFS= read -r line < \"$FAKE_DOCKER/$what\"\nprintf '%s\\n' \"$line\"\n";
+            assert!(
+                std::process::Command::new("/bin/sh")
+                    .args([
+                        "-c",
+                        "printf '%s' \"$2\" > \"$1\" && chmod 700 \"$1\"",
+                        "sh"
+                    ])
+                    .arg(&script)
+                    .arg(text)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+    }
+    /// This client as an installed one, which a schedule needs: a runtime of
+    /// its own behind the launcher.
+    fn install(&self, around: &[(&str, &str)]) {
+        let version = env!("CARGO_PKG_VERSION");
+        let name = format!(
+            "pseudolife-mcp-{version}-{}-unknown-linux-gnu.tar.gz",
+            std::env::consts::ARCH
+        );
+        let folder = self.at("release");
+        fs::create_dir_all(&folder).unwrap();
+        let archive = folder.join(&name);
+        let fast = flate2::Compression::fast();
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), fast));
+        // Whole, and not with the holes that a linker leaves.
+        let client = fs::read(env!("CARGO_BIN_EXE_pseudolife-stdio")).unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_size(client.len() as u64);
+        header.set_mode(0o755);
+        tar.append_data(&mut header, "pseudolife-mcp", &client[..])
+            .unwrap();
+        fs::write(&archive, tar.into_inner().unwrap().finish().unwrap()).unwrap();
+        let sum = {
+            use sha2::{Digest, Sha256};
+            let digest = Sha256::digest(fs::read(&archive).unwrap());
+            digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        };
+        let sums = folder.join("SHA256SUMS");
+        fs::write(&sums, format!("{sum}  {name}\n")).unwrap();
+        let output = self.client_with(
+            &[
+                "runtime",
+                "install",
+                "--archive",
+                archive.to_str().unwrap(),
+                "--sha256sums",
+                sums.to_str().unwrap(),
+                "--version",
+                version,
+                "--json",
+            ],
+            "",
+            around,
+        );
+        assert!(output.status.success(), "{output:?}");
+    }
+    /// `systemctl --user`, as far as the client asks it: everything is loaded.
+    fn systemctl(&self) {
+        let bin = self.at("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let text = r#"#!/bin/sh
+case " $* " in
+*" show "*)
+    for unit; do :; done
+    printf 'NeedDaemonReload=no\nFragmentPath=%s\nDropInPaths=\n' "$XDG_CONFIG_HOME/systemd/user/$unit" ;;
+esac
+exit 0
+"#;
+        let written = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf '%s' \"$2\" > \"$1\" && chmod 700 \"$1\"",
+                "sh",
+            ])
+            .arg(bin.join("systemctl"))
+            .arg(text)
+            .status()
+            .unwrap();
+        assert!(written.success());
+    }
+    /// The entry whose variables lie at `way` in a file.
+    fn env(&self, path: &Path, way: &str) -> Value {
+        let data: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        data.pointer(way).unwrap().clone()
+    }
+    /// What a session that starts with this address and file gets from its bank.
+    fn session(&self, url: &str, file: &str) -> String {
+        let output = self.client(
+            &[
+                "installer",
+                "credentials",
+                "board",
+                "--daemon-url",
+                url,
+                "--token-file",
+                file,
+            ],
+            "",
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const DOCKER: &str = if cfg!(windows) { "cmd" } else { "sh" };
+const CLAUDE: &str = "/mcpServers/pseudolife-memory/env";
+const PROJECT: &str = "/projects/~1work/mcpServers/pseudolife-memory/env";
+
+fn server(env: Value) -> Value {
+    json!({"command": "pseudolife-mcp", "args": [], "env": env})
+}
+
+#[test]
+fn every_apps_login_moves_into_the_folder_of_its_bank() {
+    let home = Home::new();
+    let own = bank(&[("l-claude", "claude-code"), ("l-all", "default")]);
+    let far = bank(&[
+        ("f-claude", "claude-code"),
+        ("f-desktop", "claude-desktop"),
+        ("f-codex", "codex"),
+    ]);
+    home.docker(own.port);
+    let earlier = home.at(".pseudolife-mcp");
+    // Claude Code: its user entry and its hooks belong to the far bank and
+    // lost their login; a copy was kept. A project uses this computer's bank.
+    let claude = earlier.join("claude-code.token");
+    home.token(&claude, "l-claude");
+    let kept = "claude-code.token.bak-pseudolife-00000000000000000000000000000001";
+    home.token(&earlier.join(kept), "f-claude");
+    let lost = json!({URL_KEY: far.url, FILE_KEY: claude});
+    let mut data = json!({"numStartups": 7,
+        "mcpServers": {"pseudolife-memory": server(lost.clone())}});
+    data["projects"]["/work"]["mcpServers"]["pseudolife-memory"] =
+        server(json!({URL_KEY: own.url, FILE_KEY: claude}));
+    home.json(&home.at(".claude.json"), data);
+    home.json(&home.at(".claude/settings.json"), json!({"env": lost}));
+    // Claude Desktop and Codex's hooks work at the far bank.
+    let desktop = earlier.join("claude-desktop.token");
+    home.token(&desktop, "f-desktop");
+    home.json(
+        &home.desktop(),
+        json!({"mcpServers": {"pseudolife-desktop":
+            server(json!({URL_KEY: far.url, FILE_KEY: desktop}))}}),
+    );
+    // Gemini CLI works here, and Antigravity's token is a former one.
+    let gemini = earlier.join("gemini.token");
+    home.token(&gemini, "l-all");
+    home.json(
+        &home.at(".gemini/settings.json"),
+        json!({"mcpServers": {"pseudolife-memory":
+            server(json!({URL_KEY: own.url, FILE_KEY: gemini}))}}),
+    );
+    let antigravity = earlier.join("antigravity-local.0.token");
+    home.token(&antigravity, "l-former");
+    home.json(
+        &home.at(".gemini/config/mcp_config.json"),
+        json!({"mcpServers": {"pseudolife-memory":
+            server(json!({URL_KEY: own.url, FILE_KEY: antigravity}))}}),
+    );
+
+    let lines = home.settle();
+    let (own_at, far_at) = (&own.url, &far.url);
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "Claude Code (project /work): its login for {own_at} is now in the folder of that bank"
+            ),
+            format!(
+                "Claude Code: it has its earlier login for {far_at} back, as \"claude-code\". Restart it"
+            ),
+            format!("Claude Desktop: its login for {far_at} is now in the folder of that bank"),
+            format!("Gemini CLI: its login for {own_at} is now in the folder of that bank"),
+            format!(
+                "Google Antigravity: it has the present login of this computer's bank at {own_at}. Restart it"
+            ),
+        ]
+    );
+    // Each bank saw its own tokens only.
+    assert!(
+        far.saw().iter().all(|token| token.starts_with("f-")),
+        "{:?}",
+        far.saw()
+    );
+    assert!(
+        own.saw().iter().all(|token| token.starts_with("l-")),
+        "{:?}",
+        own.saw()
+    );
+    for (path, way, url) in [
+        (home.at(".claude.json"), CLAUDE, far_at),
+        (home.at(".claude.json"), PROJECT, own_at),
+        (home.at(".claude/settings.json"), "/env", far_at),
+        (home.desktop(), "/mcpServers/pseudolife-desktop/env", far_at),
+        (home.at(".gemini/settings.json"), CLAUDE, own_at),
+        (home.at(".gemini/config/mcp_config.json"), CLAUDE, own_at),
+    ] {
+        let env = home.env(&path, way);
+        assert_eq!(env[URL_KEY], url.as_str(), "{path:?} {way}");
+        let file = env[FILE_KEY].as_str().unwrap();
+        assert!(
+            Path::new(file).starts_with(earlier.join("banks")),
+            "{path:?} {way}: {file}"
+        );
+        let answer = home.session(url, file);
+        assert!(answer.starts_with("on"), "{path:?} {way}: {answer}");
+    }
+    // The rest of Claude Code's file, and every earlier token file, is as it was.
+    let data: Value = serde_json::from_slice(&fs::read(home.at(".claude.json")).unwrap()).unwrap();
+    assert_eq!(data["numStartups"], 7);
+    for (file, token) in [
+        (&claude, "l-claude"),
+        (&desktop, "f-desktop"),
+        (&gemini, "l-all"),
+        (&antigravity, "l-former"),
+    ] {
+        assert_eq!(fs::read_to_string(file).unwrap(), token);
+    }
+    // A second run has nothing to say, and asks the far bank nothing.
+    own.forget();
+    far.forget();
+    assert_eq!(home.settle(), [""; 0]);
+    assert!(far.requests.lock().unwrap().is_empty());
+}
+
+/// The installers' own steps: a new entry gets this computer's address and
+/// login together, and one that has a bank already gets neither half.
+#[test]
+fn an_installer_gives_an_entry_both_halves_or_neither() {
+    const HERE: &str = "http://127.0.0.1:8765";
+    const FAR: &str = "https://bank.example.com:8765";
+    let home = Home::new();
+    let token = [
+        ("PSEUDOLIFE_INSTALLER_TOKEN", "l-all"),
+        ("PSEUDOLIFE_INSTALLER_TOKENS", "l-claude:claude-code"),
+    ];
+    let step = |arguments: &[&str]| -> Value {
+        let output = home.client_with(arguments, "", &token);
+        let out = String::from_utf8(output.stdout).unwrap();
+        assert!(!out.contains("l-all") && !out.contains("l-claude"), "{out}");
+        serde_json::from_str(&out).unwrap_or_else(|_| panic!("{arguments:?}: {out}"))
+    };
+    let login = |app: &str| {
+        let words = ["installer", "credentials", "bank-login", "--principal", app];
+        let report = step(&[&words[..], &["--daemon-url", HERE]].concat());
+        assert_eq!(report["status"], "ready", "{report}");
+        report["path"].as_str().unwrap().to_owned()
+    };
+    let claude = login("claude-code");
+    assert_eq!(login("claude-code"), claude, "a second run keeps it");
+    for (file, held) in [(&claude, "l-claude"), (&login("gemini"), "l-all")] {
+        let file = Path::new(file);
+        assert_eq!(fs::read_to_string(file).unwrap(), held);
+        let address = file.with_file_name("pseudolife-bank-address");
+        assert_eq!(fs::read_to_string(address).unwrap(), format!("{HERE}\n"));
+    }
+
+    // An address that is not this computer's own gets its token only when
+    // this computer's bank answers there, which nothing does here.
+    let words = [
+        "installer",
+        "credentials",
+        "bank-login",
+        "--principal",
+        "gemini",
+    ];
+    let report = step(&[&words[..], &["--daemon-url", "http://bank.invalid:8765"]].concat());
+    assert_eq!(report["status"], "failed", "{report}");
+    let words = ["installer", "credentials", "board", "--daemon-url"];
+    let output = home.client_with(
+        &[&words[..], &["http://bank.invalid:8765"]].concat(),
+        "",
+        &token,
+    );
+    let line = String::from_utf8(output.stdout).unwrap();
+    assert!(line.contains("not confirmed"), "{line}");
+    let stored = fs::read_dir(home.at(".pseudolife-mcp/banks")).unwrap();
+    assert_eq!(stored.count(), 1);
+
+    // Claude Code's entry and its hooks' settings.
+    let entry = home.at(".claude.json");
+    let settings = home.at(".claude/settings.json");
+    let file_set = format!("{FILE_KEY}={claude}");
+    let url_set = format!("{URL_KEY}={HERE}");
+    for (held, pair) in [
+        (json!({}), (json!(HERE), json!(claude))),
+        (
+            json!({URL_KEY: "HTTP://127.0.0.1:8765/"}),
+            (json!("HTTP://127.0.0.1:8765/"), json!(claude)),
+        ),
+        (json!({URL_KEY: FAR}), (json!(FAR), Value::Null)),
+        (
+            json!({FILE_KEY: "/own.token"}),
+            (Value::Null, json!("/own.token")),
+        ),
+    ] {
+        home.json(
+            &entry,
+            json!({"mcpServers": {"pseudolife-memory": server(held.clone())}}),
+        );
+        step(&[
+            "installer",
+            "credentials",
+            "registration-env",
+            "--config",
+            entry.to_str().unwrap(),
+            "--set",
+            &file_set,
+            "--set",
+            &url_set,
+            "--set",
+            "PSEUDOLIFE_AGENT_STATE_DIR=/state",
+        ]);
+        let now = home.env(&entry, CLAUDE);
+        assert_eq!(
+            (now[URL_KEY].clone(), now[FILE_KEY].clone()),
+            pair,
+            "{held}"
+        );
+        assert_eq!(now["PSEUDOLIFE_AGENT_STATE_DIR"], "/state");
+
+        home.json(&settings, json!({"env": held}));
+        let report = step(&[
+            "installer",
+            "credentials",
+            "claude-settings-env",
+            "--settings",
+            settings.to_str().unwrap(),
+            "--token-file",
+            &claude,
+            "--daemon-url",
+            HERE,
+        ]);
+        let now = home.env(&settings, "/env");
+        if pair.1 == json!(claude) {
+            assert_eq!(now[FILE_KEY], claude, "{report}");
+        } else {
+            assert_eq!((now, &report["status"]), (held, &json!("kept")));
+        }
+    }
+
+    // Claude Desktop.
+    let register = || {
+        let output = home.client_with(
+            &[
+                "installer",
+                "claude-desktop",
+                "--command",
+                env!("CARGO_BIN_EXE_pseudolife-stdio"),
+                "--writer-id",
+                "claude-desktop",
+                "--daemon-url",
+                HERE,
+                "--own-bank",
+                "--config",
+                home.desktop().to_str().unwrap(),
+            ],
+            "",
+            &token,
+        );
+        let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+        assert!(output.status.success(), "{text}");
+        assert!(!text.contains("l-all"), "{text}");
+        text
+    };
+    const DESKTOP: &str = "/mcpServers/pseudolife-desktop/env";
+    fs::create_dir_all(home.desktop().parent().unwrap()).unwrap();
+    register();
+    let now = home.env(&home.desktop(), DESKTOP);
+    let file = now[FILE_KEY].as_str().unwrap();
+    assert_eq!(now[URL_KEY], HERE);
+    assert_eq!(Path::new(file).parent(), Path::new(&claude).parent());
+    assert_eq!(fs::read_to_string(file).unwrap(), "l-all");
+    let far = json!({URL_KEY: FAR, FILE_KEY: "/far.token"});
+    home.json(
+        &home.desktop(),
+        json!({"mcpServers": {"pseudolife-desktop": server(far.clone())}}),
+    );
+    let text = register();
+    let now = home.env(&home.desktop(), DESKTOP);
+    assert_eq!(
+        (&now[URL_KEY], &now[FILE_KEY]),
+        (&far[URL_KEY], &far[FILE_KEY])
+    );
+    assert!(
+        text.contains(&format!("stays connected to {FAR}")),
+        "{text}"
+    );
+}
+
+/// A path a person typed for a new token file, in the folder of another
+/// address: refused before a request, a prompt's answer or a file.
+#[test]
+fn a_typed_path_in_the_folder_of_another_address_is_refused_first() {
+    let home = Home::new();
+    let bank = bank(&[]);
+    let folder = home.at(".pseudolife-mcp/banks/other");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("pseudolife-bank-address"),
+        "https://bank.example.com:8765\n",
+    )
+    .unwrap();
+    let file = folder.join("typed.token");
+    let typed = file.to_str().unwrap();
+    let data = json!({"mcpServers": {"pseudolife-memory": server(json!({URL_KEY: bank.url}))}});
+    home.json(&home.at(".claude.json"), data);
+    let before = fs::read(home.at(".claude.json")).unwrap();
+    for (arguments, stdin) in [
+        (
+            vec!["pair", &bank.url, "ABCD-EFGH-JKMN", "--token-file", typed],
+            "",
+        ),
+        (
+            vec![
+                "connect",
+                &bank.url,
+                "--read-token",
+                "--token-file",
+                typed,
+                "--yes",
+            ],
+            "synthetic",
+        ),
+        (
+            vec![
+                "connect",
+                &bank.url,
+                "--code",
+                "ABCD-EFGH-JKMN",
+                "--token-file",
+                typed,
+                "--yes",
+            ],
+            "",
+        ),
+        (
+            vec![
+                "installer",
+                "credentials",
+                "write-token-file",
+                "--path",
+                typed,
+                "--daemon-url",
+                &bank.url,
+            ],
+            "synthetic",
+        ),
+    ] {
+        let output = home.client(&arguments, stdin);
+        let text = [output.stdout, output.stderr].concat();
+        let text = String::from_utf8_lossy(&text);
+        assert!(!output.status.success(), "{arguments:?}: {text}");
+        assert!(
+            text.contains("for the logins of https://bank.example.com:8765"),
+            "{arguments:?}: {text}"
+        );
+        assert!(!file.exists(), "{arguments:?}");
+        assert!(bank.requests.lock().unwrap().is_empty(), "{arguments:?}");
+        assert_eq!(fs::read(home.at(".claude.json")).unwrap(), before);
+    }
+}
+
+/// An app that was paired under a name of its own keeps that login when an
+/// installer runs again; only one that the bank refuses is replaced.
+#[test]
+fn an_installer_run_again_keeps_a_login_that_works() {
+    let here = bank(&[("p-laptop", "laptop"), ("l-all", "default")]);
+    let home = Home::new();
+    let step = |url: &str, token: &str| -> (PathBuf, String) {
+        let output = home.client_with(
+            &[
+                "installer",
+                "credentials",
+                "bank-login",
+                "--principal",
+                "gemini",
+                "--daemon-url",
+                url,
+            ],
+            "",
+            &[("PSEUDOLIFE_INSTALLER_TOKEN", token)],
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let file = PathBuf::from(
+            report["path"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{report}")),
+        );
+        let held = fs::read_to_string(&file).unwrap();
+        (file, held)
+    };
+    let (file, held) = step(&here.url, "p-laptop");
+    assert_eq!(held, "p-laptop");
+    // As the first run left it: the app's entry names that file.
+    home.json(
+        &home.at(".gemini/settings.json"),
+        json!({"mcpServers": {"pseudolife-memory":
+            server(json!({URL_KEY: here.url, FILE_KEY: file}))}}),
+    );
+    assert_eq!(step(&here.url, "l-all"), (file.clone(), "p-laptop".into()));
+    // Refused: the bank's present token takes its place.
+    home.token(&file, "p-former");
+    assert_eq!(step(&here.url, "l-all"), (file.clone(), "l-all".into()));
+    // No answer is no refusal.
+    let silent = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    let (file, _) = step(&silent, "p-laptop");
+    assert_eq!(step(&silent, "l-all"), (file, "p-laptop".into()));
+
+    // Claude Desktop's step refuses a typed file in another bank's folder
+    // before it writes one there.
+    let typed = home.at(".pseudolife-mcp/banks").join(
+        fs::read_dir(home.at(".pseudolife-mcp/banks"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name(),
+    );
+    let typed = typed.join("typed.token");
+    for option in ["--token-file", "--default-token-file"] {
+        let output = desktop_step(
+            &home,
+            "http://127.0.0.1:1",
+            &[
+                option,
+                typed.to_str().unwrap(),
+                "--token-from-env",
+                "PSEUDOLIFE_INSTALLER_TOKEN",
+            ],
+        );
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            !output.status.success() && said.contains("lies in the folder for the logins of"),
+            "{option}: {said}"
+        );
+        assert!(!typed.exists(), "{option}");
+    }
+}
+
+/// No entry names the login in the bank's folder any more. An installer that
+/// registers the app again uses it under the app's own name. Under another one
+/// it stays for whoever has that name now, and the app gets this computer's
+/// token in a file beside it.
+#[test]
+fn an_installer_does_not_share_a_login_between_apps() {
+    let here = bank(&[
+        ("g-laptop", "laptop"),
+        ("c-laptop", "laptop"),
+        ("g-own", "gemini"),
+        ("c-own", "claude-code"),
+        ("l-all", "default"),
+    ]);
+    for (held, theirs, then) in [
+        ("g-laptop", "c-laptop", "l-all"),
+        ("g-own", "c-own", "g-own"),
+        // Claude Code has Gemini's own login.
+        ("g-own", "g-own", "l-all"),
+    ] {
+        let home = Home::new();
+        let claude = home.at(".pseudolife-mcp/claude-code.token");
+        home.token(&claude, theirs);
+        home.json(
+            &home.at(".claude.json"),
+            json!({"mcpServers": {"pseudolife-memory":
+                server(json!({URL_KEY: here.url, FILE_KEY: claude}))}}),
+        );
+        let step = |token: &str| -> PathBuf {
+            let words = [
+                "installer",
+                "credentials",
+                "bank-login",
+                "--principal",
+                "gemini",
+            ];
+            let output = home.client_with(
+                &[&words[..], &["--daemon-url", &here.url]].concat(),
+                "",
+                &[("PSEUDOLIFE_INSTALLER_TOKEN", token)],
+            );
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            PathBuf::from(
+                report["path"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("{report}")),
+            )
+        };
+        let first = step(held);
+        let second = step("l-all");
+        assert_eq!(fs::read_to_string(&second).unwrap(), then, "{held}");
+        assert_eq!(fs::read_to_string(&first).unwrap(), held);
+        assert_eq!(first == second, held == then);
+        assert_eq!(step("l-all"), second, "a third run changes nothing");
+    }
+}
+
+fn desktop_step(home: &Home, url: &str, more: &[&str]) -> Output {
+    let program = env!("CARGO_BIN_EXE_pseudolife-stdio");
+    let mut arguments = vec![
+        "installer",
+        "claude-desktop",
+        "--command",
+        program,
+        "--daemon-url",
+        url,
+    ];
+    arguments.extend(more);
+    home.client_with(&arguments, "", &[("PSEUDOLIFE_INSTALLER_TOKEN", "l-all")])
+}
+
+/// Claude Desktop names a token file that is gone. One that this client made
+/// is made again, in the bank's folder; a file of the user's own is named.
+#[test]
+fn an_installer_run_again_makes_a_lost_token_file_again() {
+    let here = bank(&[("l-all", "default")]);
+    let home = Home::new();
+    let saved = || -> Value { serde_json::from_slice(&fs::read(home.desktop()).unwrap()).unwrap() };
+    let named = || {
+        let env = saved()["mcpServers"]["pseudolife-desktop"]["env"].clone();
+        PathBuf::from(env[FILE_KEY].as_str().unwrap())
+    };
+    fs::create_dir_all(home.desktop().parent().unwrap()).unwrap();
+    fs::write(home.desktop(), "{}").unwrap();
+    let first = desktop_step(&home, &here.url, &["--own-bank"]);
+    assert!(first.status.success(), "{first:?}");
+    let file = named();
+    let earlier = home.at(".pseudolife-mcp/claude-desktop.token");
+    for gone in [&file, &earlier] {
+        let mut config = saved();
+        config["mcpServers"]["pseudolife-desktop"]["env"][FILE_KEY] = json!(gone);
+        fs::write(home.desktop(), config.to_string()).unwrap();
+        let _ = fs::remove_file(&file);
+        let output = desktop_step(&home, &here.url, &["--own-bank"]);
+        assert!(output.status.success(), "{gone:?}: {output:?}");
+        assert_eq!(named(), file);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "l-all");
+        assert!(!earlier.exists());
+    }
+    let own = home.at("mine.token");
+    let mut config = saved();
+    config["mcpServers"]["pseudolife-desktop"]["env"][FILE_KEY] = json!(own);
+    fs::write(home.desktop(), config.to_string()).unwrap();
+    let output = desktop_step(&home, &here.url, &["--own-bank"]);
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        !output.status.success() && said.contains("mine.token does not exist"),
+        "{said}"
+    );
+    assert_eq!(saved(), config);
+}
+
+/// The command that a line prints for this computer is run here by the client
+/// that printed it, for each app that lost its login and for the schedule.
+/// `invite`, which the line gives for the bank's computer, is not run. For
+/// Google Antigravity the line names the guide's steps, and
+/// `tests/test_installer_native_client.py` runs those.
+#[test]
+fn every_command_that_a_line_prints_for_this_computer_works() {
+    let far = bank(&[("f-laptop", "laptop")]);
+    let home = Home::new();
+    home.docker(1);
+    let lost = |app: &str| -> Value {
+        let file = home.at(".pseudolife-mcp").join(format!("{app}.token"));
+        home.token(&file, "f-dead");
+        json!({URL_KEY: far.url, FILE_KEY: file})
+    };
+    let named = |name: &str, app: &str| json!({"mcpServers": {name: server(lost(app))}});
+    let memory = "pseudolife-memory";
+    let antigravity = home.at(".gemini/config/mcp_config.json");
+    home.json(&home.at(".claude.json"), named(memory, "claude-code"));
+    home.json(
+        &home.desktop(),
+        named("pseudolife-desktop", "claude-desktop"),
+    );
+    home.json(&home.at(".gemini/settings.json"), named(memory, "gemini"));
+    home.json(&antigravity, named(memory, "antigravity"));
+    let codex = lost("codex");
+    let text = |value: &Value| value.to_string();
+    fs::create_dir_all(home.at(".codex")).unwrap();
+    fs::write(
+        home.at(".codex/config.toml"),
+        format!(
+            "[mcp_servers.pseudolife-memory]\ncommand = \"pseudolife-mcp\"\n[mcp_servers.pseudolife-memory.env]\n{URL_KEY} = {}\n{FILE_KEY} = {}\n",
+            text(&codex[URL_KEY]),
+            text(&codex[FILE_KEY])
+        ),
+    )
+    .unwrap();
+    // The schedule, with a stand-in for systemd's user manager.
+    let launcher = home.at("bin/pseudolife-mcp");
+    let runtimes = home.at("runtimes");
+    let path = format!("{}:/usr/bin:/bin", home.at("bin").display());
+    let around = [
+        ("PSEUDOLIFE_SHIM_LAUNCHER", launcher.to_str().unwrap()),
+        ("PSEUDOLIFE_SHIM_RUNTIMES", runtimes.to_str().unwrap()),
+        ("PATH", path.as_str()),
+    ];
+    // Elsewhere there is no user manager, or it is the real Task Scheduler.
+    let around = if cfg!(target_os = "linux") {
+        &around[..]
+    } else {
+        &[]
+    };
+    let unit = home.at(".config/systemd/user/pseudolife-update.service");
+    let update = lost("unattended-update");
+    if cfg!(target_os = "linux") {
+        home.systemctl();
+        home.install(around);
+        let output = home.client_with(
+            &["update", "--schedule", "03:07", "--daemon-url", &far.url],
+            "",
+            &[around, &[(FILE_KEY, update[FILE_KEY].as_str().unwrap())]].concat(),
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert!(fs::read_to_string(&unit).unwrap().contains(&far.url));
+    }
+
+    let output = home.client_with(&["installer", "app-logins"], "", around);
+    let lines = String::from_utf8(output.stdout).unwrap();
+    let fresh = home.at("fresh.token");
+    home.token(&fresh, "f-new");
+    let mut ran = BTreeSet::new();
+    for line in lines.lines() {
+        let app = line.split(':').next().unwrap();
+        if app == "Google Antigravity" {
+            // `connect` does not change its entry, so the guide's steps do it.
+            assert!(
+                line.contains("docs/guide/providers.md#gemini-cli"),
+                "{line}"
+            );
+            assert!(
+                line.contains(&far.url) && !line.contains("pseudolife-mcp "),
+                "{line}"
+            );
+            ran.insert(app.to_owned());
+            continue;
+        }
+        let last = line
+            .rsplit_once("then here: ")
+            .or(line.rsplit_once("token file>: "));
+        let (_, command) = last.unwrap_or_else(|| panic!("no command: {line}"));
+        assert!(command.contains(&far.url), "{line}");
+        let invited = line.split_once("pseudolife-mcp invite ").map(|(_, name)| {
+            let name = name.split('`').next().unwrap();
+            // The reader's own choice of a name.
+            name.replace("<name>", &app.to_lowercase().replace(' ', "-"))
+        });
+        *far.invited.lock().unwrap() = invited.unwrap_or_default();
+        let words: Vec<String> = command
+            .split_whitespace()
+            .map(|word| word.replace("HH:MM", "04:08"))
+            .collect();
+        assert_eq!(words[0], "pseudolife-mcp", "{line}");
+        let mut words: Vec<&str> = words[1..].iter().map(String::as_str).collect();
+        if words[0] == "connect" {
+            // What a person answers at the terminal.
+            words.push("--yes");
+        }
+        let output = home.client_with(
+            &words,
+            "ABCD-EFGH-JKMN\n",
+            &[around, &[(FILE_KEY, fresh.to_str().unwrap())]].concat(),
+        );
+        let said = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
+        if words[0] == "connect" {
+            // Taken, and the code is spent for this app. The rest needs a
+            // bank that speaks MCP: the recorded `connect` cases have one.
+            // For Codex it stops earlier, without Codex on this host.
+            let known = far.paired.lock().unwrap();
+            let guest = far.invited.lock().unwrap().clone();
+            assert_ne!(output.status.code(), Some(2), "{command}: {said}");
+            let spent = known.iter().any(|(name, _)| *name == guest);
+            assert!(
+                spent || (app == "Codex" && said.contains("Codex CLI is unavailable")),
+                "{command}: {said}"
+            );
+        } else {
+            assert!(output.status.success(), "{command}: {said}");
+        }
+        ran.insert(app.to_owned());
+    }
+    let mut wanted = BTreeSet::from(
+        [
+            "Claude Code",
+            "Claude Desktop",
+            "Codex",
+            "Gemini CLI",
+            "Google Antigravity",
+        ]
+        .map(str::to_owned),
+    );
+    if cfg!(target_os = "linux") {
+        wanted.insert("The scheduled update".into());
+        assert!(
+            fs::read_to_string(&unit)
+                .unwrap()
+                .contains(fresh.to_str().unwrap())
+        );
+    }
+    assert_eq!(ran, wanted, "{lines}");
+}

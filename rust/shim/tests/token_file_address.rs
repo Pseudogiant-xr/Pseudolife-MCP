@@ -377,7 +377,7 @@ fn check(name: &str) {
         let names = if beside == ELSEWHERE {
             text.contains(&format!("stored for {ELSEWHERE},"))
         } else {
-            text.contains(BESIDE) && text.contains("is damaged")
+            text.contains(BESIDE) && text.contains("is missing or damaged")
         };
         assert!(names, "{name}: {text}");
     }

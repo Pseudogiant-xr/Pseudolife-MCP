@@ -924,6 +924,13 @@ async fn connect(args: args::Args) -> Result<u8, Refusal> {
             ),
         ));
     }
+    if let Some(why) = token_file
+        .as_ref()
+        .filter(|_| args.read_token || pairing)
+        .and_then(|file| crate::bank_login::other_folder(Path::new(file), &url))
+    {
+        return Ok(Report::new(args.json).fail(EXIT_USAGE, format!("{why}; nothing was changed")));
+    }
     // The code is read once, and never echoed or reported.
     let code = if pairing {
         let text = match &args.code {

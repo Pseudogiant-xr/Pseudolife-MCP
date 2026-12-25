@@ -280,8 +280,20 @@ pub(super) async fn health(port: u16) -> Option<Value> {
         .map(|(_, v)| v)
         .filter(Value::is_object)
 }
+/// This computer's daemon as the environment names it, where it does: its
+/// token file belongs to that spelling of the address.
+fn own_url(port: u16, named: Option<&str>) -> String {
+    named
+        .filter(|url| crate::daemon_url::is_loopback(url))
+        .and_then(|url| crate::bank_address::Address::parse(url).ok())
+        .map(|address| address.as_str().to_owned())
+        .filter(|url| url.starts_with("http://") && url.ends_with(&format!(":{port}")))
+        .unwrap_or_else(|| format!("http://127.0.0.1:{port}"))
+}
+
 pub(super) async fn running_name(port: u16) -> Option<(String, String)> {
-    let url = format!("http://127.0.0.1:{port}");
+    let named = std::env::var("PSEUDOLIFE_MCP_DAEMON_URL").ok();
+    let url = own_url(port, named.as_deref());
     let provider = crate::credentials::CredentialProvider::from_environment(&url).ok()?;
     let snapshot = provider.snapshot().ok()?;
     let token = snapshot.token()?;
@@ -342,6 +354,22 @@ pub(super) async fn restart(tier: &Tier, port: u16) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_daemon_is_asked_under_the_address_its_token_file_belongs_to() {
+        let plain = "http://127.0.0.1:8765";
+        for (named, asked) in [
+            (Some("http://localhost:8765"), "http://localhost:8765"),
+            (Some("http://localhost:8765/"), "http://localhost:8765"),
+            (Some("http://127.0.0.1:8765"), plain),
+            (Some("http://localhost:9000"), plain),
+            (Some("http://bank.example:8765"), plain),
+            (Some("https://localhost:8765"), plain),
+            (None, plain),
+        ] {
+            assert_eq!(own_url(8765, named), asked, "{named:?}");
+        }
+    }
     #[test]
     fn timeout_output_fixture() {
         let name = "cli::maintainer::setup::system::tests::timeout_output_fixture";

@@ -1731,6 +1731,141 @@ def test_antigravity_installer_repair(tmp_path, monkeypatch):
             bank.shutdown()
 
 
+def test_the_guides_steps_give_antigravity_a_lost_login_again(tmp_path, monkeypatch):
+    """When the bank refuses Antigravity's login, a line names the numbered
+    steps of the providers guide. The commands there, run as they are printed,
+    connect it again, and so they do the next time (one command for each
+    platform; `invite` belongs on the bank's computer and is not run here)."""
+    import json
+    import secrets
+
+    from rust.ci import release_version
+    from tests.client_credentials_fixture import write_token_file
+    from tests.test_installer_existing_upgrade_native import _fixture_env
+
+    if os.name == "nt":
+        from tests.test_installer_client_only_ps_native import _copy_repo
+    else:
+        from tests.test_installer_client_only_native import _copy_repo
+    tmp_path = tmp_path.resolve()
+    if REAL is None:
+        candidate = os.environ.get("PSEUDOLIFE_RUST_BINARY")
+        if not candidate:
+            pytest.skip("requires the built native shim")
+        monkeypatch.setattr("tests.test_installer_native_client.REAL", Path(candidate).resolve())
+    version = release_version.read(ROOT)
+    monkeypatch.setattr("tests.test_installer_native_client.VERSION", version)
+    repo = _copy_repo(tmp_path)
+    front = "ops/install.ps1" if os.name == "nt" else "ops/install.sh"
+    shutil.copy2(ROOT / front, repo / front)
+    env = installer_sandbox.layout(_fixture_env(tmp_path), tmp_path)
+    home = tmp_path / "home"
+    launcher = Path(env["PSEUDOLIFE_SHIM_LAUNCHER"])
+    release = tmp_path / "release"
+    _release(release, real=True)
+    system = ["/usr/bin", "/bin"]
+    if os.name == "nt":
+        env["PROCESSOR_ARCHITECTURE"] = os.environ["PROCESSOR_ARCHITECTURE"]
+        system = [str(Path(env["SystemRoot"]) / "System32")]
+    env.update(PATH=os.pathsep.join([str(launcher.parent), *system]), PSEUDOLIFE_NATIVE_ARCHIVE_URL=str(release),
+               PSEUDOLIFE_DOCKER=str(home / "missing-docker"))
+    config = home / ".gemini/config/mcp_config.json"
+    config.parent.mkdir(parents=True)
+    name, code = "pseudolife-memory", "ABCD-EFGH-JKMN"
+    known = {}  # The bank's names, each with the hash of its one token.
+
+    class Bank(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def answer(self, status, value):
+            data = json.dumps(value).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+            who = [who for who, held in known.items() if held == hashlib.sha256(token.encode()).hexdigest()]
+            if self.path == "/health":
+                self.answer(200, {"status": "ok", "version": version, "auth": True})
+            elif not who:
+                self.answer(401, {"error": "unauthorized"})
+            elif self.path == "/api/coordination/context":
+                self.answer(200, {"bank_id": "b", "principal": who[0]})
+            else:
+                self.answer(200, {"episodes": [], "entries": []})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path != "/api/pair":
+                self.answer(401, {"error": "unauthorized"})
+                return
+            known[guest] = body["token_sha256"]
+            self.answer(200, {"principal": guest, "tier": None, "bank": None})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Bank) as bank:
+        threading.Thread(target=bank.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{bank.server_port}"
+
+        def entry():
+            return json.loads(config.read_text(encoding="utf-8"))["mcpServers"][name]["env"]
+
+        def token():
+            return Path(entry()["PSEUDOLIFE_MCP_TOKEN_FILE"]).read_text(encoding="utf-8").strip()
+
+        def logins():
+            result = subprocess.run([str(REAL), "installer", "app-logins"], env=env, cwd=home,
+                                    capture_output=True, text=True, timeout=60)
+            return result.stdout + result.stderr
+
+        try:
+            lost = home / ".pseudolife-mcp/antigravity.token"
+            lost.parent.mkdir(exist_ok=True)
+            write_token_file(lost, secrets.token_hex(24))
+            other = {"command": "other"}
+            config.write_text(json.dumps({"mcpServers": {"other": other, name: {
+                "command": str(launcher), "env": {
+                    "PSEUDOLIFE_WRITER_ID": "antigravity", "PSEUDOLIFE_MCP_NO_SPAWN": "1",
+                    "PSEUDOLIFE_MCP_DAEMON_URL": url, "PSEUDOLIFE_MCP_TOKEN_FILE": str(lost)}}}}),
+                encoding="utf-8")
+            guide = (ROOT / "docs/guide/providers.md").read_text(encoding="utf-8")
+            printed = {"nt": r"# Windows: (ops\\install\.ps1 .*-Client antigravity -PairingCode .*)",
+                       "posix": r"(ops/install\.sh .*--client antigravity --pairing-code .*)"}[os.name]
+            (command,) = re.findall(printed, guide)
+            for guest in ("laptop-a", "laptop-b"):
+                if guest == "laptop-a":  # Later its file lies in the bank's folder, which is not asked about again.
+                    said = logins()
+                    assert "docs/guide/providers.md#gemini-cli" in said and url in said, said
+                # Step 1: the entry goes, the other servers stay.
+                config.write_text(json.dumps({"mcpServers": {"other": other}}), encoding="utf-8")
+                # Step 2, and nothing asks.
+                line = command.replace("<url>", url).replace("<code>", code).replace("<new-name>", guest)
+                assert "<" not in line, line
+                if os.name == "nt":
+                    line = line.replace("$HOME", str(home)).replace("ops\\", f"& '{repo}\\ops\\", 1)
+                    line = line.replace(".ps1 ", ".ps1' ", 1) + " -ClientUpdateSchedule no -Yes -NoArt"
+                    args = [shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-Command",
+                            line + "; exit $LASTEXITCODE"]
+                else:
+                    args = [BASH, "-c", f"cd '{repo}' && {line} --client-update-schedule no --yes --no-art"]
+                result = installer_sandbox.run(args, env=env, root=tmp_path, capture_output=True, text=True,
+                                               stdin=subprocess.DEVNULL, timeout=300)
+                output = result.stdout + result.stderr
+                assert result.returncode == 0, output
+                assert entry()["PSEUDOLIFE_MCP_DAEMON_URL"] == url
+                assert hashlib.sha256(token().encode()).hexdigest() == known[guest]
+                assert token() not in output
+                assert json.loads(config.read_text(encoding="utf-8"))["mcpServers"]["other"] == other
+                # The next update has nothing to complain about, and it works on.
+                assert "providers.md" not in logins()
+                assert hashlib.sha256(token().encode()).hexdigest() == known[guest]
+                del known[guest]
+        finally:
+            bank.shutdown()
+
+
 def test_an_empty_antigravity_config_holds_no_settings(tmp_path, monkeypatch):
     """Antigravity leaves `mcp_config.json` empty until the first server is
     added: setup writes its entry and `update` goes on (#2538). A custom entry

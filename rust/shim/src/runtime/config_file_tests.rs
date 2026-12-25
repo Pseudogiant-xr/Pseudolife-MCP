@@ -202,6 +202,101 @@ fn antigravity_retries_marker_cleanup_before_restarting_publication() {
     check_antigravity_recovery(&path).unwrap();
 }
 
+/// A run that was stopped leaves its marker. It goes when the files beside it
+/// prove that no save of Antigravity's was displaced, and stays otherwise.
+#[test]
+fn a_stopped_antigravity_run_is_finished_only_when_no_save_was_displaced() {
+    for (active, held, finished) in [
+        // Stopped before the exchange, after it, and after the backup's name.
+        ("before", &[("pending", "after")][..], true),
+        ("after", &[("pending", "before")], true),
+        ("after", &[("previous", "before")], true),
+        // Antigravity saved in that moment: under each of the names.
+        ("a save", &[("pending", "after")], false),
+        ("after", &[("pending", "a save")], false),
+        ("after", &[("previous", "a save")], false),
+        (
+            "after",
+            &[("previous", "before"), ("contested", "a save")],
+            false,
+        ),
+    ] {
+        let f = Fixture::new();
+        let path = f.0.join("mcp_config.json");
+        fs::write(&path, active).unwrap();
+        let recovery = f.0.join(".client-native-backup-1");
+        crate::board::state::private_dir(&recovery).unwrap();
+        for (name, text) in [(INTENT, "1"), ("observed", "before")].iter().chain(held) {
+            crate::board::state::atomic_create(&recovery.join(name), text.as_bytes()).unwrap();
+        }
+        clear_finished_antigravity(&path).unwrap();
+        assert_eq!(
+            check_antigravity_recovery(&path).is_ok(),
+            finished,
+            "{active} {held:?}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), active.as_bytes());
+        for (name, text) in held {
+            assert_eq!(fs::read(recovery.join(name)).unwrap(), text.as_bytes());
+        }
+    }
+    // Windows stopped between its two renames: the settings have no name but
+    // `previous`, and the new ones wait beside the free place, or went back to
+    // `pending` when Windows refused the second one.
+    const BESIDE: &str = ".client-native-pending-1";
+    const PENDING: &str = ".client-native-backup-1/pending";
+    for (waits, active, held, then) in [
+        (Some(BESIDE), None, "before", Some("before")),
+        (Some(PENDING), None, "before", Some("before")),
+        // Antigravity wrote new settings since, or saved in that moment.
+        (Some(BESIDE), Some("a save"), "before", None),
+        (Some(PENDING), Some("a save"), "before", None),
+        (Some(BESIDE), None, "a save", None),
+        // Somebody took the settings away after the change was complete.
+        (None, None, "before", None),
+    ] {
+        let f = Fixture::new();
+        let path = f.0.join("mcp_config.json");
+        let recovery = f.0.join(".client-native-backup-1");
+        crate::board::state::private_dir(&recovery).unwrap();
+        for (name, text) in [(INTENT, "1"), ("observed", "before"), ("previous", held)] {
+            crate::board::state::atomic_create(&recovery.join(name), text.as_bytes()).unwrap();
+        }
+        if let Some(waits) = waits {
+            crate::board::state::atomic_create(&f.0.join(waits), b"after").unwrap();
+        }
+        if let Some(active) = active {
+            fs::write(&path, active).unwrap();
+        }
+        clear_finished_antigravity(&path).unwrap();
+        let case = format!("{waits:?} {active:?} {held}");
+        assert_eq!(
+            check_antigravity_recovery(&path).is_ok(),
+            then.is_some(),
+            "{case}"
+        );
+        let now = fs::read_to_string(&path).ok();
+        assert_eq!(now.as_deref(), then.or(active), "{case}");
+        if then.is_none() {
+            assert_eq!(fs::read_to_string(recovery.join("previous")).unwrap(), held);
+        }
+        if let Some(waits) = waits {
+            assert_eq!(
+                fs::read_to_string(f.0.join(waits)).unwrap(),
+                "after",
+                "{case}"
+            );
+        }
+    }
+    // A marker with nothing beside it belongs to a run nobody can judge.
+    let f = Fixture::new();
+    let recovery = f.0.join(".client-native-backup-1");
+    crate::board::state::private_dir(&recovery).unwrap();
+    crate::board::state::atomic_create(&recovery.join(INTENT), b"1").unwrap();
+    clear_finished_antigravity(&f.0.join("mcp_config.json")).unwrap();
+    assert!(check_antigravity_recovery(&f.0.join("mcp_config.json")).is_err());
+}
+
 /// An empty file counts as no settings, and is still a file: what Antigravity
 /// saves into it before or during the write wins.
 #[test]
@@ -595,8 +690,9 @@ mod windows {
     fn locked_pending_refuses_before_publication_and_retry_has_one_link() {
         let f = Fixture::new();
         let target = f.0.join("client.json");
-        let pending = f.0.join("pending.json");
-        let previous = f.0.join("previous.json");
+        let recovery = f.0.join(".client-native-backup-1");
+        crate::board::state::private_dir(&recovery).unwrap();
+        let (pending, previous) = (recovery.join("pending"), recovery.join("previous"));
         crate::board::state::atomic_create(&target, b"before").unwrap();
         crate::board::state::atomic_create(&pending, b"after").unwrap();
         let held = fs::OpenOptions::new()

@@ -45,12 +45,12 @@ def test_installers_name_the_desktop_entry_in_their_success_line():
         assert all(server in line for line in lines), rel
 
 
-def test_installers_pass_default_and_map_sources_by_environment_name_only():
+def test_installers_pass_the_banks_own_token_by_environment_name_only():
     sh = (ROOT / "ops/install-native.sh").read_text(encoding="utf-8")
     ps = (ROOT / "ops/install-native.ps1").read_text(encoding="utf-8")
     for text in (sh, ps):
-        assert "--default-token-file" in text
+        assert "--own-bank" in text
         assert "--tokens-from-env" in text
-        assert "PSEUDOLIFE_DESKTOP_TOKENS_SOURCE" in text
-    assert 'PSEUDOLIFE_DESKTOP_TOKENS_SOURCE="$tokens_source"' in sh
-    assert '$env:PSEUDOLIFE_DESKTOP_TOKENS_SOURCE = Get-DesktopTokensSource' in ps
+        assert "PSEUDOLIFE_INSTALLER_TOKENS" in text
+    assert 'PSEUDOLIFE_INSTALLER_TOKENS="$tokens_source"' in sh
+    assert '$env:PSEUDOLIFE_INSTALLER_TOKENS = Get-DesktopTokensSource' in ps

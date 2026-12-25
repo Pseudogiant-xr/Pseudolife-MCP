@@ -507,7 +507,8 @@ impl TokenFolder {
         open_regular(&self.token)
     }
 
-    /// The opened file that names the folder's address, `None` without one.
+    /// The opened file that names the folder's address, `None` where there
+    /// need not be one.
     fn address_file(&self) -> io::Result<Option<File>> {
         #[cfg(unix)]
         if let Some(folder) = &self.folder {
@@ -515,7 +516,9 @@ impl TokenFolder {
             return match open_in(folder, name, true) {
                 Ok(Some(file)) => Ok(Some(file)),
                 Ok(None) => Err(io::ErrorKind::InvalidData.into()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    crate::bank_store::without_address(&self.token).map(|()| None)
+                }
                 Err(error) => Err(error),
             };
         }

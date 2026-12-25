@@ -26,6 +26,9 @@ pub(in crate::cli) enum Part {
     Settings,
     /// Claude Code's registration for one project folder.
     Project(String),
+    /// An entry a project shares with everybody who works on it, in its own
+    /// `.mcp.json`: read, and never changed.
+    Shared(String),
 }
 
 /// One entry in one JSON file.
@@ -113,7 +116,6 @@ pub(in crate::cli) fn gemini() -> Result<Place, Refusal> {
     })
 }
 
-#[allow(dead_code, reason = "install and update change this entry next")]
 pub(in crate::cli) fn antigravity() -> Result<Place, Refusal> {
     Ok(Place {
         app: App::Antigravity,
@@ -155,6 +157,28 @@ impl Place {
             way.push("env".into());
         }
         way
+    }
+
+    /// The registrations of single projects in the same file, and those the
+    /// projects share; none when it cannot be read, which [`Self::read`] says.
+    pub(in crate::cli) fn projects(&self) -> Vec<Place> {
+        let Ok(Read::Ok(data)) = files::read_json(&self.path) else {
+            return Vec::new();
+        };
+        let mut found = claude_projects(&self.path, &data);
+        let folders = pyjson::get(&data, "projects").and_then(J::as_dict);
+        for (folder, _) in folders.into_iter().flatten() {
+            let path = Path::new(folder).join(".mcp.json");
+            if path.is_absolute() && path.is_file() {
+                found.push(Place {
+                    app: App::ClaudeCode,
+                    part: Part::Shared(folder.clone()),
+                    path,
+                    way: way(&["mcpServers", SERVER]),
+                });
+            }
+        }
+        found
     }
 
     pub(in crate::cli) fn read(&self) -> Found {
@@ -221,12 +245,21 @@ impl Place {
     }
 
     /// Put `new` in place of `expected`, in one write of the whole file.
-    #[allow(
-        dead_code,
-        reason = "install, update and connect change entries through it next"
-    )]
     pub(in crate::cli) fn replace(&self, expected: &Entry, new: &Pair) -> Result<Replaced, String> {
         self.replace_under(crate::runtime::default_layout, expected, new)
+    }
+
+    /// Clear what a stopped change of Antigravity's file left behind, where it
+    /// proves that nothing was displaced. Anything else stays for the message
+    /// that [`Self::replace`] gives.
+    pub(super) fn finish(&self) {
+        if self.app == App::Antigravity
+            && registrations::check_antigravity_recovery(&self.path).is_err()
+            && let Ok(_owner) =
+                crate::setup::files::TransactionLock::existing_antigravity(&self.path)
+        {
+            let _ = registrations::clear_finished_antigravity(&self.path);
+        }
     }
 
     /// [`Self::replace`] with the client's runtime folder as a parameter, so
@@ -247,6 +280,7 @@ impl Place {
                 let runtimes = crate::runtime::UpdateLock::acquire(&layout()?)?;
                 // An earlier write that did not settle is a person's matter,
                 // also when the entry already looks as it should.
+                registrations::clear_finished_antigravity(&self.path)?;
                 registrations::check_antigravity_recovery(&self.path)?;
                 Ok((own, runtimes))
             })
@@ -356,6 +390,24 @@ impl Place {
         }
         Some(Whole::Json(J::Dict(entry)))
     }
+}
+
+/// The token an entry holds itself: as a setting, or in a bearer header.
+pub(super) fn token(entry: &J) -> Option<String> {
+    let entry = entry.as_dict()?;
+    let env = match pyjson::get(entry, "env") {
+        Some(J::Dict(env)) => env,
+        _ => entry,
+    };
+    if let Some(token) = pyjson::get(env, TOKEN_KEY).and_then(J::as_str) {
+        return Some(token.to_owned());
+    }
+    ["headers", "http_headers"]
+        .iter()
+        .filter_map(|key| pyjson::get(entry, key)?.as_dict())
+        .flatten()
+        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .and_then(|(_, header)| super::bearer(header.as_str()?))
 }
 
 fn setting(value: Option<&J>) -> Setting {
@@ -471,10 +523,13 @@ pub(in crate::cli) fn exchange(
         |stopped| again(app, stopped),
         || match app {
             App::Antigravity => {
-                registrations::check_antigravity_recovery(path).map_err(|why| Stopped {
-                    why,
-                    left: Left::Uncertain,
-                })?;
+                // Under the setup lock, which the caller holds.
+                registrations::clear_finished_antigravity(path)
+                    .and_then(|()| registrations::check_antigravity_recovery(path))
+                    .map_err(|why| Stopped {
+                        why,
+                        left: Left::Uncertain,
+                    })?;
                 registrations::write_antigravity(path, before, after)
             }
             _ => registrations::write_shared(path, before, after),

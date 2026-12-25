@@ -28,7 +28,8 @@ const UPGRADE_NOTICE: &str = "Releases published after 1 February 2027 may stop 
 /// The unattended-update schedules as `connect` reads and re-creates them.
 pub(crate) mod schedules {
     pub(crate) use super::unattended::{
-        Blocker, Installed, NAMES, Stop, TARGET, installed, installed_kind, preflight, reschedule,
+        Blocker, Installed, NAMES, Stop, TARGET, installed, installed_kind, load_units, preflight,
+        reschedule, retoken,
     };
 
     /// A command this process ran for them was cancelled by a signal.
@@ -47,6 +48,8 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+
+pub(in crate::cli) use clients::logins::{installer_step as app_logins, own_address, standing};
 
 pub(crate) const DAEMON_CONTAINER: &str = "pseudolife-mcp-daemon";
 pub(crate) const PG_CONTAINER: &str = "pseudolife-mcp-postgres";
@@ -354,6 +357,8 @@ pub(crate) struct Update {
     /// What release discovery answered this run, asked once.
     discovered: Option<std::result::Result<Option<String>, (String, u8)>>,
     #[cfg(test)]
+    pub look_at_logins: bool,
+    #[cfg(test)]
     release_lookup: Option<ReleaseLookup>,
     #[cfg(test)]
     pub(crate) health_probe: Option<fn() -> Option<Value>>,
@@ -607,6 +612,8 @@ impl Update {
             handed_steps: 0,
             rerun_hint: None,
             discovered: None,
+            #[cfg(test)]
+            look_at_logins: false,
             #[cfg(test)]
             release_lookup: None,
             #[cfg(test)]
@@ -1209,7 +1216,7 @@ impl Update {
         let options = self.o.clone();
         let mut outcome = None;
         let mut shim_printed = false;
-        let report = if handoff::hands_off(repo, &self.o.handoff) {
+        let mut report = if handoff::hands_off(repo, &self.o.handoff) {
             let daemon_url = self.o.daemon_url.clone();
             // PowerShell runs a quoted path only after its call operator.
             let retry_program = std::env::current_exe()
@@ -1291,7 +1298,21 @@ impl Update {
                 }
             }
         }
+        // Last, so nothing here can hold up another step. A hand-off that
+        // failed leaves it to the new runtime, like the other steps.
+        if report.get("handoff").is_none()
+            && let Some(step) = self.logins()
+        {
+            report["logins"] = step;
+        }
         self.finish_client_steps(report);
+    }
+    /// The logins on a host whose clients need no update: an earlier run can
+    /// have found a bank that did not answer.
+    pub(crate) fn logins_alone(&mut self) {
+        if let Some(step) = self.logins() {
+            self.report.clients = Some(json!({"logins": step, "ok": true}));
+        }
     }
     fn client_steps_only(&self) -> bool {
         self.o.clients_only || self.report.tier == "client"

@@ -7,10 +7,6 @@
 //! layer and needs no Codex on PATH. It is only written through Codex's own
 //! versioned interface, which refuses a file that changed in the meantime and
 //! shows whether a project or managed layer decides a setting.
-#![allow(
-    dead_code,
-    reason = "install, update and connect change entries through it next"
-)]
 use super::{
     Entry, FILE_KEY, Found, Kind, Pair, Replaced, SERVER, Setting, TOKEN_KEY, URL_KEY, Whole,
 };
@@ -91,12 +87,29 @@ fn entry(server: &Value) -> Entry {
         found.whole = Whole::Codex(server.as_object().cloned().unwrap_or_default());
     } else if server.get("url").is_some() {
         found.kind = Kind::Http;
+        found.whole = Whole::Codex(server.as_object().cloned().unwrap_or_default());
         found.url = setting(server.get("url"));
         found.literal = ["http_headers", "env_http_headers", "bearer_token_env_var"]
             .iter()
             .any(|key| server.get(*key).is_some());
     }
     found
+}
+
+/// The token the registration holds itself: as a setting, or in a header.
+pub(super) fn token(server: &Map<String, Value>) -> Option<String> {
+    let setting = server
+        .get("env")
+        .and_then(|env| env.get(TOKEN_KEY)?.as_str());
+    if let Some(token) = setting {
+        return Some(token.to_owned());
+    }
+    server
+        .get("http_headers")?
+        .as_object()?
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .and_then(|(_, header)| super::bearer(header.as_str()?))
 }
 
 pub(super) async fn replace_registration(

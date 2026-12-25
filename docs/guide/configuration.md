@@ -515,9 +515,10 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    `PSEUDOLIFE_MCP_TOKEN` to `ops/.env`, makes that file owner-only, and never
    prints the value. The daemon's `default` principal is on the default
    `allowed_principals` list.
-2. It writes an owner-only token file per shim client it wires,
-   `~/.pseudolife-mcp/claude-code.token` and `~/.pseudolife-mcp/gemini.token`.
-   A `PSEUDOLIFE_MCP_TOKENS` map entry for that client's principal
+2. It writes an owner-only token file per client it wires, in the
+   [folder of this bank](#token-files-stored-for-an-address)
+   (`~/.pseudolife-mcp/banks/<key>/claude-code.token`, `gemini.token` and so
+   on). A `PSEUDOLIFE_MCP_TOKENS` map entry for that client's principal
    (`claude-code`, `gemini`) wins over the singular token. List a map's
    principals in `allowed_principals`.
 3. It registers Claude Code with `PSEUDOLIFE_MCP_TOKEN_FILE` (re-read on every
@@ -531,8 +532,8 @@ A default `ops/install.sh` / `ops\install.ps1` run turns the board on:
    registration, so without it they are refused; beside a Codex connection
    file they also refuse a token file without the matching URL. It leaves that
    block alone when it, or the installer's own environment, already sets
-   `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE`, and never replaces a
-   URL already there.
+   `PSEUDOLIFE_MCP_TOKEN` or `PSEUDOLIFE_MCP_TOKEN_FILE`, or names another
+   bank, and never replaces a URL already there.
 
 An existing install gets the same by re-running the installer. After it
 upgrades the shim behind an existing Claude Code registration, it adds the
@@ -4798,7 +4799,7 @@ and the fix for each:
 | `credential file must be a private regular file` | It is a link, a junction, a hard link or not a file: replace it with a regular file holding only the token. |
 | `credential file contains an invalid bearer token` | Write only the token: one line, no spaces or control characters, at most 4096 bytes. |
 | `the token file is stored for another address` | The file `pseudolife-bank-address` beside it names another address than `PSEUDOLIFE_MCP_DAEMON_URL` ([Token files stored for an address](#token-files-stored-for-an-address)). The message names both. To use the address in use, run `pseudolife-mcp invite <name>` on its host, then `pseudolife-mcp connect <address> --read-code` here. |
-| `the file that names the token's address is damaged` | The file `pseudolife-bank-address` beside it does not hold one address. Pair this machine again, as above. |
+| `the file that names the token's address is missing or damaged` | The file `pseudolife-bank-address` beside it is gone or does not hold one address. Pair this machine again, as above. |
 
 **Repairing a token file:** fix the file by hand as the account that runs
 the shim: `chmod 600 <file>` on Linux and macOS, and on Windows
@@ -4839,18 +4840,45 @@ Pseudolife writes: token files and client configs.
 
 A token file that Pseudolife stores for a bank lies in a folder of that
 bank's address, `~/.pseudolife-mcp/banks/<key>/<app>.token`, and the file
-`pseudolife-bank-address` beside it holds the address in one line. (No
-command writes such files yet.) Whatever sends the token compares that
+`pseudolife-bank-address` beside it holds the address in one line. Whatever
+sends the token compares that
 address with the one it is about to use: the shim, the commands and the
-plugin's hooks. If they differ, or the file is damaged, the token is not
-sent. The shim then exits at startup, and the message names both addresses
+plugin's hooks. If they differ, or the file is damaged or gone, the token is
+not sent. The shim then exits at startup, and the message names both addresses
 and the command that pairs this machine with the one in use.
 
 Spelling makes no difference: capitals, a slash at the end, a port left out
 when it is 80 or 443, a long form of an IPv6 address and an international
 host name all count as the address they mean. `localhost`, `127.0.0.1` and
-`[::1]` are three addresses. A token file without `pseudolife-bank-address`
-beside it, such as one you made yourself, is used as it is.
+`[::1]` are three addresses. A token file in any other folder, such as one you made
+yourself, is used as it is when it has no `pseudolife-bank-address` beside it.
+
+`pseudolife-mcp update` and the installers keep every app's login there, for
+each bank an app is connected to, and move an existing setup by themselves.
+There is nothing to do, and each app that changed gets one line.
+
+- A token moves only after the app's own bank accepted it at the address in
+  the app's own settings. Then address and token file change together in one
+  write.
+- An app that lost its login gets an earlier one back when a copy was kept
+  beside its token file, its bank still accepts it, and the bank knows it
+  under the app's own name (`claude-code`, `gemini` and so on) or has a single
+  token for everybody. Two apps with one login would share one mailbox, so two
+  kinds stay away: a login that another app here uses now, and one under
+  another name, such as `laptop`, which another app may have by now. The line
+  gives the reason and says how to get a new login.
+- An app of this computer's own bank first gets a login that the bank's folder
+  holds for it already, by the same rules, and else that bank's present token.
+  For that its settings have to name the address itself
+  (`http://127.0.0.1:8765` by default) and not `localhost`.
+- The earlier token files stay where they are, so a session that is still
+  open, and an earlier release, keep working.
+- An app that cannot be changed keeps what it has, and one line names it, its
+  bank and what to do: for example one whose token is written in its settings,
+  or one whose address comes from a variable. When a bank does not answer,
+  the next update tries again.
+- A token file of your own, anywhere outside `~/.pseudolife-mcp` and Codex's
+  folder, is never moved or changed.
 
 ## Claude Code plugin
 
@@ -6413,27 +6441,22 @@ What the run needs: a Docker-tier daemon on this host and the bearer
 environment) whose principal is admitted to the board, since the idle
 check registers a throwaway board address; for its notice, that principal
 must also be in `coordination.daemon_notice_principals` (`--schedule`
-prints one line saying so). On Linux the unit carries its own token file,
-so running `--schedule` with `PSEUDOLIFE_MCP_TOKEN_FILE` naming the
-dedicated principal's token (in that shell only) gives the timer its own
-bearer. The Windows task runs with the user's User-scope environment
-variables, not the shell's, so its bearer is whatever
-`PSEUDOLIFE_MCP_TOKEN_FILE` (or `PSEUDOLIFE_MCP_TOKEN`) holds at User
-scope. No installer sets that: the installers give each client its own
-token file in that client's registration. There the run can post notices
-only if that principal is listed, which lets every other process reading
-the same User-scope bearer post them too; leaving the list empty keeps the
-log as the record.
+prints one line saying so). The unit or task carries its own token file, so
+running `--schedule` with `PSEUDOLIFE_MCP_TOKEN_FILE` naming the dedicated
+principal's token (in that shell only) gives the run its own bearer. On
+Windows the User-scope environment's `PSEUDOLIFE_MCP_TOKEN_FILE` (or
+`PSEUDOLIFE_MCP_TOKEN`) is taken when the shell sets neither, and a task that
+an earlier release registered keeps using it until an update writes the
+file's path into the task.
 
-`--schedule` resolves the bearer the scheduled run will see (Linux: the
-token file it writes into the unit; Windows: the User-scope environment)
-and refuses with exit 2 when none resolves, naming the command that sets
-it. Without a bearer the run cannot read the board, so it would hold off
-every day with exit 4, which the scheduler counts as success. On Windows
-that command is, in PowerShell, once:
+`--schedule` resolves the bearer the scheduled run will see and refuses with
+exit 2 when none resolves, naming the setting to give it. Without a bearer
+the run cannot read the board, so it would hold off every day with exit 4,
+which the scheduler counts as success. In PowerShell:
 
 ```powershell
-[Environment]::SetEnvironmentVariable("PSEUDOLIFE_MCP_TOKEN_FILE", "<path to the token file>", "User")
+$env:PSEUDOLIFE_MCP_TOKEN_FILE = "<path to the token file>"
+pseudolife-mcp update --schedule 04:30
 ```
 
 `--allow-no-bearer` installs the schedule anyway, with a warning. Its
@@ -6447,8 +6470,8 @@ runtime (it has nothing to update; a client-only machine gets
 URL and the token file as `Environment=` lines, and enables the timer.
 
 - A token given only as `PSEUDOLIFE_MCP_TOKEN` is written to a private
-  `~/.pseudolife-mcp/unattended-update.token` first; the token itself
-  never lands in the unit.
+  file in the [folder of its bank](#token-files-stored-for-an-address) first;
+  the token itself never lands in the unit. The same holds on Windows.
 - `SuccessExitStatus=3 4` keeps "current" and "held off" from counting as
   unit failures.
 - A `--user` timer runs only while that user has a session unless
@@ -6465,9 +6488,8 @@ with a limited token, which needs no elevation.
   the one command to run once in a PowerShell opened with Run as
   administrator.
 - The task runs while the user is signed in, with the user's User-scope
-  environment variables, so `PSEUDOLIFE_MCP_TOKEN_FILE` and any
-  `PSEUDOLIFE_MCP_DAEMON_URL` must be set at User scope (the command
-  above), not only in a shell.
+  environment variables. The daemon URL and the token file's path are in the
+  task itself, the path in an encoded command that sets it for the run.
 
 **On both:**
 
@@ -6475,8 +6497,10 @@ with a limited token, which needs no elevation.
   unit.
 - The task or timer runs the shim launcher (`pseudolife-mcp update
   --unattended`), so it follows the side-by-side runtimes.
-- `--unschedule` removes the task or the unit, the timer and the private
-  token file, and the client job below when that is the one installed.
+- `--unschedule` removes the task or the unit, the timer and the token file
+  that an earlier release wrote for it, and the client job below when that is
+  the one installed. A login in the
+  [folder of its bank](#token-files-stored-for-an-address) stays.
 - A tokenless install cannot read the board and therefore never updates
   unattended. Nor does macOS get a scheduler here (run `--unattended` from
   your own).

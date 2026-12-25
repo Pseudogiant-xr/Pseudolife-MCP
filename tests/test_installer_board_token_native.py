@@ -36,6 +36,13 @@ def _q(value: str) -> str:
     return value.replace("'", "'\\''")
 
 
+def stored_token(home: Path, principal: str, url: str = "http://127.0.0.1:8765") -> Path:
+    """The token file of ``principal`` in the folder of the bank at ``url``."""
+    [found] = (home / ".pseudolife-mcp" / "banks").glob(f"*/{principal}.token")
+    assert (found.parent / "pseudolife-bank-address").read_text(encoding="utf-8").strip() == url
+    return found
+
+
 class _Shell:
     """A disposable home plus the path spellings the selected Bash reads."""
 
@@ -168,10 +175,30 @@ def test_claude_and_gemini_get_owner_only_token_files(bash, tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert "fixture-singular" not in proc.stdout + proc.stderr
     for principal in ("claude-code", "gemini"):
-        target = shell.home / ".pseudolife-mcp" / f"{principal}.token"
+        target = stored_token(shell.home, principal)
         assert read_token(target) == "fixture-singular"
-    assert re.search(r"(?m)^CLAUDE=.*/\.pseudolife-mcp/claude-code\.token$", proc.stdout)
-    assert re.search(r"(?m)^GEMINI=.*/\.pseudolife-mcp/gemini\.token$", proc.stdout)
+        name = "CLAUDE" if principal == "claude-code" else "GEMINI"
+        [line] = [line for line in proc.stdout.splitlines() if line.startswith(name + "=")]
+        assert Path(line.partition("=")[2]) == target
+
+
+@BASH
+@pytest.mark.parametrize("transport,answer,shown", [
+    ("shim", "printf 'One.\\nTwo.\\n'", ["STEP One.", "STEP Two."]),
+    ("shim", ":", []),
+    # A client that fails never fails the install.
+    ("shim", "echo broken >&2; return 1", []),
+    ("http", "echo never", []),
+], ids=["lines", "nothing", "failure", "http"])
+def test_the_logins_step_prints_one_line_for_each_app(bash, tmp_path, transport, answer, shown):
+    shell = _Shell(bash, tmp_path)
+    proc = shell.run(
+        f"TRANSPORT={transport} SHIM_PATH=/fixture/pseudolife-mcp\n"
+        "step() { printf 'STEP %s\\n' \"$1\"; }\n"
+        f"native_helper() {{ [ \"$*\" = app-logins ] || return 9; {answer}; }}\n"
+        + _block("app logins") + "echo NEXT\n")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [*shown, "NEXT"]
 
 
 @BASH
@@ -198,7 +225,7 @@ def test_plugin_hooks_get_the_token_file_through_claude_settings(bash, tmp_path)
     assert proc.returncode == 0, proc.stderr
     data = json.loads(settings.read_text(encoding="utf-8"))
     assert data["enabledPlugins"] == {"x": True}
-    assert data["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"].endswith("claude-code.token")
+    assert Path(data["env"]["PSEUDOLIFE_MCP_TOKEN_FILE"]) == stored_token(shell.home, "claude-code")
 
 
 @BASH

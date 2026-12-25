@@ -153,7 +153,10 @@ fn a_damaged_name_lets_nothing_out() {
         let file = home.token("stored", Some(beside));
         let refusal = check(&file, HERE).unwrap_err();
         assert_eq!(refusal.code(), ADDRESS_DAMAGED);
-        assert!(refusal.to_string().contains("is damaged"), "{refusal}");
+        assert!(
+            refusal.to_string().contains("is missing or damaged"),
+            "{refusal}"
+        );
     }
     for beside in [format!("{HERE}\r\n"), HERE.to_owned()] {
         let file = home.token("stored", Some(beside.as_bytes()));
@@ -172,6 +175,49 @@ fn a_damaged_name_lets_nothing_out() {
             &file.with_file_name(ADDRESS_FILE),
         );
         assert_eq!(check(&file, HERE).unwrap_err().code(), ADDRESS_DAMAGED);
+    }
+}
+
+/// A token file that is gone leaves the file beside it what it is.
+#[test]
+fn an_address_that_cannot_be_read_is_not_taken_for_none_when_the_token_is_gone() {
+    let home = Home::new();
+    let file = home.token("own", None);
+    let beside = file.with_file_name(ADDRESS_FILE);
+    fs::create_dir(&beside).unwrap();
+    assert!(address_file(&file).is_err());
+    fs::remove_file(&file).unwrap();
+    assert!(address_file(&file).is_err());
+    fs::remove_dir(&beside).unwrap();
+    assert!(address_file(&file).unwrap().is_none());
+}
+
+/// A folder of the store always held the address before the token.
+#[test]
+fn a_token_in_a_folder_of_the_store_needs_its_address() {
+    let home = Home::new();
+    let key = address(HERE).key();
+    for (folder, needed) in [
+        (home.0.join("banks").join(&key), true),
+        (home.0.join("banks").join(&key[1..]), false),
+        (home.0.join("banks").join(key.to_uppercase()), false),
+        (home.0.join("tokens").join(&key), false),
+    ] {
+        state::private_dir(&folder).unwrap();
+        let file = folder.join("codex.token");
+        write(&file, b"fixture-token");
+        assert_eq!(check(&file, HERE).is_err(), needed, "{file:?}");
+        assert_eq!(address_file(&file).is_err(), needed, "{file:?}");
+        let sent = open(HERE, &file).is_ok_and(|pair| pair.is_some());
+        assert_eq!(sent, !needed, "{file:?}");
+        // The credential that a session reads asks by itself, in one folder.
+        let read = CredentialProvider::for_address(HERE, None, Some(file.clone()))
+            .and_then(|provider| provider.snapshot());
+        assert_eq!(read.is_err(), needed, "{file:?}");
+        write(&folder.join(ADDRESS_FILE), format!("{HERE}\n").as_bytes());
+        assert_eq!(check(&file, HERE), Ok(()), "{file:?}");
+        assert!(open(HERE, &file).unwrap().is_some(), "{file:?}");
+        fs::remove_dir_all(&folder).unwrap();
     }
 }
 

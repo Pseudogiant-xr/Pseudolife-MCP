@@ -300,12 +300,14 @@ pub(crate) const IN_USE_PATIENCE: std::time::Duration = std::time::Duration::fro
 /// token, a scanner) the last step is tried again for a while.
 pub(crate) fn publish_waiting(path: &Path, bytes: &[u8], replace: bool) -> Result<(), SetupError> {
     let staged = StagedPrivate::new(path, bytes)?;
+    crate::fault::point();
     if replace {
         waiting(|| fs::rename(&staged.path, path))
     } else {
         move_waiting(&staged.path, path)
     }
     .map_err(|error| file_error(path, publish_error(error)))?;
+    crate::fault::point();
     sync_parent(path)
 }
 
@@ -403,6 +405,7 @@ pub(crate) fn backup(path: &Path, bytes: &[u8]) -> Result<PathBuf, SetupError> {
         let _ = fs::remove_file(&target);
         return Err(file_error(path, "write"));
     }
+    crate::fault::point();
     Ok(target)
 }
 

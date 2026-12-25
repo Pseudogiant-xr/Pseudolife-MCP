@@ -1,0 +1,14 @@
+### Changed (2026-12-24 — install and update keep each app's login in the folder of its bank)
+
+- `pseudolife-mcp update` and the installers now keep each app's login in the folder of its bank, `~/.pseudolife-mcp/banks/<key>/<app>.token`, and move existing setups there by themselves: Claude Code (its registration, its hook settings and single projects), Claude Desktop, Codex, Gemini CLI, Google Antigravity and the scheduled update. Each app stays connected to the bank it has. You have nothing to do, and each app that changed gets one short line. An app's address and token file change together, in one write.
+- An app that lost its login gets a kept one back when its bank still accepts it under the app's own name, or has a single token for everybody. One that another app here uses now is not put back, and neither is one under another name, such as `laptop`, which another app may have by now: the line gives the reason and says how to get a new login. An app of this computer's own bank keeps a login it already has in that folder, and otherwise gets that bank's present token.
+- The earlier token files stay, so open sessions keep working and you can go back to an earlier release. An app that cannot be changed keeps what it has, and one line names it, its bank and what to do. A token file of your own is never moved.
+- `pseudolife-mcp update --schedule` puts the token file into the scheduled task itself on Windows too, so the task no longer needs `PSEUDOLIFE_MCP_TOKEN_FILE` in the User-scope environment.
+- `pseudolife-mcp update --schedule` takes address and token from one environment as a pair. When `--daemon-url` names another address than `PSEUDOLIFE_MCP_DAEMON_URL`, it installs nothing and says how to go on.
+- `pseudolife-mcp update --unschedule` removes the token file that an earlier release wrote for the schedule. A login in the folder of its bank stays, because an app may use it.
+- An installer that runs again keeps the login that the app's entry names in that folder, unless the bank refuses it.
+- `pseudolife-mcp pair` stores its new login in that folder as well, instead of `~/.pseudolife-mcp/<principal>.token`.
+- `pair`, `connect` and the installers refuse a path for a new token file that lies in the folder of another bank's address, before anything is written.
+- A stopped change of Google Antigravity's settings is finished by the next run when nothing of the app's own was displaced. Before, it always asked you to compare the files by hand.
+- A token in a bank's folder is used only while the file `pseudolife-bank-address` beside it is there and names the address in use. When that file is gone, the client and the plugin's hooks send nothing and name the command that pairs this computer again. Token files in other folders work as before.
+- The plugin's hook scripts changed for this too. They need the same one approval in Codex that the entry about a stored token file's address describes.

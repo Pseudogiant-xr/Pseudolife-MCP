@@ -4,10 +4,12 @@
 //!
 //!   mint --env-file F                 give ops/.env a random PSEUDOLIFE_MCP_TOKEN when it has none
 //!   token-file --principal P --path F write one client's owner-only token file
+//!   bank-login --principal P --daemon-url U  store one app's token in the folder of that bank
 //!   registration-env --config C --set K=V...  add missing keys to a Claude Code registration
 //!   claude-settings-env --settings S --token-file T --daemon-url U [--replace]
 //!   check-token-file --path F          the shim's own check of a token file
-//!   write-token-file --path F          create an owner-only token file from stdin
+//!   write-token-file --path F [--daemon-url U]  create an owner-only token file from stdin
+//!   names-address --daemon-url U       whether the text on stdin names that address
 //!   gemini-guard --config C            inspect the Pseudolife stdio guard and whether it configures a credential
 //!   verify-token-file --daemon-url U --token-file T  verify a current install's token without writes
 //!   board --daemon-url U [--token-file T]  one line: whether the board is on
@@ -16,10 +18,14 @@
 //! PSEUDOLIFE_INSTALLER_TOKENS or stdin, never the command line, and are
 //! never printed. Reports are JSON on stdout (`board` prints its line);
 //! exit 1 means failed.
-use crate::bank_store::{self, OpenError, TokenFor};
+use crate::bank_address::Address;
+use crate::bank_store::{self, App, BankStore, OpenError, Reason, TokenFor};
 use crate::cli::connect::files::{self, Fail, Read as JsonRead, TokenFail};
 use crate::cli::connect::pyjson::{self, Dict, J};
+use crate::cli::entries::folders::Standing;
 use crate::cli::entries::json as entries;
+pub(in crate::cli) use crate::cli::entries::own_bank::parse_token_map;
+use crate::cli::entries::own_bank::token_for;
 use crate::runtime::registrations;
 use crate::setup::codex::{self, SetupError};
 use serde_json::{Value, json};
@@ -36,7 +42,7 @@ const DAEMON_URL_KEY: &str = "PSEUDOLIFE_MCP_DAEMON_URL";
 const SOURCE_ENV: &str = "PSEUDOLIFE_INSTALLER_TOKEN";
 const MAP_SOURCE_ENV: &str = "PSEUDOLIFE_INSTALLER_TOKENS";
 const MINTED_COMMENT: &str = "# Bearer token minted by the installer: the agent board needs one. See 'Turning the board on' in docs/guide/configuration.md.";
-pub(super) const USAGE: &str = "usage: pseudolife-mcp installer credentials mint --env-file F | token-file --principal P --path F | registration-env --config C [--set K=V]... | claude-settings-env --settings S --token-file T --daemon-url U [--replace] | check-token-file --path F | write-token-file --path F | antigravity --config C --command P --daemon-url U (--path P | --token-file T) | gemini-guard --config C | verify-token-file --daemon-url U --token-file T | board --daemon-url U [--token-file T]";
+pub(super) const USAGE: &str = "usage: pseudolife-mcp installer credentials mint --env-file F | token-file --principal P --path F | bank-login --principal P --daemon-url U | registration-env --config C [--set K=V]... | claude-settings-env --settings S --token-file T --daemon-url U [--replace] | check-token-file --path F | write-token-file --path F [--daemon-url U] | antigravity --config C --command P --daemon-url U (--path P | --token-file T [--keep]) | names-address --daemon-url U | gemini-guard --config C | verify-token-file --daemon-url U --token-file T | board --daemon-url U [--token-file T]";
 
 fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
@@ -48,6 +54,7 @@ struct Options {
     values: Vec<(String, String)>,
     sets: Vec<String>,
     replace: bool,
+    keep: bool,
 }
 impl Options {
     fn get(&self, name: &str) -> Option<&str> {
@@ -76,8 +83,9 @@ fn parse(args: &[String], allowed: &[&str]) -> Result<Options, String> {
         if !allowed.contains(&name) {
             return Err(format!("unknown option --{name}"));
         }
-        if name == "replace" {
-            options.replace = true;
+        if name == "replace" || name == "keep" {
+            options.replace |= name == "replace";
+            options.keep |= name == "keep";
             continue;
         }
         let value = match inline {
@@ -129,10 +137,20 @@ pub(super) fn run(args: &[String]) -> u8 {
     let allowed: &[&str] = match command.as_str() {
         "mint" => &["env-file"],
         "token-file" => &["principal", "path"],
+        "bank-login" => &["principal", "daemon-url"],
         "registration-env" => &["config", "set"],
         "claude-settings-env" => &["settings", "token-file", "daemon-url", "replace"],
-        "check-token-file" | "write-token-file" => &["path"],
-        "antigravity" => &["config", "command", "daemon-url", "token-file", "path"],
+        "check-token-file" => &["path"],
+        "write-token-file" => &["path", "daemon-url"],
+        "antigravity" => &[
+            "config",
+            "command",
+            "daemon-url",
+            "token-file",
+            "path",
+            "keep",
+        ],
+        "names-address" => &["daemon-url"],
         "gemini-guard" => &["config"],
         "board" | "verify-token-file" => &["daemon-url", "token-file"],
         "--help" | "-h" => {
@@ -151,6 +169,7 @@ pub(super) fn run(args: &[String]) -> u8 {
             "token-file" => {
                 token_file(options.need("principal")?, Path::new(options.need("path")?))
             }
+            "bank-login" => bank_login(options.need("principal")?, options.need("daemon-url")?),
             "registration-env" => {
                 registration_env(Path::new(options.need("config")?), &options.sets)?
             }
@@ -161,9 +180,18 @@ pub(super) fn run(args: &[String]) -> u8 {
                 options.replace,
             ),
             "check-token-file" => check_token_file(Path::new(options.need("path")?)),
-            "write-token-file" => write_token_file(Path::new(options.need("path")?)),
+            "write-token-file" => {
+                write_token_file(Path::new(options.need("path")?), options.get("daemon-url"))
+            }
             "antigravity" => {
                 antigravity(&options).unwrap_or_else(|why| failed(antigravity_recovery(why)))
+            }
+            "names-address" => {
+                let mut text = Vec::new();
+                let _ = io::stdin().lock().take(1024 * 1024).read_to_end(&mut text);
+                let named =
+                    names_address(&String::from_utf8_lossy(&text), options.need("daemon-url")?);
+                json!({"status": if named {"named"} else {"other"}})
             }
             "gemini-guard" => gemini_guard(Path::new(options.need("config")?)),
             "verify-token-file" => {
@@ -291,48 +319,9 @@ fn mint(env_file: &Path) -> Value {
 
 // -- token-file ---------------------------------------------------------------
 
-/// `PSEUDOLIFE_MCP_TOKENS` (`token:principal,...`) as Python's
-/// `parse_token_map` reads it: ordered `(token, principal)` pairs, the
-/// principal lowercased, malformed entries and the reserved `default` and
-/// `maintainer` principals skipped, the first of a duplicated token kept.
-pub(in crate::cli) fn parse_token_map(raw: &str) -> Vec<(String, String)> {
-    let mut pairs: Vec<(String, String)> = Vec::new();
-    for part in raw.split(',') {
-        // rpartition: principals cannot contain ":", tokens may.
-        let Some((token, name)) = part.trim().rsplit_once(':') else {
-            continue;
-        };
-        let (token, name) = (token.trim(), name.trim().to_lowercase());
-        if token.is_empty() || name.is_empty() || name == "default" || name == "maintainer" {
-            continue;
-        }
-        if !pairs.iter().any(|(t, _)| t == token) {
-            pairs.push((token.to_owned(), name));
-        }
-    }
-    pairs
-}
-
 /// This client's own entry in the token map, else the singular token.
 fn principal_token(principal: &str) -> Result<Option<String>, String> {
-    if let Some(raw) = env(MAP_SOURCE_ENV).filter(|r| !r.trim().is_empty()) {
-        let wanted = principal.to_lowercase();
-        let mut matches: Vec<String> = parse_token_map(&raw)
-            .into_iter()
-            .filter(|(_, name)| *name == wanted)
-            .map(|(token, _)| token)
-            .collect();
-        if matches.len() > 1 {
-            return Err(format!(
-                "the daemon token map holds {} tokens for principal '{principal}'; keep exactly one",
-                matches.len()
-            ));
-        }
-        if let Some(token) = matches.pop() {
-            return Ok(Some(token));
-        }
-    }
-    Ok(env(SOURCE_ENV))
+    token_for(principal, env(MAP_SOURCE_ENV), env(SOURCE_ENV))
 }
 
 fn read_token(path: &Path) -> Result<Option<String>, &'static str> {
@@ -388,6 +377,82 @@ fn token_file(principal: &str, path: &Path) -> Value {
     }
 }
 
+/// The login one app has at the bank this run sets up, in the folder of
+/// `url`: `path` names the file. [`keep_own`] says what becomes of one that is
+/// there already. A file for another address is never touched.
+fn bank_login(principal: &str, url: &str) -> Value {
+    match own_login(principal, url) {
+        Ok(Some((path, _))) => json!({"status": "ready", "path": path}),
+        Ok(None) => json!({"status": "tokenless"}),
+        Err(why) => failed(why),
+    }
+}
+
+/// [`bank_login`]'s file and token; `None` when the bank has no token.
+pub(super) fn own_login(principal: &str, url: &str) -> Result<Option<(PathBuf, String)>, String> {
+    use crate::cli::entries::folders::app_name;
+    const APPS: [App; 5] = [
+        App::Antigravity,
+        App::ClaudeCode,
+        App::ClaudeDesktop,
+        App::Codex,
+        App::Gemini,
+    ];
+    let Some(app) = APPS.into_iter().find(|app| app_name(*app) == principal) else {
+        return Err(format!("no app is called {principal:?}"));
+    };
+    Address::parse(url).map_err(
+        |_| "the daemon URL is not an http(s) address; give one such as http://127.0.0.1:8765",
+    )?;
+    let Some(token) = principal_token(principal)? else {
+        return Ok(None);
+    };
+    crate::cli::update::own_address(url)?;
+    keep_own(app, url, &token).map(Some)
+}
+
+/// Store this computer's own token for `app`, or keep the login the app has
+/// at `url` already: it can be one of its own, from a pairing or the token
+/// map, and open sessions read that file. Only one the bank refuses is
+/// replaced. One that no entry of the app names stays too, but not as this
+/// app's when another app uses it or its name is no app's: this app then gets
+/// the token in another file. The caller has asked
+/// [`crate::cli::update::own_address`]. The file, and its token.
+pub(super) fn keep_own(app: App, url: &str, token: &str) -> Result<(PathBuf, String), String> {
+    let address =
+        Address::parse(url).map_err(|_| crate::daemon_url::INVALID_URL_MESSAGE.to_owned())?;
+    let store = BankStore::for_user().map_err(|error| error.to_string())?;
+    let mut reason = Reason::OwnBank;
+    let present = store
+        .find(&address, app)
+        .map_err(|error| error.to_string())?;
+    if let Some(present) = present
+        && let Some(pair) = bank_store::open(url, &present).ok().flatten()
+        && pair.token() != token
+    {
+        match crate::cli::update::standing(app, &present, &pair) {
+            Standing::Keep => return Ok((present, pair.token().to_owned())),
+            Standing::Replace => {}
+            Standing::Beside => reason = Reason::SamePair,
+        }
+    }
+    let path = store
+        .put(&address, app, token, reason)
+        .map_err(|error| error.to_string())?;
+    Ok((path, token.to_owned()))
+}
+
+/// Whether an entry's address, if it has one, is `url`.
+fn same_address(held: Option<&J>, url: &str) -> bool {
+    match held.filter(|held| held.truthy()) {
+        None => true,
+        Some(held) => held
+            .as_str()
+            .and_then(|held| Address::parse(held).ok())
+            .is_some_and(|held| Address::parse(url).as_ref() == Ok(&held)),
+    }
+}
+
 // -- registration-env / claude-settings-env -----------------------------------
 
 fn load(path: &Path) -> Result<Dict, Value> {
@@ -437,10 +502,17 @@ fn registration_env(config: &Path, sets: &[String]) -> Result<Value, String> {
     };
     let has_credential = pyjson::get(&env_block, TOKEN_KEY).is_some_and(J::truthy)
         || pyjson::get(&env_block, TOKEN_FILE_KEY).is_some_and(J::truthy);
+    // Address and token file belong together: an entry of another bank gets
+    // neither, and a credential the entry has already gets no address here
+    // (`entries::folders` tells which bank it means).
+    let another_bank = wanted.iter().any(|(key, url)| {
+        key == DAEMON_URL_KEY && !same_address(pyjson::get(&env_block, DAEMON_URL_KEY), url)
+    });
     let additions: Vec<(String, String)> = wanted
         .into_iter()
         .filter(|(key, _)| {
-            !(pyjson::has(&env_block, key) || (key == TOKEN_FILE_KEY && has_credential))
+            let half = key == TOKEN_FILE_KEY || key == DAEMON_URL_KEY;
+            !(pyjson::has(&env_block, key) || (half && (has_credential || another_bank)))
         })
         .collect();
     if additions.is_empty() {
@@ -502,6 +574,7 @@ fn claude_settings_env(
     }
     if pyjson::get(&env_block, TOKEN_KEY).is_some_and(J::truthy)
         || pyjson::get(&env_block, TOKEN_FILE_KEY).is_some_and(J::truthy)
+        || !same_address(pyjson::get(&env_block, DAEMON_URL_KEY), daemon_url)
     {
         return json!({"status": "kept", "backup": null});
     }
@@ -525,6 +598,21 @@ fn claude_settings_env(
     json!({"status": "updated", "backup": saved})
 }
 
+/// Whether `text`, a registration as an app prints it, names the bank at
+/// `url`: a whole address is compared, never a piece of text.
+fn names_address(text: &str, url: &str) -> bool {
+    let Ok(wanted) = Address::parse(url) else {
+        return false;
+    };
+    text.split(|c: char| c.is_whitespace() || matches!(c, '=' | '"' | '\'' | ','))
+        .filter_map(|word| {
+            let (scheme, rest) = word.split_once("://")?;
+            let host = rest.split(['/', '?', '#']).next()?;
+            Address::parse(&format!("{scheme}://{host}")).ok()
+        })
+        .any(|named| named == wanted)
+}
+
 // -- check-token-file / write-token-file --------------------------------------
 
 fn check_token_file(path: &Path) -> Value {
@@ -538,9 +626,12 @@ fn check_token_file(path: &Path) -> Value {
     }
 }
 
-fn write_token_file(path: &Path) -> Value {
+fn write_token_file(path: &Path, url: Option<&str>) -> Value {
     let target: PathBuf =
         crate::credentials::absolute_expanded(path).unwrap_or_else(|_| path.to_path_buf());
+    if let Some(why) = url.and_then(|url| crate::bank_login::other_folder(&target, url)) {
+        return failed(why);
+    }
     let mut data = Vec::new();
     let _ = io::stdin().lock().take(64 * 1024).read_to_end(&mut data);
     match files::write_token_file(&target, &data) {
@@ -604,6 +695,7 @@ fn antigravity(options: &Options) -> Result<Value, String> {
         .map_err(|_| "Use an unredirected Antigravity config directory.")?;
     let _lock = crate::setup::files::TransactionLock::acquire_for(config, "Antigravity")
         .map_err(|e| e.to_string())?;
+    registrations::clear_finished_antigravity(config)?;
     registrations::check_antigravity_recovery(config)?;
     let before = crate::setup::files::read_config(config).map_err(|e| e.to_string())?;
     let mut data = match &before {
@@ -656,6 +748,11 @@ fn antigravity(options: &Options) -> Result<Value, String> {
     let configured = settings.contains_key(DAEMON_URL_KEY)
         || settings.contains_key(TOKEN_FILE_KEY)
         || settings.contains_key(TOKEN_KEY);
+    if configured && options.keep {
+        // It names its bank already. Whether its login works, and where it
+        // lies, is looked at for every app alike at the end of the run.
+        return Ok(json!({"status":"unchanged"}));
+    }
     let owned;
     if configured && local.is_some() {
         owned = managed_local(
@@ -746,7 +843,7 @@ fn antigravity(options: &Options) -> Result<Value, String> {
             .map_err(|e| e.to_string())?;
     }
     if let Err(error) = entries::exchange(
-        bank_store::App::Antigravity,
+        App::Antigravity,
         config,
         before.as_deref().unwrap_or_default(),
         &after,
@@ -859,7 +956,16 @@ fn board(daemon_url: &str, token_path: Option<&str>) -> String {
                 return "off - the client token file is missing, unsafe or malformed".to_owned();
             }
         },
-        None => env(SOURCE_ENV).map(|token| bank_store::given(daemon_url, &token)),
+        // The token of this computer's own bank.
+        None => match env(SOURCE_ENV) {
+            Some(token) => {
+                if let Err(why) = crate::cli::update::own_address(daemon_url) {
+                    return format!("off - {why}");
+                }
+                Some(bank_store::given(daemon_url, &token))
+            }
+            None => None,
+        },
     };
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1023,6 +1129,38 @@ mod tests {
                 ("c".to_owned(), "carol".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn a_printed_registration_names_an_address_only_as_a_whole() {
+        let printed = |url: &str| {
+            format!(
+                "pseudolife-memory:\n  Type: stdio\n  Environment:\n    PSEUDOLIFE_MCP_DAEMON_URL={url}\n    PSEUDOLIFE_MCP_NO_SPAWN=1\n"
+            )
+        };
+        for (held, asked, named) in [
+            ("http://bank.example:8765", "http://bank.example:8765", true),
+            (
+                "http://bank.example:8765/",
+                "HTTP://Bank.Example:8765",
+                true,
+            ),
+            ("https://bank.example", "https://bank.example:443", true),
+            ("http://bank.example:8765", "http://bank.example:876", false),
+            ("http://bank.example:8765", "http://bank.example", false),
+            ("http://127.0.0.1:8765", "http://127.0.0.1:87", false),
+        ] {
+            assert_eq!(
+                names_address(&printed(held), asked),
+                named,
+                "{held} {asked}"
+            );
+        }
+        assert!(names_address(
+            "Type: http\nURL: http://bank.example:8765/mcp",
+            "http://bank.example:8765"
+        ));
+        assert!(!names_address("", "http://bank.example:8765"));
     }
 
     #[test]
