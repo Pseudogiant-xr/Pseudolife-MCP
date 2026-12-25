@@ -5680,6 +5680,15 @@ python -m venv '<venv>'
 & '<venv>\Scripts\python.exe' -m pip install 'pseudolife-mcp[lite]==0.23.1'
 ```
 
+**Documents from `document_ingest`** are in the bank since release 0.20.0;
+before that they lay in files beside it, which the Rust daemon does not read. If
+no release from 0.20.0 to 0.23.x has opened this bank yet, let the 0.23.x
+release open it once before step 1: start its daemon on the same data directory
+(`pseudolife-mcp serve`) and check that `document_search` finds one of your
+documents. That copies them into the bank, and the backup then carries them.
+Without it they stay behind, and `pseudolife-mcp update` later refuses the
+moved bank.
+
 An initialized lite bank is deliberately refused by the Docker installer. A
 backup alone does not clear that guard: preserve the stopped cluster before
 creating the Docker destination, then restore both backup artifacts explicitly.
