@@ -333,13 +333,22 @@ dreams, not better answers. Two ways to switch:
 *From the Console, then one daemon restart:* the **Extractor** group in the
 Cortex Console's Settings view edits the endpoint, model, timeout, and token
 budget. The daemon reads these settings when it starts, so restart it after the
-save (`docker restart pseudolife-mcp-daemon` for the container), also where the
-Console calls a setting live. Until then dreams keep the old values. While the group's "Settings source" is `env`, the
-default, a `PSEUDOLIFE_DREAM_*` variable below that is set wins over the
-panel's value. To use the panel's values, fill in the endpoint URL and the
-model there and set the source to `config` in the same save: `config` ignores
-the variables, and without an endpoint and a model in the panel no extractor is
-configured. The API keys (primary and
+save, also where the Console calls a setting live: `docker restart
+pseudolife-mcp-daemon` for the container, otherwise the way you start it. Until
+then dreams keep the old values.
+
+While the group's "Settings source" is `env`, the default, a
+`PSEUDOLIFE_DREAM_*` variable that is set wins over the panel's value, and the
+Docker stack always sets the endpoint, model, timeout, token budget and mode.
+To use the panel's values, set the source to `config` and, in the same save,
+fill in everything you rely on, because `config` ignores those variables: the
+endpoint URL and the model, the fallback URL and model if you use a fallback,
+and the timeout (240 seconds unless you set it; the Docker stack uses 480 for
+the bundled CPU extractor). Do not restart with the endpoint or the model
+empty: without an extractor, dreams mark the waiting memories as processed and
+extract no facts.
+
+The API keys (primary and
 fallback) are not on the panel either way: each comes from its env
 variable, else from `memory.dream.extractor_api_key` /
 `memory.dream.fallback_api_key` in the daemon's config file. The *model alone* needs no source
@@ -778,7 +787,7 @@ accordingly).
 Either way the shim honours a concrete `gpt-*` or `codex-*` name per
 request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
-`gpt-6.2-sol` / `gpt-6.3-astra` live after the same daemon restart,
+`gpt-6.2-sol` / `gpt-6.3-astra` live once the daemon has restarted,
 exactly like the Claude presets.
 
 Extraction quality: the `terra` and `luna` ladder rungs
@@ -826,7 +835,7 @@ with `--ignore-user-config` (so a `model_reasoning_effort` in the host's
 default, so what the dreamer spends there is decided outside this repo. To
 pin the effort for whichever model serves, set
 `memory.dream.extractor_reasoning_effort` (Console → Extractor panel, or
-the **Effort** row on the Dreamer card). A set value rides every primary
+the **Effort** row on the Dreamer card, then a daemon restart). A set value rides every primary
 extractor request as `reasoning_effort`:
 
 - the Claude CLI shim maps it to `claude --effort`

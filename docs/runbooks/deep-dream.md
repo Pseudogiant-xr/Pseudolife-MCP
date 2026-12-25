@@ -46,8 +46,8 @@ queue per tick (`memory.deep_dream.judge_batch`), each mode-gated:
 - **Two-vote accept, `auto` only:** on a non-`low_differential` row at
   mean >= 0.6, under the same different-model rule. The second model is
   `judge_second_model`, optionally on its own endpoint `judge_second_url`
-  (Console: Deep dream → Merge judge second model / second endpoint URL,
-  live).
+  (Console: Deep dream → Merge judge second model / second endpoint URL;
+  applies after a daemon restart).
 - **Tiebreak** (schema v56, `judge_tiebreak_mode`, default `shadow`): a
   `split` row gets one third opinion from `judge_third_model` (optionally on
   `judge_third_url`, key `PSEUDOLIFE_JUDGE_THIRD_API_KEY`), asked only when
