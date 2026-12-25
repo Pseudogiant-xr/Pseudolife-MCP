@@ -172,6 +172,8 @@ BANK_IDENTITY_CHECKS = (
     "fact_resolve::hint_tests::a_search_shows_a_contested_set_until_it_is_settled",
     # Issue #2392: a long rewrite's answer stays short through the tool.
     "fact_set::echo_tests::a_long_rewrite_answers_its_kind_and_lengths_through_the_tool",
+    # Issue #1517: the dream status names what waits for a person.
+    "dream::service::review_queue_tests::the_status_names_waiting_queues_and_failing_judges",
     # Issue #1516: a merge keeps the folded entity's review rows.
     "dream::judge::merge_queue_tests::a_console_merge_accept_keeps_the_folded_entitys_review_rows",
     "dream::judge::merge_queue_tests::a_judge_merge_accept_keeps_the_folded_entitys_review_rows",
