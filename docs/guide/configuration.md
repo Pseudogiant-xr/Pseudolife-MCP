@@ -39,7 +39,11 @@ On the Docker tier `config.yaml` is `/data/config.yaml` in the daemon's
 state volume (compose sets `PSEUDOLIFE_MCP_DATA_DIR=/data`; `docker exec
 pseudolife-mcp-daemon cat /data/config.yaml` shows it), read at startup, so
 a hand-edited value applies after the daemon restarts (`docker restart
-pseudolife-mcp-daemon`), while a `PSEUDOLIFE_MCP_TOKENS` change is an
+pseudolife-mcp-daemon`). A setting you change in the Console is written to
+the same file and needs the same restart, also where the Console calls the
+setting live; only the surprise gate, the settings under Retention, and the
+retention times of the retrieval log and of the outcome signals apply at once.
+A `PSEUDOLIFE_MCP_TOKENS` change is an
 `ops/.env` change and needs the container recreated with the new bearer
 settings through update's explicit handover ([Changing daemon bearer
 settings](#changing-daemon-bearer-settings) gives the release and checkout
@@ -4134,8 +4138,8 @@ The LongMemEval measurements cited in this section came from the Python engine.
   the LLM, so the natural way to reflect is for Claude to call
   `memory_store` with a self-composed summary.
 - **Lesson search returns `memory.lessons.top_k` lessons** (default `5`)
-  when a `memory_lesson_search` call omits `top_k`, so a Console change
-  applies to the next search; an explicit positive `top_k` is used as given.
+  when a `memory_lesson_search` call omits `top_k`; an explicit positive
+  `top_k` is used as given. A Console change applies after a daemon restart.
 - **Auto-outcome inference on** (`memory.lessons.infer_outcomes = true`) —
   a session episode that closes with entries but zero `memory_outcome`
   calls gets up to `memory.lessons.infer_outcomes_max_signals` (default

@@ -330,17 +330,23 @@ paired test, and not comparable to the ceiling's re-based 0.731), so point
 at a bigger *generic* model for faster
 dreams, not better answers. Two ways to switch:
 
-*From the Console (no restart):* the **Extractor** group in the Cortex
-Console's Settings view edits the endpoint, model, timeout, and token budget
-live — flip its "Settings source" switch to `config` first (while it is
-`env`, the default, the `PSEUDOLIFE_DREAM_*` variables below own the
-settings and the panel's values are ignored). The API keys (primary and
+*From the Console, then one daemon restart:* the **Extractor** group in the
+Cortex Console's Settings view edits the endpoint, model, timeout, and token
+budget. The daemon reads these settings when it starts, so restart it after the
+save (`docker restart pseudolife-mcp-daemon` for the container), also where the
+Console calls a setting live. Until then dreams keep the old values. While the group's "Settings source" is `env`, the
+default, a `PSEUDOLIFE_DREAM_*` variable below that is set wins over the
+panel's value. To use the panel's values, fill in the endpoint URL and the
+model there and set the source to `config` in the same save: `config` ignores
+the variables, and without an endpoint and a model in the panel no extractor is
+configured. The API keys (primary and
 fallback) are not on the panel either way: each comes from its env
 variable, else from `memory.dream.extractor_api_key` /
 `memory.dream.fallback_api_key` in the daemon's config file. The *model alone* needs no source
 flip: the **Dreamer** card at the top of the same view writes a model-only
 override (`memory.dream.extractor_model_override`) that wins over both
-owners while the endpoint wiring keeps its owner.
+owners while the endpoint wiring keeps its owner. It needs the same daemon
+restart.
 
 *Via env:* for the Docker stack, set the override in `ops/.env` (the
 compose file interpolates it into the daemon) and recreate the daemon
@@ -603,7 +609,8 @@ ignores it and caches as before.
      registration binds loopback on a host without a `docker0` bridge.
 
    The shim also honors a concrete `claude-*` model named per request, so
-   the Console's **Dreamer** card switches the dreamer live — one click
+   the Console's **Dreamer** card can choose the dreamer, from the next
+   [daemon restart](#upgrading-the-extractor--bigger-local-models) on — one click
    between `claude-opus-5-6` / `claude-opus-5-5` / `claude-opus-5` /
    `claude-sonnet-5-5` / `claude-sonnet-5` / `claude-haiku-5-5` /
    `claude-haiku-4-5` / `claude-fable-5-1` / `claude-fable-5` /
@@ -677,9 +684,10 @@ ignores it and caches as before.
    ```
 
    `PSEUDOLIFE_DREAM_EXTRACTOR_MODE` also takes `primary` / `fallback` to
-   force a side. The Console's Extractor panel switches it live once its
-   "Settings source" is `config`; while that is `env`, the default, this
-   variable wins.
+   force a side. While the "Settings source" of the Console's Extractor panel
+   is `env`, the default, this variable wins. With `config` the panel's mode
+   counts, after a daemon restart, and the endpoints it uses have to be filled
+   in there too.
 3. Recreate the daemon (`pseudolife-mcp update --reinstall --daemon-only
    --tag <the running version>` on a release install; `ops/update.ps1` /
    `ops/update.sh` from a checkout), then **verify**:
@@ -770,8 +778,8 @@ accordingly).
 Either way the shim honours a concrete `gpt-*` or `codex-*` name per
 request, so the Console's **Dreamer** card switches between `gpt-6.1-terra` /
 `gpt-5.6-luna` / `gpt-6-sol` / `gpt-6-luna` / `gpt-6.1-sol` /
-`gpt-6.2-sol` / `gpt-6.3-astra` live,
-exactly like the Claude presets.
+`gpt-6.2-sol` / `gpt-6.3-astra`
+exactly like the Claude presets, with the same daemon restart.
 
 Extraction quality: the `terra` and `luna` ladder rungs
 (`evals/_python_ladder_sweep.py --rung terra` / `--rung luna` on the frozen

@@ -1764,8 +1764,9 @@ seeing and steering the memory a human otherwise can't observe:
   (accept/reject/leave with confidence, the model's reason in the tooltip)
   as a lead, never a decision.
 - **Insight**: hubs, communities and open questions from the graph digest.
-- **Settings**: every safe `config.yaml` scalar with live-vs-restart
-  badges, diff-preview, and atomic save.
+- **Settings**: every safe `config.yaml` scalar, with diff-preview and atomic
+  save. [Most apply after a daemon
+  restart](docs/guide/configuration.md#connection--deployment-env-vars).
 
 Bookmarks into the pre-v3 console (`#/console`, `#/atlas`,
 `#/coordination`) land on the matching view.
